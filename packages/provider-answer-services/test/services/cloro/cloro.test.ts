@@ -21,6 +21,7 @@ import {
   cloroError,
   cloroSuccessHeaders,
   geminiBody,
+  metaAiBody,
   REVIEWS_URL,
   SUMMIT_URL,
 } from './fixtures.js'
@@ -50,6 +51,7 @@ describe('cloro monitor request', () => {
     ['gemini', 'monitor/gemini', geminiBody()],
     ['aimode', 'monitor/aimode', aimodeBody()],
     ['bing-aimode', 'monitor/bing/aimode', bingAimodeBody()],
+    ['meta-ai', 'monitor/meta-ai', metaAiBody()],
   ])('sends the unmodified query for %s to /v1/%s with the default country and nothing else', async (profile, product, body) => {
     const { stub, run } = setup([{ headers: cloroSuccessHeaders(), json: body }])
     const raw = await run(profile)
@@ -115,6 +117,19 @@ describe('cloro monitor response', () => {
       { url: SUMMIT_URL, title: 'Summit Roof Co. projects', relationship: 'page-read', rank: null, publishedAt: null, upstreamId: null },
     ])
     expect(deriveCitedDomains(raw.evidence!.sources)).toEqual(['acme-roofing.example', 'roofing-reviews.example'])
+    expect(raw.evidence?.identity.disclosedModel).toBeNull()
+  })
+
+  it('keeps Meta AI pills as explicit citations and its sources as answer support, with no model', async () => {
+    const { run } = setup([{ headers: cloroSuccessHeaders(), json: metaAiBody() }])
+    const raw = await run('meta-ai')
+    expect(raw.evidence?.sources).toEqual([
+      { url: REVIEWS_URL, title: 'Best roofers in Springfield', relationship: 'explicit-citation', rank: null, publishedAt: null, upstreamId: null },
+      { url: ACME_URL, title: 'Roof repair and replacement services', relationship: 'explicit-citation', rank: null, publishedAt: null, upstreamId: null },
+      { url: ACME_URL, title: 'Roof repair and replacement services', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+      { url: REVIEWS_URL, title: 'Best roofers in Springfield', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+      { url: SUMMIT_URL, title: 'Summit Roof Co. projects', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+    ])
     expect(raw.evidence?.identity.disclosedModel).toBeNull()
   })
 

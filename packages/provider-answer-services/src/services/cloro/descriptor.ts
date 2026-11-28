@@ -29,9 +29,10 @@ function capabilities(id: string, disclosedModelKind: DisclosedModelKind, maxQue
     structuredOutput: false,
     evidence: {
       // `citationPills` are the citations shown inline in the answer.
-      // `sources` are answer support on ChatGPT, Gemini and Google AI Mode
-      // ("the pages ChatGPT used for the answer", "the citations behind the
-      // answer") and page reads on Bing AI Mode ("first the pages Bing read,
+      // `sources` are answer support on ChatGPT, Gemini, Google AI Mode and
+      // Meta AI ("the pages ChatGPT used for the answer", "the citations behind
+      // the answer", "the web pages that Meta AI found for the answer") and
+      // page reads on Bing AI Mode ("first the pages Bing read,
       // then any other page that a citation chip links").
       // Neither carries character offsets into `text`.
       relationships: [SourceRelationships['explicit-citation'], sourcesRelationship(id)],
@@ -106,5 +107,8 @@ export const cloroDescriptor: AnswerServiceDescriptor = {
     // cloro measures the 3,500 limit after URL encoding, so a query in a
     // non-Latin script can get a 400 with fewer characters.
     profile({ id: 'bing-aimode', displayName: 'Bing AI Mode', description: 'The Bing AI Mode answer a logged-out visitor sees.', endpoint: 'monitor/bing/aimode', maxQueryChars: 3_500 }),
+    // Logged out, Meta AI ends some "best X" product prompts without an answer.
+    // cloro then returns an error status, and a retry of the same prompt does not help.
+    profile({ id: 'meta-ai', displayName: 'Meta AI', description: 'The Meta AI answer a logged-out visitor sees.' }),
   ],
 }

@@ -55,8 +55,8 @@ export function sourcesRelationship(profileId: string): SourceRelationship {
 /**
  * A 200 response carries the whole answer: cloro charges only for a 200 and
  * reports every failure with an HTTP error status. `result.text` is the
- * answer. Inline `citationPills` are explicit citations. On ChatGPT, Gemini
- * and Google AI Mode, `sources` are the pages used for or cited in the
+ * answer. Inline `citationPills` are explicit citations. On ChatGPT, Gemini,
+ * Google AI Mode and Meta AI, `sources` are the pages used for or cited in the
  * answer, kept as answer support. On Bing AI Mode, `sources` are first the
  * pages Bing read while reasoning, then the other pages a chip links, so they
  * are kept as page reads; every chip-linked page is already in the pills. Only
@@ -83,7 +83,7 @@ export function parseCloroMonitorResponse(body: Record<string, unknown>, context
       ...sourcesOf(result.citationPills, SourceRelationships['explicit-citation']),
       ...sourcesOf(result.sources, sourcesRelationship(context.profile.id)),
     ],
-    // Gemini, Google AI Mode and Bing AI Mode return no query fan-out. ChatGPT returns it only
+    // Gemini, Google AI Mode, Bing AI Mode and Meta AI return no query fan-out. ChatGPT returns it only
     // with the paid `include.searchQueries`, which is not sent.
     searchQueries: [],
     searchEventCount: 0,
