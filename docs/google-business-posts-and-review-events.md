@@ -142,6 +142,12 @@ and an HMAC over `timestamp.body`. Consumers must atomically deduplicate the
 stable event ID before effects; signature verification alone does not stop a
 replay within the freshness window. No secrets are created by migration.
 
+Health alerts (`health.degraded`, `health.recovered`, `health.urgent`,
+`health.urgent-resolved`) carry the same stable event ID and V2 headers: the
+notifier sets `eventId` on the webhook payload, one distinct ID per webhook
+and pass, unchanged across the retries of that delivery. Chat renders
+(Discord/Slack) never carry the payload, so they are unaffected.
+
 A definitive failed delivery retries only notification delivery. A lost generic
 webhook acknowledgement can retry with the same deduplicated event ID. A request
 that never reached the network (DNS, connect or TLS failure) is retried for every
