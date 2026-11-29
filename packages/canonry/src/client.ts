@@ -1,4 +1,4 @@
-import type { AnswerabilityDto, AnswerabilityQuery } from '@canonry/canonry-contracts'
+import { RunStatuses, type AnswerabilityDto, type AnswerabilityQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAnswerability } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameRunPreview, getApiV1ProjectsByNameSetup } from '@canonry/canonry-api-client'
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
@@ -54,6 +54,7 @@ import { detectAgentRuntime, normalizeAgentSlug, USAGE_TELEMETRY_HEADERS, type O
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from './cli-error.js'
 import { loadConfig } from './config.js'
 import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redactRequestTarget } from './client-reliability.js'
+import type { FailedRunSummary } from './data-refresh.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { getApiV1ProjectsByNameSchedules, getApiV1NotificationsEvents } from '@canonry/canonry-api-client'
 import type { LogQuery, OperationalLogListDto, NotificationEvent } from '@canonry/canonry-contracts'
@@ -78,6 +79,7 @@ import type {
   ProjectUpsertRequest,
   ProjectPatchRequest,
   RunDto,
+  RunKind,
   RunsAttentionDto,
   RunDetailDto,
   MeasurementPlanInput,
@@ -2518,15 +2520,27 @@ export class ApiClient {
     )
   }
 
-  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string): Promise<RunDto[]> {
+  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string, until?: string): Promise<RunDto[]> {
     return this.invoke<RunDto[]>(() =>
       getApiV1ProjectsByNameRuns({
         client: this.heyClient,
         path: { name: project },
         // Filters arrive as free CLI strings; the server validates them against the enums.
-        query: { limit, kind, status, excludeKind, excludeKinds, since } as GetApiV1ProjectsByNameRunsData['query'],
+        query: { limit, kind, status, excludeKind, excludeKinds, since, until } as GetApiV1ProjectsByNameRunsData['query'],
       }),
     )
+  }
+
+  /**
+   * Newest failed run of a kind created within the inclusive ISO window,
+   * or null. Both bounds apply before the newest-row limit so a later run
+   * cannot hide the failure a scheduled refresh needs to name.
+   */
+  async latestFailedRun(project: string, kind: RunKind, since: string, until: string): Promise<FailedRunSummary | null> {
+    const runs = await this.listRuns(project, 1, kind, RunStatuses.failed, undefined, undefined, since, until)
+    const run = runs[0]
+    if (!run) return null
+    return { id: run.id, error: run.error ?? null, createdAt: run.createdAt }
   }
 
   /**

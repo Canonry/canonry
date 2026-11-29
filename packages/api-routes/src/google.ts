@@ -4,7 +4,7 @@ import { eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
-  validationError, notFound, normalizeProjectDomain, parseWindow,
+  validationError, integrationNotConnected, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, escapeLikePattern, AppError,
   isSitemapOwnedByProperty,
   effectiveDomains,
@@ -2470,7 +2470,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const store = requireConnectionStore()
     const conn = store.getConnection(project.canonicalDomain, 'gbp')
     if (!conn) {
-      throw validationError('No GBP connection found for this project. Run "canonry gbp connect" first.')
+      throw integrationNotConnected('No GBP connection found for this project. Run "canonry gbp connect" first.')
     }
     const { accessToken } = await getValidToken(
       store, project.canonicalDomain, 'gbp', googleClientId, googleClientSecret,
@@ -2594,7 +2594,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const store = requireConnectionStore()
     const conn = store.getConnection(project.canonicalDomain, 'gbp')
     if (!conn) {
-      throw validationError('No GBP connection found for this project. Run "canonry gbp connect" first.')
+      throw integrationNotConnected('No GBP connection found for this project. Run "canonry gbp connect" first.')
     }
 
     const parsed = gbpSyncRequestSchema.safeParse(request.body ?? {})

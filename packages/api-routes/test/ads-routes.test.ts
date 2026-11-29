@@ -2812,6 +2812,12 @@ describe('ads routes', () => {
     const projectId = ctx.seedProject()
     let res = await ctx.app.inject({ method: 'POST', url: '/projects/acme/ads/sync' })
     expect(res.statusCode).toBe(400)
+    expect(res.json()).toMatchObject({
+      error: {
+        code: 'INTEGRATION_NOT_CONNECTED',
+        message: 'No ads connection for this project. Run "canonry ads connect" first.',
+      },
+    })
 
     ctx.seedConnection(projectId)
     res = await ctx.app.inject({ method: 'POST', url: '/projects/acme/ads/sync' })

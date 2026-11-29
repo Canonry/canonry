@@ -27047,6 +27047,10 @@ export type GetApiV1ProjectsByNameRunsData = {
          * Only return runs created at or after this ISO 8601 timestamp. Omitted means no lower bound.
          */
         since?: string;
+        /**
+         * Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.
+         */
+        until?: string;
     };
     url: '/api/v1/projects/{name}/runs';
 };

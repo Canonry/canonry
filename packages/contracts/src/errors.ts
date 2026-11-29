@@ -17,6 +17,7 @@ export type ErrorCode =
   | 'RUN_NOT_CANCELLABLE'
   | 'NOT_IMPLEMENTED'
   | 'INTERNAL_ERROR'
+  | 'INTEGRATION_NOT_CONNECTED'
   | 'DELIVERY_FAILED'
   | 'AGENT_BUSY'
   | 'MISSING_DEPENDENCY'
@@ -76,6 +77,16 @@ export function alreadyExists(entity: string, id: string): AppError {
 
 export function validationError(message: string, details?: Record<string, unknown>): AppError {
   return new AppError('VALIDATION_ERROR', message, 400, details)
+}
+
+/**
+ * An integration the caller asked to sync was never connected for this
+ * project. Still a 400 with the caller's message, but with its own code so
+ * a scheduled refresh can tell "nothing to sync" apart from a real failure
+ * without matching on message text.
+ */
+export function integrationNotConnected(message: string): AppError {
+  return new AppError('INTEGRATION_NOT_CONNECTED', message, 400)
 }
 
 export function authRequired(message = 'Authentication required'): AppError {

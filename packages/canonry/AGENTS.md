@@ -158,8 +158,9 @@ Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `project setup <project>` (`src/commands/project-setup.ts`) and MCP `canonry_project_setup` read the stored-only `/projects/:name/setup`: both setup tracks (the Agent Readiness audit scan and the AI Visibility check) and the server's `nextAction`. JSON (and JSONL) is the DTO unchanged. Text prints one row per track and a `Next:` line naming the real `cnry` command for `nextAction`; result lines keep non-brand and branded counts apart, and a project with no class prints one line labelled pooled. Never derive a track's state or the next step in the CLI: they are the server's. An unknown project exits 1, an unreachable or failing server exits 2.
 
 `run list <project>` aliases `runs <project>` with one handler and option table.
-The optional `--since` forwards an inclusive timestamp without imposing a default
-window or limit. Both forms include probes; traffic rows expose stored `sourceId`.
+The optional `--since` and `--until` forward inclusive creation-time bounds, as
+MCP `canonry_runs_list` does, without imposing a default window or limit. Both
+forms include probes; traffic rows expose stored `sourceId`.
 With no project positional, `run list` retains the sweep of a project named `list`.
 
 ### Command output
