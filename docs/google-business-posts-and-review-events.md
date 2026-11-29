@@ -134,13 +134,23 @@ Native Discord/Slack rendering reuses engine adapters, with bounded excerpts,
 validated Google review/profile links and disabled Discord mentions. No
 orchestrator dependency is involved.
 
-Generic receivers use existing HMAC credentials. Events retain the legacy
-signature and add `X-Canonry-Event-Id`, `Idempotency-Key`,
-`X-Canonry-Timestamp`, and `X-Canonry-Signature-V2`.
-`verifyCanonryWebhook` validates freshness (five minutes by default), event ID
-and an HMAC over `timestamp.body`. Consumers must atomically deduplicate the
-stable event ID before effects; signature verification alone does not stop a
-replay within the freshness window. No secrets are created by migration.
+Generic receivers use existing HMAC credentials. `review.negative` and all four
+health events (`health.degraded`, `health.recovered`, `health.urgent`,
+`health.urgent-resolved`) carry `eventId`, `X-Canonry-Event-Id` and
+`Idempotency-Key`. With a configured signing secret, requests also carry
+`X-Canonry-Timestamp` and `X-Canonry-Signature-V2`; the legacy
+`X-Canonry-Signature` remains for compatibility. A health ID hashes the project,
+notification destination, event name and `health.checkedAt`; it stays the same
+across retries, while a later pass or another destination gets a different ID.
+Review IDs retain their separate project and material-review-revision identity,
+shared across destinations. Discord and Slack render chat bodies without
+`eventId`.
+
+`verifyCanonryWebhook` validates the V2 timestamp's freshness (five minutes by
+default), event ID and an HMAC over `timestamp.body`. Consumers must atomically
+deduplicate the stable event ID before effects; signature verification alone
+does not stop a replay within the freshness window. No secrets are created by
+migration.
 
 A definitive failed delivery retries only notification delivery. A lost generic
 webhook acknowledgement can retry with the same deduplicated event ID. A request
