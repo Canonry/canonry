@@ -18,6 +18,7 @@ import {
   deliverReviewEvent,
   drainReviewDeliveries,
   dueReviewDeliveryProjects,
+  healthEventId,
   reviewEventId,
   startReviewDeliveryLoop,
 } from '../src/review-webhook-delivery.js'
@@ -183,6 +184,27 @@ describe('engine review events and per-destination durable delivery', () => {
         alertStateAt: new Date(NOW + 1000).toISOString(),
       }),
     )
+  })
+  it('keeps health event IDs stable for the same pass, separate across webhooks, events and passes', () => {
+    const id = healthEventId('p1', 'n1', 'health.degraded', '2026-07-31T05:00:00.000Z')
+    expect(id).toMatch(/^evt_[a-f0-9]{64}$/)
+    // The same inputs always reproduce the same id, even as the wall clock
+    // moves: no clock or randomness may enter it, or a redelivery recomputed
+    // from stored data would look like a new event. The clock is driven
+    // explicitly so a time-varying input cannot hide inside one millisecond.
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-07-31T05:00:00.000Z'))
+      const first = healthEventId('p1', 'n1', 'health.degraded', '2026-07-31T05:00:00.000Z')
+      vi.advanceTimersByTime(60_000)
+      expect(healthEventId('p1', 'n1', 'health.degraded', '2026-07-31T05:00:00.000Z')).toBe(first)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(healthEventId('p1', 'n2', 'health.degraded', '2026-07-31T05:00:00.000Z')).not.toBe(id)
+    expect(healthEventId('p1', 'n1', 'health.recovered', '2026-07-31T05:00:00.000Z')).not.toBe(id)
+    expect(healthEventId('p1', 'n1', 'health.degraded', '2026-08-01T05:00:00.000Z')).not.toBe(id)
+    expect(healthEventId('p2', 'n1', 'health.degraded', '2026-07-31T05:00:00.000Z')).not.toBe(id)
   })
   it('does not repeat a successful delivery after repeated dispatch or restart', async () => {
     const f = fixture()

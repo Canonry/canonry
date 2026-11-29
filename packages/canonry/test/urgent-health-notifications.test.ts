@@ -41,7 +41,7 @@ function harness(opts: { urgentEvents?: string[] | null; accept?: (url: string) 
   if (urgentEvents) addWebhook(URGENT, urgentEvents)
 
   const notifier = new Notifier(db, 'https://canonry.test')
-  type Sent = { url: string; event: string; health: { status: string; code: string; summary: string; previousStatus: string | null; failing: Array<{ id: string; code: string }>; added?: string[]; cleared?: string[] } }
+  type Sent = { url: string; event: string; eventId?: string; health: { status: string; code: string; summary: string; previousStatus: string | null; failing: Array<{ id: string; code: string }>; added?: string[]; cleared?: string[] } }
   const sent: Sent[] = []
   let accept = opts.accept ?? (() => true)
   const observe = (instance: Notifier) => vi.spyOn(instance as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => {
@@ -607,4 +607,30 @@ test('easing back to a warning is announced as no longer urgent, not as fixed', 
   await notifier.onHealthChecked(projectId, pass(gaStale))
   await notifier.onHealthChecked(projectId, pass(gaAging))
   expect(sent.filter(s => s.url === URGENT).at(-1)!.health.summary).toBe(`No longer urgent. ${gaAging.summary}`)
+})
+
+// The urgent channel's receivers deduplicate by event id too, so its
+// payloads carry one with the same per-delivery identity as the general ones.
+test('urgent webhook payloads carry an event id that differs per pass', async () => {
+  const { notifier, projectId, sent, to } = harness()
+  await notifier.onHealthChecked(projectId, pass(gaStale, gscOk))
+  await notifier.onHealthChecked(projectId, pass(gaFresh, gscOk))
+  expect(to(URGENT)).toEqual(['health.urgent', 'health.urgent-resolved'])
+  const [urgent, resolved] = sent.filter(s => s.url === URGENT)
+  expect(urgent!.eventId).toMatch(/^evt_[a-f0-9]{64}$/)
+  expect(resolved!.eventId).toMatch(/^evt_[a-f0-9]{64}$/)
+  expect(resolved!.eventId).not.toBe(urgent!.eventId)
+})
+
+test('two urgent webhooks get different event ids for the same pass', async () => {
+  const { notifier, projectId, sent, addWebhook } = harness()
+  addWebhook(NEW_URGENT, ['health.urgent', 'health.urgent-resolved'])
+  await notifier.onHealthChecked(projectId, pass(gaStale, gscOk))
+  const urgent = sent.filter(s => s.url === URGENT)
+  const newUrgent = sent.filter(s => s.url === NEW_URGENT)
+  expect(urgent).toHaveLength(1)
+  expect(newUrgent).toHaveLength(1)
+  expect(urgent[0]!.eventId).toMatch(/^evt_[a-f0-9]{64}$/)
+  expect(newUrgent[0]!.eventId).toMatch(/^evt_[a-f0-9]{64}$/)
+  expect(urgent[0]!.eventId).not.toBe(newUrgent[0]!.eventId)
 })

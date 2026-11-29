@@ -909,3 +909,56 @@ test('each failing check carries its own remediation, so a new headline keeps it
 
   expect(sent[0]!.health.failing.map(entry => entry.remediation)).toEqual(['Backfill the gap.', 'Run a GA4 sync.'])
 })
+
+// A health webhook receiver deduplicates by event id, so every delivery must
+// carry one: stable for that one delivery, distinct for another pass or
+// webhook. The shape is the same one verifyCanonryWebhook enforces on the
+// receiving side, so a payload that passes here verifies there.
+test('health webhook payloads carry an event id that differs per pass', async () => {
+  const { notifier, projectId } = harness()
+  const sent: unknown[] = []
+  vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => { sent.push(args[1]); return true })
+
+  await notifier.onHealthChecked(projectId, {
+    checks: [check('traffic.source.sync-lag', 'fail', 'traffic.sync-lag.discarding', 'discarding now')],
+    ...at('2026-07-31T05:00:00.000Z'),
+  })
+  await notifier.onHealthChecked(projectId, {
+    checks: [check('traffic.source.sync-lag', 'ok', 'traffic.sync-lag.ok', 'syncing again')],
+    ...at('2026-08-01T05:00:00.000Z'),
+  })
+
+  expect(sent).toHaveLength(2)
+  const [degraded, recovered] = sent as Array<{ event: string; eventId?: string }>
+  expect(degraded.event).toBe('health.degraded')
+  expect(degraded.eventId).toMatch(/^evt_[a-f0-9]{64}$/)
+  expect(recovered.event).toBe('health.recovered')
+  expect(recovered.eventId).toMatch(/^evt_[a-f0-9]{64}$/)
+  // A later pass is a different delivery, so it must not reuse the id: a
+  // receiver that already saw the first would drop the second as a replay.
+  expect(recovered.eventId).not.toBe(degraded.eventId)
+})
+
+test('two webhooks on one project get different event ids for the same pass', async () => {
+  const { notifier, projectId, db } = harness()
+  db.insert(notifications).values({
+    id: crypto.randomUUID(), projectId, channel: 'webhook',
+    config: { url: 'https://hooks.example/health-2', events: ['health.degraded', 'health.recovered'] },
+    enabled: true, createdAt: '2026-07-31T05:00:00.000Z', updatedAt: '2026-07-31T05:00:00.000Z',
+  } as never).run()
+  const sent: Array<{ url: string; payload: unknown }> = []
+  vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => { sent.push({ url: args[0] as string, payload: args[1] }); return true })
+
+  await notifier.onHealthChecked(projectId, {
+    checks: [check('traffic.source.sync-lag', 'fail', 'traffic.sync-lag.discarding', 'discarding now')],
+    ...at('2026-07-31T05:00:00.000Z'),
+  })
+
+  expect(sent).toHaveLength(2)
+  const ids = sent.map(s => (s.payload as { eventId?: string }).eventId)
+  expect(ids[0]).toMatch(/^evt_[a-f0-9]{64}$/)
+  expect(ids[1]).toMatch(/^evt_[a-f0-9]{64}$/)
+  // One shared id would let one destination acknowledge the other's
+  // delivery; each webhook's replay window is its own.
+  expect(ids[0]).not.toBe(ids[1])
+})
