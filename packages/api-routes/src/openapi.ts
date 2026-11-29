@@ -452,6 +452,13 @@ const projectRunsSinceQueryParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
+const projectRunsUntilQueryParameter: OpenApiParameter = {
+  name: 'until',
+  in: 'query',
+  description: 'Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.',
+  schema: stringSchema,
+}
+
 const runsListIncludeProbeQueryParameter: OpenApiParameter = {
   name: 'includeProbe',
   in: 'query',
@@ -2881,7 +2888,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/runs',
     summary: 'List project runs',
     tags: ['runs'],
-    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter],
+    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter],
     responses: {
       200: jsonArrayResponse('Runs returned.', 'RunDto'),
     },

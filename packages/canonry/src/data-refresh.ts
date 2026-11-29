@@ -24,8 +24,8 @@ export interface DataRefreshClient {
   triggerGoogleAdsSync(project: string): Promise<unknown>
   /** Queues bounded, read-only Google Tag Manager evidence collection. */
   triggerGtmSync(project: string): Promise<unknown>
-  /** Newest failed run of a kind for the project created since `since` (ISO), or null. Only the run's identity and stored error are read. */
-  latestFailedRun(project: string, kind: RunKind, since: string): Promise<FailedRunSummary | null>
+  /** Newest failed run of a kind within the inclusive ISO window, or null. Only the run's identity and stored error are read. */
+  latestFailedRun(project: string, kind: RunKind, since: string, until: string): Promise<FailedRunSummary | null>
 }
 
 /** The newest failed run of a kind, as a scheduled refresh needs it: its id, its stored error (already parsed), and when it was created. */
@@ -120,7 +120,7 @@ async function latestFailedRunInWindow(
 ): Promise<FailedRunSummary | null> {
   let run: FailedRunSummary | null
   try {
-    run = await client.latestFailedRun(projectName, kind, startedAt.toISOString())
+    run = await client.latestFailedRun(projectName, kind, startedAt.toISOString(), finishedAt.toISOString())
   } catch {
     return null
   }
