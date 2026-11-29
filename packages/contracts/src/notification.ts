@@ -218,6 +218,8 @@ export interface HealthWebhookPayload {
    * checks that are no longer a problem.
    */
   event: 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved'
+  /** Stable delivery identity, set by the notifier for every health webhook delivery and shared across its retries. Absent for chat (Discord/Slack) renders, which never carry the payload. */
+  eventId?: string
   project: { name: string; canonicalDomain: string }
   health: {
     /** Worst check status observed on this pass. */
