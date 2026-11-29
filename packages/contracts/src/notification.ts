@@ -212,6 +212,8 @@ export interface InsightWebhookPayload {
  */
 export interface HealthWebhookPayload {
   source: 'canonry'
+  /** Set on generic webhook deliveries; stable for one health pass, event and subscription across retries. */
+  eventId?: string
   /**
    * On the two urgent events `health` describes the urgent problems only:
    * `failing` and `added` list urgent checks, and `cleared` lists the urgent

@@ -237,7 +237,7 @@ export const SITE_LIVENESS_MAX_PASS_GAP_MS = 45 * 60_000
 /** One answer whose citation or mention changed since the previous sweep. */
 type SignalTransition = WebhookPayload['transitions'][number] & { location: string | null }
 
-type AnyWebhookPayload = WebhookPayload | InsightWebhookPayload | ReviewWebhookPayload | RatingWebhookPayload | UnrecognizedAgentWebhookPayload | SiteHealthIssueWebhookPayload | SentimentWebhookPayload
+type AnyWebhookPayload = WebhookPayload | InsightWebhookPayload | HealthWebhookPayload | ReviewWebhookPayload | RatingWebhookPayload | UnrecognizedAgentWebhookPayload | SiteHealthIssueWebhookPayload | SentimentWebhookPayload
 
 export class Notifier {
   private db: DatabaseClient
@@ -1780,6 +1780,14 @@ export class Notifier {
 
   private async sendWebhook(url: string, payload: AnyWebhookPayload, notificationId: string, projectId: string, webhookSecret: string | null): Promise<boolean> {
     const elapsed = startOutcomeTimer()
+    if ('health' in payload) {
+      payload = {
+        ...payload,
+        eventId: 'evt_' + crypto.createHash('sha256')
+          .update(JSON.stringify([projectId, notificationId, payload.event, payload.health.checkedAt]))
+          .digest('hex'),
+      }
+    }
     // A chat webhook IS a webhook whose body has to look a particular way, so
     // the destination is resolved from the URL rather than declared on the
     // stored notification. Discord and Slack both reject arbitrary JSON;
