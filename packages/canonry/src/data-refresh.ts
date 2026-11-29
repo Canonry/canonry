@@ -1,5 +1,5 @@
 import { createLogger } from './logger.js'
-import { asRecord, describeError, inclusiveDayCount, reportMonthsForDoctor, RunKinds, type RunKind } from '@canonry/canonry-contracts'
+import { asRecord, describeError, formatRunErrorOneLine, inclusiveDayCount, reportMonthsForDoctor, RunKinds, type RunErrorDto, type RunKind } from '@canonry/canonry-contracts'
 import { syncRunClaimKey } from '@canonry/canonry-api-routes'
 
 const log = createLogger('DataRefresh')
@@ -24,6 +24,15 @@ export interface DataRefreshClient {
   triggerGoogleAdsSync(project: string): Promise<unknown>
   /** Queues bounded, read-only Google Tag Manager evidence collection. */
   triggerGtmSync(project: string): Promise<unknown>
+  /** Newest failed run of a kind for the project created since `since` (ISO), or null. Only the run's identity and stored error are read. */
+  latestFailedRun(project: string, kind: RunKind, since: string): Promise<FailedRunSummary | null>
+}
+
+/** The newest failed run of a kind, as a scheduled refresh needs it: its id, its stored error (already parsed), and when it was created. */
+export interface FailedRunSummary {
+  id: string
+  error: RunErrorDto | null
+  createdAt: string
 }
 
 export interface ScheduledSyncClaims {
@@ -66,6 +75,60 @@ function queuedRun(result: unknown): { runId: string | null; runStatus: string |
   }
 }
 
+/** The server error code on a rejection, if it carries one (`CliError.code` is the server's `AppError` code verbatim). */
+function errorCodeOf(reason: unknown): string | null {
+  if (reason !== null && typeof reason === 'object' && 'code' in reason) {
+    const code = (reason as { code?: unknown }).code
+    return typeof code === 'string' ? code : null
+  }
+  return null
+}
+
+/** The HTTP status on a rejection, if it carries one (`CliError.details.httpStatus`, set by `ApiClient.invoke`). */
+function httpStatusOf(reason: unknown): number | null {
+  if (reason !== null && typeof reason === 'object' && 'details' in reason) {
+    const status = (reason as { details?: { httpStatus?: unknown } }).details?.httpStatus
+    return typeof status === 'number' ? status : null
+  }
+  return null
+}
+
+/** Whether the endpoint answered with a 5xx: a real server failure, not a refused request or a transport failure. */
+function isServerError(reason: unknown): boolean {
+  const status = httpStatusOf(reason)
+  return status !== null && status >= 500 && status <= 599
+}
+
+/** Stored error text for a log line, truncated to 300 characters. */
+const MAX_RUN_ERROR_CHARS = 300
+
+function runErrorText(error: RunErrorDto | null): string {
+  const text = error ? formatRunErrorOneLine(error) : 'no error was recorded'
+  return text.slice(0, MAX_RUN_ERROR_CHARS)
+}
+
+/**
+ * The newest failed run of this refresh, or null. Best-effort: a lookup that
+ * throws, or a run created outside the refresh's own window, reads as no run.
+ */
+async function latestFailedRunInWindow(
+  client: DataRefreshClient,
+  projectName: string,
+  kind: RunKind,
+  startedAt: Date,
+  finishedAt: Date,
+): Promise<FailedRunSummary | null> {
+  let run: FailedRunSummary | null
+  try {
+    run = await client.latestFailedRun(projectName, kind, startedAt.toISOString())
+  } catch {
+    return null
+  }
+  if (!run) return null
+  if (run.createdAt < startedAt.toISOString() || run.createdAt > finishedAt.toISOString()) return null
+  return run
+}
+
 /**
  * Refresh every data integration for a project in one shot: GSC, Bing (index
  * coverage and the full data sync), GA,
@@ -80,6 +143,10 @@ function queuedRun(result: unknown): { runId: string | null; runStatus: string |
  * Logs `integration.refreshed` only for a sync that completed before its
  * endpoint answered, `integration.queued` (with the run id) for one that was
  * only accepted, and `integration.refresh-failed` for an endpoint that refused.
+ * An endpoint that refuses because the integration was never connected logs
+ * `integration.skipped` instead, and a synchronous sync that failed
+ * server-side names the run it failed in on its `integration.refresh-failed`
+ * line (`runId` plus its stored error, truncated to 300 characters).
  */
 export async function refreshAllIntegrations(
   client: DataRefreshClient,
@@ -110,25 +177,42 @@ export async function refreshAllIntegrations(
     }
   }))
 
-  results.forEach((result, idx) => {
-    const { name: integration, completion } = integrations[idx]!
+  const finishedAt = new Date()
+  for (let idx = 0; idx < results.length; idx++) {
+    const result = results[idx]!
+    const { name: integration, kind, completion } = integrations[idx]!
     if (result.status === 'rejected') {
       const reason: unknown = result.reason
+      // Never connected is not a failure: it is the expected state of an
+      // integration the project never set up, so it logs as skipped.
+      if (errorCodeOf(reason) === 'INTEGRATION_NOT_CONNECTED') {
+        log.info('integration.skipped', { projectName, integration, reason: 'not-connected' })
+        continue
+      }
       const message = describeError(reason)
+      // A synchronous sync that failed server-side names the run it failed in.
+      if (completion === 'synchronous' && isServerError(reason)) {
+        const run = await latestFailedRunInWindow(client, projectName, kind, now, finishedAt)
+        if (run) {
+          log.warn('integration.refresh-failed', { projectName, integration, error: message, runId: run.id, runError: runErrorText(run.error) })
+          continue
+        }
+      }
       log.warn('integration.refresh-failed', { projectName, integration, error: message })
-      return
+      continue
     }
     switch (completion) {
       case 'synchronous':
         log.info('integration.refreshed', { projectName, integration })
-        return
+        break
       case 'queued':
         log.info('integration.queued', { projectName, integration, ...queuedRun(result.value) })
-        return
+        break
       default: {
         const _exhaustive: never = completion
-        return _exhaustive
+        void _exhaustive
+        break
       }
     }
-  })
+  }
 }

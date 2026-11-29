@@ -54,6 +54,7 @@ import { detectAgentRuntime, normalizeAgentSlug, USAGE_TELEMETRY_HEADERS, type O
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from './cli-error.js'
 import { loadConfig } from './config.js'
 import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redactRequestTarget } from './client-reliability.js'
+import type { FailedRunSummary } from './data-refresh.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { getApiV1ProjectsByNameSchedules, getApiV1NotificationsEvents } from '@canonry/canonry-api-client'
 import type { LogQuery, OperationalLogListDto, NotificationEvent } from '@canonry/canonry-contracts'
@@ -78,6 +79,7 @@ import type {
   ProjectUpsertRequest,
   ProjectPatchRequest,
   RunDto,
+  RunKind,
   RunsAttentionDto,
   RunDetailDto,
   MeasurementPlanInput,
@@ -2527,6 +2529,18 @@ export class ApiClient {
         query: { limit, kind, status, excludeKind, excludeKinds, since } as GetApiV1ProjectsByNameRunsData['query'],
       }),
     )
+  }
+
+  /**
+   * Newest failed run of a kind for the project created since `since` (ISO),
+   * or null. The runs list answers newest-first under a limit, so the first
+   * row is the one a scheduled refresh names on its failed line.
+   */
+  async latestFailedRun(project: string, kind: RunKind, since: string): Promise<FailedRunSummary | null> {
+    const runs = await this.listRuns(project, 1, kind, 'failed', undefined, undefined, since)
+    const run = runs[0]
+    if (!run) return null
+    return { id: run.id, error: run.error ?? null, createdAt: run.createdAt }
   }
 
   /**
