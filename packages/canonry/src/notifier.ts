@@ -1,4 +1,4 @@
-import { deliverReviewEvent, drainReviewDeliveries, dueReviewDeliveryProjects, reviewEventId } from './review-webhook-delivery.js'
+import { deliverReviewEvent, drainReviewDeliveries, dueReviewDeliveryProjects, healthEventId, reviewEventId } from './review-webhook-delivery.js'
 import { eq, desc, and, inArray, or, isNull } from 'drizzle-orm'
 import { deliverWebhook, webhookUserAgent, isScopedRun, measurementRunCompleteness, notProbeRun, notScopedRun, readAdvancedSignalTransitions, SentimentService, readQueryClasses, redactNotificationUrl, resolveDestination, resolveWebhookTarget, snapshotMentionObserver, toAlertView, webhookOutcomeTarget, webhookResponseReason, webhookTargetRefusalReason } from '@canonry/canonry-api-routes'
 import type { AdvancedSignalTransition, AdvancedSignalTransitions, SentimentInstallState } from '@canonry/canonry-api-routes'
@@ -727,7 +727,10 @@ export class Notifier {
       let accepted = 0
       for (const notif of urgentNotifs) {
         const config = notif.config as { url: string }
-        if (await this.sendWebhook(config.url, urgentPayload as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) accepted += 1
+        // One clone per webhook: each destination gets its own event id, and
+        // sendWebhook retries that clone unchanged.
+        const payload = { ...urgentPayload, eventId: healthEventId(projectId, notif.id, urgentEvent, now) }
+        if (await this.sendWebhook(config.url, payload as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) accepted += 1
       }
       if (accepted > 0) {
         recordUrgentReceipts(urgentReceipts, group.subscribers, formatUrgentBreaches(urgentSettled) || null)
@@ -784,7 +787,10 @@ export class Notifier {
     for (const notif of notifs) {
       const config = notif.config as { url: string; events?: string[] }
       if (!config.url) continue
-      if (await this.sendWebhook(config.url, payload as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) delivered += 1
+      // One clone per webhook: each destination gets its own event id, and
+      // sendWebhook retries that clone unchanged.
+      const deliveryPayload = { ...payload, eventId: healthEventId(projectId, notif.id, event, now) }
+      if (await this.sendWebhook(config.url, deliveryPayload as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) delivered += 1
     }
     if (delivered > 0) {
       this.db.update(doctorHealthState)
@@ -937,7 +943,10 @@ export class Notifier {
       let delivered = 0
       for (const notif of notifs) {
         const config = notif.config as { url: string }
-        if (await this.sendWebhook(config.url, payloadFor(event) as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) {
+        // One clone per webhook: each destination gets its own event id, and
+        // sendWebhook retries that clone unchanged.
+        const payload = { ...payloadFor(event), eventId: healthEventId(projectId, notif.id, event, checkedAt) }
+        if (await this.sendWebhook(config.url, payload as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) {
           delivered += 1
           generalAccepted.add(notif.id)
         }
@@ -955,7 +964,10 @@ export class Notifier {
       let accepted = [...generalIds].filter(id => generalAccepted.has(id)).length
       for (const notif of urgentNotifs) {
         const config = notif.config as { url: string }
-        if (await this.sendWebhook(config.url, payloadFor(urgentEvent) as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) accepted += 1
+        // One clone per webhook: each destination gets its own event id, and
+        // sendWebhook retries that clone unchanged.
+        const payload = { ...payloadFor(urgentEvent), eventId: healthEventId(projectId, notif.id, urgentEvent, checkedAt) }
+        if (await this.sendWebhook(config.url, payload as unknown as WebhookPayload, notif.id, projectId, notif.webhookSecret ?? null)) accepted += 1
       }
       if (accepted > 0) {
         recordUrgentReceipts(urgentReceipts, group.subscribers, group.settled)

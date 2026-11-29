@@ -81,6 +81,21 @@ export function reviewEventId(
     ])
   )
 }
+
+/**
+ * Stable identity for one health webhook delivery: identical on every retry
+ * of the delivery, different for a later pass (a new `checkedAt`) and for
+ * another webhook on the same project (a different `notificationId`). Never
+ * fed `Date.now()` or randomness — the caller passes the pass's `checkedAt`.
+ */
+export function healthEventId(
+  projectId: string,
+  notificationId: string,
+  event: string,
+  checkedAt: string,
+): string {
+  return 'evt_' + hash([projectId, notificationId, event, checkedAt])
+}
 type ReviewDeliveryOptions = {
   db: DatabaseClient
   projectId: string
