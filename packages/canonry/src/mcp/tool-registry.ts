@@ -1,3 +1,4 @@
+import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
@@ -1942,6 +1943,21 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/status'],
     handler: (client, input) => client.getStatus({ project: input.project, problems: input.problems }),
+  }),
+  defineTool({
+    name: 'canonry_answerability',
+    title: 'Check which data can answer a question',
+    description: 'Read this before answering a question that may need data Canonry does not have. Lists each evidence signal for the project (AI answers, sentiment, Search Console, GA4, Bing, server-side traffic, Business Profile, Agent Readiness, SEO estimates, backlinks, ChatGPT ads, Google Ads, Tag Manager) with what it answers, its state (ready, stale, failing, empty, not-set-up), the dates it holds, the tools that read it and the next step when it is not ready. Pass from and to (YYYY-MM-DD) to see how much of a period each signal covers. Answer only from signals that are ready and cover the period; when none covers the question, say what is missing instead of estimating. Stored data only: no provider call.',
+    access: 'read',
+    tier: 'core',
+    inputSchema: answerabilityQuerySchema.safeExtend({ project: projectNameSchema }),
+    outputSchema: answerabilityDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/answerability'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getAnswerability(project, query)
+    },
   }),
   defineTool({
     name: 'canonry_project_export',
