@@ -941,6 +941,8 @@ not write to the active config. Never print the secret.
 
 ### Backlinks
 
+`src/commands/answerability.ts` — `canonry answerability <project> [--from --to] [--signal <id>]...`: prints `GET /projects/:name/answerability` per signal (state, what it answers, stored range, period coverage, why, next step, read-with tools, notes). `--format json` is the API object; `jsonl` prints one signal per line with `requestedPeriod`. Input is validated with `answerabilityQuerySchema` before the call, so half a period is a usage error.
+
 `src/commands/backlinks.ts` — Common Crawl backlink commands: `backlinks install`, `doctor`, `status`, `sync`, `list`, `sources`, `extract`, `releases`, `cache prune`. Historical source filters remain readable, but no non-Common-Crawl ingestion runs.
 
 - `src/commoncrawl-sync.ts`: `executeReleaseSync` — workspace-level Common Crawl release download + DuckDB query job

@@ -1,3 +1,5 @@
+import type { AnswerabilityDto, AnswerabilityQuery } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameAnswerability } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameRunPreview, getApiV1ProjectsByNameSetup } from '@canonry/canonry-api-client'
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
 import type { BingSubmitSitemapResponseDto, SitemapCoverageResponseDto, BingCrawlStatsResponseDto, BingFetchedUrlsResponseDto, BingKeywordDemandResponseDto, BingKeywordResearchResponseDto, BingLinksResponseDto, BingPageQueriesResponseDto, BingPageTotalsResponseDto, BingQueryHistoryResponseDto, BingQueryPagesResponseDto, BingQueryTotalsResponseDto, BingSiteResponseDto, BingSitemapsResponseDto, BingTrafficResponseDto, BingUrlChildrenResponseDto, BingUrlTrafficResponseDto } from '@canonry/canonry-contracts'
@@ -1443,6 +1445,15 @@ export class ApiClient {
 
   async getMcpProfile(): Promise<McpProfileDto> {
     return this.invoke<McpProfileDto>(() => getApiV1McpProfile({ client: this.heyClient }))
+  }
+
+  /** Which stored evidence can answer a question about the project, for which dates. */
+  async getAnswerability(project: string, query: AnswerabilityQuery = {}): Promise<AnswerabilityDto> {
+    return this.invoke<AnswerabilityDto>(() => getApiV1ProjectsByNameAnswerability({
+      client: this.heyClient,
+      path: { name: project },
+      query: { from: query.from, to: query.to, signals: query.signals?.join(',') },
+    }))
   }
 
   async getStatus(opts?: { project?: string; problems?: boolean }): Promise<InstanceStatusDto> {

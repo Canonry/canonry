@@ -7686,6 +7686,24 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/answerability',
+    summary: 'Check which stored evidence can answer a question',
+    description: 'Lists each evidence signal Canonry can hold for the project (AI answers, sentiment, Search Console, GA4, Bing, server-side traffic, Business Profile, Agent Readiness, SEO estimates, backlinks, ChatGPT ads, Google Ads, Tag Manager) with what it answers, whether it is set up and current (`ready`, `stale`, `failing`, `empty`, `not-set-up`), the dates it holds, the MCP tools that read it, and the next step when it is not ready. With `from` and `to`, each signal also says how much of that period it covers: a daily series names the missing days, a series of checks counts the checks inside it. Read from stored data only: no provider call, doctor check or write. Connection and sync state come from the same readers as `GET /status`. A question no listed signal covers has no Canonry data.',
+    tags: ['status'],
+    parameters: [
+      nameParameter,
+      { name: 'from', in: 'query', description: 'First day of the period, YYYY-MM-DD, inclusive. Requires `to`.', schema: stringSchema },
+      { name: 'to', in: 'query', description: 'Last day of the period, YYYY-MM-DD, inclusive. Requires `from`.', schema: stringSchema },
+      { name: 'signals', in: 'query', description: 'Comma-separated signal ids to return; every signal when omitted.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Answerability returned.', 'AnswerabilityDto'),
+      400: errorResponse('Invalid period or unknown signal.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/doctor',
     summary: 'Run project health checks',
     description:

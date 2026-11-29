@@ -69,6 +69,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'agent-readiness.subgraph': 'stored',
   'agent-readiness.trend': 'stored',
   'analytics': 'stored',
+  'answerability': 'stored',
   'apply': 'write',
   'backfill': 'write',
   'backfill.ai-referral-paths': 'write',

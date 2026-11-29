@@ -73,6 +73,7 @@ const expectedToolNames = [
   'canonry_search',
   'canonry_doctor',
   'canonry_status',
+  'canonry_answerability',
   'canonry_project_export',
   'canonry_results_clear',
   'canonry_project_history',
@@ -882,7 +883,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(240)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(241)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     const readNames = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name)
@@ -902,6 +903,7 @@ describe('MCP tool registry', () => {
       'canonry_search',
       'canonry_doctor',
       'canonry_status',
+      'canonry_answerability',
       'canonry_settings_get',
       'canonry_key_self',
       'canonry_apply_config',
@@ -1564,6 +1566,7 @@ describe('Dynamic tool catalog', () => {
       'canonry_search',
       'canonry_doctor',
       'canonry_status',
+      'canonry_answerability',
       'canonry_settings_get',
       'canonry_key_self',
       'canonry_apply_config',
