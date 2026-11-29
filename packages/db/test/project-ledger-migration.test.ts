@@ -1,0 +1,338 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { eq, sql } from 'drizzle-orm'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import {
+  createClient,
+  migrate,
+  MIGRATION_VERSIONS,
+  ProjectLedgerAttemptConflict,
+  ProjectLedgerReceiptConflict,
+  ProjectLedgerRepository,
+  projectLedgerAttempts,
+  projects,
+  runs,
+  type DatabaseClient,
+  type RecordProjectLedgerAttemptInput,
+} from '../src/index.js'
+import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
+
+// v226 adds the durable ledger for billable provider attempts (#1568): one
+// row per attempt, integer micro-USD costs, receipts that supersede estimates,
+// and replay protection. The project link is deliberately not a foreign key,
+// so a project's charges survive its deletion and never move to a project
+// recreated under the same name.
+
+const LEDGER_VERSION = 226
+const NOW = '2026-11-29T00:00:00.000Z'
+const LATER = '2026-11-29T00:01:00.000Z'
+
+const UNITS = { inputTokens: 100, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 50, searchCount: 0 }
+
+function tempDb(versions = MIGRATION_VERSIONS): { db: DatabaseClient; dbPath: string } {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-ledger-'))
+  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+  const dbPath = path.join(tmpDir, 'test.db')
+  const db = createClient(dbPath)
+  migrate(db, versions)
+  return { db, dbPath }
+}
+
+function columns(db: DatabaseClient, table: string): Array<{ name: string; notnull: number; dflt_value: string | null; pk: number }> {
+  return db.all(sql.raw(`PRAGMA table_info('${table}')`)) as Array<{ name: string; notnull: number; dflt_value: string | null; pk: number }>
+}
+
+function seedProject(db: DatabaseClient, name = 'acme'): { projectId: string } {
+  const projectId = crypto.randomUUID()
+  db.insert(projects).values({
+    id: projectId, name, displayName: name, canonicalDomain: 'example.com',
+    country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
+  }).run()
+  return { projectId }
+}
+
+function attemptInput(overrides: Partial<RecordProjectLedgerAttemptInput> & { projectId: string | null }): RecordProjectLedgerAttemptInput {
+  return {
+    id: crypto.randomUUID(),
+    projectId: overrides.projectId,
+    fundingSource: 'project-budget',
+    feature: 'sweep',
+    trigger: 'manual',
+    provider: 'claude',
+    model: 'claude-sonnet-4-6',
+    attemptedAt: NOW,
+    units: { ...UNITS },
+    priceSource: 'default',
+    cost: { basis: 'estimated', amountMicros: 1500, coverage: 'full' },
+    now: NOW,
+    ...overrides,
+  }
+}
+
+describe('project ledger storage (v226)', () => {
+  it('is the newest migration version', () => {
+    expect(MIGRATION_VERSIONS.find(mv => mv.version === LEDGER_VERSION)?.name).toBe('project-ledger-attempts')
+  })
+
+  it('creates the ledger table with the documented columns', () => {
+    const { db } = tempDb()
+    const ledgerColumns = columns(db, 'project_ledger_attempts')
+    expect(ledgerColumns.map(column => column.name)).toEqual([
+      'id', 'project_id', 'funding_source', 'feature', 'trigger', 'provider', 'model', 'attempted_at',
+      'units', 'currency', 'price_source', 'cost_basis', 'cost_coverage', 'estimated_cost_micros',
+      'receipt_cost_micros', 'receipt_key', 'settled_at', 'reserved_micros', 'retry_of', 'revision',
+      'created_at', 'updated_at',
+    ])
+    expect(ledgerColumns.find(column => column.name === 'id')).toMatchObject({ pk: 1, notnull: 0 })
+    expect(ledgerColumns.find(column => column.name === 'project_id')).toMatchObject({ notnull: 0 })
+    expect(ledgerColumns.find(column => column.name === 'currency')).toMatchObject({ notnull: 1, dflt_value: "'USD'" })
+    expect(ledgerColumns.find(column => column.name === 'reserved_micros')).toMatchObject({ notnull: 1, dflt_value: '0' })
+    expect(ledgerColumns.find(column => column.name === 'revision')).toMatchObject({ notnull: 1, dflt_value: '1' })
+    expect(ledgerColumns.find(column => column.name === 'receipt_key')).toMatchObject({ notnull: 0 })
+    expect(ledgerColumns.find(column => column.name === 'retry_of')).toMatchObject({ notnull: 0 })
+  })
+
+  it('upgrades a v225 database without touching existing rows', () => {
+    const { db } = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < LEDGER_VERSION))
+    const projectId = 'legacy-project'
+    const runId = 'legacy-run'
+    insertLegacyProject(db, { id: projectId, createdAt: NOW })
+    insertLegacyRow(db, 'runs', { id: runId, project_id: projectId, status: 'completed', created_at: NOW })
+    insertLegacyRow(db, 'query_snapshots', {
+      id: 'legacy-snapshot', run_id: runId, query_text: 'best widgets', provider: 'claude', citation_state: 'not-cited', created_at: NOW,
+    })
+
+    migrate(db)
+
+    expect(db.select({ modes: projects.providerDispatchModes }).from(projects).where(eq(projects.id, projectId)).get())
+      .toEqual({ modes: {} })
+    expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ id: runId, projectId })
+    expect(db.select().from(projectLedgerAttempts).all()).toEqual([])
+  })
+
+  it('acceptance 1: estimate 1,500 settles at 1,200, replays, then a 300 retry totals 1,500 across two attempts', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+
+    const first = repo.recordAttempt(attemptInput({ projectId }))
+    expect(first.cost).toEqual({ basis: 'estimated', amountMicros: 1500, coverage: 'full' })
+
+    const settled = repo.settleAttempt({
+      attemptId: first.id, receiptKey: 'rcpt-1', receiptCostMicros: 1200, settledAt: LATER, now: LATER,
+    })
+    expect(settled).toMatchObject({
+      receiptCostMicros: 1200, receiptKey: 'rcpt-1', settledAt: LATER, reservedMicros: 0, revision: 2,
+    })
+    expect(settled.cost).toEqual({ basis: 'reported', amountMicros: 1200, coverage: 'full' })
+    expect(settled.estimatedCostMicros).toBe(1500)
+
+    const replayed = repo.settleAttempt({
+      attemptId: first.id, receiptKey: 'rcpt-1', receiptCostMicros: 1200, settledAt: LATER, now: '2026-11-29T00:02:00.000Z',
+    })
+    expect(replayed).toEqual(settled)
+
+    const retry = repo.recordRetry({
+      ...attemptInput({ projectId, cost: { basis: 'estimated', amountMicros: 300, coverage: 'full' } }),
+      retryOf: first.id,
+    })
+    expect(retry.retryOf).toBe(first.id)
+
+    expect(repo.listProjectAttempts(projectId)).toHaveLength(2)
+    expect(repo.summarizeProject(projectId)).toEqual({
+      projectId, attempts: 2, reportedMicros: 1200, estimatedMicros: 300,
+      reservedMicros: 0, unknownAttempts: 0, totalMicros: 1500, coverage: 'full',
+    })
+  })
+
+  it('acceptance 2: charges and liabilities survive migration, results clear, restart, and a same-name recreate', () => {
+    const { db, dbPath } = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < LEDGER_VERSION))
+    const legacyProjectId = 'legacy-project'
+    insertLegacyProject(db, { id: legacyProjectId, name: 'acme', createdAt: NOW })
+    insertLegacyRow(db, 'runs', { id: 'legacy-run', project_id: legacyProjectId, status: 'completed', created_at: NOW })
+    migrate(db)
+
+    const repo = new ProjectLedgerRepository(db)
+    const attempt = repo.recordAttempt(attemptInput({ projectId: legacyProjectId, reservedMicros: 500 }))
+
+    // Clear run history, as POST /projects/:name/results/clear does: only the runs go.
+    db.delete(runs).where(eq(runs.id, 'legacy-run')).run()
+    expect(repo.readAttempt(attempt.id)).toMatchObject({ id: attempt.id })
+
+    // Restart: close and reopen the same file.
+    db.$client.close()
+    const db2 = createClient(dbPath)
+    try {
+      migrate(db2)
+      const repo2 = new ProjectLedgerRepository(db2)
+      expect(repo2.readAttempt(attempt.id)).toMatchObject({ id: attempt.id })
+
+      // Recreate a different project with the same name.
+      db2.delete(projects).where(eq(projects.id, legacyProjectId)).run()
+      const { projectId: newProjectId } = seedProject(db2, 'acme')
+      expect(newProjectId).not.toBe(legacyProjectId)
+
+      expect(repo2.listProjectAttempts(legacyProjectId)).toHaveLength(1)
+      expect(repo2.summarizeProject(legacyProjectId)).toMatchObject({
+        attempts: 1, estimatedMicros: 1500, reservedMicros: 500, totalMicros: 1500,
+      })
+      expect(repo2.listProjectAttempts(newProjectId)).toEqual([])
+      expect(repo2.summarizeProject(newProjectId)).toMatchObject({ attempts: 0, totalMicros: 0 })
+    } finally {
+      db2.$client.close()
+    }
+  })
+
+  it('acceptance 3: an unknown amount and a provider-confirmed zero read back distinctly', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+
+    const unknown = repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'unknown', amountMicros: null, coverage: 'unknown' },
+    }))
+    const zero = repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'reported', amountMicros: 0, coverage: 'full' },
+    }))
+
+    expect(unknown.cost).toEqual({ basis: 'unknown', amountMicros: null, coverage: 'unknown' })
+    expect(zero.cost).toEqual({ basis: 'reported', amountMicros: 0, coverage: 'full' })
+    expect(zero.settledAt).toBe(NOW)
+    expect(repo.readAttempt(unknown.id)?.cost).toEqual({ basis: 'unknown', amountMicros: null, coverage: 'unknown' })
+    expect(repo.readAttempt(zero.id)?.cost).toEqual({ basis: 'reported', amountMicros: 0, coverage: 'full' })
+  })
+
+  it('stores install work with no project', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    repo.recordAttempt(attemptInput({ projectId: null }))
+    expect(repo.listProjectAttempts(null)).toHaveLength(1)
+    expect(repo.summarizeProject(null)).toMatchObject({ attempts: 1, totalMicros: 1500 })
+  })
+
+  it('replays an identical record and conflicts on a different payload for the same id', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const input = attemptInput({ projectId })
+
+    const first = repo.recordAttempt(input)
+    expect(repo.recordAttempt(input)).toEqual(first)
+    expect(repo.listProjectAttempts(projectId)).toHaveLength(1)
+
+    expect(() => repo.recordAttempt({
+      ...input, cost: { basis: 'estimated', amountMicros: 999, coverage: 'full' },
+    })).toThrow(ProjectLedgerAttemptConflict)
+  })
+
+  it('refuses a replayed receipt key on another attempt and a different key after settlement', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const first = repo.recordAttempt(attemptInput({ projectId }))
+    const second = repo.recordAttempt(attemptInput({ projectId }))
+    repo.settleAttempt({ attemptId: first.id, receiptKey: 'rcpt-1', receiptCostMicros: 1200, settledAt: LATER, now: LATER })
+
+    expect(() => repo.settleAttempt({
+      attemptId: second.id, receiptKey: 'rcpt-1', receiptCostMicros: 1200, settledAt: LATER, now: LATER,
+    })).toThrow(ProjectLedgerReceiptConflict)
+    expect(() => repo.settleAttempt({
+      attemptId: first.id, receiptKey: 'rcpt-2', receiptCostMicros: 1200, settledAt: LATER, now: LATER,
+    })).toThrow(ProjectLedgerReceiptConflict)
+  })
+
+  it('settles an unknown attempt with its receipt', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const unknown = repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'unknown', amountMicros: null, coverage: 'unknown' },
+    }))
+    const settled = repo.settleAttempt({
+      attemptId: unknown.id, receiptKey: 'rcpt-9', receiptCostMicros: 700, settledAt: LATER, now: LATER,
+    })
+    expect(settled.cost).toEqual({ basis: 'reported', amountMicros: 700, coverage: 'full' })
+    expect(repo.summarizeProject(projectId)).toMatchObject({ reportedMicros: 700, unknownAttempts: 0 })
+  })
+
+  it('refuses retries of retries, cross-project retries, and retries of unknown attempts', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const { projectId: otherProjectId } = seedProject(db, 'other')
+    const first = repo.recordAttempt(attemptInput({ projectId }))
+    const retry = repo.recordRetry({ ...attemptInput({ projectId }), retryOf: first.id })
+
+    expect(() => repo.recordRetry({ ...attemptInput({ projectId }), retryOf: retry.id })).toThrow(/never retried/i)
+    expect(() => repo.recordRetry({ ...attemptInput({ projectId: otherProjectId }), retryOf: first.id })).toThrow(/same project/i)
+    expect(() => repo.recordRetry({ ...attemptInput({ projectId }), retryOf: 'no-such-attempt' })).toThrow(/unknown attempt/i)
+  })
+
+  it('refuses records against unknown projects and reported records with a reservation', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    expect(() => repo.recordAttempt(attemptInput({ projectId: 'no-such-project' }))).toThrow(/unknown project/i)
+    expect(() => repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'reported', amountMicros: 100, coverage: 'full' }, reservedMicros: 50,
+    }))).toThrow(/no reservation/i)
+  })
+
+  it('releases a reservation once, and settling consumes it', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+
+    const held = repo.recordAttempt(attemptInput({ projectId, reservedMicros: 500 }))
+    const released = repo.releaseReservation({ attemptId: held.id, now: '2026-11-29T00:02:00.000Z' })
+    expect(released).toMatchObject({ reservedMicros: 0, revision: 2 })
+    expect(repo.releaseReservation({ attemptId: held.id, now: '2026-11-29T00:03:00.000Z' }).revision).toBe(2)
+
+    const held2 = repo.recordAttempt(attemptInput({ projectId, reservedMicros: 700 }))
+    const settled = repo.settleAttempt({
+      attemptId: held2.id, receiptKey: 'rcpt-2', receiptCostMicros: 100, settledAt: LATER, now: LATER,
+    })
+    expect(settled.reservedMicros).toBe(0)
+    expect(repo.summarizeProject(projectId)).toMatchObject({ reservedMicros: 0 })
+  })
+
+  it('summarizes the epic release acceptance: $42 reported + $8 estimated + $6 reserved reads $50 used', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'reported', amountMicros: 42_000_000, coverage: 'full' },
+    }))
+    repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'estimated', amountMicros: 8_000_000, coverage: 'full' }, reservedMicros: 6_000_000,
+    }))
+    repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'unknown', amountMicros: null, coverage: 'unknown' },
+    }))
+    expect(repo.summarizeProject(projectId)).toEqual({
+      projectId, attempts: 3, reportedMicros: 42_000_000, estimatedMicros: 8_000_000,
+      reservedMicros: 6_000_000, unknownAttempts: 1, totalMicros: 50_000_000, coverage: 'partial',
+    })
+  })
+
+  it('indexes the ledger by project and retry, and the receipt key uniquely where set', () => {
+    const { db } = tempDb()
+    const indexes = (db.all(sql.raw("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'project_ledger_attempts'")) as Array<{ name: string; sql: string | null }>)
+    const names = indexes.map(row => row.name)
+    expect(names).toEqual(expect.arrayContaining([
+      'idx_project_ledger_attempts_project',
+      'idx_project_ledger_attempts_retry',
+      'idx_project_ledger_attempts_receipt_key',
+    ]))
+    expect(indexes.find(row => row.name === 'idx_project_ledger_attempts_receipt_key')?.sql)
+      .toContain('WHERE receipt_key IS NOT NULL')
+
+    const indexColumns = (name: string): string[] =>
+      (db.all(sql.raw(`PRAGMA index_info('${name}')`)) as Array<{ name: string }>).map(row => row.name)
+    expect(indexColumns('idx_project_ledger_attempts_project')).toEqual(['project_id'])
+    expect(indexColumns('idx_project_ledger_attempts_retry')).toEqual(['retry_of'])
+    expect(indexColumns('idx_project_ledger_attempts_receipt_key')).toEqual(['receipt_key'])
+  })
+})
