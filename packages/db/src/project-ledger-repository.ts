@@ -125,7 +125,8 @@ function toAttemptDto(row: LedgerRow): ProjectLedgerAttempt {
  * and the record-time amounts are compared; coverage and the reservation may
  * evolve through settlement, so they are not part of the comparison. A row
  * recorded as an estimate and later settled still replays as the same
- * estimate; a row recorded as unknown no longer matches once it settles.
+ * estimate; a row recorded as unknown replays as the settled row once it
+ * settles, because the unknown record carries no amount to contradict.
  */
 function isSameRecord(row: LedgerRow, input: RecordProjectLedgerAttemptInput, retryOf: string | null): boolean {
   if (row.projectId !== input.projectId
@@ -138,7 +139,7 @@ function isSameRecord(row: LedgerRow, input: RecordProjectLedgerAttemptInput, re
     || !isDeepStrictEqual(row.units, input.units)
     || row.priceSource !== input.priceSource
     || row.retryOf !== retryOf) return false
-  if (input.cost.basis === CostBases.unknown) return row.estimatedCostMicros === null && row.receiptCostMicros === null
+  if (input.cost.basis === CostBases.unknown) return row.estimatedCostMicros === null
   if (input.cost.basis === CostBases.estimated) return row.estimatedCostMicros === input.cost.amountMicros
   return row.receiptCostMicros === input.cost.amountMicros && row.estimatedCostMicros === null
 }
@@ -177,13 +178,16 @@ export class ProjectLedgerRepository {
     if (cost.basis === CostBases.reported && reservedMicros !== 0) {
       throw new Error('A reported project ledger attempt carries no reservation')
     }
-    if (input.projectId !== null) requireProject(tx, input.projectId)
 
+    // A replay is answered from the durable row before any project check, so
+    // a recorded attempt still replays after its project is deleted; only a
+    // genuinely new attempt for a deleted project is refused below.
     const existing = tx.select().from(projectLedgerAttempts).where(eq(projectLedgerAttempts.id, input.id)).get()
     if (existing) {
       if (isSameRecord(existing, input, retryOf)) return toAttemptDto(existing)
       throw new ProjectLedgerAttemptConflict(input.id)
     }
+    if (input.projectId !== null) requireProject(tx, input.projectId)
 
     const row = tx.insert(projectLedgerAttempts).values({
       id: input.id,
@@ -228,7 +232,12 @@ export class ProjectLedgerRepository {
       const row = tx.select().from(projectLedgerAttempts).where(eq(projectLedgerAttempts.id, input.attemptId)).get()
       if (!row) throw new Error(`Project ledger attempt not found: ${input.attemptId}`)
       if (row.receiptCostMicros !== null) {
-        if (row.receiptKey === input.receiptKey) return toAttemptDto(row)
+        if (row.receiptKey === input.receiptKey) {
+          if (row.receiptCostMicros !== input.receiptCostMicros) {
+            throw new ProjectLedgerReceiptConflict(`Receipt ${input.receiptKey} for project ledger attempt ${input.attemptId} was already settled at a different amount`)
+          }
+          return toAttemptDto(row)
+        }
         throw new ProjectLedgerReceiptConflict(`Project ledger attempt ${input.attemptId} is already settled under a different receipt`)
       }
       try {
