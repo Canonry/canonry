@@ -489,13 +489,23 @@ function normalizeConversionTrackingContractWrite(
 }
 
 function requiredCredential(
+  app: FastifyInstance,
   opts: GoogleMarketingRoutesOptions,
   project: GoogleMarketingProjectRef,
   provider: GoogleMarketingProvider,
 ): GoogleMarketingStoredCredential {
-  const credential = opts.googleMarketingCredentialStore?.get(project, provider)
+  const credential = requireCredentialStore(opts).get(project, provider)
   if (!credential?.accessToken) {
-    throw integrationNotConnected(`No ${provider === GoogleMarketingProviders['google-ads'] ? 'Google Ads' : 'Google Tag Manager'} OAuth connection is available for this project.`)
+    const label = provider === GoogleMarketingProviders['google-ads'] ? 'Google Ads' : 'Google Tag Manager'
+    const connection = provider === GoogleMarketingProviders['google-ads']
+      ? app.db.select({ id: googleAdsConnections.id }).from(googleAdsConnections)
+        .where(eq(googleAdsConnections.projectId, project.id)).get()
+      : app.db.select({ id: gtmConnections.id }).from(gtmConnections)
+        .where(eq(gtmConnections.projectId, project.id)).get()
+    if (credential || connection) {
+      throw validationError(`Saved ${label} OAuth credentials are unavailable. Reconnect before retrying.`)
+    }
+    throw integrationNotConnected(`No ${label} OAuth connection is available for this project.`)
   }
   return credential
 }
@@ -1779,7 +1789,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     assertNotProjectScoped(request, 'listing Google Ads customers')
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
-    requiredCredential(opts, projectRef, GoogleMarketingProviders['google-ads'])
+    requiredCredential(app, opts, projectRef, GoogleMarketingProviders['google-ads'])
     const reader = requireLiveReader(opts)
     let result: GoogleAdsAccessibleCustomersResponse
     try {
@@ -1795,7 +1805,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     assertNotProjectScoped(request, 'listing Google Tag Manager accounts')
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
-    requiredCredential(opts, projectRef, GoogleMarketingProviders.gtm)
+    requiredCredential(app, opts, projectRef, GoogleMarketingProviders.gtm)
     const reader = requireLiveReader(opts)
     try {
       return gtmAccountsResponseSchema.parse(await reader.listGtmAccounts(projectRef))
@@ -1809,7 +1819,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     assertNotProjectScoped(request, 'listing Google Tag Manager containers')
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
-    requiredCredential(opts, projectRef, GoogleMarketingProviders.gtm)
+    requiredCredential(app, opts, projectRef, GoogleMarketingProviders.gtm)
     const accountId = canonicalizeGtmAccountId(request.params.accountId)
     if (!accountId) throw validationError('Invalid GTM account resource path.')
     const reader = requireLiveReader(opts)
@@ -1825,7 +1835,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     assertNotProjectScoped(request, 'listing Google Tag Manager workspaces')
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
-    requiredCredential(opts, projectRef, GoogleMarketingProviders.gtm)
+    requiredCredential(app, opts, projectRef, GoogleMarketingProviders.gtm)
     const selection = canonicalizeGtmResourceSelection({
       accountId: request.params.accountId,
       containerId: request.params.containerId,
@@ -1904,9 +1914,9 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
     try {
-      requiredCredential(opts, projectRef, GoogleMarketingProviders['google-ads'])
+      requiredCredential(app, opts, projectRef, GoogleMarketingProviders['google-ads'])
     } catch (err) {
-      attempt.failed(err, 'NOT_CONNECTED')
+      attempt.failed(err)
       throw err
     }
     const existing = app.db.select().from(googleAdsConnections)
@@ -1954,9 +1964,9 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
     try {
-      requiredCredential(opts, projectRef, GoogleMarketingProviders.gtm)
+      requiredCredential(app, opts, projectRef, GoogleMarketingProviders.gtm)
     } catch (err) {
-      attempt.failed(err, 'NOT_CONNECTED')
+      attempt.failed(err)
       throw err
     }
     const existing = app.db.select().from(gtmConnections)
@@ -2006,10 +2016,10 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
       throw notImplemented('Google Ads sync is not configured for this deployment.')
     }
     const project = resolveProject(app.db, request.params.name)
-    requiredCredential(opts, asProjectRef(project), GoogleMarketingProviders['google-ads'])
+    requiredCredential(app, opts, asProjectRef(project), GoogleMarketingProviders['google-ads'])
     const connection = app.db.select().from(googleAdsConnections)
       .where(eq(googleAdsConnections.projectId, project.id)).get()
-    if (!connection) throw validationError('Connect Google Ads before starting a sync.')
+    if (!connection) throw integrationNotConnected('Connect Google Ads before starting a sync.')
     const candidateRun = queuedRun(project.id, RunKinds['google-ads-sync'], project.name, opts.claimScheduledSync)
     let run: typeof runs.$inferSelect | typeof candidateRun = candidateRun
     let queued = false
@@ -2041,10 +2051,10 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
       throw notImplemented('Google Tag Manager sync is not configured for this deployment.')
     }
     const project = resolveProject(app.db, request.params.name)
-    requiredCredential(opts, asProjectRef(project), GoogleMarketingProviders.gtm)
+    requiredCredential(app, opts, asProjectRef(project), GoogleMarketingProviders.gtm)
     const connection = app.db.select().from(gtmConnections)
       .where(eq(gtmConnections.projectId, project.id)).get()
-    if (!connection) throw validationError('Connect Google Tag Manager before starting a sync.')
+    if (!connection) throw integrationNotConnected('Connect Google Tag Manager before starting a sync.')
     const candidateRun = queuedRun(project.id, RunKinds['gtm-sync'], project.name, opts.claimScheduledSync)
     let run: typeof runs.$inferSelect | typeof candidateRun = candidateRun
     let queued = false
