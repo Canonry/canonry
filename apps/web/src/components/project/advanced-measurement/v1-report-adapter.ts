@@ -34,6 +34,7 @@ function metric(rate: ReportTarget['mentionCoverage']): AdvancedMeasurementMetri
     ...(rate.unattributed === undefined ? {} : { unattributed: rate.unattributed }),
     ...(rate.unchecked === undefined ? {} : { unchecked: rate.unchecked }),
     ...(rate.excludedNoRetrieval === undefined ? {} : { excludedNoRetrieval: rate.excludedNoRetrieval }),
+    ...(rate.citationNotMeasured === undefined ? {} : { citationNotMeasured: rate.citationNotMeasured }),
   }
 }
 

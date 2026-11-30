@@ -6,7 +6,7 @@ import { providerDispatchModeSchema, type ProviderDispatchMode } from '@canonry/
 const RUN_TRIGGER_USAGE = 'canonry run trigger <project> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
 const RUN_USAGE = 'canonry run <project|--all> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
 const RUN_FILL_USAGE = 'canonry run fill <run-id> [--provider <name>[,<name>]] [--dry-run] [--wait] [--format json]'
-const RUNS_USAGE = 'canonry runs <project> [--limit <n>] [--kind <kind>] [--exclude-kind <kind>] [--exclude-kinds <kind>[,<kind>]]... [--status <status>] [--since <ISO>] [--format json|jsonl]'
+const RUNS_USAGE = 'canonry runs <project> [--limit <n>] [--kind <kind>] [--exclude-kind <kind>] [--exclude-kinds <kind>[,<kind>]]... [--status <status>] [--since <ISO>] [--until <ISO>] [--format json|jsonl]'
 
 const RUN_LIST_USAGE = RUNS_USAGE.replace('canonry runs', 'canonry run list')
 const RUN_LIST_OPTIONS = {
@@ -16,6 +16,7 @@ const RUN_LIST_OPTIONS = {
   'exclude-kinds': multiStringOption(),
   status: stringOption(),
   since: stringOption(),
+  until: stringOption(),
 }
 
 async function listRunsCommand(input: CliCommandInput): Promise<void> {
@@ -29,6 +30,7 @@ async function listRunsCommand(input: CliCommandInput): Promise<void> {
     excludeKinds: getStringArray(input.values, 'exclude-kinds'),
     status: getString(input.values, 'status'),
     since: getString(input.values, 'since'),
+    until: getString(input.values, 'until'),
   })
 }
 
@@ -146,6 +148,16 @@ async function triggerRunCommand(input: CliCommandInput, command: string): Promi
 }
 
 export const RUN_CLI_COMMANDS: readonly CliCommandSpec[] = [
+  {
+    path: ['run', 'preview'],
+    usage: 'canonry run preview <project> [--format json]',
+    access: 'stored',
+    help: 'Preview the next full manual sweep using saved project defaults. Makes no provider calls. Does not preview scoped or forced launches.',
+    run: async (input) => {
+      const { previewRun } = await import('../commands/run.js')
+      await previewRun(requireProject(input, 'run.preview', 'canonry run preview <project> [--format json]'), input.format)
+    },
+  },
   {
     path: ['run', 'show'],
     usage: 'canonry run show <id> [--format json]',

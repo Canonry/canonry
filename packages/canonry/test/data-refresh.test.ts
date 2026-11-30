@@ -1,9 +1,24 @@
-import { describe, expect, test, vi } from 'vitest'
+import Fastify from 'fastify'
+import { eq } from 'drizzle-orm'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
+import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
 
 import { gaRefreshDays, refreshAllIntegrations, type DataRefreshClient } from '../src/data-refresh.js'
-import { RunKinds } from '@canonry/canonry-contracts'
-import { syncRunClaimKey } from '@canonry/canonry-api-routes'
+import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from '../src/cli-error.js'
+import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { apiRoutes, syncRunClaimKey } from '@canonry/canonry-api-routes'
+import { ApiClient } from '../src/client.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
+
+/** A rejection shaped like the production `ApiClient` throws it: the server's code verbatim plus its HTTP status. */
+function codedError(code: string, message: string, httpStatus: number): CliError {
+  return new CliError({
+    code,
+    message,
+    exitCode: httpStatus >= 500 ? EXIT_SYSTEM_ERROR : EXIT_USER_ERROR,
+    details: { httpStatus },
+  })
+}
 
 function makeClient(overrides: Partial<DataRefreshClient> = {}): DataRefreshClient {
   return {
@@ -15,6 +30,7 @@ function makeClient(overrides: Partial<DataRefreshClient> = {}): DataRefreshClie
     triggerAdsSync: vi.fn(async () => ({ runId: 'ads-run', status: 'queued' })),
     triggerGoogleAdsSync: vi.fn(async () => ({ id: 'google-ads-run', status: 'queued' })),
     triggerGtmSync: vi.fn(async () => ({ id: 'gtm-run', status: 'queued' })),
+    latestFailedRun: vi.fn(async () => null),
     ...overrides,
   }
 }
@@ -167,6 +183,157 @@ describe('refreshAllIntegrations', () => {
     expect(byIntegration['bing-sync']).toMatchObject({ action: 'integration.queued', runId: 'bing-sync-run', runStatus: 'queued' })
     expect(entries.filter(entry => entry.action === 'integration.refreshed').map(entry => entry.integration)).toEqual(['ga'])
     expect(entries).toHaveLength(8)
+  })
+
+  test('logs integration.skipped at info for integrations that were never connected, and no refresh-failed', async () => {
+    const entries: LogEntry[] = []
+    const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
+    const client = makeClient({
+      triggerAdsSync: vi.fn(async () => { throw codedError('INTEGRATION_NOT_CONNECTED', 'No ads connection for this project. Run "canonry ads connect" first.', 400) }),
+      triggerGbpSync: vi.fn(async () => { throw codedError('INTEGRATION_NOT_CONNECTED', 'No GBP connection found for this project. Run "canonry gbp connect" first.', 400) }),
+      triggerGoogleAdsSync: vi.fn(async () => { throw codedError('INTEGRATION_NOT_CONNECTED', 'No Google Ads OAuth connection is available for this project.', 400) }),
+      triggerGtmSync: vi.fn(async () => { throw codedError('INTEGRATION_NOT_CONNECTED', 'No Google Tag Manager OAuth connection is available for this project.', 400) }),
+    })
+
+    try {
+      await refreshAllIntegrations(client, 'proj', new Date('2026-09-28T12:00:00Z'))
+    } finally {
+      remove()
+    }
+
+    const skipped = entries.filter(entry => entry.action === 'integration.skipped')
+    expect(skipped).toHaveLength(4)
+    expect(skipped.map(entry => entry.integration)).toEqual(['gbp', 'ads', 'google-ads', 'gtm'])
+    for (const entry of skipped) {
+      expect(entry.level).toBe('info')
+      expect(entry).toMatchObject({ projectName: 'proj', reason: 'not-connected' })
+    }
+    expect(entries.filter(entry => entry.action === 'integration.refresh-failed')).toHaveLength(0)
+    expect(entries).toHaveLength(8)
+  })
+
+  test('names the in-window GA failure even when a later failure arrives before lookup', async () => {
+    const db = createClient(':memory:')
+    migrate(db)
+    const app = Fastify()
+    const entries: LogEntry[] = []
+    const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
+    onTestFinished(async () => {
+      remove()
+      vi.useRealTimers()
+      await app.close()
+      db.$client.close()
+    })
+    const startedAt = '2026-09-28T12:00:00.000Z'
+    const runError = 'GA4 request failed: ' + 'x'.repeat(400)
+    db.insert(projects).values({
+      id: 'proj', name: 'proj', displayName: 'Project', canonicalDomain: 'example.test',
+      country: 'US', language: 'en', providers: [], createdAt: startedAt, updatedAt: startedAt,
+    }).run()
+    const seedFailure = (id: string, createdAt: string) => db.insert(runs).values({
+      id, projectId: 'proj', kind: RunKinds['ga-sync'], status: RunStatuses.failed,
+      trigger: RunTriggers.manual, createdAt, startedAt: createdAt, finishedAt: createdAt,
+      error: JSON.stringify({ message: runError }),
+    }).onConflictDoNothing().run()
+    seedFailure('old-failure', '2026-09-28T11:59:59.999Z')
+    app.addHook('onRequest', async request => {
+      if (request.url.includes('/runs?')) {
+        // The refresh has already captured its end time before this real HTTP read.
+        vi.setSystemTime(new Date('2026-09-28T12:00:02.000Z'))
+        seedFailure('later-manual-failure', '2026-09-28T12:00:02.000Z')
+      }
+    })
+    await app.register(apiRoutes, { db, skipAuth: true })
+    const address = await app.listen({ host: '127.0.0.1', port: 0 })
+    const api = new ApiClient(address, 'test-key', { skipProbe: true })
+    let saveFailure = true
+    const client = makeClient({
+      gaSync: async () => {
+        vi.setSystemTime(new Date('2026-09-28T12:00:01.000Z'))
+        if (saveFailure) seedFailure('refresh-failure', '2026-09-28T12:00:01.000Z')
+        throw codedError('INTERNAL_ERROR', 'An unexpected error occurred', 500)
+      },
+      latestFailedRun: api.latestFailedRun.bind(api),
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(startedAt))
+
+    await refreshAllIntegrations(client, 'proj', new Date(startedAt))
+    expect(entries.find(entry => entry.integration === 'ga')).toMatchObject({
+      action: 'integration.refresh-failed', level: 'warn',
+      error: 'An unexpected error occurred', runId: 'refresh-failure', runError: runError.slice(0, 300),
+    })
+
+    // Without an in-window record, neither the old nor the later failure belongs on this line.
+    db.delete(runs).where(eq(runs.id, 'refresh-failure')).run()
+    saveFailure = false
+    entries.length = 0
+    await refreshAllIntegrations(client, 'proj', new Date(startedAt))
+    const failed = entries.find(entry => entry.integration === 'ga')
+    expect(failed).toMatchObject({ action: 'integration.refresh-failed', level: 'warn', error: 'An unexpected error occurred' })
+    expect(failed).not.toHaveProperty('runId')
+    expect(failed).not.toHaveProperty('runError')
+  })
+
+  test('a real 400 still logs refresh-failed at warn and never looks up a run', async () => {
+    const entries: LogEntry[] = []
+    const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
+    const latestFailedRun = vi.fn(async () => null)
+    const client = makeClient({
+      gaSync: vi.fn(async () => { throw codedError('VALIDATION_ERROR', 'Invalid "only" value "x".', 400) }),
+      latestFailedRun,
+    })
+
+    try {
+      await refreshAllIntegrations(client, 'proj', new Date('2026-09-28T12:00:00.000Z'))
+    } finally {
+      remove()
+    }
+
+    expect(latestFailedRun).not.toHaveBeenCalled()
+    expect(entries.find(entry => entry.integration === 'ga')).toMatchObject({
+      action: 'integration.refresh-failed', level: 'warn', error: 'Invalid "only" value "x".',
+    })
+  })
+
+  test('does not look up a run when a queued integration fails with a 5xx', async () => {
+    const entries: LogEntry[] = []
+    const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
+    const latestFailedRun = vi.fn(async () => null)
+    const client = makeClient({
+      gscSync: vi.fn(async () => { throw codedError('INTERNAL_ERROR', 'boom', 500) }),
+      latestFailedRun,
+    })
+
+    try {
+      await refreshAllIntegrations(client, 'proj', new Date('2026-09-28T12:00:00.000Z'))
+    } finally {
+      remove()
+    }
+
+    expect(latestFailedRun).not.toHaveBeenCalled()
+    expect(entries.find(entry => entry.integration === 'gsc')).toMatchObject({
+      action: 'integration.refresh-failed', level: 'warn', error: 'boom',
+    })
+  })
+
+  test('a failed run lookup keeps today\'s line', async () => {
+    const entries: LogEntry[] = []
+    const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
+    const client = makeClient({
+      gaSync: vi.fn(async () => { throw codedError('INTERNAL_ERROR', 'boom', 500) }),
+      latestFailedRun: vi.fn(async () => { throw new Error('runs list is down') }),
+    })
+
+    try {
+      await refreshAllIntegrations(client, 'proj', new Date('2026-09-28T12:00:00.000Z'))
+    } finally {
+      remove()
+    }
+
+    const failed = entries.find(entry => entry.integration === 'ga')
+    expect(failed).toMatchObject({ action: 'integration.refresh-failed', level: 'warn', error: 'boom' })
+    expect(failed).not.toHaveProperty('runId')
   })
 })
 
