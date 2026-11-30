@@ -38,15 +38,16 @@ function outcomeOf(row: SeoMarketRanking): SeoMarketRankingOutcome {
 
 /**
  * A market-rankings row as the list read returns it: where it landed (`outcome`) and whether
- * a tracked competitor ranks above the site, or ranks while the site is not in the results
- * the search checked (`rivalAhead`).
+ * a tracked competitor ranks above the site, or ranks within the checked `depth` while the
+ * site is not in it (`rivalAhead`). A rival past the checked depth of a partial search keeps
+ * its rank, but is not ahead: the site can rank in the results the search did not check.
  */
 export function marketRankingRow(row: SeoMarketRanking): SeoMarketRankingRow {
   const hasResult = row.searchStatus === SeoMarketRankingSearchStatuses.completed || row.searchStatus === SeoMarketRankingSearchStatuses.partial
   const topCompetitor = hasResult ? [...row.competitors].sort((a, b) => a.rankOrganic - b.rankOrganic || compareText(a.domain, b.domain))[0] ?? null : null
   const best = topCompetitor?.rankOrganic ?? null
   return {
-    ...row, outcome: outcomeOf(row), rivalAhead: best !== null && (row.rankOrganic === null || best < row.rankOrganic),
+    ...row, outcome: outcomeOf(row), rivalAhead: best !== null && (row.rankOrganic === null ? best <= row.depth : best < row.rankOrganic),
     topCompetitor, rankGap: row.rankOrganic === null || best === null ? null : row.rankOrganic - best,
   }
 }

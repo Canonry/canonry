@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SeoAdapterOutcomes, SeoCapabilities, SeoTargetKinds, type SeoAdapterRequest, type SeoMarketRankingContext } from '@canonry/canonry-contracts'
+import {
+  SeoAdapterOutcomes, SeoCapabilities, SeoTargetKinds, countMarketRankings, marketRankingRow, type SeoAdapterRequest, type SeoMarketRankingContext,
+} from '@canonry/canonry-contracts'
 import { createCloroSeoAdapter } from '../src/index.js'
 
 // Redacted shape of a live `POST /v1/monitor/google` answer (mobile, 2 pages), checked 2026-11-18.
@@ -139,6 +141,21 @@ describe('cloro market rankings', () => {
     // Results 4 to 30 are not all proven: page 2 is missing, so the row is partial at depth 3, and cloro's charge stays on the receipt.
     expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.partial, tasks: [{ remoteTaskId: 'request-1', costMicros: 5_600 }] })
     expect(result.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 3 })
+  })
+
+  it('keeps a rival past a missing page, but not as ahead of the site', async () => {
+    // Depth 30: page 1 without the site or a rival, no page 2, and rival.com 24th on page 3.
+    const depth30 = { ...request, search: { ...request.search!, depth: 30 } }
+    const gapped = [organic[0], { position: 24, page: 3, link: 'https://www.rival.com/third', displayedLink: 'https://www.rival.com' }]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(gapped)))
+    const { marketRankings } = (await createCloroSeoAdapter(credentials).execute(depth30)).results
+    const rows = marketRankings.map(marketRankingRow)
+    // The site can rank on page 2, so the rival's rank stays but the order is not known.
+    expect(rows.map(row => [row.marketKey, row.depth, row.outcome, row.topCompetitor, row.rivalAhead])).toEqual([
+      ['uptown', 1, 'partly-checked', { domain: 'rival.com', rankOrganic: 24 }, false],
+      ['downtown', 1, 'partly-checked', { domain: 'rival.com', rankOrganic: 24 }, false],
+    ])
+    expect(countMarketRankings(rows)).toMatchObject({ queries: 2, partlyChecked: 2, rivalAhead: 0 })
   })
 
   it('gives the runner a deadline that covers a whole cloro search', () => {

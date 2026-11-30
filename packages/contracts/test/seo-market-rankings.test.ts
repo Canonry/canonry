@@ -38,6 +38,14 @@ describe('market-ranking rows', () => {
     expect(row('q', rank, { competitors: [...competitors] }).rivalAhead).toBe(ahead)
   })
 
+  it('marks a rival ahead of an unranked site in a partial search only within the checked depth', () => {
+    // Page 1 came back (depth 1), page 2 did not, and a rival ranked 24th on page 3: the site can rank on page 2.
+    const past = row('past the checked depth', null, { ...partial(1), competitors: [{ domain: 'rival.com', rankOrganic: 24 }] })
+    expect(past).toMatchObject({ outcome: 'partly-checked', topCompetitor: { domain: 'rival.com', rankOrganic: 24 }, rankGap: null, rivalAhead: false })
+    expect(row('within the checked depth', null, { ...partial(20), competitors: [{ domain: 'rival.com', rankOrganic: 5 }] }).rivalAhead).toBe(true)
+    expect(row('at the checked depth', null, { ...partial(20), competitors: [{ domain: 'rival.com', rankOrganic: 20 }] }).rivalAhead).toBe(true)
+  })
+
   it('reads a partial search without the site as partly checked, and a rank it did return as that rank', () => {
     expect(row('whole', null)).toMatchObject({ searchStatus: 'completed', depth: 50, outcome: 'not-ranked' })
     // Ranks 31-50 were never checked, so the site is partly checked, never "not in the top 50".
@@ -76,6 +84,12 @@ describe('countMarketRankings', () => {
     // The outcomes partition the rows; needs work is everything off page 1 that came back, a partial page included.
     expect(counts.page1 + counts.ranks11To20 + counts.ranks21Plus + counts.notRanked + counts.partlyChecked + counts.failed + counts.cancelled).toBe(counts.queries)
     expect(counts.needsWork).toBe(counts.ranks11To20 + counts.ranks21Plus + counts.notRanked + counts.partlyChecked)
+  })
+
+  it('leaves a rival past the checked depth of a partial search out of rival ahead', () => {
+    const rival = (rankOrganic: number) => [{ domain: 'rival.com', rankOrganic }]
+    const counts = countMarketRankings([row('past', null, { ...partial(1), competitors: rival(24) }), row('within', null, { ...partial(20), competitors: rival(5) })])
+    expect(counts).toMatchObject({ queries: 2, partlyChecked: 2, needsWork: 2, rivalAhead: 1 })
   })
 
   it('counts nothing for no rows', () => {

@@ -296,7 +296,7 @@ export type SeoMarketRankingOutcome = z.infer<typeof seoMarketRankingOutcomeSche
 /** One market-rankings row as the list read returns it: the stored row, where it landed, and whether a tracked rival ranks ahead. */
 export const seoMarketRankingRowSchema = seoMarketRankingSchema.extend({
   outcome: seoMarketRankingOutcomeSchema,
-  /** A tracked competitor ranks above the target in these results, or ranks while the target is not in them. */
+  /** A tracked competitor ranks above the target in these results, or ranks within the checked `depth` while the target is not in it. */
   rivalAhead: z.boolean(),
   topCompetitor: seoMarketRankingCompetitorSchema.nullable(),
   /** Target position minus the best tracked competitor's position; null if either position is unavailable. */
