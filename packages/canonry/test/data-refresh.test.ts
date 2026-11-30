@@ -1,13 +1,14 @@
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
 
 import { gaRefreshDays, refreshAllIntegrations, type DataRefreshClient } from '../src/data-refresh.js'
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from '../src/cli-error.js'
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, type RunTrigger } from '@canonry/canonry-contracts'
 import { apiRoutes, syncRunClaimKey } from '@canonry/canonry-api-routes'
 import { ApiClient } from '../src/client.js'
+import * as gaIntegration from '../../integration-google-analytics/src/index.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 
 /** A rejection shaped like the production `ApiClient` throws it: the server's code verbatim plus its HTTP status. */
@@ -30,7 +31,7 @@ function makeClient(overrides: Partial<DataRefreshClient> = {}): DataRefreshClie
     triggerAdsSync: vi.fn(async () => ({ runId: 'ads-run', status: 'queued' })),
     triggerGoogleAdsSync: vi.fn(async () => ({ id: 'google-ads-run', status: 'queued' })),
     triggerGtmSync: vi.fn(async () => ({ id: 'gtm-run', status: 'queued' })),
-    latestFailedRun: vi.fn(async () => null),
+    failedRun: vi.fn(async () => null),
     ...overrides,
   }
 }
@@ -212,7 +213,7 @@ describe('refreshAllIntegrations', () => {
     expect(entries).toHaveLength(8)
   })
 
-  test('names the in-window GA failure even when a later failure arrives before lookup', async () => {
+  test('names only the GA failure saved by its response despite competing runs', async () => {
     const db = createClient(':memory:')
     migrate(db)
     const app = Fastify()
@@ -220,68 +221,110 @@ describe('refreshAllIntegrations', () => {
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
     onTestFinished(async () => {
       remove()
+      vi.restoreAllMocks()
       vi.useRealTimers()
       await app.close()
       db.$client.close()
     })
     const startedAt = '2026-09-28T12:00:00.000Z'
     const runError = 'GA4 request failed: ' + 'x'.repeat(400)
-    db.insert(projects).values({
-      id: 'proj', name: 'proj', displayName: 'Project', canonicalDomain: 'example.test',
+    for (const project of ['proj', 'other']) db.insert(projects).values({
+      id: project, name: project, displayName: 'Project', canonicalDomain: `${project}.test`,
       country: 'US', language: 'en', providers: [], createdAt: startedAt, updatedAt: startedAt,
     }).run()
-    const seedFailure = (id: string, createdAt: string) => db.insert(runs).values({
+    const seedFailure = (id: string, createdAt: string, trigger: RunTrigger = RunTriggers.manual) => db.insert(runs).values({
       id, projectId: 'proj', kind: RunKinds['ga-sync'], status: RunStatuses.failed,
-      trigger: RunTriggers.manual, createdAt, startedAt: createdAt, finishedAt: createdAt,
-      error: JSON.stringify({ message: runError }),
+      trigger, createdAt, startedAt: createdAt, finishedAt: createdAt,
+      error: runError,
     }).onConflictDoNothing().run()
     seedFailure('old-failure', '2026-09-28T11:59:59.999Z')
+    vi.spyOn(gaIntegration, 'getAccessToken').mockImplementation(async () => {
+      seedFailure('concurrent-manual-failure', '2026-09-28T12:00:01.500Z')
+      seedFailure('concurrent-scheduled-failure', '2026-09-28T12:00:01.750Z', RunTriggers.scheduled)
+      vi.setSystemTime(new Date('2026-09-28T12:00:01.800Z'))
+      throw new Error(runError)
+    })
     app.addHook('onRequest', async request => {
-      if (request.url.includes('/runs?')) {
-        // The refresh has already captured its end time before this real HTTP read.
+      if (request.url.includes('/runs/')) {
+        // This failure arrives after the refresh captured its end time.
         vi.setSystemTime(new Date('2026-09-28T12:00:02.000Z'))
         seedFailure('later-manual-failure', '2026-09-28T12:00:02.000Z')
       }
     })
-    await app.register(apiRoutes, { db, skipAuth: true })
+    await app.register(apiRoutes, {
+      db, skipAuth: true,
+      ga4CredentialStore: {
+        getConnection: () => ({
+          projectName: 'proj', propertyId: '123', clientEmail: 'test@example.test',
+          privateKey: 'fake-key', createdAt: startedAt, updatedAt: startedAt,
+        }),
+        upsertConnection: connection => connection,
+        deleteConnection: () => false,
+      },
+    })
     const address = await app.listen({ host: '127.0.0.1', port: 0 })
     const api = new ApiClient(address, 'test-key', { skipProbe: true })
-    let saveFailure = true
+    let responseError: unknown
     const client = makeClient({
       gaSync: async () => {
         vi.setSystemTime(new Date('2026-09-28T12:00:01.000Z'))
-        if (saveFailure) seedFailure('refresh-failure', '2026-09-28T12:00:01.000Z')
-        throw codedError('INTERNAL_ERROR', 'An unexpected error occurred', 500)
+        try {
+          return await api.gaSync('proj')
+        } catch (error) {
+          responseError = error
+          throw error
+        }
       },
-      latestFailedRun: api.latestFailedRun.bind(api),
+      failedRun: api.failedRun.bind(api),
     })
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(startedAt))
 
     await refreshAllIntegrations(client, 'proj', new Date(startedAt))
+    const saved = db.select().from(runs).where(and(
+      eq(runs.projectId, 'proj'), eq(runs.kind, RunKinds['ga-sync']),
+      eq(runs.createdAt, '2026-09-28T12:00:01.000Z'),
+    )).get()!
+    expect(saved.status).toBe(RunStatuses.failed)
+    const runId = saved.id
+    expect(responseError).toMatchObject({ code: 'INTERNAL_ERROR', details: { httpStatus: 500, runId } })
     expect(entries.find(entry => entry.integration === 'ga')).toMatchObject({
       action: 'integration.refresh-failed', level: 'warn',
-      error: 'An unexpected error occurred', runId: 'refresh-failure', runError: runError.slice(0, 300),
+      error: 'An unexpected error occurred', runId, runError: runError.slice(0, 300),
     })
 
-    // Without an in-window record, neither the old nor the later failure belongs on this line.
-    db.delete(runs).where(eq(runs.id, 'refresh-failure')).run()
-    saveFailure = false
-    entries.length = 0
-    await refreshAllIntegrations(client, 'proj', new Date(startedAt))
-    const failed = entries.find(entry => entry.integration === 'ga')
-    expect(failed).toMatchObject({ action: 'integration.refresh-failed', level: 'warn', error: 'An unexpected error occurred' })
-    expect(failed).not.toHaveProperty('runId')
-    expect(failed).not.toHaveProperty('runError')
+    // A receipt must still identify this project's failed GA run in the window.
+    const assertUncorrelated = async (reason: unknown) => {
+      entries.length = 0
+      await refreshAllIntegrations(makeClient({
+        gaSync: async () => { throw reason },
+        failedRun: api.failedRun.bind(api),
+      }), 'proj', new Date(startedAt))
+      const failed = entries.find(entry => entry.integration === 'ga')
+      expect(failed).toMatchObject({ action: 'integration.refresh-failed', level: 'warn', error: 'An unexpected error occurred' })
+      expect(failed).not.toHaveProperty('runId')
+      expect(failed).not.toHaveProperty('runError')
+    }
+    for (const invalid of [
+      { projectId: 'other' }, { kind: RunKinds['gsc-sync'] }, { status: RunStatuses.running },
+      { createdAt: '2026-09-28T11:59:59.999Z' }, { createdAt: '2026-09-28T12:00:03.000Z' },
+    ]) {
+      db.update(runs).set({ ...saved, ...invalid }).where(eq(runs.id, runId)).run()
+      await assertUncorrelated(responseError)
+    }
+    db.delete(runs).where(eq(runs.id, runId)).run()
+    await assertUncorrelated(responseError)
+    // Older servers omit a receipt; neither concurrent run is a substitute.
+    await assertUncorrelated(codedError('INTERNAL_ERROR', 'An unexpected error occurred', 500))
   })
 
   test('a real 400 still logs refresh-failed at warn and never looks up a run', async () => {
     const entries: LogEntry[] = []
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
-    const latestFailedRun = vi.fn(async () => null)
+    const failedRun = vi.fn(async () => null)
     const client = makeClient({
       gaSync: vi.fn(async () => { throw codedError('VALIDATION_ERROR', 'Invalid "only" value "x".', 400) }),
-      latestFailedRun,
+      failedRun,
     })
 
     try {
@@ -290,7 +333,7 @@ describe('refreshAllIntegrations', () => {
       remove()
     }
 
-    expect(latestFailedRun).not.toHaveBeenCalled()
+    expect(failedRun).not.toHaveBeenCalled()
     expect(entries.find(entry => entry.integration === 'ga')).toMatchObject({
       action: 'integration.refresh-failed', level: 'warn', error: 'Invalid "only" value "x".',
     })
@@ -299,10 +342,10 @@ describe('refreshAllIntegrations', () => {
   test('does not look up a run when a queued integration fails with a 5xx', async () => {
     const entries: LogEntry[] = []
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
-    const latestFailedRun = vi.fn(async () => null)
+    const failedRun = vi.fn(async () => null)
     const client = makeClient({
       gscSync: vi.fn(async () => { throw codedError('INTERNAL_ERROR', 'boom', 500) }),
-      latestFailedRun,
+      failedRun,
     })
 
     try {
@@ -311,7 +354,7 @@ describe('refreshAllIntegrations', () => {
       remove()
     }
 
-    expect(latestFailedRun).not.toHaveBeenCalled()
+    expect(failedRun).not.toHaveBeenCalled()
     expect(entries.find(entry => entry.integration === 'gsc')).toMatchObject({
       action: 'integration.refresh-failed', level: 'warn', error: 'boom',
     })
@@ -321,8 +364,8 @@ describe('refreshAllIntegrations', () => {
     const entries: LogEntry[] = []
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
     const client = makeClient({
-      gaSync: vi.fn(async () => { throw codedError('INTERNAL_ERROR', 'boom', 500) }),
-      latestFailedRun: vi.fn(async () => { throw new Error('runs list is down') }),
+      gaSync: vi.fn(async () => { throw new CliError({ code: 'INTERNAL_ERROR', message: 'boom', exitCode: EXIT_SYSTEM_ERROR, details: { httpStatus: 500, runId: 'failed-run' } }) }),
+      failedRun: vi.fn(async () => { throw new Error('run read is down') }),
     })
 
     try {

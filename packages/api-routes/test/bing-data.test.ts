@@ -132,11 +132,18 @@ describe('Bing data routes', () => {
       expect(onSyncRequested).toHaveBeenCalledWith(run.id, projectId)
     })
 
-    it('refuses without a selected site and writes no run row', async () => {
-      connections.set('example.com', { ...connections.get('example.com')!, siteUrl: null })
+    it('distinguishes an unconnected project from a missing site and writes no run row', async () => {
+      const connected = connections.get('example.com')!
+      connections.delete('example.com')
+      const unconnected = await app.inject({ method: 'POST', url: '/projects/test-project/bing/sync' })
+      expect(unconnected.statusCode).toBe(400)
+      expect(unconnected.json<{ code: string }>().code).toBe('INTEGRATION_NOT_CONNECTED')
+
+      connections.set('example.com', { ...connected, siteUrl: null })
       const res = await app.inject({ method: 'POST', url: '/projects/test-project/bing/sync' })
       expect(res.statusCode).toBe(400)
       // This bare app has no API error handler, so Fastify's default envelope carries the message.
+      expect(res.json<{ code: string }>().code).toBe('VALIDATION_ERROR')
       expect(res.json<{ message: string }>().message).toMatch(/set-site/)
       expect(db.select().from(runs).all()).toHaveLength(0)
       expect(onSyncRequested).not.toHaveBeenCalled()

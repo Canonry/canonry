@@ -909,7 +909,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn) {
-      throw validationError('No GSC connection found for this domain. Run "canonry google connect" first.')
+      throw integrationNotConnected('No GSC connection found for this domain. Run "canonry google connect" first.')
     }
 
     const now = new Date().toISOString()
