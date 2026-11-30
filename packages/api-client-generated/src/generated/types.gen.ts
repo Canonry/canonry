@@ -6928,6 +6928,46 @@ export type DoctorReportDto = {
     }>;
 };
 
+export type AnswerabilityDto = {
+    project: string;
+    generatedAt: string;
+    period: {
+        from: string;
+        to: string;
+    } | null;
+    summary: {
+        ready: number;
+        stale: number;
+        failing: number;
+        empty: number;
+        notSetUp: number;
+    };
+    signals: Array<{
+        signal: 'ai-answers' | 'sentiment' | 'search-console' | 'google-analytics' | 'bing' | 'server-traffic' | 'business-profile' | 'agent-readiness' | 'seo-estimates' | 'backlinks' | 'chatgpt-ads' | 'google-ads' | 'tag-manager';
+        label: string;
+        answers: string;
+        state: 'ready' | 'stale' | 'failing' | 'empty' | 'not-set-up';
+        reason: string | null;
+        scope: string | null;
+        stored: {
+            unit: 'day' | 'check';
+            from: string | null;
+            to: string | null;
+            checks: number | null;
+        };
+        lastUpdatedAt: string | null;
+        period: {
+            coverage: 'full' | 'partial' | 'none';
+            checks: number | null;
+            note: string;
+        } | null;
+        nextStep: string | null;
+        readWith: Array<string>;
+        caveats: Array<string>;
+    }>;
+    notCovered: string;
+};
+
 export type InstanceStatusDto = {
     generatedAt: string;
     mcp?: {
@@ -27007,6 +27047,10 @@ export type GetApiV1ProjectsByNameRunsData = {
          * Only return runs created at or after this ISO 8601 timestamp. Omitted means no lower bound.
          */
         since?: string;
+        /**
+         * Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.
+         */
+        until?: string;
     };
     url: '/api/v1/projects/{name}/runs';
 };
@@ -37841,6 +37885,53 @@ export type GetApiV1StatusResponses = {
 };
 
 export type GetApiV1StatusResponse = GetApiV1StatusResponses[keyof GetApiV1StatusResponses];
+
+export type GetApiV1ProjectsByNameAnswerabilityData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * First day of the period, YYYY-MM-DD, inclusive. Requires `to`.
+         */
+        from?: string;
+        /**
+         * Last day of the period, YYYY-MM-DD, inclusive. Requires `from`.
+         */
+        to?: string;
+        /**
+         * Comma-separated signal ids to return; every signal when omitted.
+         */
+        signals?: string;
+    };
+    url: '/api/v1/projects/{name}/answerability';
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityErrors = {
+    /**
+     * Invalid period or unknown signal.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityError = GetApiV1ProjectsByNameAnswerabilityErrors[keyof GetApiV1ProjectsByNameAnswerabilityErrors];
+
+export type GetApiV1ProjectsByNameAnswerabilityResponses = {
+    /**
+     * Answerability returned.
+     */
+    200: AnswerabilityDto;
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityResponse = GetApiV1ProjectsByNameAnswerabilityResponses[keyof GetApiV1ProjectsByNameAnswerabilityResponses];
 
 export type GetApiV1ProjectsByNameDoctorData = {
     body?: never;

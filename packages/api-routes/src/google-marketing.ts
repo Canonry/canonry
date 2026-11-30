@@ -48,6 +48,7 @@ import {
   gtmResourceSelectionRequestSchema,
   gtmWorkspaceListResponseSchema,
   hostOf,
+  integrationNotConnected,
   notFound,
   notImplemented,
   providerError,
@@ -494,7 +495,7 @@ function requiredCredential(
 ): GoogleMarketingStoredCredential {
   const credential = opts.googleMarketingCredentialStore?.get(project, provider)
   if (!credential?.accessToken) {
-    throw validationError(`No ${provider === GoogleMarketingProviders['google-ads'] ? 'Google Ads' : 'Google Tag Manager'} OAuth connection is available for this project.`)
+    throw integrationNotConnected(`No ${provider === GoogleMarketingProviders['google-ads'] ? 'Google Ads' : 'Google Tag Manager'} OAuth connection is available for this project.`)
   }
   return credential
 }

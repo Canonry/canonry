@@ -277,6 +277,7 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/search',
   'GET /api/v1/mcp/profile',
   'GET /api/v1/status',
+  'GET /api/v1/projects/{name}/answerability',
   'GET /api/v1/backlinks/status',
   'GET /api/v1/backlinks/syncs',
   'GET /api/v1/backlinks/syncs/latest',

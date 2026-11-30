@@ -126,7 +126,8 @@ function latestDate(db: DatabaseClient, table: typeof gaDailyTotals | typeof gsc
   return row?.date ?? null
 }
 
-function projectRows(opts: StatusRoutesOptions, project: typeof projects.$inferSelect): IntegrationStatusRow[] {
+/** One row per connected integration (and traffic source), graded from stored runs and data. The answerability read shares it. */
+export function projectIntegrationRows(opts: StatusRoutesOptions, project: typeof projects.$inferSelect): IntegrationStatusRow[] {
   const info = projectInfo(project)
   const ctx = {
     db: opts.db,
@@ -173,7 +174,7 @@ function projectRows(opts: StatusRoutesOptions, project: typeof projects.$inferS
 }
 
 function projectStatus(opts: StatusRoutesOptions, project: typeof projects.$inferSelect): ReturnType<typeof import('@canonry/canonry-contracts').projectStatusSchema.parse> {
-  const integrations = projectRows(opts, project)
+  const integrations = projectIntegrationRows(opts, project)
   const healthRow = opts.db.select().from(doctorHealthState).where(eq(doctorHealthState.projectId, project.id)).limit(1).get()
   const health = healthRow ? { status: healthRow.status as 'ok' | 'warn' | 'fail', code: healthRow.code, summary: healthRow.summary, checkedAt: healthRow.checkedAt, notifiedAt: healthRow.notifiedAt } : null
   const rank = { ok: 0, 'never-synced': 1, warning: 2, stale: 3, failing: 4 } as const
