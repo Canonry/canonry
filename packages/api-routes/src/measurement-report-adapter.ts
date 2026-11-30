@@ -319,6 +319,7 @@ function observationInputs(
       provider: snapshot.provider.trim().toLocaleLowerCase('en'),
       location: snapshot.location,
       answerText: snapshot.answerText,
+      retrievalStatus: snapshot.retrievalStatus ?? null,
       ...(snapshot.wrongSubjectTargetKeys?.length ? { wrongSubjectTargetIds: snapshot.wrongSubjectTargetKeys } : {}),
     }
     // An engine that returns no sources (a local model) never had a source

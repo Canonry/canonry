@@ -41,11 +41,11 @@ export type AdvancedMeasurementEvidenceKind =
  * A measured rate may carry the answers the server left out of both sides of
  * `numerator of denominator`: `unattributed` on a mention rate (not tied to one
  * property), `unchecked` (source capture incomplete) and `citationNotMeasured`
- * (the engine returns no sources) on a citation rate.
+ * (the engine returns no sources), and `excludedNoRetrieval` (skipped search) on a citation rate.
  */
 export type AdvancedMeasurementMetric =
-  | { numerator: number; denominator: number; reason?: never; unattributed?: number; unchecked?: number; citationNotMeasured?: number }
-  | { numerator: null; denominator: null; reason: string; unattributed?: never; unchecked?: never; citationNotMeasured?: never }
+  | { numerator: number; denominator: number; reason?: never; unattributed?: number; unchecked?: number; citationNotMeasured?: number; excludedNoRetrieval?: number }
+  | { numerator: null; denominator: null; reason: string; unattributed?: never; unchecked?: never; citationNotMeasured?: never; excludedNoRetrieval?: never }
 
 export interface AdvancedMeasurementPropertyProvider {
   provider: string

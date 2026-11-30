@@ -11115,6 +11115,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11127,6 +11128,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11146,6 +11148,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11158,6 +11161,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11205,6 +11209,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11217,6 +11222,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11236,6 +11242,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11248,6 +11255,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11294,6 +11302,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11306,6 +11315,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11325,6 +11335,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11337,6 +11348,7 @@ export type MeasurementChangesResponse = {
                         denominator?: number;
                         unattributed?: number;
                         unchecked?: number;
+                        excludedNoRetrieval?: number;
                         citationNotMeasured?: number;
                     } | {
                         state: 'unavailable';
@@ -11372,6 +11384,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11384,6 +11397,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11403,6 +11417,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11415,6 +11430,7 @@ export type MeasurementChangesResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11761,6 +11777,7 @@ export type MeasurementOverviewResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -11773,6 +11790,7 @@ export type MeasurementOverviewResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -11785,6 +11803,7 @@ export type MeasurementOverviewResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -11800,6 +11819,7 @@ export type MeasurementOverviewResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -11825,6 +11845,7 @@ export type MeasurementOverviewResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             } | {
                 state: 'unavailable';
@@ -11837,6 +11858,7 @@ export type MeasurementOverviewResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             } | {
                 state: 'unavailable';
@@ -11851,6 +11873,7 @@ export type MeasurementOverviewResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11863,6 +11886,7 @@ export type MeasurementOverviewResponse = {
                     denominator?: number;
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 } | {
                     state: 'unavailable';
@@ -11941,6 +11965,7 @@ export type MeasurementPortfolioSummaryResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -11953,6 +11978,7 @@ export type MeasurementPortfolioSummaryResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -11979,6 +12005,7 @@ export type MeasurementPortfolioSummaryResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             citationCoverage: {
@@ -11988,6 +12015,7 @@ export type MeasurementPortfolioSummaryResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
         }>;
@@ -12012,6 +12040,7 @@ export type MeasurementPortfolioSummaryResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -12024,6 +12053,7 @@ export type MeasurementPortfolioSummaryResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -12110,6 +12140,7 @@ export type MeasurementPortfolioSummaryResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             citationCoverage: {
@@ -12119,6 +12150,7 @@ export type MeasurementPortfolioSummaryResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             } | {
                 state: 'unavailable';
@@ -12145,6 +12177,7 @@ export type MeasurementPortfolioSummaryResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             citationCoverage: {
@@ -12154,6 +12187,7 @@ export type MeasurementPortfolioSummaryResponse = {
                 denominator?: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             } | {
                 state: 'unavailable';
@@ -12199,6 +12233,7 @@ export type MeasurementPortfolioSummaryResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -12211,6 +12246,7 @@ export type MeasurementPortfolioSummaryResponse = {
             denominator?: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             state: 'unavailable';
@@ -13729,6 +13765,7 @@ export type MeasurementReportResponse = {
             rate: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             numerator: null;
@@ -13742,6 +13779,7 @@ export type MeasurementReportResponse = {
             rate: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             numerator: null;
@@ -13795,6 +13833,7 @@ export type MeasurementReportResponse = {
                 rate: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             } | {
                 numerator: null;
@@ -13822,6 +13861,7 @@ export type MeasurementReportResponse = {
             rate: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             numerator: null;
@@ -13835,6 +13875,7 @@ export type MeasurementReportResponse = {
             rate: number;
             unattributed?: number;
             unchecked?: number;
+            excludedNoRetrieval?: number;
             citationNotMeasured?: number;
         } | {
             numerator: null;
@@ -13859,6 +13900,7 @@ export type MeasurementReportResponse = {
                 rate: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             } | {
                 numerator: null;
@@ -13872,6 +13914,7 @@ export type MeasurementReportResponse = {
                 rate: number;
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             } | {
                 numerator: null;

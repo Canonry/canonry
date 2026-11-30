@@ -500,6 +500,14 @@ export const measurementMetricValueSchema = z.discriminatedUnion('state', [
      */
     unchecked: z.number().int().positive().optional(),
     /**
+     * Citation coverage only: saved answers left out of numerator and
+     * denominator because the provider wrote them with no web search, so
+     * they cite nothing by construction and are not searched misses. It may
+     * share a citation rate with `unchecked`; it never shares a rate with
+     * the mention-side `unattributed`. Absent means none.
+     */
+    excludedNoRetrieval: z.number().int().positive().optional(),
+    /**
      * Citation coverage only: answers left out of numerator and denominator
      * because their engine returns no sources (a local model), so whether they
      * cite the Property was never measured. Absent means none.
@@ -509,6 +517,9 @@ export const measurementMetricValueSchema = z.discriminatedUnion('state', [
     // On the object, not the union, so `options[0]` (a ranked row) keeps the rule.
     if (value.unattributed !== undefined && value.unchecked !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['unchecked'], message: 'A metric reads one signal: unattributed (mention) and unchecked (citation) cannot share it' })
+    }
+    if (value.unattributed !== undefined && value.excludedNoRetrieval !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['excludedNoRetrieval'], message: 'A metric reads one signal: unattributed (mention) and excludedNoRetrieval (citation) cannot share it' })
     }
     if (value.unattributed !== undefined && value.citationNotMeasured !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['citationNotMeasured'], message: 'A metric reads one signal: unattributed (mention) and citationNotMeasured (citation) cannot share it' })
