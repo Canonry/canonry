@@ -37,6 +37,7 @@ vi.mock('../src/site-audit-root.js', () => ({
   }),
 }))
 import { runSiteCrawl } from '@canonry/agent-readiness'
+import { resolveWebhookTarget } from '@canonry/canonry-api-routes'
 import { FACTOR_DEFINITIONS, scoreFactors } from '@canonry/agent-readiness/scoring'
 import { isNonPageMedia,
   clampSiteAuditEdgeLimit,
@@ -1391,6 +1392,61 @@ describe('executeSiteAudit', () => {
         deadLinksFound: 0,
       })
       expect(byEvent(payloads, 'activation.completed')[0]!.properties).toMatchObject({ kind: 'site_health', status: 'partial' })
+    })
+
+    it('reports the failed setup reason while preserving the local error', async () => {
+      const message = 'audit-target.example does not resolve'
+      const root = await vi.importActual<typeof import('../src/site-audit-root.js')>('../src/site-audit-root.js')
+      vi.mocked(resolveSiteAuditRootUrl).mockImplementationOnce((url) => root.resolveSiteAuditRootUrl(url, {
+        resolveTarget: async () => ({ ok: false, unresolved: true, message }),
+      }))
+      const runId = seedRun()
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, runId, projectId)).rejects.toThrow(message)
+      })
+      expect(runSiteCrawl).not.toHaveBeenCalled()
+      expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.error).toContain(message)
+      const audits = byEvent(payloads, 'site_audit.completed')
+      expect(audits).toHaveLength(1)
+      expect(audits[0]).toMatchObject({ errorCode: 'INTERNAL', properties: {
+        status: 'failed', trigger: 'manual', diagnostics: { phase: 'setup' }, setupFailureReason: 'dns', observedPages: 0,
+      } })
+      expect(JSON.stringify(audits[0])).not.toContain('audit-target.example')
+    })
+
+    it.each([
+      [new Error('certificate expired'), 'unknown'],
+      [Object.assign(new Error('certificate expired'), { code: 'CERT_HAS_EXPIRED' }), 'tls'],
+      [Object.assign(new Error('reset'), { code: 'ECONNRESET' }), 'network'],
+      [new Error('socket failed', { cause: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) }), 'timeout'],
+    ])('classifies structured setup errors (%s)', async (error, reason) => {
+      vi.mocked(resolveSiteAuditRootUrl).mockRejectedValueOnce(error)
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, seedRun(), projectId)).rejects.toBe(error)
+      })
+      expect(byEvent(payloads, 'site_audit.completed')[0]?.properties).toMatchObject({ setupFailureReason: reason })
+    })
+
+    it('reports a refused explicit sitemap without its URL', async () => {
+      vi.mocked(resolveWebhookTarget).mockResolvedValueOnce({ ok: false, message: '"url" is unavailable' })
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, seedRun(), projectId, { sitemapUrl: 'https://custom.example/sitemap.xml' }))
+          .rejects.toThrow('sitemapUrl is unavailable')
+      })
+      const [audit] = byEvent(payloads, 'site_audit.completed')
+      expect(audit?.properties).toMatchObject({ setupFailureReason: 'sitemap_rejected' })
+      expect(JSON.stringify(audit)).not.toContain('custom.example')
+    })
+
+    it('ignores setup reasons when setup is cancelled', async () => {
+      const error = new DOMException('stop', 'AbortError')
+      vi.mocked(resolveSiteAuditRootUrl).mockRejectedValueOnce(error)
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, seedRun(), projectId)).rejects.toBe(error)
+      })
+      const [audit] = byEvent(payloads, 'site_audit.completed')
+      expect(audit).toMatchObject({ errorCode: 'RUN_CANCELLED', properties: { diagnostics: { phase: 'setup' } } })
+      expect(audit?.properties).not.toHaveProperty('setupFailureReason')
     })
 
     it('reports a failed crawl without crawl counts, as INTERNAL with its error class, and does not activate', async () => {

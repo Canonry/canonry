@@ -47,6 +47,7 @@ import {
   buildOutcomeDiagnostics,
   OutcomeOperationKinds,
   OutcomePhases,
+  SiteAuditSetupFailureReasons,
   type OutcomePhase,
 } from '@canonry/canonry-contracts'
 import { resolvePublicHttpTarget, resolveWebhookTarget } from '@canonry/canonry-api-routes'
@@ -59,6 +60,7 @@ import {
 } from './run-telemetry.js'
 import { trackEvent } from './telemetry.js'
 import { resolveSiteAuditRootUrl } from './site-audit-root.js'
+import { SiteAuditSetupError, siteAuditSetupFailureReason } from './site-audit-setup-error.js'
 import {
   deleteSiteCrawlGraphLayout,
   persistSiteCrawlGraphLayout,
@@ -141,7 +143,7 @@ function toHomepageUrl(canonicalDomain: string): string {
 
 async function assertSiteAuditUrlAllowed(rawUrl: string, field: string): Promise<void> {
   const check = await resolveWebhookTarget(rawUrl)
-  if (!check.ok) throw new Error(`${field} ${check.message.replace(/^"url" /, '')}`)
+  if (!check.ok) throw new SiteAuditSetupError(SiteAuditSetupFailureReasons.sitemap_rejected, `${field} ${check.message.replace(/^"url" /, '')}`)
 }
 
 export function clampSiteAuditLimit(limit: number | undefined): number {
@@ -429,6 +431,8 @@ function trackSiteAuditOutcome(db: DatabaseClient, input: {
         operationKind: OutcomeOperationKinds['site-audit'],
         diagnostics: buildOutcomeDiagnostics(input.error, { phase: input.phase }),
         ...(input.observedPageCount !== undefined ? { observedPages: input.observedPageCount, observedPageErrors: input.observedPageErrors } : {}),
+        ...(input.status === 'failed' && input.phase === OutcomePhases.setup
+          ? { setupFailureReason: siteAuditSetupFailureReason(input.error) } : {}),
         ...(input.status === 'failed' ? describeRunFailure(input.error) : {}),
       },
       errorCode ? { errorCode } : undefined,
@@ -840,7 +844,7 @@ export async function executeSiteAudit(
 
   try {
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
-    if (!project) throw new Error(`Project not found: ${projectId}`)
+    if (!project) throw new SiteAuditSetupError(SiteAuditSetupFailureReasons.project_missing, `Project not found: ${projectId}`)
     canonicalDomain = project.canonicalDomain
 
     const homepageUrl = toHomepageUrl(project.canonicalDomain)

@@ -54,6 +54,40 @@ describe('resolveSiteAuditRootUrl', () => {
     ])
   })
 
+  it.each([300, 304])('accepts terminal HTTP %i without a Location', async (status) => {
+    const url = 'https://example.test/'
+    const transport = vi.fn(async () => ({ status, headers: {} }))
+    await expect(resolveSiteAuditRootUrl(url, {
+      resolveTarget: async (raw) => resolvedTarget(raw), transport,
+    })).resolves.toMatchObject({ effectiveUrl: url, redirects: [] })
+    expect(transport).toHaveBeenCalledOnce()
+  })
+
+  it('still follows a 300 with a Location', async () => {
+    const url = 'https://example.test/'
+    const target = 'https://www.example.test/'
+    const transport = vi.fn<SiteAuditRootTransport>()
+      .mockResolvedValueOnce({ status: 300, headers: { location: target } })
+      .mockResolvedValueOnce(ok)
+    const resolveTarget = vi.fn(async (raw: string) => resolvedTarget(raw))
+    await expect(resolveSiteAuditRootUrl(url, { resolveTarget, transport }))
+      .resolves.toMatchObject({ effectiveUrl: target, redirects: [{ status: 300, from: url, to: target }] })
+    expect(resolveTarget.mock.calls).toEqual([[url], [target]])
+  })
+
+  it('reports a redirect that requires a missing Location', async () => {
+    await expect(resolveSiteAuditRootUrl('https://example.test/', {
+      resolveTarget: async (raw) => resolvedTarget(raw),
+      transport: async () => ({ status: 301, headers: {} }),
+    })).rejects.toMatchObject({ reason: 'redirect', message: expect.stringContaining('no Location') })
+  })
+
+  it('distinguishes an invalid root from a target refused by the resolver', async () => {
+    const resolveTarget: SiteAuditRootResolveTarget = async () => ({ ok: false, blocked: true, message: 'refused' })
+    await expect(resolveSiteAuditRootUrl('not a URL', { resolveTarget })).rejects.toMatchObject({ reason: 'invalid_root' })
+    await expect(resolveSiteAuditRootUrl('https://example.test/', { resolveTarget })).rejects.toMatchObject({ reason: 'target_rejected' })
+  })
+
   it('allows an HTTP root to upgrade to HTTPS', async () => {
     const resolveTarget: SiteAuditRootResolveTarget = async (url) => resolvedTarget(url)
     const transport: SiteAuditRootTransport = async (target) => (
@@ -121,7 +155,7 @@ describe('resolveSiteAuditRootUrl', () => {
       transport,
       timeoutMs: 50,
     })
-    const rejection = expect(operation).rejects.toThrow('exceeded its 50ms deadline')
+    const rejection = expect(operation).rejects.toMatchObject({ reason: 'timeout', message: expect.stringContaining('exceeded its 50ms deadline') })
     await vi.advanceTimersByTimeAsync(51)
     await rejection
 
