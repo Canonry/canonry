@@ -21,6 +21,7 @@ import {
   Settings2,
 } from 'lucide-react'
 import {
+  describeSiteCrawlTermination,
   formatPercent,
   RatioUnits,
   RunKinds,
@@ -374,33 +375,9 @@ const DEFAULT_SCAN_HELP = 'Shows the most complete scan from the latest day with
  */
 function scanOptionLabel(scan: SiteHealthScanDto): string {
   const when = formatScanDate(scan.finishedAt ?? scan.startedAt ?? scan.createdAt)
-  const suffix = scan.hasCrawlData ? '' : ' · Score only'
+  const suffix = !scan.hasCrawlData && (scan.status === RunStatuses.completed || scan.status === RunStatuses.partial) ? ' · Score only' : ''
   return `${when} · ${titleCase(scan.status)}${suffix}`
 }
-
-/**
- * Why a scan stopped, in plain words. A closed Record over the crawler's own
- * vocabulary, so a new reason is a compile error rather than silently falling
- * through to generic copy.
- */
-const TERMINATION_COPY: Record<SiteCrawlTermination, string> = {
-  'complete': 'This scan finished on its own.',
-  'unknown': 'This scan stopped before it checked every page it found.',
-  'max-pages': 'This scan stopped at the page limit, so some pages were not checked.',
-  'max-edges': 'This scan stopped at the link limit, so some links are missing.',
-  'max-fetches': 'This scan stopped after checking as many pages as it could.',
-  'max-duration': 'This scan ran out of time, so some pages were not checked.',
-  'max-bytes': 'This scan stopped at the data limit, so some pages were not checked.',
-  'max-page-bytes': 'This scan skipped a page that was too large to read.',
-  'max-depth': 'This scan stopped at the depth limit, so deeper pages were not checked.',
-  'max-links-per-page': 'This scan stopped reading links on pages that had too many.',
-  'max-query-variants': 'This scan stopped at the limit for pages that differ only by a query string.',
-  'max-sitemap-fanout': 'This scan stopped at the sitemap limit, so some sitemaps were not read.',
-  'max-sitemap-urls': 'This scan stopped at the sitemap page limit, so some pages were not found.',
-  'root-host-redirect': 'The site moved to another address during this scan.',
-}
-
-const TERMINATION_LABELS = new Map<string, string>(Object.entries(TERMINATION_COPY))
 
 /**
  * Crawl budgets the operator can actually set for one scan, as a short list
@@ -448,13 +425,6 @@ const TERMINATION_REMEDY: Partial<Record<SiteCrawlTermination, string>> = {
 function terminationRemedy(termination: string | null): string | null {
   if (!termination) return null
   return TERMINATION_REMEDY[termination as SiteCrawlTermination] ?? null
-}
-
-function terminationCopy(termination: string | null): string {
-  if (!termination) return 'This scan stopped before it checked every page it found.'
-  // An unrecognized reason is shown as-is: it is the only thing the crawler
-  // told us about why the scan stopped.
-  return TERMINATION_LABELS.get(termination) ?? `This scan stopped early: ${termination}.`
 }
 
 /**
@@ -1302,8 +1272,9 @@ function SiteBranch({ site, children }: { site: SiteScanSite; children: ReactNod
         <span className="min-w-0 flex-1 break-words py-2 text-label-14-strong text-heading">{site.host}</span>
         {reachable
           ? <span className="shrink-0 px-2 text-label-12-mono text-muted">{metricValue(site.pages)}</span>
-          : <span className="shrink-0 px-2 text-label-12 text-secondary" title={site.error ?? undefined}>Not reached</span>}
+          : <span className="shrink-0 px-2 text-label-12 text-secondary">Not reached</span>}
       </div>
+      {site.error && <p className="break-words px-3 pb-2 text-copy-14 text-secondary">{site.error}</p>}
       {expanded && <div className="ml-6 border-l border-default pl-1">{children}</div>}
     </li>
   )
@@ -1586,13 +1557,72 @@ function ActiveScanState({
   )
 }
 
+function RetryScanDetails({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span>Scan details could not load.</span>
+      <Button type="button" variant="secondary" size="sm" onClick={onRetry}>Retry scan details</Button>
+    </div>
+  )
+}
+
+function ScanIssueNotice({
+  projectName, runId, status, showingEarlier = false, termination, canChangeSettings,
+}: {
+  projectName: string
+  runId: string
+  status: 'partial' | 'failed' | 'cancelled' | 'completed'
+  showingEarlier?: boolean
+  termination?: string | null
+  canChangeSettings: boolean
+}) {
+  const query = useQuery({
+    ...getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressOptions({
+      client: heyClient, path: { name: projectName, runId },
+    }),
+    // The history can finish before the last cached progress snapshot does.
+    refetchInterval: (query) => isActiveSiteAuditPhase(query.state.data?.phase) ? 3_000 : false,
+  })
+  const progress = query.data
+  const error = progress?.error ?? progress?.attempt?.error
+  const stopReason = termination ?? progress?.termination ?? null
+  const partial = status === RunStatuses.partial
+  const heading = {
+    completed: null,
+    partial: 'The latest scan was partial.',
+    failed: 'The latest scan failed.',
+    cancelled: 'The latest scan was cancelled.',
+  }[status]
+  return (
+    <div
+      role={status === RunStatuses.failed ? 'alert' : 'status'}
+      className={cn('flex gap-3 rounded-md border px-4 py-3 text-label-14', status === RunStatuses.failed
+        ? 'border-negative bg-negative-soft text-negative' : 'border-caution bg-caution-soft text-caution')}
+    >
+      {status === RunStatuses.failed && <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+      <div className="min-w-0 space-y-1 break-words">
+        {showingEarlier && <p>{heading} Showing results from an earlier scan.</p>}
+        {error && <p className="whitespace-pre-line">{error}</p>}
+        {!error && query.isError && <RetryScanDetails onRetry={() => void query.refetch()} />}
+        {!error && query.isSuccess && query.data.phase === RunStatuses.failed && <p>This scan did not record a cause.</p>}
+        {!error && status === RunStatuses.completed && <p>This scan finished without a score.</p>}
+        {partial && (stopReason || !error) && (
+          <p>{describeSiteCrawlTermination(stopReason)} {canChangeSettings && terminationRemedy(stopReason)}</p>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function TerminalScanRecoveryState({
   phase,
   progress,
+  onRetryDetails,
   onRunAgain,
 }: {
   phase: 'failed' | 'cancelled'
   progress?: SiteAuditProgressSnapshot | null
+  onRetryDetails?: () => void
   onRunAgain?: () => void
 }) {
   const cancelled = phase === 'cancelled'
@@ -1610,8 +1640,10 @@ function TerminalScanRecoveryState({
           ? 'The scan was cancelled before Canonry could publish a site map.'
           : 'The scan did not complete, so there is no site map for this run.'}
       </p>
-      {error && <p className="mt-3 text-copy-14 text-negative">{error}</p>}
-      {onRunAgain && <Button type="button" className="mt-4" onClick={onRunAgain}>Run scan again</Button>}
+      {error && <p className="mt-3 whitespace-pre-line break-words text-copy-14 text-negative">{error}</p>}
+      {!error && onRetryDetails && <div className="mt-3 text-copy-14 text-secondary"><RetryScanDetails onRetry={onRetryDetails} /></div>}
+      {!error && !onRetryDetails && progress?.phase === RunStatuses.failed && <p className="mt-3 text-copy-14 text-secondary">This scan did not record a cause.</p>}
+      {onRunAgain && <WriteButton type="button" className="mt-4" onClick={onRunAgain}>Run scan again</WriteButton>}
     </section>
   )
 }
@@ -1704,6 +1736,7 @@ export function SiteHealthSection({
     ) ? 3_000 : 15_000,
   })
   const auditScans = auditRunsQuery.data?.scans ?? []
+  const latestScan = auditScans.at(0)
   const activeAudit = auditScans.find((scan) => scan.status === 'queued' || scan.status === 'running')
   const latestTerminalAudit = auditScans
     .find((scan) => scan.status === 'completed' || scan.status === 'partial')
@@ -1719,6 +1752,7 @@ export function SiteHealthSection({
     ?? auditRunsQuery.data?.preferredRunId
     ?? latestTerminalAudit?.runId
     ?? activeAudit?.runId
+    ?? latestScan?.runId
     ?? null
   // Scan history is eventually consistent. Keep its active state only until
   // the exact progress read for this selected run can say otherwise.
@@ -1727,8 +1761,10 @@ export function SiteHealthSection({
     ? auditScans.find((scan) => scan.runId === requestedRunId)
     : undefined
   const isInitialRunSelection = Boolean(initialRunId && requestedRunId === initialRunId)
+  const unsuccessfulStatus = requestedAuditRun?.status === RunStatuses.failed || requestedAuditRun?.status === RunStatuses.cancelled
+    ? requestedAuditRun.status : null
   const exactProgressRunId = activeRequestedRun?.runId
-    ?? (isInitialRunSelection ? requestedRunId : null)
+    ?? (isInitialRunSelection || unsuccessfulStatus ? requestedRunId : null)
 
   const activeProgressQuery = useQuery({
     ...getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressOptions({
@@ -1749,7 +1785,7 @@ export function SiteHealthSection({
     setSelectedNodeKey(null)
     onReleaseInitialRun?.()
   }, [activeProgressQuery.error, activeProgressQuery.isError, isInitialRunSelection, onReleaseInitialRun])
-  const exactProgressActive = isActiveSiteAuditPhase(activeProgressQuery.data?.phase)
+  const exactProgressActive = !unsuccessfulStatus && isActiveSiteAuditPhase(activeProgressQuery.data?.phase)
   const exactProgressTerminal = isTerminalSiteAuditPhase(activeProgressQuery.data?.phase)
   // A terminal exact run is authoritative over stale `running` scan history.
   // Without this, the active-history guard can withhold a persisted crawl and
@@ -1766,10 +1802,7 @@ export function SiteHealthSection({
   )
   const recoveryPhase = activeProgressQuery.data?.phase === 'failed' || activeProgressQuery.data?.phase === 'cancelled'
     ? activeProgressQuery.data.phase
-    : isInitialRunSelection
-      && (requestedAuditRun?.status === 'failed' || requestedAuditRun?.status === 'cancelled')
-      ? requestedAuditRun.status
-      : null
+    : unsuccessfulStatus
 
   const crawlQuery = useQuery({
     ...getApiV1ProjectsByNameAgentReadinessCrawlOptions({
@@ -1779,7 +1812,7 @@ export function SiteHealthSection({
     }),
     // The crawl endpoint deliberately exposes terminal persisted crawls only.
     // Exact progress is the authoritative read while this run is still active.
-    enabled: !deferTerminalEvidence,
+    enabled: !deferTerminalEvidence && !recoveryPhase,
   })
   const crawl = crawlQuery.data
   const resolvedRunId = requestedRunId ?? crawl?.runId ?? null
@@ -1972,7 +2005,7 @@ export function SiteHealthSection({
   // keep a second ordering of the same list.
   const selectableScans = useMemo(() => {
     const terminalScans = auditScans
-      .filter((scan) => scan.status === 'completed' || scan.status === 'partial')
+      .filter((scan) => scan.status !== RunStatuses.queued && scan.status !== RunStatuses.running)
     const selectedScan = selectedRunId
       ? auditScans.find((scan) => scan.runId === selectedRunId)
       : undefined
@@ -1983,7 +2016,7 @@ export function SiteHealthSection({
   // Scan history appears once there is a scan to choose: a finished scan, or
   // one this view was opened on. Before that it would offer "Latest scan" alone.
   const hasScanHistory = selectableScans.length > 0
-  const newestRunStatus = auditScans[0]?.status ?? null
+  const showingEarlier = !selectedRunId && !finishedRescanRunId && latestScan && latestScan.runId !== requestedRunId
   const selectedRun = resolvedRunId ? requestedAuditRun : undefined
   const status = activeRunWithoutPublishedMap
     ? activeRunWithoutPublishedMap.status
@@ -2018,6 +2051,7 @@ export function SiteHealthSection({
     enabled: headerScoreReadable,
   })
   const headerScore = headerScoreReadable ? headerScoreLabel(headerScoreQuery.data) : null
+  const crawlErrors = headerScore && headerScoreQuery.data ? headerScoreQuery.data.pagesErrored : 0
   const deadLinks = deadLinksQuery.data
   const deadLinkCounts = deadLinks && 'found' in deadLinks
     ? deadLinks
@@ -2104,6 +2138,12 @@ export function SiteHealthSection({
   }
 
   const selectView = (nextView: SiteHealthView) => setView(nextView)
+  const openScanPages = () => {
+    setSiteFilter('all')
+    setInventoryFilter('all')
+    selectView('inventory')
+    tabRefs.current[SITE_HEALTH_VIEWS.findIndex((item) => item.id === 'inventory')]?.focus()
+  }
   const handleViewKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
     let nextIndex: number | null = null
     if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
@@ -2128,7 +2168,7 @@ export function SiteHealthSection({
           {/* The selected tab already says "Agent Readiness", so this row is
               named for what it reports: the shown scan's state, score and date. */}
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-heading-20 text-heading">Audit scan</h2>
+            <h2 className="text-heading-20 text-heading">{showingEarlier ? 'Earlier scan' : 'Audit scan'}</h2>
             <InfoTooltip text={SITE_HEALTH_VIEW_DESCRIPTIONS[view]} />
             <ToneBadge tone={scanTone(status)}>{statusLabel}</ToneBadge>
             {headerScore && (
@@ -2314,6 +2354,16 @@ export function SiteHealthSection({
               <InfoTooltip text={siteHealthMetricHelp('pagesChecked', false)} />
             </div>
             <div className="mt-1 text-label-20-strong tabular-nums text-heading">{metricValue(crawl.counts.pagesFetched)}</div>
+            {crawlErrors > 0 && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 text-label-14">
+                <span className="text-caution">{metricValue(crawlErrors)} crawl {crawlErrors === 1 ? 'error' : 'errors'}</span>
+                {detailsEnabled && view !== 'inventory' && (
+                  <button type="button" onClick={openScanPages} className="rounded-sm text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
+                    View pages
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="px-4 py-3">
             <div className="text-label-12 text-muted" title={siteGraphStatusDescription('eligible')}>Indexable</div>
@@ -2374,22 +2424,15 @@ export function SiteHealthSection({
           The map and inventory use the new address.
         </div>
       )}
-      {crawl?.hasCrawlData && !crawl.complete && (
-        <div className="rounded-md border border-caution bg-caution-soft px-4 py-3 text-label-14 text-caution" role="status">
-          {terminationCopy(crawl.termination)}{' '}
-          {/* Naming the limit without naming the remedy leaves the operator
-              looking at a result they have been told is incomplete with
-              nothing to do about it. The budget lives in Scan settings. */}
-          {!embedded && !managedScanForViewer ? terminationRemedy(crawl.termination) : null}
-        </div>
+      {showingEarlier && (latestScan.status === RunStatuses.failed || latestScan.status === RunStatuses.cancelled || latestScan.status === RunStatuses.partial) && (
+        <ScanIssueNotice projectName={projectName} runId={latestScan.runId} status={latestScan.status} canChangeSettings={scanSettingsShown} showingEarlier />
       )}
-      {!activeAudit && newestRunStatus === 'failed' && !selectedRunId && (
-        <div className="flex gap-3 rounded-md border border-negative bg-negative-soft px-4 py-3 text-label-14 text-negative" role="alert">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          <span>{crawl?.hasCrawlData
-            ? 'The latest scan failed. The previous completed results remain available.'
-            : 'The latest scan failed, and there are no earlier results to show.'}</span>
-        </div>
+      {crawl?.hasCrawlData && resolvedRunId && (
+        !crawl.complete || status === RunStatuses.partial
+          ? <ScanIssueNotice projectName={projectName} runId={resolvedRunId} status="partial" termination={crawl.termination} canChangeSettings={scanSettingsShown} />
+          : status === RunStatuses.completed && headerScoreQuery.data?.hasData === false
+            ? <ScanIssueNotice projectName={projectName} runId={resolvedRunId} status="completed" canChangeSettings={scanSettingsShown} />
+            : null
       )}
 
       {recoveryPhase ? (
@@ -2397,7 +2440,8 @@ export function SiteHealthSection({
           <TerminalScanRecoveryState
             phase={recoveryPhase}
             progress={activeProgressQuery.data}
-            onRunAgain={managedScanForViewer ? undefined : startScan}
+            onRetryDetails={activeProgressQuery.isError ? () => void activeProgressQuery.refetch() : undefined}
+            onRunAgain={scanSettingsShown && !conflictingActiveAudit && !runMutation.isPending ? startScan : undefined}
           />
         </TransientSiteHealthPanel>
       ) : deferTerminalEvidence ? (

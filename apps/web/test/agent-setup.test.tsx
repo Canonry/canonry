@@ -397,7 +397,9 @@ test('the setup request cannot strand an agent or point it at the wrong install'
   expect(AGENT_SETUP_REQUEST).toContain('Read the `hasData` field, not the score')
   // Neither `score` nor `pages` carries the termination reason.
   expect(AGENT_SETUP_REQUEST).toContain('agent-readiness overview')
-  expect(AGENT_SETUP_REQUEST).toContain('only one of these commands that carries `termination`')
+  expect(AGENT_SETUP_REQUEST).toContain('Read `termination` and `complete` from that overview')
+  expect(AGENT_SETUP_REQUEST).toContain('tell me the recorded reason and next step')
+  expect(AGENT_SETUP_REQUEST).toContain('cnry agent-readiness issues <project> --run-id <run-id> --limit 3')
   // `--wait` gives up after 15 minutes and exits 0 with a non-terminal status,
   // which must not read as a finished scan. Rerunning is the wrong recovery.
   expect(AGENT_SETUP_REQUEST).toContain('polls for up to 15 minutes')

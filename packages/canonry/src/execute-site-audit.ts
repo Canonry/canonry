@@ -60,7 +60,7 @@ import {
 } from './run-telemetry.js'
 import { trackEvent } from './telemetry.js'
 import { resolveSiteAuditRootUrl } from './site-audit-root.js'
-import { SiteAuditSetupError, siteAuditSetupFailureReason } from './site-audit-setup-error.js'
+import { describeSiteAuditSetupError, SiteAuditSetupError, siteAuditSetupFailureReason } from './site-audit-setup-error.js'
 import {
   deleteSiteCrawlGraphLayout,
   persistSiteCrawlGraphLayout,
@@ -68,6 +68,7 @@ import {
 } from './site-crawl-graph-layout.js'
 import { classifySiteCrawlTemplateLinks } from './site-crawl-template-links.js'
 import { computeFactorAverages, recordedSharePct } from './site-audit-factors.js'
+import { describeUnscoredSiteAudit } from './site-audit-no-score.js'
 import { buildSiteCrawlIssueEvidence } from './site-audit-issues.js'
 import { activePlanEntityRegistry } from './site-audit-entity-registry.js'
 
@@ -329,23 +330,6 @@ function siteRollups(input: {
     sites.push(describe(site, site, null, null))
   }
   return sites
-}
-
-function emptyCompleteCrawlError(rootUrl: string, finalRootUrl: string | null, pagesObserved: number): Error {
-  if (!finalRootUrl) return new Error(`Agent Readiness audit scan could not successfully audit any of ${pagesObserved} observed page(s).`)
-  try {
-    const rootHost = new URL(rootUrl).hostname
-    const finalRootHost = new URL(finalRootUrl).hostname
-    if (rootHost !== finalRootHost) {
-      return new Error(
-        `Agent Readiness audit scan could not successfully audit any of ${pagesObserved} observed page(s): `
-        + `root URL redirected off-host from ${rootHost} to ${finalRootHost} (${finalRootUrl}).`,
-      )
-    }
-  } catch {
-    // The generic error below is still truthful when an upstream URL is malformed.
-  }
-  return new Error(`Agent Readiness audit scan could not successfully audit any of ${pagesObserved} observed page(s).`)
 }
 
 function toLegacyIssue(summary: SiteAuditFactorSummaryDto, totalPages: number): SiteAuditCrossCuttingIssueDto | null {
@@ -872,7 +856,7 @@ export async function executeSiteAudit(
         } catch (error) {
           if (isCancelled(error, opts.signal)) throw error
           log.warn('extra-site.unreachable', { runId, projectId, host, error: describeError(error) })
-          return { host, rootUrl: null, error: describeError(error) }
+          return { host, rootUrl: null, error: describeSiteAuditSetupError(error) }
         }
       }),
     )
@@ -926,9 +910,20 @@ export async function executeSiteAudit(
     })
 
     const crawlSummary = report.summary
-    if (crawlSummary.complete && crawlSummary.auditRollup.auditedPages === 0) {
-      throw emptyCompleteCrawlError(crawlSummary.rootUrl, crawlSummary.finalRootUrl, crawlSummary.pagesObserved)
-    }
+    // The engine's rollup counts every audited address. A URL version was
+    // fetched only to learn it is a copy of another page, so the score, the
+    // factor rollup, the fix counts and the legacy scorecard describe pages:
+    // the rollup is recomputed over them with the engine's own formula, the
+    // rounded mean page score.
+    const pageObservations = [...observedPages.values()].filter((page) => urlVersionOf(page) === null)
+    const scoredPages = pageObservations.filter(isScoredPage)
+    const pagesAudited = scoredPages.length
+    const noScoreMessage = pagesAudited === 0
+      ? describeUnscoredSiteAudit(crawlSummary, pageObservations, observedPages.size > pageObservations.length)
+      : null
+    // A completed crawl of URL versions still has a graph, even though those
+    // copies contribute no independent score. Retain it just like a partial.
+    if (crawlSummary.complete && crawlSummary.auditRollup.auditedPages === 0 && noScoreMessage) throw new Error(noScoreMessage)
     phase = OutcomePhases.persistence
 
     // Classification must precede layout: the layout excludes template links
@@ -959,14 +954,6 @@ export async function executeSiteAudit(
       rootUrl: crawlSummary.finalRootUrl ?? crawlSummary.rootUrl,
     }, { signal: opts.signal, timeoutMs: opts.graphLayoutTimeoutMs })
     const finishedAt = new Date().toISOString()
-    // The engine's rollup counts every audited address. A URL version was
-    // fetched only to learn it is a copy of another page, so the score, the
-    // factor rollup, the fix counts and the legacy scorecard describe pages:
-    // the rollup is recomputed over them with the engine's own formula, the
-    // rounded mean page score.
-    const pageObservations = [...observedPages.values()].filter((page) => urlVersionOf(page) === null)
-    const scoredPages = pageObservations.filter(isScoredPage)
-    const pagesAudited = scoredPages.length
     const aggregateScore = pagesAudited > 0
       ? Math.round(scoredPages.reduce((total, page) => total + page.audit.overallScore, 0) / pagesAudited)
       : null
@@ -1042,7 +1029,7 @@ export async function executeSiteAudit(
       // Claim terminal publication first, in the same transaction as every
       // snapshot write. If cancellation already won, do not leave an orphaned
       // complete/partial graph behind a cancelled run.
-      const claim = tx.update(runs).set({ status: terminalStatus, finishedAt })
+      const claim = tx.update(runs).set({ status: terminalStatus, error: noScoreMessage, finishedAt })
         .where(and(eq(runs.id, runId), eq(runs.status, 'running'))).run()
       if (claim.changes === 0) return false
 
@@ -1144,6 +1131,7 @@ export async function executeSiteAudit(
 
       tx.update(siteCrawlAttempts).set({
         state: terminalStatus,
+        error: noScoreMessage,
         pagesDiscovered: crawlSummary.pagesDiscovered,
         pagesFetched: crawlSummary.pagesFetched,
         pagesEligible: [...observedPages.values()].filter(isInventoryEligible).length,
@@ -1214,7 +1202,7 @@ export async function executeSiteAudit(
   } catch (error) {
     const finishedAt = new Date().toISOString()
     const cancelled = isCancelled(error, opts.signal)
-    const message = describeError(error)
+    const message = !cancelled && phase === OutcomePhases.setup ? describeSiteAuditSetupError(error) : describeError(error)
     db.transaction((tx) => {
       tx.update(siteCrawlAttempts).set({
         state: cancelled ? 'cancelled' : 'failed',

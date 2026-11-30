@@ -15896,6 +15896,7 @@ export type ProjectSetupDto = {
                 score: number | null;
                 pagesScored: number;
             } | null;
+            termination?: string;
             error: string | null;
         };
         aiVisibility: {
@@ -17496,6 +17497,7 @@ export type SiteAuditRunProgressDto = {
         failureCode: string | null;
         updatedAt: string | null;
     };
+    termination?: string | null;
     error: string | null;
 };
 

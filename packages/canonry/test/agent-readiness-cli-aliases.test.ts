@@ -146,7 +146,9 @@ describe('deprecated names run the canonical command', () => {
     client.getTechnicalAeoScore.mockResolvedValue({ ...SCORE, hasData: false })
     const empty = await invoke(['technical-aeo', 'score', 'acme'], 'text')
     expect(empty).toEqual(await invoke(['agent-readiness', 'score', 'acme'], 'text'))
-    expect(empty.output).toBe('No Agent Readiness audit scan yet for "acme". Run `canonry agent-readiness run acme` to start one.')
+    expect(empty.output).toContain('canonry runs acme --kind site-audit')
+    const pinned = await invoke(['agent-readiness', 'score', 'acme', '--run-id', 'failed-run'], 'text')
+    expect(pinned.output).toContain('canonry agent-readiness progress acme --run-id failed-run')
   })
 
   it('starts the same scan with the same request and output under both names', async () => {
@@ -179,6 +181,8 @@ describe('deprecated names run the canonical command', () => {
     expect(new Set(outputs).size).toBe(1)
     expect(JSON.parse(outputs[0]!)).toEqual(overview)
     expect(client.getTechnicalAeoCrawl.mock.calls).toEqual(Array.from({ length: 3 }, () => ['acme', { runId: undefined, date: '2026-09-26' }]))
+    const pinned = await invoke(['agent-readiness', 'overview', 'acme', '--run-id', 'failed-run'], 'text')
+    expect(pinned.output).toContain('canonry agent-readiness progress acme --run-id failed-run')
   })
 
   it('passes a failed read through unchanged, so the exit code is the same', async () => {

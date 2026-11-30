@@ -613,7 +613,7 @@ test('leads with the map, truthful crawl metrics, and an explicit disabled dead-
 const SCORE_READ_PATH = '/api/v1/projects/citypoint/agent-readiness'
 
 function scanHeader(): HTMLElement {
-  return screen.getByRole('heading', { name: 'Audit scan', level: 2 }).parentElement as HTMLElement
+  return screen.getByRole('heading', { name: /^(Audit scan|Earlier scan)$/, level: 2 }).parentElement as HTMLElement
 }
 
 test('leads the header with the shown scan\'s score on every view, from the Score view\'s read', async () => {
@@ -922,6 +922,7 @@ test('keeps every detail read pinned to the selected historical run', async () =
   seedRun(queryClient, 'run_old', summary('run_old', 18, false))
   // Existing producers supply server fixtures, not expected request identities.
   const receipts = {
+    '/run_old/progress': { project: projectName, runId: 'run_old', phase: 'partial', attempt: null, error: null },
     '/crawl': oldSummary,
     '/graph': queryClient.getQueryData(getApiV1ProjectsByNameAgentReadinessGraphQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_old', maxNodes: 20_000, maxEdges: 50_000 } })),
     '/crawl/pages': queryClient.getQueryData(getApiV1ProjectsByNameAgentReadinessCrawlPagesQueryKey({ client: heyClient, path: { name: projectName }, query: { runId: 'run_old', urlVersions: 'exclude', limit: 200, sort: 'path' } })),
@@ -956,7 +957,9 @@ test('keeps every detail read pinned to the selected historical run', async () =
     { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/crawl/pages/audit', query: { runId: 'run_old', nodeKey: 'page_services' } },
     { method: 'GET', path: '/api/v1/projects/citypoint/agent-readiness/dead-links', query: { runId: 'run_old', limit: '50' } },
   ]))
-  expect(reads.every(read => read.query.runId === 'run_old')).toBe(true)
+  const progressPath = '/api/v1/projects/citypoint/agent-readiness/runs/run_old/progress'
+  expect(reads.filter(read => read.path === progressPath)).toEqual([{ method: 'GET', path: progressPath, query: {} }])
+  expect(reads.filter(read => read.path !== progressPath).every(read => read.query.runId === 'run_old')).toBe(true)
 })
 
 test('uses the API preferred scan by default and preserves an explicitly selected same-day partial scan', async () => {
@@ -1019,19 +1022,93 @@ test('shows a finished rescan started here even when the preferred scan is an ea
 
 test('keeps the preferred scan when a rescan started here fails', async () => {
   const queryClient = makeClient()
-  queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_1')), preferredRunId: 'run_1' })
+  const prior = scan('run_1', 'partial')
+  queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(prior), preferredRunId: 'run_1' })
+  seedRun(queryClient, 'run_1', summary('run_1', 42, false))
+  const error = 'The homepage returned HTTP 403. Allow the audit to read the public homepage.'
+  const reads = installSiteReads({
+    '/run_failed/progress': { runId: 'run_failed', phase: 'failed', error, attempt: null },
+  })
   mutationMock.mutate.mockImplementation(() => { mutationMock.data = { runId: 'run_failed', status: 'queued' } })
   renderSection(queryClient)
 
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
   act(() => {
-    queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_failed', 'failed', false), scan('run_1')), preferredRunId: 'run_1' })
+    queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_failed', 'failed', false), prior), preferredRunId: 'run_1' })
   })
 
-  expect(await screen.findByText(/the latest scan failed/i)).not.toBeNull()
-  expect((screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement).value).toBe('')
+  const warning = await screen.findByRole('alert')
+  expect(await within(warning).findByText(error)).not.toBeNull()
+  expect(warning.textContent).toContain('Showing results from an earlier scan.')
+  expect(within(scanHeader()).getByRole('heading', { name: 'Earlier scan' })).not.toBeNull()
+  expect(screen.getByText('Partial scan')).not.toBeNull()
+  const history = screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }) as HTMLSelectElement
+  expect(history.value).toBe('')
   fireEvent.click(screen.getByRole('tab', { name: 'Score' }))
   expect(screen.getByText('Score view for run_1')).not.toBeNull()
+
+  const failedOption = within(history).getByRole('option', { name: /Failed$/ }) as HTMLOptionElement
+  fireEvent.change(history, { target: { value: failedOption.value } })
+  expect(await screen.findByRole('heading', { name: 'Scan failed' })).not.toBeNull()
+  expect(within(screen.getByRole('alert')).getByText(error)).not.toBeNull()
+  expect(screen.queryByText('Score view for run_1')).toBeNull()
+
+  fireEvent.change(history, { target: { value: 'run_1' } })
+  expect(await screen.findByText('Score view for run_1')).not.toBeNull()
+  expect(screen.queryByText(error)).toBeNull()
+  expect(reads.filter(read => read.path.endsWith('/run_failed/progress'))).toHaveLength(1)
+})
+
+test('explains the latest partial scan while showing an earlier result and when selected', async () => {
+  const queryClient = makeClient()
+  queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(scan('run_cut', 'partial'), scan('run_1')), preferredRunId: 'run_1' })
+  seedRun(queryClient, 'run_cut', summary('run_cut', 8, false))
+  const error = 'The scan stopped before any pages could be scored.'
+  installSiteReads({
+    '/run_cut/progress': { runId: 'run_cut', phase: 'partial', termination: 'max-pages', error, attempt: null },
+  })
+  renderSection(queryClient)
+  const notice = (await screen.findByText(error)).closest('[role=status]')!
+  expect(notice.textContent).toContain('The latest scan was partial. Showing results from an earlier scan.')
+  expect(notice.textContent).toContain('Raise the page budget in Scan settings.')
+  expect(screen.getByText('42')).not.toBeNull()
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'View an Agent Readiness audit scan' }), { target: { value: 'run_cut' } })
+  expect(await screen.findByText('8')).not.toBeNull()
+  expect(screen.getByText(error)).not.toBeNull()
+  expect(screen.queryByText(/Showing results from an earlier scan/)).toBeNull()
+})
+
+test.each([true, false])('retries the exact failure details after a read error, prior result: %s', async (hasPrior) => {
+  const queryClient = makeClient()
+  queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_failed', 'failed', false), ...(hasPrior ? [scan('run_1')] : [])))
+  const receipts: Record<string, unknown> = {
+    '/run_failed/progress': jsonResponse({ error: { code: 'UNAVAILABLE', message: 'Temporarily unavailable.' } }, 503),
+  }
+  const reads = installSiteReads(receipts)
+  renderSection(queryClient)
+  expect(await screen.findByText('Scan details could not load.')).not.toBeNull()
+  expect(screen.queryByText('This scan did not record a cause.')).toBeNull()
+  const error = 'The homepage request timed out. Check the response time and retry.'
+  receipts['/run_failed/progress'] = { runId: 'run_failed', phase: 'failed', error, attempt: null }
+  fireEvent.click(screen.getByRole('button', { name: 'Retry scan details' }))
+  expect(await screen.findByText(error)).not.toBeNull()
+  expect(screen.queryByText('Scan details could not load.')).toBeNull()
+  expect(reads.filter(read => read.path.endsWith('/run_failed/progress'))).toHaveLength(2)
+  expect(Boolean(within(scanHeader()).queryByText('Score 84/100'))).toBe(hasPrior)
+})
+
+test('shows the recorded reason a completed scan produced no score without hiding its map', async () => {
+  const queryClient = makeClient()
+  queryClient.setQueryData(scoreKey('run_1'), { ...scoreResponse('run_1', 0, 'completed', false), pagesErrored: 3 })
+  const error = 'Every audited URL was an alternate version of another page. Check the canonical URLs.'
+  installSiteReads({ '/run_1/progress': { runId: 'run_1', phase: 'completed', error, attempt: null } })
+  renderSection(queryClient)
+  expect(await screen.findByText(error)).not.toBeNull()
+  expect(screen.getByRole('img', { name: 'Interactive site map' })).not.toBeNull()
+  expect(within(scanHeader()).getByText('Complete')).not.toBeNull()
+  expect(within(scanHeader()).queryByText(/^Score/)).toBeNull()
+  expect(screen.queryByText('3 crawl errors')).toBeNull()
 })
 
 test('falls back to the newest terminal run when scan history omits preferred selection', () => {
@@ -1659,7 +1736,7 @@ test('offers rerun recovery when a pinned scan is cancelled before a map exists'
     onReleaseInitialRun,
   })
 
-  await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+  expect(fetchMock).not.toHaveBeenCalled()
   const recovery = screen.getByRole('alert', { name: 'Audit scan recovery' })
   expect(recovery.textContent).toContain('Scan cancelled')
   expect(recovery.textContent).toContain('before Canonry could publish a site map')
@@ -1687,7 +1764,7 @@ test('names the remedy beside the stop reason of a partial scan', () => {
   renderSection(queryClient)
 
   const stoppedBanner = screen.getByText(/stopped at the page limit/i)
-  expect(stoppedBanner.getAttribute('role')).toBe('status')
+  expect(stoppedBanner.closest('[role=status]')).not.toBeNull()
   expect(stoppedBanner.textContent).toContain('This scan stopped at the page limit, so some pages were not checked.')
   // Naming the limit without naming the remedy leaves nothing to act on.
   expect(stoppedBanner.textContent).toContain('Raise the page budget in Scan settings.')
@@ -2049,7 +2126,7 @@ test('a failed latest scan promises earlier results only when there are some', (
   const withEarlier = makeClient()
   withEarlier.setQueryData(scanHistoryKey(), scanHistory(scan('run_new', 'failed', false), scan('run_1')))
   renderSection(withEarlier)
-  expect(screen.getByRole('alert').textContent).toBe('The latest scan failed. The previous completed results remain available.')
+  expect(screen.getByRole('alert').textContent).toBe('The latest scan failed. Showing results from an earlier scan.')
   cleanup()
 
   const onlyFailed = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
@@ -2059,7 +2136,30 @@ test('a failed latest scan promises earlier results only when there are some', (
     project: projectName, hasCrawlData: false,
   })
   renderSection(onlyFailed)
-  expect(screen.getByRole('alert').textContent).toBe('The latest scan failed, and there are no earlier results to show.')
+  expect(within(screen.getByRole('alert', { name: 'Audit scan recovery' })).getByRole('heading', { name: 'Scan failed' })).not.toBeNull()
+  expect(screen.queryByText('Full-site map not available')).toBeNull()
+})
+
+test.each([1, 3])('shows %i recorded crawl errors for a scored run and opens its page inventory', async (errors) => {
+  const queryClient = makeClient()
+  queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_1'), scan('run_old')))
+  seedRun(queryClient, 'run_old', summary('run_old', 18))
+  queryClient.setQueryData(scoreKey('run_old'), { ...scoreResponse('run_old', 81), pagesErrored: errors })
+  const reads = installSiteReads({})
+  renderSection(queryClient)
+  expect(screen.queryByRole('button', { name: 'View pages' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('View an Agent Readiness audit scan'), { target: { value: 'run_old' } })
+
+  const count = await screen.findByText(errors === 1 ? '1 crawl error' : '3 crawl errors')
+  expect(count.parentElement!.parentElement!.textContent).toContain('Pages checked')
+  fireEvent.click(within(count.parentElement!).getByRole('button', { name: 'View pages' }))
+  const pages = screen.getByRole('tab', { name: 'Pages' })
+  expect(pages.getAttribute('aria-selected')).toBe('true')
+  expect(document.activeElement).toBe(pages)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: 'Filter pages by status' }).value).toBe('all')
+  expect(screen.getByRole('table')).not.toBeNull()
+  expect(screen.getByLabelText<HTMLSelectElement>('View an Agent Readiness audit scan').value).toBe('run_old')
+  expect(reads.some(read => read.path.endsWith('/progress'))).toBe(false)
 })
 
 test('keeps the scan counts on every view and removes only map chrome from Score', () => {
@@ -3130,7 +3230,7 @@ test.each(['running', 'failed', 'partial'] as const)('managed viewer retains map
   expect(screen.getByText(state === 'running'
     ? 'A newer scan is running. The latest published result remains available until it finishes.'
     : state === 'failed'
-      ? 'The latest scan failed. The previous completed results remain available.'
+      ? 'The latest scan failed. Showing results from an earlier scan.'
       : 'This scan stopped at the page limit, so some pages were not checked.', { exact: false })).not.toBeNull()
   expect(screen.getByRole('img', { name: 'Interactive site map' })).not.toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Pages' }))
@@ -3243,6 +3343,18 @@ describe('a scan that covered two sites', () => {
     fireEvent.click(within(sections).getByRole('button', { name: `Expand ${LOCATOR}` }))
     expect(await within(sections).findByRole('button', { name: '/westshore' })).not.toBeNull()
     expect(within(sections).queryByRole('button', { name: '/services' })).toBeNull()
+  })
+
+  test('shows the reason a secondary site could not be reached beside its hostname', () => {
+    const queryClient = makeClient()
+    const error = 'The public homepage requires a login. Allow the audit to read it.'
+    seedRun(queryClient, 'run_1', { ...summary('run_1', 42), sites: [sites[0]!, {
+      ...sites[1]!, rootUrl: null, pages: 0, pagesAudited: 0, pagesEligible: 0, aggregateScore: null, error,
+    }] })
+    renderSection(queryClient)
+    const row = screen.getByText(LOCATOR).closest('li')!
+    expect(within(row).getByText('Not reached')).not.toBeNull()
+    expect(within(row).getByText(error)).not.toBeNull()
   })
 
   test('Scan settings tick the saved sites and send the ones ticked', () => {

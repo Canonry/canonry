@@ -129,6 +129,17 @@ describe('project setup transports', () => {
     expect(requests[0]!.headers.get('authorization')).toBe('Bearer cnry_setup-read')
   })
 
+  it('prints the partial scan warning when no page was scored', async () => {
+    const warning = 'The site returned HTTP 429. Retry after the rate limit clears.'
+    const setup: ProjectSetupDto = { ...finished, tracks: { ...finished.tracks, agentReadiness: {
+      ...finished.tracks.agentReadiness, state: 'partial', termination: 'max-depth', result: { score: null, pagesScored: 0 }, error: warning,
+    } } }
+    const cli = await invokeCliRead(['project', 'setup', 'canonry-ai'], setup, { pathname: SETUP_PATH })
+    expect(cli.stdout).toContain('No page was scored.')
+    expect(cli.stdout).toContain(warning)
+    expect(cli.stdout).toContain('stopped at the depth limit')
+  })
+
   it('prints a running scan and a blocked check as two rows and the command for the next step', async () => {
     const cli = await invokeCliRead(['project', 'setup', 'canonry-ai'], scanning, { pathname: SETUP_PATH })
     expect(cli.exitCode).toBeUndefined()

@@ -1,4 +1,5 @@
-import { formatPercent, RatioUnits, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
+import { stripVTControlCharacters } from 'node:util'
+import { describeSiteCrawlTermination, formatPercent, RatioUnits, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -83,6 +84,12 @@ function issueEvidenceProvenance(
   ]
 }
 
+function scanHistoryHint(project: string, runId?: string): string {
+  return runId
+    ? `Check this scan with canonry agent-readiness progress ${project} --run-id ${runId}.`
+    : `Check scan history with canonry runs ${project} --kind site-audit.`
+}
+
 /** `canonry agent-readiness score <project>` — site-level scorecard. Composite → json (not jsonl). */
 export async function technicalAeoScore(project: string, opts: { runId?: string; format?: string }): Promise<void> {
   const client = getClient()
@@ -94,9 +101,7 @@ export async function technicalAeoScore(project: string, opts: { runId?: string;
   }
 
   if (!score.hasData) {
-    console.log(
-      `No Agent Readiness audit scan yet for "${project}". Run \`canonry agent-readiness run ${project}\` to start one.`,
-    )
+    console.log(`No Agent Readiness score is available for "${project}". ${scanHistoryHint(project, opts.runId)}`)
     return
   }
 
@@ -156,7 +161,7 @@ export async function technicalAeoPages(
   }
 
   if (res.pages.length === 0) {
-    console.log(`No audited pages for "${project}". Run \`canonry agent-readiness run ${project}\` first.`)
+    console.log(`No matching audited pages for "${project}". ${scanHistoryHint(project, opts.runId)}`)
     return
   }
   const lines: string[] = []
@@ -187,7 +192,7 @@ export async function technicalAeoTrend(
   }
 
   if (res.points.length === 0) {
-    console.log(`No Agent Readiness audit scans yet for "${project}". Run \`canonry agent-readiness run ${project}\` first.`)
+    console.log(`No scored Agent Readiness scans for "${project}". ${scanHistoryHint(project)}`)
     return
   }
   const lines: string[] = []
@@ -196,6 +201,17 @@ export async function technicalAeoTrend(
     lines.push(`${p.auditedAt.padEnd(26)}  ${String(p.aggregateScore).padStart(5)}  ${p.pagesAudited}`)
   }
   console.log(lines.join('\n'))
+}
+
+function scanInProgress(status: SiteAuditRunProgressDto['status']): boolean {
+  return status === 'queued' || status === 'running'
+}
+
+function scanDiagnosticLines(progress: SiteAuditRunProgressDto): string[] {
+  const lines: string[] = []
+  if (progress.error) lines.push(`Error: ${progress.error}`)
+  if (progress.termination) lines.push(`Stopped: ${progress.termination}. ${describeSiteCrawlTermination(progress.termination)}`)
+  return lines
 }
 
 /** `canonry agent-readiness progress <project>` — exact durable progress for one run. */
@@ -219,11 +235,11 @@ export async function technicalAeoProgress(
       `Eligible: ${progress.attempt.pagesEligible} · Links found: ${progress.attempt.edgesDiscovered}`,
       `Updated: ${progress.attempt.lastUpdatedAt}`,
     )
-  } else {
+  } else if (scanInProgress(progress.status)) {
     lines.push('Pages: waiting for the crawl to start')
   }
   lines.push(`Layout: ${progress.layout.state}`)
-  if (progress.error) lines.push(`Error: ${progress.error}`)
+  lines.push(...scanDiagnosticLines(progress))
   console.log(lines.join('\n'))
 }
 
@@ -242,7 +258,7 @@ export async function technicalAeoCrawl(
       console.log([`No persisted site crawl for "${project}" on ${opts.date}.`, ...availableScanDateLines(crawl.availableScanDates)].join('\n'))
       return
     }
-    console.log(`No persisted site crawl for "${project}". Run \`canonry agent-readiness run ${project}\` first.`)
+    console.log(`No persisted site crawl for "${project}". ${scanHistoryHint(project, opts.runId)}`)
     return
   }
   const lines = [
@@ -277,7 +293,7 @@ export async function technicalAeoSubgraph(
     return
   }
   if (!res.hasCrawlData) {
-    console.log(`No persisted Agent Readiness crawl for "${project}". Run \`canonry agent-readiness run ${project}\` first.`)
+    console.log(`No persisted Agent Readiness crawl for "${project}". ${scanHistoryHint(project, opts.runId)}`)
     return
   }
   if (res.state !== 'ready') {
@@ -308,7 +324,7 @@ export async function technicalAeoPath(
     return
   }
   if (res.state === 'no-crawl') {
-    console.log(`No persisted Agent Readiness crawl for "${project}". Run \`canonry agent-readiness run ${project}\` first.`)
+    console.log(`No persisted Agent Readiness crawl for "${project}". ${scanHistoryHint(project, opts.runId)}`)
     return
   }
   if (res.state === 'details-unavailable') {
@@ -496,7 +512,7 @@ export async function technicalAeoPageAudit(
     return
   }
   if (res.state === 'no-crawl') {
-    console.log(`No persisted Agent Readiness crawl for "${project}". Run \`canonry agent-readiness run ${project}\` first.`)
+    console.log(`No persisted Agent Readiness crawl for "${project}". ${scanHistoryHint(project, opts.runId)}`)
     return
   }
   const provenance = [`Run: ${res.runId} · ${res.complete ? 'complete' : 'partial'}`]
@@ -702,6 +718,38 @@ function formatDeadLinkState(value: { state: string; checked?: number; found?: n
   return `${value.found ?? 0} found / ${value.checked ?? 0} checked${suffix} (${value.state})`
 }
 
+// Finding messages and example URLs can contain text derived from a scanned page.
+function previewText(value: string): string {
+  return stripVTControlCharacters(value).replace(/\p{Cc}+/gu, ' ').trim()
+}
+
+async function waitedIssuePreview(client: ReturnType<typeof getClient>, project: string, runId: string): Promise<string[]> {
+  let result: SiteAuditIssuesResponseDto
+  try {
+    result = await client.getSiteAuditIssues(project, { runId, limit: 3 })
+  } catch {
+    return ['Could not read stored findings for this scan.']
+  }
+  if (result.runId !== runId || result.state === 'no-crawl' || result.state === 'unavailable' || result.total === null) {
+    return ['Stored findings are unavailable for this scan.']
+  }
+  if (result.issues.length === 0) {
+    return [result.state === 'partial'
+      ? 'No issue groups were recorded in the available evidence (partial coverage).'
+      : 'No issue groups were found by the recorded checks.']
+  }
+  const coverage = result.state === 'partial' ? ' (partial coverage)' : ''
+  const lines = [`Showing ${result.issues.length} of ${result.total} recorded issue groups${coverage}:`]
+  for (const issue of result.issues) {
+    const name = previewText(issue.message) || previewText(issue.code)
+    lines.push(`  [${issue.disposition}] ${name} · ${issue.affectedPages} affected ${issue.affectedPages === 1 ? 'page' : 'pages'}`)
+    const example = issue.examples.find(page => page.recommendationsScope === SiteAuditIssueRecommendationScopes.issue
+      && !page.recommendationsTruncated && page.recommendations[0]?.trim())
+    if (example) lines.push(`    Guidance for ${previewText(example.url)}: ${previewText(example.recommendations[0]!)}`)
+  }
+  return lines
+}
+
 /** `canonry agent-readiness run <project>` — trigger a site-audit run. Mutation → json (not jsonl). */
 export async function technicalAeoRun(
   project: string,
@@ -733,22 +781,41 @@ export async function technicalAeoRun(
     return
   }
 
-  const terminal = new Set(['completed', 'partial', 'failed', 'cancelled'])
-  const start = Date.now()
-  const timeoutMs = 15 * 60 * 1000
-  if (!isMachineFormat(opts.format)) process.stderr.write('Scanning')
-  let final = status
-  while (!terminal.has(final) && Date.now() - start < timeoutMs) {
-    await new Promise((r) => setTimeout(r, 2000))
-    const run = await client.getRun(runId)
-    if (!isMachineFormat(opts.format)) process.stderr.write('.')
-    final = run.status
-  }
-  if (!isMachineFormat(opts.format)) process.stderr.write('\n')
+  const machine = isMachineFormat(opts.format)
+  const deadline = Date.now() + 15 * 60 * 1000
+  if (!machine) process.stderr.write('Scanning')
+  let progress: SiteAuditRunProgressDto
+  let currentStatus = status
+  do {
+    if (scanInProgress(currentStatus)) await new Promise((r) => setTimeout(r, 2000))
+    progress = await client.getTechnicalAeoProgress(project, runId)
+    currentStatus = progress.status
+    if (!machine) process.stderr.write('.')
+  } while (scanInProgress(currentStatus) && Date.now() < deadline)
+  if (!machine) process.stderr.write('\n')
 
-  if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ runId, status: final }, null, 2))
+  if (machine) {
+    console.log(JSON.stringify({
+      runId,
+      status: progress.status,
+      ...(progress.error && { error: progress.error }),
+      ...(progress.termination && { termination: progress.termination }),
+    }, null, 2))
     return
   }
-  console.log(`Agent Readiness audit scan ${final} (run ${runId}).`)
+  const lines = [`Agent Readiness audit scan ${progress.status} (run ${runId}).`, ...scanDiagnosticLines(progress)]
+  const pagesErrored = progress.attempt?.pagesErrored ?? 0
+  if (pagesErrored > 0) lines.push(`${pagesErrored} ${pagesErrored === 1 ? 'page had' : 'pages had'} errors.`)
+  if (progress.status === 'completed' || progress.status === 'partial') {
+    if (pagesErrored > 0) lines.push(`Inspect saved fetch errors: canonry agent-readiness pages ${project} --run-id ${runId} --fetch-state fetch-error`)
+    // A terminal audit with no scored pages has already reported its reason above.
+    if (!progress.error) lines.push(...await waitedIssuePreview(client, project, runId))
+    lines.push(
+      `Inspect crawl coverage and skipped sites: canonry agent-readiness overview ${project} --run-id ${runId}`,
+      `Inspect findings: canonry agent-readiness issues ${project} --run-id ${runId}`,
+    )
+  } else if (scanInProgress(progress.status)) {
+    lines.push(`The 15-minute wait ended. Follow this scan with canonry agent-readiness progress ${project} --run-id ${runId}`)
+  }
+  console.log(lines.join('\n'))
 }

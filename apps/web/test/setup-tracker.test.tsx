@@ -21,7 +21,9 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => navigate,
-    Link: ({ children, to, className }: { children: ReactNode; to: string; className?: string }) => <a href={to} className={className}>{children}</a>,
+    Link: ({ children, to, search, className }: { children: ReactNode; to: string; search?: { siteHealthRunId?: string }; className?: string }) => (
+      <a href={search?.siteHealthRunId ? `${to}?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : to} className={className}>{children}</a>
+    ),
   }
 })
 
@@ -139,6 +141,27 @@ function statusLines(): string[] {
 function primaryActions(): HTMLElement[] {
   return [...document.querySelectorAll<HTMLElement>('button, a')].filter(element => element.classList.contains('bg-accent'))
 }
+
+test('a partial scan shows its recorded warning and opens that same scan', async () => {
+  const warning = 'The site returned HTTP 429. Retry after the rate limit clears.'
+  renderTracker({ setup: setupRead({ agentReadiness: {
+    state: 'partial', runId: 'limited-scan', termination: 'max-pages', result: { score: null, pagesScored: 0 }, error: warning,
+  } }) })
+  const scan = within(await findRow('Agent Readiness'))
+  expect(scan.getByText(/returned HTTP 429.*stopped at the page limit/)).toBeTruthy()
+  expect(statusLines()[0]).toContain(warning)
+  expect(scan.getByText(/Score unavailable.*0 pages scored/)).toBeTruthy()
+  expect(scan.getByRole('link', { name: 'Open Agent Readiness' }).getAttribute('href')).toContain('?siteHealthRunId=limited-scan')
+})
+
+test('a partial scan with a score gives the recorded depth limit in plain words', async () => {
+  renderTracker({ setup: setupRead({ agentReadiness: {
+    state: 'partial', runId: 'shallow', result: { score: 62, pagesScored: 4 }, termination: 'max-depth',
+  } }) })
+  const scan = within(await findRow('Agent Readiness'))
+  expect(scan.getByText(/stopped at the depth limit/)).toBeTruthy()
+  expect(scan.getByText('62')).toBeTruthy()
+})
 
 test('a new project leads with the free audit scan and keeps AI Visibility beside it, with no optional or skipped steps', async () => {
   renderTracker({ setup: setupRead() })

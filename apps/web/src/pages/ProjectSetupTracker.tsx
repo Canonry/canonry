@@ -14,6 +14,7 @@ import {
   normalizeProjectDomain,
   providerConnectionName,
   providerFailureRemedy,
+  agentReadinessDiagnosticLines,
   siteAuditRunPhaseSchema,
   type AgentReadinessSetupTrack,
   type AiVisibilitySetupBlocker,
@@ -448,10 +449,11 @@ function scanStatusLine(track: AgentReadinessSetupTrack): string {
     case SetupTrackStates.partial: {
       const head = track.state === SetupTrackStates.partial ? 'Agent Readiness audit scan stopped partway.' : 'Agent Readiness audit scan complete.'
       const score = track.result?.score ?? null
-      return score === null ? head : `${head} Score ${Math.round(score)} of 100.`
+      const result = score === null ? head : `${head} Score ${Math.round(score)} of 100.`
+      return [result, ...agentReadinessDiagnosticLines(track)].join(' ')
     }
     case SetupTrackStates.failed:
-      return 'Agent Readiness audit scan failed.'
+      return track.error ? `Agent Readiness audit scan failed. ${track.error}` : 'Agent Readiness audit scan failed.'
     case SetupTrackStates.cancelled:
       return 'Agent Readiness audit scan cancelled.'
     default: {
@@ -670,7 +672,7 @@ function AgentReadinessRow({
     case SetupTrackStates.completed:
     case SetupTrackStates.partial: {
       const result = track.result
-      summary = state === SetupTrackStates.partial ? 'The scan stopped before it reached every page.' : null
+      summary = agentReadinessDiagnosticLines(track).join(' ') || null
       // The score carries the same weight as the AI Visibility figures beside it.
       body = result ? (
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -683,7 +685,7 @@ function AgentReadinessRow({
       ) : <p className="text-copy-14 text-secondary">The scan finished.</p>
       action = (
         <Button asChild variant="ghost">
-          <Link to="/projects/$projectName/agent-readiness" params={{ projectName }}>
+          <Link to="/projects/$projectName/agent-readiness" params={{ projectName }} search={{ siteHealthRunId: track.runId ?? undefined }}>
             Open Agent Readiness
             <ArrowRight className="size-4" aria-hidden="true" />
           </Link>

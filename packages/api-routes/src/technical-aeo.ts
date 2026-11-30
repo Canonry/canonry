@@ -38,6 +38,7 @@ import {
   missingDependency,
   notFound,
   operationInProgress,
+  parseRunError,
   siteAuditPageFactorSchema,
   siteAuditRequestIdentity,
   siteAuditRunRequestSchema,
@@ -138,6 +139,15 @@ export function surfaceableSiteAuditFilters(projectId: string): SQL[] {
     inArray(runs.status, SURFACEABLE_STATUSES),
     notProbeRun(),
   ]
+}
+
+/** Read only the stop reason from this run's published crawl. */
+export function storedPartialCrawl(db: FastifyInstance['db'], projectId: string, run: Pick<typeof runs.$inferSelect, 'id' | 'status'>) {
+  if (run.status !== RunStatuses.partial) return undefined
+  return db.select({ termination: siteCrawlSnapshots.termination }).from(siteCrawlSnapshots).where(and(
+    eq(siteCrawlSnapshots.projectId, projectId),
+    eq(siteCrawlSnapshots.runId, run.id),
+  )).get()
 }
 
 /** The stored lifecycle stage of one scan, as its progress read and the setup read report it. */
@@ -2781,6 +2791,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
         eq(siteCrawlGraphLayouts.attemptId, attempt.id),
       )).get()
       : undefined
+    const partialSnapshot = storedPartialCrawl(app.db, project.id, run)
     const layoutState = persistedLayout?.state === 'ready' || persistedLayout?.state === 'unavailable'
       ? persistedLayout.state
       : run.status === RunStatuses.completed || run.status === RunStatuses.partial
@@ -2813,7 +2824,10 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
         failureCode: persistedLayout?.failureCode ?? null,
         updatedAt: persistedLayout?.updatedAt ?? null,
       },
-      error: run.error ?? attempt?.error ?? null,
+      ...partialSnapshot,
+      error: run.status === RunStatuses.cancelled
+        ? parseRunError(run.error)?.message ?? attempt?.error ?? run.error ?? null
+        : run.error ?? attempt?.error ?? null,
     }
   })
 
