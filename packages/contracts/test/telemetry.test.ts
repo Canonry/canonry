@@ -173,7 +173,7 @@ describe('onboardingTelemetryEventSchema', () => {
   })
 
   it('accepts the provider-side block reasons the queries step actually hits', () => {
-    for (const reasonCode of ['rate_limited', 'provider_auth', 'network'] as const) {
+    for (const reasonCode of ['rate_limited', 'provider_auth', 'network', 'provider_unavailable', 'internal_error'] as const) {
       expect(onboardingTelemetryEventSchema.safeParse({
         event: 'onboarding.blocked',
         eventId,

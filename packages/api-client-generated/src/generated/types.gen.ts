@@ -4180,6 +4180,7 @@ export type ApiKeyDto = {
     projectName: string | null;
     readOnly: boolean;
     operator?: boolean;
+    namedAccount?: boolean;
     createdAt: string;
     lastUsedAt: string | null;
     revokedAt: string | null;
@@ -4195,6 +4196,7 @@ export type ApiKeyListDto = {
         projectName: string | null;
         readOnly: boolean;
         operator?: boolean;
+        namedAccount?: boolean;
         createdAt: string;
         lastUsedAt: string | null;
         revokedAt: string | null;
@@ -6065,6 +6067,7 @@ export type CreatedApiKeyDto = {
     projectName: string | null;
     readOnly: boolean;
     operator?: boolean;
+    namedAccount?: boolean;
     createdAt: string;
     lastUsedAt: string | null;
     revokedAt: string | null;
@@ -13976,7 +13979,7 @@ export type OnboardingTelemetryEvent = {
     event: 'onboarding.blocked';
     step: 'system' | 'project' | 'queries' | 'competitors' | 'run' | 'finish';
     action: 'continue' | 'configure_provider' | 'generate_queries' | 'save' | 'launch_run' | 'retry_run';
-    reasonCode: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'unknown';
+    reasonCode: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'provider_unavailable' | 'internal_error' | 'unknown';
 } | {
     eventId: string;
     flowVersion: 1;
@@ -13988,7 +13991,7 @@ export type OnboardingTelemetryEvent = {
     kind?: 'answer_visibility' | 'site_health';
     providerCountBucket: '0' | '1' | '2-3' | '4-5' | '6-10' | '11+';
     queryCountBucket: '0' | '1' | '2-3' | '4-5' | '6-10' | '11+';
-    reasonCode?: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'unknown';
+    reasonCode?: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'provider_unavailable' | 'internal_error' | 'unknown';
 };
 
 export type UiTelemetryEvent = {

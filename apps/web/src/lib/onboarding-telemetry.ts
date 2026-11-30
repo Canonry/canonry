@@ -61,6 +61,10 @@ const BLOCK_REASON_BY_ERROR_CODE: Readonly<Record<string, OnboardingBlockReason>
   FORBIDDEN: 'provider_auth',
   NETWORK: 'network',
   CONNECTION_ERROR: 'network',
+  // What the query-generation route actually answers for a provider that is
+  // down, slow or unreachable (502), and for an unrecognized failure (500).
+  PROVIDER_ERROR: 'provider_unavailable',
+  INTERNAL_ERROR: 'internal_error',
   RUN_IN_PROGRESS: 'run_rejected',
   RUN_CANCELLED: 'run_cancelled',
 }
