@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, auditLog, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
+import { createClient, migrate, projects, runs, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, auditLog, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
 import { AppError, gbpReviewListResponseSchema, type GoogleConnectionType } from '@canonry/canonry-contracts'
 import { GBP_LOCATION_DATA_TABLES, googleRoutes } from '../src/google.js'
 import * as db from '@canonry/canonry-db'
@@ -704,18 +704,24 @@ describe('GBP routes (Phase 1)', () => {
   })
 
   describe('account selection (per project)', () => {
-    it('reports a missing GBP connection with its own code, not a generic validation error', async () => {
+    it('reports a missing GBP connection on account discovery and sync without creating work', async () => {
       ctx.seedProject('hotels', 'hotels.example.com')
 
-      const res = await ctx.app.inject({ method: 'GET', url: '/projects/hotels/gbp/accounts' })
-
-      expect(res.statusCode).toBe(400)
-      expect(res.json()).toMatchObject({
-        error: {
-          code: 'INTEGRATION_NOT_CONNECTED',
-          message: 'No GBP connection found for this project. Run "canonry gbp connect" first.',
-        },
-      })
+      for (const request of [
+        { method: 'GET' as const, url: '/projects/hotels/gbp/accounts' },
+        { method: 'POST' as const, url: '/projects/hotels/gbp/sync' },
+      ]) {
+        const res = await ctx.app.inject(request)
+        expect(res.statusCode).toBe(400)
+        expect(res.json()).toMatchObject({
+          error: {
+            code: 'INTEGRATION_NOT_CONNECTED',
+            message: 'No GBP connection found for this project. Run "canonry gbp connect" first.',
+          },
+        })
+      }
+      expect(ctx.db.select().from(runs).all()).toHaveLength(0)
+      expect(fetchSpy).not.toHaveBeenCalled()
     })
 
     it('reports a rejected Google token as a reconnect error rather than a Canonry auth error', async () => {
