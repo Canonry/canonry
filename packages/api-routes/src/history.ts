@@ -8,6 +8,7 @@ import { runFillInProgress,
   escapeLikePattern,
   type AuditHistoryQuery,
   CitationStates,
+  isRetrievalEligible,
   resultsClearRequestSchema,
   runInProgress,
   type ResultsClearResponse,
@@ -301,11 +302,15 @@ export async function historyRoutes(app: FastifyInstance) {
     const filteredSnapshots = timelineLocationFilter !== undefined
       ? rawSnapshots.filter(s => s.location === (timelineLocationFilter || null))
       : rawSnapshots
-    const allSnapshots = filteredSnapshots.map(snapshot => ({
-      ...snapshot,
-      citationState: readCitationState(snapshot),
-      answerMentioned: resolveSnapshotAnswerMentioned(snapshot, project),
-    }))
+    const allSnapshots = filteredSnapshots.map(snapshot => {
+      const citationState = readCitationState(snapshot)
+      return {
+        ...snapshot,
+        citationState,
+        transitionCitationState: isRetrievalEligible(snapshot.retrievalStatus) ? citationState : CitationStates['not-measured'],
+        answerMentioned: resolveSnapshotAnswerMentioned(snapshot, project),
+      }
+    })
 
     // Query attribution fallback ladder. A snapshot's primary link to a
     // query is `query_id` (FK). When the operator runs `query replace` or
@@ -345,7 +350,7 @@ export async function historyRoutes(app: FastifyInstance) {
     // measured only when no answer carries sources), so an engine without
     // sources never stands for a query another engine checked.
     const deduped = new Map<string, typeof allSnapshotsResolved[number]>()
-    const runQueryStates = new Map<string, CitationState[]>()
+    const runQueryStates = new Map<string, { observed: CitationState[]; eligible: CitationState[] }>()
     for (const snap of allSnapshotsResolved) {
       // Skip snapshots that can't be attributed to a current query — they
       // have no query_id and their query_text doesn't match any current
@@ -353,9 +358,10 @@ export async function historyRoutes(app: FastifyInstance) {
       // these by populating query_text from the audit log.
       if (!snap.resolvedQueryId) continue
       const key = `${snap.runId}:${snap.resolvedQueryId}`
-      const states = runQueryStates.get(key)
-      if (states) states.push(snap.citationState)
-      else runQueryStates.set(key, [snap.citationState])
+      const states = runQueryStates.get(key) ?? { observed: [], eligible: [] }
+      states.observed.push(snap.citationState)
+      states.eligible.push(snap.transitionCitationState)
+      runQueryStates.set(key, states)
       const existing = deduped.get(key)
       if (!existing || (!existing.answerMentioned && snap.answerMentioned)) {
         deduped.set(key, snap)
@@ -363,7 +369,8 @@ export async function historyRoutes(app: FastifyInstance) {
     }
     const dedupedSnapshots = [...deduped].map(([key, snap]) => ({
       ...snap,
-      citationState: combineCitationStates(runQueryStates.get(key)!)!,
+      citationState: combineCitationStates(runQueryStates.get(key)!.observed)!,
+      transitionCitationState: combineCitationStates(runQueryStates.get(key)!.eligible)!,
     }))
 
     // Index raw (un-deduplicated) snapshots by query+provider for per-provider timelines
@@ -393,8 +400,8 @@ export async function historyRoutes(app: FastifyInstance) {
       let lastMeasured: CitationState | null = null
       return snaps.map((snap, idx) => {
         const run = projectRuns.find(r => r.id === snap.runId)
-        const transition = citationTransition(lastMeasured, snap.citationState)
-        if (isCitationStateMeasured(snap.citationState)) lastMeasured = snap.citationState
+        const transition = citationTransition(lastMeasured, snap.transitionCitationState)
+        if (isCitationStateMeasured(snap.transitionCitationState)) lastMeasured = snap.transitionCitationState
         let visibilityTransition: string = snap.answerMentioned ? 'visible' : 'not-visible'
         let mentionTransition: string = snap.answerMentioned ? 'mentioned' : 'not-mentioned'
 

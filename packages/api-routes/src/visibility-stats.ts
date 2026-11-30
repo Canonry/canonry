@@ -8,6 +8,7 @@ import {
   CitationStates,
   effectiveBrandNames,
   isCitationStateMeasured,
+  isRetrievalEligible,
   parseInclusiveEndMs,
   RatioUnits,
   readCitationState,
@@ -75,16 +76,23 @@ interface Agg {
   mentioned: number
   cited: number
   citationNotMeasured: number
+  excludedNoRetrieval: number
   first: string | null
   last: string | null
 }
 
 function emptyAgg(): Agg {
-  return { total: 0, checked: 0, mentioned: 0, cited: 0, citationNotMeasured: 0, first: null, last: null }
+  return { total: 0, checked: 0, mentioned: 0, cited: 0, citationNotMeasured: 0, excludedNoRetrieval: 0, first: null, last: null }
 }
 
 function addSnapshot(agg: Agg, snap: VisibilityStatsSnapshotInput): void {
   agg.total++
+  if (agg.first === null || snap.createdAt < agg.first) agg.first = snap.createdAt
+  if (agg.last === null || snap.createdAt > agg.last) agg.last = snap.createdAt
+  if (!isRetrievalEligible(snap.retrievalStatus)) {
+    agg.excludedNoRetrieval++
+    return
+  }
   // Tri-state: `null`/`undefined` ("not checked") is EXCLUDED from `checked`
   // and never coerced to not-mentioned. Only an explicit boolean counts as
   // checked; only `true` counts as mentioned. This intentionally reads the
@@ -99,14 +107,13 @@ function addSnapshot(agg: Agg, snap: VisibilityStatsSnapshotInput): void {
   const citationState = readCitationState(snap)
   if (!isCitationStateMeasured(citationState)) agg.citationNotMeasured++
   else if (citationState === CitationStates.cited) agg.cited++
-  if (agg.first === null || snap.createdAt < agg.first) agg.first = snap.createdAt
-  if (agg.last === null || snap.createdAt > agg.last) agg.last = snap.createdAt
 }
 
 function counts(agg: Agg): VisibilityStatsCounts {
-  const citationMeasured = agg.total - agg.citationNotMeasured
+  const citationMeasured = agg.total - agg.citationNotMeasured - agg.excludedNoRetrieval
   return {
     total: agg.total,
+    ...(agg.excludedNoRetrieval > 0 ? { excludedNoRetrieval: agg.excludedNoRetrieval } : {}),
     citationNotMeasured: agg.citationNotMeasured,
     checked: agg.checked,
     mentioned: agg.mentioned,

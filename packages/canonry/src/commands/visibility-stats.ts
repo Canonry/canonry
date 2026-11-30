@@ -187,7 +187,7 @@ function printVisibilityCompare(data: VisibilityCompareDto): void {
  * mentioned/checked (checked excludes "not checked").
  */
 function citedCell(c: VisibilityStatsCounts): string {
-  const measured = citedBase(c.total, c.citationNotMeasured)
+  const measured = citedBase(c.total - (c.excludedNoRetrieval ?? 0), c.citationNotMeasured)
   return measured === 0 && c.total > 0 ? 'n/m' : `${c.cited}/${measured}`
 }
 function mentionedCell(c: VisibilityStatsCounts): string {
@@ -204,6 +204,10 @@ function printVisibilityStats(data: VisibilityStatsDto): void {
   console.log('Visibility stats (cited = source list, mentioned = answer text)')
   console.log(`Window: ${windowParts.join(' · ')}`)
   console.log('Cited = cited/measured snapshots (n/m: the engine returns no sources) · Mentioned = mentioned/checked (checked excludes "not checked")')
+  const excludedNoRetrieval = data.totals.excludedNoRetrieval ?? 0
+  if (excludedNoRetrieval > 0) {
+    console.log(`Excluded from citation and mention rates: ${excludedNoRetrieval} answer${excludedNoRetrieval === 1 ? '' : 's'} written without a web search`)
+  }
   console.log('')
 
   if (data.queries.length === 0) {

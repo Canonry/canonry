@@ -2,6 +2,11 @@ import { ProviderNames } from './provider.js'
 import { RetrievalStatuses, type RetrievalStatus } from './retrieval.js'
 import { CitationStates, type CitationState } from './run.js'
 
+/** An explicit skipped search leaves both measured rates. Older unknown records retain their existing treatment. */
+export function isRetrievalEligible(status: RetrievalStatus | null | undefined): boolean {
+  return status !== RetrievalStatuses['not-used']
+}
+
 /** The stored fields that decide how an answer's citation reads. */
 export interface StoredCitationObservation {
   /** The engine that answered, as stored on the row. */
