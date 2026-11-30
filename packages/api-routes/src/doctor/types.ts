@@ -1,5 +1,5 @@
 import type { DatabaseClient } from '@canonry/canonry-db'
-import type { AgentPluginState, AgentProviderOption, InstallMethod, BundledSkillSnapshot, CheckCategory, CheckResultDto, CheckScope, CheckStatus } from '@canonry/canonry-contracts'
+import type { AgentPluginState, AgentProviderOption, InstallMethod, BundledSkillSnapshot, CheckCategory, CheckResultDto, CheckScope, CheckStatus, ProviderRouteFamily } from '@canonry/canonry-contracts'
 import type { GoogleConnectionStore } from '../google.js'
 import type { BingConnectionStore } from '../bing.js'
 import type { WordpressConnectionStore } from '../wordpress.js'
@@ -89,6 +89,14 @@ export interface DoctorContext {
   /** Resolved redirect URI (publicUrl + /api/v1/google/callback) used by the OAuth flow. */
   redirectUri?: string
   providerSummary?: ProviderSummaryEntry[]
+  /**
+   * The provider names this host can run and the route families of its
+   * adapters, for `providers.account-failures`, which reads the same run
+   * admission as the project page. Wired by the doctor routes; without them
+   * every listed provider counts as runnable, as the admission read does.
+   */
+  getRunnableProviderNames?: () => readonly string[]
+  providerRouteFamilies?: readonly ProviderRouteFamily[]
   /**
    * Resolves which agent LLM providers (claude / openai / gemini / zai)
    * currently have a usable key, for the `config.agent-providers`

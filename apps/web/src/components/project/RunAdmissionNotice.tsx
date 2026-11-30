@@ -2,7 +2,7 @@ import { useId, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { getApiV1ProjectsByNameRunPreviewOptions, getApiV1ProjectsByNameRunAdmissionOptions, getApiV1SettingsOptions } from '@canonry/canonry-api-client/react-query'
-import { providerConnectionName, formatModelName, openRouterRouteModel, ProviderErrorCodes, type ProviderAccountStreak, type ProviderErrorCode, type RunAdmissionDto, type RunPreviewDto } from '@canonry/canonry-contracts'
+import { providerConnectionName, formatModelName, openRouterRouteModel, ProviderErrorCodes, providerFailureLabel, type ProviderAccountStreak, type ProviderErrorCode, type RunAdmissionDto, type RunPreviewDto } from '@canonry/canonry-contracts'
 import { heyClient } from '../../api.js'
 import { formatSweepInstant } from '../../lib/format-helpers.js'
 import { catalogRouteFamilies } from '../../lib/provider-routes.js'
@@ -41,9 +41,9 @@ interface Subject { name: string; possessive: string }
 function accountFailure(code: ProviderErrorCode): { sentence: (subject: Subject) => string; label: string } {
   switch (code) {
     case ProviderErrorCodes.PROVIDER_BILLING:
-      return { sentence: subject => `${subject.name} ran out of credit`, label: 'out of credit' }
+      return { sentence: subject => `${subject.name} ran out of credit`, label: providerFailureLabel(code) }
     case ProviderErrorCodes.PROVIDER_AUTH:
-      return { sentence: subject => `${subject.possessive} key was rejected or access was denied`, label: 'key rejected or access denied' }
+      return { sentence: subject => `${subject.possessive} key was rejected or access was denied`, label: providerFailureLabel(code) }
     // Never held back for these; named as the API names them.
     case ProviderErrorCodes.RATE_LIMITED:
     case ProviderErrorCodes.PROVIDER_UNAVAILABLE:
@@ -51,7 +51,7 @@ function accountFailure(code: ProviderErrorCode): { sentence: (subject: Subject)
     case ProviderErrorCodes.TIMEOUT:
     case ProviderErrorCodes.PARSE_ERROR:
     case ProviderErrorCodes.UNKNOWN:
-      return { sentence: subject => `${subject.name} failed with ${code}`, label: code }
+      return { sentence: subject => `${subject.name} failed with ${code}`, label: providerFailureLabel(code) }
   }
 }
 
