@@ -985,7 +985,6 @@ test('shows a finished rescan started here even when the preferred scan is an ea
   // Both scans completed on the same day; the API prefers the one that checked more pages.
   const sched = { ...scan('run_sched'), finishedAt: '2026-08-08T08:05:00.000Z' }
   const manualFinished = { ...scan('run_manual'), createdAt: '2026-08-08T14:00:00.000Z', startedAt: '2026-08-08T14:00:00.000Z', finishedAt: '2026-08-08T14:05:00.000Z' }
-  const manualRunning = { ...manualFinished, status: 'running' as const, finishedAt: null, hasCrawlData: false }
   queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(sched), preferredRunId: 'run_sched' })
   seedRun(queryClient, 'run_sched', summary('run_sched', 502))
   seedRun(queryClient, 'run_manual', summary('run_manual', 500))
@@ -996,11 +995,17 @@ test('shows a finished rescan started here even when the preferred scan is an ea
   expect(history.value).toBe('')
 
   fireEvent.click(screen.getByRole('button', { name: 'Run scan' }))
-  act(() => {
-    queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(manualRunning, sched), preferredRunId: 'run_sched' })
-  })
-  expect(await screen.findByText(/a newer scan is running/i)).not.toBeNull()
-  expect(screen.getByText('502')).not.toBeNull()
+  expect(screen.getByRole('heading', { name: 'Audit scan', level: 2 })).not.toBeNull()
+  for (const status of ['queued', 'running'] as const) {
+    const active = { ...manualFinished, status, finishedAt: null, hasCrawlData: false }
+    act(() => {
+      queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(active, sched), preferredRunId: 'run_sched' })
+    })
+    await screen.findByRole('button', { name: status === 'queued' ? 'Scan queued' : 'Scan running' })
+    expect.soft(screen.queryByRole('heading', { name: 'Audit scan', level: 2 }), status).not.toBeNull()
+    expect(screen.getByText('502')).not.toBeNull()
+  }
+  expect(screen.getByText(/a newer scan is running/i)).not.toBeNull()
 
   act(() => {
     queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(manualFinished, sched), preferredRunId: 'run_sched' })
@@ -1013,6 +1018,7 @@ test('shows a finished rescan started here even when the preferred scan is an ea
   // Choosing the default returns to the preferred scan and stops following the rescan.
   fireEvent.change(history, { target: { value: '' } })
   expect(await screen.findByText('Score view for run_sched')).not.toBeNull()
+  expect(screen.getByRole('heading', { name: 'Audit scan', level: 2 })).not.toBeNull()
   expect(history.value).toBe('')
   act(() => {
     queryClient.setQueryData(scanHistoryKey(), { ...scanHistory(manualFinished, sched), preferredRunId: 'run_sched' })
@@ -1069,7 +1075,8 @@ test('explains the latest partial scan while showing an earlier result and when 
   })
   renderSection(queryClient)
   const notice = (await screen.findByText(error)).closest('[role=status]')!
-  expect(notice.textContent).toContain('The latest scan was partial. Showing results from an earlier scan.')
+  expect(notice.textContent).toContain('The latest scan was partial.')
+  expect(notice.textContent).toContain('Showing results from an earlier scan.')
   expect(notice.textContent).toContain('Raise the page budget in Scan settings.')
   expect(screen.getByText('42')).not.toBeNull()
 
@@ -1077,6 +1084,32 @@ test('explains the latest partial scan while showing an earlier result and when 
   expect(await screen.findByText('8')).not.toBeNull()
   expect(screen.getByText(error)).not.toBeNull()
   expect(screen.queryByText(/Showing results from an earlier scan/)).toBeNull()
+})
+
+test('attributes both partial scans’ stop reasons and waits for the latest details', async () => {
+  const queryClient = makeClient()
+  queryClient.setQueryData(scanHistoryKey(), {
+    ...scanHistory(scan('run_short', 'partial'), scan('run_long', 'partial')),
+    preferredRunId: 'run_long',
+  })
+  seedRun(queryClient, 'run_long', summary('run_long', 400, false))
+  const latestProgress = deferredResponse()
+  installSiteReads({
+    '/run_short/progress': latestProgress.promise,
+    '/run_long/progress': { runId: 'run_long', phase: 'partial', termination: 'max-pages' },
+  })
+  renderSection(queryClient)
+
+  expect(screen.queryByText(/stopped before it checked every page/)).toBeNull()
+  const earlier = screen.getByRole('heading', { name: 'The earlier scan was partial.' }).closest<HTMLElement>('[role=status]')!
+  expect(within(earlier).getByText(/stopped at the page limit/)).not.toBeNull()
+
+  await act(async () => {
+    latestProgress.resolve(jsonResponse({ runId: 'run_short', phase: 'partial', termination: 'max-duration' }))
+  })
+  const latest = screen.getByRole('heading', { name: 'The latest scan was partial.' }).closest<HTMLElement>('[role=status]')!
+  expect(await within(latest).findByText(/ran out of time/)).not.toBeNull()
+  expect(within(latest).queryByText(/stopped at the page limit/)).toBeNull()
 })
 
 test.each([true, false])('retries the exact failure details after a read error, prior result: %s', async (hasPrior) => {

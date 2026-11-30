@@ -1567,12 +1567,12 @@ function RetryScanDetails({ onRetry }: { onRetry: () => void }) {
 }
 
 function ScanIssueNotice({
-  projectName, runId, status, showingEarlier = false, termination, canChangeSettings,
+  projectName, runId, status, comparison, termination, canChangeSettings,
 }: {
   projectName: string
   runId: string
   status: 'partial' | 'failed' | 'cancelled' | 'completed'
-  showingEarlier?: boolean
+  comparison?: 'latest' | 'earlier'
   termination?: string | null
   canChangeSettings: boolean
 }) {
@@ -1587,9 +1587,11 @@ function ScanIssueNotice({
   const error = progress?.error ?? progress?.attempt?.error
   const stopReason = termination ?? progress?.termination ?? null
   const partial = status === RunStatuses.partial
+  const latest = comparison === 'latest'
+  const stopReasonReady = !latest || (query.isSuccess && query.data.phase === RunStatuses.partial)
   const heading = {
     completed: null,
-    partial: 'The latest scan was partial.',
+    partial: latest ? 'The latest scan was partial.' : 'The earlier scan was partial.',
     failed: 'The latest scan failed.',
     cancelled: 'The latest scan was cancelled.',
   }[status]
@@ -1601,14 +1603,16 @@ function ScanIssueNotice({
     >
       {status === RunStatuses.failed && <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
       <div className="min-w-0 space-y-1 break-words">
-        {showingEarlier && <p>{heading} Showing results from an earlier scan.</p>}
+        {comparison && partial && <h3 className="text-label-14-strong">{heading}</h3>}
+        {latest && !partial && <p>{heading} Showing results from an earlier scan.</p>}
         {error && <p className="whitespace-pre-line">{error}</p>}
         {!error && query.isError && <RetryScanDetails onRetry={() => void query.refetch()} />}
         {!error && query.isSuccess && query.data.phase === RunStatuses.failed && <p>This scan did not record a cause.</p>}
         {!error && status === RunStatuses.completed && <p>This scan finished without a score.</p>}
-        {partial && (stopReason || !error) && (
+        {partial && stopReasonReady && (stopReason || !error) && (
           <p>{describeSiteCrawlTermination(stopReason)} {canChangeSettings && terminationRemedy(stopReason)}</p>
         )}
+        {latest && partial && <p>Showing results from an earlier scan.</p>}
       </div>
     </div>
   )
@@ -2016,7 +2020,9 @@ export function SiteHealthSection({
   // Scan history appears once there is a scan to choose: a finished scan, or
   // one this view was opened on. Before that it would offer "Latest scan" alone.
   const hasScanHistory = selectableScans.length > 0
+  const latestStatus = latestScan?.status
   const showingEarlier = !selectedRunId && !finishedRescanRunId && latestScan && latestScan.runId !== requestedRunId
+    && (latestStatus === RunStatuses.failed || latestStatus === RunStatuses.cancelled || latestStatus === RunStatuses.partial)
   const selectedRun = resolvedRunId ? requestedAuditRun : undefined
   const status = activeRunWithoutPublishedMap
     ? activeRunWithoutPublishedMap.status
@@ -2424,12 +2430,12 @@ export function SiteHealthSection({
           The map and inventory use the new address.
         </div>
       )}
-      {showingEarlier && (latestScan.status === RunStatuses.failed || latestScan.status === RunStatuses.cancelled || latestScan.status === RunStatuses.partial) && (
-        <ScanIssueNotice projectName={projectName} runId={latestScan.runId} status={latestScan.status} canChangeSettings={scanSettingsShown} showingEarlier />
+      {showingEarlier && (
+        <ScanIssueNotice projectName={projectName} runId={latestScan.runId} status={latestStatus} canChangeSettings={scanSettingsShown} comparison="latest" />
       )}
       {crawl?.hasCrawlData && resolvedRunId && (
         !crawl.complete || status === RunStatuses.partial
-          ? <ScanIssueNotice projectName={projectName} runId={resolvedRunId} status="partial" termination={crawl.termination} canChangeSettings={scanSettingsShown} />
+          ? <ScanIssueNotice projectName={projectName} runId={resolvedRunId} status="partial" comparison={showingEarlier ? 'earlier' : undefined} termination={crawl.termination} canChangeSettings={scanSettingsShown} />
           : status === RunStatuses.completed && headerScoreQuery.data?.hasData === false
             ? <ScanIssueNotice projectName={projectName} runId={resolvedRunId} status="completed" canChangeSettings={scanSettingsShown} />
             : null
