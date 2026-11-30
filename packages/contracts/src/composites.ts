@@ -18,12 +18,24 @@ export interface ProjectOverviewQueryCountsDto {
   /** Queries whose sources were checked and none cited the project. */
   notCitedQueries: number
   /**
-   * `citedQueries` over the queries whose sources were checked (`totalQueries
-   * - citationNotMeasuredQueries`). Null when no answer carried sources.
+   * Fraction of queries with checked sources that cited the project. Excludes
+   * both `citationNotMeasuredQueries` and `excludedNoRetrieval` from the base.
    */
   citedRate: number | null
   /** Queries none of whose answers carries sources; neither cited nor not cited. */
   citationNotMeasuredQueries: number
+  /**
+   * Citation denominator after excluding no-search and source-less answers.
+   * Present when any query was excluded for having no searched answer.
+   */
+  citedTotalQueries?: number
+  /**
+   * Queries whose answers were all written with no web search
+   * (`retrievalStatus = 'not-used'`), excluded from the cited population.
+   * Present only when above zero, so a smaller cited denominator is always
+   * visible next to the rate it shrank.
+   */
+  excludedNoRetrieval?: number
   // Mention is a distinct signal from cited (see AGENTS.md "Vocabulary"): a
   // query is `mentioned` when its brand/domain appears in the AI answer text
   // (`answerMentioned`) on at least one snapshot — computed independently of
@@ -39,6 +51,12 @@ export interface ProjectOverviewProviderEntryDto {
   citedRate: number | null
   cited: number
   total: number
+  /**
+   * Snapshots this provider answered with no web search
+   * (`retrievalStatus = 'not-used'`), excluded from `total`. Present only
+   * when above zero.
+   */
+  excludedNoRetrieval?: number
   /** Answers whose engine returns no sources, left out of `citedRate`. */
   citationNotMeasured: number
 }
@@ -75,6 +93,12 @@ export interface ScoreSummaryDto {
   trend: number[]
   progress?: number
   providerCoverage?: string
+  /**
+   * Citation gauges only: queries whose answers were all written with no
+   * web search (`retrievalStatus = 'not-used'`), excluded from the rate the
+   * gauge shows. Present only when above zero.
+   */
+  excludedNoRetrieval?: number
 }
 
 // The score gauges shown at the top of the project page. Each is a
@@ -167,6 +191,14 @@ export interface MovementSummaryDto {
   gainedQueries?: string[]
   /** Query strings that lost the named signal. */
   lostQueries?: string[]
+  /**
+   * Citation movement only: comparable queries that could not be judged
+   * because at least one run has no searched answer for them (every snapshot
+   * `retrievalStatus = 'not-used'`). They are in neither `gained` nor `lost`.
+   * Present only when above zero. Never set on mention movement — brand
+   * recall does not need search.
+   */
+  excludedNoRetrieval?: number
 }
 
 /** Describes whether latest-vs-previous movement compares the same tracked
@@ -223,8 +255,14 @@ export interface ProjectOverviewProviderScoreDto {
    */
   score: number | null
   cited: number
-  /** Every answer in the latest run, measured for citation or not. */
+  /** Answers in the latest run after excluding rows recorded as unsearched. */
   total: number
+  /**
+   * Snapshots this (provider, model) answered with no web search
+   * (`retrievalStatus = 'not-used'`), excluded from `total`. Present only
+   * when above zero.
+   */
+  excludedNoRetrieval?: number
   /** Answers whose engine returns no sources; out of `score` entirely. */
   citationNotMeasured: number
   /** Per-recent-run citation rate (0-100, at wire precision) for this (provider, model), oldest first. Up to 12 points. Omitted when only a single run exists. */
@@ -249,6 +287,12 @@ export interface AttentionItemDto {
 // answer text mentioned the brand. They are independent — never derive one
 // from the other — so the portfolio sparkline can track whichever the
 // headline metric uses.
+//
+// The two rates have different denominators when the run holds answers
+// written with no web search: `citationRate` reads the searched population
+// (`citedTotalCount`, present only when it differs from `totalCount`),
+// while `mentionRate` reads every query in `totalCount`, since brand recall
+// does not need search.
 export interface RunHistoryPointDto {
   runId: string
   createdAt: string
@@ -258,14 +302,24 @@ export interface RunHistoryPointDto {
   /** Queries none of whose answers carries sources; out of `citationRate`. */
   citationNotMeasuredCount: number
   /**
-   * `citedCount` over `totalCount - citationNotMeasuredCount` (0..100). Null
-   * when the run answered queries but none carried sources; 0 for a run with
-   * no answers.
+   * Percentage of queries with checked sources that cited the project. Null
+   * if the run answered queries but none had checked sources, zero for an empty run.
    */
   citationRate: number | null
   mentionedCount: number
   mentionRate: number
   status: string
+  /**
+   * Citation denominator after excluding no-search and source-less answers.
+   * Present when any query was excluded for having no searched answer.
+   */
+  citedTotalCount?: number
+  /**
+   * Queries whose answers were all written with no web search
+   * (`retrievalStatus = 'not-used'`), excluded from the citation population.
+   * Present only when above zero.
+   */
+  excludedNoRetrieval?: number
 }
 
 /** One row in the "Track new queries" panel — a GSC query the project is
@@ -386,6 +440,7 @@ const scoreSummarySchema = z.object({
   trend: z.array(percent()),
   progress: percent().optional(),
   providerCoverage: z.string().optional(),
+  excludedNoRetrieval: z.number().int().nonnegative().optional(),
 })
 
 const mentionShareBreakdownSchema = z.object({
@@ -432,6 +487,7 @@ const movementSummarySchema = z.object({
   hasPreviousRun: z.boolean(),
   gainedQueries: z.array(z.string()).optional(),
   lostQueries: z.array(z.string()).optional(),
+  excludedNoRetrieval: z.number().int().nonnegative().optional(),
 })
 
 const movementComparisonSchema = z.object({
@@ -633,6 +689,8 @@ export const projectOverviewDtoSchema = z.object({
     notCitedQueries: z.number().int().nonnegative(),
     citedRate: fraction().nullable(),
     citationNotMeasuredQueries: z.number().int().nonnegative(),
+    citedTotalQueries: z.number().int().nonnegative().optional(),
+    excludedNoRetrieval: z.number().int().nonnegative().optional(),
     mentionedQueries: z.number().int().nonnegative(),
     notMentionedQueries: z.number().int().nonnegative(),
     mentionRate: fraction(),
@@ -642,6 +700,7 @@ export const projectOverviewDtoSchema = z.object({
     citedRate: fraction().nullable(),
     cited: z.number().int().nonnegative(),
     total: z.number().int().nonnegative(),
+    excludedNoRetrieval: z.number().int().nonnegative().optional(),
     citationNotMeasured: z.number().int().nonnegative(),
   })),
   transitions: z.object({
@@ -680,6 +739,7 @@ export const projectOverviewDtoSchema = z.object({
     score: percent().nullable(),
     cited: z.number().int().nonnegative(),
     total: z.number().int().nonnegative(),
+    excludedNoRetrieval: z.number().int().nonnegative().optional(),
     citationNotMeasured: z.number().int().nonnegative(),
     trend: z.array(percent()).optional(),
   })),
@@ -695,6 +755,8 @@ export const projectOverviewDtoSchema = z.object({
     mentionedCount: z.number().int().nonnegative(),
     mentionRate: percent(),
     status: z.string(),
+    citedTotalCount: z.number().int().nonnegative().optional(),
+    excludedNoRetrieval: z.number().int().nonnegative().optional(),
   })),
   suggestedQueries: z.object({
     rows: z.array(z.object({

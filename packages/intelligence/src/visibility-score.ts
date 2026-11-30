@@ -1,4 +1,4 @@
-import { CitationStates, formatPercent, isCitationStateMeasured, percentOf, type CitationState, type ScoreSummaryDto } from '@canonry/canonry-contracts'
+import { CitationStates, formatPercent, isCitationStateMeasured, percentOf, RetrievalStatuses, type RetrievalStatus, type CitationState, type ScoreSummaryDto } from '@canonry/canonry-contracts'
 import { scoreTone } from './score-tones.js'
 
 export interface VisibilityScoreSnapshot {
@@ -6,6 +6,8 @@ export interface VisibilityScoreSnapshot {
   provider: string
   /** As read through `readCitationState`. */
   citationState: CitationState
+  /** Absent / null for rows written before retrieval was recorded: they stay in the cited denominator. */
+  retrievalStatus?: RetrievalStatus | null
 }
 
 export interface VisibilityScoreOptions {
@@ -34,6 +36,14 @@ export interface VisibilityScoreOptions {
  * caution and a providerCoverage label is set, even if the score is high. The
  * dashboard renders that label inside the gauge.
  *
+ * An answer the provider wrote with no retrieval step at all
+ * (`retrievalStatus = 'not-used'`) cites nothing by construction, so its
+ * query leaves the cited population rather than counting as a searched miss
+ * when every snapshot for that query is unsearched; the count rides in
+ * `excludedNoRetrieval`. Rows that predate retrieval recording
+ * (`retrievalStatus` null / absent) are NOT excluded — an unobserved
+ * absence is not an observed one. A query with at least one searched
+ * snapshot stays in, cited when any searched snapshot is cited.
  * Only answers whose sources were checked count. A query none of whose
  * answers carries sources (an engine without web access) is left out of the
  * denominator, and with no such query the gauge reads "Not measured".
@@ -57,18 +67,24 @@ export function buildVisibilityScore(
   }
 
   const queryCited = new Map<string, boolean>()
-  const answeredQueries = new Set<string>()
+  const queryChecked = new Set<string>()
   for (const snap of snapshots) {
-    answeredQueries.add(snap.queryId)
+    // A no-search answer never had a chance to cite; it must not mark its
+    // query either way. Only searched snapshots decide the query.
+    if (snap.retrievalStatus === RetrievalStatuses['not-used']) continue
+    queryChecked.add(snap.queryId)
     if (!isCitationStateMeasured(snap.citationState)) continue
     if (!queryCited.has(snap.queryId)) queryCited.set(snap.queryId, false)
     if (snap.citationState === CitationStates.cited) queryCited.set(snap.queryId, true)
   }
+  const allQueryIds = new Set(snapshots.map(s => s.queryId))
+  const excludedNoRetrieval = allQueryIds.size - queryChecked.size
   const totalCount = queryCited.size
-  const notMeasuredCount = answeredQueries.size - totalCount
+  const notMeasuredCount = queryChecked.size - totalCount
 
-  if (totalCount === 0) {
+  if (totalCount === 0 && notMeasuredCount > 0) {
     return {
+      ...(excludedNoRetrieval > 0 ? { excludedNoRetrieval } : {}),
       label: 'Citation Coverage',
       value: 'Not measured',
       delta: `${notMeasuredCount} ${notMeasuredCount === 1 ? 'query' : 'queries'} without sources`,
@@ -80,6 +96,23 @@ export function buildVisibilityScore(
   }
 
   const citedCount = [...queryCited.values()].filter(Boolean).length
+
+  if (totalCount === 0) {
+    // Every answer in the run was written without a web search: there is no
+    // searched citation to score, so the gauge reads "No data" rather than a
+    // 0% that would claim a measured miss.
+    return {
+      label: 'Citation Coverage',
+      value: 'No data',
+      delta: 'No searched answers to score',
+      tone: 'neutral',
+      description: 'Every answer in the latest run was written without a web search, so no searched citation was measured.',
+      tooltip,
+      trend: [],
+      ...(excludedNoRetrieval > 0 ? { excludedNoRetrieval } : {}),
+    }
+  }
+
   const score = percentOf(citedCount, totalCount) ?? 0
 
   const runProviders = new Set(snapshots.map(s => s.provider))
@@ -103,5 +136,8 @@ export function buildVisibilityScore(
     providerCoverage: isPartialProviderRun
       ? `${runApiProviderCount} of ${options.configuredApiProviders.length} engines`
       : undefined,
+    // Present only when nonzero, so a smaller cited denominator is always
+    // visible next to the rate it shrank.
+    ...(excludedNoRetrieval > 0 ? { excludedNoRetrieval } : {}),
   }
 }

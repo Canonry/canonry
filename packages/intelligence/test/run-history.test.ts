@@ -16,8 +16,9 @@ function snap(
   queryId: string,
   citationState: CitationState = 'cited',
   answerMentioned: boolean = false,
+  retrievalStatus?: RunHistorySnapshot['retrievalStatus'],
 ): RunHistorySnapshot {
-  return { queryId, citationState, answerMentioned }
+  return { queryId, citationState, answerMentioned, retrievalStatus }
 }
 
 describe('buildRunHistory', () => {
@@ -48,20 +49,23 @@ describe('buildRunHistory', () => {
   it('rates citation over queries with a checked answer and mention over every query (mixed engines)', () => {
     const runs = [run('r1', '2026-01-01T00:00:00Z')]
     const snapshots = new Map([['r1', [
-      // q1: Gemini cites, Local mentions. q2: Gemini does not cite. q3: only Local answered.
+      // q1: Gemini cites, Local mentions. q2: Gemini does not cite. q3: only Local answered. q4: its engine skipped search.
       snap('r1', 'q1', 'cited', false),
       snap('r1', 'q1', 'not-measured', true),
       snap('r1', 'q2', 'not-cited', false),
       snap('r1', 'q3', 'not-measured', true),
+      snap('r1', 'q4', 'not-cited', false, 'not-used'),
     ]]])
     const [point] = buildRunHistory(runs, snapshots)
     expect(point).toMatchObject({
       citedCount: 1,
-      totalCount: 3,
+      totalCount: 4,
+      citedTotalCount: 2,
+      excludedNoRetrieval: 1,
       citationNotMeasuredCount: 1,
       citationRate: 50,
       mentionedCount: 2,
-      mentionRate: 66.666667,
+      mentionRate: 50,
     })
   })
 
@@ -198,5 +202,74 @@ describe('buildRunHistory', () => {
     ])
     const result = buildRunHistory(runs, snapshots)
     expect(result[0]).toMatchObject({ citedCount: 1, mentionedCount: 249, totalCount: 250, citationRate: 0.4, mentionRate: 99.6 })
+  })
+
+  it('excludes answers written with no web search from the citation rate only (#1161)', () => {
+    const runs = [run('r1', '2026-01-01T00:00:00Z')]
+    const snapshots = new Map([
+      ['r1', [
+        snap('r1', 'q1', 'cited', false, 'used'),
+        snap('r1', 'q2', 'not-cited', false, 'used'),
+        // q3 was answered with no search but still named the brand: it
+        // leaves the citation population while staying in the mention one.
+        snap('r1', 'q3', 'not-cited', true, 'not-used'),
+      ]],
+    ])
+    const result = buildRunHistory(runs, snapshots)
+    expect(result[0]).toMatchObject({
+      citedCount: 1,
+      totalCount: 3,
+      citedTotalCount: 2,
+      citationRate: 50,
+      mentionedCount: 1,
+      mentionRate: 33.333333,
+      excludedNoRetrieval: 1,
+    })
+  })
+
+  it('leaves the citation rate unmeasured for a run whose answers all went unsearched, with the count beside it', () => {
+    const runs = [run('r1', '2026-01-01T00:00:00Z')]
+    const snapshots = new Map([
+      ['r1', [
+        snap('r1', 'q1', 'not-cited', true, 'not-used'),
+        snap('r1', 'q2', 'not-cited', false, 'not-used'),
+      ]],
+    ])
+    const result = buildRunHistory(runs, snapshots)
+    expect(result[0]).toMatchObject({
+      citedCount: 0,
+      totalCount: 2,
+      citedTotalCount: 0,
+      citationRate: null,
+      mentionedCount: 1,
+      mentionRate: 50,
+      excludedNoRetrieval: 2,
+    })
+  })
+
+  it('keeps legacy rows with no recorded retrieval status in the citation rate', () => {
+    const runs = [run('r1', '2026-01-01T00:00:00Z')]
+    const snapshots = new Map([
+      ['r1', [
+        snap('r1', 'q1', 'cited', false, null),
+        snap('r1', 'q2', 'not-cited', false, 'not-used'),
+      ]],
+    ])
+    const result = buildRunHistory(runs, snapshots)
+    expect(result[0]).toMatchObject({
+      citedCount: 1,
+      totalCount: 2,
+      citedTotalCount: 1,
+      citationRate: 100,
+      excludedNoRetrieval: 1,
+    })
+  })
+
+  it('omits the cited denominator fields when nothing was excluded', () => {
+    const runs = [run('r1', '2026-01-01T00:00:00Z')]
+    const snapshots = new Map([['r1', [snap('r1', 'q1', 'cited', true)]]])
+    const result = buildRunHistory(runs, snapshots)
+    expect(result[0]).not.toHaveProperty('citedTotalCount')
+    expect(result[0]).not.toHaveProperty('excludedNoRetrieval')
   })
 })

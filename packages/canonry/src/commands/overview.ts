@@ -157,7 +157,7 @@ function renderPortfolio(reads: readonly PortfolioRead[], activity: ActivityRead
     }
     const ov = read.overview
     // Cited out of the queries some answer's sources were checked for.
-    const queries = `${ov.queryCounts.citedQueries}/${citedBase(ov.queryCounts.totalQueries, ov.queryCounts.citationNotMeasuredQueries)}`
+    const queries = `${ov.queryCounts.citedQueries}/${ov.queryCounts.citedTotalQueries ?? citedBase(ov.queryCounts.totalQueries, ov.queryCounts.citationNotMeasuredQueries)}`
     const latest = ov.latestRun.run?.finishedAt ?? ov.latestRun.run?.createdAt ?? '—'
     console.log(
       `  ${cell(project, cols.project)}`
@@ -329,10 +329,14 @@ function renderHuman(overview: ProjectOverviewDto): void {
   // an engine that returns no sources is not measured, never a miss.
   const notMeasuredQueries = queryCounts.citationNotMeasuredQueries
   const notMeasuredNote = notMeasuredQueries > 0 ? `, ${notMeasuredQueries} not measured (no sources)` : ''
+  const excludedNoRetrieval = queryCounts.excludedNoRetrieval ?? 0
   console.log(queryCounts.citedRate === null
-    ? `\n  Queries cited:     not measured (${notMeasuredQueries} queries, no answer carries sources)`
-    : `\n  Queries cited:     ${queryCounts.citedQueries}/${citedBase(queryCounts.totalQueries, notMeasuredQueries)} (${formatPercent(queryCounts.citedRate)})${notMeasuredNote}`)
+    ? `\n  Queries cited:     not measured${notMeasuredQueries > 0 ? ` (${notMeasuredQueries} queries, no answer carries sources)` : ''}`
+    : `\n  Queries cited:     ${queryCounts.citedQueries}/${queryCounts.citedTotalQueries ?? citedBase(queryCounts.totalQueries, notMeasuredQueries)} (${formatPercent(queryCounts.citedRate)})${notMeasuredNote}`)
   console.log(`  Queries mentioned: ${queryCounts.mentionedQueries}/${queryCounts.totalQueries} (${formatPercent(queryCounts.mentionRate)})`)
+  if (excludedNoRetrieval > 0) {
+    console.log(`  Excluded from the cited rates: ${excludedNoRetrieval} ${excludedNoRetrieval === 1 ? 'query' : 'queries'} written without a web search`)
+  }
 
   if (movementComparison.hasPreviousRun) {
     const comparisonLabel = movementComparison.querySetChanged
@@ -348,9 +352,10 @@ function renderHuman(overview: ProjectOverviewDto): void {
   if (providers.length > 0) {
     console.log('\n  Providers:')
     for (const p of providers) {
+      const excluded = p.excludedNoRetrieval ? ` · ${p.excludedNoRetrieval} not searched` : ''
       console.log(p.citedRate === null
-        ? `    ${p.provider.padEnd(12)} not measured (${p.total} answers without sources)`
-        : `    ${p.provider.padEnd(12)} ${p.cited}/${citedBase(p.total, p.citationNotMeasured)} (${formatPercent(p.citedRate)})`)
+        ? `    ${p.provider.padEnd(12)} not measured${p.total > 0 ? ` (${p.total} answers without sources)` : ''}${excluded}`
+        : `    ${p.provider.padEnd(12)} ${p.cited}/${citedBase(p.total, p.citationNotMeasured)} (${formatPercent(p.citedRate)})${excluded}`)
     }
   }
 
@@ -358,9 +363,10 @@ function renderHuman(overview: ProjectOverviewDto): void {
     console.log('\n  Models:')
     for (const m of providerScores) {
       const label = `${m.provider}/${m.model ?? 'unknown'}`.padEnd(28)
+      const excluded = m.excludedNoRetrieval ? ` · ${m.excludedNoRetrieval} not searched` : ''
       console.log(m.score === null
-        ? `    ${label} not measured (${m.total} answers without sources)`
-        : `    ${label} ${m.cited}/${citedBase(m.total, m.citationNotMeasured)} (${formatPercent(m.score, 'percent')})`)
+        ? `    ${label} not measured${m.total > 0 ? ` (${m.total} answers without sources)` : ''}${excluded}`
+        : `    ${label} ${m.cited}/${citedBase(m.total, m.citationNotMeasured)} (${formatPercent(m.score, 'percent')})${excluded}`)
     }
   }
 
@@ -399,12 +405,14 @@ function renderHuman(overview: ProjectOverviewDto): void {
   if (runHistory.length > 0) {
     console.log(`\n  Run history (last ${runHistory.length}):`)
     for (const point of runHistory) {
+      const excluded = point.excludedNoRetrieval ? ` · ${point.excludedNoRetrieval} not searched` : ''
       if (point.citationRate === null) {
-        console.log(`    ${point.createdAt.slice(0, 10)} citations not measured (no answer carries sources)`)
+        const reason = point.citationNotMeasuredCount ? ' (no answer carries sources)' : ''
+        console.log(`    ${point.createdAt.slice(0, 10)} citations not measured${reason}${excluded}`)
         continue
       }
       const bar = '█'.repeat(Math.round(point.citationRate / 10))
-      console.log(`    ${point.createdAt.slice(0, 10)} ${formatPercent(point.citationRate, 'percent').padStart(6)} ${bar}`)
+      console.log(`    ${point.createdAt.slice(0, 10)} ${formatPercent(point.citationRate, 'percent').padStart(6)} ${bar}${excluded}`)
     }
   }
 

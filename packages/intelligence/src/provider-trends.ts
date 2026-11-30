@@ -1,4 +1,4 @@
-import { CitationStates, isCitationStateMeasured, percentOf, type CitationState } from '@canonry/canonry-contracts'
+import { CitationStates, isCitationStateMeasured, percentOf, RetrievalStatuses, type RetrievalStatus, type CitationState } from '@canonry/canonry-contracts'
 
 export interface ProviderTrendRun {
   id: string
@@ -11,6 +11,8 @@ export interface ProviderTrendSnapshot {
   queryId: string
   /** As read through `readCitationState`. */
   citationState: CitationState
+  /** Absent / null for rows written before retrieval was recorded: they stay in the cited denominator. */
+  retrievalStatus?: RetrievalStatus | null
 }
 
 export interface ProviderTrendPoint {
@@ -35,6 +37,9 @@ export interface ProviderTrendPoint {
  * point so the sparkline length matches across rows. A run whose answers from
  * it all lack sources contributes a null point: not measured, never a 0.
  *
+ * A run where that provider/model answered without searching also has a
+ * null point. The headline row carries the count in `excludedNoRetrieval`.
+ *
  * The key shape `${provider}::${model ?? 'unknown'}` matches the key used
  * by `buildProviderScores` so the dashboard can zip them without re-deriving.
  */
@@ -56,10 +61,14 @@ export function buildProviderTrends(
     const snaps = snapshotsByRunId.get(run.id) ?? []
     const perKey = new Map<string, Map<string, boolean>>()
     for (const snap of snaps) {
+      // An answer written with no retrieval step cites nothing by
+      // construction (#1161): it leaves the cited denominator rather than
+      // counting as a searched miss. Rows that predate retrieval recording
+      // stay in — an unobserved absence is not an observed one.
       const key = providerKey(snap.provider, snap.model)
       const queryMap = perKey.get(key) ?? new Map<string, boolean>()
       perKey.set(key, queryMap)
-      if (!isCitationStateMeasured(snap.citationState)) continue
+      if (snap.retrievalStatus === RetrievalStatuses['not-used'] || !isCitationStateMeasured(snap.citationState)) continue
       if (!queryMap.has(snap.queryId)) queryMap.set(snap.queryId, false)
       if (snap.citationState === CitationStates.cited) queryMap.set(snap.queryId, true)
     }

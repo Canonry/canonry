@@ -28,6 +28,7 @@ import {
   PROJECT_OVERVIEW_QUERY_CLASS_SCOPE,
   parseRunError,
   RatioUnits,
+  RetrievalStatuses,
   roundRatio,
   RunKinds,
   RunStatuses,
@@ -587,6 +588,13 @@ interface OverviewSnapshot {
   model: string | null
   citationState: CitationState
   answerMentioned: boolean | null
+  /**
+   * Whether this answer ran a retrieval step. Null for rows written before
+   * retrieval was recorded: they stay in the cited denominators. The
+   * intelligence builders read it to leave `not-used` answers out of the
+   * cited populations (#1161).
+   */
+  retrievalStatus: RetrievalStatus | null
   /** Sentiment's stored identity verdict; `wrong-subject` keeps a name match from counting. */
   mentionIdentity: MentionIdentity | null
   /** Raw LLM answer text — needed by Mention Share to scan for competitor
@@ -659,6 +667,7 @@ function loadSnapshotsByRunIds(
       model: row.model,
       citationState: readCitationState(row),
       answerMentioned: row.answerMentioned,
+      retrievalStatus: row.retrievalStatus,
       mentionIdentity: row.mentionIdentity,
       answerText: row.answerText,
       groundingSources: parseOverviewGroundingSources(row.rawResponse),
@@ -699,33 +708,42 @@ function summarizeFromSnapshots(
   }
   if (snapshots.length === 0) return empty
 
-  const { totalQueries, citedQueries, mentionedQueries, citationNotMeasuredQueries = 0 } = summarizeObservedQueryCounts(snapshots)
-  const perProvider = new Map<string, { cited: number; total: number; citationNotMeasured: number }>()
+  const { totalQueries, mentionedQueries } = summarizeObservedQueryCounts(snapshots)
+  // The cited figures read the SEARCHED population only (#1161): an answer
+  // written with no retrieval step cites nothing by construction, so its
+  // query leaves the cited denominator rather than counting as a searched
+  // miss. The mention figures still read every query — brand recall does
+  // not need search. Rows that predate retrieval recording stay in.
+  const checkedSnapshots = snapshots.filter(snap => snap.retrievalStatus !== RetrievalStatuses['not-used'])
+  const { totalQueries: searchedQueries, citedQueries: citedCheckedQueries, citationNotMeasuredQueries = 0 } = summarizeObservedQueryCounts(checkedSnapshots)
+  const excludedNoRetrieval = totalQueries - searchedQueries
+  const citedTotalQueries = searchedQueries - citationNotMeasuredQueries
+  const perProvider = new Map<string, { cited: number; total: number; citationNotMeasured: number; excludedNoRetrieval: number }>()
   for (const snap of snapshots) {
-    const cited = snap.citationState === CitationStates.cited
-    const bucket = perProvider.get(snap.provider) ?? { cited: 0, total: 0, citationNotMeasured: 0 }
-    bucket.total += 1
-    if (cited) bucket.cited += 1
-    if (!isCitationStateMeasured(snap.citationState)) bucket.citationNotMeasured += 1
+    const bucket = perProvider.get(snap.provider) ?? { cited: 0, total: 0, citationNotMeasured: 0, excludedNoRetrieval: 0 }
+    if (snap.retrievalStatus === RetrievalStatuses['not-used']) {
+      bucket.excludedNoRetrieval += 1
+    } else {
+      bucket.total += 1
+      if (!isCitationStateMeasured(snap.citationState)) bucket.citationNotMeasured += 1
+      if (snap.citationState === CitationStates.cited) bucket.cited += 1
+    }
     perProvider.set(snap.provider, bucket)
   }
 
-  // A query none of whose answers carries sources is neither cited nor not cited.
-  const citationMeasuredQueries = totalQueries - citationNotMeasuredQueries
-  const notCitedQueries = citationMeasuredQueries - citedQueries
-  const citedRate = citationMeasuredQueries === 0
-    ? (totalQueries === 0 ? 0 : null)
-    : Number((citedQueries / citationMeasuredQueries).toFixed(4))
+  const notCitedQueries = citedTotalQueries - citedCheckedQueries
+  const citedRate = citedTotalQueries === 0 ? null : Number((citedCheckedQueries / citedTotalQueries).toFixed(4))
 
   const notMentionedQueries = totalQueries - mentionedQueries
   const mentionRate = totalQueries === 0 ? 0 : Number((mentionedQueries / totalQueries).toFixed(4))
 
   const providers: ProjectOverviewProviderEntryDto[] = [...perProvider.entries()]
-    .map(([provider, { cited, total, citationNotMeasured }]) => ({
+    .map(([provider, { cited, total, citationNotMeasured, excludedNoRetrieval }]) => ({
       provider,
       cited,
       total,
       citationNotMeasured,
+      ...(excludedNoRetrieval > 0 ? { excludedNoRetrieval } : {}),
       citedRate: total === citationNotMeasured ? null : Number((cited / (total - citationNotMeasured)).toFixed(4)),
     }))
     .sort((a, b) => a.provider.localeCompare(b.provider))
@@ -733,9 +751,13 @@ function summarizeFromSnapshots(
   return {
     queryCounts: {
       totalQueries,
-      citedQueries,
+      citedQueries: citedCheckedQueries,
       notCitedQueries,
       citedRate,
+      // Present only when the cited population differs from the whole
+      // basket, so a smaller cited denominator is always visible next to
+      // the rate it shrank.
+      ...(excludedNoRetrieval > 0 ? { citedTotalQueries, excludedNoRetrieval } : {}),
       citationNotMeasuredQueries,
       mentionedQueries,
       notMentionedQueries,
@@ -756,6 +778,10 @@ function summarizeTransitionsFromSnapshots(
   const buildMap = (snaps: readonly OverviewSnapshot[]): Map<string, boolean> => {
     const m = new Map<string, boolean>()
     for (const s of snaps) {
+      // A no-search answer never had a chance to cite (#1161): its query
+      // must not read as a transition either way. Rows that predate
+      // retrieval recording stay in.
+      if (s.retrievalStatus === RetrievalStatuses['not-used']) continue
       // An answer without sources observed nothing about citation, so it can
       // neither gain nor lose one; a query only it answered is absent here.
       if (!isCitationStateMeasured(s.citationState)) continue

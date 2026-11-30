@@ -15531,6 +15531,8 @@ export type ProjectOverviewDto = {
         notCitedQueries: number;
         citedRate: number | null;
         citationNotMeasuredQueries: number;
+        citedTotalQueries?: number;
+        excludedNoRetrieval?: number;
         mentionedQueries: number;
         notMentionedQueries: number;
         mentionRate: number;
@@ -15540,6 +15542,7 @@ export type ProjectOverviewDto = {
         citedRate: number | null;
         cited: number;
         total: number;
+        excludedNoRetrieval?: number;
         citationNotMeasured: number;
     }>;
     transitions: {
@@ -15559,6 +15562,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
         };
         visibility: {
             label: string;
@@ -15570,6 +15574,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
         };
         mentionShare: {
             label: string;
@@ -15581,6 +15586,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
             breakdown: {
                 projectMentionSnapshots: number;
                 competitorMentionSnapshots: number;
@@ -15631,6 +15637,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
         };
         mentionGaps: {
             label: string;
@@ -15642,6 +15649,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
         };
         indexCoverage: {
             label: string;
@@ -15653,6 +15661,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
         };
         competitorPressure: {
             label: string;
@@ -15664,6 +15673,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
         };
         runStatus: {
             label: string;
@@ -15675,6 +15685,7 @@ export type ProjectOverviewDto = {
             trend: Array<number>;
             progress?: number;
             providerCoverage?: string;
+            excludedNoRetrieval?: number;
         };
     };
     movementSummary: {
@@ -15684,6 +15695,7 @@ export type ProjectOverviewDto = {
         hasPreviousRun: boolean;
         gainedQueries?: Array<string>;
         lostQueries?: Array<string>;
+        excludedNoRetrieval?: number;
     };
     citationMovement: {
         gained: number;
@@ -15692,6 +15704,7 @@ export type ProjectOverviewDto = {
         hasPreviousRun: boolean;
         gainedQueries?: Array<string>;
         lostQueries?: Array<string>;
+        excludedNoRetrieval?: number;
     };
     mentionMovement: {
         gained: number;
@@ -15700,6 +15713,7 @@ export type ProjectOverviewDto = {
         hasPreviousRun: boolean;
         gainedQueries?: Array<string>;
         lostQueries?: Array<string>;
+        excludedNoRetrieval?: number;
     };
     movementComparison: {
         hasPreviousRun: boolean;
@@ -15730,6 +15744,7 @@ export type ProjectOverviewDto = {
         score: number | null;
         cited: number;
         total: number;
+        excludedNoRetrieval?: number;
         citationNotMeasured: number;
         trend?: Array<number>;
     }>;
@@ -15853,6 +15868,8 @@ export type ProjectOverviewDto = {
         mentionedCount: number;
         mentionRate: number;
         status: string;
+        citedTotalCount?: number;
+        excludedNoRetrieval?: number;
     }>;
     suggestedQueries: {
         rows: Array<{
