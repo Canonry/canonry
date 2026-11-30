@@ -32,6 +32,18 @@ async function answersHealth(url: string): Promise<boolean> {
   }
 }
 
+/** True only when the answer is Canonry's own health document, not any 200. */
+async function answersCanonryHealth(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(1000) })
+    if (!res.ok) return false
+    const body: unknown = await res.json()
+    return typeof body === 'object' && body !== null && (body as { service?: unknown }).service === 'canonry'
+  } catch {
+    return false
+  }
+}
+
 /**
  * How long `start` waits for a healthy server. A child that dies is reported
  * as soon as it exits, so this only bounds a slow but live startup (a large
@@ -132,6 +144,35 @@ export function buildServeForwardArgs(opts: ServeForwardOpts): string[] {
   return args
 }
 
+/**
+ * Report the tracked daemon as already running when it answers as Canonry at
+ * the endpoint this start would use. Anything unproven (no config, another
+ * port, a reused PID) returns false so the caller keeps refusing.
+ */
+async function reportRunningDaemon(pid: number, opts: ServeForwardOpts, format: CliFormat): Promise<boolean> {
+  let endpoint: DaemonEndpoint
+  try {
+    endpoint = resolveDaemonEndpoint(opts, process.env, loadConfig().port)
+  } catch {
+    return false
+  }
+  const url = operatorHttpUrl(endpoint.host, String(endpoint.port))
+  if (!await answersCanonryHealth(`${url}/health`)) return false
+  if (isMachineFormat(format)) {
+    console.log(JSON.stringify({
+      started: false,
+      alreadyRunning: true,
+      pid,
+      host: endpoint.host,
+      port: endpoint.port,
+      url,
+    }, null, 2))
+  } else {
+    console.log(`Canonry is already running (PID: ${pid}), listening on ${url}`)
+  }
+  return true
+}
+
 export async function startDaemon(opts: ServeForwardOpts & { format?: CliFormat }): Promise<void> {
   const pidPath = getPidPath()
   const format = opts.format ?? 'text'
@@ -140,6 +181,9 @@ export async function startDaemon(opts: ServeForwardOpts & { format?: CliFormat 
   if (fs.existsSync(pidPath)) {
     const existingPid = parseInt(fs.readFileSync(pidPath, 'utf-8').trim(), 10)
     if (!isNaN(existingPid) && isProcessAlive(existingPid)) {
+      // Agents often run `start` without checking first. When the tracked
+      // daemon is up and serving Canonry at this endpoint, the work is done.
+      if (await reportRunningDaemon(existingPid, opts, format)) return
       throw new CliError({
         code: 'DAEMON_ALREADY_RUNNING',
         message: `Canonry is already running (PID: ${existingPid})`,

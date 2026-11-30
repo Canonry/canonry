@@ -114,6 +114,28 @@ describe('startDaemon', () => {
     expect(mocks.spawn).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { name: 'answers as Canonry', health: healthy, outcome: 'reported' },
+    { name: 'answers as another service', health: () => new Response('ok', { status: 200 }), outcome: 'refused' },
+  ] as const)('handles a live tracked daemon that $name', async ({ health, outcome }) => {
+    // This test process stands in for the tracked daemon: its PID is alive.
+    fs.writeFileSync(path.join(mocks.configDir, 'canonry.pid'), String(process.pid))
+    vi.mocked(fetch).mockImplementation(async () => health())
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { startDaemon } = await import('../src/commands/daemon.js')
+
+    if (outcome === 'reported') {
+      await startDaemon({ format: 'json' })
+      expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+        started: false, alreadyRunning: true, pid: process.pid, host: '127.0.0.1', port: 4750, url: 'http://127.0.0.1:4750',
+      })
+    } else {
+      await expect(startDaemon({ format: 'json' })).rejects.toMatchObject({ code: 'DAEMON_ALREADY_RUNNING', details: { pid: process.pid } })
+    }
+    expect(mocks.spawn).not.toHaveBeenCalled()
+    expect(fs.readFileSync(path.join(mocks.configDir, 'canonry.pid'), 'utf-8')).toBe(String(process.pid))
+  })
+
   it('records the PID once the spawned server answers', async () => {
     vi.mocked(fetch)
       .mockRejectedValueOnce(new Error('nothing on the port yet'))
