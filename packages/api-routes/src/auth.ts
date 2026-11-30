@@ -255,6 +255,11 @@ function isMcpAuthorizationRoute(request: FastifyRequest): boolean {
 export const READ_CAPABILITY_EXEMPT_OPERATIONS: ReadonlySet<string> = new Set([
   // The caller's own key row: metadata about itself, nothing else's.
   'GET /api/v1/keys/self',
+  // Own gates: requireScope(users.read) + requireAdminSession +
+  // requireBroadInstanceKey — a users.read credential keeps listing
+  // accounts and invitations without also holding full.read (#817).
+  'GET /api/v1/users',
+  'GET /api/v1/users/invitations',
   // Own gate: requireScope('read') — only the wildcard and legacy read keys.
   'GET /api/v1/mcp/profile',
   // Own gates: requireScope('logs.read') + requireOperator.
