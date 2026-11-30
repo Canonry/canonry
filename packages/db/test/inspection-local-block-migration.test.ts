@@ -13,12 +13,12 @@ import {
 } from '../src/index.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
-// v225 adds `local_blocked` / `local_block_reason` (issue #357) to both
+// v226 adds `local_blocked` / `local_block_reason` (issue #357) to both
 // sitemap inspection tables. Both columns are nullable with no default, so
 // every inspection stored before it reads as unchecked, and an older writer
 // that omits the columns still inserts.
 
-const LOCAL_BLOCK_VERSION = 225
+const LOCAL_BLOCK_VERSION = 226
 const NOW = '2026-10-05T00:00:00.000Z'
 
 function tempDb(versions = MIGRATION_VERSIONS): DatabaseClient {
@@ -37,12 +37,12 @@ function columns(db: DatabaseClient, table: string) {
     .filter((entry) => entry.name === 'local_blocked' || entry.name === 'local_block_reason')
 }
 
-describe('inspection local block (v225)', () => {
+describe('inspection local block (v226)', () => {
   it('is registered under its name', () => {
     expect(MIGRATION_VERSIONS.find((mv) => mv.version === LOCAL_BLOCK_VERSION)?.name).toBe('inspection-local-block')
   })
 
-  it('upgrades v224 inspections on both tables to unchecked', () => {
+  it('upgrades v225 inspections on both tables to unchecked', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter((mv) => mv.version < LOCAL_BLOCK_VERSION))
     expect(columns(db, 'gsc_url_inspections')).toEqual([])
     expect(columns(db, 'bing_url_inspections')).toEqual([])

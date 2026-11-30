@@ -172,7 +172,10 @@ cnry project delete <name>                     # delete a project
 cnry project delete <name> --dry-run           # preview cascade impact (GET /delete-preview) without writing
 cnry status <project>                          # stored run, integration and health status for one project
 cnry status --all [--problems]                 # stored status for every project and connected integration
+cnry answerability <project> [--from YYYY-MM-DD --to YYYY-MM-DD] [--signal <id>]...   # which stored evidence can answer a question, for which dates
 ```
+
+`answerability` reads `GET /projects/<name>/answerability` from stored data only: no provider call, doctor check or write (MCP `canonry_answerability`, core tier). It lists one row per evidence signal: `ai-answers`, `sentiment`, `search-console`, `google-analytics`, `bing`, `server-traffic`, `business-profile`, `agent-readiness`, `seo-estimates`, `backlinks`, `chatgpt-ads`, `google-ads`, `tag-manager`. Each row carries what the signal answers (`answers`), its `state` (`ready`; `stale` when a sync or scheduled check is overdue or the source was disconnected with data still stored; `failing` after repeated failed syncs; `empty` when set up with nothing stored; `not-set-up`), `reason` and `nextStep` when it is not ready, the stored range (`stored.unit` is `day` for a daily series or `check` for separate measurements, with `stored.checks`), `lastUpdatedAt`, the MCP tools that read it (`readWith`) and `caveats`. With `--from` and `--to` each row adds `period`: a daily series says `full`, `partial` (naming the missing days) or `none`; a series of checks counts the checks inside the period, and one check cannot show a change within it. Connection and sync state come from the same readers as `cnry status`. Checks count whole-project, non-probe sweeps or scans that saved results, sibling location runs once. AI answer checks and scans are `stale` once a scheduled one is a day past due with nothing newer saved, or after 30 days without a schedule. A question no signal covers has no Canonry data: say what is missing instead of estimating. `--signal` repeats; `--format json` is the API object and `jsonl` prints one signal per line.
 
 `project setup` reads `GET /projects/<name>/setup` from stored state only: no provider call, crawl or write. Each track is the latest non-probe run of its kind (`not_started` when there is none): the Agent Readiness audit scan (`site-audit`) and the AI Visibility check (`answer-visibility`). A check that measured every location is one sweep of sibling runs (`aiVisibility.runIds`, newest first), read as one check: running while any run is, partial when only some saved results. Neither gates the other. A queued or running track reports stored progress (scan pages found and checked against its page budget; check answers saved against the answers it planned), a completed or partial one its result (scan score and pages scored; check answers, engines, and query counts with non-brand and branded kept apart, and text output labels it `Baseline` or `Latest check`). `aiVisibility.baselineRunId` names the baseline, the first check to finish with a result, in every state (null before any); the latest check is the baseline when `runId` equals it, and a failed one its reason; a failed check also lists each engine's failure kind (`failedEngines[].code`, such as `PROVIDER_BILLING` for an account out of credit), and text output adds the step that fixes it. `aiVisibility.blockedBy` is the run preview's readiness (`no_engine`, `no_queries`, `plan_unpublished`, `engines_failing`; Simple and Advanced). `nextAction` is the server's next step: `run_agent_readiness`, `retry_agent_readiness`, `connect_engine`, `add_queries`, `publish_plan`, `run_ai_visibility`, `repair_ai_visibility`, `wait` or `open_project`; text output prints it as a `Next:` command. It names a step and grants nothing: the scan and the check (which spends the operator's AI engine accounts) each need approval. `--format json` is the API object; MCP `canonry_project_setup` returns the same.
 
@@ -262,6 +265,7 @@ cnry run fill <run-id> [--provider claude] --wait  # record a partial run's miss
 cnry runs <project> --limit 10                 # list recent runs, including probes
 cnry run list <project> --kind traffic-sync --status failed --since 2026-10-01T00:00:00Z --limit 20 --format json
 cnry run show <id>                             # show run details
+cnry activity [--since <iso>] --format json     # jobs needing attention across projects: each job's latest failed, partial, cancelled, queued or running run (the dashboard's Activity)
 ```
 
 `run list <project>` and `runs <project>` read the same stored history. Filters
@@ -366,6 +370,9 @@ Two independent signals per (query × provider): **mention** (`answerMentioned` 
 
 ```bash
 cnry citations visibility <project>            # two-glyph [citation][mention] cell per (query × engine) + Cite/Ment counts
+cnry citations urls <project> --category forum,social,video --format json   # every cited thread/post, one row per page: answers, how many mention the brand, engines, queries, first and last sweep
+cnry citations urls <project> --category forum,social,video --new-in-latest   # only pages the latest sweep cited for the first time (window all by default)
+cnry citations urls <project> --domain reddit.com --sort newest --limit 50    # one site, most recent first citation first; follow nextCursor for more
 cnry evidence <project>                        # latest citation per query (✓ cited / ✗ not-cited / · not measured) + Cited: X / Y
 cnry evidence <project> --format json          # JSON output: each query's runs with citation and mention state
 cnry history <project>                         # audit trail
@@ -810,11 +817,15 @@ cnry schedule remove <project>
 cnry notify add <project> --webhook <url> --events mention.lost,mention.gained,citation.lost,citation.gained
 cnry notify events                             # list all available event types
 cnry notify list <project>
+cnry notify update <project> <id> --add-events mention.lost,mention.gained   # change an existing webhook in place
+cnry notify update <project> <id> --events run.failed --disable                # replace its events; --enable / --disable
 cnry notify remove <project> <id>
 cnry notify test <project> <id>
 ```
 
 Use `cnry notify events --target server` for the connected server's current event catalog.
+
+`cnry notify update` changes a webhook without touching its URL or signing secret: `--add-events` / `--remove-events` edit the stored list, `--events` replaces it (not combined with the other two), and `--enable` / `--disable` turn it on or off. A webhook needs at least one event. A webhook created before an event existed never receives it until the event is added, so check older webhooks with `cnry notify list` when Canonry adds events (`mention.lost` / `mention.gained` arrived in 7.109). MCP: `canonry_notifications_list` and `canonry_notification_update` in the `setup` toolkit.
 
 `mention.lost` / `mention.gained` fire when the project's brand or domain leaves or enters an answer's text since the previous sweep; `citation.lost` / `citation.gained` fire when its domain leaves or enters the answer's source links. The two move independently, so subscribe to both to see every AI visibility change. Each transition names the query, engine, location and `queryClass` (`branded`, `non-brand`, or null); mention transitions read `mentioned` / `not-mentioned`, citation transitions `cited` / `not-cited`. An answer whose mention was never checked, or whose citation was not measured (an engine with no sources), sends neither. On an Advanced project each transition is one Property's answer and adds `property` and `markets`, compared with the comparable previous sweep exactly as `cnry overview`'s What changed compares it: a sweep with different engines, models or plan definition, a partial one, or a spot check sends no transitions. `run.completed` keeps carrying the citation transitions only.
 
@@ -827,7 +838,7 @@ Use `cnry notify events --target server` for the connected server's current even
 **Urgent health alerts** (`health.urgent`, `health.urgent-resolved`) carry only the problems a person has to act on now, for a channel people watch. A check marks its own result `urgent` (it shows as `urgent: true` in `cnry doctor --format json`):
 
 - the website is down (`site.reachability.down`, `site.reachability.refused-address`);
-- GA4 or Search Console data is stale: syncs run and have brought nothing new for 5 days (GA4) or 7 (Search Console) (`ga.data.stale`, `gsc.data.stale`), or the data is that old and nothing has synced for 8 days or more (`ga.data.not-syncing`, `gsc.data.not-syncing`). A project that syncs weekly or by hand is not urgent in between;
+- GA4 or Search Console data is stale: syncs run and have brought nothing new for 5 days (GA4) or 7 (Search Console) (`ga.data.stale`, `gsc.data.stale`), the data is that old and the latest sync failed (`ga.data.sync-failing`, `gsc.data.sync-failing`, which quote the sync's error; before that age the same codes warn), or the data is that old and nothing has synced for 8 days or more (`ga.data.not-syncing`, `gsc.data.not-syncing`). A project that syncs weekly or by hand is not urgent in between;
 - a sync keeps failing (`<integration>.sync.repeated-failures`), including when the cause is a failed authorization: the alert then quotes the authorization check's explanation.
 
 `health.urgent` is sent when an urgent problem starts. A problem already reported is not repeated, and an alert no webhook accepted is sent again on the next pass. `health.urgent-resolved` is sent when the reported problems have cleared; a check that was skipped or errored does not count as cleared. The scheduled health pass (every 6 hours) and the website check (every 10 minutes) report separately, so a data problem and an outage each get their own resolved message.
@@ -838,9 +849,9 @@ A webhook that lists either event receives **only the health events it lists**, 
 
 For mention-first monitoring, use `cnry overview` to read `mentionCoverage.populations`, `scores.mentionShare`, and `whatChanged.lostMentions`. The citation webhooks report citation changes. See `cnry notify events --target server` for available events.
 
-**What changed.** `cnry overview <project>` prints the dashboard's "What changed" rows: the queries that lost a mention and those that lost a citation in the latest check (each query once, the two signals counted apart, with the engines, locations, and for Advanced the Properties and markets that lost it) and the runs in progress. `cnry overview --all` prints the portfolio's rows under its table. JSON carries them as `whatChanged`: `lostMentions` / `lostCitations` (`queryCount`, at most 25 `queries`, `truncated`), `activeRuns`, the rows as `items`, and `comparison`. Simple compares each engine's answer with its previous check of the same query and location; Advanced compares each Property's answer with the comparable previous sweep.
+**What changed.** `cnry overview <project>` prints the dashboard's "What changed" rows: the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart, with the engines, locations, and for Advanced the Properties and markets where it moved) and the runs in progress. A query can lose a signal on one engine and gain it on another, so it can count on both sides. `cnry overview --all` prints the portfolio's rows under its table, names the projects that were compared and did not change and those whose latest check could not be compared, and then prints Activity (the same list as `cnry activity`, read with the same `--since`). A project is called unchanged, and the all-clear says no mentions or citations changed, only when its server measured gains too; against a server before 7.123.0 the all-clear says no lost mentions or citations. JSON carries them as `whatChanged`: `lostMentions` / `gainedMentions` / `lostCitations` / `gainedCitations` (`queryCount`, at most 25 `queries`, `truncated`; servers before 7.123.0 send no `gained*`), `activeRuns`, the rows as `items`, and `comparison`. Simple compares each engine's answer with its previous check of the same query and location; Advanced compares each Property's answer with the comparable previous sweep.
 
-`comparison` is `{ "state": "available", "previousRunIds" }` when the latest check was compared. Otherwise it is `{ "state": "unavailable", "reason" }`, and the lost counts are 0 because nothing was compared, not because nothing was lost:
+`comparison` is `{ "state": "available", "previousRunIds" }` when the latest check was compared. Otherwise it is `{ "state": "unavailable", "reason" }`, and the counts are 0 because nothing was compared, not because nothing moved:
 
 - `not-measured`: the project has no completed check yet. It says nothing about any answer's citation.
 - `no-previous-check`: the latest check is the first, so there is nothing earlier to compare it with.
@@ -1089,7 +1100,8 @@ After probing, the configured classifier labels recurring cited domains. Gemini 
 ## Bing Webmaster Tools
 
 ```bash
-cnry bing connect <project> --api-key <key>   # connect Bing WMT
+cnry bing connect <project> --use-saved-key   # administrator, using the Bing key in Canonry Settings
+cnry bing connect <project> --api-key <key>   # supply a Bing Webmaster Tools key for this project
 cnry bing disconnect <project>                # disconnect
 cnry bing status <project>                    # connection status
 cnry bing sites <project>                     # list verified sites
@@ -1127,7 +1139,7 @@ cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any 
 
 `cnry bing traffic` is the Bing site total; `queries` and `pages` list only what Bing chooses to name, so never sum them for a total. Bing reports queries and pages per **week**: each stored row is one weekly bucket, and a window total sums the buckets dated inside it. Positions are impression-weighted; Bing's `-1` "no value" is stored as null. `latestAvailableDate` trails today by 2 to 3 days because Bing publishes late. `--window` takes `7d`, `30d`, `90d` or `all` and ends at the newest stored day. `bing traffic` returns `periodComparison` (the window against the stored window before it, or the window's own halves when the sync does not reach back that far, as `basis` says) and `trends` fitted over the calendar; days before the first sync never count as zero. `bing queries` and `bing pages` return `totals` (every matching row, before paging) and `comparison` against the window before, or null when the stored weeks do not reach it. `--exact` matches one whole query or page URL, which is how a single query's weeks are read (`--exact --group-by week`).
 
-`cnry bing sync` runs as part of every `data-refresh` (with `inspect-sitemap`). It reads daily traffic, weekly query and page stats, daily crawl stats, sitemaps (expanding up to 20 sitemap indexes), 12 site settings and weekly search demand for tracked queries (refreshed once a week per query, at most 30 queries per sync, in the project's country and language). Every call goes through the same per-account pacing as the URL inspection sweep (one request start every 2 seconds per Bing key), and a throttle that outlasts the client's retries ends the run as `partial` instead of hammering the account. Sections fail independently: one failure marks the run `partial` and the rest still land. Owner-only settings (`connected-pages`, `site-roles`) are stored as `unauthorized` when the key is not the site owner's; that is not a failure. Bing AI Performance and Topics Portfolio (Copilot citations, grounding queries) are not in Bing's API, so Canonry cannot read them.
+`cnry bing sync` runs as part of every `data-refresh` (with `inspect-sitemap`). It reads daily traffic, weekly query and page stats, daily crawl stats, sitemaps (expanding up to 20 sitemap indexes), 12 site settings and weekly search demand for tracked queries (refreshed once a week per query, at most 30 queries per sync, in the project's country and language). Every call goes through the same per-account pacing as the URL inspection sweep (one request start every 2 seconds per Bing key), and a throttle that outlasts the client's retries ends the run as `partial` instead of hammering the account. Bing jobs on one key run one at a time across projects, data syncs before `inspect-sitemap` sweeps, and a job that finds the key in a throttle cooldown waits it out before starting (the run stays `queued`). `inspect-sitemap` checks 20 pages per run, never-checked first and then the oldest, and is `completed` when it checks that batch; the rest of the sitemap rotates in on later runs. Sections fail independently: one failure marks the run `partial` and the rest still land. Owner-only settings (`connected-pages`, `site-roles`) are stored as `unauthorized` when the key is not the site owner's; that is not a failure. Bing AI Performance and Topics Portfolio (Copilot citations, grounding queries) are not in Bing's API, so Canonry cannot read them.
 
 `cnry bing request-indexing` reads the site's remaining submission quota first (often 100 a day, not the documented 10,000) and submits only what Bing will accept; the rest come back as per-URL errors with the reason, and the response carries `quota`.
 
@@ -1161,6 +1173,16 @@ cnry wordpress onboard <project> --url <url> --user <user>  # full onboarding wo
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
 
 ## Server-Side Traffic
+
+To collect new Cloud Run logs as they arrive, connect with:
+
+```bash
+cnry traffic connect cloud-run <project> --gcp-project <id> --start-from-now
+```
+
+Include `--service` and `--location` to narrow the target. The server can
+reuse a service account saved for that exact target. On first setup, pass
+`--service-account-key <path>` with the private JSON file.
 
 Cloudflare supports direct push and Queue pull. Run Cloudflare connect only from
 the local host that owns the Canonry configuration and Wrangler profile. This
@@ -1220,6 +1242,9 @@ cnry traffic status <project> --format json
 cnry traffic analytics <project> --period 30 --format json    # complete 7|14|30|90-day totals, prior-period changes and breakdowns
 cnry traffic events <project> --source <source-id> --format json
 cnry traffic events <project> --kind ai-referral --since 2025-12-01T00:00:00Z --granularity month --format json   # series by UTC month; series.partialBuckets names part months (recording began inside, or still running), left out of the fits
+cnry traffic events <project> --path /faq --group-by agent --since 2026-10-26 --format json   # which bots read a page: totals over the whole window (--path is the page and pages under it, never /faqs; totals, rows and groups all honor it)
+cnry traffic events <project> --agent openai-searchbot --group-by path --since 2026-10-26 --format json   # which pages one bot read; --agent is the bot ID, or the AI product on ai-referral rows
+cnry traffic events <project> --kind crawler --since 2026-10-26 --limit 5000 --cursor <eventRows.nextCursor> --format json   # next page of rows; repeat the filters, the cursor keeps the first page's window
 cnry traffic referral-assessment <project> --start-date 2026-08-01 --end-date 2026-08-31 --burst-threshold 100 --ratio-threshold 3 --limit 100 --format json
 cnry traffic declare-gap <project> --source <source-id>   # record an unrecovered skip as lost (WordPress, or past provider retention); clears the doctor check
 
@@ -1307,7 +1332,7 @@ cnry ga status <project>                      # connected, propertyId, authMetho
 cnry ga properties <project>                  # list GA4 properties the connected account can read,
                                                   # with their numeric ids. OAuth connections only —
                                                   # the id cannot be derived from the domain or the grant
-cnry ga sync <project> [--days 30] [--only traffic|ai|social|search-landing]
+cnry ga sync <project> [--days 30] [--only traffic|ai|social|search-landing]   # MCP: canonry_ga_sync (ga toolkit)
                                                   # refresh from GA4 → DB; --only restricts which slice is replaced
                                                   # (search-landing = the Search Console landing-page snapshot)
                                                   # returns: synced, rowCount, aiReferralCount, socialReferralCount,
@@ -1410,6 +1435,8 @@ cnry ga coverage <project>                    # per-page overlay: {landingPage, 
 `--window` is rolling from now, so it can never name a calendar month. Pass `--start` / `--end` (inclusive, `YYYY-MM-DD`) for a calendar range; explicit dates win over `--window`. An unrecognised `--window` value is now REJECTED with a validation error rather than silently returning the full history under the label the caller asked for.
 
 Every read command queries persisted DB rows, so a stale `lastSyncedAt` means the response is stale — always check `ga status` before drawing conclusions, and re-`ga sync` if the data is older than the analysis window. Use `--only ai`, `--only social` or `--only search-landing` to refresh just one slice when iterating.
+
+A GA4 report gets 60 seconds per attempt, and a request that runs out its time is tried once more. When an overview window's report (usually 90 or 180 days) still does not answer, the sync keeps that window's earlier totals, with the dates they cover, and stores everything else; `keptWindows` in the JSON (and a line in the text output) names each such window and GA4's error. The sync fails only when no window answers, since the window reports name the property's reporting time zone.
 
 `ga sync` reuses matching Search Console landing-page snapshots for up to one hour, fetching missing or stale windows. Property, reporting zone, exact dates and report definition must match; errors are retried and reused snapshots keep their original sync time. A new 180-day window is a full GA4 report, preserving distinct users and native totals.
 

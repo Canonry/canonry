@@ -1,5 +1,6 @@
 import { linearTrendSchema } from './statistics.js'
 import { z } from 'zod'
+import { credentialTextSchema } from './credential-text.js'
 import { runStatusSchema } from './run.js'
 import { cloudflareQueueDrainSummarySchema, runSyncSummarySchema } from './run-sync-summary.js'
 import { aiReferralTrafficClassSchema } from './traffic-class.js'
@@ -249,21 +250,29 @@ export const trafficSourceDtoSchema = z.object({
 })
 export type TrafficSourceDto = z.infer<typeof trafficSourceDtoSchema>
 
-export const trafficConnectCloudRunRequestSchema = z.object({
+export const cloudRunTrafficTargetSchema = z.object({
   gcpProjectId: z.string().min(1),
   serviceName: z.string().min(1).optional(),
   location: z.string().min(1).optional(),
+})
+export type CloudRunTrafficTarget = z.infer<typeof cloudRunTrafficTargetSchema>
+
+export const cloudRunTrafficSetupSchema = cloudRunTrafficTargetSchema.extend({
   displayName: z.string().min(1).optional(),
-  /** Service-account JSON content (string). When omitted, defaults to OAuth via `canonry google connect <project> --type ga4` flow. */
-  keyJson: z.string().optional(),
+  startFromNow: z.boolean().optional().describe('For a new source, collect logs from connection time onward. Existing sources keep their sync position.'),
+})
+export type CloudRunTrafficSetup = z.infer<typeof cloudRunTrafficSetupSchema>
+
+export const trafficConnectCloudRunRequestSchema = cloudRunTrafficSetupSchema.extend({
+  keyJson: z.string().min(1).optional().describe('Omit to reuse this project’s saved service account for the exact GCP project, service and region. Supply a new key only through a secure credential input.'),
 })
 export type TrafficConnectCloudRunRequest = z.infer<typeof trafficConnectCloudRunRequestSchema>
 
 export const trafficConnectWordpressRequestSchema = z.object({
   baseUrl: z.string().url(),
   username: z.string().min(1),
-  /** WordPress Application Password (the same auth used by the content client). */
-  applicationPassword: z.string().min(1),
+  /** WordPress Application Password (the same auth used by the content client). Its spaces are allowed; line breaks are not. */
+  applicationPassword: credentialTextSchema('WordPress application password', { allowSpaces: true }),
   displayName: z.string().min(1).optional(),
 })
 export type TrafficConnectWordpressRequest = z.infer<typeof trafficConnectWordpressRequestSchema>
@@ -273,8 +282,8 @@ export const trafficConnectVercelRequestSchema = z.object({
   projectId: z.string().min(1),
   /** Vercel team or account id: the org that owns the project ("orgId" in .vercel/project.json). */
   teamId: z.string().min(1),
-  /** Vercel personal access token. Stored in `~/.canonry/config.yaml`, never the DB. */
-  token: z.string().min(1),
+  /** Vercel personal access token. Stored in `~/.canonry/config.yaml`, never the DB. One line, no spaces. */
+  token: credentialTextSchema('Vercel token'),
   /** Which deployment environment's request logs to pull. Default: `production`. */
   environment: vercelTrafficEnvironmentSchema.optional(),
   displayName: z.string().min(1).optional(),
@@ -381,8 +390,8 @@ export const trafficConnectCloudflareQueuePullRequestSchema = trafficConnectClou
   queueId: z.string().min(1),
   queueName: cloudflareQueueNameSchema,
   retentionSeconds: z.number().int().min(60).max(1_209_600),
-  /** Queue pull token; secret-store only, never persisted in configJson or returned. */
-  apiToken: z.string().min(1),
+  /** Queue pull token; secret-store only, never persisted in configJson or returned. One line, no spaces. */
+  apiToken: credentialTextSchema('Cloudflare API token'),
 })
 
 export const trafficConnectCloudflareRequestSchema = z.preprocess(
@@ -698,6 +707,54 @@ export function parseTrafficEventKindFilter(value: string): TrafficEventKind[] |
   return kinds.length > 0 ? kinds : null
 }
 
+/**
+ * Fields the events read can total by (`groupBy`). A group is always split by
+ * `kind` too, because the three kinds count different things. `agent` is the
+ * bot ID on crawler and AI user-fetch rows and the AI product on AI-referral
+ * rows; `path` is the fetched path, or the landing path on AI-referral rows.
+ */
+export const trafficEventGroupFieldSchema = z.enum(['agent', 'path', 'status', 'source'])
+export type TrafficEventGroupField = z.infer<typeof trafficEventGroupFieldSchema>
+export const TrafficEventGroupFields = trafficEventGroupFieldSchema.enum
+
+/** What the events read's `groupBy` accepts, for error messages. */
+export const TRAFFIC_EVENT_GROUP_BY_HINT = `one or more (comma-separated) of: ${trafficEventGroupFieldSchema.options.join(', ')}`
+
+/**
+ * Reads the events read's `groupBy`: a comma-separated list of group fields.
+ * Returns each field once, in the order given, or null when the list is empty
+ * or a member is not a field. The route, the CLI and the MCP tool share it.
+ */
+export function parseTrafficEventGroupBy(value: string): TrafficEventGroupField[] | null {
+  const fields: TrafficEventGroupField[] = []
+  for (const member of value.split(',').map((part) => part.trim()).filter(Boolean)) {
+    const parsed = trafficEventGroupFieldSchema.safeParse(member)
+    if (!parsed.success) return null
+    if (!fields.includes(parsed.data)) fields.push(parsed.data)
+  }
+  return fields.length > 0 ? fields : null
+}
+
+/** One total from the events read's `groupBy`, over the whole filtered window. */
+export const trafficEventGroupSchema = z.object({
+  kind: trafficEventKindSchema,
+  /** Present when grouped by agent: bot ID, or the AI product on AI-referral rows. */
+  agent: z.string().optional(),
+  /** Present when grouped by path: fetched path, or the landing path on AI-referral rows. */
+  path: z.string().optional(),
+  /** Present when grouped by status. */
+  status: z.number().int().optional(),
+  /** Present when grouped by source. */
+  sourceId: z.string().optional(),
+  /** Sum of `hits` over the group's rows, the same count the detail rows carry. */
+  hits: z.number().int().nonnegative(),
+  /** Hourly detail rows in the group. */
+  rows: z.number().int().nonnegative(),
+  firstHour: z.string(),
+  lastHour: z.string(),
+})
+export type TrafficEventGroup = z.infer<typeof trafficEventGroupSchema>
+
 export const trafficSeriesGranularitySchema = z.enum(['hour', 'day', 'month'])
 export type TrafficSeriesGranularity = z.infer<typeof trafficSeriesGranularitySchema>
 export const TrafficSeriesGranularities = trafficSeriesGranularitySchema.enum
@@ -724,11 +781,13 @@ export const trafficSeriesPointSchema = z.object({
    */
   crawlerContentHits: z.number().int().nonnegative(),
   /**
-   * False for a bucket that predates any observation for this project, i.e.
-   * before `series.coverageStart`. Such a bucket reads 0 because nothing was
-   * being recorded, NOT because nothing happened, and a chart must not draw
-   * those as a measured zero. Derived here rather than in a component so the
-   * CLI draws the same distinction.
+   * False for a bucket nothing was recording: one before `series.coverageStart`
+   * (no observation yet), or one that begins at or after
+   * `series.recordedThrough` (no selected source has synced that far, e.g. its
+   * syncs keep failing). Such a bucket reads 0 because nothing was being
+   * recorded, NOT because nothing happened, and a chart must not draw those as
+   * a measured zero. Derived here rather than in a component so the CLI draws
+   * the same distinction.
    */
   measured: z.boolean(),
 })
@@ -844,10 +903,26 @@ export const trafficEventsResponseSchema = z.object({
      */
     aiUserFetchCountingChangedAt: z.string().nullable().optional(),
     /**
-     * Buckets holding only part of their period: the one recording began
-     * inside, and the newest while it is still running. Trend fits leave them
-     * out; a chart should not draw them as full readings. Optional so a newer
-     * client reads an older API.
+     * The newest sync watermark among the selected sources: every request
+     * before it has been pulled, and none after it has. Buckets that begin at
+     * or after it are `measured: false`. A source whose syncs keep failing
+     * holds it still, which is how its silent days are told apart from a quiet
+     * site. Null when unbounded or unknown: a direct-push Cloudflare source can
+     * report at any moment, and a source that never synced has no watermark.
+     * Project-wide it reads active sources only (not paused or archived); a
+     * `sourceId` view reads that source in any status. A span skipped and not
+     * yet backfilled inside the history is not reflected here (the
+     * `traffic.source.sync-lag` doctor check reports it). Not window-bound.
+     * Optional so a newer client reads an older API.
+     */
+    recordedThrough: z.string().nullable().optional(),
+    /**
+     * Measured buckets holding only part of their period: the one recording
+     * began inside, the newest while it is still running, and any that ends
+     * after a selected source's watermark while another source still reports
+     * (or that holds `recordedThrough` itself). Trend fits leave them out; a
+     * chart should not draw them as full readings. In bucket order. Optional so
+     * a newer client reads an older API.
      */
     partialBuckets: z.array(z.string()).optional(),
     /**
@@ -896,14 +971,50 @@ export const trafficEventsResponseSchema = z.object({
     /** LANDED sessions ingested before the classifier shipped; unresolvable, never organic. */
     aiReferralUnknownHits: z.number().int().nonnegative(),
   }),
+  /**
+   * The filters every part of this response honors: totals, series, detail
+   * rows and groups. Optional so a newer client reads an older API.
+   */
+  filters: z.object({
+    kinds: z.array(trafficEventKindSchema),
+    sourceId: z.string().nullable(),
+    /** A page and the pages under it (`/faq` matches `/faq/x`, never `/faqs`): fetched path, or landing path on AI-referral rows. */
+    path: z.string().nullable(),
+    /** Bot ID, or AI product on AI-referral rows. */
+    agent: z.string().nullable(),
+  }).optional(),
   eventRows: z.object({
-    /** Total detail rows matching the window/source/kind filters before `limit`. */
+    /** Total detail rows matching every filter, across all pages. */
     total: z.number().int().nonnegative(),
-    /** Number of newest detail rows included in `events`. */
+    /** Detail rows included in `events` on this page. */
     returned: z.number().int().nonnegative(),
+    /** True when another page follows; read it with `nextCursor`. */
     truncated: z.boolean(),
+    /**
+     * Pass as `cursor` to read the next page, with the same filters; null on
+     * the last page. Rows are newest hour first, in a fixed order, and the
+     * cursor keeps the first page's window, so pages never repeat a row and
+     * newer hours never shift a page. A row written between pages into an hour
+     * the read has already passed (the current hour, or a late delivery) is not
+     * returned: end the window at a finished hour for an exact read. Optional
+     * so a newer client reads an older API.
+     */
+    nextCursor: z.string().nullable().optional(),
   }),
   events: z.array(trafficEventEntrySchema),
+  /**
+   * Present only when `groupBy` was asked for: totals over the whole filtered
+   * window, most hits first, capped by `limit`.
+   */
+  groups: z.object({
+    by: z.array(trafficEventGroupFieldSchema),
+    /** Groups that match, before `limit`. */
+    total: z.number().int().nonnegative(),
+    returned: z.number().int().nonnegative(),
+    /** True when more groups match than `limit` let through. Narrow the filters or raise `limit` (max 5000). */
+    truncated: z.boolean(),
+    entries: z.array(trafficEventGroupSchema),
+  }).optional(),
 })
 export type TrafficEventsResponse = z.infer<typeof trafficEventsResponseSchema>
 

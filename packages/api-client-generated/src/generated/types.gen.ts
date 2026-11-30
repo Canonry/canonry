@@ -4301,6 +4301,12 @@ export type BacklinksInstallStatusDto = {
     pluginDir: string;
 };
 
+export type BingConnectRequest = {
+    apiKey: string;
+} | {
+    useSavedKey: true;
+};
+
 export type BingConnectResponseDto = {
     connected: boolean;
     domain: string;
@@ -5225,6 +5231,55 @@ export type CitationVisibilityResponse = {
     }>;
     status: 'ready' | 'no-data';
     reason?: 'no-runs-yet' | 'no-queries';
+};
+
+export type CitationUrlsResponse = {
+    filters: {
+        window: '7d' | '30d' | '90d' | 'all';
+        domain: string | null;
+        categories: Array<'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other'>;
+        provider: string | null;
+        queryClass: 'all' | 'branded' | 'non-brand';
+        newInLatest: boolean;
+        sort: 'answers' | 'newest';
+    };
+    latestRun: {
+        id: string;
+        createdAt: string;
+    } | null;
+    runCount: number;
+    answerTotal: number;
+    sweepsWithPages: number;
+    answersPagesNotCaptured: number;
+    answersPagesIncomplete: number;
+    unclassifiedAnswers: number;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    urls: Array<{
+        url: string;
+        domain: string;
+        category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+        label: string;
+        answers: number;
+        answersMentioned: number;
+        answersMentionUnchecked: number;
+        providers: {
+            [key: string]: number;
+        };
+        queries: Array<{
+            query: string;
+            answers: number;
+        }>;
+        sweeps: number;
+        firstSeenAt: string;
+        firstRunId: string;
+        lastSeenAt: string;
+        lastRunId: string;
+        newInLatest: boolean;
+        citedInLatest: boolean;
+    }>;
 };
 
 export type CompetitorAliasBlockRequest = {
@@ -6881,6 +6936,46 @@ export type DoctorReportDto = {
     }>;
 };
 
+export type AnswerabilityDto = {
+    project: string;
+    generatedAt: string;
+    period: {
+        from: string;
+        to: string;
+    } | null;
+    summary: {
+        ready: number;
+        stale: number;
+        failing: number;
+        empty: number;
+        notSetUp: number;
+    };
+    signals: Array<{
+        signal: 'ai-answers' | 'sentiment' | 'search-console' | 'google-analytics' | 'bing' | 'server-traffic' | 'business-profile' | 'agent-readiness' | 'seo-estimates' | 'backlinks' | 'chatgpt-ads' | 'google-ads' | 'tag-manager';
+        label: string;
+        answers: string;
+        state: 'ready' | 'stale' | 'failing' | 'empty' | 'not-set-up';
+        reason: string | null;
+        scope: string | null;
+        stored: {
+            unit: 'day' | 'check';
+            from: string | null;
+            to: string | null;
+            checks: number | null;
+        };
+        lastUpdatedAt: string | null;
+        period: {
+            coverage: 'full' | 'partial' | 'none';
+            checks: number | null;
+            note: string;
+        } | null;
+        nextStep: string | null;
+        readWith: Array<string>;
+        caveats: Array<string>;
+    }>;
+    notCovered: string;
+};
+
 export type InstanceStatusDto = {
     generatedAt: string;
     mcp?: {
@@ -6919,7 +7014,7 @@ export type InstanceStatusDto = {
         integrations: Array<{
             integration: 'gsc' | 'ga' | 'gbp' | 'bing' | 'bing-search' | 'ads' | 'google-ads' | 'gtm' | 'traffic';
             label: string;
-            runKind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+            runKind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
             sourceId: string | null;
             state: 'ok' | 'failing' | 'stale' | 'never-synced';
             lastSuccessAt: string | null;
@@ -7400,6 +7495,10 @@ export type Ga4SyncResponseDto = {
         };
     };
     syncedComponents?: Array<string>;
+    keptWindows?: Array<{
+        window: '7d' | '30d' | '90d' | '180d';
+        error: string;
+    }>;
 };
 
 export type GaAttributionTrendResponse = {
@@ -9773,7 +9872,7 @@ export type LatestProjectRunDto = {
         sourceId?: string | null;
         id: string;
         projectId: string;
-        kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+        kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
         status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
         trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
         measurementPlanVersionId?: string | null;
@@ -13860,6 +13959,13 @@ export type NotificationDto = {
     updatedAt: string;
 };
 
+export type NotificationUpdateRequest = {
+    events?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
+    addEvents?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
+    removeEvents?: Array<'citation.lost' | 'citation.gained' | 'mention.lost' | 'mention.gained' | 'run.completed' | 'run.failed' | 'insight.critical' | 'insight.high' | 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved' | 'review.negative' | 'review.rating-dropped' | 'traffic.agent.discovered' | 'site-health.issue.new' | 'sentiment.unfavorable'>;
+    enabled?: boolean;
+};
+
 export type OnboardingTelemetryEvent = {
     eventId: string;
     flowVersion: 1;
@@ -15068,7 +15174,7 @@ export type ProjectOverviewDto = {
             sourceId?: string | null;
             id: string;
             projectId: string;
-            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
             status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
             trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
             measurementPlanVersionId?: string | null;
@@ -15684,6 +15790,44 @@ export type ProjectOverviewDto = {
             truncated: boolean;
         };
         lostCitations: {
+            queryCount: number;
+            queries: Array<{
+                queryId: string | null;
+                query: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                providers: Array<string>;
+                locations: Array<string | null>;
+                properties: Array<{
+                    key: string;
+                    label: string;
+                }>;
+                markets: Array<{
+                    key: string;
+                    label: string;
+                }>;
+            }>;
+            truncated: boolean;
+        };
+        gainedMentions?: {
+            queryCount: number;
+            queries: Array<{
+                queryId: string | null;
+                query: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                providers: Array<string>;
+                locations: Array<string | null>;
+                properties: Array<{
+                    key: string;
+                    label: string;
+                }>;
+                markets: Array<{
+                    key: string;
+                    label: string;
+                }>;
+            }>;
+            truncated: boolean;
+        };
+        gainedCitations?: {
             queryCount: number;
             queries: Array<{
                 queryId: string | null;
@@ -16442,7 +16586,7 @@ export type RunDetailDto = {
     sourceId?: string | null;
     id: string;
     projectId: string;
-    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
     status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
     trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
     measurementPlanVersionId?: string | null;
@@ -16783,7 +16927,7 @@ export type RunDto = {
     sourceId?: string | null;
     id: string;
     projectId: string;
-    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
     status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
     trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
     measurementPlanVersionId?: string | null;
@@ -16849,6 +16993,88 @@ export type RunDto = {
         elapsedMs: number;
     };
     createdAt: string;
+};
+
+export type RunsAttentionDto = {
+    since: string;
+    items: Array<{
+        project: {
+            id: string;
+            name: string;
+            displayName: string;
+        };
+        run: {
+            sourceId?: string | null;
+            id: string;
+            projectId: string;
+            kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
+            status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+            trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
+            measurementPlanVersionId?: string | null;
+            measurementManifest?: {
+                [key: string]: unknown;
+            } | null;
+            measurementScope?: {
+                groups: Array<string>;
+                targets: Array<string>;
+                queries: Array<string>;
+                resolvedTargets: Array<string>;
+            } | null;
+            measurementExecutionIdentity?: {
+                schemaVersion: 1;
+                language?: string;
+                providers: Array<string>;
+                models: {
+                    [key: string]: string;
+                };
+                checksum: string;
+            } | null;
+            location?: string | null;
+            queries?: Array<string> | null;
+            startedAt?: string | null;
+            finishedAt?: string | null;
+            error?: {
+                message?: string;
+                providers?: {
+                    [key: string]: {
+                        message: string;
+                        raw?: unknown;
+                        code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                        skipped?: boolean;
+                    };
+                };
+            } | null;
+            queryBasketRevision?: number | null;
+            dispatchModes?: {
+                [key: string]: 'batch';
+            };
+            skippedProviders?: {
+                [key: string]: {
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    consecutiveRuns: number;
+                    since: string;
+                    latestRunId: string;
+                    retryAfter: string;
+                };
+            };
+            syncSummary?: {
+                type: 'cloudflare-queue';
+                stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
+                pulls: number;
+                emptyPulls: number;
+                messagesPulled: number;
+                messagesAcknowledged: number;
+                poisonMessages: number;
+                skippedUnleasedMessages: number;
+                acceptedEvents: number;
+                duplicateEvents: number;
+                backlogAtFirstPull: number | null;
+                backlogAtLastPull: number | null;
+                elapsedMs: number;
+            };
+            createdAt: string;
+        };
+    }>;
 };
 
 export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync';
@@ -19036,6 +19262,7 @@ export type TrafficEventsResponse = {
         coverageStart: string | null;
         aiReferralCountingChangedAt?: string | null;
         aiUserFetchCountingChangedAt?: string | null;
+        recordedThrough?: string | null;
         partialBuckets?: Array<string>;
         trends: {
             crawlerContentHits: {
@@ -19089,10 +19316,17 @@ export type TrafficEventsResponse = {
         aiReferralOrganicHits: number;
         aiReferralUnknownHits: number;
     };
+    filters?: {
+        kinds: Array<'crawler' | 'ai-user-fetch' | 'ai-referral'>;
+        sourceId: string | null;
+        path: string | null;
+        agent: string | null;
+    };
     eventRows: {
         total: number;
         returned: number;
         truncated: boolean;
+        nextCursor?: string | null;
     };
     events: Array<{
         kind: 'crawler';
@@ -19150,6 +19384,23 @@ export type TrafficEventsResponse = {
         organicHits: number;
         unknownHits: number;
     }>;
+    groups?: {
+        by: Array<'agent' | 'path' | 'status' | 'source'>;
+        total: number;
+        returned: number;
+        truncated: boolean;
+        entries: Array<{
+            kind: 'crawler' | 'ai-user-fetch' | 'ai-referral';
+            agent?: string;
+            path?: string;
+            status?: number;
+            sourceId?: string;
+            hits: number;
+            rows: number;
+            firstHour: string;
+            lastHour: string;
+        }>;
+    };
 };
 
 export type TrafficSamplesResponse = {
@@ -19578,6 +19829,21 @@ export type TrafficSourceDto = {
     };
     createdAt: string;
     updatedAt: string;
+};
+
+export type TrafficConnectCloudRunRequest = {
+    gcpProjectId: string;
+    serviceName?: string;
+    location?: string;
+    displayName?: string;
+    /**
+     * For a new source, collect logs from connection time onward. Existing sources keep their sync position.
+     */
+    startFromNow?: boolean;
+    /**
+     * Omit to reuse this project’s saved service account for the exact GCP project, service and region. Supply a new key only through a secure credential input.
+     */
+    keyJson?: string;
 };
 
 export type TrafficSourceListResponse = {
@@ -26780,15 +27046,15 @@ export type GetApiV1ProjectsByNameRunsData = {
         /**
          * Restrict results to a single run kind. Without this filter, integration syncs (bing-inspect, gsc-sync, ga-sync) can fill the default 500-row cap within minutes on busy projects and push answer-visibility runs out of the response. Unknown values are rejected with 400.
          */
-        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
         /**
          * Exclude one run kind before applying the row limit. Combines with kind and status filters. Unknown values are rejected with 400.
          */
-        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
         /**
          * Exclude multiple run kinds before applying the row limit. Accepts repeated or comma-separated values. Combines with excludeKind, kind, and status; unknown values are rejected with 400.
          */
-        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync'>;
+        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor'>;
         /**
          * Restrict results to a single run status, e.g. "running" to find in-flight work or "failed" to triage. Unknown values are rejected with 400 rather than returning an empty list.
          */
@@ -26797,6 +27063,10 @@ export type GetApiV1ProjectsByNameRunsData = {
          * Only return runs created at or after this ISO 8601 timestamp. Omitted means no lower bound.
          */
         since?: string;
+        /**
+         * Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.
+         */
+        until?: string;
     };
     url: '/api/v1/projects/{name}/runs';
 };
@@ -27018,15 +27288,15 @@ export type GetApiV1RunsData = {
         /**
          * Restrict results to a single run kind. Without this filter, integration syncs (bing-inspect, gsc-sync, ga-sync) can fill the default 500-row cap within minutes on busy projects and push answer-visibility runs out of the response. Unknown values are rejected with 400.
          */
-        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
         /**
          * Exclude one run kind before applying the row limit. Combines with kind and status filters. Unknown values are rejected with 400.
          */
-        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync';
+        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
         /**
          * Exclude multiple run kinds before applying the row limit. Accepts repeated or comma-separated values. Combines with excludeKind, kind, and status; unknown values are rejected with 400.
          */
-        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync'>;
+        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor'>;
         /**
          * Restrict results to a single run status, e.g. "running" to find in-flight work or "failed" to triage. Unknown values are rejected with 400 rather than returning an empty list.
          */
@@ -27081,6 +27351,36 @@ export type PostApiV1RunsResponses = {
 };
 
 export type PostApiV1RunsResponse = PostApiV1RunsResponses[keyof PostApiV1RunsResponses];
+
+export type GetApiV1RunsAttentionData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Read runs created at or after this ISO 8601 timestamp. Defaults to 30 days ago.
+         */
+        since?: string;
+    };
+    url: '/api/v1/runs/attention';
+};
+
+export type GetApiV1RunsAttentionErrors = {
+    /**
+     * `since` is not a valid timestamp.
+     */
+    400: ErrorEnvelope;
+};
+
+export type GetApiV1RunsAttentionError = GetApiV1RunsAttentionErrors[keyof GetApiV1RunsAttentionErrors];
+
+export type GetApiV1RunsAttentionResponses = {
+    /**
+     * Jobs that need attention returned.
+     */
+    200: RunsAttentionDto;
+};
+
+export type GetApiV1RunsAttentionResponse = GetApiV1RunsAttentionResponses[keyof GetApiV1RunsAttentionResponses];
 
 export type GetApiV1RunsByIdData = {
     body?: never;
@@ -29002,6 +29302,44 @@ export type DeleteApiV1ProjectsByNameNotificationsByIdResponses = {
 
 export type DeleteApiV1ProjectsByNameNotificationsByIdResponse = DeleteApiV1ProjectsByNameNotificationsByIdResponses[keyof DeleteApiV1ProjectsByNameNotificationsByIdResponses];
 
+export type PatchApiV1ProjectsByNameNotificationsByIdData = {
+    body: NotificationUpdateRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Notification ID.
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/notifications/{id}';
+};
+
+export type PatchApiV1ProjectsByNameNotificationsByIdErrors = {
+    /**
+     * Invalid notification update.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Notification not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PatchApiV1ProjectsByNameNotificationsByIdError = PatchApiV1ProjectsByNameNotificationsByIdErrors[keyof PatchApiV1ProjectsByNameNotificationsByIdErrors];
+
+export type PatchApiV1ProjectsByNameNotificationsByIdResponses = {
+    /**
+     * Notification updated.
+     */
+    200: NotificationDto;
+};
+
+export type PatchApiV1ProjectsByNameNotificationsByIdResponse = PatchApiV1ProjectsByNameNotificationsByIdResponses[keyof PatchApiV1ProjectsByNameNotificationsByIdResponses];
+
 export type PostApiV1ProjectsByNameNotificationsByIdTestData = {
     body?: never;
     path: {
@@ -30657,6 +30995,10 @@ export type PostApiV1ProjectsByNameGoogleConnectErrors = {
      * Invalid Google connection request.
      */
     400: ErrorEnvelope;
+    /**
+     * Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.
+     */
+    403: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGoogleConnectError = PostApiV1ProjectsByNameGoogleConnectErrors[keyof PostApiV1ProjectsByNameGoogleConnectErrors];
@@ -30692,9 +31034,17 @@ export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Removing a shared Search Console or GA4 connection requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * A Search Console sync or inspection is in progress.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeError = DeleteApiV1ProjectsByNameGoogleConnectionsByTypeErrors[keyof DeleteApiV1ProjectsByNameGoogleConnectionsByTypeErrors];
@@ -30725,6 +31075,10 @@ export type GetApiV1ProjectsByNameGooglePropertiesErrors = {
      * Google OAuth is not configured.
      */
     400: ErrorEnvelope;
+    /**
+     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.
+     */
+    403: ErrorEnvelope;
     /**
      * Project not found.
      */
@@ -30766,9 +31120,17 @@ export type PutApiV1ProjectsByNameGoogleConnectionsByTypePropertyErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Selecting a Search Console or GA4 property on a shared OAuth connection requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * A Search Console sync or inspection is in progress.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PutApiV1ProjectsByNameGoogleConnectionsByTypePropertyError = PutApiV1ProjectsByNameGoogleConnectionsByTypePropertyErrors[keyof PutApiV1ProjectsByNameGoogleConnectionsByTypePropertyErrors];
@@ -33737,9 +34099,7 @@ export type GetApiV1ProjectsByNameAdsLiveDeliveryResponses = {
 export type GetApiV1ProjectsByNameAdsLiveDeliveryResponse = GetApiV1ProjectsByNameAdsLiveDeliveryResponses[keyof GetApiV1ProjectsByNameAdsLiveDeliveryResponses];
 
 export type PostApiV1ProjectsByNameBingConnectData = {
-    body: {
-        apiKey: string;
-    };
+    body: BingConnectRequest;
     path: {
         /**
          * Project name.
@@ -33756,9 +34116,17 @@ export type PostApiV1ProjectsByNameBingConnectErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Using the saved Bing key or authorizing a shared Bing connection requires an install administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * The project changed during credential verification.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameBingConnectError = PostApiV1ProjectsByNameBingConnectErrors[keyof PostApiV1ProjectsByNameBingConnectErrors];
@@ -33786,9 +34154,17 @@ export type DeleteApiV1ProjectsByNameBingDisconnectData = {
 
 export type DeleteApiV1ProjectsByNameBingDisconnectErrors = {
     /**
+     * Removing a shared Bing connection requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * A Bing sync or inspection is in progress.
+     */
+    409: ErrorEnvelope;
 };
 
 export type DeleteApiV1ProjectsByNameBingDisconnectError = DeleteApiV1ProjectsByNameBingDisconnectErrors[keyof DeleteApiV1ProjectsByNameBingDisconnectErrors];
@@ -33850,6 +34226,10 @@ export type GetApiV1ProjectsByNameBingSitesErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Listing account sites requires an install administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project not found.
      */
     404: ErrorEnvelope;
@@ -33886,9 +34266,17 @@ export type PostApiV1ProjectsByNameBingSetSiteErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * The credential cannot change this connection or select this domain.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * A Bing sync or inspection is in progress.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameBingSetSiteError = PostApiV1ProjectsByNameBingSetSiteErrors[keyof PostApiV1ProjectsByNameBingSetSiteErrors];
@@ -35838,7 +36226,7 @@ export type PostApiV1ProjectsByNameGaConnectErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Google refused the property (`details.reason` is `ga4-permission-missing`). Retrying will not help until access is granted; repeated refusals are answered without asking Google again until `details.nextCheckAt`.
+     * Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.
      */
     403: ErrorEnvelope;
     /**
@@ -35937,6 +36325,10 @@ export type GetApiV1ProjectsByNameGaPropertiesErrors = {
      * No OAuth GA4 connection for this project.
      */
     400: ErrorEnvelope;
+    /**
+     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.
+     */
+    403: ErrorEnvelope;
     /**
      * Project not found.
      */
@@ -36858,6 +37250,77 @@ export type GetApiV1ProjectsByNameCitationsVisibilityResponses = {
 
 export type GetApiV1ProjectsByNameCitationsVisibilityResponse = GetApiV1ProjectsByNameCitationsVisibilityResponses[keyof GetApiV1ProjectsByNameCitationsVisibilityResponses];
 
+export type GetApiV1ProjectsByNameCitationsUrlsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Sweeps in scope: 7d, 30d, 90d or all (default).
+         */
+        window?: '7d' | '30d' | '90d' | 'all';
+        /**
+         * Only pages on this host or its subdomains, e.g. reddit.com.
+         */
+        domain?: string;
+        /**
+         * Comma-separated source categories, e.g. forum,social,video.
+         */
+        category?: string;
+        /**
+         * Only answers from this engine, e.g. gemini or openai.
+         */
+        provider?: string;
+        /**
+         * all (default), branded or non-brand, classified as the sources read does.
+         */
+        queryClass?: 'all' | 'branded' | 'non-brand';
+        /**
+         * true keeps only pages the latest sweep cited and no earlier sweep in scope did.
+         */
+        newInLatest?: 'true' | 'false';
+        /**
+         * answers (default): most citing answers first. newest: most recent first citation first.
+         */
+        sort?: 'answers' | 'newest';
+        /**
+         * Pages per response, 1 to 1000 (default 100).
+         */
+        limit?: string;
+        /**
+         * The previous response's nextCursor; repeat the same filters.
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/projects/{name}/citations/urls';
+};
+
+export type GetApiV1ProjectsByNameCitationsUrlsErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameCitationsUrlsError = GetApiV1ProjectsByNameCitationsUrlsErrors[keyof GetApiV1ProjectsByNameCitationsUrlsErrors];
+
+export type GetApiV1ProjectsByNameCitationsUrlsResponses = {
+    /**
+     * Cited pages returned.
+     */
+    200: CitationUrlsResponse;
+};
+
+export type GetApiV1ProjectsByNameCitationsUrlsResponse = GetApiV1ProjectsByNameCitationsUrlsResponses[keyof GetApiV1ProjectsByNameCitationsUrlsResponses];
+
 export type GetApiV1ProjectsByNameContentTargetsData = {
     body?: never;
     path: {
@@ -37439,6 +37902,53 @@ export type GetApiV1StatusResponses = {
 
 export type GetApiV1StatusResponse = GetApiV1StatusResponses[keyof GetApiV1StatusResponses];
 
+export type GetApiV1ProjectsByNameAnswerabilityData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * First day of the period, YYYY-MM-DD, inclusive. Requires `to`.
+         */
+        from?: string;
+        /**
+         * Last day of the period, YYYY-MM-DD, inclusive. Requires `from`.
+         */
+        to?: string;
+        /**
+         * Comma-separated signal ids to return; every signal when omitted.
+         */
+        signals?: string;
+    };
+    url: '/api/v1/projects/{name}/answerability';
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityErrors = {
+    /**
+     * Invalid period or unknown signal.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityError = GetApiV1ProjectsByNameAnswerabilityErrors[keyof GetApiV1ProjectsByNameAnswerabilityErrors];
+
+export type GetApiV1ProjectsByNameAnswerabilityResponses = {
+    /**
+     * Answerability returned.
+     */
+    200: AnswerabilityDto;
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityResponse = GetApiV1ProjectsByNameAnswerabilityResponses[keyof GetApiV1ProjectsByNameAnswerabilityResponses];
+
 export type GetApiV1ProjectsByNameDoctorData = {
     body?: never;
     path: {
@@ -37873,16 +38383,7 @@ export type GetApiV1ProjectsByNameBacklinksSourcesResponses = {
 export type GetApiV1ProjectsByNameBacklinksSourcesResponse = GetApiV1ProjectsByNameBacklinksSourcesResponses[keyof GetApiV1ProjectsByNameBacklinksSourcesResponses];
 
 export type PostApiV1ProjectsByNameTrafficConnectCloudRunData = {
-    body: {
-        gcpProjectId: string;
-        serviceName?: string;
-        location?: string;
-        displayName?: string;
-        /**
-         * Service-account JSON content.
-         */
-        keyJson: string;
-    };
+    body: TrafficConnectCloudRunRequest;
     path: {
         /**
          * Project name.
@@ -38936,6 +39437,22 @@ export type GetApiV1ProjectsByNameTrafficEventsData = {
          * Full-window series bucket size: "hour" (default), "day" or "month" (UTC calendar months).
          */
         granularity?: 'hour' | 'day' | 'month';
+        /**
+         * A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. The fetched path, or the landing path on AI-referral rows. Totals, series, rows and groups all honor it.
+         */
+        path?: string;
+        /**
+         * Exact bot ID (for example openai-searchbot), or the AI product on AI-referral rows. Totals, series, rows and groups all honor it.
+         */
+        agent?: string;
+        /**
+         * The previous page's `eventRows.nextCursor`. Repeat the first page's kind, sourceId, path and agent; the cursor keeps the first page's window.
+         */
+        cursor?: string;
+        /**
+         * Comma-separated totals over the whole filtered window: agent, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`.
+         */
+        groupBy?: string;
     };
     url: '/api/v1/projects/{name}/traffic/events';
 };

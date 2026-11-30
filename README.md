@@ -30,7 +30,7 @@
 
 ### Built for Agents
 
-Everything runs on one REST API. The dashboard, CLI, MCP server, and plugins all call it, so your agent can read and do everything you see.
+Everything runs on one REST API. The dashboard, CLI, MCP server, and plugins all call it, so your agent can read and do everything you see (and more!).
 
 - **REST API:** every dashboard number has a typed endpoint under `/api/v1`. The full OpenAPI spec is at `GET /api/v1/openapi.json`. [API →](#self-hosting-and-api)
 - **CLI:** the same calls as `cnry <command> --format json`, for scripts and shell agents. [CLI →](skills/canonry/references/canonry-cli.md)
@@ -332,6 +332,7 @@ See the [deployment guide](docs/deployment.md) for reverse proxies, daemon mode,
 
 - **Discord:** Join the community on **[Discord](https://discord.gg/8K9yY7GywJ)** for help and questions.
 - **Twitter / X:** Follow **[@canonry_ai](https://x.com/canonry_ai)** for updates.
+- **YouTube:** Watch [Canonry product walkthroughs](https://www.youtube.com/@Canonry_AI).
 - **Feedback &amp; Ideas:** Missing something? [Open an issue](https://github.com/Canonry/canonry/issues).
 - **Show Support:** [Star](https://github.com/Canonry/canonry) this repo to follow along.
 

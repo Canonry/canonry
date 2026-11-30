@@ -48,8 +48,10 @@ covering that work; an existing explicit authorization remains valid.
 - **What changed in the latest check (both types):** quote the overview's
   `whatChanged`, the counts the dashboard's What changed card shows, rather
   than recounting answers. `lostMentions` and `lostCitations` each count the
-  queries that lost that signal (`queryCount`; `queries` lists at most 25,
-  with `truncated: true` when there are more) and stay separate. Read
+  queries that lost that signal, and `gainedMentions` / `gainedCitations` the
+  queries that gained it (`queryCount`; `queries` lists at most 25, with
+  `truncated: true` when there are more). The four stay separate, and one
+  query can lose on one engine and gain on another. Read
   `comparison` first. When its `state` is `unavailable`, nothing was
   compared, so a 0 is unknown, not stable: say why from its `reason`.
   `not-measured` there means the project has no completed check yet; it says
@@ -79,8 +81,8 @@ covering that work; an existing explicit authorization remains valid.
     population. These conditioned reads provide counts, not competitive share
     of voice. Per-Property named-instead lists sample weak Properties.
   - What changed: the overview's `whatChanged` for the latest check, as the
-    dashboard card shows it (each lost query with its Properties and
-    markets). For movement per Property, `canonry_measurement_changes` once
+    dashboard card shows it (each lost or gained query with its Properties
+    and markets). For movement per Property, `canonry_measurement_changes` once
     per class, with its `distribution` and `withinNoise`; the noise rule
     below applies before calling a Property's movement a loss.
   - Which metros have the biggest gaps: the compact portfolio summary's
@@ -184,6 +186,14 @@ built-in Aero cannot start, fill, or cancel an AI Visibility sweep. Use the
 available tool catalog to check which actions this session permits.
 
 Persist only *user-scoped* context (operator preferences, communication style) in your platform's native memory. Project-scoped facts live in canonry and must be read back, not remembered.
+
+**Check the data exists before answering.** When a question needs a source you
+have not read this session, or a period you are not sure is stored, read
+`cnry answerability <project> [--from YYYY-MM-DD --to YYYY-MM-DD]`
+(`canonry_answerability` over MCP). Answer only from signals that are `ready`
+and cover the period. When the signal you need is `stale`, `failing`, `empty`
+or `not-set-up`, or no signal covers the question, say what is missing and
+name its `nextStep`; never estimate a figure Canonry does not store.
 
 **Two signals, not one.** Every (query × provider) snapshot tracks **mentioned** (brand in answer text) and **cited** (domain in source links) independently. Lead with **Mention Coverage** when narrating AI visibility and report **Citation Coverage** as the secondary signal. Never compute one from the other, and never collapse them into a single "visibility" headline. For Agent Readiness questions, lead with the requested audit or crawl evidence.
 

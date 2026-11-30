@@ -11,6 +11,7 @@ import type { DatabaseClient } from '@canonry/canonry-db'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { sentimentRoutes, type SentimentRoutesOptions } from './sentiment.js'
+export { ANSWERABILITY_NEXT_STEPS, ANSWERABILITY_SIGNAL_CATALOG, ANSWERABILITY_ADVANCED_AI_READS, readAnswerability } from './answerability.js'
 export { SentimentService } from './sentiment-service.js'
 export type { SentimentServiceOptions, SentimentInstallState } from './sentiment-service.js'
 export { selectSentimentSources } from './sentiment-source.js'
@@ -65,6 +66,7 @@ import { agentJourneyRoutes } from './agent-journeys.js'
 import { referralAssessmentRoutes } from './referral-assessment.js'
 import { organicEvidenceRoutes } from './organic-evidence.js'
 import { citationRoutes } from './citations.js'
+import { citationUrlRoutes } from './citation-urls.js'
 import { visibilityStatsRoutes } from './visibility-stats.js'
 import { resultsExportRoutes } from './results-export.js'
 import { compositeRoutes } from './composites.js'
@@ -114,6 +116,7 @@ import type { BacklinksRoutesOptions } from './backlinks.js'
 import {
   trafficRoutes,
   defaultResolveAccessToken,
+  hasCloudRunCredentialForSource,
   hashCloudflareBearerToken,
 } from './traffic.js'
 import type { TrafficRoutesOptions, CloudRunCredentialStore } from './traffic.js'
@@ -128,6 +131,7 @@ import {
 } from '@canonry/canonry-integration-vercel'
 import { doctorRoutes, type DoctorRoutesOptions } from './doctor.js'
 import { statusRoutes, type StatusRoutesOptions } from './status.js'
+import { answerabilityRoutes } from './answerability.js'
 import { discoveryRoutes } from './discovery/index.js'
 import type { DiscoveryRoutesOptions } from './discovery/index.js'
 import { technicalAeoRoutes } from './technical-aeo.js'
@@ -688,9 +692,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     })
 
     // Sign-in surface. Registered inside the authenticated scope so it shares
-    // the error handler and prefix, but each of its routes is on the auth
-    // skip-list — a sign-in screen cannot present a credential it has not been
-    // given yet.
+    // the error handler and prefix. Its handlers resolve their own sessions.
     await api.register(userSessionRoutes, {
       cookie: opts.userSessionCookie,
       trustProxyConfigured: opts.trustProxyConfigured ?? false,
@@ -815,6 +817,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(journeyRoutes)
     await api.register(agentJourneyRoutes, { journeyKeySecret: opts.journeyKeySecret })
     await api.register(citationRoutes)
+    await api.register(citationUrlRoutes)
     await api.register(visibilityStatsRoutes)
     await api.register(resultsExportRoutes)
     await api.register(compositeRoutes, { sentiment: opts.sentiment, getRunnableProviderNames: opts.getRunnableProviderNames, providerRouteFamilies })
@@ -941,6 +944,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
     } satisfies GaSearchLandingRoutesOptions)
     await api.register(trafficRoutes, {
+      dashboardPath: opts.dashboardPath,
+      publicUrl: opts.publicUrl,
       journeyKeySecret: opts.journeyKeySecret,
       cloudRunCredentialStore: opts.cloudRunCredentialStore,
       pullCloudRunEvents: opts.pullCloudRunEvents,
@@ -1037,6 +1042,13 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       ga4CredentialStore: opts.ga4CredentialStore,
       getGoogleMarketingDoctorInput: opts.getGoogleMarketingDoctorInput,
     })
+    await api.register(answerabilityRoutes, {
+      db: opts.db,
+      googleConnectionStore: opts.googleConnectionStore,
+      bingConnectionStore: opts.bingConnectionStore,
+      ga4CredentialStore: opts.ga4CredentialStore,
+      getGoogleMarketingDoctorInput: opts.getGoogleMarketingDoctorInput,
+    })
     // Local-only extension hook: canonry passes the Aero agent routes here
     // so they live inside the authenticated scope. Cloud leaves it undefined.
     if (opts.registerAuthenticatedRoutes) {
@@ -1120,6 +1132,8 @@ export type { WebhookDeliveryOptions, WebhookDeliveryResult } from './webhooks.j
 export { webhookOutcomeTarget, webhookResponseReason, webhookTargetRefusalReason } from './connection-telemetry.js'
 // Audit rows written by a host route, so they carry the same request context.
 export { auditFromRequest, notProbeRun, writeAuditLog } from './helpers.js'
+// A spot check (a list of queries, or a slice of a plan) is never a whole sweep.
+export { isScopedRun, notScopedRun } from './run-scope.js'
 // The read-time mention of stored answers, null when never checked; the notifier compares two.
 export { snapshotMentionObserver } from './helpers.js'
 // Per-Property mention and citation changes of one Advanced sweep, read through the overview's rule.
@@ -1196,11 +1210,11 @@ function buildTrafficSourceValidators(opts: ApiRoutesOptions): Record<string, Tr
     validators['cloud-run'] = {
       validateCredentials: async (source: TrafficSourceProbe): Promise<CheckOutput> => {
         const record = store.getConnection(source.projectName)
-        if (!record) {
+        if (!hasCloudRunCredentialForSource(record, source.projectName, source)) {
           return {
             status: CheckStatuses.fail,
             code: 'traffic.credentials.missing',
-            summary: `No Cloud Run credential found in ~/.canonry/config.yaml for project "${source.projectName}".`,
+            summary: `No matching Cloud Run credential found in ~/.canonry/config.yaml for source "${source.displayName}".`,
             remediation: 'Re-run `canonry traffic connect cloud-run <project> --gcp-project <id> --service-account-key <path>`.',
           }
         }

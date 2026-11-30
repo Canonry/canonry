@@ -93,6 +93,18 @@ and does not use `traffic sync`.
 
 ## Connecting a Cloud Run source
 
+For an approved MCP connection, call `canonry_traffic_connect_cloud_run`
+with the Canonry project and `request.gcpProjectId`. Include the approved
+`serviceName` and `location`. The server can use a service account saved
+for that exact target. If it returns `cloud-run-credential-required`,
+give the operator the returned `dashboardUrl`. It opens the requested target
+for private key upload. On older instances, open the returned `dashboardPath`
+at the Canonry dashboard address. Keep the key out of chat.
+New keyless MCP connections start collecting at connection time. Set
+`request.startFromNow` to false only for an approved historical import.
+The CLI option `--start-from-now` starts a new source at connection time.
+Read `canonry_traffic_sources_list` to verify the source.
+
 ```bash
 # 1. Create a service account in the Cloud project that hosts the Cloud Run
 #    service. Grant it `roles/logging.viewer`. Download the JSON key.
@@ -110,6 +122,7 @@ cnry traffic connect cloud-run <project> \
   --location us-east1
 ```
 
+Omit `--service-account-key` to use the saved key for the same target.
 Credentials are stored in `~/.canonry/config.yaml` (not the DB). The
 canonical key lives only on the host that runs `cnry serve`. The
 sync flow does NOT echo the private key back in any response.
@@ -1122,6 +1135,10 @@ cnry traffic events <project> --kind crawler --limit 200 --format json
 cnry traffic events <project> --kind ai-referral --since 2026-04-01 --until 2026-04-30
 # Several kinds at once (rows, totals and series cover only those kinds):
 cnry traffic events <project> --kind ai-user-fetch,ai-referral --format json
+# Which bots read one page, totaled over the window (no row cap to page through):
+cnry traffic events <project> --path /faq --group-by agent --since 2026-10-26 --format json
+# Every row: follow eventRows.nextCursor until it is null (repeat the same filters):
+cnry traffic events <project> --kind crawler --since 2026-10-26 --limit 5000 --cursor <next-cursor> --format json
 ```
 
 The `traffic status` composite returns the same per-source detail

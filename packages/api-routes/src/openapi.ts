@@ -452,6 +452,13 @@ const projectRunsSinceQueryParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
+const projectRunsUntilQueryParameter: OpenApiParameter = {
+  name: 'until',
+  in: 'query',
+  description: 'Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.',
+  schema: stringSchema,
+}
+
 const runsListIncludeProbeQueryParameter: OpenApiParameter = {
   name: 'includeProbe',
   in: 'query',
@@ -2881,7 +2888,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/runs',
     summary: 'List project runs',
     tags: ['runs'],
-    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter],
+    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter],
     responses: {
       200: jsonArrayResponse('Runs returned.', 'RunDto'),
     },
@@ -2975,6 +2982,27 @@ const routeCatalog: OpenApiOperation[] = [
     ],
     responses: {
       200: jsonArrayResponse('Runs returned.', 'RunDto'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/runs/attention',
+    summary: 'List the jobs that need attention',
+    description: "Overview's Activity across the projects the key can see: each job's latest run, kept when it failed, finished partly, "
+      + 'was cancelled, or is still queued or running, newest first, with its project. A job is one project, run kind, location and source, '
+      + 'with spot checks apart from full sweeps, so a run elsewhere never hides a failure. Probes and per-URL inspections are left out. '
+      + '`since` bounds the runs read (default 30 days ago); a job with no run since then is not listed. Runs come without their '
+      + 'measurement manifests. Stored read: no provider calls.',
+    tags: ['runs'],
+    parameters: [{
+      name: 'since',
+      in: 'query',
+      description: 'Read runs created at or after this ISO 8601 timestamp. Defaults to 30 days ago.',
+      schema: stringSchema,
+    }],
+    responses: {
+      200: jsonResponse('Jobs that need attention returned.', 'RunsAttentionDto'),
+      400: errorResponse('`since` is not a valid timestamp.'),
     },
   },
   {
@@ -3982,6 +4010,27 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/notifications/{id}',
+    summary: 'Update a notification',
+    description: 'Changes an existing webhook in place: replaces its event list and/or turns it on or off. The URL and signing secret stay as they are; to send somewhere else, add a new webhook. Name at least one field.',
+    tags: ['notifications'],
+    parameters: [nameParameter, notificationIdParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/NotificationUpdateRequest' },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Notification updated.', 'NotificationDto'),
+      400: errorResponse('Invalid notification update.'),
+      404: errorResponse('Notification not found.'),
+    },
+  },
+  {
     method: 'post',
     path: '/api/v1/projects/{name}/notifications/{id}/test',
     summary: 'Send a test notification',
@@ -4661,6 +4710,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Google auth URL returned.', 'GoogleOAuthStartResponse'),
       400: errorResponse('Invalid Google connection request.'),
+      403: errorResponse('Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.'),
     },
   },
   {
@@ -4672,7 +4722,9 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       204: { description: 'Google connection deleted.' },
       400: errorResponse('The connection belongs to another project that tracks the same domain; nothing was removed.'),
+      403: errorResponse('Removing a shared Search Console or GA4 connection requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('A Search Console sync or inspection is in progress.'),
     },
   },
   {
@@ -4684,6 +4736,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Google properties returned.', 'GscSiteListResponseDto'),
       400: errorResponse('Google OAuth is not configured.'),
+      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -4710,7 +4763,9 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Google property updated.', 'GoogleConnectionDto'),
       400: errorResponse('Invalid property request.'),
+      403: errorResponse('Selecting a Search Console or GA4 property on a shared OAuth connection requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('A Search Console sync or inspection is in progress.'),
     },
   },
   {
@@ -6010,26 +6065,23 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/bing/connect',
     summary: 'Connect Bing Webmaster Tools',
+    description: 'Supply an API key or, as an install administrator, use the Bing key saved in Settings. Returns the sites available for selection.',
     tags: ['bing'],
     parameters: [nameParameter],
     requestBody: {
       required: true,
       content: {
         'application/json': {
-          schema: {
-            type: 'object',
-            required: ['apiKey'],
-            properties: {
-              apiKey: stringSchema,
-            },
-          },
+          schema: { $ref: '#/components/schemas/BingConnectRequest' },
         },
       },
     },
     responses: {
       200: jsonResponse('Bing connection returned.', 'BingConnectResponseDto'),
       400: errorResponse('Invalid Bing connection request.'),
+      403: errorResponse('Using the saved Bing key or authorizing a shared Bing connection requires an install administrator.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('The project changed during credential verification.'),
     },
   },
   {
@@ -6040,7 +6092,9 @@ const routeCatalog: OpenApiOperation[] = [
     parameters: [nameParameter],
     responses: {
       204: { description: 'Bing connection deleted.' },
+      403: errorResponse('Removing a shared Bing connection requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('A Bing sync or inspection is in progress.'),
     },
   },
   {
@@ -6058,11 +6112,13 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/bing/sites',
     summary: 'List Bing sites for the current connection',
+    description: 'Lists sites across the Bing account. Requires install administrator authority.',
     tags: ['bing'],
     parameters: [nameParameter],
     responses: {
       200: jsonResponse('Bing sites returned.', 'BingSitesResponseDto'),
       400: errorResponse('Bing is not configured for this project.'),
+      403: errorResponse('Listing account sites requires an install administrator.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -6070,6 +6126,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/bing/set-site',
     summary: 'Set the active Bing site',
+    description: 'Select a Bing site for the owning project. A project writer may select its exclusive canonical site with the exact scheme, host, port and path. Changing the site retires the previous site’s measurements.',
     tags: ['bing'],
     parameters: [nameParameter],
     requestBody: {
@@ -6088,8 +6145,10 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Active Bing site updated.', 'BingSetSiteResponseDto'),
+      403: errorResponse('The credential cannot change this connection or select this domain.'),
       400: errorResponse('Invalid Bing site request.'),
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('A Bing sync or inspection is in progress.'),
     },
   },
   {
@@ -6900,7 +6959,7 @@ const routeCatalog: OpenApiOperation[] = [
       // TODO: Add `GaConnectResponse` Zod schema in contracts.
       200: rawJsonResponse('GA4 connection established.', looseObjectSchema),
       400: errorResponse('Invalid GA4 connection request.'),
-      403: errorResponse('Google refused the property (`details.reason` is `ga4-permission-missing`). Retrying will not help until access is granted; repeated refusals are answered without asking Google again until `details.nextCheckAt`.'),
+      403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -6931,12 +6990,13 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/ga/properties',
     summary: 'List GA4 properties the connected account can read',
     description:
-      'Lists every GA4 property visible to the project\'s OAuth connection, so the numeric property id needed by ga/connect can be discovered without leaving canonry. Requires an OAuth GA4 connection; service-account connections already carry their property id.',
+      'Lists every GA4 property visible to the connected Google account, with numeric IDs for ga/connect. Requires an instance administrator and a GA4 OAuth connection. Service-account connections already specify a property ID.',
     tags: ['ga4'],
     parameters: [nameParameter],
     responses: {
       200: jsonResponse('GA4 properties returned.', 'GA4PropertiesDto'),
       400: errorResponse('No OAuth GA4 connection for this project.'),
+      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7302,6 +7362,31 @@ const routeCatalog: OpenApiOperation[] = [
       404: errorResponse('Project not found.'),
     },
   },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/citations/urls',
+    summary: 'Cited pages, one row per page, with first and last sweep',
+    description:
+      'Every page the stored answers cite, grouped across the sweeps in scope (completed or partial, never probes, inside the window). Each row carries the answers citing it, how many mention the brand, the engines and queries behind it, its first and last sweep, and `newInLatest` when only the latest sweep cites it and an earlier sweep captured pages. Answers stored before page capture are left out (`answersPagesNotCaptured`). Filter by `domain` (host or subdomain), `category` (for example forum,social,video for discussion threads), `provider` and `queryClass`; `newInLatest=true` keeps only pages the latest sweep cited for the first time. Links are compared one way: https, no `www.`, no tracking parameters, and a Reddit thread by its id. "First" means within the window, so read `window=all` for all history.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'window', in: 'query', description: 'Sweeps in scope: 7d, 30d, 90d or all (default).', schema: { type: 'string', enum: ['7d', '30d', '90d', 'all'] } },
+      { name: 'domain', in: 'query', description: 'Only pages on this host or its subdomains, e.g. reddit.com.', schema: stringSchema },
+      { name: 'category', in: 'query', description: 'Comma-separated source categories, e.g. forum,social,video.', schema: stringSchema },
+      { name: 'provider', in: 'query', description: 'Only answers from this engine, e.g. gemini or openai.', schema: stringSchema },
+      { name: 'queryClass', in: 'query', description: 'all (default), branded or non-brand, classified as the sources read does.', schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] } },
+      { name: 'newInLatest', in: 'query', description: 'true keeps only pages the latest sweep cited and no earlier sweep in scope did.', schema: { type: 'string', enum: ['true', 'false'] } },
+      { name: 'sort', in: 'query', description: 'answers (default): most citing answers first. newest: most recent first citation first.', schema: { type: 'string', enum: ['answers', 'newest'] } },
+      { name: 'limit', in: 'query', description: 'Pages per response, 1 to 1000 (default 100).', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous response\'s nextCursor; repeat the same filters.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Cited pages returned.', 'CitationUrlsResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
 
   // Content opportunity engine
   {
@@ -7525,7 +7610,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/overview',
     summary: 'Get a composite overview of project health',
     description:
-      'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost a mention and those that lost a citation in the latest check (each query once, the two signals counted apart), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. Designed for the "how is project X doing?" question so agents can answer in one call.',
+      'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart; a query can lose on one engine and gain on another), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. Designed for the "how is project X doing?" question so agents can answer in one call.',
     tags: ['intelligence'],
     parameters: [nameParameter],
     responses: {
@@ -7603,6 +7688,24 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Stored status returned.', 'InstanceStatusDto'),
       403: errorResponse('Project is outside the API key scope.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/answerability',
+    summary: 'Check which stored evidence can answer a question',
+    description: 'Lists each evidence signal Canonry can hold for the project (AI answers, sentiment, Search Console, GA4, Bing, server-side traffic, Business Profile, Agent Readiness, SEO estimates, backlinks, ChatGPT ads, Google Ads, Tag Manager) with what it answers, whether it is set up and current (`ready`, `stale`, `failing`, `empty`, `not-set-up`), the dates it holds, the MCP tools that read it, and the next step when it is not ready. With `from` and `to`, each signal also says how much of that period it covers: a daily series names the missing days, a series of checks counts the checks inside it. Read from stored data only: no provider call, doctor check or write. Connection and sync state come from the same readers as `GET /status`. A question no listed signal covers has no Canonry data.',
+    tags: ['status'],
+    parameters: [
+      nameParameter,
+      { name: 'from', in: 'query', description: 'First day of the period, YYYY-MM-DD, inclusive. Requires `to`.', schema: stringSchema },
+      { name: 'to', in: 'query', description: 'Last day of the period, YYYY-MM-DD, inclusive. Requires `from`.', schema: stringSchema },
+      { name: 'signals', in: 'query', description: 'Comma-separated signal ids to return; every signal when omitted.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Answerability returned.', 'AnswerabilityDto'),
+      400: errorResponse('Invalid period or unknown signal.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7848,24 +7951,14 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/connect/cloud-run',
     summary: 'Connect a Cloud Run traffic source',
     description:
-      'Stores the service-account JSON in `~/.canonry/config.yaml` and creates a `traffic_sources` row for the project. Reconnecting updates the existing active source rather than creating a duplicate.',
+      'Connects Cloud Run logs with the credential saved for this project and target. When a key is needed, the error includes the dashboard setup path and a link when the public origin is known. Set startFromNow to collect only new logs. The same target keeps its sync position. Changing targets archives the old source and starts a separate history.',
     tags: ['traffic'],
     parameters: [nameParameter],
     requestBody: {
       required: true,
       content: {
         'application/json': {
-          schema: {
-            type: 'object',
-            required: ['gcpProjectId', 'keyJson'],
-            properties: {
-              gcpProjectId: stringSchema,
-              serviceName: stringSchema,
-              location: stringSchema,
-              displayName: stringSchema,
-              keyJson: { ...stringSchema, description: 'Service-account JSON content.' },
-            },
-          },
+          schema: { $ref: '#/components/schemas/TrafficConnectCloudRunRequest' },
         },
       },
     },
@@ -8291,7 +8384,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/traffic/events',
     summary: 'List rolled-up crawler hits, AI user-fetch hits, and AI-referral sessions within a window',
     description:
-      'Returns full-window hourly or daily chart series plus newest-first detail rows from `crawler_events_hourly`, `ai_user_fetch_events_hourly`, and `ai_referral_events_hourly`. Defaults to the last 24h. Totals and `series.points` reflect the full window; only the `events` array is capped by `limit` (default 500, max 5000). `eventRows` reports the true pre-limit row count.',
+      'Returns full-window hourly or daily chart series plus newest-first detail rows from `crawler_events_hourly`, `ai_user_fetch_events_hourly`, and `ai_referral_events_hourly`. Defaults to the last 24h. Totals and `series.points` reflect the full window; only the `events` array is capped by `limit` (default 500, max 5000). `eventRows` reports the true row count, and `eventRows.nextCursor` reads the next page. `path` and `agent` narrow totals, series, rows and groups alike. `groupBy` adds totals per agent, path, status or source over the whole filtered window, so one call can answer which bots read a page.',
     tags: ['traffic'],
     parameters: [
       nameParameter,
@@ -8301,6 +8394,10 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'limit', in: 'query', description: 'Max newest combined detail rows in the events array (default 500, max 5000).', schema: stringSchema },
       { name: 'sourceId', in: 'query', description: 'Restrict to a single traffic source.', schema: stringSchema },
       { name: 'granularity', in: 'query', description: 'Full-window series bucket size: "hour" (default), "day" or "month" (UTC calendar months).', schema: { type: 'string', enum: ['hour', 'day', 'month'] } },
+      { name: 'path', in: 'query', description: 'A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. The fetched path, or the landing path on AI-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'agent', in: 'query', description: 'Exact bot ID (for example openai-searchbot), or the AI product on AI-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous page\'s `eventRows.nextCursor`. Repeat the first page\'s kind, sourceId, path and agent; the cursor keeps the first page\'s window.', schema: stringSchema },
+      { name: 'groupBy', in: 'query', description: 'Comma-separated totals over the whole filtered window: agent, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`.', schema: stringSchema },
     ],
     responses: {
       200: jsonResponse('Events returned with windowed totals.', 'TrafficEventsResponse'),
@@ -9163,7 +9260,7 @@ function withLegacyAgentReadinessOperations(catalog: readonly OpenApiOperation[]
 }
 
 export async function openApiRoutes(app: FastifyInstance, opts: OpenApiInfo = {}) {
-  app.get('/openapi.json', async (_request, reply) => {
+  app.get('/openapi.json', { config: { skipInstanceAuth: true } }, async (_request, reply) => {
     return reply.type('application/json').send(buildOpenApiDocument(opts))
   })
 }

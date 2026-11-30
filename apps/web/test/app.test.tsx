@@ -200,7 +200,8 @@ test('overview route renders the premium portfolio dashboard', async () => {
 
   expect(html).toContain('Open navigation')
   expect(html).toMatch(/Visibility across all projects/)
-  expect(html).toMatch(/Infrastructure/)
+  // Every service is healthy, so Infrastructure stays out of the way.
+  expect(html).not.toMatch(/Infrastructure/)
   expect(html).toMatch(/Citypoint Dental NYC/)
   expect(html).toMatch(/Harbor Legal Group/)
   expect(html).toMatch(/src="\.\/favicon\.svg"/)
@@ -217,7 +218,7 @@ test('the root destination is named Overview in the sidebar, breadcrumb, page ti
   const ownTrail = overview.querySelector('nav[aria-label="Breadcrumb"]')!
   expect(ownTrail.textContent).toBe('Overview')
   expect(ownTrail.querySelector('a')).toBeNull()
-  expect(sidebar.querySelector('.brand-icon-link')?.getAttribute('aria-label')).toBe('Canonry overview')
+  expect(sidebar.querySelector('a[aria-label="Canonry overview"]')?.getAttribute('href')).toBe('/')
 
   const runs = new DOMParser().parseFromString(await renderApp('/runs'), 'text/html')
   const trail = runs.querySelector('nav[aria-label="Breadcrumb"]')!
@@ -245,7 +246,7 @@ test('the sidebar shows the version once, in the brand lockup, and keeps the pro
   expect(sidebar.textContent?.match(/vphase-1/g)).toEqual(['vphase-1'])
   expect(sidebar.querySelector('.brand-version')?.textContent).toBe('vphase-1')
   expect(sidebar.querySelector('.footer-version')).toBeNull()
-  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['Canonry', 'GitHub', 'Docs', 'Changelog'])
+  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['GitHub', 'Discord', 'X', 'YouTube'])
 })
 
 test('project route renders a concise visibility summary with progressive detail', async () => {
@@ -443,7 +444,7 @@ test('default overview covers multiple projects and recent runs', async () => {
 
   expect(html).toMatch(/Northstar Orthopedics/)
   expect(html).toMatch(/One follow-up run is queued/)
-  expect(html).toMatch(/Infrastructure/)
+  expect(html).not.toMatch(/Infrastructure/)
 })
 
 test('setup route renders step indicator with all step labels', async () => {

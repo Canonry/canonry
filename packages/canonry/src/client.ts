@@ -1,3 +1,5 @@
+import { RunStatuses, type AnswerabilityDto, type AnswerabilityQuery } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameAnswerability } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameRunPreview, getApiV1ProjectsByNameSetup } from '@canonry/canonry-api-client'
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
 import type { BingSubmitSitemapResponseDto, SitemapCoverageResponseDto, BingCrawlStatsResponseDto, BingFetchedUrlsResponseDto, BingKeywordDemandResponseDto, BingKeywordResearchResponseDto, BingLinksResponseDto, BingPageQueriesResponseDto, BingPageTotalsResponseDto, BingQueryHistoryResponseDto, BingQueryPagesResponseDto, BingQueryTotalsResponseDto, BingSiteResponseDto, BingSitemapsResponseDto, BingTrafficResponseDto, BingUrlChildrenResponseDto, BingUrlTrafficResponseDto } from '@canonry/canonry-contracts'
@@ -52,6 +54,7 @@ import { detectAgentRuntime, normalizeAgentSlug, USAGE_TELEMETRY_HEADERS, type O
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from './cli-error.js'
 import { loadConfig } from './config.js'
 import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redactRequestTarget } from './client-reliability.js'
+import type { FailedRunSummary } from './data-refresh.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { getApiV1ProjectsByNameSchedules, getApiV1NotificationsEvents } from '@canonry/canonry-api-client'
 import type { LogQuery, OperationalLogListDto, NotificationEvent } from '@canonry/canonry-contracts'
@@ -76,6 +79,8 @@ import type {
   ProjectUpsertRequest,
   ProjectPatchRequest,
   RunDto,
+  RunKind,
+  RunsAttentionDto,
   RunDetailDto,
   MeasurementPlanInput,
   MeasurementPlanCompilePreviewResponse,
@@ -150,6 +155,7 @@ import type {
   SchedulePreviewDto,
   SchedulePreviewRequest,
   NotificationDto,
+  NotificationUpdateRequest,
   SnapshotReportDto,
   SnapshotRequestInput,
   BrandMetricsDto,
@@ -273,6 +279,12 @@ import type {
   InsightDto,
   HealthSnapshotDto,
   CitationVisibilityResponse,
+  CitationUrlsResponse,
+  BingConnectRequest,
+  BingConnectResponseDto,
+  BingStatusDto,
+  BingSitesResponseDto,
+  BingSetSiteResponseDto,
   BingCoverageSummaryDto,
   BingCoverageSnapshotDto,
   AgentProvidersResponse,
@@ -410,6 +422,7 @@ import {
   postApiV1ProjectsByNameResultsClear,
   postApiV1ProjectsByNameRuns,
   getApiV1ProjectsByNameRunsLatest,
+  getApiV1RunsAttention,
   getApiV1RunsById,
   postApiV1RunsByIdCancel,
   postApiV1RunsByIdFill,
@@ -455,6 +468,7 @@ import {
   getApiV1ProjectsByNameNotifications,
   postApiV1ProjectsByNameNotifications,
   deleteApiV1ProjectsByNameNotificationsById,
+  patchApiV1ProjectsByNameNotificationsById,
   postApiV1ProjectsByNameNotificationsByIdTest,
   // Locations
   getApiV1ProjectsByNameLocations,
@@ -672,6 +686,7 @@ import {
   getApiV1ProjectsByNameHealthLatest,
   getApiV1ProjectsByNameHealthHistory,
   getApiV1ProjectsByNameCitationsVisibility,
+  getApiV1ProjectsByNameCitationsUrls,
   getApiV1ProjectsByNameVisibilityStats,
   getApiV1ProjectsByNameVisibilityCompare,
   getApiV1Doctor,
@@ -1432,6 +1447,15 @@ export class ApiClient {
 
   async getMcpProfile(): Promise<McpProfileDto> {
     return this.invoke<McpProfileDto>(() => getApiV1McpProfile({ client: this.heyClient }))
+  }
+
+  /** Which stored evidence can answer a question about the project, for which dates. */
+  async getAnswerability(project: string, query: AnswerabilityQuery = {}): Promise<AnswerabilityDto> {
+    return this.invoke<AnswerabilityDto>(() => getApiV1ProjectsByNameAnswerability({
+      client: this.heyClient,
+      path: { name: project },
+      query: { from: query.from, to: query.to, signals: query.signals?.join(',') },
+    }))
   }
 
   async getStatus(opts?: { project?: string; problems?: boolean }): Promise<InstanceStatusDto> {
@@ -2496,15 +2520,36 @@ export class ApiClient {
     )
   }
 
-  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string): Promise<RunDto[]> {
+  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string, until?: string): Promise<RunDto[]> {
     return this.invoke<RunDto[]>(() =>
       getApiV1ProjectsByNameRuns({
         client: this.heyClient,
         path: { name: project },
         // Filters arrive as free CLI strings; the server validates them against the enums.
-        query: { limit, kind, status, excludeKind, excludeKinds, since } as GetApiV1ProjectsByNameRunsData['query'],
+        query: { limit, kind, status, excludeKind, excludeKinds, since, until } as GetApiV1ProjectsByNameRunsData['query'],
       }),
     )
+  }
+
+  /**
+   * Newest failed run of a kind created within the inclusive ISO window,
+   * or null. Both bounds apply before the newest-row limit so a later run
+   * cannot hide the failure a scheduled refresh needs to name.
+   */
+  async latestFailedRun(project: string, kind: RunKind, since: string, until: string): Promise<FailedRunSummary | null> {
+    const runs = await this.listRuns(project, 1, kind, RunStatuses.failed, undefined, undefined, since, until)
+    const run = runs[0]
+    if (!run) return null
+    return { id: run.id, error: run.error ?? null, createdAt: run.createdAt }
+  }
+
+  /**
+   * Overview's Activity (`GET /runs/attention`): each job's latest run that
+   * failed, finished partly, was cancelled, or is still queued or running,
+   * across the projects the key can see. `since` defaults to 30 days ago.
+   */
+  async getRunsAttention(query: { since?: string } = {}): Promise<RunsAttentionDto> {
+    return this.invoke<RunsAttentionDto>(() => getApiV1RunsAttention({ client: this.heyClient, query: { since: query.since } }))
   }
 
   async previewRun(project: string): Promise<RunPreviewDto> {
@@ -2853,6 +2898,12 @@ export class ApiClient {
   async deleteNotification(project: string, id: string): Promise<void> {
     await this.invoke<unknown>(() =>
       deleteApiV1ProjectsByNameNotificationsById({ client: this.heyClient, path: { name: project, id } }),
+    )
+  }
+
+  async updateNotification(project: string, id: string, body: NotificationUpdateRequest): Promise<NotificationDto> {
+    return this.invoke<NotificationDto>(() =>
+      patchApiV1ProjectsByNameNotificationsById({ client: this.heyClient, path: { name: project, id }, body }),
     )
   }
 
@@ -3822,8 +3873,8 @@ export class ApiClient {
 
   // ── Bing Webmaster Tools ───────────────────────────────────────────────
 
-  async bingConnect(project: string, body: { apiKey: string }): Promise<object> {
-    return this.invoke<object>(() =>
+  async bingConnect(project: string, body: BingConnectRequest): Promise<BingConnectResponseDto> {
+    return this.invoke<BingConnectResponseDto>(() =>
       postApiV1ProjectsByNameBingConnect({ client: this.heyClient, path: { name: project }, body }),
     )
   }
@@ -3834,20 +3885,20 @@ export class ApiClient {
     )
   }
 
-  async bingStatus(project: string): Promise<object> {
-    return this.invoke<object>(() =>
+  async bingStatus(project: string): Promise<BingStatusDto> {
+    return this.invoke<BingStatusDto>(() =>
       getApiV1ProjectsByNameBingStatus({ client: this.heyClient, path: { name: project } }),
     )
   }
 
-  async bingSites(project: string): Promise<object> {
-    return this.invoke<object>(() =>
+  async bingSites(project: string): Promise<BingSitesResponseDto> {
+    return this.invoke<BingSitesResponseDto>(() =>
       getApiV1ProjectsByNameBingSites({ client: this.heyClient, path: { name: project } }),
     )
   }
 
-  async bingSetSite(project: string, siteUrl: string): Promise<object> {
-    return this.invoke<object>(() =>
+  async bingSetSite(project: string, siteUrl: string): Promise<BingSetSiteResponseDto> {
+    return this.invoke<BingSetSiteResponseDto>(() =>
       postApiV1ProjectsByNameBingSetSite({
         client: this.heyClient,
         path: { name: project },
@@ -4219,7 +4270,7 @@ export class ApiClient {
       postApiV1ProjectsByNameTrafficConnectCloudRun({
         client: this.heyClient,
         path: { name: project },
-        body: body as never,
+        body,
       }),
     )
   }
@@ -4381,7 +4432,10 @@ export class ApiClient {
 
   async trafficListEvents(
     project: string,
-    params?: { since?: string; until?: string; kind?: string; limit?: number; sourceId?: string; granularity?: TrafficSeriesGranularity },
+    params?: {
+      since?: string; until?: string; kind?: string; limit?: number; sourceId?: string; granularity?: TrafficSeriesGranularity
+      path?: string; agent?: string; cursor?: string; groupBy?: string
+    },
   ): Promise<TrafficEventsResponse> {
     return this.invoke<TrafficEventsResponse>(() =>
       getApiV1ProjectsByNameTrafficEvents({
@@ -4394,6 +4448,10 @@ export class ApiClient {
           limit: params?.limit !== undefined ? String(params.limit) : undefined,
           sourceId: params?.sourceId,
           granularity: params?.granularity,
+          path: params?.path,
+          agent: params?.agent,
+          cursor: params?.cursor,
+          groupBy: params?.groupBy,
         } as never,
       }),
     )
@@ -5387,6 +5445,32 @@ export class ApiClient {
   async getCitationVisibility(project: string): Promise<CitationVisibilityResponse> {
     return this.invoke<CitationVisibilityResponse>(() =>
       getApiV1ProjectsByNameCitationsVisibility({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async getCitationUrls(
+    project: string,
+    query: {
+      window?: string; domain?: string; category?: string; provider?: string; queryClass?: string
+      newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
+    } = {},
+  ): Promise<CitationUrlsResponse> {
+    return this.invoke<CitationUrlsResponse>(() =>
+      getApiV1ProjectsByNameCitationsUrls({
+        client: this.heyClient,
+        path: { name: project },
+        query: {
+          window: query.window,
+          domain: query.domain,
+          category: query.category,
+          provider: query.provider,
+          queryClass: query.queryClass,
+          newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
+          sort: query.sort,
+          limit: query.limit === undefined ? undefined : String(query.limit),
+          cursor: query.cursor,
+        } as never,
+      }),
     )
   }
 

@@ -41,6 +41,7 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/bing/inspections',
   '/api/v1/projects/:name/bing/performance',
   '/api/v1/projects/:name/bing/status',
+  '/api/v1/projects/:name/citations/urls',
   '/api/v1/projects/:name/citations/visibility',
   '/api/v1/projects/:name/competitors',
   '/api/v1/projects/:name/content/dismissals',
@@ -175,6 +176,8 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/visibility-report',
   '/api/v1/projects/:name/visibility-stats',
   '/api/v1/runs',
+  // Overview's Activity: the seeded runs' jobs that failed or are still running.
+  '/api/v1/runs/attention',
   '/api/v1/runs/:id',
   '/api/v1/session',
 ]))

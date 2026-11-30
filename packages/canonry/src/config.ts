@@ -106,6 +106,7 @@ export type CloudRunAuthMode = 'oauth' | 'service-account'
 
 export interface CloudRunConnectionConfigEntry {
   projectName: string
+  projectId?: string
   gcpProjectId: string
   serviceName?: string
   location?: string
@@ -408,11 +409,17 @@ export interface DashboardConfigEntry {
   requirePassword?: boolean
 
   /**
-   * Whether the dashboard sidebar and page footer show the Canonry GitHub,
-   * documentation, and changelog links. Defaults to true. Disable for a
-   * quieter branded UI.
+   * Whether the dashboard shows footer links, repository guides on Agent
+   * Setup, and community invitations in release highlights. Defaults to true.
    */
   showResourceLinks?: boolean
+
+  /**
+   * Whether the dashboard points people to product feedback, such as the
+   * What's new note about `canonry feedback`. Defaults to true. The dashboard
+   * has no feedback form; feedback goes through the CLI and MCP.
+   */
+  showFeedback?: boolean | null
 
   /**
    * Whether agent onboarding includes local plugins, CLI, and canonry-mcp
@@ -422,11 +429,14 @@ export interface DashboardConfigEntry {
   showLocalAgentSetup?: boolean
 
   /**
-   * Whether the dashboard sidebar shows the available-version notification.
+   * Whether the top bar shows available updates and the What’s new control.
    * Defaults to true. Disable without turning off the underlying update check
    * or CLI update notice.
    */
   showUpdateNotification?: boolean
+
+  /** Show installed release notes without inviting the operator to upgrade. Always enabled on managed runtimes. */
+  whatsNewOnly?: boolean | null
 
   /**
    * The Canonry mark in the browser tab, sidebar, and dashboard sign-in:
@@ -744,6 +754,15 @@ export function loadConfig(configPath = getConfigPath()): CanonryConfig {
       code: 'CONFIG_INVALID',
       message: `Invalid config at ${configPath}: dashboard.managedSweeps must be true, false, or left blank.`,
     })
+  }
+  for (const key of ['whatsNewOnly', 'showFeedback'] as const) {
+    const value = parsed.dashboard?.[key]
+    if (value != null && typeof value !== 'boolean') {
+      throw new CliError({
+        code: 'CONFIG_INVALID',
+        message: `Invalid config at ${configPath}: dashboard.${key} must be true, false, or left blank.`,
+      })
+    }
   }
   if (!researchAllowViewersSchema.safeParse(parsed.research?.allowViewers).success) {
     throw new CliError({

@@ -1,3 +1,4 @@
+import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
@@ -11,7 +12,8 @@ import { agentConversationCreateSchema, reportedQueryClasses } from '@canonry/ca
 import { metricsWindowSchema, trendSurfaceSchema } from '@canonry/canonry-contracts'
 import { PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, WINDOW_SETS } from '@canonry/canonry-contracts'
 import { insightSeveritySchema } from '@canonry/canonry-contracts'
-import { bingSiteSnapshotKindSchema } from '@canonry/canonry-contracts'
+import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
+import { bingConnectResponseDtoSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
 import type { ToolAnnotations } from '@modelcontextprotocol/server'
 import {
   AGENT_MEMORY_KEY_MAX_LENGTH,
@@ -57,6 +59,8 @@ import {
   queryGenerateRequestSchema,
   queryBatchRequestSchema,
   notificationCreateRequestSchema,
+  notificationDtoSchema,
+  notificationUpdateRequestSchema,
   notificationEventSchema,
   projectConfigSchema,
   projectPatchRequestSchema,
@@ -94,6 +98,10 @@ import {
   trafficConnectVercelRequestSchema,
   parseTrafficEventKindFilter,
   TRAFFIC_EVENT_KIND_FILTER_HINT,
+  parseCitationUrlCategories,
+  CITATION_URL_CATEGORY_HINT,
+  parseTrafficEventGroupBy,
+  TRAFFIC_EVENT_GROUP_BY_HINT,
   trafficSeriesGranularitySchema,
   measurementPlanAuthoringSchema,
   measurementPlanPublishRequestSchema,
@@ -121,6 +129,9 @@ import {
   queryTrackingCommitRequestSchema,
   GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX,
   googleAdsMetricsWindowSchema,
+  googleConnectionDtoSchema,
+  googleOAuthStartResponseSchema,
+  gscSiteListResponseDtoSchema,
   canonicalizeGtmAccountId,
   canonicalizeGtmResourceSelection,
   runListFilterQuerySchema,
@@ -394,6 +405,7 @@ const measurementDraftActionOpenApiOperations = [
 
 const runsListInputSchema = z.object({
   since: z.string().optional().describe('Inclusive ISO 8601 lower bound on creation time. Omit to read all dates.'),
+  until: z.string().optional().describe('Inclusive ISO 8601 upper bound on creation time. Omit to read through the latest run.'),
   project: projectNameSchema,
   limit: z.number().int().positive().max(500).optional(),
   kind: runListFilterQuerySchema.shape.kind.describe('Restrict to a single run kind (e.g. "answer-visibility"). Unknown values are rejected.'),
@@ -678,6 +690,14 @@ const gbpLocationSelectionInputSchema = z.object({
   selected: z.boolean(),
 })
 
+const gaSyncInputSchema = z.object({
+  project: projectNameSchema,
+  days: z.number().int().positive().max(180).optional()
+    .describe('Days of history to refresh, 1 to 180. Defaults to 30. Days an earlier sync already settled are reused, not fetched again.'),
+  only: gaSyncOnlySchema.optional()
+    .describe('Refresh traffic plus one breakdown: ai, social or search-landing (traffic alone with traffic). Omit for the full sync.'),
+})
+
 const gbpSyncInputSchema = z.object({
   project: projectNameSchema,
   locationNames: z.array(z.string()).optional(),
@@ -954,6 +974,17 @@ const scheduleReadInputSchema = z.object({
 const scheduleListOutputSchema = z.object({ items: z.array(scheduleDtoSchema) })
 const notificationEventsOutputSchema = z.object({ items: z.array(notificationEventSchema) })
 
+const notificationListOutputSchema = z.object({ items: z.array(notificationDtoSchema) })
+
+const notificationUpdateInputSchema = z.object({
+  project: projectNameSchema,
+  id: z.string().min(1).describe('Webhook ID, from canonry_notifications_list.'),
+  events: notificationUpdateRequestSchema.shape.events.describe('Replace the whole event list. Do not combine with addEvents or removeEvents.'),
+  addEvents: notificationUpdateRequestSchema.shape.addEvents.describe('Events to add to the stored list.'),
+  removeEvents: notificationUpdateRequestSchema.shape.removeEvents.describe('Events to remove from the stored list.'),
+  enabled: notificationUpdateRequestSchema.shape.enabled.describe('Turn the webhook on (true) or off (false).'),
+})
+
 const agentWebhookAttachInputSchema = z.object({
   project: projectNameSchema,
   url: z.string().url(),
@@ -1074,8 +1105,15 @@ const trafficEventsInputSchema = z.object({
     .optional()
     .describe('Filter to "crawler", "ai-user-fetch", "ai-referral", a comma-separated list of them (e.g. "ai-user-fetch,ai-referral"), or "all" (default). Rows, totals and series cover only the kinds asked for.'),
   sourceId: z.string().min(1).optional().describe('Restrict to a single traffic source ID.'),
-  limit: z.number().int().positive().max(5000).optional().describe('Max combined rows. Defaults to 500, max 5000. Totals always reflect the full window.'),
+  limit: z.number().int().positive().max(5000).optional().describe('Max combined rows per page, and max groups with groupBy. Defaults to 500, max 5000. Totals always reflect the full filtered window.'),
   granularity: trafficSeriesGranularitySchema.optional().describe('Full-window chart series bucket size: hour (default), day, or month (UTC calendar months).'),
+  path: z.string().min(1).optional().describe('A page and the pages under it: "/faq" matches "/faq" and "/faq/x", never "/faqs"; "/products/" matches everything under /products. Case counts. Matches the landing path on AI-referral rows. Totals, series, rows and groups all honor it.'),
+  agent: z.string().min(1).optional().describe('Exact bot ID such as "openai-searchbot" or "openai-chatgpt-user", or the AI product on AI-referral rows. Totals, series, rows and groups all honor it.'),
+  cursor: z.string().min(1).optional().describe('eventRows.nextCursor from the previous page. Repeat the same kind, sourceId, path and agent; the cursor keeps the first page\'s window.'),
+  groupBy: z.string()
+    .refine((value) => parseTrafficEventGroupBy(value) !== null, { message: `groupBy must be ${TRAFFIC_EVENT_GROUP_BY_HINT}` })
+    .optional()
+    .describe('Totals over the whole filtered window, split by kind plus any of: agent, path, status, source (comma-separated). Use it to answer "which bots read this page" or "which pages did this bot read" in one call.'),
 })
 // ai-referral rows and totals split sessions into paid / organic / unclassified.
 // `unclassified` are rows ingested before the classifier shipped; their UTM tags
@@ -1753,7 +1791,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_project_overview',
     title: 'Get project overview (composite)',
-    description: 'One-call project summary with latest run, health, insights and movement. whatChanged is the dashboard\'s "What changed": queries that lost a mention and queries that lost a citation in the latest check (each query once, mentions and citations counted apart, with engines, locations and Advanced Properties), runs in progress, and the rows the dashboard lists; comparison says when nothing could be compared. mentionCoverage preserves independent branded, non-brand and unknown answer populations with frozen Simple or Advanced selection; default headlines use non-brand. queryClassScope names legacy pooled fields, including scores.mention: never use those as class-specific coverage or as a fallback. Sentiment headline is sentiment.branded; non-brand exceptions remain separate. Read canonry_visibility_report for Property, group and market detail, canonry_run_preview for the next full manual sweep workload and admission, and canonry_run_completeness or canonry_measurement_data_quality for saved-run completeness. Run status and health are not a completeness check; canonry_doctor checks configuration and integrations, not sweeps. When the system prompt has no Project shape line, call canonry_measurement_plan_get before inferring the absence of an Advanced plan or Properties. Cited figures leave out answers whose engine returns no sources: `citationNotMeasured` / `queryCounts.citationNotMeasuredQueries` count them, and a cited rate with none measured is null, never 0. Filterable by location and time window.',
+    description: 'One-call project summary with latest run, health, insights and movement. whatChanged is the dashboard\'s "What changed": queries that lost a mention, lost a citation, gained a mention or gained a citation in the latest check (lostMentions, lostCitations, gainedMentions, gainedCitations; each query once per direction, mentions and citations counted apart, with engines, locations and Advanced Properties; a query can lose on one engine and gain on another), runs in progress, and the rows the dashboard lists, red for losses, positive for gains, toned by the larger count when both; comparison says when nothing could be compared. Servers before 7.123.0 send no gained fields. mentionCoverage preserves independent branded, non-brand and unknown answer populations with frozen Simple or Advanced selection; default headlines use non-brand. queryClassScope names legacy pooled fields, including scores.mention: never use those as class-specific coverage or as a fallback. Sentiment headline is sentiment.branded; non-brand exceptions remain separate. Read canonry_visibility_report for Property, group and market detail, canonry_run_preview for the next full manual sweep workload and admission, and canonry_run_completeness or canonry_measurement_data_quality for saved-run completeness. Run status and health are not a completeness check; canonry_doctor checks configuration and integrations, not sweeps. When the system prompt has no Project shape line, call canonry_measurement_plan_get before inferring the absence of an Advanced plan or Properties. Cited figures leave out answers whose engine returns no sources: `citationNotMeasured` / `queryCounts.citationNotMeasuredQueries` count them, and a cited rate with none measured is null, never 0. Filterable by location and time window.',
     access: 'read',
     tier: 'core',
     inputSchema: z.object({
@@ -1908,6 +1946,21 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.getStatus({ project: input.project, problems: input.problems }),
   }),
   defineTool({
+    name: 'canonry_answerability',
+    title: 'Check which data can answer a question',
+    description: 'Read this before answering a question that may need data Canonry does not have. Lists each evidence signal for the project (AI answers, sentiment, Search Console, GA4, Bing, server-side traffic, Business Profile, Agent Readiness, SEO estimates, backlinks, ChatGPT ads, Google Ads, Tag Manager) with what it answers, its state (ready, stale, failing, empty, not-set-up), the dates it holds, the tools that read it and the next step when it is not ready. Pass from and to (YYYY-MM-DD) to see how much of a period each signal covers. Answer only from signals that are ready and cover the period; when none covers the question, say what is missing instead of estimating. Stored data only: no provider call.',
+    access: 'read',
+    tier: 'core',
+    inputSchema: answerabilityQuerySchema.safeExtend({ project: projectNameSchema }),
+    outputSchema: answerabilityDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/answerability'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getAnswerability(project, query)
+    },
+  }),
+  defineTool({
     name: 'canonry_project_export',
     title: 'Export project config',
     description: 'Export a Canonry project in config-as-code format. Notification webhook URLs are always redacted for MCP.',
@@ -1965,13 +2018,26 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_runs_list',
     title: 'List project runs',
-    description: "List runs for a Canonry project. Includes both real runs (trigger='manual'/'scheduled'/'config-apply'/'backfill') AND probe runs (trigger='probe'). Probe runs are operator/agent test runs that don't influence dashboard, analytics, intelligence, or notifications; filter by `trigger !== 'probe'` if you only want runs that feed project metrics. Narrow with `kind` and/or `status` (e.g. status='running' lists only in-flight work). Use `excludeKind` or `excludeKinds` to remove kinds before applying the limit. `since` bounds creation time; omitting limit returns every matching run.",
+    description: "List runs for a Canonry project. Includes both real runs (trigger='manual'/'scheduled'/'config-apply'/'backfill') AND probe runs (trigger='probe'). Probe runs are operator/agent test runs that don't influence dashboard, analytics, intelligence, or notifications; filter by `trigger !== 'probe'` if you only want runs that feed project metrics. Narrow with `kind` and/or `status` (e.g. status='running' lists only in-flight work). Use `excludeKind` or `excludeKinds` to remove kinds before applying the limit. `since` and `until` inclusively bound creation time; omitting limit returns every matching run.",
     access: 'read',
     tier: 'monitoring',
     inputSchema: runsListInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/runs'],
-    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since),
+    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since, input.until),
+  }),
+  defineTool({
+    name: 'canonry_activity',
+    title: 'Jobs needing attention',
+    description: "The dashboard's Overview Activity across every project the key can see: each job's latest run, kept when it failed, finished partly, was cancelled, or is still queued or running, newest first, with its project. A job is one project, run kind, location and source, with spot checks apart from full sweeps, so a newer run elsewhere never hides a failure. Probes and per-URL inspections are left out. `since` bounds the runs read (default 30 days ago); a job with no run since then is not listed. An empty list means nothing failed or is running in that window. Stored read: no provider calls.",
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      since: z.string().optional().describe('Read runs created at or after this ISO 8601 timestamp. Defaults to 30 days ago.'),
+    }),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/runs/attention'],
+    handler: (client, input) => client.getRunsAttention({ since: input.since }),
   }),
   defineTool({
     name: 'canonry_run_preview',
@@ -2122,6 +2188,34 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/citations/visibility'],
     handler: (client, input) => client.getCitationVisibility(input.project),
+  }),
+  defineTool({
+    name: 'canonry_citation_urls',
+    title: 'List cited pages',
+    description: 'Every page the stored answers cite, one row per page across the sweeps in scope: answers citing it, how many mention the brand (answersMentionUnchecked were never checked, never "not mentioned"), engines, queries, first and last sweep, and newInLatest. Answers stored before page capture are left out and counted in answersPagesNotCaptured. Use category "forum,social,video" for discussion threads and posts, domain for one site, and newInLatest=true for pages the latest sweep cited for the first time. "First" is within the window, so pass window "all" for all history. Links are compared one way (https, no www, no utm parameters, a Reddit thread by its id). Page with nextCursor.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      window: z.enum(['7d', '30d', '90d', 'all']).optional().describe('Sweeps in scope. Defaults to all.'),
+      domain: z.string().min(1).optional().describe('Only pages on this host or its subdomains, e.g. "reddit.com".'),
+      category: z.string()
+        .refine((value) => parseCitationUrlCategories(value) !== null, { message: `category must be ${CITATION_URL_CATEGORY_HINT}` })
+        .optional()
+        .describe('Comma-separated source categories, e.g. "forum,social,video" for threads and posts people can reply to.'),
+      provider: z.string().min(1).optional().describe('Only answers from this engine id, e.g. "gemini" or "openai".'),
+      queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand queries only, classified as the sources read does. Defaults to all, which pools both classes.'),
+      newInLatest: z.boolean().optional().describe('Only pages the latest sweep cited and no earlier sweep in scope did.'),
+      sort: z.enum(['answers', 'newest']).optional().describe('answers (default): most citing answers first. newest: most recent first citation first.'),
+      limit: z.number().int().min(1).max(1000).optional().describe('Pages per response, default 100.'),
+      cursor: z.string().min(1).optional().describe('nextCursor from the previous response; repeat the same filters.'),
+    }),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/citations/urls'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getCitationUrls(project, query)
+    },
   }),
   defineTool({
     name: 'canonry_visibility_stats',
@@ -2353,6 +2447,33 @@ const rawCanonryMcpTools = [
     handler: (client) => client.listNotificationEvents(),
   }),
   defineTool({
+    name: 'canonry_notifications_list',
+    title: 'List project webhooks',
+    description: 'List a project\'s notification webhooks: id, events, enabled, and the destination host. URLs are redacted; the signing secret is never returned. Use the id with canonry_notification_update.',
+    access: 'read',
+    tier: 'setup',
+    inputSchema: projectInputSchema,
+    outputSchema: notificationListOutputSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/notifications'],
+    handler: (client, input) => client.listNotifications(input.project),
+  }),
+  defineTool({
+    name: 'canonry_notification_update',
+    title: 'Update a project webhook',
+    description: 'Change an existing webhook in place: replace its events, add or remove events, or turn it on or off. The URL and signing secret stay the same. A webhook made before an event existed (for example mention.lost / mention.gained) only receives it once it is added here.',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: notificationUpdateInputSchema,
+    outputSchema: notificationDtoSchema,
+    annotations: writeAnnotations({ idempotentHint: true }),
+    openApiOperations: ['PATCH /api/v1/projects/{name}/notifications/{id}'],
+    handler: (client, input) => {
+      const { project, id, ...update } = input
+      return client.updateNotification(project, id, update)
+    },
+  }),
+  defineTool({
     name: 'canonry_backlinks_latest_release',
     title: 'Discover latest Common Crawl release',
     description:
@@ -2536,6 +2657,42 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.googleConnections(input.project),
   }),
   defineTool({
+    name: 'canonry_gsc_connect',
+    title: 'Authorize Search Console',
+    description: 'Start Google Search Console OAuth for the project. Give authUrl to the operator to open and approve in a browser. After consent, use canonry_gsc_properties and canonry_gsc_set_property to select the site.',
+    access: 'write',
+    tier: 'gsc',
+    inputSchema: projectInputSchema.strict(),
+    outputSchema: googleOAuthStartResponseSchema,
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/google/connect'],
+    handler: (client, input) => client.googleConnect(input.project, { type: 'gsc' }),
+  }),
+  defineTool({
+    name: 'canonry_gsc_properties',
+    title: 'List Search Console properties',
+    description: 'List sites visible to the connected Google account and their permission levels. This calls Google live and requires an instance administrator. Pass the selected siteUrl to canonry_gsc_set_property.',
+    access: 'read',
+    tier: 'gsc',
+    inputSchema: projectInputSchema,
+    outputSchema: gscSiteListResponseDtoSchema,
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/google/properties'],
+    handler: (client, input) => client.googleProperties(input.project),
+  }),
+  defineTool({
+    name: 'canonry_gsc_set_property',
+    title: 'Select Search Console property',
+    description: 'Save the exact siteUrl selected from canonry_gsc_properties. Requires an instance administrator. Changing the property clears stored Search Console history for projects sharing this connection. Wait for active Search Console syncs or inspections to finish before changing properties.',
+    access: 'write',
+    tier: 'gsc',
+    inputSchema: projectInputSchema.extend({ siteUrl: z.string().min(1).describe('Exact domain or URL-prefix property returned by Google, including sc-domain: when present.') }).strict(),
+    outputSchema: googleConnectionDtoSchema,
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['PUT /api/v1/projects/{name}/google/connections/{type}/property'],
+    handler: (client, input) => client.googleSetProperty(input.project, 'gsc', input.siteUrl),
+  }),
+  defineTool({
     name: 'canonry_gsc_performance',
     title: 'Get GSC performance',
     description: 'Get stored Google Search Console performance rows for a Canonry project. Rows are ordered by clicks descending unless orderBy says otherwise, and the response reports totalMatching / truncated / latestAvailableDate. Never sum these rows for a property total, use canonry_gsc_performance_daily.',
@@ -2622,6 +2779,42 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/google/gsc/coverage/history'],
     handler: (client, input) => client.gscCoverageHistory(input.project, { limit: input.limit }),
+  }),
+  defineTool({
+    name: 'canonry_bing_status',
+    title: 'Get Bing connection status',
+    description: 'Read the project domain and selected Bing Webmaster Tools site from saved settings.',
+    access: 'read', tier: 'bing', inputSchema: projectInputSchema, outputSchema: bingStatusDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/bing/status'],
+    handler: (client, input) => client.bingStatus(input.project),
+  }),
+  defineTool({
+    name: 'canonry_bing_connect',
+    title: 'Connect Bing Webmaster Tools',
+    description: 'Connect the project using the Bing API key already saved in Canonry Settings. Requires install administrator authority. Verifies the key with Bing and returns available sites. Choose the approved site with canonry_bing_set_site. If no key is saved, the operator enters it in Settings.',
+    access: 'write', tier: 'bing', inputSchema: projectInputSchema.strict(), outputSchema: bingConnectResponseDtoSchema,
+    annotations: writeAnnotations({ idempotentHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/bing/connect'],
+    handler: (client, input) => client.bingConnect(input.project, { useSavedKey: true }),
+  }),
+  defineTool({
+    name: 'canonry_bing_sites',
+    title: 'List sites in the connected Bing account',
+    description: 'Ask Bing for the sites on the connected account and their verification status. Requires install administrator authority.',
+    access: 'read', tier: 'bing', inputSchema: projectInputSchema, outputSchema: bingSitesResponseDtoSchema,
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/bing/sites'],
+    handler: (client, input) => client.bingSites(input.project),
+  }),
+  defineTool({
+    name: 'canonry_bing_set_site',
+    title: 'Select a Bing site for the project',
+    description: 'Save the exact verified site URL returned by canonry_bing_connect or canonry_bing_sites for the owning project. Changing the site clears its previous Bing history and requires active Bing syncs or inspections to finish. A project-scoped writer can select only the exact configured project site on an exclusive connection.',
+    access: 'write', tier: 'bing', inputSchema: projectInputSchema.extend({ siteUrl: bingSiteUrlSchema }),
+    outputSchema: bingSetSiteResponseDtoSchema, annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/bing/set-site'],
+    handler: (client, input) => client.bingSetSite(input.project, input.siteUrl),
   }),
   defineTool({
     name: 'canonry_bing_coverage',
@@ -2832,16 +3025,50 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.gaStatus(input.project),
   }),
   defineTool({
+    name: 'canonry_ga_sync',
+    title: 'Sync GA4 data',
+    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates.',
+    access: 'write',
+    tier: 'ga',
+    inputSchema: gaSyncInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/ga/sync'],
+    handler: (client, input) => client.gaSync(input.project, { days: input.days, only: input.only }),
+  }),
+  defineTool({
+    name: 'canonry_ga_oauth_start',
+    title: 'Authorize Google Analytics 4',
+    description: 'Start GA4 OAuth for the project. Give authUrl to the operator to open and approve in a browser. After consent, use canonry_ga_properties to choose a numeric property ID and canonry_ga_connect to verify it.',
+    access: 'write',
+    tier: 'ga',
+    inputSchema: projectInputSchema.strict(),
+    outputSchema: googleOAuthStartResponseSchema,
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/google/connect'],
+    handler: (client, input) => client.googleConnect(input.project, { type: 'ga4' }),
+  }),
+  defineTool({
     name: 'canonry_ga_properties',
     title: 'List GA4 properties',
     description:
-      'List the GA4 properties the project\'s connected Google account can read, with their numeric property ids. Use this to find the id that "canonry ga connect --property-id" needs; it cannot be derived from the domain or the OAuth grant.',
+      'List GA4 properties visible to the connected Google account. This calls Google live and requires an instance administrator. Pass the selected numeric property ID to canonry_ga_connect.',
     access: 'read',
     tier: 'ga',
     inputSchema: projectInputSchema,
-    annotations: readAnnotations(),
+    annotations: readAnnotations(true),
     openApiOperations: ['GET /api/v1/projects/{name}/ga/properties'],
     handler: (client, input) => client.gaProperties(input.project),
+  }),
+  defineTool({
+    name: 'canonry_ga_connect',
+    title: 'Connect a Google Analytics 4 property',
+    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties clears stored GA4 data for projects using the previous property on this shared connection. Check canonry_ga_status for the effective property.',
+    access: 'write',
+    tier: 'ga',
+    inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/ga/connect'],
+    handler: (client, input) => client.gaConnect(input.project, { propertyId: input.propertyId }),
   }),
   defineTool({
     name: 'canonry_ga_acquisition',
@@ -3304,7 +3531,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_events',
     title: 'List traffic events',
-    description: 'Read crawler, AI user-fetch, and AI-referral rollups from server-side traffic sources. Returns complete full-window chart series and totals plus a capped discriminated detail list with explicit truncation metadata. Window defaults to last 24h.',
+    description: 'Read crawler, AI user-fetch, and AI-referral rollups from server-side traffic sources. Returns complete full-window chart series and totals plus a paged discriminated detail list (eventRows.nextCursor). Narrow everything with path and agent; add groupBy for totals per agent or path. Window defaults to last 24h.',
     access: 'read',
     tier: 'traffic',
     inputSchema: trafficEventsInputSchema,
@@ -3318,19 +3545,24 @@ const rawCanonryMcpTools = [
       if (input.sourceId) params.sourceId = input.sourceId
       if (input.limit !== undefined) params.limit = input.limit
       if (input.granularity) params.granularity = input.granularity
+      if (input.path) params.path = input.path
+      if (input.agent) params.agent = input.agent
+      if (input.cursor) params.cursor = input.cursor
+      if (input.groupBy) params.groupBy = input.groupBy
       return client.trafficListEvents(input.project, params)
     },
   }),
   defineTool({
     name: 'canonry_traffic_connect_cloud_run',
     title: 'Connect Cloud Run traffic source',
-    description: 'Connect a Google Cloud Run service as a server-side traffic source. v1 requires service-account JSON content (paste the file contents into `keyJson`); OAuth-mode is not yet supported. Reconnecting an existing source updates the credential and config in place. The private key is stored in ~/.canonry/config.yaml (not the DB) and never echoed back.',
+    description: 'Connect Google Cloud Run request logs using the service account saved for this exact Canonry project, GCP project, service and region. Omit keyJson to start a new source at connection time. Set startFromNow to false only for an approved historical import. If the server returns cloud-run-credential-required, give the operator the absolute dashboardUrl for secure key upload. When only dashboardPath is available, use the known Canonry dashboard address. Never ask for a private key in chat. Read canonry_traffic_sources_list to confirm the connection.',
     access: 'write',
     tier: 'traffic',
     inputSchema: trafficConnectCloudRunInputSchema,
     annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/traffic/connect/cloud-run'],
-    handler: (client, input) => client.trafficConnectCloudRun(input.project, input.request),
+    handler: (client, { project, request }) => client.trafficConnectCloudRun(project,
+      request.keyJson === undefined && request.startFromNow === undefined ? { ...request, startFromNow: true } : request),
   }),
   defineTool({
     name: 'canonry_traffic_connect_wordpress',
