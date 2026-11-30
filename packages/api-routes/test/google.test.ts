@@ -119,6 +119,28 @@ describe('googleRoutes: POST /projects/:name/google/connect', () => {
   })
 })
 
+describe('googleRoutes: POST /projects/:name/google/gsc/sync', () => {
+  it('reports an unconnected project without recording a failed sync', async () => {
+    const context = buildApp()
+    try {
+      const now = new Date().toISOString()
+      const projectId = crypto.randomUUID()
+      context.db.insert(projects).values({
+        id: projectId, name: 'unconnected', displayName: 'Unconnected', canonicalDomain: 'example.com',
+        country: 'US', language: 'en', createdAt: now, updatedAt: now,
+      }).run()
+
+      const res = await context.app.inject({ method: 'POST', url: '/projects/unconnected/google/gsc/sync' })
+      expect(res.statusCode).toBe(400)
+      expect(res.json()).toMatchObject({ error: { code: 'INTEGRATION_NOT_CONNECTED' } })
+      expect(context.db.select().from(runs).where(eq(runs.projectId, projectId)).all()).toHaveLength(0)
+    } finally {
+      await context.app.close()
+      fs.rmSync(context.tmpDir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('googleRoutes: GET /projects/:name/google/callback', () => {
   let app: ReturnType<typeof Fastify>
   let tmpDir: string
