@@ -1,7 +1,7 @@
 import { loadConfig, saveConfigPatch } from '../config.js'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { describeError } from '@canonry/canonry-contracts'
+import { cdpChromeLaunchHint, describeError } from '@canonry/canonry-contracts'
 import { trackCliConnection } from '../cli-connection-telemetry.js'
 import { outcomeFailure } from '../outcome-telemetry.js'
 
@@ -73,7 +73,7 @@ export async function cdpStatus(format?: string): Promise<void> {
       }
     } else {
       console.log(`CDP not connected at ${status.endpoint}`)
-      console.log('Launch Chrome with: chrome --remote-debugging-port=9222')
+      console.log(cdpChromeLaunchHint((status.endpoint ?? '').split(':').pop() || 9222))
     }
   } catch (err) {
     const msg = describeError(err)
