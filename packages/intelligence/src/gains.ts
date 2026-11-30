@@ -18,7 +18,7 @@ export function detectGains(currentRun: RunData, previousRun: RunData): Gain[] {
 
   const previousCited = new Set<string>()
   for (const snap of previousRun.snapshots) {
-    if (snap.cited) {
+    if (snap.cited === true) {
       previousCited.add(snapshotKey(snap))
     }
   }
@@ -29,12 +29,11 @@ export function detectGains(currentRun: RunData, previousRun: RunData): Gain[] {
     }
 
     const key = snapshotKey(snap)
-    if (snap.cited && previousObserved.has(key) && !previousCited.has(key)) {
+    if (snap.cited === true && previousObserved.has(key) && !previousCited.has(key)) {
       gains.push({
         query: snap.query,
         provider: snap.provider,
         citationUrl: snap.citationUrl,
-        position: snap.position,
         snippet: snap.snippet,
         runId: currentRun.runId,
       })

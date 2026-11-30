@@ -1,12 +1,16 @@
 import type { RunData, Snapshot } from './types.js'
 
 /**
- * The set of things a run actually OBSERVED, keyed however the caller keys them.
+ * The set of things a run actually OBSERVED about citation, keyed however the
+ * caller keys them.
  *
  * A run's snapshots record observations, not truth. A provider call that throws
  * writes no snapshot row at all — that is what `status='partial'`
  * means — so a sweep can be missing whole (query × provider) pairs. **Absence
- * of a row is absence of evidence, never an observation of "not cited".**
+ * of a row is absence of evidence, never an observation of "not cited".** The
+ * same holds for a row whose citation was not measured (`cited === null`, an
+ * engine that returns no sources): it observed the answer, not whether it
+ * cites anyone, so it is left out here too.
  *
  * Answers written without a web search (`retrievalStatus = 'not-used'`) cite
  * nothing by construction; they are not an observation of citation presence
@@ -26,8 +30,7 @@ import type { RunData, Snapshot } from './types.js'
 export function observedKeys<K>(run: RunData, keyOf: (snap: Snapshot) => K): Set<K> {
   const observed = new Set<K>()
   for (const snap of run.snapshots) {
-    if (snap.retrievalStatus === 'not-used') continue
-    observed.add(keyOf(snap))
+    if (snap.cited !== null && snap.retrievalStatus !== 'not-used') observed.add(keyOf(snap))
   }
   return observed
 }

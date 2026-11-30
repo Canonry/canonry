@@ -1,9 +1,9 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { bingSitemaps, gscSitemaps, runs, siteCrawlPages, siteCrawlSnapshots, sitemapListSyncs } from '@canonry/canonry-db'
-import { RunKinds, RunStatuses, hostMatchesDomain, type EngineSitemapDto, type SitemapCoverageResponseDto } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, hostMatchesDomain, isSitemapOwnedByProperty, type EngineSitemapDto, type SitemapCoverageResponseDto } from '@canonry/canonry-contracts'
 import type { BingConnectionStore } from './bing.js'
-import { isSitemapOwnedByProperty, type GoogleConnectionStore } from './google.js'
+import type { GoogleConnectionStore } from './google.js'
 import { notProbeRun, resolveProject } from './helpers.js'
 import { bingSitemapState, buildSitemapCoverage, googleSitemapState, type EngineList } from './sitemap-coverage.js'
 
@@ -19,7 +19,7 @@ export async function sitemapRoutes(app: FastifyInstance, opts: SitemapRoutesOpt
   app.get<{ Params: { name: string } }>('/projects/:name/sitemaps', async (request): Promise<SitemapCoverageResponseDto> => {
     const project = resolveProject(app.db, request.params.name)
 
-    // The site's own sitemaps: the files the latest surfaced Site Health scan
+    // The site's own sitemaps: the files the latest surfaced Agent Readiness audit scan
     // read pages from. Each crawled page records the sitemaps that listed it.
     const scan = app.db
       .select({ runId: siteCrawlSnapshots.runId, attemptId: siteCrawlSnapshots.attemptId, createdAt: siteCrawlSnapshots.createdAt })
