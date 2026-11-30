@@ -113,7 +113,7 @@ afterEach(async () => {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 })
 
-function authed(method: 'GET' | 'POST', url: string, token: string, body?: unknown) {
+function authed(method: 'GET' | 'HEAD' | 'POST', url: string, token: string, body?: unknown) {
   return app.inject({ method, url, headers: { authorization: `Bearer ${token}` }, ...(body !== undefined ? { payload: body } : {}) })
 }
 
@@ -219,6 +219,30 @@ describe('capability-based read scoping', () => {
     // is refused by that gate, not by the capability default-deny.
     expect((await authed('GET', '/api/v1/projects/project-a/ads/account', DASHBOARD_KEY)).statusCode).toBe(403)
     expect((await authed('GET', '/api/v1/projects/project-a/ads/account', ROOT_KEY)).statusCode).not.toBe(403)
+  })
+
+  it('an account-scoped users.read credential lists accounts and invitations', async () => {
+    // arberx (30 Nov): the users.read grant is preserved for these two
+    // listings — the routes keep their own gates (requireScope(users.read) +
+    // requireBroadInstanceKey) instead of also demanding full.read.
+    expect((await authed('GET', '/api/v1/users', NARROW_KEY)).statusCode).toBe(200)
+    expect((await authed('GET', '/api/v1/users/invitations', NARROW_KEY)).statusCode).toBe(200)
+    // A dashboard key holds no account grant, so the routes' own gates
+    // refuse it — with the accounts message, not the capability one.
+    const users = await authed('GET', '/api/v1/users', DASHBOARD_KEY)
+    expect(users.statusCode).toBe(403)
+    expect((users.json() as { error: { message: string } }).error.message)
+      .toBe('This API key was not granted access to accounts on this install.')
+    expect((await authed('GET', '/api/v1/users/invitations', DASHBOARD_KEY)).statusCode).toBe(403)
+  })
+
+  it('HEAD matches GET on exempt reads (GET/HEAD parity)', async () => {
+    // Fastify serves HEAD from the GET handler, but the exemption check
+    // matched on the literal method — so HEAD on an exempt read fell
+    // through to default-deny and needed full.read.
+    expect((await authed('HEAD', '/api/v1/keys/self', DASHBOARD_KEY)).statusCode).toBe(200)
+    expect((await authed('HEAD', '/api/v1/users', NARROW_KEY)).statusCode).toBe(200)
+    expect((await authed('HEAD', '/api/v1/users/invitations', NARROW_KEY)).statusCode).toBe(200)
   })
 
   it('a project-scoped key cannot read another project', async () => {

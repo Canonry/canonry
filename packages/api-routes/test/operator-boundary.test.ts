@@ -11,8 +11,13 @@ async function fixture(operatorApiKeyIds = ['operator', 'writer', 'project', 'de
   db.insert(projects).values({ id: 'project', name: 'customer', displayName: 'Customer', canonicalDomain: 'customer.invalid', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   if (!accountless) for (const role of ['admin', 'viewer'] as const) db.insert(users).values({ id: role, name: role, nameKey: role, passwordHash: 'unused', role, createdAt: now }).run()
   for (const [id, scopes] of [
-    ['operator', ['logs.read']], ['writer', ['logs.read', 'settings.write']],
-    ['customer', ['*']], ['observer', ['logs.read']], ['forged', ['*', 'operator', 'operator.read']],
+    // Explicit read-bundle grants (#817): the observer reads ordinary
+    // project data (dashboard.read), and the designated operator reads the
+    // audit history for its telemetry entries (full.read). Internal
+    // diagnostics stay restricted to host-approved operators by the
+    // operator gate, not by these grants.
+    ['operator', ['logs.read', 'full.read']], ['writer', ['logs.read', 'settings.write']],
+    ['customer', ['*']], ['observer', ['logs.read', 'dashboard.read']], ['forged', ['*', 'operator', 'operator.read']],
     ['project', ['*']], ['delegated', ['*']],
   ] as const) db.insert(apiKeys).values({
     id, name: id, scopes: [...scopes], keyHash: hashApiKey(`cnry_fixture_${id}`), keyPrefix: 'cnry_fixture', createdAt: now,
