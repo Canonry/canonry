@@ -48,6 +48,7 @@ import {
   gtmResourceSelectionRequestSchema,
   gtmWorkspaceListResponseSchema,
   hostOf,
+  integrationNotConnected,
   notFound,
   notImplemented,
   providerError,
@@ -494,7 +495,7 @@ function requiredCredential(
 ): GoogleMarketingStoredCredential {
   const credential = opts.googleMarketingCredentialStore?.get(project, provider)
   if (!credential?.accessToken) {
-    throw validationError(`No ${provider === GoogleMarketingProviders['google-ads'] ? 'Google Ads' : 'Google Tag Manager'} OAuth connection is available for this project.`)
+    throw integrationNotConnected(`No ${provider === GoogleMarketingProviders['google-ads'] ? 'Google Ads' : 'Google Tag Manager'} OAuth connection is available for this project.`)
   }
   return credential
 }
@@ -1534,7 +1535,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
 
     app.get<{
       Querystring: { code?: string; state?: string; error?: string }
-    }>('/google-marketing/callback', connectionRoute(app, (request) => {
+    }>('/google-marketing/callback', { config: { skipInstanceAuth: true } }, connectionRoute(app, (request) => {
       // An invalid or expired state still names its provider, read unverified for telemetry only.
       const verified = oauthStateSchema.safeParse(verifySignedGoogleOAuthState(request.query.state ?? '', stateSecret))
       return marketingConnection(verified.success ? verified.data.provider : unverifiedOAuthStateField(request.query.state, 'provider'))

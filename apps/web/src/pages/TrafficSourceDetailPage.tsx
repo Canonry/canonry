@@ -8,11 +8,12 @@ import {
   type TrafficSeriesPoint,
 } from '@canonry/canonry-contracts'
 
-import { isEmbed } from '../api.js'
+import { isEmbed, isPublicDemo, type ApiTrafficSyncResult } from '../api.js'
 import { Button } from '../components/ui/button.js'
 import { Card } from '../components/ui/card.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
+import { useAccount } from '../contexts/account-context.js'
 import { extractErrorMessage } from '../lib/extract-error-message.js'
 import {
   Bar,
@@ -122,6 +123,25 @@ export function trafficFetchKind(visibleSeries: ReadonlySet<SeriesKind>): string
   return kinds.length === 0 || kinds.length === SERIES_ORDER.length ? 'all' : kinds.join(',')
 }
 
+export const BROWSER_AGENT_NON_PAGE_LABEL = 'browser agent non-page'
+
+/**
+ * The Sync now summary, from the sync response's counts. Like the CLI, it
+ * names a browser agent's requests other than page loads when there are any:
+ * no bucket holds them, so the response is the only place they show.
+ */
+export function trafficSyncSummary(result: ApiTrafficSyncResult): string {
+  return [
+    `Pulled ${result.pulledEvents} entries`,
+    `${result.crawlerHits} crawler`,
+    `${result.aiUserFetchHits} AI user fetch`,
+    `${result.aiUserFetchLikelyFakeHits} likely fake agent`,
+    ...(result.aiUserFetchBrowserNonPageHits ? [`${result.aiUserFetchBrowserNonPageHits} ${BROWSER_AGENT_NON_PAGE_LABEL}`] : []),
+    `${result.aiReferralHits} AI referral`,
+    `${result.unknownHits} unknown`,
+  ].join(' · ')
+}
+
 /**
  * "← Back" affordance on the source detail page. Prefers browser history
  * (so a user arriving from `/projects/$id/activity` goes back to that
@@ -130,13 +150,8 @@ export function trafficFetchKind(visibleSeries: ReadonlySet<SeriesKind>): string
  * new tab). The label tracks the behavior — "Back" when popping
  * history, "All sources" when falling back to the list.
  */
-function BackLink({
-  canGoBack,
-  className,
-}: {
-  canGoBack: boolean
-  className?: string
-}) {
+function BackLink({ className }: { className: string }) {
+  const canGoBack = useCanGoBack()
   const baseClasses = 'inline-flex items-center gap-1'
   if (canGoBack) {
     // TanStack Router's `router.history.back()` is typed `any` by its
@@ -150,14 +165,14 @@ function BackLink({
       <button
         type="button"
         onClick={handleBack}
-        className={`${baseClasses} ${className ?? ''}`}
+        className={`${baseClasses} ${className}`}
       >
         <ArrowLeft className="size-3" /> Back
       </button>
     )
   }
   return (
-    <Link to="/traffic" className={`${baseClasses} ${className ?? ''}`}>
+    <Link to="/traffic" className={`${baseClasses} ${className}`}>
       <ArrowLeft className="size-3" /> All sources
     </Link>
   )
@@ -165,15 +180,24 @@ function BackLink({
 
 export function TrafficSourceDetailPage() {
   const params = useParams({ strict: false }) as { projectName?: string; sourceId?: string }
-  const projectName = params.projectName ?? ''
-  // `useCanGoBack` reports whether the browser-history-style back action
-  // would land on a previous in-app page. Avoids the dead-end case where
-  // the user landed on this page directly (deep link, refresh) — there's
-  // no prior history entry, so we render a deterministic Link to /traffic
-  // instead of a back button that would no-op or leave the app.
-  const canGoBack = useCanGoBack()
-  const sourceId = params.sourceId ?? ''
+  return (
+    <div className="page-container">
+      {params.projectName && params.sourceId ? (
+        <TrafficSourceDetail key={params.sourceId} projectName={params.projectName} sourceId={params.sourceId} standalone />
+      ) : (
+        <p className="text-copy-14 text-secondary">Missing project name or source id in URL.</p>
+      )}
+    </div>
+  )
+}
 
+export function TrafficSourceDetail({ projectName, sourceId, standalone = false }: {
+  projectName: string
+  sourceId: string
+  standalone?: boolean
+}) {
+  const { canWrite } = useAccount()
+  const canSync = canWrite && !isEmbed() && !isPublicDemo()
   const [windowMinutes, setWindowMinutes] = useState<number>(DEFAULT_WINDOW.value)
   const [visibleSeries, setVisibleSeries] = useState<Set<SeriesKind>>(
     () => new Set<SeriesKind>(['crawler', 'ai-user-fetch', 'ai-referral']),
@@ -216,12 +240,12 @@ export function TrafficSourceDetailPage() {
     [selectedBucket, activeWindow.granularity],
   )
 
-  const sourceQuery = useServerTrafficSource(projectName || null, sourceId || null)
+  const sourceQuery = useServerTrafficSource(projectName, sourceId)
   // The chart, the series counts and the totals always cover every kind, so a
   // hidden series keeps its count on its toggle.
-  const eventsQuery = useServerTrafficEvents(projectName || null, {
+  const eventsQuery = useServerTrafficEvents(projectName, {
     kind: 'all',
-    sourceId: sourceId || undefined,
+    sourceId,
     sinceMinutes: windowMinutes,
     limit: activeWindow.fetchLimit,
     granularity: activeWindow.granularity,
@@ -230,10 +254,10 @@ export function TrafficSourceDetailPage() {
   // clicked bar when there is one. Unscoped, the chart's own rows serve.
   const rowsScoped = selectedKind !== 'all' || bucketRange !== null
   const rowsQuery = useServerTrafficEvents(
-    projectName || null,
+    projectName,
     {
       kind: selectedKind,
-      sourceId: sourceId || undefined,
+      sourceId,
       sinceMinutes: windowMinutes,
       range: bucketRange ?? undefined,
       limit: bucketRange ? MAX_EVENT_ROWS : activeWindow.fetchLimit,
@@ -242,7 +266,7 @@ export function TrafficSourceDetailPage() {
     { enabled: rowsScoped },
   )
   const rowsSource = rowsScoped ? rowsQuery : eventsQuery
-  const sync = useSyncServerTrafficSource(projectName || null, sourceId || null)
+  const sync = useSyncServerTrafficSource(projectName, sourceId)
 
   const detail = sourceQuery.data
   const allEvents = rowsSource.data?.events ?? []
@@ -372,63 +396,50 @@ export function TrafficSourceDetailPage() {
     setSyncResult(null)
     try {
       const result = await sync.mutateAsync({ sinceMinutes: 60 })
-      setSyncResult(
-        `Pulled ${result.pulledEvents} entries · ${result.crawlerHits} crawler · ${result.aiUserFetchHits} AI user fetch · ${result.aiUserFetchLikelyFakeHits} likely fake agent · ${result.aiReferralHits} AI referral · ${result.unknownHits} unknown`,
-      )
+      setSyncResult(trafficSyncSummary(result))
     } catch (e) {
       setSyncError(extractErrorMessage(e))
     }
   }
 
-  if (!projectName || !sourceId) {
-    return (
-      <div className="page-container">
-        <p className="text-copy-14 text-muted">Missing project name or source id in URL.</p>
-      </div>
-    )
-  }
-
   if (sourceQuery.isLoading) {
-    return (
-      <div className="page-container">
-        <p className="text-copy-14 text-muted">Loading source…</p>
-      </div>
-    )
+    return <p role="status" className="text-copy-14 text-secondary">Loading source…</p>
   }
 
   if (sourceQuery.isError || !detail) {
     return (
-      <div className="page-container">
+      <div role="alert">
         <p className="text-copy-14 text-negative">Could not load this source.</p>
-        <BackLink canGoBack={canGoBack} className="mt-2 text-label-12 text-secondary hover:text-strong" />
+        <Button type="button" variant="outline" size="sm" onClick={() => { void sourceQuery.refetch() }}>Retry</Button>
+        {standalone && <BackLink className="ml-2 text-label-12 text-secondary hover:text-strong" />}
       </div>
     )
   }
 
+  const syncButton = canSync && (
+    <Button type="button" variant="outline" size="sm" disabled={sync.isPending} onClick={() => void handleSync()}>
+      <RefreshCw className={`size-3.5 ${sync.isPending ? 'animate-spin' : ''}`} />
+      {sync.isPending ? 'Syncing…' : 'Sync now'}
+    </Button>
+  )
+
   return (
-    <div className="page-container space-y-8">
-      <div className="page-header">
+    <div className="space-y-8">
+      {standalone && <div className="page-header">
         <div className="page-header-left">
-          <BackLink canGoBack={canGoBack} className="text-label-12 text-muted hover:text-strong" />
+          <BackLink className="text-label-12 text-muted hover:text-strong" />
           <h1 className="page-title mt-2">{detail.displayName}</h1>
           <p className="page-subtitle">{detail.sourceType} source for {projectName}</p>
         </div>
         <div className="flex items-center gap-2">
           <ToneBadge tone={toneFromTrafficSourceStatus(detail.status)}>{detail.status}</ToneBadge>
-          {!isEmbed() && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={sync.isPending}
-              onClick={() => void handleSync()}
-            >
-              <RefreshCw className={`size-3.5 ${sync.isPending ? 'animate-spin' : ''}`} />
-              {sync.isPending ? 'Syncing…' : 'Sync now'}
-            </Button>
-          )}
+          {syncButton}
         </div>
-      </div>
+      </div>}
+
+      {detail.lastError && detail.lastError !== detail.latestRun?.error ? (
+        <p className="break-words text-copy-14 text-negative">{detail.lastError}</p>
+      ) : null}
 
       {syncError ? (
         <div className="rounded-md border border-negative-800/50 bg-negative-950/30 px-3 py-2 text-label-14 text-negative-200">{syncError}</div>
@@ -459,7 +470,10 @@ export function TrafficSourceDetailPage() {
       </section>
 
       <section>
-        <p className="eyebrow mb-4">Latest sync run</p>
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <p className="eyebrow">Latest sync run</p>
+          {!standalone && syncButton}
+        </div>
         {detail.latestRun ? (
           <Card className="p-4 text-label-14">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
@@ -480,7 +494,7 @@ export function TrafficSourceDetailPage() {
             ) : null}
           </Card>
         ) : (
-          <Card className="px-4 py-3 text-label-14 text-muted">{isEmbed() ? 'No traffic-sync runs recorded yet.' : 'No traffic-sync runs recorded yet. Hit "Sync now" above to create one.'}</Card>
+          <Card className="px-4 py-3 text-label-14 text-secondary">No traffic-sync runs recorded yet.{canSync && ' Select “Sync now” to start one.'}</Card>
         )}
       </section>
 

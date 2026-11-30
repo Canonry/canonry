@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunSyncSummary, SiteCrawlIssueEvidence, SnapshotUsage, VerificationStatus } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause } from '@canonry/canonry-contracts'
+import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
 export const projects = sqliteTable('projects', {
@@ -18,6 +19,12 @@ export const projects = sqliteTable('projects', {
   qualifiedAliases: text('qualified_aliases', { mode: 'json' }).$type<string[]>().notNull().default([]),
   /** Site Health page budget for scans that set none; null means the full site (up to 50,000 pages). */
   siteAuditMaxPages: integer('site_audit_max_pages'),
+  /**
+   * Owned domains every Agent Readiness scan covers besides the main domain,
+   * as bare hosts, unless a scan names its own. Each is one of `ownedDomains`;
+   * empty means the main domain only.
+   */
+  siteAuditDomains: text('site_audit_domains', { mode: 'json' }).$type<string[]>().notNull().default([]),
   /**
    * What the unattended answer-derived competitor alias pass does
    * (`CompetitorAutoAliasMode`), queued after a completed or partial sweep, a
@@ -59,6 +66,8 @@ export const projects = sqliteTable('projects', {
   configSource: text('config_source').$type<ConfigSource>().notNull().default('cli'),
   configRevision: integer('config_revision').notNull().default(1),
   icpDescription: text('icp_description'),
+  /** The social platforms this project monitors (`SocialMonitorPlatform` values, each at most once); default `[]`, none. */
+  socialPlatforms: text('social_platforms', { mode: 'json' }).$type<SocialMonitorPlatform[]>().notNull().default([]),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
@@ -386,6 +395,20 @@ export const runs = sqliteTable('runs', {
    */
   skippedProviders: text('skipped_providers', { mode: 'json' }).$type<Record<string, ProviderAccountStreak>>(),
   /**
+   * Each engine's failures so far, written by a running sweep as they happen
+   * so a reader can see them before the run ends. Only meaningful while the
+   * run is active: once it finishes, `error` carries the failures. Null when
+   * no engine has failed.
+   */
+  providerFailures: text('provider_failures', { mode: 'json' }).$type<Record<string, RunProviderFailure>>(),
+  /**
+   * Answers an answer-visibility sweep set out to collect, written when it
+   * starts from its actual work list: every query times every engine it calls,
+   * or a published plan's slots for those engines. Null until then, on runs
+   * from before it was recorded, and on other run kinds.
+   */
+  plannedAnswers: integer('planned_answers'),
+  /**
    * What a sync run did and why it stopped (counts and stop reason), written
    * when the run finishes. Only syncs that report one set it (a Cloudflare
    * Queue traffic sync); null on every other run.
@@ -467,7 +490,10 @@ export const querySnapshots = sqliteTable('query_snapshots', {
   // rows and providers that disclose no model identity (CDP scrapes the web
   // UI) legitimately have none.
   servedModel: text('served_model'),
-  citationState: text('citation_state').notNull(),
+  // `cited`, `not-cited`, or `not-measured` (the engine returned no sources).
+  // Rows written before `not-measured` existed hold `not-cited` for those
+  // answers; read every row through `readCitationState` (contracts).
+  citationState: text('citation_state').$type<import('@canonry/canonry-contracts').CitationState>().notNull(),
   answerMentioned: integer('answer_mentioned', { mode: 'boolean' }),
   // Sentiment's identity verdict on a Simple answer, kept by
   // `refreshSnapshotMentionIdentity` (api-routes) when a verdict is stored:
@@ -726,6 +752,22 @@ export const dataRepairCompletions = sqliteTable('data_repair_completions', {
   completedAt: text('completed_at').notNull(),
 })
 
+/**
+ * The latest test of each provider connection (migration 215), as the test
+ * returned it. `fingerprint` is a keyed hash of the registration the test
+ * checked, never a credential; a changed key, endpoint, model or Vertex
+ * setting no longer matches it, so the row stops describing the connection.
+ */
+export const providerConnectionTests = sqliteTable('provider_connection_tests', {
+  provider: text('provider').primaryKey().notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  status: text('status').notNull(),
+  message: text('message').notNull(),
+  model: text('model'),
+  checkedAt: text('checked_at').notNull(),
+  durationMs: integer('duration_ms').notNull(),
+})
+
 export const apiKeys = sqliteTable('api_keys', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
@@ -797,6 +839,99 @@ export const userSessions = sqliteTable('user_sessions', {
 }, (table) => [
   index('idx_user_sessions_user').on(table.userId),
   index('idx_user_sessions_expires').on(table.expiresAt),
+])
+
+/**
+ * External identities (Sign in with ChatGPT) linked to named accounts.
+ *
+ * The identity key is issuer + registered client + subject: OpenAI's `sub` is
+ * not promised to be stable across client registrations, so a new client ID
+ * starts new links rather than silently matching old ones. Email is kept for
+ * display only; it never decides which account an identity signs in to after
+ * the invitation that created the link.
+ */
+export const userExternalIdentities = sqliteTable('user_external_identities', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  provider: text('provider').$type<'chatgpt'>().notNull(),
+  issuer: text('issuer').notNull(),
+  clientId: text('client_id').notNull(),
+  subject: text('subject').notNull(),
+  email: text('email'),
+  createdAt: text('created_at').notNull(),
+  lastLoginAt: text('last_login_at'),
+}, (table) => [
+  uniqueIndex('idx_user_external_identities_subject').on(table.issuer, table.clientId, table.subject),
+  uniqueIndex('idx_user_external_identities_user_provider').on(table.userId, table.provider),
+])
+
+/**
+ * Invitations to sign in with an external identity. The first sign-in whose
+ * VERIFIED email matches a pending invitation creates the account with the
+ * invited role. Never attaches to an existing account.
+ */
+export const userInvitations = sqliteTable('user_invitations', {
+  id: text('id').primaryKey(),
+  /** As the administrator typed it, for display. */
+  email: text('email').notNull(),
+  /** Lower-cased, trimmed email: what a sign-in is matched against. */
+  emailKey: text('email_key').notNull(),
+  role: text('role').$type<'admin' | 'viewer'>().notNull(),
+  createdById: text('created_by_id').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: text('created_at').notNull(),
+  expiresAt: text('expires_at').notNull(),
+  acceptedAt: text('accepted_at'),
+  acceptedUserId: text('accepted_user_id').references(() => users.id, { onDelete: 'set null' }),
+  revokedAt: text('revoked_at'),
+}, (table) => [
+  index('idx_user_invitations_email').on(table.emailKey),
+])
+
+/**
+ * A person's ChatGPT plan grant, used for their own Aero turns only.
+ *
+ * One per account. `tokens` is AES-256-GCM ciphertext under the install's
+ * `chatgpt.tokenKey`, bound to this row's connection id and account, so a
+ * database copy without the key holds nothing usable. `revision` makes a
+ * refresh a compare-and-swap: OpenAI rotates refresh tokens, and a refresh
+ * written over a newer one would strand the account.
+ */
+export const chatgptPlanConnections = sqliteTable('chatgpt_plan_connections', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  /** New on every connect, so a reconnect is a fresh grant, never a resumed one. */
+  id: text('id').notNull().unique(),
+  identityId: text('identity_id').notNull().references(() => userExternalIdentities.id, { onDelete: 'cascade' }),
+  status: text('status').$type<'connected' | 'reconnect-required'>().notNull(),
+  /** Space-separated scopes OpenAI actually granted. */
+  scopes: text('scopes').notNull(),
+  tokens: text('tokens').notNull(),
+  accessExpiresAt: text('access_expires_at').notNull(),
+  modelId: text('model_id'),
+  revision: integer('revision').notNull().default(0),
+  connectedAt: text('connected_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+/**
+ * In-flight ChatGPT sign-ins, single use and short lived. Only digests of the
+ * `state` and of the browser-binding secret are stored: the PKCE verifier and
+ * the binding secret live in an HttpOnly cookie on the browser that started
+ * the sign-in, so a callback opened in any other browser fails.
+ */
+export const chatgptLoginTransactions = sqliteTable('chatgpt_login_transactions', {
+  stateHash: text('state_hash').primaryKey(),
+  browserHash: text('browser_hash').notNull(),
+  intent: text('intent').$type<'login' | 'connect'>().notNull(),
+  /** The signed-in account a `connect` belongs to. Null for `login`. */
+  userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+  nonce: text('nonce').notNull(),
+  /** Space-separated scopes requested, to compare with what was granted. */
+  scopes: text('scopes').notNull(),
+  returnTo: text('return_to'),
+  createdAt: text('created_at').notNull(),
+  expiresAt: text('expires_at').notNull(),
+}, (table) => [
+  index('idx_chatgpt_login_transactions_expires').on(table.expiresAt),
 ])
 
 /** Shared-password/API-key dashboard sessions survive restarts; only token digests are stored. */
@@ -1045,6 +1180,23 @@ export const doctorHealthState = sqliteTable('doctor_health_state', {
   urgentNotified: text('urgent_notified'),
   /** Urgent delivery histories by notification id and destination, never inherited by replacements. */
   urgentReceipts: text('urgent_receipts', { mode: 'json' }).$type<Record<string, { url: string; notified: string | null }>>(),
+})
+
+/**
+ * What the `site-health.issue.new` webhook already reported, one row per project
+ * (migration 214). `reportedKeys` is the sorted set of `code|page` keys, the page
+ * as the first 16 hex characters of the SHA-256 of its URL. Written only by
+ * `Notifier.onSiteAuditCompleted`: after a subscriber accepts an alert, and after a
+ * complete scan clears problems it no longer finds.
+ */
+export const siteHealthNotifyState = sqliteTable('site_health_notify_state', {
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  reportedKeys: text('reported_keys', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  /** The audit run last applied. */
+  runId: text('run_id').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  /** When a subscriber last accepted an alert. Null until then. */
+  notifiedAt: text('notified_at'),
 })
 
 /**
@@ -1451,6 +1603,12 @@ export const siteCrawlSnapshots = sqliteTable('site_crawl_snapshots', {
    * backfilled: a pre-4.7.0 crawl never observed placement.
    */
   linkPlacementRulesetVersion: text('link_placement_ruleset_version'),
+  /**
+   * Every site the scan covered, main domain first, with its page counts and
+   * score, written at publish. NULL for a scan made before scans recorded
+   * their sites: it covered the main domain only.
+   */
+  sites: text('sites', { mode: 'json' }).$type<SiteCrawlSiteDto[]>(),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
@@ -1476,6 +1634,12 @@ export const siteCrawlPages = sqliteTable('site_crawl_pages', {
   attemptId: text('attempt_id').notNull(),
   nodeKey: text('node_key').notNull(),
   url: text('url').notNull(),
+  /**
+   * Bare host of another owned site the scan covered (`hostOf`). NULL on the
+   * main domain, which is every row of a scan made before scans covered more
+   * than one site. `path` and `parentPath` never include a host.
+   */
+  site: text('site'),
   path: text('path').notNull(),
   parentPath: text('parent_path').notNull(),
   discoverySource: text('discovery_source').notNull().default('crawl'),
@@ -1525,6 +1689,7 @@ export const siteCrawlPages = sqliteTable('site_crawl_pages', {
   index('idx_site_crawl_pages_parent').on(table.projectId, table.runId, table.attemptId, table.parentPath, table.path),
   index('idx_site_crawl_pages_url').on(table.projectId, table.runId, table.attemptId, table.url),
   index('idx_site_crawl_pages_health').on(table.projectId, table.runId, table.attemptId, table.healthState, table.path, table.nodeKey),
+  index('idx_site_crawl_pages_site').on(table.projectId, table.runId, table.attemptId, table.site, table.path),
   // The in-progress Page Health preview reads only completed audits below its
   // threshold, ordered worst-first. Keep its stable tie-breaker in the index
   // so a growing crawl never needs a transient sort before its small limit.
@@ -2516,6 +2681,9 @@ export const healthSnapshots = sqliteTable('health_snapshots', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   runId: text('run_id').references(() => runs.id, { onDelete: 'cascade' }),
+  // Over the pairs whose sources were checked. NOT NULL, so a run none of
+  // whose pairs carried sources stores 0; readers return null for it, since
+  // providerBreakdown's `citationNotMeasured` then covers every pair.
   overallCitedRate: text('overall_cited_rate').notNull(),
   // Answer-text mention rate, independent of citation. Nullable because the
   // column is added by migration v80 via ALTER TABLE ADD COLUMN — rows
@@ -2527,12 +2695,28 @@ export const healthSnapshots = sqliteTable('health_snapshots', {
   // Count of pairs MENTIONED in the answer text. Nullable for the same
   // legacy-row reason as overall_mention_rate; coalesced NULL→0 on read.
   mentionedPairs: integer('mentioned_pairs'),
-  providerBreakdown: text('provider_breakdown', { mode: 'json' }).$type<Record<string, { citedRate: number; mentionRate: number; cited: number; mentioned: number; total: number }>>().notNull().default({}),
+  // `citedRate` is over the provider's pairs whose sources were checked, null
+  // when none were; `citationNotMeasured` counts the rest. Rows written before
+  // it existed have no key (read 0) and a rate computed over every pair.
+  providerBreakdown: text('provider_breakdown', { mode: 'json' }).$type<Record<string, { citedRate: number | null; mentionRate: number; cited: number; mentioned: number; total: number; citationNotMeasured?: number }>>().notNull().default({}),
   createdAt: text('created_at').notNull(),
 }, (table) => [
   index('idx_health_snapshots_project').on(table.projectId),
   index('idx_health_snapshots_run').on(table.runId),
   index('idx_health_snapshots_created').on(table.createdAt),
+])
+
+/** Install-wide Aero account holds, shared across projects and server restarts. */
+export const agentProviderCooldowns = sqliteTable('agent_provider_cooldowns', {
+  /** SHA-256 of provider identity and credential, never the credential itself. */
+  accountKey: text('account_key').primaryKey(),
+  /** Unique failure identity prevents an older successful request clearing a newer hold. */
+  failureId: text('failure_id').notNull(),
+  reason: text('reason').$type<AgentProviderBackgroundPause['reason']>().notNull(),
+  retryAt: integer('retry_at').notNull(),
+}, (table) => [
+  index('idx_agent_provider_cooldowns_retry').on(table.retryAt),
+  check('agent_provider_cooldowns_reason_check', sql`${table.reason} in ('PROVIDER_AUTH', 'PROVIDER_BILLING')`),
 ])
 
 /**
@@ -2763,6 +2947,19 @@ export const trafficSources = sqliteTable('traffic_sources', {
    * back to where journeys began, or clears it when no older hour is left.
    */
   aiReferralOlderCountUntil: text('ai_referral_older_count_until'),
+  /**
+   * The exclusive end of the last hour whose hosted browser agent (Google-Agent,
+   * Claude-Agent) AI user fetches this source counted under older rules; hours
+   * from it on count those agents' page loads only. Older hours were counted
+   * differently and can read high (every file, data call and beacon counted)
+   * or low (whole visits judged likely fake); they were not recounted
+   * (hourly rows keep no method or query). NULL when the source holds no such
+   * hour. Set by migration v222 and by the stored traffic pass; a replace-mode
+   * backfill moves it back to the end of the last browser-agent hour before
+   * its window, or clears it when none remains. Trend fits and comparisons
+   * leave earlier hours out.
+   */
+  aiUserFetchOlderCountUntil: text('ai_user_fetch_older_count_until'),
   archivedAt: text('archived_at'),
   configJson: text('config_json', { mode: 'json' }).$type<Record<string, unknown>>().notNull().default({}),
   // sha256 hex of the per-source bearer token issued at connect time. Only
@@ -3035,6 +3232,22 @@ export const unrecognizedAgentNotifyState = sqliteTable('unrecognized_agent_noti
   recordedAt: text('recorded_at').notNull(),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.agentName] }),
+])
+
+// One row per sweep a project has decided on for the `sentiment.unfavorable`
+// alert, written once the sweep's automatic sentiment work settled, so each
+// sweep alerts at most once. state: sent (a webhook accepted it), skipped
+// (nothing subscribed), quiet (no answer newly unfavorable), or baseline
+// (settled before the project's first alert pass). A sweep no webhook
+// accepted has no row and is retried while its sentiment jobs are recent.
+export const sentimentAlertRuns = sqliteTable('sentiment_alert_runs', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  runId: text('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
+  state: text('state').notNull(),
+  recordedAt: text('recorded_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.runId] }),
+  index('idx_sentiment_alert_runs_run').on(table.runId),
 ])
 
 // The traffic classification rules stored traffic was last reclassified
@@ -4312,6 +4525,82 @@ export const sentimentAttempts = sqliteTable('sentiment_attempts', {
   uniqueIndex('idx_sentiment_attempt_number').on(table.workItemId, table.attemptNumber),
   index('idx_sentiment_attempt_dispatch').on(table.dispatchedAt),
   foreignKey({ columns: [table.projectId, table.workItemId], foreignColumns: [sentimentWorkItems.projectId, sentimentWorkItems.id] }).onDelete('cascade'),
+])
+
+/**
+ * One social post a social monitoring run found for a project. `(project_id,
+ * platform, external_id)` identifies the post within one project, so a post is
+ * stored once per project however many of its runs see it, and two projects can
+ * each keep their own copy. Column names follow `SocialMentionResult` in
+ * contracts. The composite run key keeps `project_id` and `run_id` a matched
+ * pair; the row goes with its run or its project. `matched_query` keeps the
+ * search term that found the post. A link to a tracked query is deferred until
+ * a caller needs one, and then needs a key that checks the query belongs to the
+ * same project.
+ *
+ * Identity and capture facts are non-null; what a platform may not expose
+ * (author, follower count, engagement counts, a title, a community) is null
+ * for unknown, never zero. `sentiment` stays null until a judgment is stored.
+ */
+export const socialMentions = sqliteTable('social_mentions', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  runId: text('run_id').notNull(),
+  platform: text('platform').$type<SocialMonitorPlatform>().notNull(),
+  /** The platform's own post id. */
+  externalId: text('external_id').notNull(),
+  externalUrl: text('external_url').notNull(),
+  /** The search term that found the post; null for a post found by a domain-only search, never an invented query. */
+  matchedQuery: text('matched_query'),
+  authorHandle: text('author_handle'),
+  authorName: text('author_name'),
+  authorFollowers: integer('author_followers'),
+  /** The post title where the platform has one (a Reddit submission). */
+  contentTitle: text('content_title'),
+  /** The post body; empty for a post with only a title. */
+  contentText: text('content_text').notNull(),
+  /** The project URLs the post links to, as full URLs; `[]` when it links to none. */
+  linkedUrls: text('linked_urls', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  sentiment: text('sentiment'),
+  likes: integer('likes'),
+  shares: integer('shares'),
+  comments: integer('comments'),
+  /** The community the post was made in (a subreddit on Reddit). */
+  community: text('community'),
+  hashtags: text('hashtags', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  /** Platform-specific fields that have no column of their own (a platform's own score). */
+  metadata: text('metadata', { mode: 'json' }).$type<Record<string, unknown>>().notNull().default({}),
+  postedAt: text('posted_at').notNull(),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  index('idx_social_mentions_run').on(table.runId),
+  uniqueIndex('idx_social_mentions_project_platform_external').on(table.projectId, table.platform, table.externalId),
+  foreignKey({ columns: [table.projectId, table.runId], foreignColumns: [runs.projectId, runs.id] }).onDelete('cascade'),
+])
+
+/**
+ * Which social platforms a project has connected, one row per platform and
+ * project. SQLite holds connection metadata only: no secret is stored here.
+ * Per root AGENTS.md "Authentication Storage", secrets live in
+ * `~/.canonry/config.yaml` at two levels: install-level app credentials once
+ * per platform, shared by every project (`SocialMonitorConfig` in contracts),
+ * and, for platforms that authorize per project, project-level grants keyed by
+ * `projectId` (`SocialMonitorProjectGrant` in contracts). These are the same
+ * two levels as `GoogleAdsConfigEntry` and its `connections[]` in
+ * `packages/canonry/src/config.ts`. `token_expires_at` is not a secret and
+ * stays here so reads need no config.
+ */
+export const socialConnections = sqliteTable('social_connections', {
+  id: text('id').primaryKey(),
+  platform: text('platform').$type<SocialMonitorPlatform>().notNull(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  tokenExpiresAt: text('token_expires_at'),
+  scopes: text('scopes', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  metadata: text('metadata', { mode: 'json' }).$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
 ])
 
 export { seoProfiles, seoJobs, seoTasks, seoBudgets } from './seo-schema.js'
