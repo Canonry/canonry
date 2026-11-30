@@ -485,13 +485,13 @@ timestamps, normalized to UTC; invalid timestamps now return a validation error.
 `actor: "api"` includes legacy API, API-key, and user actors. Notification secrets
 remain redacted and internal telemetry requires operator authority.
 
-`canonry_runs_list` accepts `kind`, `excludeKind`, `excludeKinds`, `status`, and `since`
+`canonry_runs_list` accepts `kind`, `excludeKind`, `excludeKinds`, `status`, `since`, and `until`
 together. Exclusions apply before `limit`; `excludeKinds: ["bing-inspect", "traffic-sync"]`
 keeps meaningful jobs and failed sweeps from being displaced by single-URL
 inspections or frequent traffic pulls. The CLI equivalent is
 `canonry runs <project> --exclude-kinds bing-inspect,traffic-sync --limit 5 --format json`.
-The `since` bound is inclusive and accepts ISO timestamps with offsets. Omitted
-`since` reads all dates, and omitted `limit` returns every matching run.
+The `since` and `until` bounds are inclusive and accept ISO timestamps with offsets.
+Omitting a bound leaves that end open; omitted `limit` returns every matching run.
 
 `canonry_activity` returns the dashboard's Overview Activity across every
 project the key can see (`GET /api/v1/runs/attention`): each job's latest run
