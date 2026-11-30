@@ -1084,6 +1084,25 @@ describe('executeSiteAudit', () => {
     expect(db.select().from(siteAuditPages).where(eq(siteAuditPages.runId, runId)).all()).toEqual([])
   })
 
+  it('blames the crawl limit, not the homepage, when a scan stops before scoring a page', async () => {
+    vi.mocked(runSiteCrawl).mockImplementation(async (_url, options) => {
+      const unchecked = page('page:root', 'https://example.com/', { state: 'discovered', statusCode: null, audit: null })
+      await options.onEvent?.({ type: 'pages', sequence: 1, batchId: 'unchecked', checksum: 'unchecked', rows: [unchecked] })
+      const endSummary = summary({
+        complete: false, terminationReason: 'max-duration', pagesDiscovered: 1, pagesFetched: 0, pagesObserved: 1,
+        auditRollup: { auditedPages: 0, aggregateScore: null, factors: [] },
+      })
+      return { mode: 'summary', summary: endSummary, deadLinks: { state: 'partial', findings: [], unverified: [] } }
+    })
+    const runId = seedRun()
+
+    await executeSiteAudit(db, runId, projectId)
+
+    const run = db.select().from(runs).where(eq(runs.id, runId)).get()!
+    expect(run).toMatchObject({ status: 'partial', error: 'No pages were scored (1 observed) before the scan stopped.' })
+    expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.runId, runId)).get()).toMatchObject({ termination: 'max-duration' })
+  })
+
   it.each([
     { name: 'access denial', pages: [
       { state: 'fetch-error', statusCode: 401 }, { state: 'fetch-error', statusCode: 403 },

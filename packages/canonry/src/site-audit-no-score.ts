@@ -61,6 +61,12 @@ export function describeUnscoredSiteAudit(
     const observed = [...statuses].sort((a, b) => a - b).map((status) => `HTTP ${status}`)
     evidence.add(`The crawler received ${observed.join(', ')}. ${action}`)
   }
-  if (evidence.size === 0) evidence.add('Check that the homepage and sitemap lead to public HTML pages, then retry.')
-  return [`No pages were scored (${summary.pagesObserved} observed).`, ...evidence].join(' ')
+  // A crawl that stopped at one of its limits before scoring a page is
+  // explained by that stop, which every surface prints beside this message.
+  // Homepage advice would contradict it and send the operator to the wrong fix.
+  const stoppedAtLimit = !summary.complete && summary.terminationReason !== null
+    && summary.terminationReason !== 'root-host-redirect'
+  if (evidence.size === 0 && !stoppedAtLimit) evidence.add('Check that the homepage and sitemap lead to public HTML pages, then retry.')
+  const observed = `No pages were scored (${summary.pagesObserved} observed)`
+  return [stoppedAtLimit ? `${observed} before the scan stopped.` : `${observed}.`, ...evidence].join(' ')
 }

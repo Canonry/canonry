@@ -272,7 +272,8 @@ describe('Agent Readiness full-crawl CLI', () => {
         expect(stderr).not.toHaveBeenCalled()
       } else {
         expect(result).toContain(status)
-        if (error) expect(result).toContain(error)
+        // Only a failed run is labeled as an error; a scored-nothing diagnostic is not.
+        if (error) expect(result).toContain(`${status === 'failed' ? 'Error' : 'Note'}: ${error}`)
         if (termination) {
           expect(result).toContain(termination)
           expect(result).toContain('page limit')

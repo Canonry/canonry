@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
-import { describeSiteCrawlTermination, formatPercent, RatioUnits, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
+import { describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -209,7 +209,9 @@ function scanInProgress(status: SiteAuditRunProgressDto['status']): boolean {
 
 function scanDiagnosticLines(progress: SiteAuditRunProgressDto): string[] {
   const lines: string[] = []
-  if (progress.error) lines.push(`Error: ${progress.error}`)
+  // A completed or partial run keeps a no-score diagnostic in `error`, but the
+  // run itself did not fail, so it is not labeled as an error.
+  if (progress.error) lines.push(`${progress.status === RunStatuses.completed || progress.status === RunStatuses.partial ? 'Note' : 'Error'}: ${progress.error}`)
   if (progress.termination) lines.push(`Stopped: ${progress.termination}. ${describeSiteCrawlTermination(progress.termination)}`)
   return lines
 }
