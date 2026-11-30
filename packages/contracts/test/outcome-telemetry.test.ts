@@ -8,8 +8,10 @@ import {
   featureCompletedPropertiesSchema,
   installStatePropertiesSchema,
   integrationConnectionPropertiesSchema,
+  integrationNotConnected,
   normalizeInstallRef,
   statusClassOf,
+  validationError,
 } from '../src/index.js'
 
 /** The canonry.ai collector's generic limits (lib/telemetry/validation.ts). */
@@ -225,6 +227,8 @@ describe('helpers', () => {
     expect(classifyOutcomeError(Object.assign(new Error('x'), { name: 'AbortError' }))).toEqual({ reasonCode: 'TIMEOUT', errorName: 'AbortError' })
     expect(classifyOutcomeError({ code: 'RATE_LIMITED' }).reasonCode).toBe('RATE_LIMITED')
     expect(classifyOutcomeError({ code: 'PROVIDER_AUTH' }).reasonCode).toBe('INVALID_CREDENTIALS')
+    expect(classifyOutcomeError(integrationNotConnected('Connect the integration first')).reasonCode).toBe('NOT_CONNECTED')
+    expect(classifyOutcomeError(validationError('Invalid sync options')).reasonCode).toBe('VALIDATION')
     expect(classifyOutcomeError({ response: { status: 502 } }).reasonCode).toBe('HTTP_5XX')
     expect(classifyOutcomeError({ details: { httpStatus: 429 } }).reasonCode).toBe('RATE_LIMITED')
     expect(classifyOutcomeError(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNREFUSED' }) }))).toEqual({ reasonCode: 'NETWORK', errorName: 'TypeError' })

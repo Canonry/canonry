@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
-import { validationError, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { validationError, integrationNotConnected, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
 import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress } from '@canonry/canonry-contracts'
 import { isInstanceAdministrator, requireInstanceAdministrator } from './auth.js'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
@@ -121,7 +121,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
   function requireConnection(store: BingConnectionStore, domain: string): BingConnectionRecord {
     const conn = store.getConnection(domain)
     if (!conn) {
-      throw validationError('No Bing connection found for this domain. Run "canonry bing connect <project>" first.')
+      throw integrationNotConnected('No Bing connection found for this domain. Run "canonry bing connect <project>" first.')
     }
     return conn
   }
