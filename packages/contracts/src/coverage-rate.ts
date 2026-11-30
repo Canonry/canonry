@@ -20,7 +20,7 @@
  * `unchecked` (sources partly saved) or `citationNotMeasured` (no sources
  * returned) for citation.
  */
-export type ExcludedAnswerField = 'unattributed' | 'unchecked' | 'citationNotMeasured'
+export type ExcludedAnswerField = 'unattributed' | 'unchecked' | 'citationNotMeasured' | 'excludedNoRetrieval'
 
 export interface CheckedRate {
   numerator: number

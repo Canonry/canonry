@@ -2215,6 +2215,7 @@ export type VisibilityReportResponse = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             citationCoverage: {
@@ -2224,6 +2225,7 @@ export type VisibilityReportResponse = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             propertyReach: {
@@ -2233,6 +2235,7 @@ export type VisibilityReportResponse = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             outcomes: {
@@ -2272,6 +2275,7 @@ export type VisibilityReportResponse = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             citationCoverage: {
@@ -2281,6 +2285,7 @@ export type VisibilityReportResponse = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             continuity: {
@@ -2304,6 +2309,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 delta: number;
@@ -2320,6 +2326,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 delta: number;
@@ -2336,6 +2343,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 delta: number;
@@ -2371,6 +2379,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 citationCoverage: {
@@ -2380,6 +2389,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 uncheckedSources?: {
@@ -2429,6 +2439,7 @@ export type VisibilityReportResponse = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             citationCoverage: {
@@ -2438,6 +2449,7 @@ export type VisibilityReportResponse = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
         }>;
@@ -2457,6 +2469,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 citationCoverage: {
@@ -2466,6 +2479,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
             }>;
@@ -2480,6 +2494,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 citationCoverage: {
@@ -2489,6 +2504,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
             }>;
@@ -2503,6 +2519,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
                 citationCoverage: {
@@ -2512,6 +2529,7 @@ export type VisibilityReportResponse = {
                     reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                     unattributed?: number;
                     unchecked?: number;
+                    excludedNoRetrieval?: number;
                     citationNotMeasured?: number;
                 };
             }>;
@@ -15090,6 +15108,7 @@ export type ProjectOverviewDto = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
             citationCoverage: {
@@ -15099,6 +15118,7 @@ export type ProjectOverviewDto = {
                 reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
                 unattributed?: number;
                 unchecked?: number;
+                excludedNoRetrieval?: number;
                 citationNotMeasured?: number;
             };
         }>;

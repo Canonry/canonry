@@ -1,4 +1,4 @@
-import { citationNotMeasuredLabel, formatRunErrorOneLine, normalizeProjectDomain, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState, type RunErrorDto } from '@canonry/canonry-contracts'
+import { citationNotMeasuredLabel, excludedNoRetrievalLabel, formatRunErrorOneLine, normalizeProjectDomain, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState, type RunErrorDto } from '@canonry/canonry-contracts'
 import type { CitationState } from '../view-models.js'
 import { CITATION_NOT_MEASURED } from './citation-not-measured-copy.js'
 
@@ -46,6 +46,7 @@ export interface ExcludedAnswerCounts {
   unattributed?: number
   unchecked?: number
   citationNotMeasured?: number
+  excludedNoRetrieval?: number
 }
 
 /**
@@ -58,13 +59,15 @@ export interface ExcludedAnswerCounts {
  */
 export function excludedAnswersLabel(value: ExcludedAnswerCounts, signal: CoverageSignal): string | null {
   if (signal !== 'cited') return unattributedAnswersLabel(value)
-  const notes = [uncheckedSourcesLabel(value), citationNotMeasuredLabel(value)].filter((note): note is string => note !== null)
+  const notes = [uncheckedSourcesLabel(value), citationNotMeasuredLabel(value), excludedNoRetrievalLabel(value)].filter((note): note is string => note !== null)
   return notes.length === 0 ? null : notes.join('; ')
 }
 
 /**
  * The same caveat as a flag beside the rate: a count and one word to show,
  * and the full sentence for its bubble. Null when the rate left nothing out.
+ * A citation rate may leave out two kinds of answer at once (unchecked
+ * sources, and answers written without a web search); the flag names both.
  */
 export function excludedAnswersFlag(value: ExcludedAnswerCounts, signal: CoverageSignal): { label: string; text: string } | null {
   const sentence = excludedAnswersLabel(value, signal)
@@ -72,10 +75,11 @@ export function excludedAnswersFlag(value: ExcludedAnswerCounts, signal: Coverag
   const parts = signal === 'cited'
     ? [
         ...(value.unchecked ? [`${value.unchecked} unchecked`] : []),
+        ...(value.excludedNoRetrieval ? [`${value.excludedNoRetrieval} excluded`] : []),
         ...(value.citationNotMeasured ? [`${value.citationNotMeasured} not measured`] : []),
       ]
     : value.unattributed ? [`${value.unattributed} unattributed`] : []
-  const count = signal === 'cited' ? (value.unchecked ?? 0) + (value.citationNotMeasured ?? 0) : value.unattributed ?? 0
+  const count = signal === 'cited' ? (value.unchecked ?? 0) + (value.citationNotMeasured ?? 0) + (value.excludedNoRetrieval ?? 0) : value.unattributed ?? 0
   if (parts.length === 0) return null
   const label = parts.join(', ')
   return { label, text: `${label}. ${sentence}, so this rate leaves ${count === 1 ? 'it' : 'them'} out.` }

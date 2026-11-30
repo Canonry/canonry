@@ -166,6 +166,22 @@ export const visibilityReportRateSchema = z.object({
    */
   unchecked: z.number().int().positive().optional(),
   /**
+   * Saved answers left out of a citation rate because the provider wrote
+   * them with no web search (`retrievalStatus: 'not-used'`). They cite
+   * nothing by construction, so they leave the numerator AND the denominator
+   * rather than count as a searched miss; a link captured on such an answer
+   * is not counted as cited either, since counting only those positives
+   * would bias the rate up. They stay in the mention denominator, since
+   * brand recall does not need search. Present only on an available rate
+   * that left at least one answer out; absent means none were. When every
+   * answer is not-used the rate is unavailable with reason
+   * `evidence-incomplete`, and a missing answer (no saved observation)
+   * still withholds the rate that way. Never beside `unattributed`: one
+   * rate reads one signal. Only an explicit `not-used` leaves: legacy rows
+   * that never recorded a retrieval status stay in the denominator.
+   */
+  excludedNoRetrieval: z.number().int().positive().optional(),
+  /**
    * Answers left out of a citation rate because their engine returns no
    * sources (a local model with no web access), so whether they cite a
    * Property was never measured. They leave the numerator AND the denominator
@@ -187,6 +203,9 @@ export const visibilityReportRateSchema = z.object({
     if (value.unchecked !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unchecked'], message: 'Only an available rate can leave answers out' })
     }
+    if (value.excludedNoRetrieval !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['excludedNoRetrieval'], message: 'Only an available rate can leave answers out' })
+    }
     if (value.citationNotMeasured !== undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['citationNotMeasured'], message: 'Only an available rate can leave answers out' })
     }
@@ -197,6 +216,9 @@ export const visibilityReportRateSchema = z.object({
   }
   if (value.unattributed !== undefined && value.unchecked !== undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unchecked'], message: 'A rate reads one signal: unattributed (mention) and unchecked (citation) cannot share it' })
+  }
+  if (value.unattributed !== undefined && value.excludedNoRetrieval !== undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['excludedNoRetrieval'], message: 'A rate reads one signal: unattributed (mention) and excludedNoRetrieval (citation) cannot share it' })
   }
   if (value.unattributed !== undefined && value.citationNotMeasured !== undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['citationNotMeasured'], message: 'A rate reads one signal: unattributed (mention) and citationNotMeasured (citation) cannot share it' })

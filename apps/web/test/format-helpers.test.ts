@@ -12,6 +12,30 @@ import {
   splitPercentSign,
 } from '../src/lib/format-helpers.js'
 
+describe('excludedAnswersFlag', () => {
+  it('names answers written without a web search beside a cited rate', () => {
+    expect(excludedAnswersFlag({ denominator: 9, excludedNoRetrieval: 1 }, 'cited')).toEqual({
+      label: '1 excluded',
+      text: '1 excluded. Excluded from the cited rate: 1 answer(s) written without a web search, so this rate leaves it out.',
+    })
+  })
+
+  it('names both kinds of left-out answer on one cited rate', () => {
+    expect(excludedAnswersFlag({ denominator: 8, unchecked: 1, excludedNoRetrieval: 1 }, 'cited')).toEqual({
+      label: '1 unchecked, 1 excluded',
+      text: '1 unchecked, 1 excluded. 1 of 10 answers had sources that could not be checked; Excluded from the cited rate: 1 answer(s) written without a web search, so this rate leaves them out.',
+    })
+  })
+
+  it('says nothing when a cited rate left nothing out, and keeps the mention flag unchanged', () => {
+    expect(excludedAnswersFlag({ denominator: 9 }, 'cited')).toBeNull()
+    expect(excludedAnswersFlag({ denominator: 9, unattributed: 2 }, 'mentioned')).toEqual({
+      label: '2 unattributed',
+      text: '2 unattributed. 2 of 11 answers could not be tied to one property, so this rate leaves them out.',
+    })
+  })
+})
+
 describe('siteCitationLabel', () => {
   it('names the domain and "any page" for every state of the site-wide flag', () => {
     expect(siteCitationLabel('example.com', 'cited')).toBe('example.com cited (any page)')
