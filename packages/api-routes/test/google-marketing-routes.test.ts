@@ -238,6 +238,10 @@ function buildApp({
       expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ projectId, status: 'queued' })
       syncRequests.push({ runId, projectId })
     },
+    onGtmSyncRequested: (runId, projectId) => {
+      expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ projectId, status: 'queued' })
+      syncRequests.push({ runId, projectId })
+    },
     assessConversionTrackingIntegrity: async ({ contract }): Promise<ConversionTrackingIntegrityAssessmentDto> => ({
       contract, status: 'statically-consistent', findings: [], evaluatedAt: NOW,
     }),
@@ -1092,6 +1096,31 @@ describe('Google Marketing routes', () => {
     expect(duplicateSync.statusCode).toBe(200)
     expect(duplicateSync.json<{ id: string }>().id).toBe(sync.json<{ id: string }>().id)
     expect(context.syncRequests).toHaveLength(1)
+  })
+
+  it('reports a missing Google Marketing connection with its own code on both syncs', async () => {
+    const context = buildApp()
+    contexts.push(context)
+    await context.app.ready()
+
+    const adsSync = await context.app.inject({ method: 'POST', url: '/projects/acme/google-ads/sync' })
+    expect(adsSync.statusCode).toBe(400)
+    expect(adsSync.json()).toMatchObject({
+      error: {
+        code: 'INTEGRATION_NOT_CONNECTED',
+        message: 'No Google Ads OAuth connection is available for this project.',
+      },
+    })
+
+    const gtmSync = await context.app.inject({ method: 'POST', url: '/projects/acme/gtm/sync' })
+    expect(gtmSync.statusCode).toBe(400)
+    expect(gtmSync.json()).toMatchObject({
+      error: {
+        code: 'INTEGRATION_NOT_CONNECTED',
+        message: 'No Google Tag Manager OAuth connection is available for this project.',
+      },
+    })
+    expect(context.syncRequests).toHaveLength(0)
   })
 
   it('refuses project-scoped keys on provider-wide Google Marketing discovery', async () => {

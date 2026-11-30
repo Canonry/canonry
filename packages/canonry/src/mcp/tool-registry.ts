@@ -1,3 +1,4 @@
+import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
@@ -404,6 +405,7 @@ const measurementDraftActionOpenApiOperations = [
 
 const runsListInputSchema = z.object({
   since: z.string().optional().describe('Inclusive ISO 8601 lower bound on creation time. Omit to read all dates.'),
+  until: z.string().optional().describe('Inclusive ISO 8601 upper bound on creation time. Omit to read through the latest run.'),
   project: projectNameSchema,
   limit: z.number().int().positive().max(500).optional(),
   kind: runListFilterQuerySchema.shape.kind.describe('Restrict to a single run kind (e.g. "answer-visibility"). Unknown values are rejected.'),
@@ -1944,6 +1946,21 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.getStatus({ project: input.project, problems: input.problems }),
   }),
   defineTool({
+    name: 'canonry_answerability',
+    title: 'Check which data can answer a question',
+    description: 'Read this before answering a question that may need data Canonry does not have. Lists each evidence signal for the project (AI answers, sentiment, Search Console, GA4, Bing, server-side traffic, Business Profile, Agent Readiness, SEO estimates, backlinks, ChatGPT ads, Google Ads, Tag Manager) with what it answers, its state (ready, stale, failing, empty, not-set-up), the dates it holds, the tools that read it and the next step when it is not ready. Pass from and to (YYYY-MM-DD) to see how much of a period each signal covers. Answer only from signals that are ready and cover the period; when none covers the question, say what is missing instead of estimating. Stored data only: no provider call.',
+    access: 'read',
+    tier: 'core',
+    inputSchema: answerabilityQuerySchema.safeExtend({ project: projectNameSchema }),
+    outputSchema: answerabilityDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/answerability'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getAnswerability(project, query)
+    },
+  }),
+  defineTool({
     name: 'canonry_project_export',
     title: 'Export project config',
     description: 'Export a Canonry project in config-as-code format. Notification webhook URLs are always redacted for MCP.',
@@ -2001,13 +2018,13 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_runs_list',
     title: 'List project runs',
-    description: "List runs for a Canonry project. Includes both real runs (trigger='manual'/'scheduled'/'config-apply'/'backfill') AND probe runs (trigger='probe'). Probe runs are operator/agent test runs that don't influence dashboard, analytics, intelligence, or notifications; filter by `trigger !== 'probe'` if you only want runs that feed project metrics. Narrow with `kind` and/or `status` (e.g. status='running' lists only in-flight work). Use `excludeKind` or `excludeKinds` to remove kinds before applying the limit. `since` bounds creation time; omitting limit returns every matching run.",
+    description: "List runs for a Canonry project. Includes both real runs (trigger='manual'/'scheduled'/'config-apply'/'backfill') AND probe runs (trigger='probe'). Probe runs are operator/agent test runs that don't influence dashboard, analytics, intelligence, or notifications; filter by `trigger !== 'probe'` if you only want runs that feed project metrics. Narrow with `kind` and/or `status` (e.g. status='running' lists only in-flight work). Use `excludeKind` or `excludeKinds` to remove kinds before applying the limit. `since` and `until` inclusively bound creation time; omitting limit returns every matching run.",
     access: 'read',
     tier: 'monitoring',
     inputSchema: runsListInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/runs'],
-    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since),
+    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since, input.until),
   }),
   defineTool({
     name: 'canonry_activity',

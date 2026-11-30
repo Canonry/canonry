@@ -50,7 +50,7 @@ import {
 import { z } from 'zod'
 import { notProbeRun, resolveProject, resolveSnapshotAnswerMentioned, resolveSnapshotMentionState, resolveSnapshotVisibilityState, resolveSnapshotMatchedTerms, writeAuditLog } from './helpers.js'
 import { assertProjectScope, requireScope, requireAdminSession } from './auth.js'
-import { gte } from 'drizzle-orm'
+import { gte, lte } from 'drizzle-orm'
 import { activeRevisionProviders, assertMeasurementRunStampable, assertPublishedMeasurementPlanForSweep, hasActiveMeasurementPlan, providerAccountAdmission, providersARunWouldCall, providersFailingError, queueRunIfProjectIdle, resolveRunLocation, resolveRunnableProviderSelection, runAdmissionState, previewManualRun } from './run-queue.js'
 import { queueRunFill, readRunCompleteness } from './run-fill.js'
 import { readRunProviderBatches } from './provider-batches.js'
@@ -362,7 +362,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   // GET /projects/:name/runs — list runs for project
   app.get<{
     Params: { name: string }
-    Querystring: { limit?: string; since?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
+    Querystring: { limit?: string; since?: string; until?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
   }>('/projects/:name/runs', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
@@ -376,8 +376,10 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
     // ?status= scopes to the one status (e.g. `running` for in-flight work).
     const { kind, excludeKind, excludeKinds, status } = parseListFilters(request.query)
     const filters = [eq(runs.projectId, project.id)]
-    const since = parseListSince(request.query.since)
+    const since = parseListTimestamp(request.query.since, 'since')
     if (since) filters.push(gte(runs.createdAt, since))
+    const until = parseListTimestamp(request.query.until, 'until')
+    if (until) filters.push(lte(runs.createdAt, until))
     if (kind) filters.push(eq(runs.kind, kind))
     if (excludeKind) filters.push(ne(runs.kind, excludeKind))
     if (excludeKinds?.length) filters.push(notInArray(runs.kind, excludeKinds))
@@ -510,7 +512,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
     Querystring: { limit?: string; since?: string; includeProbe?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
   }>('/runs', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request, reply) => {
     const limit = parseListLimit(request.query.limit, 500, 5000)
-    const since = parseListSince(request.query.since, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+    const since = parseListTimestamp(request.query.since, 'since', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
     const includeProbe = request.query.includeProbe === '1' || request.query.includeProbe === 'true'
     const { kind, excludeKind, excludeKinds, status } = parseListFilters(request.query)
 
@@ -542,7 +544,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   // newer run elsewhere can push a job's failure out of view. The dashboard,
   // `canonry activity`, `canonry overview --all` and MCP read this response.
   app.get<{ Querystring: { since?: string } }>('/runs/attention', { config: { readCapability: DASHBOARD_READ_CAPABILITY } }, async (request, reply) => {
-    const since = parseListSince(request.query.since, new Date(Date.now() - OVERVIEW_ACTIVITY_DEFAULT_DAYS * 24 * 60 * 60 * 1000).toISOString())
+    const since = parseListTimestamp(request.query.since, 'since', new Date(Date.now() - OVERVIEW_ACTIVITY_DEFAULT_DAYS * 24 * 60 * 60 * 1000).toISOString())
     const filters = [gte(runs.createdAt, since), notProbeRun(), notInArray(runs.kind, [...OVERVIEW_ACTIVITY_EXCLUDED_KINDS])]
     // A project-scoped key sees only its own project's jobs.
     const scopedProjectId = request.apiKey?.projectId
@@ -972,13 +974,13 @@ function parseListFilters(query: { kind?: string; excludeKind?: string; excludeK
 }
 
 /** Normalize timestamps before comparing the stored UTC ISO strings. */
-function parseListSince(raw: string | undefined, fallback: string): string
-function parseListSince(raw: string | undefined): string | undefined
-function parseListSince(raw: string | undefined, fallback?: string): string | undefined {
+function parseListTimestamp(raw: string | undefined, field: 'since' | 'until', fallback: string): string
+function parseListTimestamp(raw: string | undefined, field: 'since' | 'until'): string | undefined
+function parseListTimestamp(raw: string | undefined, field: 'since' | 'until', fallback?: string): string | undefined {
   if (raw === undefined) return fallback
   const date = new Date(raw)
   if (Number.isNaN(date.getTime())) {
-    throw validationError('"since" must be a valid ISO 8601 timestamp')
+    throw validationError(`"${field}" must be a valid ISO 8601 timestamp`)
   }
   return date.toISOString()
 }
