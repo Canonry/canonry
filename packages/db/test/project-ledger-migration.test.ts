@@ -257,6 +257,71 @@ describe('project ledger storage (v226)', () => {
     expect(repo.summarizeProject(projectId)).toMatchObject({ reportedMicros: 700, unknownAttempts: 0 })
   })
 
+  it('replay 1: an unknown record replayed after settlement returns the settled row with unchanged totals', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const input = attemptInput({
+      projectId, cost: { basis: 'unknown', amountMicros: null, coverage: 'unknown' },
+    })
+    const recorded = repo.recordAttempt(input)
+    expect(recorded.cost).toEqual({ basis: 'unknown', amountMicros: null, coverage: 'unknown' })
+
+    const settled = repo.settleAttempt({
+      attemptId: recorded.id, receiptKey: 'rcpt-7', receiptCostMicros: 700, settledAt: LATER, now: LATER,
+    })
+    expect(settled).toMatchObject({ revision: 2, receiptCostMicros: 700, receiptKey: 'rcpt-7', reservedMicros: 0 })
+    expect(settled.cost).toEqual({ basis: 'reported', amountMicros: 700, coverage: 'full' })
+
+    const totalsBefore = repo.summarizeProject(projectId)
+    const replayed = repo.recordAttempt(input)
+    expect(replayed).toEqual(settled)
+    expect(replayed).toMatchObject({ revision: 2, receiptCostMicros: 700, reservedMicros: 0 })
+    expect(repo.summarizeProject(projectId)).toEqual(totalsBefore)
+  })
+
+  it('replay 2: a receipt replay is a no-op for the same key and amount and a conflict for the same key with a different amount', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const first = repo.recordAttempt(attemptInput({ projectId }))
+    const settled = repo.settleAttempt({
+      attemptId: first.id, receiptKey: 'rcpt-1', receiptCostMicros: 1200, settledAt: LATER, now: LATER,
+    })
+
+    const replayed = repo.settleAttempt({
+      attemptId: first.id, receiptKey: 'rcpt-1', receiptCostMicros: 1200, settledAt: LATER, now: '2026-11-29T00:02:00.000Z',
+    })
+    expect(replayed).toEqual(settled)
+
+    const totalsBefore = repo.summarizeProject(projectId)
+    expect(() => repo.settleAttempt({
+      attemptId: first.id, receiptKey: 'rcpt-1', receiptCostMicros: 1300, settledAt: LATER, now: '2026-11-29T00:03:00.000Z',
+    })).toThrow(ProjectLedgerReceiptConflict)
+    expect(repo.readAttempt(first.id)).toMatchObject({ receiptCostMicros: 1200, receiptKey: 'rcpt-1' })
+    expect(repo.summarizeProject(projectId)).toEqual(totalsBefore)
+  })
+
+  it('replay 3: a recorded attempt replays after its project is deleted, and new attempts for the deleted project still fail', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const input = attemptInput({ projectId })
+    const recorded = repo.recordAttempt(input)
+    const totalsBefore = repo.summarizeProject(projectId)
+
+    db.delete(projects).where(eq(projects.id, projectId)).run()
+
+    const replayed = repo.recordAttempt(input)
+    expect(replayed).toEqual(recorded)
+    expect(replayed.projectId).toBe(projectId)
+    expect(repo.listProjectAttempts(projectId)).toHaveLength(1)
+    expect(repo.summarizeProject(projectId)).toEqual(totalsBefore)
+
+    expect(() => repo.recordAttempt(attemptInput({ projectId }))).toThrow(/unknown project/i)
+    expect(repo.listProjectAttempts(projectId)).toHaveLength(1)
+  })
+
   it('refuses retries of retries, cross-project retries, and retries of unknown attempts', () => {
     const { db } = tempDb()
     const repo = new ProjectLedgerRepository(db)
