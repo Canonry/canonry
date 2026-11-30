@@ -99,7 +99,7 @@ describe('canonry-mcp stdio', () => {
     expect(Boolean(client.autoOpenedSubscription)).toBe(era === 'modern')
 
     const list = await client.listTools()
-    expect(list.tools).toHaveLength(profile ? 17 : 16)
+    expect(list.tools).toHaveLength(profile ? 18 : 17)
     const listedNames = list.tools.map(tool => tool.name)
     if (profile) {
       expect(listedNames).toContain('canonry_mcp_profile')
@@ -114,6 +114,7 @@ describe('canonry-mcp stdio', () => {
     expect(listedNames).toContain('canonry_search')
     expect(listedNames).toContain('canonry_doctor')
     expect(listedNames).toContain('canonry_status')
+    expect(listedNames).toContain('canonry_answerability')
     expect(listedNames).toContain('canonry_apply_config_preview')
     expect(listedNames).toContain('canonry_key_self')
     expect(listedNames).toContain('canonry_help')

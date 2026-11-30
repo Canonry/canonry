@@ -5,7 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, emptySeoResults, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, emptySeoResults, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
@@ -233,6 +233,17 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.whatChanged?.items).toEqual([])
   })
 
+  it('runs/attention lists the real failed run, never lets the newer probe hide it, and never lists a failed probe', async () => {
+    ctx.db.update(runs).set({ status: RunStatuses.failed }).where(eq(runs.id, ctx.realRunId)).run()
+    ctx.db.insert(runs).values({
+      id: 'probe-audit-failed', projectId: ctx.projectId, kind: RunKinds['site-audit'], status: RunStatuses.failed,
+      trigger: RunTriggers.probe, createdAt: new Date().toISOString(),
+    }).run()
+    const { status, body } = await get<{ items: Array<{ run: { id: string } }> }>('/api/v1/runs/attention?since=2000-01-01T00:00:00.000Z')
+    expect(status).toBe(200)
+    expect(body.items.map(item => item.run.id)).toEqual([ctx.realRunId])
+  })
+
   it('runs/latest returns the real run and totalRuns excludes the probe', async () => {
     // The probe is intentionally newer than the real run, so an unfiltered
     // ORDER BY created_at DESC + LIMIT 1 would surface the probe. This
@@ -426,6 +437,22 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     })
     expect(body.firstResultAt).toBe('2026-10-11T12:05:00.000Z')
     expect({ complete: body.complete, nextAction: body.nextAction }).toEqual({ complete: true, nextAction: 'open_project' })
+  })
+
+  it('answerability counts the real check only and never names an engine only a probe asked', async () => {
+    const real = ctx.db.select().from(runs).where(eq(runs.id, ctx.realRunId)).get()!
+    // The probe also asked another engine; a leak would list it and date the series by the probe.
+    ctx.db.insert(querySnapshots).values({ id: crypto.randomUUID(), runId: ctx.probeRunId, queryId: ctx.queryId, provider: 'gemini', citationState: 'not-cited', createdAt: new Date().toISOString() }).run()
+    // A completed probe scan is not a scan result either.
+    ctx.db.insert(runs).values({ id: crypto.randomUUID(), projectId: ctx.projectId, kind: 'site-audit', status: 'completed', trigger: 'probe', createdAt: new Date().toISOString(), finishedAt: new Date().toISOString() }).run()
+
+    const { status, body } = await get<AnswerabilityDto>('/api/v1/projects/probe-excl/answerability?signals=ai-answers,agent-readiness')
+    expect(status).toBe(200)
+    const [ai, scans] = body.signals
+    expect(ai).toMatchObject({ signal: 'ai-answers', state: 'ready', stored: { checks: 1 }, lastUpdatedAt: real.finishedAt })
+    expect(ai!.scope).toContain('the latest check asked openai.')
+    expect(ai!.scope).not.toContain('gemini')
+    expect(scans).toMatchObject({ signal: 'agent-readiness', state: 'empty', stored: { checks: 0 } })
   })
 })
 

@@ -1,6 +1,7 @@
 export type OpenApiMcpClassification = 'included' | 'deferred' | 'excluded-protocol'
 
 export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
+  'GET /api/v1/projects/{name}/answerability': 'included',
   'GET /api/v1/mcp/profile': 'included',
   'GET /api/v1/seo/operator/tasks/{id}': 'included',
   'POST /api/v1/seo/operator/tasks/{id}/reconcile': 'included',
@@ -180,6 +181,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/run-preview': 'included',
   'GET /api/v1/projects/{name}/setup': 'included',
   'GET /api/v1/runs': 'deferred',
+  'GET /api/v1/runs/attention': 'included',
   'POST /api/v1/runs': 'deferred',
   'GET /api/v1/runs/{id}': 'included',
   'POST /api/v1/runs/{id}/cancel': 'included',
@@ -252,6 +254,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/notifications': 'included',
   'GET /api/v1/projects/{name}/notifications': 'included',
   'DELETE /api/v1/projects/{name}/notifications/{id}': 'included',
+  'PATCH /api/v1/projects/{name}/notifications/{id}': 'included',
   'POST /api/v1/projects/{name}/notifications/{id}/test': 'deferred',
   'GET /api/v1/telemetry': 'included',
   'PUT /api/v1/telemetry': 'included',
@@ -468,7 +471,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/ga/status': 'included',
   'GET /api/v1/projects/{name}/ga/measurement-analysis': 'included',
   'GET /api/v1/projects/{name}/ga/search-landing-pages': 'included',
-  'POST /api/v1/projects/{name}/ga/sync': 'deferred',
+  'POST /api/v1/projects/{name}/ga/sync': 'included',
   'GET /api/v1/projects/{name}/ga/traffic': 'included',
   'GET /api/v1/projects/{name}/ga/ai-referral-history': 'included',
   'GET /api/v1/projects/{name}/ga/ai-referral-daily': 'included',

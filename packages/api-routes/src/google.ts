@@ -4,7 +4,7 @@ import { eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
-  validationError, notFound, normalizeProjectDomain, parseWindow,
+  validationError, integrationNotConnected, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, escapeLikePattern, AppError,
   isSitemapOwnedByProperty,
   effectiveDomains,
@@ -817,7 +817,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   // GET /google/callback — shared OAuth redirect target (excluded from auth middleware)
   app.get<{
     Querystring: { code?: string; state?: string; error?: string }
-  }>('/google/callback', async (request, reply) => {
+  }>('/google/callback', { config: { skipInstanceAuth: true } }, async (request, reply) => {
     return handleOAuthCallback(request, reply)
   })
 
@@ -825,7 +825,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   app.get<{
     Params: { name: string }
     Querystring: { code?: string; state?: string; error?: string }
-  }>('/projects/:name/google/callback', async (request, reply) => {
+  }>('/projects/:name/google/callback', { config: { skipInstanceAuth: true } }, async (request, reply) => {
     return handleOAuthCallback(request, reply)
   })
 
@@ -2470,7 +2470,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const store = requireConnectionStore()
     const conn = store.getConnection(project.canonicalDomain, 'gbp')
     if (!conn) {
-      throw validationError('No GBP connection found for this project. Run "canonry gbp connect" first.')
+      throw integrationNotConnected('No GBP connection found for this project. Run "canonry gbp connect" first.')
     }
     const { accessToken } = await getValidToken(
       store, project.canonicalDomain, 'gbp', googleClientId, googleClientSecret,
@@ -2594,7 +2594,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const store = requireConnectionStore()
     const conn = store.getConnection(project.canonicalDomain, 'gbp')
     if (!conn) {
-      throw validationError('No GBP connection found for this project. Run "canonry gbp connect" first.')
+      throw integrationNotConnected('No GBP connection found for this project. Run "canonry gbp connect" first.')
     }
 
     const parsed = gbpSyncRequestSchema.safeParse(request.body ?? {})

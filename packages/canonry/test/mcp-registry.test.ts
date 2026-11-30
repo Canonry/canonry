@@ -73,11 +73,13 @@ const expectedToolNames = [
   'canonry_search',
   'canonry_doctor',
   'canonry_status',
+  'canonry_answerability',
   'canonry_project_export',
   'canonry_results_clear',
   'canonry_project_history',
   'canonry_history_global',
   'canonry_runs_list',
+  'canonry_activity',
   'canonry_run_preview',
   'canonry_runs_latest',
   'canonry_run_get',
@@ -109,6 +111,8 @@ const expectedToolNames = [
   'canonry_schedule_get',
   'canonry_schedules_list',
   'canonry_notification_events',
+  'canonry_notifications_list',
+  'canonry_notification_update',
   'canonry_backlinks_latest_release',
   'canonry_backlinks_domains',
   'canonry_backlinks_sources',
@@ -156,6 +160,7 @@ const expectedToolNames = [
   'canonry_gsc_sitemaps',
   'canonry_gsc_sitemaps_submit',
   'canonry_ga_status',
+  'canonry_ga_sync',
   'canonry_ga_oauth_start',
   'canonry_ga_properties',
   'canonry_ga_connect',
@@ -878,7 +883,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(238)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(241)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     const readNames = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name)
@@ -898,6 +903,7 @@ describe('MCP tool registry', () => {
       'canonry_search',
       'canonry_doctor',
       'canonry_status',
+      'canonry_answerability',
       'canonry_settings_get',
       'canonry_key_self',
       'canonry_apply_config',
@@ -920,10 +926,10 @@ describe('MCP tool registry', () => {
       counts.set(tool.tier, (counts.get(tool.tier) ?? 0) + 1)
     }
     // 66 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
-    expect(counts.get('monitoring')).toBe(83)
-    expect(counts.get('setup')).toBe(74)
+    expect(counts.get('monitoring')).toBe(84)
+    expect(counts.get('setup')).toBe(76)
     expect(counts.get('gsc')).toBe(14)
-    expect(counts.get('ga')).toBe(16)
+    expect(counts.get('ga')).toBe(17)
     expect(counts.get('gbp')).toBe(18)
     expect(counts.get('ads')).toBe(26)
     expect(counts.get('google-ads')).toBe(6)
@@ -1560,6 +1566,7 @@ describe('Dynamic tool catalog', () => {
       'canonry_search',
       'canonry_doctor',
       'canonry_status',
+      'canonry_answerability',
       'canonry_settings_get',
       'canonry_key_self',
       'canonry_apply_config',

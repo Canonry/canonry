@@ -452,6 +452,13 @@ const projectRunsSinceQueryParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
+const projectRunsUntilQueryParameter: OpenApiParameter = {
+  name: 'until',
+  in: 'query',
+  description: 'Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.',
+  schema: stringSchema,
+}
+
 const runsListIncludeProbeQueryParameter: OpenApiParameter = {
   name: 'includeProbe',
   in: 'query',
@@ -2881,7 +2888,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/runs',
     summary: 'List project runs',
     tags: ['runs'],
-    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter],
+    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter],
     responses: {
       200: jsonArrayResponse('Runs returned.', 'RunDto'),
     },
@@ -2975,6 +2982,27 @@ const routeCatalog: OpenApiOperation[] = [
     ],
     responses: {
       200: jsonArrayResponse('Runs returned.', 'RunDto'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/runs/attention',
+    summary: 'List the jobs that need attention',
+    description: "Overview's Activity across the projects the key can see: each job's latest run, kept when it failed, finished partly, "
+      + 'was cancelled, or is still queued or running, newest first, with its project. A job is one project, run kind, location and source, '
+      + 'with spot checks apart from full sweeps, so a run elsewhere never hides a failure. Probes and per-URL inspections are left out. '
+      + '`since` bounds the runs read (default 30 days ago); a job with no run since then is not listed. Runs come without their '
+      + 'measurement manifests. Stored read: no provider calls.',
+    tags: ['runs'],
+    parameters: [{
+      name: 'since',
+      in: 'query',
+      description: 'Read runs created at or after this ISO 8601 timestamp. Defaults to 30 days ago.',
+      schema: stringSchema,
+    }],
+    responses: {
+      200: jsonResponse('Jobs that need attention returned.', 'RunsAttentionDto'),
+      400: errorResponse('`since` is not a valid timestamp.'),
     },
   },
   {
@@ -3978,6 +4006,27 @@ const routeCatalog: OpenApiOperation[] = [
     parameters: [nameParameter, notificationIdParameter],
     responses: {
       204: { description: 'Notification deleted.' },
+      404: errorResponse('Notification not found.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/notifications/{id}',
+    summary: 'Update a notification',
+    description: 'Changes an existing webhook in place: replaces its event list and/or turns it on or off. The URL and signing secret stay as they are; to send somewhere else, add a new webhook. Name at least one field.',
+    tags: ['notifications'],
+    parameters: [nameParameter, notificationIdParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/NotificationUpdateRequest' },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Notification updated.', 'NotificationDto'),
+      400: errorResponse('Invalid notification update.'),
       404: errorResponse('Notification not found.'),
     },
   },
@@ -7561,7 +7610,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/overview',
     summary: 'Get a composite overview of project health',
     description:
-      'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost a mention and those that lost a citation in the latest check (each query once, the two signals counted apart), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. Designed for the "how is project X doing?" question so agents can answer in one call.',
+      'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart; a query can lose on one engine and gain on another), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. Designed for the "how is project X doing?" question so agents can answer in one call.',
     tags: ['intelligence'],
     parameters: [nameParameter],
     responses: {
@@ -7639,6 +7688,24 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Stored status returned.', 'InstanceStatusDto'),
       403: errorResponse('Project is outside the API key scope.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/answerability',
+    summary: 'Check which stored evidence can answer a question',
+    description: 'Lists each evidence signal Canonry can hold for the project (AI answers, sentiment, Search Console, GA4, Bing, server-side traffic, Business Profile, Agent Readiness, SEO estimates, backlinks, ChatGPT ads, Google Ads, Tag Manager) with what it answers, whether it is set up and current (`ready`, `stale`, `failing`, `empty`, `not-set-up`), the dates it holds, the MCP tools that read it, and the next step when it is not ready. With `from` and `to`, each signal also says how much of that period it covers: a daily series names the missing days, a series of checks counts the checks inside it. Read from stored data only: no provider call, doctor check or write. Connection and sync state come from the same readers as `GET /status`. A question no listed signal covers has no Canonry data.',
+    tags: ['status'],
+    parameters: [
+      nameParameter,
+      { name: 'from', in: 'query', description: 'First day of the period, YYYY-MM-DD, inclusive. Requires `to`.', schema: stringSchema },
+      { name: 'to', in: 'query', description: 'Last day of the period, YYYY-MM-DD, inclusive. Requires `from`.', schema: stringSchema },
+      { name: 'signals', in: 'query', description: 'Comma-separated signal ids to return; every signal when omitted.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Answerability returned.', 'AnswerabilityDto'),
+      400: errorResponse('Invalid period or unknown signal.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -9193,7 +9260,7 @@ function withLegacyAgentReadinessOperations(catalog: readonly OpenApiOperation[]
 }
 
 export async function openApiRoutes(app: FastifyInstance, opts: OpenApiInfo = {}) {
-  app.get('/openapi.json', async (_request, reply) => {
+  app.get('/openapi.json', { config: { skipInstanceAuth: true } }, async (_request, reply) => {
     return reply.type('application/json').send(buildOpenApiDocument(opts))
   })
 }

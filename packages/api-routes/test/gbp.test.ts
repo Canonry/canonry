@@ -704,6 +704,20 @@ describe('GBP routes (Phase 1)', () => {
   })
 
   describe('account selection (per project)', () => {
+    it('reports a missing GBP connection with its own code, not a generic validation error', async () => {
+      ctx.seedProject('hotels', 'hotels.example.com')
+
+      const res = await ctx.app.inject({ method: 'GET', url: '/projects/hotels/gbp/accounts' })
+
+      expect(res.statusCode).toBe(400)
+      expect(res.json()).toMatchObject({
+        error: {
+          code: 'INTEGRATION_NOT_CONNECTED',
+          message: 'No GBP connection found for this project. Run "canonry gbp connect" first.',
+        },
+      })
+    })
+
     it('reports a rejected Google token as a reconnect error rather than a Canonry auth error', async () => {
       ctx.seedProject('hotels', 'hotels.example.com')
       ctx.seedGbpConnection('hotels.example.com', 'rejected-google-token')
