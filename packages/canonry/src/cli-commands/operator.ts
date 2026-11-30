@@ -81,6 +81,22 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['answerability'],
+    usage: 'canonry answerability <project> [--from YYYY-MM-DD --to YYYY-MM-DD] [--signal <id>]... [--format json|jsonl]',
+    help: 'Which stored evidence can answer a question about the project, for which dates, read from stored data only (no provider call). Each signal says what it answers, whether it is ready, the dates it holds and the tools that read it.',
+    options: { from: stringOption(), to: stringOption(), signal: multiStringOption() },
+    run: async (input) => {
+      const { ANSWERABILITY_USAGE, showAnswerability } = await import('../commands/answerability.js')
+      const project = requireProject(input, 'answerability', ANSWERABILITY_USAGE)
+      await showAnswerability(project, {
+        from: getString(input.values, 'from'),
+        to: getString(input.values, 'to'),
+        signals: getStringArray(input.values, 'signal'),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['evidence'],
     usage: 'canonry evidence <project> [--format json]',
     run: async (input) => {

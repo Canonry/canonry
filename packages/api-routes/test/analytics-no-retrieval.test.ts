@@ -28,13 +28,13 @@ function seedProject(db: ReturnType<typeof createClient>, name: string) {
     name,
     displayName: name,
     canonicalDomain: 'example.com',
-    ownedDomains: '[]',
+    ownedDomains: [],
     country: 'US',
     language: 'en',
-    tags: '[]',
-    labels: '{}',
-    providers: '["gemini","openai"]',
-    locations: '[]',
+    tags: [],
+    labels: {},
+    providers: ['gemini', 'openai'],
+    locations: [],
     defaultLocation: null,
     configSource: 'api',
     configRevision: 1,
@@ -122,7 +122,7 @@ describe('analytics metrics excludes no-retrieval answers from the cited rate (#
     seedSnapshot(db, runId, { queryId: q2Id, provider: 'openai', citationState: 'not-cited', answerMentioned: true, retrievalStatus: 'not-used' })
 
     // All-no-retrieval project: the cited denominator is empty, so the rate
-    // is 0 rather than undefined, and every answer is excluded.
+    // is unavailable, and every answer is excluded.
     const emptyProjectId = seedProject(db, 'all-no-retrieval-site')
     const q3Id = crypto.randomUUID()
     db.insert(queries).values([
@@ -169,14 +169,14 @@ describe('analytics metrics excludes no-retrieval answers from the cited rate (#
     expect(body.buckets[0]?.mentionRate).toBe(0.75)
   })
 
-  it('reports a zero cited rate with every answer excluded when nothing was searched', async () => {
+  it('reports an unavailable cited rate with every answer excluded when nothing was searched', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/all-no-retrieval-site/analytics/metrics' })
     expect(res.statusCode).toBe(200)
     const body = brandMetricsDtoSchema.parse(JSON.parse(res.body))
 
     expect(body.overall.total).toBe(2)
     expect(body.overall.cited).toBe(0)
-    expect(body.overall.citationRate).toBe(0)
+    expect(body.overall.citationRate).toBeNull()
     expect(body.overall.excludedNoRetrieval).toBe(2)
     // Mention still reads the full population: 1 mentioned / 2.
     expect(body.overall.mentionedCount).toBe(1)

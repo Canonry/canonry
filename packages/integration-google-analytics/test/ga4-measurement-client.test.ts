@@ -278,4 +278,110 @@ describe('GA4 measurement reports', () => {
     )).rejects.toThrow(/truncat|page limit/i)
     expect(fetchSpy).toHaveBeenCalledTimes(50)
   })
+
+  describe('when GA4 rows move between page requests', () => {
+    // GA4 keeps counting the days it is still collecting while a sync pages
+    // through them, so the row one page returned can come back on the next.
+    // Stored grains are unique: returning it twice failed the whole sync.
+    //
+    // The fake serves one acquisition row per landing page per day, in the
+    // date-first order the read asks for. A read of more than one page that
+    // includes `movingDay` has a row inserted ahead of each later page, so
+    // that page starts with the last row of the page before it. A read that
+    // fits on one page comes back whole, as one GA4 response does.
+    function fakeGa4(pagesByDay: Record<string, string[]>, options: { movingDay?: string; settlesAfter?: number } = {}) {
+      const requests: Array<{ startDate: string; endDate: string; offset: number }> = []
+      let movingReads = 0
+      fetchSpy.mockImplementation(async (_input, init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          dateRanges: Array<{ startDate: string; endDate: string }>
+          limit: number
+          offset?: number
+        }
+        const { startDate, endDate } = body.dateRanges[0]!
+        const offset = Number(body.offset ?? 0)
+        requests.push({ startDate, endDate, offset })
+        const days = Object.keys(pagesByDay).filter(day => day >= startDate && day <= endDate).sort()
+        const rows = days.flatMap(day => pagesByDay[day]!.map(page => acquisitionRow(day, page)))
+        const moving = options.movingDay !== undefined && days.includes(options.movingDay) && rows.length > body.limit
+        if (moving && offset > 0 && movingReads++ < (options.settlesAfter ?? Infinity)) {
+          return jsonResponse({ rows: rows.slice(offset - 1, offset - 1 + body.limit), rowCount: rows.length + 1 })
+        }
+        return jsonResponse({ rows: rows.slice(offset, offset + body.limit), rowCount: rows.length })
+      })
+      return requests
+    }
+    const acquisitionRow = (day: string, landingPage: string) => ({
+      dimensionValues: [
+        { value: day.replaceAll('-', '') },
+        { value: 'Paid Social' },
+        { value: 'social-network' },
+        { value: 'paid' },
+        { value: 'www.example.com' },
+        { value: landingPage },
+      ],
+      metricValues: [{ value: '5' }],
+    })
+    const acquisition = (startDate: string, endDate: string, pageSize: number) =>
+      fetchAcquisitionByChannel('fake-token', '123456', undefined, { pageSize, dateRange: { startDate, endDate } })
+
+    it('reads the range again in halves, so the settled days read once and the moving day reads whole', async () => {
+      const requests = fakeGa4({
+        '2026-11-24': ['/a', '/b'],
+        '2026-11-25': ['/a', '/b'],
+        '2026-11-26': ['/a', '/b'],
+        '2026-11-27': ['/a', '/b'],
+      }, { movingDay: '2026-11-27' })
+
+      const report = await acquisition('2026-11-24', '2026-11-27', 2)
+
+      expect(report.rows.map(row => `${row.date} ${row.landingPage}`)).toEqual([
+        '2026-11-24 /a', '2026-11-24 /b',
+        '2026-11-25 /a', '2026-11-25 /b',
+        '2026-11-26 /a', '2026-11-26 /b',
+        '2026-11-27 /a', '2026-11-27 /b',
+      ])
+      expect(requests.map(({ startDate, endDate, offset }) => `${startDate}..${endDate}@${offset}`)).toEqual([
+        // The whole range moves on its second page.
+        '2026-11-24..2026-11-27@0', '2026-11-24..2026-11-27@2',
+        // The earlier half has settled.
+        '2026-11-24..2026-11-25@0', '2026-11-24..2026-11-25@2',
+        // The later half still moves, so it splits again.
+        '2026-11-26..2026-11-27@0', '2026-11-26..2026-11-27@2',
+        '2026-11-26..2026-11-26@0',
+        // The moving day alone fits on one page.
+        '2026-11-27..2026-11-27@0',
+      ])
+    })
+
+    it('reads a moving day again when it spans pages, and keeps the rows of the read that held still', async () => {
+      const requests = fakeGa4({ '2026-11-27': ['/a', '/b', '/c'] }, { movingDay: '2026-11-27', settlesAfter: 1 })
+
+      const report = await acquisition('2026-11-27', '2026-11-27', 2)
+
+      expect(report.rows.map(row => row.landingPage)).toEqual(['/a', '/b', '/c'])
+      expect(requests.map(({ offset }) => offset)).toEqual([0, 2, 0, 2])
+    })
+
+    it('fails with a GA4 error naming the day rather than return a row twice when the day keeps moving', async () => {
+      const requests = fakeGa4({
+        '2026-11-26': ['/a'],
+        '2026-11-27': ['/a', '/b', '/c'],
+      }, { movingDay: '2026-11-27' })
+
+      await expect(acquisition('2026-11-26', '2026-11-27', 2)).rejects.toMatchObject({
+        name: 'GA4ApiError',
+        status: 502,
+        message: expect.stringMatching(/^GA4 report rows for 2026-11-27 moved between pages on 3 reads in a row/),
+      })
+      // One moving read of the range, the settled day, then three moving reads of the day.
+      expect(requests.map(({ startDate, endDate }) => startDate === endDate ? startDate : `${startDate}..${endDate}`)).toEqual([
+        '2026-11-26..2026-11-27', '2026-11-26..2026-11-27',
+        '2026-11-26',
+        '2026-11-27', '2026-11-27',
+        '2026-11-27', '2026-11-27',
+        '2026-11-27', '2026-11-27',
+      ])
+    })
+  })
 })

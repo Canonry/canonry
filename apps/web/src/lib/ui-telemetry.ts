@@ -90,10 +90,6 @@ export function resetUiTelemetryForTests(options: { keepStorage?: boolean } = {}
   } catch { /* storage unavailable */ }
 }
 
-export function currentUiPage(): UiPage {
-  return state.page
-}
-
 /** The timer owns attribution: a checkpoint can belong to the screen just left. */
 export function trackUiPageTime(event: Omit<Extract<UiTelemetryEvent, { event: 'ui.page_time' }>, 'eventId' | 'uiSessionId' | 'tab'>): void {
   const { page, ...pending } = event
@@ -272,7 +268,7 @@ const ACTION_BY_ROUTE: ReadonlyArray<ActionRow> = [
   ['POST', '/api/v1/projects/{name}/seo/runs/{id}/cancel', 'seo.cancel'],
   ['POST', '/api/v1/projects/{name}/runs', 'sweep.launch'],
   ['POST', '/api/v1/runs/{id}/cancel', 'sweep.cancel'],
-  ['POST', '/api/v1/projects/{name}/technical-aeo/runs', 'site_audit.launch'],
+  ['POST', '/api/v1/projects/{name}/agent-readiness/runs', 'site_audit.launch'],
   ['POST', '/api/v1/projects', 'project.create'],
   ['PUT', '/api/v1/projects/{name}', 'project.create', undefined, 201],
   ['PUT', '/api/v1/projects/{name}', 'project.update', undefined, 200],
@@ -301,7 +297,9 @@ const ACTION_BY_ROUTE: ReadonlyArray<ActionRow> = [
   ['POST', '/api/v1/projects/{name}/bing/sync', 'bing.sync'],
   ['POST', '/api/v1/projects/{name}/bing/sitemaps', 'sitemap.submit', 'bing'],
   ['POST', '/api/v1/projects/{name}/google/gsc/sitemaps/submit', 'sitemap.submit', 'gsc'],
-  // GBP authorizes through the Google OAuth connect; choosing a location completes it.
+  // GBP authorizes through the Google OAuth connect; discovering its account's
+  // locations, or choosing a location, completes it.
+  ['POST', '/api/v1/projects/{name}/gbp/locations/discover', 'integration.connect', 'gbp'],
   ['PUT', '/api/v1/projects/{name}/gbp/locations/{locationName}/selection', 'integration.connect', 'gbp'],
   ['DELETE', '/api/v1/projects/{name}/gbp/connection', 'integration.disconnect', 'gbp'],
   ['POST', '/api/v1/projects/{name}/wordpress/connect', 'integration.connect', 'wordpress'],
@@ -356,7 +354,7 @@ function googleConnectionAction(method: string, template: string, path: string |
 const EXPECTED_STATUSES: ReadonlyArray<readonly [method: string | '*', template: RegExp, statuses: readonly number[]]> = [
   ['GET', /^\/api\/v1\/projects\/\{name\}\/schedule$/, [404]],
   ['*', /^\/api\/v1\/projects\/\{name\}\/measurement-plan(?:\/draft(?:\/.*)?)?$/, [404, 409, 412]],
-  ['GET', /^\/api\/v1\/projects\/\{name\}\/technical-aeo\/runs\/\{runId\}\/progress$/, [404]],
+  ['GET', /^\/api\/v1\/projects\/\{name\}\/agent-readiness\/runs\/\{runId\}\/progress$/, [404]],
   ['GET', /^\/api\/v1\/projects\/\{name\}\/backlinks\/domains$/, [404]],
   ['POST', /^\/api\/v1\/projects$/, [409]],
   ['PUT', /^\/api\/v1\/projects\/\{name\}$/, [409]],
