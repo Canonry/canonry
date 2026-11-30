@@ -1,4 +1,4 @@
-import { buildModelChangeNotice, formatPercent, formatSignedPointDelta, queryClassFilterSchema, type ModelPointerChangeDisclosure, type ProviderMetric, type QueryClassFilter, type WindowRateChange } from '@canonry/canonry-contracts'
+import { buildModelChangeNotice, excludedNoRetrievalLabel, formatPercent, formatSignedPointDelta, queryClassFilterSchema, type ModelPointerChangeDisclosure, type ProviderMetric, type QueryClassFilter, type WindowRateChange } from '@canonry/canonry-contracts'
 import { createApiClient, type BrandMetricsDto, type GapAnalysisDto, type SourceBreakdownDto } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 
@@ -118,6 +118,8 @@ function printMetrics(data: BrandMetricsDto): void {
   }
 
   console.log(`  Overall: ${citedFigure(data.overall)}`)
+  const excludedLabel = excludedNoRetrievalLabel(data.overall)
+  if (excludedLabel !== null) console.log(`  ${excludedLabel}`)
   console.log(`  Trend:   ${data.trend}`)
   printWindowChange(data)
 

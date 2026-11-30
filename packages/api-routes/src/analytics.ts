@@ -8,7 +8,7 @@ import {
   effectiveDomains, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
-  prepareBrandMatchText, LATEST_RUN_ID, SOURCE_BREAKDOWN_COUNT_UNITS, RatioUnits, roundRatio,
+  prepareBrandMatchText, LATEST_RUN_ID, SOURCE_BREAKDOWN_COUNT_UNITS, RatioUnits, roundRatio, RetrievalStatuses,
 } from '@canonry/canonry-contracts'
 import type {
   BrandMetricsDto, CitationState, GapAnalysisDto, SourceBreakdownDto,
@@ -16,7 +16,7 @@ import type {
   SourceCategory, SourceCategoryCount, ProviderMetric, QueryChangeEvent, QueryClass,
   RankedSourceList, SourceRankEntry, SurfaceClass, SurfaceClassCount, ModelEvidenceState,
   ModelExposureWindow, ModelPointerChangeDisclosure, ModelServiceMismatch, ExecutionIdentityChangeEvent,
-  WindowChange, WindowRateChange,
+  WindowChange, WindowRateChange, RetrievalStatus,
 } from '@canonry/canonry-contracts'
 import { buildMentionShare, type MentionShareCompetitor } from '@canonry/canonry-intelligence'
 import { mentionShareCompetitors as mentionShareCompetitorsFor, projectQueryClassifier } from './mention-share-inputs.js'
@@ -1161,6 +1161,14 @@ interface SnapshotLike {
   citationState: CitationState
   resolvedMentioned: boolean
   answerText: string | null
+  /**
+   * Whether retrieval ran for the answer (`null` on rows stored before the
+   * field existed). Only an explicit `'not-used'` leaves the cited
+   * denominator; `null` / `unknown` / `not-applicable` stay in it, because
+   * they assert no absence — `unknown` means the response could not be
+   * judged, and `not-applicable` surfaces have no retrieval step to report.
+   */
+  retrievalStatus: RetrievalStatus | null
   /** Canonical observation time: the parent run's logical sweep timestamp. */
   runCreatedAt: string
   /**
@@ -1184,17 +1192,20 @@ interface SnapshotLike {
 
 function computeProviderMetric(snapshots: SnapshotLike[]): ProviderMetric {
   const total = snapshots.length
-  const cited = snapshots.filter(s => s.citationState === CitationStates.cited).length
-  const citationNotMeasured = snapshots.filter(s => !isCitationStateMeasured(s.citationState)).length
+  const eligible = snapshots.filter(s => s.retrievalStatus !== RetrievalStatuses['not-used'])
+  const excludedNoRetrieval = total - eligible.length
+  const cited = eligible.filter(s => s.citationState === CitationStates.cited).length
+  const citationNotMeasured = eligible.filter(s => !isCitationStateMeasured(s.citationState)).length
   const mentionedCount = snapshots.filter(s => s.resolvedMentioned).length
   return {
-    citationRate: citationRateOf(cited, total, citationNotMeasured),
+    citationRate: citationRateOf(cited, total, citationNotMeasured + excludedNoRetrieval),
     cited,
     total,
     citationNotMeasured,
-    citedTotal: total - citationNotMeasured,
+    citedTotal: total - citationNotMeasured - excludedNoRetrieval,
     mentionRate: total > 0 ? Math.round((mentionedCount / total) * 10000) / 10000 : 0,
     mentionedCount,
+    ...(excludedNoRetrieval > 0 ? { excludedNoRetrieval } : {}),
   }
 }
 
@@ -1210,8 +1221,8 @@ function citationRateOf(cited: number, total: number, citationNotMeasured: numbe
 }
 
 /** A bucket's citation base: its answers whose sources were checked. */
-function citationBase(bucket: Pick<TimeBucket, 'total' | 'citationNotMeasured'>): number {
-  return bucket.total - bucket.citationNotMeasured
+function citationBase(bucket: Pick<TimeBucket, 'total' | 'citationNotMeasured' | 'excludedNoRetrieval'>): number {
+  return bucket.total - bucket.citationNotMeasured - (bucket.excludedNoRetrieval ?? 0)
 }
 
 function computeBuckets(
@@ -1313,6 +1324,7 @@ function computeBuckets(
         queryCount,
         mentionRate: metric.mentionRate,
         mentionedCount: metric.mentionedCount,
+        ...(metric.excludedNoRetrieval !== undefined ? { excludedNoRetrieval: metric.excludedNoRetrieval } : {}),
         mentionShare: computeMentionShareBucketMetric(usable, mentionShareCompetitors, classificationAvailable),
         byProvider,
         modelEvidenceByProvider,

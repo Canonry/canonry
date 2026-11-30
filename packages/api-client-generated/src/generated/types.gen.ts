@@ -4894,6 +4894,7 @@ export type BrandMetricsDto = {
         queryCount: number;
         mentionRate: number;
         mentionedCount: number;
+        excludedNoRetrieval?: number;
         mentionShare: {
             scope: 'non-brand' | 'pooled';
             rate: number | null;
@@ -4909,6 +4910,7 @@ export type BrandMetricsDto = {
                 citedTotal?: number;
                 mentionRate: number;
                 mentionedCount: number;
+                excludedNoRetrieval?: number;
             };
         };
         modelEvidenceByProvider: {
@@ -4933,6 +4935,7 @@ export type BrandMetricsDto = {
         citedTotal?: number;
         mentionRate: number;
         mentionedCount: number;
+        excludedNoRetrieval?: number;
     };
     byProvider: {
         [key: string]: {
@@ -4943,6 +4946,7 @@ export type BrandMetricsDto = {
             citedTotal?: number;
             mentionRate: number;
             mentionedCount: number;
+            excludedNoRetrieval?: number;
         };
     };
     trend: 'improving' | 'declining' | 'stable';

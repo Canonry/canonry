@@ -32,7 +32,7 @@ export const VisibilityMetricModes = visibilityMetricModeSchema.enum
  */
 export const providerMetricSchema = z.object({
   /**
-   * `cited / (total - citationNotMeasured)`. Null when there are answers but
+   * `cited / (total - citationNotMeasured - excludedNoRetrieval)`. Null when there are answers but
    * none carries sources, so the citation was not measured; 0 with no answers.
    */
   citationRate: fraction().nullable(),
@@ -49,6 +49,14 @@ export const providerMetricSchema = z.object({
   citedTotal: z.number().int().nonnegative().optional(),
   mentionRate: fraction(),
   mentionedCount: z.number().int(),
+  /**
+   * Answers written with no web search (`retrievalStatus = 'not-used'`).
+   * They cite nothing by construction, so they leave the cited denominator
+   * rather than count as a searched miss; they remain in the mention
+   * denominator, since brand recall does not need search. Only set when
+   * nonzero, and only on frames that record retrieval status.
+   */
+  excludedNoRetrieval: z.number().int().nonnegative().optional(),
 })
 export type ProviderMetric = z.infer<typeof providerMetricSchema>
 
@@ -260,7 +268,7 @@ export const timeBucketSchema = z.object({
    * — surface that rather than implying a single reading.
    */
   sweepCount: z.number().int().nonnegative(),
-  /** `cited / (total - citationNotMeasured)`; null when no answer in the bucket carries sources. */
+  /** `cited / (total - citationNotMeasured - excludedNoRetrieval)`; null when no answer in the bucket carries sources. */
   citationRate: fraction().nullable(),
   cited: z.number().int(),
   /** Every answer in the bucket. The base of `mentionRate`. */
@@ -272,6 +280,14 @@ export const timeBucketSchema = z.object({
   queryCount: z.number().int(),
   mentionRate: fraction(),
   mentionedCount: z.number().int(),
+  /**
+   * Answers written with no web search (`retrievalStatus = 'not-used'`).
+   * They cite nothing by construction, so they leave the cited denominator
+   * rather than count as a searched miss; they remain in the mention
+   * denominator, since brand recall does not need search. Only set when
+   * nonzero, and only on frames that record retrieval status.
+   */
+  excludedNoRetrieval: z.number().int().nonnegative().optional(),
   mentionShare: mentionShareBucketMetricSchema,
   byProvider: z.record(z.string(), providerMetricSchema),
   /** Evidence from the exact normalized snapshots that produced each provider rate. */
