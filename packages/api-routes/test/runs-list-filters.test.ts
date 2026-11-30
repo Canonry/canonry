@@ -425,16 +425,18 @@ describe('project run history time and source evidence', () => {
       { id: 'before', projectId: ctx.projectId, kind: RunKinds['traffic-sync'], status: RunStatuses.failed, trigger: RunTriggers.manual, createdAt: '2026-10-01T03:59:59.999Z' },
       { id: 'boundary', projectId: ctx.projectId, kind: RunKinds['traffic-sync'], status: RunStatuses.failed, trigger: RunTriggers.scheduled, sourceId: 'source-sample', createdAt: '2026-10-01T04:00:00.000Z' },
       { id: 'probe', projectId: ctx.projectId, kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.probe, createdAt: '2026-10-01T04:00:01.000Z' },
+      { id: 'later', projectId: ctx.projectId, kind: RunKinds['traffic-sync'], status: RunStatuses.failed, trigger: RunTriggers.manual, createdAt: '2026-10-01T04:00:02.000Z' },
     ]).run()
     const all = await get<Array<{ id: string; sourceId?: string }>>('/api/v1/projects/runs-filter/runs')
-    expect(all.body.map(run => run.id)).toEqual(['before', 'boundary', 'probe'])
+    expect(all.body.map(run => run.id)).toEqual(['before', 'boundary', 'probe', 'later'])
     expect(all.body.find(run => run.id === 'probe')).not.toHaveProperty('sourceId')
     expect(all.body.find(run => run.id === 'boundary')?.sourceId).toBe('source-sample')
     const since = encodeURIComponent('2026-10-01T00:00:00-04:00')
     const filtered = await get<Array<{ id: string }>>(`/api/v1/projects/runs-filter/runs?since=${since}`)
     expect(filtered.status).toBe(200)
-    expect(filtered.body.map(run => run.id)).toEqual(['boundary', 'probe'])
-    const capped = await get<Array<{ id: string }>>(`/api/v1/projects/runs-filter/runs?since=${since}&kind=traffic-sync&status=failed&limit=1`)
+    expect(filtered.body.map(run => run.id)).toEqual(['boundary', 'probe', 'later'])
+    const until = encodeURIComponent('2026-10-01T06:00:00+02:00')
+    const capped = await get<Array<{ id: string }>>(`/api/v1/projects/runs-filter/runs?since=${since}&until=${until}&kind=traffic-sync&status=failed&limit=1`)
     expect(capped.body.map(run => run.id)).toEqual(['boundary'])
   })
 
