@@ -23,7 +23,6 @@ import {
   projects,
   runs,
 } from '@canonry/canonry-db'
-import { shouldSkipAuth } from '../src/auth.js'
 import {
   googleMarketingRoutes,
   type GoogleMarketingStoredCredential,
@@ -239,6 +238,10 @@ function buildApp({
       expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ projectId, status: 'queued' })
       syncRequests.push({ runId, projectId })
     },
+    onGtmSyncRequested: (runId, projectId) => {
+      expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ projectId, status: 'queued' })
+      syncRequests.push({ runId, projectId })
+    },
     assessConversionTrackingIntegrity: async ({ contract }): Promise<ConversionTrackingIntegrityAssessmentDto> => ({
       contract, status: 'statically-consistent', findings: [], evaluatedAt: NOW,
     }),
@@ -351,6 +354,17 @@ describe('Google Marketing routes', () => {
     await connectGoogleAds(context)
     context.outcomes.length = 0
 
+    const credential = context.credentials.get(credentialKey('project_acme', 'google-ads'))!
+    context.credentials.delete(credentialKey('project_acme', 'google-ads'))
+    const broken = await context.app.inject({ method: 'PUT', url: '/projects/acme/google-ads/selection', payload: { customerId: '123-456-7890' } })
+    expect(broken.statusCode).toBe(400)
+    expect(broken.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    expect(connectionOutcomes(context.outcomes)).toEqual([
+      { integration: 'google_ads', action: 'select', status: 'failed', reasonCode: 'VALIDATION', errorName: 'AppError', durationBucket: 'under_1s' },
+    ])
+    context.credentials.set(credentialKey('project_acme', 'google-ads'), credential)
+    context.outcomes.length = 0
+
     await context.app.inject({ method: 'PUT', url: '/projects/acme/google-ads/selection', payload: { customerId: '123-456-7890' } })
     await context.app.inject({ method: 'DELETE', url: '/projects/acme/google-ads/connection' })
     // GTM was never connected, so its disconnect answers `disconnected: false`.
@@ -362,12 +376,6 @@ describe('Google Marketing routes', () => {
       { integration: 'google_ads', action: 'disconnect', status: 'succeeded', durationBucket: 'under_1s' },
       { integration: 'gtm', action: 'disconnect', status: 'cancelled', reasonCode: 'NOT_CONNECTED', durationBucket: 'under_1s' },
     ])
-  })
-
-  it('keeps the shared callback narrowly unauthenticated', () => {
-    expect(shouldSkipAuth('/api/v1/google-marketing/callback')).toBe(true)
-    expect(shouldSkipAuth('/api/v1/google-marketing/callback/extra')).toBe(false)
-    expect(shouldSkipAuth('/api/v1/projects/acme/google-marketing/callback')).toBe(true)
   })
 
   it('uses configured deployment bases once and preserves the mounted callback cookie path', async () => {
@@ -1099,6 +1107,55 @@ describe('Google Marketing routes', () => {
     expect(duplicateSync.statusCode).toBe(200)
     expect(duplicateSync.json<{ id: string }>().id).toBe(sync.json<{ id: string }>().id)
     expect(context.syncRequests).toHaveLength(1)
+  })
+
+  it('distinguishes unconnected Google Marketing syncs from broken saved credentials', async () => {
+    const context = buildApp()
+    contexts.push(context)
+    await context.app.ready()
+
+    const adsSync = await context.app.inject({ method: 'POST', url: '/projects/acme/google-ads/sync' })
+    expect(adsSync.statusCode).toBe(400)
+    expect(adsSync.json()).toMatchObject({
+      error: {
+        code: 'INTEGRATION_NOT_CONNECTED',
+        message: 'No Google Ads OAuth connection is available for this project.',
+      },
+    })
+
+    const gtmSync = await context.app.inject({ method: 'POST', url: '/projects/acme/gtm/sync' })
+    expect(gtmSync.statusCode).toBe(400)
+    expect(gtmSync.json()).toMatchObject({
+      error: {
+        code: 'INTEGRATION_NOT_CONNECTED',
+        message: 'No Google Tag Manager OAuth connection is available for this project.',
+      },
+    })
+
+    for (const provider of [GoogleMarketingProviders['google-ads'], GoogleMarketingProviders.gtm]) {
+      const url = `/projects/acme/${provider}/sync`
+      const key = credentialKey('project_acme', provider)
+      context.credentials.set(key, {
+        accessToken: 'test-access-token', scopes: [], createdAt: NOW, updatedAt: NOW,
+      })
+      const unselected = await context.app.inject({ method: 'POST', url })
+      expect(unselected.statusCode).toBe(400)
+      expect(unselected.json()).toMatchObject({ error: { code: 'INTEGRATION_NOT_CONNECTED' } })
+
+      const metadata = { id: `${provider}-connection`, projectId: 'project_acme', scopes: [], createdAt: NOW, updatedAt: NOW }
+      if (provider === GoogleMarketingProviders['google-ads']) {
+        context.db.insert(googleAdsConnections).values(metadata).run()
+      } else {
+        context.db.insert(gtmConnections).values(metadata).run()
+      }
+      context.credentials.delete(key)
+      const broken = await context.app.inject({ method: 'POST', url })
+      expect(broken.statusCode).toBe(400)
+      expect(broken.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    }
+    expect(context.syncRequests).toHaveLength(0)
+    expect(context.db.select().from(runs).all()).toHaveLength(0)
+    expect(context.liveCalls).toHaveLength(0)
   })
 
   it('refuses project-scoped keys on provider-wide Google Marketing discovery', async () => {

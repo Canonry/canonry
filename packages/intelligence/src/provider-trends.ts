@@ -1,4 +1,4 @@
-import { CitationStates, percentOf, RetrievalStatuses, type RetrievalStatus } from '@canonry/canonry-contracts'
+import { CitationStates, isCitationStateMeasured, percentOf, RetrievalStatuses, type RetrievalStatus, type CitationState } from '@canonry/canonry-contracts'
 
 export interface ProviderTrendRun {
   id: string
@@ -9,14 +9,19 @@ export interface ProviderTrendSnapshot {
   provider: string
   model: string | null
   queryId: string
-  citationState: string
+  /** As read through `readCitationState`. */
+  citationState: CitationState
   /** Absent / null for rows written before retrieval was recorded: they stay in the cited denominator. */
   retrievalStatus?: RetrievalStatus | null
 }
 
 export interface ProviderTrendPoint {
-  /** Per-run citation rate as 0-100 at wire precision, for this (provider, model). */
-  rate: number
+  /**
+   * Per-run citation rate as 0-100 at wire precision, for this (provider,
+   * model), over the queries whose answers carry sources. Null when the run's
+   * answers from it carry none (citation not measured).
+   */
+  rate: number | null
   /** ISO timestamp of the run for tooltips / ordering. */
   createdAt: string
 }
@@ -29,14 +34,11 @@ export interface ProviderTrendPoint {
  * Pairs with `buildProviderScores` (current-run snapshot) to give the
  * dashboard a per-model row with both a headline score AND a trend chip.
  * A run with no snapshots for a (provider, model) contributes a 0-rate
- * point so the sparkline length matches across rows.
+ * point so the sparkline length matches across rows. A run whose answers from
+ * it all lack sources contributes a null point: not measured, never a 0.
  *
- * A run whose snapshots for a (provider, model) were all written with no
- * retrieval step (`retrievalStatus = 'not-used'`) likewise contributes a
- * 0-rate point: the run measured no searched citation for that key, the
- * same "no evidence" reading as a run with no snapshots. The headline row
- * from `buildProviderScores` carries the `excludedNoRetrieval` count, so
- * the loss is visible there rather than in the per-point rate.
+ * A run where that provider/model answered without searching also has a
+ * null point. The headline row carries the count in `excludedNoRetrieval`.
  *
  * The key shape `${provider}::${model ?? 'unknown'}` matches the key used
  * by `buildProviderScores` so the dashboard can zip them without re-deriving.
@@ -63,17 +65,22 @@ export function buildProviderTrends(
       // construction (#1161): it leaves the cited denominator rather than
       // counting as a searched miss. Rows that predate retrieval recording
       // stay in — an unobserved absence is not an observed one.
-      if (snap.retrievalStatus === RetrievalStatuses['not-used']) continue
       const key = providerKey(snap.provider, snap.model)
       const queryMap = perKey.get(key) ?? new Map<string, boolean>()
+      perKey.set(key, queryMap)
+      if (snap.retrievalStatus === RetrievalStatuses['not-used'] || !isCitationStateMeasured(snap.citationState)) continue
       if (!queryMap.has(snap.queryId)) queryMap.set(snap.queryId, false)
       if (snap.citationState === CitationStates.cited) queryMap.set(snap.queryId, true)
-      perKey.set(key, queryMap)
     }
     for (const key of keys) {
       const queryMap = perKey.get(key)
-      const cited = queryMap ? [...queryMap.values()].filter(Boolean).length : 0
-      const rate = percentOf(cited, queryMap?.size ?? 0) ?? 0
+      let rate: number | null = 0
+      if (queryMap && queryMap.size === 0) {
+        // Answered, but no answer carried sources: not measured, never a 0.
+        rate = null
+      } else if (queryMap) {
+        rate = percentOf([...queryMap.values()].filter(Boolean).length, queryMap.size)
+      }
       result.get(key)!.push({ rate, createdAt: run.createdAt })
     }
   }

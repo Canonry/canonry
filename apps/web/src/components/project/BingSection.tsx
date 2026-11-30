@@ -1,15 +1,16 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, RefreshCw, Zap } from 'lucide-react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  bingProjectSiteUrl,
   calendarDateRange,
-  describeError,
   formatPercent,
   formatRunErrorOneLine,
   formatTenthsMagnitude,
   RatioUnits,
   RunKinds,
   RunStatuses,
+  type BingConnectResponseDto,
   type BingSearchComparisonDto,
   type BingSiteSnapshotDto,
   type BingSiteSnapshotKind,
@@ -40,6 +41,7 @@ import { WriteButton } from '../shared/AccessControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
+import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { DataTablePagination, DataTableSearch, MiddleTruncatedText, useClientTable } from '../shared/DataTableControls.js'
 import { CHART_SERIES_COLORS, CHART_TONE, MultiAxisTrendChart, formatChartDateLabel, formatChartDateTick, type TrendChartSeries } from '../shared/ChartPrimitives.js'
 import { TrendCard, levelTrendChange, sharedLevelBasis, type TrendCardChange, type TrendCardFigure, type TrendCardGroup } from '../shared/TrendCard.js'
@@ -48,6 +50,7 @@ import { SitemapsCard } from './SitemapsCard.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { gscComparisonBasisText, gscTrendChange } from './GscSection.js'
 import { formatTimestamp } from '../../lib/format-helpers.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { GSC_STALE_MS } from '../../queries/query-client.js'
@@ -64,6 +67,7 @@ import {
   inspectBingSitemap,
   inspectBingUrl,
   isEmbed,
+  isPublicDemo,
   triggerBingSync,
   type ApiBingConnection,
   type ApiBingInspection,
@@ -219,7 +223,7 @@ function cellText(value: unknown, column: string): string {
 
 function BingFrame({ status, right, children }: { status?: ReactNode; right?: ReactNode; children: ReactNode }) {
   return (
-    <section className="page-section-divider">
+    <section className="page-section">
       <div className="section-head section-head-inline">
         <div>
           <h2>Bing Webmaster Tools</h2>
@@ -234,6 +238,10 @@ function BingFrame({ status, right, children }: { status?: ReactNode; right?: Re
 
 export function BingSection({ projectName, refreshNonce }: { projectName: string; refreshNonce: number }) {
   const queryClient = useQueryClient()
+  const { canWrite, isAdmin } = useAccount()
+  const canConnect = canWrite && !isEmbed() && !isPublicDemo()
+  const [connectedSites, setConnectedSites] = useState<{ project: string; sites: BingConnectResponseDto['availableSites'] }>()
+  const offeredSites = !isAdmin && canConnect && connectedSites?.project === projectName ? connectedSites.sites : undefined
   const status = useQuery({
     ...getApiV1ProjectsByNameBingStatusOptions({
       client: heyClient,
@@ -248,7 +256,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
       path: { name: projectName },
     }),
     staleTime: GSC_STALE_MS,
-    enabled: Boolean(connection?.connected && !connection.siteUrl),
+    enabled: Boolean(isAdmin && canConnect && connection?.connected && !connection.siteUrl),
   })
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [selectedSite, setSelectedSite] = useState('')
@@ -257,18 +265,27 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
   // The page-level refresh invalidates the Bing reads before bumping this; the
   // refetch here covers a status read that was not stale yet.
   useEffect(() => {
-    if (refreshNonce > 0) void status.refetch()
+    if (refreshNonce > 0) {
+      setConnectedSites(undefined)
+      void status.refetch()
+    }
   }, [refreshNonce])
 
   async function handleConnect() {
-    if (!apiKeyInput.trim()) return
+    if (!canConnect || (!isAdmin && !apiKeyInput.trim())) return
     setError(null)
     try {
-      await apiBingConnect(projectName, apiKeyInput.trim())
+      const result = await apiBingConnect(projectName, apiKeyInput.trim() || undefined)
+      if (!isAdmin) {
+        const projectSite = bingProjectSiteUrl(result.domain)
+        const eligible = result.availableSites.filter(site =>
+          site.verified && projectSite !== null && bingProjectSiteUrl(site.url) === projectSite)
+        setConnectedSites({ project: projectName, sites: eligible })
+      }
       setApiKeyInput('')
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
-      setError(describeError(e))
+      setError(extractErrorMessage(e))
     }
   }
 
@@ -276,21 +293,22 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
     setError(null)
     try {
       await apiBingDisconnect(projectName)
+      setConnectedSites(undefined)
       setSelectedSite('')
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
-      setError(describeError(e))
+      setError(extractErrorMessage(e))
     }
   }
 
   async function handleSetSite() {
-    if (!selectedSite) return
+    if (!canConnect || !selectedSite.trim()) return
     setError(null)
     try {
-      await apiBingSetSite(projectName, selectedSite)
+      await apiBingSetSite(projectName, selectedSite.trim())
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
-      setError(describeError(e))
+      setError(extractErrorMessage(e))
     }
   }
 
@@ -308,7 +326,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
     return (
       <BingFrame>
         <Card className="surface-card">
-          <p className="text-copy-14 text-negative">Could not load the Bing connection: {describeError(status.error)}</p>
+          <p className="text-copy-14 text-negative">Could not load the Bing connection: {extractErrorMessage(status.error)}</p>
           <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void status.refetch()}>
             Retry
           </Button>
@@ -323,12 +341,11 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
         <Card className="surface-card">
           <div className="section-head section-head-inline">
             <div>
-              <p className="eyebrow eyebrow-soft">Connection</p>
               <h3>Domain authorization</h3>
             </div>
             <ToneBadge tone="caution">Not connected</ToneBadge>
           </div>
-          {isEmbed() ? (
+          {!canConnect ? (
             <p className="text-copy-14 text-neutral">Bing Webmaster Tools is not connected for this project.</p>
           ) : (
             <>
@@ -337,20 +354,20 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
                 <label className="text-label-12 text-muted" htmlFor="bing-api-key">
                   API Key
                 </label>
-                <div className="mt-1 flex items-center gap-2">
+                <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-center">
                   <input
                     id="bing-api-key"
                     type="password"
-                    className="flex-1 rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                    placeholder="Bing Webmaster Tools API key"
+                    className="min-w-0 flex-1 rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
+                    placeholder={isAdmin ? 'Leave blank to use the key in Settings' : 'Bing Webmaster Tools API key'}
                     value={apiKeyInput}
                     onChange={(e) => setApiKeyInput(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void handleConnect()
                     }}
                   />
-                  <WriteButton size="sm" disabled={!apiKeyInput.trim()} onClick={asyncHandler(handleConnect)}>
-                    Connect
+                  <WriteButton size="sm" disabled={!isAdmin && !apiKeyInput.trim()} onClick={asyncHandler(handleConnect)}>
+                    {apiKeyInput.trim() || !isAdmin ? 'Connect' : 'Connect with saved key'}
                   </WriteButton>
                 </div>
                 <p className="mt-1 text-copy-14 text-secondary">
@@ -369,18 +386,18 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
   }
 
   if (!connection.siteUrl) {
-    const siteList = sites.data?.sites ?? []
+    const siteList = offeredSites ?? (isAdmin && canConnect ? sites.data?.sites : undefined) ?? []
+    const manualEntry = canConnect && !isAdmin && !offeredSites
     return (
       <BingFrame>
         <Card className="surface-card">
           <div className="section-head section-head-inline">
             <div>
-              <p className="eyebrow eyebrow-soft">Connection</p>
               <h3>Domain authorization</h3>
             </div>
             <div className="flex items-center gap-2">
               <ToneBadge tone="positive">Connected</ToneBadge>
-              {!isEmbed() && (
+              {canConnect && (
                 <WriteButton size="sm" variant="ghost" onClick={asyncHandler(handleDisconnect)}>
                   Disconnect
                 </WriteButton>
@@ -388,29 +405,43 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
             </div>
           </div>
           <div className="space-y-3">
-            <div className="material-base px-4 py-3">
+            <div>
               <div className="flex items-center gap-3">
                 <span className="h-2 w-2 rounded-full bg-positive-500" />
                 <span className="text-label-14 text-strong">Authorized for this project domain</span>
                 <span className="text-label-12 text-muted">{connection.domain}</span>
               </div>
               <p className="mt-2 text-copy-13 text-muted">
-                The API key is connected, but no Bing site is selected yet. Pick the verified site that should receive inspections and indexing requests.
+                The API key is connected, but no Bing site is selected yet. A verified site is required for inspections and indexing requests.
               </p>
             </div>
             <div className="grid gap-3 lg:grid-cols-2">
-              <div className="material-base p-3">
+              <div className="min-w-0">
                 <p className="text-label-12 normal-case text-muted">Registered domain</p>
                 <p className="mt-1 text-copy-14 text-strong">{connection.domain}</p>
               </div>
-              <div className="material-base p-3">
+              <div className="min-w-0">
                 <p className="text-label-12 normal-case text-muted">Last auth update</p>
                 <p className="mt-1 text-copy-14 text-strong">{connection.updatedAt ? formatTimestamp(connection.updatedAt) : '—'}</p>
               </div>
             </div>
-            <div className="material-base p-3">
+            <div>
               <p className="text-label-12 normal-case text-muted">Select site</p>
-              {siteList.length > 0 ? (
+              {!canConnect ? (
+                <p className="mt-3 text-copy-13 text-secondary">Ask a project administrator to select the verified site.</p>
+              ) : manualEntry ? (
+                <form className="mt-3 flex flex-col gap-2 lg:flex-row" onSubmit={asyncHandler(async (event: React.FormEvent) => {
+                  event.preventDefault()
+                  await handleSetSite()
+                })}>
+                  <input type="url" required aria-label="Verified Bing site URL" placeholder={bingProjectSiteUrl(connection.domain) ?? 'https://example.com/'}
+                    className="min-w-0 flex-1 rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong"
+                    value={selectedSite} onChange={event => setSelectedSite(event.target.value)} />
+                  <Button type="submit" size="sm" disabled={!selectedSite.trim()}>Set Site</Button>
+                </form>
+              ) : !offeredSites && sites.isError ? (
+                <p className="mt-3 text-copy-13 text-negative">{extractErrorMessage(sites.error)}</p>
+              ) : siteList.length > 0 ? (
                 <div className="mt-3 flex flex-col gap-2 lg:flex-row">
                   <select
                     aria-label="Bing site"
@@ -418,7 +449,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
                     value={selectedSite}
                     onChange={(e) => setSelectedSite(e.target.value)}
                   >
-                    <option value="">Select a site...</option>
+                    <option value="">Select a site…</option>
                     {siteList.map((s) => (
                       <option key={s.url} value={s.url}>
                         {s.url}
@@ -426,15 +457,11 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
                       </option>
                     ))}
                   </select>
-                  {!isEmbed() && (
-                    <WriteButton size="sm" disabled={!selectedSite} onClick={asyncHandler(handleSetSite)}>
-                      Set Site
-                    </WriteButton>
-                  )}
+                  <Button size="sm" disabled={!selectedSite} onClick={asyncHandler(handleSetSite)}>Set Site</Button>
                 </div>
               ) : (
                 <p className="mt-3 text-copy-13 text-muted">
-                  {sites.isPending
+                  {!offeredSites && sites.isPending
                     ? 'Loading sites…'
                     : 'No verified Bing sites are available yet. Verify the domain in Bing Webmaster Tools, then use the page-level refresh to reload everything.'}
                 </p>
@@ -466,6 +493,7 @@ function BingWorkspace({
   error: string | null
 }) {
   const [range, setRange] = useState<MetricsWindow>('30d')
+  const demo = isPublicDemo()
   const path = { name: projectName }
   const traffic = useQuery({
     ...getApiV1ProjectsByNameBingTrafficOptions({
@@ -475,17 +503,20 @@ function BingWorkspace({
     }),
     staleTime: GSC_STALE_MS,
     placeholderData: keepPreviousData,
+    enabled: !demo,
   })
   const site = useQuery({
     ...getApiV1ProjectsByNameBingSiteOptions({ client: heyClient, path }),
     staleTime: GSC_STALE_MS,
+    enabled: !demo,
   })
   const sitemaps = useQuery({
     ...getApiV1ProjectsByNameBingSitemapsOptions({ client: heyClient, path }),
     staleTime: GSC_STALE_MS,
+    enabled: !demo,
   })
 
-  const synced = Boolean(traffic.data?.latestAvailableDate || site.data?.syncedAt || sitemaps.data?.syncedAt)
+  const synced = !demo && Boolean(traffic.data?.latestAvailableDate || site.data?.syncedAt || sitemaps.data?.syncedAt)
   const loaded = !traffic.isPending && !site.isPending && !sitemaps.isPending
   // A failed read is not "never synced": say it failed, with a way to retry.
   const loadFailure = [traffic, site, sitemaps].find((read) => read.isError)?.error ?? null
@@ -537,7 +568,7 @@ function BingWorkspace({
             <p>
               <span className="text-secondary">Last auth update</span> <span className="text-strong">{connection.updatedAt ? formatTimestamp(connection.updatedAt) : '—'}</span>
             </p>
-            {!isEmbed() && (
+            {!isEmbed() && !demo && (
               <WriteButton size="sm" variant="ghost" onClick={asyncHandler(onDisconnect)}>
                 Disconnect
               </WriteButton>
@@ -549,9 +580,9 @@ function BingWorkspace({
       <div className="space-y-3">
         {error && <p className="text-copy-13 text-negative">{error}</p>}
 
-        {loaded && !synced && loadFailure ? (
+        {!demo && (loaded && !synced && loadFailure ? (
           <Card className="surface-card">
-            <p className="text-copy-14 text-negative">Could not load Bing data: {describeError(loadFailure)}</p>
+            <p className="text-copy-14 text-negative">Could not load Bing data: {extractErrorMessage(loadFailure)}</p>
             <Button
               type="button"
               variant="outline"
@@ -570,7 +601,7 @@ function BingWorkspace({
           <BingFirstSyncCard projectName={projectName} loadedAt={site.dataUpdatedAt} />
         ) : (
           <BingPerformanceCard projectName={projectName} siteUrl={siteUrl} range={range} onRangeChange={setRange} />
-        )}
+        ))}
         <BingIndexCard projectName={projectName} siteUrl={siteUrl} snapshots={site.data?.snapshots} />
         {synced && <BingSitemapsCard projectName={projectName} siteUrl={siteUrl} />}
         {synced && <BingDemandCard projectName={projectName} />}
@@ -627,7 +658,7 @@ function BingFirstSyncCard({ projectName, loadedAt }: { projectName: string; loa
     } catch (e) {
       addToast({
         title: 'Bing sync could not start',
-        detail: describeError(e),
+        detail: extractErrorMessage(e),
         tone: 'negative',
         dedupeKey: `bing:sync:${projectName}`,
         dedupeMode: 'replace',
@@ -710,7 +741,7 @@ function BingPerformanceCard({
   if (traffic.isPending) {
     body = <p className="mt-3 text-copy-14 text-secondary">Loading Bing search data…</p>
   } else if (traffic.isError || !data) {
-    body = <p className="mt-3 text-copy-14 text-negative">Could not load Bing search data: {describeError(traffic.error)}</p>
+    body = <p className="mt-3 text-copy-14 text-negative">Could not load Bing search data: {extractErrorMessage(traffic.error)}</p>
   } else {
     const positionValue = weekly.data?.totals?.avgImpressionPosition ?? null
     const positionChange = bingPositionChange(weekly.data?.comparison)
@@ -888,6 +919,7 @@ type SearchTab = 'queries' | 'pages'
 
 function BingSearchTable({ projectName, siteUrl, range }: { projectName: string; siteUrl: string; range: MetricsWindow }) {
   const [tab, setTab] = useState<SearchTab>('queries')
+  const tabsId = useId()
   const [search, setSearch] = useState('')
   // The filter settles once typing pauses, so each keystroke is not a read.
   const [filter, setFilter] = useState<string | undefined>(undefined)
@@ -953,20 +985,20 @@ function BingSearchTable({ projectName, siteUrl, range }: { projectName: string;
   return (
     <div className="mt-4">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-base">
-        <div className="flex gap-1" role="tablist" aria-label="Bing search rows">
-          {(['queries', 'pages'] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={tab === key}
-              className={`border-b-2 px-3 py-1.5 text-button-14 transition-colors ${tab === key ? 'border-mono-200 text-strong' : 'border-transparent text-muted hover:text-neutral'}`}
-              onClick={() => setTab(key)}
-            >
-              {key === 'queries' ? 'Queries' : 'Pages'}
-            </button>
-          ))}
-        </div>
+        <WorkspaceTabs
+          id={tabsId}
+          label="Bing search rows"
+          value={tab}
+          onChange={setTab}
+          className="flex gap-1"
+          tabClassName="border-b-2 px-3 py-1.5 text-button-14 transition-colors"
+          activeTabClassName="border-mono-200 text-strong"
+          inactiveTabClassName="border-transparent text-muted hover:text-neutral"
+          options={[
+            ['queries', 'Queries'],
+            ['pages', 'Pages'],
+          ]}
+        />
         <DataTableSearch
           className="mb-1.5 w-full sm:w-64"
           value={search}
@@ -975,9 +1007,10 @@ function BingSearchTable({ projectName, siteUrl, range }: { projectName: string;
           placeholder={tab === 'queries' ? 'Contains query…' : 'Contains page URL…'}
         />
       </div>
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} tabIndex={0}>
       {read.isError ? (
         <p className="mt-3 text-copy-14 text-negative">
-          Could not load Bing {tab}: {describeError(read.error)}
+          Could not load Bing {tab}: {extractErrorMessage(read.error)}
         </p>
       ) : (
         <div className="mt-2 overflow-x-auto">
@@ -1057,6 +1090,7 @@ function BingSearchTable({ projectName, siteUrl, range }: { projectName: string;
           itemLabel={tab}
           onPageChange={setPage}
         />
+      </div>
       </div>
     </div>
   )
@@ -1161,7 +1195,7 @@ function BingRowDetail({ projectName, siteUrl, range, tab, rowKey }: { projectNa
         {live && liveRead.isPending && <p className="text-copy-13 text-secondary">Asking Bing…</p>}
         {live && liveRead.isError && (
           <div className="flex flex-wrap items-center gap-2">
-            <InfoTooltip tone="caution" label="Bing refused this read" text={`${describeError(liveRead.error)} Nothing was stored.`} />
+            <InfoTooltip tone="caution" label="Bing refused this read" text={`${extractErrorMessage(liveRead.error)} Nothing was stored.`} />
             <Button type="button" variant="outline" size="sm" onClick={() => void liveRead.refetch()}>
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               Retry
@@ -1236,7 +1270,7 @@ function BingDemandCard({ projectName }: { projectName: string }) {
         )}
       </div>
       {demand.isError ? (
-        <p className="text-copy-14 text-negative">Could not load search demand: {describeError(demand.error)}</p>
+        <p className="text-copy-14 text-negative">Could not load search demand: {extractErrorMessage(demand.error)}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="data-table w-full text-label-14">
@@ -1337,6 +1371,7 @@ type IndexTab = 'not-indexed' | 'unknown' | 'indexed' | 'inspections' | 'crawl'
 
 function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: string; siteUrl: string; snapshots: readonly BingSiteSnapshotDto[] | undefined }) {
   const queryClient = useQueryClient()
+  const demo = isPublicDemo()
   const path = { name: projectName }
   const coverage = useQuery({
     ...getApiV1ProjectsByNameBingCoverageOptions({ client: heyClient, path }),
@@ -1356,8 +1391,10 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       query: { days: '30' },
     }),
     staleTime: GSC_STALE_MS,
+    enabled: !demo,
   })
   const [tab, setTab] = useState<IndexTab>('not-indexed')
+  const tabsId = useId()
   const [submitting, setSubmitting] = useState(false)
   const [inspectionUrl, setInspectionUrl] = useState('')
   const [inspectionResult, setInspectionResult] = useState<ApiBingInspection | null>(null)
@@ -1385,7 +1422,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       })
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
-      const message = describeError(e)
+      const message = extractErrorMessage(e)
       setError(message)
       addToast({
         title: 'Bing submission failed',
@@ -1407,7 +1444,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       setInspectionResult(result)
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
-      setError(describeError(e))
+      setError(extractErrorMessage(e))
     }
   }
 
@@ -1439,15 +1476,16 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
     { key: 'unknown', label: `Status unknown (${unknown.length})` },
     { key: 'indexed', label: `Indexed (${indexed.length})` },
     { key: 'inspections', label: `Inspections (${inspectionRows.length})` },
-    { key: 'crawl', label: 'Crawl by day' },
   ]
-  const showSubmit = !isEmbed() && (tab === 'not-indexed' || tab === 'unknown') && (tab === 'not-indexed' ? notIndexed.length : unknown.length) > 0
+  if (!demo) tabs.push({ key: 'crawl', label: 'Crawl by day' })
+  const showSubmit = !isEmbed() && !demo && (tab === 'not-indexed' || tab === 'unknown') && (tab === 'not-indexed' ? notIndexed.length : unknown.length) > 0
 
   return (
     <Card className="surface-card">
       <div className="section-head section-head-inline">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3>Index and crawl</h3>
+          <h3>{demo ? 'Index coverage' : 'Index and crawl'}</h3>
+          {demo && <InfoTooltip text="This demo includes saved index coverage and URL inspections." />}
           {latestCrawl && latestCrawl.crawlErrors > 0 && (
             <InfoTooltip
               tone="caution"
@@ -1464,28 +1502,25 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
         {coverageItems.length > 0 ? (
           <KpiRow label="Bing index coverage" items={coverageItems} />
         ) : (
-          <p className="text-copy-13 text-muted">No coverage data yet. Inspect URLs to build coverage data.</p>
+          <p className="text-copy-13 text-muted">{demo ? 'No saved coverage data.' : 'No coverage data yet. Inspect URLs to build coverage data.'}</p>
         )}
       </div>
 
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-b border-base">
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label="Bing index and crawl lists">
-          {tabs.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.key}
-              className={`border-b-2 px-3 py-1.5 text-button-14 transition-colors ${tab === t.key ? 'border-mono-200 text-strong' : 'border-transparent text-muted hover:text-neutral'}`}
-              onClick={() => {
-                setTab(t.key)
-                listTable.setPage(1)
-              }}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <WorkspaceTabs
+          id={tabsId}
+          label="Bing index and crawl lists"
+          value={tab}
+          onChange={(key) => {
+            setTab(key)
+            listTable.setPage(1)
+          }}
+          className="flex flex-wrap gap-1"
+          tabClassName="border-b-2 px-3 py-1.5 text-button-14 transition-colors"
+          activeTabClassName="border-mono-200 text-strong"
+          inactiveTabClassName="border-transparent text-muted hover:text-neutral"
+          options={tabs.map((t) => [t.key, t.label] as const)}
+        />
         {showSubmit && (
           <div className="mb-1.5 flex flex-wrap items-center gap-2">
             {quota && <span className="text-label-13 text-secondary">{quota.dailyQuota.toLocaleString()} submissions left today</span>}
@@ -1497,10 +1532,10 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       </div>
       {error && <p className="mt-2 text-copy-13 text-negative">{error}</p>}
 
-      <div className="mt-2 overflow-x-auto">
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${tab}`} tabIndex={0} className="mt-2 overflow-x-auto">
         {(tab === 'not-indexed' || tab === 'unknown' || tab === 'indexed') &&
           (() => {
-            const canSubmit = tab !== 'indexed' && !isEmbed()
+            const canSubmit = tab !== 'indexed' && !isEmbed() && !demo
             return (
               <table className="data-table w-full text-label-14">
                 <thead>
@@ -1551,7 +1586,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
 
         {tab === 'inspections' && (
           <div className="space-y-3 pt-2">
-            {!isEmbed() && (
+            {!isEmbed() && !demo && (
               <div className="flex flex-col gap-2 lg:flex-row">
                 <input
                   type="text"
@@ -1570,7 +1605,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
               </div>
             )}
             {inspectionResult && (
-              <div className="material-base space-y-1 p-3 text-label-13">
+              <div className="space-y-1 text-label-13">
                 <div className="text-label-13-strong text-strong">{inspectionResult.url}</div>
                 <div className="text-secondary">
                   In index: <span className={inspectionResult.inIndex ? 'text-positive' : 'text-negative'}>{inspectionResult.inIndex ? 'Yes' : 'No'}</span>
@@ -1710,7 +1745,7 @@ function BingSitemapsCard({ projectName, siteUrl }: { projectName: string; siteU
     } catch (e) {
       addToast({
         title: acceptedUrls.length > 0 ? `Bing took ${acceptedUrls.length} of ${urls.length}` : 'Bing did not take the sitemap',
-        detail: describeError(e),
+        detail: extractErrorMessage(e),
         tone: 'negative',
         dedupeKey: `bing:submit-sitemap:${projectName}`,
         dedupeMode: 'replace',
@@ -1735,7 +1770,7 @@ function BingSitemapsCard({ projectName, siteUrl }: { projectName: string; siteU
     } catch (e) {
       addToast({
         title: 'Sitemap check could not start',
-        detail: describeError(e),
+        detail: extractErrorMessage(e),
         tone: 'negative',
         dedupeKey: `bing:inspect-sitemap:${projectName}`,
         dedupeMode: 'replace',
@@ -1749,7 +1784,7 @@ function BingSitemapsCard({ projectName, siteUrl }: { projectName: string; siteU
     <SitemapsCard
       engine="Bing"
       data={coverage.isError ? null : coverage.isPending ? undefined : coverage.data.bing}
-      loadError={coverage.isError ? describeError(coverage.error) : null}
+      loadError={coverage.isError ? extractErrorMessage(coverage.error) : null}
       label={(url) => sitePath(url, siteUrl)}
       canSubmit={canWrite}
       onSubmit={submit}

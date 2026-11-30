@@ -1,4 +1,4 @@
-import { CitationStates, percentOf, RetrievalStatuses, type RetrievalStatus, type RunHistoryPointDto } from '@canonry/canonry-contracts'
+import { CitationStates, isCitationStateMeasured, percentOf, RetrievalStatuses, type RetrievalStatus, type CitationState, type RunHistoryPointDto } from '@canonry/canonry-contracts'
 
 export interface RunHistoryRun {
   id: string
@@ -8,7 +8,8 @@ export interface RunHistoryRun {
 
 export interface RunHistorySnapshot {
   queryId: string
-  citationState: string
+  /** As read through `readCitationState`. */
+  citationState: CitationState
   /** True when the project's brand or domain appeared in the AI answer text.
    *  Optional so legacy callers that only track citations still compile; a
    *  missing value counts as not-mentioned. */
@@ -38,6 +39,9 @@ export const DEFAULT_RUN_HISTORY_LIMIT = 12
  * does not need search. A query whose snapshots were all written with no
  * retrieval step leaves the citation population and is counted in
  * `excludedNoRetrieval`; rows that predate retrieval recording stay in.
+ * The citation rate is over the queries with at least one answer whose
+ * sources were checked; `citationNotMeasuredCount` counts the rest, and a run
+ * with none has a null citation rate. Mention stays over every query.
  */
 export function buildRunHistory(
   runs: readonly RunHistoryRun[],
@@ -63,14 +67,16 @@ export function buildRunHistory(
       // query either way. Only searched snapshots decide the citation side.
       if (snap.retrievalStatus === RetrievalStatuses['not-used']) continue
       queryChecked.add(snap.queryId)
+      if (!isCitationStateMeasured(snap.citationState)) continue
       if (!queryCited.has(snap.queryId)) queryCited.set(snap.queryId, false)
       if (snap.citationState === CitationStates.cited) queryCited.set(snap.queryId, true)
     }
     const totalCount = queryMentioned.size
     const citedTotalCount = queryCited.size
-    const excludedNoRetrieval = totalCount - citedTotalCount
+    const excludedNoRetrieval = totalCount - queryChecked.size
+    const citationNotMeasuredCount = queryChecked.size - citedTotalCount
     const citedCount = [...queryCited.values()].filter(Boolean).length
-    const citationRate = percentOf(citedCount, citedTotalCount) ?? 0
+    const citationRate = totalCount === 0 ? 0 : percentOf(citedCount, citedTotalCount)
     const mentionedCount = [...queryMentioned.values()].filter(Boolean).length
     const mentionRate = percentOf(mentionedCount, totalCount) ?? 0
     return {
@@ -78,6 +84,7 @@ export function buildRunHistory(
       createdAt: run.createdAt,
       citedCount,
       totalCount,
+      citationNotMeasuredCount,
       citationRate,
       mentionedCount,
       mentionRate,

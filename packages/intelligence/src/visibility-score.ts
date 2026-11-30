@@ -1,10 +1,11 @@
-import { CitationStates, formatPercent, percentOf, RetrievalStatuses, type RetrievalStatus, type ScoreSummaryDto } from '@canonry/canonry-contracts'
+import { CitationStates, formatPercent, isCitationStateMeasured, percentOf, RetrievalStatuses, type RetrievalStatus, type CitationState, type ScoreSummaryDto } from '@canonry/canonry-contracts'
 import { scoreTone } from './score-tones.js'
 
 export interface VisibilityScoreSnapshot {
   queryId: string
   provider: string
-  citationState: string
+  /** As read through `readCitationState`. */
+  citationState: CitationState
   /** Absent / null for rows written before retrieval was recorded: they stay in the cited denominator. */
   retrievalStatus?: RetrievalStatus | null
 }
@@ -43,6 +44,9 @@ export interface VisibilityScoreOptions {
  * (`retrievalStatus` null / absent) are NOT excluded — an unobserved
  * absence is not an observed one. A query with at least one searched
  * snapshot stays in, cited when any searched snapshot is cited.
+ * Only answers whose sources were checked count. A query none of whose
+ * answers carries sources (an engine without web access) is left out of the
+ * denominator, and with no such query the gauge reads "Not measured".
  */
 export function buildVisibilityScore(
   snapshots: readonly VisibilityScoreSnapshot[],
@@ -69,12 +73,28 @@ export function buildVisibilityScore(
     // query either way. Only searched snapshots decide the query.
     if (snap.retrievalStatus === RetrievalStatuses['not-used']) continue
     queryChecked.add(snap.queryId)
+    if (!isCitationStateMeasured(snap.citationState)) continue
     if (!queryCited.has(snap.queryId)) queryCited.set(snap.queryId, false)
     if (snap.citationState === CitationStates.cited) queryCited.set(snap.queryId, true)
   }
   const allQueryIds = new Set(snapshots.map(s => s.queryId))
   const excludedNoRetrieval = allQueryIds.size - queryChecked.size
   const totalCount = queryCited.size
+  const notMeasuredCount = queryChecked.size - totalCount
+
+  if (totalCount === 0 && notMeasuredCount > 0) {
+    return {
+      ...(excludedNoRetrieval > 0 ? { excludedNoRetrieval } : {}),
+      label: 'Citation Coverage',
+      value: 'Not measured',
+      delta: `${notMeasuredCount} ${notMeasuredCount === 1 ? 'query' : 'queries'} without sources`,
+      tone: 'neutral',
+      description: 'Your engines return no sources, so whether they cite your domain is not measured.',
+      tooltip,
+      trend: [],
+    }
+  }
+
   const citedCount = [...queryCited.values()].filter(Boolean).length
 
   if (totalCount === 0) {
@@ -100,13 +120,16 @@ export function buildVisibilityScore(
   const isPartialProviderRun =
     options.configuredApiProviders.length > 1
     && runApiProviderCount < options.configuredApiProviders.length
+  const notMeasuredNote = notMeasuredCount > 0
+    ? ` ${notMeasuredCount} more ${notMeasuredCount === 1 ? 'query has' : 'queries have'} only answers without sources, so ${notMeasuredCount === 1 ? 'its' : 'their'} citation is not measured.`
+    : ''
 
   return {
     label: 'Citation Coverage',
     value: formatPercent(citedCount / totalCount),
     delta: `${citedCount} of ${totalCount} queries cited`,
     tone: isPartialProviderRun ? 'caution' : scoreTone(score),
-    description: `${citedCount} of ${totalCount} tracked queries found your domain in at least one AI answer engine.`,
+    description: `${citedCount} of ${totalCount} tracked queries found your domain in at least one AI answer engine.${notMeasuredNote}`,
     tooltip,
     trend: [],
     progress: score,

@@ -1,6 +1,8 @@
 import {
   CitationStates,
   RetrievalStatuses,
+  isCitationStateMeasured,
+  type CitationState,
   type MetricTone,
   type MovementComparisonDto,
   type MovementSummaryDto,
@@ -9,7 +11,8 @@ import {
 
 export interface MovementSummarySnapshot {
   queryId: string
-  citationState: string
+  /** As read through `readCitationState`. */
+  citationState: CitationState
   answerMentioned?: boolean | null
   /** Absent / null for rows written before retrieval was recorded: they stay in the cited denominator. */
   retrievalStatus?: RetrievalStatus | null
@@ -33,16 +36,9 @@ type SignalPredicate = (snapshot: MovementSummarySnapshot) => boolean
  *
  * When both sweeps exist, only query IDs present in both baskets participate.
  * Added or removed queries belong to `buildMovementComparison`; they must not
- * masquerade as citation gains or losses.
- *
- * An answer the provider wrote with no retrieval step at all
- * (`retrievalStatus = 'not-used'`) cites nothing by construction, so a query
- * whose snapshots in a run are all unsearched cannot be judged to have
- * gained or lost citation in that run: it leaves the comparable cohort
- * rather than reporting a false `lost` (a query cited last run and
- * unsearched this run is not a regression), and is counted in
- * `excludedNoRetrieval`. Rows that predate retrieval recording stay in —
- * an unobserved absence is not an observed one.
+ * masquerade as citation gains or losses. For citation, a query is in a
+ * basket only through an answer whose sources were checked: an answer without
+ * sources observed nothing, so it can neither gain nor lose a citation.
  */
 export function buildMovementSummary(
   currentSnapshots: readonly MovementSummarySnapshot[],
@@ -54,7 +50,7 @@ export function buildMovementSummary(
     previousSnapshots,
     snapshot => snapshot.citationState === CitationStates.cited,
     options,
-    snapshot => snapshot.retrievalStatus !== RetrievalStatuses['not-used'],
+    snapshot => snapshot.retrievalStatus !== RetrievalStatuses['not-used'] && isCitationStateMeasured(snapshot.citationState),
   )
   const excludedNoRetrieval = countUnjudgeableComparable(currentSnapshots, previousSnapshots)
   return excludedNoRetrieval > 0 ? { ...result, excludedNoRetrieval } : result

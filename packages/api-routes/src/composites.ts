@@ -21,6 +21,8 @@ import { SentimentService, type SentimentServiceOptions } from './sentiment-serv
 import { buildMentionShareInputs } from './mention-share-inputs.js'
 import {
   CitationStates,
+  isCitationStateMeasured,
+  readCitationState,
   competitorAutoAliasNames,
   formatPercent,
   PROJECT_OVERVIEW_QUERY_CLASS_SCOPE,
@@ -84,9 +86,11 @@ import {
   providerKey,
   type SuggestedQueryGscRow,
 } from '@canonry/canonry-intelligence'
-import { notProbeRun, resolveProject } from './helpers.js'
-import { compareInsightsForTriage } from './intelligence.js'
+import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
+import { compareInsightsForTriage, mapHealthSnapshotRow } from './intelligence.js'
+import { buildOverviewWhatChanged } from './overview-what-changed.js'
 import { runAdmissionState } from './run-queue.js'
+import { readOverviewVisibility } from './visibility-report.js'
 import {
   mergeGscQueryTotalsWithFallback, readGscQueryDailyFallbackRows, readGscQueryDailyRows,
   readLatestGscDataDate, resolveGscWindowDays,
@@ -152,7 +156,12 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     const allRuns = allRunsRaw.filter(r => runMatchesFilters(r, filterLocation, sinceIso))
     const totalRuns = allRuns.length
 
-    const visibilityRuns = allRuns.filter(r => r.kind === RunKinds['answer-visibility'])
+    // Whole-project sweeps only. A spot check (a list of queries, or a slice
+    // of a plan) is a real observation of what it asked, but drawing it as a
+    // trend point or picking it as the latest/previous sweep would report a
+    // 2-query check as the whole basket. It still counts in `latestRun`,
+    // `totalRuns`, run status, and What changed's runs in progress.
+    const visibilityRuns = allRuns.filter(r => r.kind === RunKinds['answer-visibility'] && !isScopedRun(r))
     const completedVisRuns = visibilityRuns.filter(
       r => r.status === RunStatuses.completed || r.status === RunStatuses.partial,
     )
@@ -186,14 +195,17 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       ? { totalRuns, run: summarizeRun(latestRunRow), admission, manualAdmission }
       : { totalRuns: 0, run: null, admission, manualAdmission }
 
+    // A spot check writes a health row for its slice; the headline stays on
+    // the latest sweep's. A legacy row with no run joins nulls and passes.
     const healthRow = app.db
-      .select()
+      .select({ health: healthSnapshots })
       .from(healthSnapshots)
-      .where(eq(healthSnapshots.projectId, project.id))
+      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
+      .where(and(eq(healthSnapshots.projectId, project.id), notScopedRun()))
       .orderBy(desc(healthSnapshots.createdAt))
       .limit(1)
-      .get()
-    const health: HealthSnapshotDto | null = healthRow ? mapHealthRow(healthRow) : null
+      .get()?.health
+    const health: HealthSnapshotDto | null = healthRow ? mapHealthSnapshotRow(healthRow) : null
 
     const insightRows = app.db
       .select()
@@ -329,7 +341,10 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     )
     const providerScores: ProjectOverviewProviderScoreDto[] = providerScoresBase.map(score => {
       const trend = providerTrends.get(providerKey(score.provider, score.model)) ?? []
-      return trend.length > 1 ? { ...score, trend: trend.map(p => p.rate) } : score
+      // A run whose answers from this engine carried no sources measured
+      // nothing; it is left out of the sparkline rather than drawn as 0.
+      const rates = trend.flatMap(p => p.rate === null ? [] : [p.rate])
+      return rates.length > 1 ? { ...score, trend: rates } : score
     })
     const overviewCompetitors: ProjectOverviewCompetitorDto[] = buildOverviewCompetitors(
       trackedLatest,
@@ -348,14 +363,43 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // the cross-run trends are assembled here at the composite — each tracking
     // its own signal (mention = answer-text, visibility = cited source).
     scores.mention.trend = runHistory.map(p => p.mentionRate)
-    scores.visibility.trend = runHistory.map(p => p.citationRate)
+    // Runs with no answer carrying sources have no citation rate to plot.
+    scores.visibility.trend = runHistory.flatMap(p => p.citationRate === null ? [] : [p.citationRate])
     const suggestedQueries: SuggestedQueriesSummaryDto = buildSuggestedQueriesFromGsc(
       app,
       project.id,
       projectQueries.map(q => q.query),
     )
 
+    // One canonical read keeps the collection and detailed report on the same
+    // frozen identities, completed sweep, class split, and missing-answer rules.
+    // On an Advanced project it also hands What changed the sweep it selected
+    // and the one before it.
+    const { report: coverage, advanced } = readOverviewVisibility(app.db, project, {
+      queryClass: 'all',
+      limit: 1,
+      ...(filterLocation ? { location: filterLocation } : {}),
+      ...(sinceIso ? { from: sinceIso } : {}),
+    })
+    const whatChanged = buildOverviewWhatChanged(app.db, {
+      project,
+      runs: allRuns,
+      latestSweep: latestVisRunGroup,
+      advanced,
+      location: coverage.selection.location,
+      since: sinceIso,
+    })
     const result: ProjectOverviewDto = {
+      mentionCoverage: {
+        selection: coverage.selection,
+        populations: coverage.populations.map(({ queryClass, summary }) => ({
+          queryClass,
+          queryCount: summary.queryCount,
+          answerCount: summary.answerCount,
+          mentionCoverage: summary.mentionCoverage,
+          citationCoverage: summary.citationCoverage,
+        })),
+      },
       project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
       latestRun,
       health,
@@ -376,6 +420,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       competitors: overviewCompetitors,
       providerScores,
       attentionItems,
+      whatChanged,
       runHistory,
       suggestedQueries,
       ...(sentiment ? { sentiment: sentiment.overview(project.id, latestVisRunGroup.map(run => run.id), filterLocation ?? undefined) } : {}),
@@ -412,6 +457,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
         provider: querySnapshots.provider,
         model: querySnapshots.model,
         citationState: querySnapshots.citationState,
+        retrievalStatus: querySnapshots.retrievalStatus,
         answerText: querySnapshots.answerText,
         citedDomains: querySnapshots.citedDomains,
         citedUrls: querySnapshots.citedUrls,
@@ -576,8 +622,8 @@ function loadSnapshotsByRunIds(
       provider: querySnapshots.provider,
       model: querySnapshots.model,
       citationState: querySnapshots.citationState,
-      answerMentioned: querySnapshots.answerMentioned,
       retrievalStatus: querySnapshots.retrievalStatus,
+      answerMentioned: querySnapshots.answerMentioned,
       mentionIdentity: querySnapshots.mentionIdentity,
       answerText: querySnapshots.answerText,
       rawResponse: querySnapshots.rawResponse,
@@ -619,7 +665,7 @@ function loadSnapshotsByRunIds(
       archived,
       provider: row.provider,
       model: row.model,
-      citationState: row.citationState as CitationState,
+      citationState: readCitationState(row),
       answerMentioned: row.answerMentioned,
       retrievalStatus: row.retrievalStatus,
       mentionIdentity: row.mentionIdentity,
@@ -653,6 +699,7 @@ function summarizeFromSnapshots(
       citedQueries: 0,
       notCitedQueries: 0,
       citedRate: 0,
+      citationNotMeasuredQueries: 0,
       mentionedQueries: 0,
       notMentionedQueries: 0,
       mentionRate: 0,
@@ -668,35 +715,36 @@ function summarizeFromSnapshots(
   // miss. The mention figures still read every query — brand recall does
   // not need search. Rows that predate retrieval recording stay in.
   const checkedSnapshots = snapshots.filter(snap => snap.retrievalStatus !== RetrievalStatuses['not-used'])
-  const { totalQueries: citedTotalQueries, citedQueries: citedCheckedQueries } = summarizeObservedQueryCounts(checkedSnapshots)
-  const excludedNoRetrieval = totalQueries - citedTotalQueries
-  const perProvider = new Map<string, { cited: number; total: number; excludedNoRetrieval: number }>()
+  const { totalQueries: searchedQueries, citedQueries: citedCheckedQueries, citationNotMeasuredQueries = 0 } = summarizeObservedQueryCounts(checkedSnapshots)
+  const excludedNoRetrieval = totalQueries - searchedQueries
+  const citedTotalQueries = searchedQueries - citationNotMeasuredQueries
+  const perProvider = new Map<string, { cited: number; total: number; citationNotMeasured: number; excludedNoRetrieval: number }>()
   for (const snap of snapshots) {
-    const bucket = perProvider.get(snap.provider) ?? { cited: 0, total: 0, excludedNoRetrieval: 0 }
+    const bucket = perProvider.get(snap.provider) ?? { cited: 0, total: 0, citationNotMeasured: 0, excludedNoRetrieval: 0 }
     if (snap.retrievalStatus === RetrievalStatuses['not-used']) {
       bucket.excludedNoRetrieval += 1
     } else {
       bucket.total += 1
+      if (!isCitationStateMeasured(snap.citationState)) bucket.citationNotMeasured += 1
       if (snap.citationState === CitationStates.cited) bucket.cited += 1
     }
     perProvider.set(snap.provider, bucket)
   }
 
   const notCitedQueries = citedTotalQueries - citedCheckedQueries
-  const citedRate = citedTotalQueries === 0 ? 0 : Number((citedCheckedQueries / citedTotalQueries).toFixed(4))
+  const citedRate = citedTotalQueries === 0 ? null : Number((citedCheckedQueries / citedTotalQueries).toFixed(4))
 
   const notMentionedQueries = totalQueries - mentionedQueries
   const mentionRate = totalQueries === 0 ? 0 : Number((mentionedQueries / totalQueries).toFixed(4))
 
   const providers: ProjectOverviewProviderEntryDto[] = [...perProvider.entries()]
-    .map(([provider, { cited, total, excludedNoRetrieval: providerExcluded }]) => ({
+    .map(([provider, { cited, total, citationNotMeasured, excludedNoRetrieval }]) => ({
       provider,
       cited,
       total,
-      citedRate: total === 0 ? 0 : Number((cited / total).toFixed(4)),
-      // Present only when nonzero, so a smaller cited denominator is always
-      // visible next to the rate it shrank.
-      ...(providerExcluded > 0 ? { excludedNoRetrieval: providerExcluded } : {}),
+      citationNotMeasured,
+      ...(excludedNoRetrieval > 0 ? { excludedNoRetrieval } : {}),
+      citedRate: total === citationNotMeasured ? null : Number((cited / (total - citationNotMeasured)).toFixed(4)),
     }))
     .sort((a, b) => a.provider.localeCompare(b.provider))
 
@@ -710,6 +758,7 @@ function summarizeFromSnapshots(
       // basket, so a smaller cited denominator is always visible next to
       // the rate it shrank.
       ...(excludedNoRetrieval > 0 ? { citedTotalQueries, excludedNoRetrieval } : {}),
+      citationNotMeasuredQueries,
       mentionedQueries,
       notMentionedQueries,
       mentionRate,
@@ -733,6 +782,9 @@ function summarizeTransitionsFromSnapshots(
       // must not read as a transition either way. Rows that predate
       // retrieval recording stay in.
       if (s.retrievalStatus === RetrievalStatuses['not-used']) continue
+      // An answer without sources observed nothing about citation, so it can
+      // neither gain nor lose one; a query only it answered is absent here.
+      if (!isCitationStateMeasured(s.citationState)) continue
       const cited = s.citationState === CitationStates.cited
       if (!m.has(s.queryId) || cited) m.set(s.queryId, cited)
     }
@@ -1053,34 +1105,6 @@ function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
   }
 }
 
-function mapHealthRow(r: typeof healthSnapshots.$inferSelect): HealthSnapshotDto {
-  // Coalesce legacy provider entries (written before v80, no mention keys) to 0.
-  const providerBreakdown: HealthSnapshotDto['providerBreakdown'] = {}
-  for (const [provider, entry] of Object.entries(r.providerBreakdown)) {
-    providerBreakdown[provider] = {
-      citedRate: entry.citedRate,
-      mentionRate: entry.mentionRate ?? 0,
-      cited: entry.cited,
-      mentioned: entry.mentioned ?? 0,
-      total: entry.total,
-    }
-  }
-  return {
-    id: r.id,
-    projectId: r.projectId,
-    runId: r.runId ?? null,
-    overallCitedRate: Number(r.overallCitedRate),
-    // Legacy rows (persisted before v80) have NULL mention columns → 0.
-    overallMentionRate: r.overallMentionRate == null ? 0 : Number(r.overallMentionRate),
-    totalPairs: r.totalPairs,
-    citedPairs: r.citedPairs,
-    mentionedPairs: r.mentionedPairs ?? 0,
-    providerBreakdown,
-    createdAt: r.createdAt,
-    status: 'ready',
-  }
-}
-
 function formatProject(row: typeof projects.$inferSelect, negativeReviewMaxStars: number | null): ProjectDto {
   return {
     id: row.id,
@@ -1103,6 +1127,7 @@ function formatProject(row: typeof projects.$inferSelect, negativeReviewMaxStars
     autoExtractBacklinks: row.autoExtractBacklinks,
     negativeReviewMaxStars,
     siteAuditMaxPages: row.siteAuditMaxPages ?? null,
+    siteAuditDomains: row.siteAuditDomains,
     competitorAutoAliases: row.competitorAutoAliases,
     configSource: row.configSource,
     configRevision: row.configRevision,
@@ -1119,7 +1144,8 @@ function buildSnapshotHit(
     queryText: string | null
     provider: string
     model: string | null
-    citationState: string
+    citationState: CitationState
+    retrievalStatus: RetrievalStatus | null
     answerText: string | null
     citedDomains: string[]
     citedUrls: string[] | null
@@ -1159,7 +1185,7 @@ function buildSnapshotHit(
     query,
     provider: row.provider,
     model: row.model,
-    citationState: row.citationState as CitationState,
+    citationState: readCitationState(row),
     matchedField,
     snippet,
     createdAt: row.createdAt,
