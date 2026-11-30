@@ -3,7 +3,7 @@ import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { ANALYTICS_READ_CAPABILITY, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, notFound, forbidden, quotaExceeded, providerError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { ANALYTICS_READ_CAPABILITY, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, internalError, integrationNotConnected, notFound, forbidden, quotaExceeded, providerError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -985,6 +985,18 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       throw validationError(`Invalid "only" value "${only}". Must be one of: ${gaSyncOnlySchema.options.join(', ')}`)
     }
 
+    const outcome = startRouteOutcome(app, FeatureNames.ga4, 'sync')
+    const serviceAccount = opts.ga4CredentialStore?.getConnection(project.name)
+    const oauth = opts.googleConnectionStore?.getConnection(project.canonicalDomain, 'ga4')
+    if (!serviceAccount && !oauth) {
+      const auth = opts.ga4CredentialStore ? undefined : opts.getGoogleAuthConfig?.()
+      if (opts.ga4CredentialStore || (opts.googleConnectionStore && auth?.clientId && auth.clientSecret)) {
+        const error = integrationNotConnected('No GA4 connection found. Run "canonry ga connect <project>" first.')
+        outcome.report({ status: OutcomeStatuses.failed, ...classifyOutcomeError(error) })
+        throw error
+      }
+    }
+
     // Foundation (traffic snapshots + aggregate summary) always syncs — share
     // metrics depend on a denominator that covers the same window as the
     // social/AI numerators. The `only` flag controls which channel
@@ -1017,7 +1029,6 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       createdAt: startedAt,
     }).run()
 
-    const outcome = startRouteOutcome(app, FeatureNames.ga4, 'sync')
     let credentialsResolved = false
     // The first measurement component that failed outright; the sync still completes.
     let componentFailure: { error: unknown } | undefined
@@ -1572,12 +1583,22 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     } catch (e) {
       const msg = describeError(e)
       gaLog('error', 'sync.fetch-failed', { projectId: project.id, runId, error: msg })
-      app.db.update(runs)
+      const saved = app.db.update(runs)
         .set({ status: RunStatuses.failed, error: msg, finishedAt: new Date().toISOString() })
         .where(eq(runs.id, runId))
-        .run()
+        .run().changes === 1
       outcome.report({ status: OutcomeStatuses.failed, ...ga4SyncFailure(e, credentialsResolved, opts, project) })
-      throw e
+      if (!saved) throw e
+      if (e instanceof AppError) {
+        throw new AppError(e.code, e.message, e.statusCode, { ...e.details, runId })
+      }
+      const error = asRecord(e)
+      const httpStatus = error?.statusCode ?? error?.status ?? 500
+      if (typeof httpStatus === 'number' && httpStatus >= 400 && httpStatus < 500) throw e
+      // Match the global handler's safe unexpected-error response; only the
+      // persisted run identity crosses this boundary, never provider detail.
+      app.log.error(e)
+      throw internalError('An unexpected error occurred', { runId })
     }
   })
 

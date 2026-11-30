@@ -24,11 +24,11 @@ export interface DataRefreshClient {
   triggerGoogleAdsSync(project: string): Promise<unknown>
   /** Queues bounded, read-only Google Tag Manager evidence collection. */
   triggerGtmSync(project: string): Promise<unknown>
-  /** Newest failed run of a kind within the inclusive ISO window, or null. Only the run's identity and stored error are read. */
-  latestFailedRun(project: string, kind: RunKind, since: string, until: string): Promise<FailedRunSummary | null>
+  /** Read the exact saved failure from a sync response, scoped to its project and kind. */
+  failedRun(project: string, kind: RunKind, runId: string): Promise<FailedRunSummary | null>
 }
 
-/** The newest failed run of a kind, as a scheduled refresh needs it: its id, its stored error (already parsed), and when it was created. */
+/** The exact failed run a sync response named: its id, parsed stored error, and creation time. */
 export interface FailedRunSummary {
   id: string
   error: RunErrorDto | null
@@ -108,19 +108,22 @@ function runErrorText(error: RunErrorDto | null): string {
 }
 
 /**
- * The newest failed run of this refresh, or null. Best-effort: a lookup that
- * throws, or a run created outside the refresh's own window, reads as no run.
+ * Read only the saved run named by this response. Missing receipts and failed
+ * lookups leave the original error intact; another run never substitutes.
  */
-async function latestFailedRunInWindow(
+async function failedRunInWindow(
   client: DataRefreshClient,
   projectName: string,
   kind: RunKind,
+  reason: unknown,
   startedAt: Date,
   finishedAt: Date,
 ): Promise<FailedRunSummary | null> {
+  const runId = asRecord(asRecord(reason)?.details)?.runId
+  if (typeof runId !== 'string' || runId.length === 0) return null
   let run: FailedRunSummary | null
   try {
-    run = await client.latestFailedRun(projectName, kind, startedAt.toISOString(), finishedAt.toISOString())
+    run = await client.failedRun(projectName, kind, runId)
   } catch {
     return null
   }
@@ -192,7 +195,7 @@ export async function refreshAllIntegrations(
       const message = describeError(reason)
       // A synchronous sync that failed server-side names the run it failed in.
       if (completion === 'synchronous' && isServerError(reason)) {
-        const run = await latestFailedRunInWindow(client, projectName, kind, now, finishedAt)
+        const run = await failedRunInWindow(client, projectName, kind, reason, now, finishedAt)
         if (run) {
           log.warn('integration.refresh-failed', { projectName, integration, error: message, runId: run.id, runError: runErrorText(run.error) })
           continue
