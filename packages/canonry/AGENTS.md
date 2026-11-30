@@ -158,8 +158,9 @@ Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `project setup <project>` (`src/commands/project-setup.ts`) and MCP `canonry_project_setup` read the stored-only `/projects/:name/setup`: both setup tracks (the Agent Readiness audit scan and the AI Visibility check) and the server's `nextAction`. JSON (and JSONL) is the DTO unchanged. Text prints one row per track and a `Next:` line naming the real `cnry` command for `nextAction`; result lines keep non-brand and branded counts apart, and a project with no class prints one line labelled pooled. Never derive a track's state or the next step in the CLI: they are the server's. An unknown project exits 1, an unreachable or failing server exits 2.
 
 `run list <project>` aliases `runs <project>` with one handler and option table.
-The optional `--since` forwards an inclusive timestamp without imposing a default
-window or limit. Both forms include probes; traffic rows expose stored `sourceId`.
+The optional `--since` and `--until` forward inclusive creation-time bounds, as
+MCP `canonry_runs_list` does, without imposing a default window or limit. Both
+forms include probes; traffic rows expose stored `sourceId`.
 With no project positional, `run list` retains the sweep of a project named `list`.
 
 ### Command output
@@ -538,7 +539,7 @@ Bing coverage uses `abortOnError` to stop on the first account throttle that sur
 
 ### Data refresh
 
-`src/data-refresh.ts`: `refreshAllIntegrations` fires GSC + Bing + GA + GBP + ads syncs for a project via the in-process API client, `Promise.allSettled` for per-integration isolation. Wired to the scheduler's `data-refresh` kind in `server.ts`. The host claims each scheduled integration before calling its endpoint and clears the claim in `finally`; the route consumes the claim when it inserts the run, so scheduled data-refresh and traffic-sync rows store `trigger: scheduled` while ordinary CLI and API calls remain manual. Only GA syncs before its endpoint answers, so only GA logs `integration.refreshed`; every other endpoint only queues a run and logs `integration.queued` with its `runId`, and its real outcome lands on that run row. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`. `src/bing-sync.ts` (`executeBingSync`) shares the `bing:<key digest>` rate gate with the inspection sweep, so the two never exceed one Bing request start per 2 s per account. A refused endpoint logs `integration.refresh-failed` and releases its claim.
+`src/data-refresh.ts`: `refreshAllIntegrations` fires GSC + Bing + GA + GBP + ads syncs for a project via the in-process API client, `Promise.allSettled` for per-integration isolation. Wired to the scheduler's `data-refresh` kind in `server.ts`. The host claims each scheduled integration before calling its endpoint and clears the claim in `finally`; the route consumes the claim when it inserts the run, so scheduled data-refresh and traffic-sync rows store `trigger: scheduled` while ordinary CLI and API calls remain manual. Only GA syncs before its endpoint answers, so only GA logs `integration.refreshed`; every other endpoint only queues a run and logs `integration.queued` with its `runId`, and its real outcome lands on that run row. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`. `src/bing-sync.ts` (`executeBingSync`) shares the `bing:<key digest>` rate gate with the inspection sweep, so the two never exceed one Bing request start per 2 s per account. A refused endpoint logs `integration.refresh-failed` and releases its claim. A GA server failure returns its exact saved `runId`; the refresh reads that run, verifies its project, kind, failed status and time window, and logs its stored error. A missing or unusable receipt leaves the original error without substituting another run.
 
 ### Backfill behavior
 
@@ -940,6 +941,8 @@ visitor keys: `CANONRY_JOURNEY_KEY_SECRET` (at least 32 characters), then
 not write to the active config. Never print the secret.
 
 ### Backlinks
+
+`src/commands/answerability.ts` — `canonry answerability <project> [--from --to] [--signal <id>]...`: prints `GET /projects/:name/answerability` per signal (state, what it answers, stored range, period coverage, why, next step, read-with tools, notes). `--format json` is the API object; `jsonl` prints one signal per line with `requestedPeriod`. Input is validated with `answerabilityQuerySchema` before the call, so half a period is a usage error.
 
 `src/commands/backlinks.ts` — Common Crawl backlink commands: `backlinks install`, `doctor`, `status`, `sync`, `list`, `sources`, `extract`, `releases`, `cache prune`. Historical source filters remain readable, but no non-Common-Crawl ingestion runs.
 

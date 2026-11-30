@@ -16,6 +16,7 @@ import {
   isoDateDaysBeforeInTimeZone,
   inclusiveDayCount,
   parseBoundedRate,
+  shiftIsoCalendarDate,
   withRetry,
 } from '@canonry/canonry-contracts'
 import type { GaOverviewWindow, GaSearchLandingWindow } from '@canonry/canonry-contracts'
@@ -470,7 +471,7 @@ function measurementDateRange(days?: number, requestedRange?: GA4DateRange, maxD
   return { syncDays, dateRange: { startDate: formatDate(startDate), endDate: formatDate(endDate) } }
 }
 
-/** Reads of one report before rows that keep moving between pages fail the sync. */
+/** Reads of one day (or of a range that cannot be split) before rows that keep moving between pages fail the sync. */
 const GA4_PAGED_READ_ATTEMPTS = 3
 
 /**
@@ -492,8 +493,16 @@ function orderByEveryDimension(dimensions: GA4RunReportRequest['dimensions']): N
  * Stored daily grains are unique, so one repeated row failed a whole sync (seen
  * live: 64k acquisition rows over 7 pages on a high-traffic day). The read
  * therefore orders rows by every dimension unless the caller chose an order,
- * starts over when a page repeats a row it already read, and throws after
- * `GA4_PAGED_READ_ATTEMPTS` moving reads rather than return rows it cannot vouch for.
+ * and never returns a read in which a page repeated a row.
+ *
+ * Only the days GA4 is still collecting move, and they move most on a busy
+ * evening in the property's time zone (seen live: three moving reads in a row
+ * at 10pm on Black Friday). Reading the whole range again then fails again, so
+ * a range whose rows are ordered by date first is read again in two halves:
+ * the settled days read once, and the moving day narrows to a read of its own,
+ * which usually fits on one page and so comes back whole. A single day, or a
+ * range that cannot be split, is read `GA4_PAGED_READ_ATTEMPTS` times before
+ * the read throws rather than return rows it cannot vouch for.
  */
 async function fetchPagedReport(
   accessToken: string,
@@ -504,15 +513,61 @@ async function fetchPagedReport(
   const request = baseRequest.orderBys?.length
     ? baseRequest
     : { ...baseRequest, orderBys: orderByEveryDimension(baseRequest.dimensions) }
+  return readSettledRows(accessToken, propertyId, request, pageSize)
+}
+
+async function readSettledRows(
+  accessToken: string,
+  propertyId: string,
+  request: Omit<GA4RunReportRequest, 'limit' | 'offset'>,
+  pageSize: number,
+): Promise<GA4ReportRow[]> {
+  const halves = splitByDate(request)
+  const range = request.dateRanges.length === 1 ? request.dateRanges[0] : undefined
   for (let attempt = 1; attempt <= GA4_PAGED_READ_ATTEMPTS; attempt++) {
     const rows = await readReportPages(accessToken, propertyId, request, pageSize)
     if (rows) return rows
-    ga4Log('info', 'paged-report.rows-moved', { propertyId, attempt, attempts: GA4_PAGED_READ_ATTEMPTS })
+    ga4Log('info', 'paged-report.rows-moved', {
+      propertyId,
+      startDate: range?.startDate,
+      endDate: range?.endDate,
+      attempt,
+      next: halves ? 'split' : attempt < GA4_PAGED_READ_ATTEMPTS ? 'retry' : 'fail',
+    })
+    if (halves) {
+      // Halves of a date-first order cover disjoint days in order, so joined
+      // they are the rows, in the order, that one read of the range returns.
+      const earlier = await readSettledRows(accessToken, propertyId, halves[0], pageSize)
+      const later = await readSettledRows(accessToken, propertyId, halves[1], pageSize)
+      return [...earlier, ...later]
+    }
   }
+  const day = range && range.startDate === range.endDate ? ` for ${range.startDate}` : ''
   throw new GA4ApiError(
-    `GA4 report rows moved between pages on ${GA4_PAGED_READ_ATTEMPTS} reads in a row, so no consistent copy could be read. The next sync will try again.`,
+    `GA4 report rows${day} moved between pages on ${GA4_PAGED_READ_ATTEMPTS} reads in a row, so no consistent copy could be read. The next sync will try again.`,
     502,
   )
+}
+
+/**
+ * The request as two requests over the earlier and later days of its range, or
+ * `null` when splitting could change the rows or their order: more than one
+ * range (GA4 then adds a `dateRange` dimension), a relative or one-day range,
+ * or rows not ordered by `date` first.
+ */
+function splitByDate(
+  request: Omit<GA4RunReportRequest, 'limit' | 'offset'>,
+): [Omit<GA4RunReportRequest, 'limit' | 'offset'>, Omit<GA4RunReportRequest, 'limit' | 'offset'>] | null {
+  if (request.dateRanges.length !== 1) return null
+  const [range] = request.dateRanges
+  if (request.orderBys?.[0]?.dimension?.dimensionName !== DIM.date) return null
+  const days = inclusiveDayCount(range.startDate, range.endDate)
+  if (days === null || days < 2) return null
+  const earlierDays = Math.floor(days / 2)
+  return [
+    { ...request, dateRanges: [{ ...range, endDate: shiftIsoCalendarDate(range.startDate, earlierDays - 1) }] },
+    { ...request, dateRanges: [{ ...range, startDate: shiftIsoCalendarDate(range.startDate, earlierDays) }] },
+  ]
 }
 
 /** One read of every page, or `null` when a page repeats a row this read already has. */

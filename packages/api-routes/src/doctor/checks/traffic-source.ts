@@ -43,7 +43,7 @@ import type { CheckDefinition, CheckOutput, DoctorContext, TrafficSourceProbe } 
  * with no doctor-side changes.
  */
 
-const RECENT_DATA_WARN_DAYS = 7
+export const RECENT_DATA_WARN_DAYS = 7
 const RECENT_DATA_FAIL_DAYS = 30
 
 function isCloudflareQueuePull(source: TrafficSourceProbe): boolean {

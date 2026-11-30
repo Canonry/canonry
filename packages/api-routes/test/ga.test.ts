@@ -114,7 +114,7 @@ describe('GA4 routes', () => {
     expect(body.error.message).toMatch(/client_email/)
   })
 
-  it('GET /ga/status returns not connected when no connection', async () => {
+  it('reports an unconnected GA4 project and refuses sync without recording a failed run', async () => {
     const res = await app.inject({
       method: 'GET',
       url: '/api/v1/projects/test-project/ga/status',
@@ -123,6 +123,11 @@ describe('GA4 routes', () => {
     const body = JSON.parse(res.payload)
     expect(body.connected).toBe(false)
     expect(body.propertyId).toBeNull()
+
+    const sync = await app.inject({ method: 'POST', url: '/api/v1/projects/test-project/ga/sync' })
+    expect(sync.statusCode).toBe(400)
+    expect(sync.json()).toMatchObject({ error: { code: 'INTEGRATION_NOT_CONNECTED' } })
+    expect(db.select().from(runs).where(eq(runs.projectId, projectId)).all()).toHaveLength(0)
   })
 
   it('GET /ga/status returns connected state when credentials exist', async () => {
