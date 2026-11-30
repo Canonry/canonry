@@ -2531,15 +2531,10 @@ export class ApiClient {
     )
   }
 
-  /**
-   * Newest failed run of a kind created within the inclusive ISO window,
-   * or null. Both bounds apply before the newest-row limit so a later run
-   * cannot hide the failure a scheduled refresh needs to name.
-   */
-  async latestFailedRun(project: string, kind: RunKind, since: string, until: string): Promise<FailedRunSummary | null> {
-    const runs = await this.listRuns(project, 1, kind, RunStatuses.failed, undefined, undefined, since, until)
-    const run = runs[0]
-    if (!run) return null
+  /** Read a response's exact failed run without substituting concurrent work. */
+  async failedRun(project: string, kind: RunKind, runId: string): Promise<FailedRunSummary | null> {
+    const [expectedProject, run] = await Promise.all([this.getProject(project), this.getRun(runId)])
+    if (run.id !== runId || run.projectId !== expectedProject.id || run.kind !== kind || run.status !== RunStatuses.failed) return null
     return { id: run.id, error: run.error ?? null, createdAt: run.createdAt }
   }
 

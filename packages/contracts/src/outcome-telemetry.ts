@@ -452,6 +452,7 @@ export function classifyOutcomeError(err: unknown): { reasonCode: OutcomeReasonC
   if (code === 'FORBIDDEN') return { reasonCode: 'PERMISSION_MISSING', errorName }
   if (code === 'PROVIDER_BILLING') return { reasonCode: 'BILLING', errorName }
   if (code === 'NOT_FOUND') return { reasonCode: 'NOT_FOUND', errorName }
+  if (code === 'INTEGRATION_NOT_CONNECTED') return { reasonCode: 'NOT_CONNECTED', errorName }
   if (code === 'VALIDATION_ERROR') return { reasonCode: 'VALIDATION', errorName }
   if (code === 'RUN_CANCELLED') return { reasonCode: 'CANCELLED_BY_USER', errorName }
   const status = httpStatusOf(e)
