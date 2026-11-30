@@ -200,7 +200,7 @@ describe('timeline transitions ignore answers written without retrieval (#1161)'
     // The answer was written without a search, so it never had a citation to
     // lose: the raw state stays, but no directional 'lost' is claimed.
     expect(runs[1]!.citationState).toBe('not-cited')
-    expect(runs[1]!.transition).toBe('not-cited')
+    expect(runs[1]!.transition).toBe('not-measured')
   })
 
   it('a searched not-cited answer after a cited one is still a lost citation', async () => {

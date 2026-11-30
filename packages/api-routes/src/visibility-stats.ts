@@ -7,9 +7,11 @@ import {
   calendarMonthBounds,
   CitationStates,
   effectiveBrandNames,
+  isCitationStateMeasured,
+  isRetrievalEligible,
   parseInclusiveEndMs,
   RatioUnits,
-  RetrievalStatuses,
+  readCitationState,
   roundRatio,
   RunKinds,
   RunStatuses,
@@ -18,6 +20,7 @@ import {
   visibilityCompareSelectionSchema,
   type VisibilityCompareSelection,
   type VisibilityCompareDto,
+  type CitationState,
   type QueryClass,
   type RetrievalStatus,
   type VisibilityStatsCounts,
@@ -41,11 +44,11 @@ export interface VisibilityStatsSnapshotInput {
   queryId: string | null
   queryText: string | null
   provider: string
-  citationState: string
+  citationState: CitationState
+  /** Read with `citationState` through `readCitationState`; null on rows that predate it. */
+  retrievalStatus?: RetrievalStatus | null
   answerMentioned: boolean | null
   createdAt: string
-  /** Absent / null for rows written before retrieval was recorded: they stay in the cited denominator. */
-  retrievalStatus?: RetrievalStatus | null
 }
 
 export interface ComputeVisibilityStatsInput {
@@ -72,29 +75,23 @@ interface Agg {
   checked: number
   mentioned: number
   cited: number
+  citationNotMeasured: number
   excludedNoRetrieval: number
   first: string | null
   last: string | null
 }
 
 function emptyAgg(): Agg {
-  return { total: 0, checked: 0, mentioned: 0, cited: 0, excludedNoRetrieval: 0, first: null, last: null }
+  return { total: 0, checked: 0, mentioned: 0, cited: 0, citationNotMeasured: 0, excludedNoRetrieval: 0, first: null, last: null }
 }
 
 function addSnapshot(agg: Agg, snap: VisibilityStatsSnapshotInput): void {
-  // An answer written with no retrieval step at all cites nothing by
-  // construction (#1161): it leaves the cited numerator AND denominator
-  // rather than counting as a searched miss. It stays in the mention
-  // denominator, since brand recall does not need search, and its
-  // first/last still bound the window. Rows that predate retrieval
-  // recording (`retrievalStatus` null / absent) are NOT excluded — an
-  // unobserved absence is not an observed one.
-  const noRetrieval = snap.retrievalStatus === RetrievalStatuses['not-used']
-  if (noRetrieval) agg.excludedNoRetrieval++
-  else {
-    agg.total++
-    // Citation is independent of mention and is always populated.
-    if (snap.citationState === CitationStates.cited) agg.cited++
+  agg.total++
+  if (agg.first === null || snap.createdAt < agg.first) agg.first = snap.createdAt
+  if (agg.last === null || snap.createdAt > agg.last) agg.last = snap.createdAt
+  if (!isRetrievalEligible(snap.retrievalStatus)) {
+    agg.excludedNoRetrieval++
+    return
   }
   // Tri-state: `null`/`undefined` ("not checked") is EXCLUDED from `checked`
   // and never coerced to not-mentioned. Only an explicit boolean counts as
@@ -105,25 +102,27 @@ function addSnapshot(agg: Agg, snap: VisibilityStatsSnapshotInput): void {
   // size this proportion depends on.
   if (snap.answerMentioned === true || snap.answerMentioned === false) agg.checked++
   if (snap.answerMentioned === true) agg.mentioned++
-  if (agg.first === null || snap.createdAt < agg.first) agg.first = snap.createdAt
-  if (agg.last === null || snap.createdAt > agg.last) agg.last = snap.createdAt
+  // Citation is independent of mention. An answer whose engine returns no
+  // sources was never measured for it and leaves the citation denominator.
+  const citationState = readCitationState(snap)
+  if (!isCitationStateMeasured(citationState)) agg.citationNotMeasured++
+  else if (citationState === CitationStates.cited) agg.cited++
 }
 
 function counts(agg: Agg): VisibilityStatsCounts {
+  const citationMeasured = agg.total - agg.citationNotMeasured - agg.excludedNoRetrieval
   return {
     total: agg.total,
+    ...(agg.excludedNoRetrieval > 0 ? { excludedNoRetrieval: agg.excludedNoRetrieval } : {}),
+    citationNotMeasured: agg.citationNotMeasured,
     checked: agg.checked,
     mentioned: agg.mentioned,
     cited: agg.cited,
     // mention proportion is over the CHECKED sample; citation proportion is
-    // over the total, which excludes answers written without retrieval
-    // (see addSnapshot: they leave the cited denominator, counted in
-    // `excludedNoRetrieval` when nonzero).
+    // over the snapshots whose citation was measured (an engine without
+    // sources measured none).
     mentionRate: agg.checked > 0 ? roundRatio(agg.mentioned / agg.checked, RatioUnits.fraction) : null,
-    citedRate: agg.total > 0 ? roundRatio(agg.cited / agg.total, RatioUnits.fraction) : null,
-    // Present only when nonzero, so a smaller cited denominator is always
-    // visible next to the rate it shrank.
-    ...(agg.excludedNoRetrieval > 0 ? { excludedNoRetrieval: agg.excludedNoRetrieval } : {}),
+    citedRate: citationMeasured > 0 ? roundRatio(agg.cited / citationMeasured, RatioUnits.fraction) : null,
   }
 }
 
@@ -369,8 +368,8 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
               queryText: querySnapshots.queryText,
               provider: querySnapshots.provider,
               citationState: querySnapshots.citationState,
-              answerMentioned: querySnapshots.answerMentioned,
               retrievalStatus: querySnapshots.retrievalStatus,
+              answerMentioned: querySnapshots.answerMentioned,
               createdAt: querySnapshots.createdAt,
             })
             .from(querySnapshots)
@@ -529,6 +528,7 @@ export function readVisibilityCompare(db: DatabaseClient, projectName: string, q
               provider: querySnapshots.provider,
               model: querySnapshots.model,
               citationState: querySnapshots.citationState,
+              retrievalStatus: querySnapshots.retrievalStatus,
               answerMentioned: querySnapshots.answerMentioned,
               mentionIdentity: querySnapshots.mentionIdentity,
               answerText: querySnapshots.answerText,
@@ -545,7 +545,10 @@ export function readVisibilityCompare(db: DatabaseClient, projectName: string, q
         (providerKey === undefined || normalizeText(snapshot.provider) === providerKey)
         && (locationKey === undefined || (locationKey === 'none'
           ? snapshot.location === null
-          : snapshot.location !== null && normalizeText(snapshot.location) === locationKey))),
+          : snapshot.location !== null && normalizeText(snapshot.location) === locationKey)))
+        // Retrieval status is read only to tell an engine without sources
+        // apart; this frame has never applied the no-search exclusion.
+        .map(({ retrievalStatus, ...snapshot }) => ({ ...snapshot, citationState: readCitationState({ provider: snapshot.provider, citationState: snapshot.citationState, retrievalStatus }) })),
     }
   }
 
@@ -655,8 +658,12 @@ function loadAdvancedCompareMonth(db: DatabaseClient, projectId: string, bounds:
     runCount += 1
     const adapt = (snapshot: typeof population.snapshots[number]): VisibilityCompareSnapshotInput => ({
       ...snapshot,
-      citationState: snapshot.citation === true ? CitationStates.cited : CitationStates['not-cited'],
-      citationChecked: snapshot.citation !== null,
+      // An answer whose engine returns no sources has its own state, never an
+      // unknown capture (`citationChecked: false`).
+      citationState: snapshot.citationNotMeasured
+        ? CitationStates['not-measured']
+        : snapshot.citation === true ? CitationStates.cited : CitationStates['not-cited'],
+      citationChecked: snapshot.citationNotMeasured || snapshot.citation !== null,
       citedDomains: [],
       // The frozen reader already applied each answer's sentiment verdicts to
       // its stored mention; this frame never re-matches answer text.

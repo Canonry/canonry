@@ -40,6 +40,7 @@ import {
   adsCpcMicros,
   alreadyExists,
   formatIsoDateInTimeZone,
+  integrationNotConnected,
   notFound,
   operationInProgress,
   providerError,
@@ -1094,7 +1095,7 @@ async function resolveAdsOperator(
 }> {
   const connection = opts.adsCredentialStore?.getConnection(project.name)
   if (!connection?.apiKey) {
-    throw validationError('No ads connection for this project. Run "canonry ads connect" first.')
+    throw integrationNotConnected('No ads connection for this project. Run "canonry ads connect" first.')
   }
   if (!connection.adAccountId) {
     throw validationError('Reconnect this project to bind its verified OpenAI ad account before mutating ads')
@@ -3015,12 +3016,12 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const row = app.db.select().from(adsConnections)
       .where(eq(adsConnections.projectId, project.id)).get()
     if (!row) {
-      throw validationError('No ads connection for this project. Run "canonry ads connect" first.')
+      throw integrationNotConnected('No ads connection for this project. Run "canonry ads connect" first.')
     }
 
     // Idempotent trigger: a sync paginates the whole account and runs for
     // minutes, so return the in-flight run instead of stacking a second pass
-    // (mirrors POST /technical-aeo/runs).
+    // (mirrors POST /agent-readiness/runs).
     const inFlight = app.db
       .select({ id: runs.id, status: runs.status })
       .from(runs)
@@ -3344,7 +3345,7 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const connection = app.db.select().from(adsConnections)
       .where(eq(adsConnections.projectId, project.id)).get()
     if (!connection) {
-      throw validationError('No ads connection for this project. Run "canonry ads connect" first.')
+      throw integrationNotConnected('No ads connection for this project. Run "canonry ads connect" first.')
     }
     const { apiKey, reader } = resolveAdsLiveDeliveryReader(opts, project.name)
     const verifyAdsAccount = opts.verifyAdsAccount

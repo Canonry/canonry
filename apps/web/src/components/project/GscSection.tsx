@@ -1,6 +1,7 @@
 import { useAccount } from '../../contexts/account-context.js'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
+import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Link } from '@tanstack/react-router'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { GscPerformanceDailyDto, MetricsWindow } from '@canonry/canonry-contracts'
@@ -37,7 +38,6 @@ import { gscActionNeededFromError, type GscActionNeeded } from '../../lib/gsc-re
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import {
   fetchSettings,
-  googleConnect,
   googleDisconnect,
   saveGoogleProperty,
   inspectGscUrl,
@@ -72,6 +72,7 @@ import {
 } from '../../queries/mutations.js'
 import { GSC_STALE_MS } from '../../queries/query-client.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 
 export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your Canonry team can set this up.'
 
@@ -119,7 +120,6 @@ const GSC_CHART_METRICS = [
 
 type GscChartMetric = (typeof GSC_CHART_METRICS)[number]['key']
 const COVERAGE_PAGE_SIZE = 25
-const GOOGLE_OAUTH_COMPLETE_MESSAGE = 'canonry:google-oauth-complete'
 
 /**
  * The trailing period's change against the equal period before it, as a trend
@@ -326,6 +326,7 @@ export function GscSection({
   const [setupExpanded, setSetupExpanded] = useState(false)
   const [coverageHistoryExpanded, setCoverageHistoryExpanded] = useState(false)
   const [coverageTab, setCoverageTab] = useState<'indexed' | 'notIndexed' | 'deindexed'>('indexed')
+  const coverageTabsId = useId()
   const [perfSort, setPerfSort] = useState<{ key: SearchMetric; dir: 'asc' | 'desc' } | null>(null)
 
   // Expanded mode: when any filter or sort is active, fetch up to EXPANDED_PERFORMANCE_LIMIT
@@ -884,51 +885,18 @@ export function GscSection({
     setError(null)
     setNotice(null)
     try {
-      const { authUrl, redirectUri } = await googleConnect(projectName, 'gsc')
-      if (!authUrl.startsWith('https://accounts.google.com/')) {
-        setError('Unexpected OAuth redirect URL. Please try again.')
-        return
-      }
-      const popup = window.open(authUrl, '_blank', 'width=600,height=700')
-      if (!popup) {
-        window.location.assign(authUrl)
-        return
-      }
-      const callbackOrigin = redirectUri ? new URL(redirectUri).origin : window.location.origin
-      let refreshStarted = false
-      let timer: number | null = null
-
-      const cleanup = () => {
-        if (timer !== null) window.clearInterval(timer)
-        window.removeEventListener('message', handleOAuthComplete)
-      }
-      const refreshConnection = async (completed: boolean) => {
-        if (refreshStarted) return
-        refreshStarted = true
-        cleanup()
-        setNotice(completed ? 'Google connected. Refreshing access…' : 'Refreshing Google connection…')
-        try {
-          await invalidateProjectQueryDomain(queryClient, 'google')
-          await loadSection()
-        } finally {
-          setNotice(null)
-        }
-      }
-      function handleOAuthComplete(event: MessageEvent) {
-        if (event.source !== popup || event.origin !== callbackOrigin) return
-        if (!event.data || typeof event.data !== 'object') return
-        const message = event.data as { type?: unknown; connectionType?: unknown }
-        if (message.type !== GOOGLE_OAUTH_COMPLETE_MESSAGE || message.connectionType !== 'gsc') return
-        void refreshConnection(true)
-      }
-
-      window.addEventListener('message', handleOAuthComplete)
-      setNotice('Finish the Google consent flow in the popup. This page will refresh automatically.')
-      timer = window.setInterval(() => {
-        if (popup.closed) {
-          void refreshConnection(false)
-        }
-      }, 1000)
+      const opened = await startGoogleOAuthPopup(projectName, 'gsc', (completed) => {
+        void (async () => {
+          setNotice(completed ? 'Google connected. Refreshing access…' : 'Refreshing Google connection…')
+          try {
+            await invalidateProjectQueryDomain(queryClient, 'google')
+            await loadSection()
+          } finally {
+            setNotice(null)
+          }
+        })()
+      })
+      if (opened === 'popup') setNotice('Finish the Google consent flow in the popup. This page will refresh automatically.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to start OAuth flow')
     } finally {
@@ -1013,10 +981,9 @@ export function GscSection({
   }
 
   return (
-    <section className="page-section-divider">
+    <section className="page-section">
       <div className="section-head section-head-inline">
         <div>
-          <p className="eyebrow eyebrow-soft">Search Console</p>
           <h2>Google Search Console</h2>
         </div>
       </div>
@@ -1116,14 +1083,13 @@ export function GscSection({
             <Card className="surface-card">
               <div className="section-head section-head-inline">
                 <div>
-                  <p className="eyebrow eyebrow-soft">Connection</p>
                   <h3>Domain authorization</h3>
                 </div>
                 <ToneBadge tone={googleConfigured ? 'caution' : 'negative'}>
                   {googleConfigured ? 'Ready to connect' : 'App credentials missing'}
                 </ToneBadge>
               </div>
-              <div className="mt-3 material-base px-4 py-5">
+              <div className="mt-3">
                 <p className="text-copy-14 text-neutral">
                   {googleConfigured
                     ? 'Generate a Google OAuth link for this project and have the client sign in with a Google account that already has access to the correct Search Console property.'
@@ -1155,7 +1121,6 @@ export function GscSection({
               <Card className="surface-card">
                 <div className="section-head section-head-inline">
                   <div>
-                    <p className="eyebrow eyebrow-soft">Performance</p>
                     <div className="flex items-center gap-1.5">
                       <h3>Search performance</h3>
                       <InfoTooltip text={`${gscComparisonBasisText(performanceDaily?.periodComparison)} The optional trend line shows the fitted direction. Click any day to filter the table below to that date. Query and page filters match case-insensitive substrings and run on Apply filters. Filtering and sorting examine up to ${EXPANDED_PERFORMANCE_LIMIT.toLocaleString()} matching rows while the table shows ${DEFAULT_TABLE_PAGE_SIZE} per page.`} />
@@ -1495,7 +1460,6 @@ export function GscSection({
              <Card className="surface-card">
                 <div className="section-head section-head-inline">
                   <div>
-                    <p className="eyebrow eyebrow-soft">Coverage</p>
                     <div className="flex items-center gap-1.5">
                       <h3>Index coverage</h3>
                       <InfoTooltip text="Google's Indexing API is intended for eligible JobPosting and BroadcastEvent pages. Sitemap resubmission is the general-site bulk path." />
@@ -1609,32 +1573,23 @@ export function GscSection({
                     </div>
 
 
-                    <div className="mt-3 flex border-b border-default" role="tablist" aria-label="Coverage status">
-                      {(['indexed', 'notIndexed', 'deindexed'] as const).map((tab) => {
-                        const count = tab === 'indexed' ? coverage.indexed.length
-                          : tab === 'notIndexed' ? coverage.notIndexed.length
-                          : coverage.deindexed.length
-                        const label = tab === 'indexed' ? 'Indexed' : tab === 'notIndexed' ? 'Not Indexed' : 'Deindexed'
-                        return (
-                          <button
-                            key={tab}
-                            type="button"
-                            role="tab"
-                            aria-selected={coverageTab === tab}
-                            className={`border-b-2 px-3 py-2 text-button-14 transition-colors ${
-                              coverageTab === tab
-                                ? 'border-accent text-heading'
-                                : 'border-transparent text-secondary hover:border-mono-600 hover:text-strong'
-                            }`}
-                            onClick={() => { setCoverageTab(tab); setSelectedReason(null) }}
-                          >
-                            {label} ({count})
-                          </button>
-                        )
-                      })}
-                    </div>
+                    <WorkspaceTabs
+                      id={coverageTabsId}
+                      label="Coverage status"
+                      value={coverageTab}
+                      onChange={(tab) => { setCoverageTab(tab); setSelectedReason(null) }}
+                      className="mt-3 flex border-b border-default"
+                      tabClassName="border-b-2 px-3 py-2 text-button-14 transition-colors"
+                      activeTabClassName="border-accent text-heading"
+                      inactiveTabClassName="border-transparent text-secondary hover:border-mono-600 hover:text-strong"
+                      options={[
+                        ['indexed', `Indexed (${coverage.indexed.length})`],
+                        ['notIndexed', `Not Indexed (${coverage.notIndexed.length})`],
+                        ['deindexed', `Deindexed (${coverage.deindexed.length})`],
+                      ]}
+                    />
 
-                    <div className="mt-3 overflow-x-auto">
+                    <div id={`${coverageTabsId}-panel`} role="tabpanel" aria-labelledby={`${coverageTabsId}-${coverageTab}`} tabIndex={0} className="mt-3 overflow-x-auto">
                       {/* Indexed URL table */}
                       {coverageTab === 'indexed' && coverage.indexed.length > 0 && (
                         <table className="data-table w-full text-label-14">
@@ -1729,7 +1684,7 @@ export function GscSection({
                                 {'\u2190'} Back to reasons
                               </button>
                             </div>
-                            <div className="mb-3 flex items-center justify-between material-base p-3">
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                               <div>
                                 <p className="text-copy-14-strong text-strong">{group.reason}</p>
                                 <p className="mt-1 text-copy-13 text-muted">{group.count} affected page{group.count !== 1 ? 's' : ''}</p>
@@ -1895,7 +1850,6 @@ export function GscSection({
               <Card className="surface-card">
                 <div className="section-head">
                   <div>
-                    <p className="eyebrow eyebrow-soft">Inspection</p>
                     <h3>Inspect a URL</h3>
                   </div>
                 </div>
@@ -1914,19 +1868,19 @@ export function GscSection({
                 </div>
                 {inspectionResult && (
                   <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                    <div className="material-base p-3">
+                    <div className="min-w-0">
                       <p className="text-label-12 normal-case text-muted">Indexing state</p>
                       <p className="mt-1 text-copy-14 text-strong">{inspectionResult.indexingState ?? 'Unknown'}</p>
                     </div>
-                    <div className="material-base p-3">
+                    <div className="min-w-0">
                       <p className="text-label-12 normal-case text-muted">Verdict</p>
                       <p className="mt-1 text-copy-14 text-strong">{inspectionResult.verdict ?? 'Unknown'}</p>
                     </div>
-                    <div className="material-base p-3">
+                    <div className="min-w-0">
                       <p className="text-label-12 normal-case text-muted">Mobile friendly</p>
                       <p className="mt-1 text-copy-14 text-strong">{formatBooleanState(inspectionResult.isMobileFriendly ?? null)}</p>
                     </div>
-                    <div className="material-base p-3">
+                    <div className="min-w-0">
                       <p className="text-label-12 normal-case text-muted">Last crawl</p>
                       <p className="mt-1 text-copy-14 text-strong">{formatTimestamp(inspectionResult.crawlTime)}</p>
                     </div>
@@ -1939,7 +1893,6 @@ export function GscSection({
               <Card className="surface-card">
                 <div className="section-head section-head-inline">
                   <div>
-                    <p className="eyebrow eyebrow-soft">History</p>
                     <h3>Inspection log</h3>
                   </div>
                   <Button type="button" variant="outline" size="sm" disabled={loadingInspections} onClick={() => void loadInspectionHistory(true)}>
@@ -1947,14 +1900,17 @@ export function GscSection({
                   </Button>
                 </div>
                 <div className="mt-3 flex flex-col gap-2 lg:flex-row">
-                  <input
-                    className="flex-1 rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                    type="text"
-                    placeholder="Filter exact URL"
-                    value={inspectionFilterUrl}
-                    onChange={(e) => setInspectionFilterUrl(e.target.value)}
-                  />
-                  <Button type="button" size="sm" variant="outline" disabled={loadingInspections} onClick={() => void loadInspectionHistory(true)}>
+                  <label className="flex flex-1 flex-col gap-1 text-label-13 text-secondary">
+                    Filter exact URL
+                    <input
+                      className="w-full rounded border border-strong bg-transparent px-2 py-1.5 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
+                      type="text"
+                      placeholder="https://example.com/page"
+                      value={inspectionFilterUrl}
+                      onChange={(e) => setInspectionFilterUrl(e.target.value)}
+                    />
+                  </label>
+                  <Button type="button" size="sm" variant="outline" className="self-end" disabled={loadingInspections} onClick={() => void loadInspectionHistory(true)}>
                     Apply filter
                   </Button>
                 </div>
@@ -1994,7 +1950,6 @@ export function GscSection({
               <Card className="surface-card">
                 <div className="section-head">
                   <div>
-                    <p className="eyebrow eyebrow-soft">Deindexed</p>
                     <h3>Recent indexing losses</h3>
                   </div>
                 </div>
@@ -2057,7 +2012,6 @@ export function GscSection({
                     <Card className="surface-card">
                       <div className="section-head">
                         <div>
-                          <p className="eyebrow eyebrow-soft">Property</p>
                           <div className="flex items-center gap-1.5">
                             <h3>Pick the Search Console property</h3>
                             <InfoTooltip text="The selected property is used for future syncs and URL inspections for this project." />
@@ -2097,7 +2051,6 @@ export function GscSection({
                     <Card className="surface-card">
                       <div className="section-head">
                         <div>
-                          <p className="eyebrow eyebrow-soft">Sync</p>
                           <h3>Import GSC performance data</h3>
                         </div>
                       </div>

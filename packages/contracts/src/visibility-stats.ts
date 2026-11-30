@@ -14,31 +14,31 @@ import { competitorIdentityChangedAtSchema, competitorSetChangedAtSchema } from 
  *
  *   - **mentioned** = the brand appears in the answer TEXT
  *     (`query_snapshots.answer_mentioned === true`). It is tri-state: `null`
- *     means "not checked" (legacy row / never computed) and is EXCLUDED from
+ *     means "not checked" (legacy row / never computed) and is excluded from
  *     `checked` — never counted as not-mentioned. `checked` is therefore the
- *     correct denominator (sample size `n`) for a mention proportion.
+ *     correct denominator after explicitly skipped retrievals are also removed.
  *   - **cited** = the domain appears in the source/grounding list
- *     (`query_snapshots.citation_state === 'cited'`). `citation_state` is
- *     always populated, so every snapshot is "checked" for citation and the
- *     citation denominator is `total`.
+ *     (`query_snapshots.citation_state === 'cited'`, read through
+ *     `readCitationState`). An answer from an engine that returns no sources
+ *     (a local model) is `not-measured`: it is counted in
+ *     `citationNotMeasured` and leaves the citation denominator, which is
+ *     `total - citationNotMeasured - (excludedNoRetrieval ?? 0)`.
  *
  * The endpoint returns raw COUNTS so a consumer can compute a confidence
  * interval (e.g. Wilson) over the right `n`, plus the convenience rates the
  * CLI / dashboard render directly (no client-side recomputation).
  */
 export const visibilityStatsCountsSchema = z.object({
-  /**
-   * Snapshots in the cited denominator: every attributed snapshot EXCEPT
-   * answers the provider wrote with no retrieval step at all
-   * (`retrievalStatus = 'not-used'`, counted in `excludedNoRetrieval`).
-   * Those cite nothing by construction, so they leave the cited rate rather
-   * than counting as searched misses. `total` is the denominator for
-   * `citedRate`; the mention rate still uses `checked`, which keeps
-   * unsearched answers, since brand recall does not need search.
-   */
+  /** Total (query × provider) snapshots observed in the window. */
   total: z.number().int(),
   /**
-   * Snapshots where `answerMentioned !== null` — the sample size (`n`) for the
+   * Snapshots whose engine returns no sources, so their citation was never
+   * measured. They are in neither side of `citedRate`, whose denominator is
+   * `total - citationNotMeasured - (excludedNoRetrieval ?? 0)`. Their mention still counts.
+   */
+  citationNotMeasured: z.number().int(),
+  /**
+   * Retrieval-eligible snapshots where `answerMentioned !== null` — the sample size (`n`) for the
    * mention proportion. Tri-state `null` ("not checked") is excluded.
    */
   checked: z.number().int(),
@@ -48,11 +48,11 @@ export const visibilityStatsCountsSchema = z.object({
   cited: z.number().int(),
   /** `mentioned / checked`, rounded to 4 dp; `null` when `checked === 0` (rate undefined over no samples). */
   mentionRate: fraction().nullable(),
-  /** `cited / total`, rounded to 4 dp; `null` when `total === 0`. */
+  /** `cited / (total - citationNotMeasured - excludedNoRetrieval)`, rounded to 4 dp; `null` when no snapshot's citation was measured. */
   citedRate: fraction().nullable(),
   /**
-   * Cited-rate rows the provider answered with no retrieval step at all
-   * (`retrievalStatus = 'not-used'`), excluded from `total` and `cited`.
+   * Rows the provider answered with no retrieval step at all
+   * (`retrievalStatus = 'not-used'`), excluded from the citation and mention denominators, but included in `total`.
    * Present only when nonzero, so a smaller denominator is always visible
    * next to the rate it shrank.
    */
@@ -248,13 +248,21 @@ export const visibilityCompareMetricPeriodSchema = z.object({
    */
   excludedUnknown: z.number().int().nonnegative().optional(),
   /**
-   * Cited-rate rows the provider answered with no retrieval step at all
+   * Rows the provider answered with no retrieval step at all
    * (`retrievalStatus = 'not-used'`). They cite nothing by construction, so
    * they leave the cited denominator rather than count as a searched miss;
    * they remain in the mention denominator, since brand recall does not need
    * search. Only set on frames that record retrieval status.
    */
   excludedNoRetrieval: z.number().int().nonnegative().optional(),
+  /**
+   * Cited rows whose engine returns no sources at all (a local model with no
+   * web access; `citationState = 'not-measured'`). Whether they cite anyone
+   * was never measured, so they leave every cited denominator, including
+   * cited share of voice; they remain in the mention denominator. Set on a
+   * cited metric whenever such a row is in the basket.
+   */
+  excludedNotMeasured: z.number().int().nonnegative().optional(),
 })
 export type VisibilityCompareMetricPeriod = z.infer<typeof visibilityCompareMetricPeriodSchema>
 
