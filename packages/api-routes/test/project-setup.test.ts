@@ -35,6 +35,7 @@ import {
   runs,
   siteAuditSnapshots,
   siteCrawlAttempts,
+  siteCrawlSnapshots,
   siteCrawlRunRequests,
 } from '@canonry/canonry-db'
 import { apiRoutes, captureSimpleMeasurementDefinition } from '../src/index.js'
@@ -164,7 +165,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reports a finished scan by its own scorecard, a scan that scored no page without a score, and a failed scan by its stored reason', async () => {
-    const { setup, scan, scorecard } = await harness()
+    const { db, setup, scan, scorecard } = await harness()
     scan('complete-scan', RunStatuses.completed, 0)
     scorecard('complete-scan', 72, 58)
     expect((await setup()).tracks.agentReadiness).toEqual({
@@ -175,6 +176,24 @@ describe('GET /projects/:name/setup', () => {
     scan('partial-scan', RunStatuses.partial, 10)
     expect((await setup()).tracks.agentReadiness).toEqual({
       state: 'partial', runId: 'partial-scan', startedAt: at(10), finishedAt: at(11), progress: null, result: { score: null, pagesScored: 0 }, error: null,
+    })
+
+    db.insert(siteCrawlSnapshots).values({
+      id: 'limited-snapshot', projectId: 'northstar', runId: 'partial-scan', rootUrl: 'https://example.test',
+      termination: 'max-pages', createdAt: at(11), updatedAt: at(11),
+    }).run()
+    expect((await setup()).tracks.agentReadiness.termination).toBe('max-pages')
+
+    const warning = 'No page was scored. The server returned HTTP 403.'
+    scan('partial-blocked', RunStatuses.partial, 15, { error: warning })
+    expect((await setup()).tracks.agentReadiness).toMatchObject({
+      runId: 'partial-blocked', result: { score: null, pagesScored: 0 }, error: warning,
+    })
+
+    const duplicateWarning = 'Only duplicate URL versions were observed.'
+    scan('duplicates', RunStatuses.completed, 17, { error: duplicateWarning })
+    expect((await setup()).tracks.agentReadiness).toMatchObject({
+      runId: 'duplicates', result: { score: null, pagesScored: 0 }, error: duplicateWarning,
     })
 
     scan('failed-scan', RunStatuses.failed, 20, { error: 'Sitemap fetch failed: HTTP 503' })

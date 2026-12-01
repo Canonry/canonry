@@ -128,6 +128,11 @@ export const onboardingBlockReasonSchema = z.enum([
   'rate_limited',
   'provider_auth',
   'network',
+  // The generation route answers PROVIDER_ERROR (the provider was down, slow
+  // or unreachable) or INTERNAL_ERROR (an unrecognized failure); both used to
+  // fall through to `unknown`.
+  'provider_unavailable',
+  'internal_error',
   'unknown',
 ])
 export type OnboardingBlockReason = z.infer<typeof onboardingBlockReasonSchema>

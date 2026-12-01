@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 const mocked = vi.hoisted(() => ({
   triggerSiteAudit: vi.fn(),
+  getRun: vi.fn(),
+  getSiteAuditIssues: vi.fn(),
   getTechnicalAeoProgress: vi.fn(),
   getTechnicalAeoCrawl: vi.fn(),
   getTechnicalAeoCrawlPages: vi.fn(),
@@ -237,6 +239,122 @@ describe('Agent Readiness full-crawl CLI', () => {
     }
   })
 
+  it.each([
+    { status: 'failed', format: 'text', error: 'No pages scored. Check the configured domain.' },
+    { status: 'partial', format: 'text', error: 'No pages scored. Check the configured domain.', termination: 'max-pages' },
+    { status: 'partial', format: 'json', error: 'No pages scored. Check the configured domain.', termination: 'max-pages' },
+    { status: 'completed', format: 'text' },
+    { status: 'completed', format: 'text', error: 'No pages were scored. The crawl found alternate URLs.' },
+    { status: 'cancelled', format: 'json' },
+    { status: 'running', format: 'text' },
+  ] as const)('reports the exact $status run after --wait in $format', async (testCase) => {
+    const { status, format } = testCase
+    const error = 'error' in testCase ? testCase.error : undefined
+    const termination = 'termination' in testCase ? testCase.termination : undefined
+    const runId = 'run-followed'
+    mocked.getSiteAuditIssues.mockClear().mockResolvedValue({ runId, state: 'unavailable', total: null, issues: [] })
+    mocked.triggerSiteAudit.mockResolvedValue({ runId, status: 'queued' })
+    mocked.getRun.mockResolvedValue({ id: runId, status, error: error ? { message: error } : null })
+    mocked.getTechnicalAeoProgress.mockResolvedValue({ runId, status, error: error ?? null, termination })
+    vi.useFakeTimers()
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      const output = captureConsole(async () => {
+        await dispatchRegisteredCommand(['agent-readiness', 'run', 'acme', '--wait'], format, TECHNICAL_AEO_CLI_COMMANDS)
+      })
+      await vi.advanceTimersByTimeAsync(status === 'running' ? 15 * 60_000 : 2_000)
+      const result = (await output).join('\n')
+      if (format === 'json' || error || (status !== 'completed' && status !== 'partial')) {
+        expect(mocked.getSiteAuditIssues).not.toHaveBeenCalled()
+      }
+      if (format === 'json') {
+        expect(JSON.parse(result)).toEqual({ runId, status, ...(error && { error }), ...(termination && { termination }) })
+        expect(stderr).not.toHaveBeenCalled()
+      } else {
+        expect(result).toContain(status)
+        // Only a failed run is labeled as an error; a scored-nothing diagnostic is not.
+        if (error) expect(result).toContain(`${status === 'failed' ? 'Error' : 'Note'}: ${error}`)
+        if (termination) {
+          expect(result).toContain(termination)
+          expect(result).toContain('page limit')
+        }
+        if (status === 'running') {
+          expect(result).toContain('15-minute wait ended')
+          expect(result).toContain('canonry agent-readiness progress acme --run-id run-followed')
+        }
+        if (status === 'partial' || status === 'completed') {
+          expect(result).toContain('canonry agent-readiness overview acme --run-id run-followed')
+          expect(result).toContain('canonry agent-readiness issues acme --run-id run-followed')
+        }
+      }
+    } finally {
+      stderr.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('previews stored findings for this run, with page counts and only issue-specific guidance', async () => {
+    mocked.triggerSiteAudit.mockResolvedValue({ runId: 'run-scored', status: 'partial' })
+    mocked.getTechnicalAeoProgress.mockResolvedValue({ status: 'partial', error: null, termination: 'max-depth', attempt: { pagesErrored: 4 } })
+    mocked.getSiteAuditIssues.mockResolvedValueOnce({
+      runId: 'run-scored', state: 'partial', total: 5,
+      issues: [
+        { code: 'no-h1', disposition: 'actionable', message: 'Main heading missing.', affectedPages: 2, examples: [
+          { url: 'https://acme.test/a', recommendationsScope: 'issue', recommendations: ['Add a main heading.'], recommendationsTruncated: false },
+        ] },
+        { code: 'meta.missing', disposition: 'advisory', message: 'Missing metadata.', affectedPages: 1, examples: [
+          { url: 'https://acme.test/b', recommendationsScope: 'factor', recommendations: ['Generic factor advice.'], recommendationsTruncated: false },
+        ] },
+      ],
+    })
+    const result = (await captureConsole(async () => {
+      await dispatchRegisteredCommand(['agent-readiness', 'run', 'acme', '--wait'], 'text', TECHNICAL_AEO_CLI_COMMANDS)
+    })).join('\n')
+    expect(mocked.getSiteAuditIssues).toHaveBeenLastCalledWith('acme', { runId: 'run-scored', limit: 3 })
+    expect(result).toContain('2 of 5')
+    expect(result).toContain('partial coverage')
+    expect(result).toContain('Main heading missing.')
+    expect(result).toContain('2 affected pages')
+    expect(result).toContain('https://acme.test/a')
+    expect(result).toContain('Add a main heading.')
+    expect(result).toContain('Missing metadata.')
+    expect(result).not.toContain('Generic factor advice.')
+    expect(result).toContain('4 pages had errors')
+    expect(result).toContain('canonry agent-readiness pages acme --run-id run-scored --fetch-state fetch-error')
+  })
+
+  it.each([
+    ['available', 'No issue groups were found by the recorded checks.'],
+    ['partial', 'No issue groups were recorded in the available evidence (partial coverage).'],
+    ['unavailable', 'Stored findings are unavailable for this scan.'],
+    ['no-crawl', 'Stored findings are unavailable for this scan.'],
+    ['read-error', 'Could not read stored findings for this scan.'],
+  ])('preserves the completed run and reports %s finding evidence', async (state, expected) => {
+    mocked.triggerSiteAudit.mockResolvedValue({ runId: 'run-empty', status: 'completed' })
+    mocked.getTechnicalAeoProgress.mockResolvedValue({ status: 'completed', error: null })
+    if (state === 'read-error') mocked.getSiteAuditIssues.mockRejectedValueOnce(new Error('read failed'))
+    else mocked.getSiteAuditIssues.mockResolvedValueOnce({
+      runId: 'run-empty', state, total: state === 'available' || state === 'partial' ? 0 : null, issues: [],
+    })
+    const result = (await captureConsole(async () => {
+      await dispatchRegisteredCommand(['agent-readiness', 'run', 'acme', '--wait'], 'text', TECHNICAL_AEO_CLI_COMMANDS)
+    })).join('\n')
+    expect(result).toContain('completed (run run-empty)')
+    expect(result).toContain(expected)
+  })
+
+  it('shows saved terminal diagnostics without suggesting the crawl is still waiting to start', async () => {
+    mocked.getTechnicalAeoProgress.mockResolvedValue({
+      runId: 'run-1', status: 'partial', phase: 'partial', attempt: null, layout: { state: 'unavailable' },
+      error: 'No pages scored.', termination: 'max-pages',
+    })
+    const result = (await captureConsole(() => technicalAeoProgress('acme', { runId: 'run-1' }))).join('\n')
+    expect(result).toContain('No pages scored.')
+    expect(result).toContain('max-pages')
+    expect(result).toContain('page limit')
+    expect(result).not.toContain('waiting for the crawl to start')
+  })
+
   it('requires exactly one page selector for page audit evidence', async () => {
     await expect(command(['agent-readiness', 'page-audit']).run({
       positionals: ['acme'],
@@ -352,7 +470,7 @@ describe('Agent Readiness full-crawl CLI', () => {
         runId: null,
       })
       await technicalAeoPageAudit('acme', { nodeKey: 'page:guide' })
-      expect(log).toHaveBeenLastCalledWith(expect.stringContaining('No persisted Agent Readiness crawl for "acme". Run `canonry agent-readiness run acme` first.'))
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining('No persisted Agent Readiness crawl for "acme".'))
 
       mocked.getTechnicalAeoPageAudit.mockResolvedValueOnce({
         state: 'details-unavailable',

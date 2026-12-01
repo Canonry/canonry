@@ -1607,6 +1607,33 @@ describe('GET /technical-aeo/runs/:runId/progress', () => {
     })
   })
 
+  it('reports the exact partial scan’s recorded stop reason through both route names', async () => {
+    const now = new Date().toISOString()
+    const runId = crypto.randomUUID()
+    ctx.db.insert(runs).values({
+      id: runId, projectId: ctx.projectId, kind: 'site-audit', status: 'partial', trigger: 'manual', createdAt: now,
+    }).run()
+    ctx.db.insert(siteCrawlSnapshots).values({
+      id: crypto.randomUUID(), projectId: ctx.projectId, runId, rootUrl: 'https://example.com',
+      termination: 'max-depth', createdAt: now, updatedAt: now,
+    }).run()
+    for (const path of ['agent-readiness', 'technical-aeo']) {
+      const response = await get<SiteAuditRunProgressDto>(`/api/v1/projects/tech-aeo/${path}/runs/${runId}/progress`)
+      expect(response.body).toMatchObject({ runId, status: 'partial', termination: 'max-depth' })
+    }
+  })
+
+  it('renders the recorded cancellation message once', async () => {
+    const now = new Date().toISOString()
+    const runId = crypto.randomUUID()
+    ctx.db.insert(runs).values({
+      id: runId, projectId: ctx.projectId, kind: 'site-audit', status: 'cancelled', trigger: 'manual', createdAt: now,
+      error: JSON.stringify({ message: 'Cancelled by user' }),
+    }).run()
+    const response = await get<SiteAuditRunProgressDto>(`/api/v1/projects/tech-aeo/agent-readiness/runs/${runId}/progress`)
+    expect(response.body).toMatchObject({ status: 'cancelled', error: 'Cancelled by user' })
+  })
+
   it('returns raw stored counters for an exact running site-audit without a percentage', async () => {
     const now = new Date().toISOString()
     const runId = crypto.randomUUID()

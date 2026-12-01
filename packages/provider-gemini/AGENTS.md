@@ -18,7 +18,7 @@ Gemini adapter — implements `ProviderAdapter` for Google's Gemini API using th
 `geminiAdapter` implements `ProviderAdapter` from `@canonry/canonry-contracts`.
 
 - **`validateConfig(config)`** — require an AI Studio API key or Vertex AI project ID, then resolve the model
-- **`healthcheck(config, signal?)`** — check connectivity with a short generation request. An abort signal stops the request and retries.
+- **`healthcheck(config, signal?)`** — check connectivity with a short generation request. An abort signal stops the request and retries. It waits at most `GEMINI_HEALTHCHECK_MAX_RATE_LIMIT_WAIT_MS` (5 s) for a rate limit, so a free-tier per-minute limit reports as a rate limit inside the host's 30-second test instead of a timeout; sweeps keep the longer `GEMINI_MAX_RATE_LIMIT_WAIT_MS`.
 - **`executeTrackedQuery(input, config)`** — build the request with `buildTrackedQueryRequest`, make the SDK call, and read it with `parseTrackedQueryResponse`
 - **`normalizeResult(raw)`** — convert provider-specific response to standard `NormalizedQueryResult`
 - **`generateText(prompt, config)`** — general-purpose text generation

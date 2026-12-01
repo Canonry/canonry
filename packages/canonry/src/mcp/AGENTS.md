@@ -74,7 +74,7 @@ re-initialization.
 Research history uses the model catalog's cached-only read; live discovery stays
 out of stored-evidence workflows, including on cold or expired caches.
 
-`canonry_mcp_profile` mirrors `mcp profile` and `GET /mcp/profile`. Its immutable user ID is local to the discovered instance issuer; never identify a person by display name. The endpoint also accepts MCP-audience OAuth tokens without granting general REST access. Advertise the tool only for a verified named connection with instance-wide read access and configured OAuth identity; stdio probes the public profile, and native Aero excludes this connection-only tool.
+`canonry_mcp_profile` mirrors `mcp profile` and `GET /mcp/profile`. Its immutable user ID is local to the discovered instance issuer; never identify a person by display name. The endpoint also accepts MCP-audience OAuth tokens without granting general REST access. Advertise the tool only for a verified named connection with instance-wide read access and configured OAuth identity; stdio probes the public profile only when `/keys/self` leaves it possible (it skips a key with `namedAccount: false` or a project scope, which would answer 403 on every start), and native Aero excludes this connection-only tool.
 
 Reject invalid MCP opening messages before minting internal OAuth keys. A failed initialization must revoke its temporary key and close its transport even if no session ID was registered.
 

@@ -37,6 +37,7 @@ vi.mock('../src/site-audit-root.js', () => ({
   }),
 }))
 import { runSiteCrawl } from '@canonry/agent-readiness'
+import { resolveWebhookTarget } from '@canonry/canonry-api-routes'
 import { FACTOR_DEFINITIONS, scoreFactors } from '@canonry/agent-readiness/scoring'
 import { isNonPageMedia,
   clampSiteAuditEdgeLimit,
@@ -118,6 +119,7 @@ function summary(overrides: Record<string, unknown> = {}) {
     completedAt: NOW,
     complete: true,
     terminationReason: null,
+    warnings: [],
     pagesDiscovered: 2,
     pagesFetched: 2,
     pagesObserved: 2,
@@ -969,14 +971,14 @@ describe('executeSiteAudit', () => {
     const partialRun = seedRun()
     await executeSiteAudit(db, partialRun, projectId)
 
-    expect(db.select().from(runs).where(eq(runs.id, partialRun)).get()?.status).toBe('partial')
+    expect(db.select().from(runs).where(eq(runs.id, partialRun)).get()).toMatchObject({ status: 'partial', error: null })
     expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.runId, partialRun)).get()).toMatchObject({
       complete: false,
       termination: 'max-pages',
       detailsAvailable: true,
     })
     expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.runId, goodRun)).get()).toBeDefined()
-    expect(db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.runId, partialRun)).get()?.state).toBe('partial')
+    expect(db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.runId, partialRun)).get()).toMatchObject({ state: 'partial', error: null })
   })
 
   it('still counts a broken image as attempted, so found never exceeds checked', async () => {
@@ -1064,7 +1066,9 @@ describe('executeSiteAudit', () => {
     await executeSiteAudit(db, runId, projectId)
 
     const attempt = db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.runId, runId)).get()!
-    expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.status).toBe('partial')
+    expect(attempt.error).toContain('No HTTP status was recorded')
+    expect(attempt.error).toContain('Check that the site is reachable')
+    expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ status: 'partial', error: attempt.error })
     expect(attempt.state).toBe('partial')
     expect(db.select().from(siteCrawlEventReceipts).where(eq(siteCrawlEventReceipts.attemptId, attempt.id)).all()).toHaveLength(2)
     expect(db.select().from(siteCrawlPages).where(eq(siteCrawlPages.attemptId, attempt.id)).all()).toHaveLength(1)
@@ -1080,31 +1084,93 @@ describe('executeSiteAudit', () => {
     expect(db.select().from(siteAuditPages).where(eq(siteAuditPages.runId, runId)).all()).toEqual([])
   })
 
-  it('names an off-host root redirect when a complete crawl produces no audits', async () => {
+  it('blames the crawl limit, not the homepage, when a scan stops before scoring a page', async () => {
     vi.mocked(runSiteCrawl).mockImplementation(async (_url, options) => {
-      const redirectedRoot = page('page:root', 'https://example.com/', {
-        finalUrl: 'https://other.example/', state: 'redirect', audit: null,
-        indexability: { state: 'redirect', reasons: ['redirect'], rulesetVersion: '1.0.0' },
-      })
-      await options.onEvent?.({ type: 'pages', sequence: 1, batchId: 'off-host-root', checksum: 'off-host-root', rows: [redirectedRoot] })
+      const unchecked = page('page:root', 'https://example.com/', { state: 'discovered', statusCode: null, audit: null })
+      await options.onEvent?.({ type: 'pages', sequence: 1, batchId: 'unchecked', checksum: 'unchecked', rows: [unchecked] })
       const endSummary = summary({
-        finalRootUrl: 'https://other.example/',
-        terminationReason: 'root-host-redirect',
-        pagesDiscovered: 1,
-        pagesFetched: 1,
-        pagesObserved: 1,
-        edgesObserved: 0,
+        complete: false, terminationReason: 'max-duration', pagesDiscovered: 1, pagesFetched: 0, pagesObserved: 1,
         auditRollup: { auditedPages: 0, aggregateScore: null, factors: [] },
       })
-      await options.onEvent?.({ type: 'summary', sequence: 2, batchId: 'summary', checksum: 'summary', summary: endSummary })
-      return { mode: 'summary', summary: endSummary, deadLinks: { state: 'disabled', findings: [], unverified: [] } }
+      return { mode: 'summary', summary: endSummary, deadLinks: { state: 'partial', findings: [], unverified: [] } }
     })
     const runId = seedRun()
 
-    await expect(executeSiteAudit(db, runId, projectId)).rejects.toThrow(
-      'root URL redirected off-host from example.com to other.example (https://other.example/)',
-    )
-    expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ status: 'failed' })
+    await executeSiteAudit(db, runId, projectId)
+
+    const run = db.select().from(runs).where(eq(runs.id, runId)).get()!
+    expect(run).toMatchObject({ status: 'partial', error: 'No pages were scored (1 observed) before the scan stopped.' })
+    expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.runId, runId)).get()).toMatchObject({ termination: 'max-duration' })
+  })
+
+  it.each([
+    { name: 'access denial', pages: [
+      { state: 'fetch-error', statusCode: 401 }, { state: 'fetch-error', statusCode: 403 },
+    ], expected: ['HTTP 401', 'HTTP 403', 'public access'] },
+    { name: 'mixed causes', pages: [
+      { state: 'fetch-error', statusCode: 429 }, { state: 'fetch-error', statusCode: 503 },
+      { state: 'robots-blocked' }, { state: 'non-html' },
+    ], expected: ['HTTP 429', 'rate limit', 'HTTP 503', 'server logs', 'robots.txt', 'HTML page'] },
+    { name: 'timed out', pages: [{ state: 'fetch-error', errorCode: 'TIMEOUT' }], expected: ['timed out', 'response time'] },
+    { name: 'undetermined', pages: [{ state: 'discovered' }], expected: ['No pages were scored', 'homepage and sitemap'] },
+  ])('saves observed causes and actions for a scoreless crawl ($name)', async ({ pages, expected }) => {
+    vi.mocked(runSiteCrawl).mockImplementation(async (_url, options) => {
+      const rows = pages.map((overrides, index) => page(`page:${index}`, `https://example.com/${index}`, {
+        audit: null, statusCode: null, ...overrides,
+      }))
+      await options.onEvent?.({ type: 'pages', sequence: 1, batchId: 'unscored', checksum: 'unscored', rows })
+      const endSummary = summary({ pagesObserved: rows.length, auditRollup: { auditedPages: 0, aggregateScore: null, factors: [] } })
+      return { mode: 'summary', summary: endSummary, deadLinks: { state: 'disabled', findings: [], unverified: [] } }
+    })
+    const runId = seedRun()
+    await expect(executeSiteAudit(db, runId, projectId)).rejects.toThrow('No pages were scored')
+    const run = db.select().from(runs).where(eq(runs.id, runId)).get()!
+    for (const fragment of expected) expect(run.error).toContain(fragment)
+    expect(db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.runId, runId)).get()).toMatchObject({ state: 'failed', error: run.error })
+  })
+
+  it('keeps a completed graph and explains the missing score when only duplicate URL versions were audited', async () => {
+    vi.mocked(runSiteCrawl).mockImplementation(async (_url, options) => {
+      const copy = page('page:copy', 'https://example.com/offers?sort=new', { canonicalUrl: 'https://example.com/offers' })
+      await options.onEvent?.({ type: 'pages', sequence: 1, batchId: 'copy', checksum: 'copy', rows: [copy] })
+      const endSummary = summary({
+        pagesObserved: 1, pagesDiscovered: 1, pagesFetched: 1,
+        auditRollup: { auditedPages: 1, aggregateScore: 88, factors: [] },
+      })
+      return { mode: 'summary', summary: endSummary, deadLinks: { state: 'disabled', findings: [], unverified: [] } }
+    })
+    const runId = seedRun()
+    await executeSiteAudit(db, runId, projectId)
+    expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({
+      status: 'completed', error: expect.stringContaining('canonical page'),
+    })
+    expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.runId, runId)).get()).toMatchObject({ complete: true })
+    expect(db.select().from(siteAuditSnapshots).where(eq(siteAuditSnapshots.runId, runId)).get()).toBeUndefined()
+  })
+
+  it.each([
+    { name: 'approved extra site', final: 'https://other.example/', sites: ['other.example'], termination: 'max-pages', warning: false, expected: 'HTTP 403', offHost: false },
+    { name: 'unapproved port', final: 'https://example.com:8443/', sites: [], termination: 'max-fetches', warning: true, expected: 'from example.com to example.com:8443', offHost: true },
+    { name: 'recorded stop reason', final: 'https://other.example/', sites: [], termination: 'root-host-redirect', warning: false, expected: 'from example.com to other.example', offHost: true },
+  ])('explains a root redirect from the crawl evidence ($name)', async ({ final, sites, termination, warning, expected, offHost }) => {
+    vi.mocked(runSiteCrawl).mockImplementation(async (root, options) => {
+      const redirected = page('page:root', root, { state: 'redirect', finalUrl: final, statusCode: 302, audit: null })
+      const rows = [redirected]
+      if (!offHost) rows.push(page('page:target', final, { state: 'fetch-error', statusCode: 403, audit: null }))
+      await options.onEvent?.({ type: 'pages', sequence: 1, batchId: 'root-redirect', checksum: 'root-redirect', rows })
+      const endSummary = summary({
+        rootUrl: root, finalRootUrl: final, complete: false, terminationReason: termination,
+        warnings: warning ? [{ code: 'root-host-redirect', from: root, to: final, message: 'Target outside the crawl scope' }] : [],
+        pagesObserved: rows.length, auditRollup: { auditedPages: 0, aggregateScore: null, factors: [] },
+      })
+      return { mode: 'summary', summary: endSummary, deadLinks: { state: 'disabled', findings: [], unverified: [] } }
+    })
+    const runId = seedRun()
+    await executeSiteAudit(db, runId, projectId, { sites })
+    const run = db.select().from(runs).where(eq(runs.id, runId)).get()!
+    expect(run.error).toContain(expected)
+    expect(run.error?.includes('off-host')).toBe(offHost)
+    expect(run.status).toBe('partial')
     expect(db.select().from(siteAuditSnapshots).where(eq(siteAuditSnapshots.runId, runId)).get()).toBeUndefined()
   })
 
@@ -1391,6 +1457,70 @@ describe('executeSiteAudit', () => {
         deadLinksFound: 0,
       })
       expect(byEvent(payloads, 'activation.completed')[0]!.properties).toMatchObject({ kind: 'site_health', status: 'partial' })
+    })
+
+    it('reports the failed setup reason while preserving the local error', async () => {
+      const message = 'audit-target.example does not resolve'
+      const root = await vi.importActual<typeof import('../src/site-audit-root.js')>('../src/site-audit-root.js')
+      vi.mocked(resolveSiteAuditRootUrl).mockImplementationOnce((url) => root.resolveSiteAuditRootUrl(url, {
+        resolveTarget: async () => ({ ok: false, unresolved: true, message }),
+      }))
+      const runId = seedRun()
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, runId, projectId)).rejects.toThrow(message)
+      })
+      expect(runSiteCrawl).not.toHaveBeenCalled()
+      const run = db.select().from(runs).where(eq(runs.id, runId)).get()!
+      expect(run.error).toContain(message)
+      expect(run.error).toContain('DNS')
+      expect(db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.runId, runId)).get()?.error).toBe(run.error)
+      const audits = byEvent(payloads, 'site_audit.completed')
+      expect(audits).toHaveLength(1)
+      expect(audits[0]).toMatchObject({ errorCode: 'INTERNAL', properties: {
+        status: 'failed', trigger: 'manual', diagnostics: { phase: 'setup' }, setupFailureReason: 'dns', observedPages: 0,
+      } })
+      expect(JSON.stringify(audits[0])).not.toContain('audit-target.example')
+    })
+
+    it.each([
+      [new Error('certificate expired'), 'unknown', 'server logs'],
+      [Object.assign(new Error('certificate expired'), { code: 'CERT_HAS_EXPIRED' }), 'tls', 'certificate chain'],
+      [Object.assign(new Error('reset'), { code: 'ECONNRESET' }), 'network', 'reachable from the Canonry server'],
+      [new Error('socket failed', { cause: Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }) }), 'timeout', 'response time'],
+    ])('classifies structured setup errors (%s)', async (error, reason, action) => {
+      vi.mocked(resolveSiteAuditRootUrl).mockRejectedValueOnce(error)
+      const runId = seedRun()
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, runId, projectId)).rejects.toBe(error)
+      })
+      expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.error).toContain(action)
+      expect(byEvent(payloads, 'site_audit.completed')[0]?.properties).toMatchObject({ setupFailureReason: reason })
+    })
+
+    it('reports a refused explicit sitemap without its URL', async () => {
+      vi.mocked(resolveWebhookTarget).mockResolvedValueOnce({ ok: false, message: '"url" is unavailable' })
+      const runId = seedRun()
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, runId, projectId, { sitemapUrl: 'https://custom.example/sitemap.xml' }))
+          .rejects.toThrow('sitemapUrl is unavailable')
+      })
+      expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.error).toContain('automatic sitemap discovery')
+      const [audit] = byEvent(payloads, 'site_audit.completed')
+      expect(audit?.properties).toMatchObject({ setupFailureReason: 'sitemap_rejected' })
+      expect(JSON.stringify(audit)).not.toContain('custom.example')
+    })
+
+    it('ignores setup reasons when setup is cancelled', async () => {
+      const error = new DOMException('stop', 'AbortError')
+      const runId = seedRun()
+      vi.mocked(resolveSiteAuditRootUrl).mockRejectedValueOnce(error)
+      const { payloads } = await captureTelemetry(async () => {
+        await expect(executeSiteAudit(db, runId, projectId)).rejects.toBe(error)
+      })
+      expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({ status: 'cancelled', error: 'stop' })
+      const [audit] = byEvent(payloads, 'site_audit.completed')
+      expect(audit).toMatchObject({ errorCode: 'RUN_CANCELLED', properties: { diagnostics: { phase: 'setup' } } })
+      expect(audit?.properties).not.toHaveProperty('setupFailureReason')
     })
 
     it('reports a failed crawl without crawl counts, as INTERNAL with its error class, and does not activate', async () => {

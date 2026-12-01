@@ -91,6 +91,9 @@ test('uses the current account name and authority for both OAuth and delegated M
 
 test('requires an actual person and read grant instead of reporting a key as a user', async () => {
   expect((await app.inject({ url: `${PREFIX}/mcp/profile`, headers: bearer(ROOT_KEY) })).statusCode).toBe(403)
+  // keys/self says in advance which keys can have a profile, so MCP need not probe for that 403.
+  expect((await app.inject({ url: `${PREFIX}/keys/self`, headers: bearer(ROOT_KEY) })).json()).toMatchObject({ namedAccount: false })
+  expect((await app.inject({ url: `${PREFIX}/keys/self`, headers: bearer(DELEGATED_KEY) })).json()).toMatchObject({ namedAccount: true })
   db.update(oauthTokens).set({ scope: 'research.run' }).where(eq(oauthTokens.tokenHash, hashApiKey(ACCESS_TOKEN))).run()
   expect((await app.inject({ url: `${PREFIX}/mcp/profile`, headers: bearer(ACCESS_TOKEN) })).statusCode).toBe(403)
   db.update(oauthTokens).set({ scope: 'read', resource: 'https://another.example/api/v1/mcp' }).where(eq(oauthTokens.tokenHash, hashApiKey(ACCESS_TOKEN))).run()

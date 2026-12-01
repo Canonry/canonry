@@ -1023,6 +1023,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       getPlacesConfig: opts.getPlacesConfig,
       publicUrl: opts.publicUrl,
       providerSummary: opts.providerSummary,
+      getRunnableProviderNames: opts.getRunnableProviderNames,
+      providerRouteFamilies,
       getAgentProviderSummary: opts.getAgentProviderSummary,
       getAgentPin: opts.getAgentPin,
       trafficSourceValidators: buildTrafficSourceValidators(opts),

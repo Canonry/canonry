@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { geminiAdapter } from '../src/adapter.js'
 import {
   GEMINI_MAX_RATE_LIMIT_WAIT_MS,
   geminiRetryDelayMs,
@@ -69,5 +70,29 @@ describe('withRetry', () => {
     await expect(withRetry(fn, { sleep })).rejects.toThrow('RESOURCE_EXHAUSTED')
     expect(fn).toHaveBeenCalledTimes(1)
     expect(sleep).not.toHaveBeenCalled()
+  })
+})
+
+describe('connection test', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it('reports a per-minute limit at once instead of outwaiting the host test timeout', async () => {
+    vi.stubEnv('GOOGLE_GENAI_USE_VERTEXAI', 'false')
+    vi.stubEnv('GOOGLE_GEMINI_BASE_URL', '')
+    // The free tier asks for 30-60s; the host abandons a test after 30.
+    const limited = rateLimited(PER_MINUTE, '40s').message
+    let requests = 0
+    vi.stubGlobal('fetch', async () => {
+      requests += 1
+      return new Response(limited, { status: 429, headers: { 'content-type': 'application/json' } })
+    })
+    const quotaPolicy = { maxConcurrency: 1, maxRequestsPerMinute: 10, maxRequestsPerDay: 100 }
+    const result = await geminiAdapter.healthcheck({ provider: 'gemini', apiKey: 'fixture-key', model: 'gemini-2.5-flash', quotaPolicy })
+    expect(requests).toBe(1)
+    expect(result).toMatchObject({ ok: false, provider: 'gemini' })
+    expect(result.message).toContain('RESOURCE_EXHAUSTED')
   })
 })

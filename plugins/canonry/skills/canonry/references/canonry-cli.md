@@ -1890,7 +1890,7 @@ cnry cdp targets                               # list supported browser targets
 cnry cdp screenshot <query> --targets chatgpt  # screenshot a query result
 ```
 
-Start Chrome with `--remote-debugging-port=9222` and sign in to ChatGPT before you run browser queries.
+Start Chrome with `--remote-debugging-port=9222` and `--user-data-dir` set to a separate profile folder, then sign in to ChatGPT in that window before you run browser queries. Chrome 136 and later ignore the debugging port on your everyday profile.
 
 ## Telemetry
 
