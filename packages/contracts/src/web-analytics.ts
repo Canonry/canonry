@@ -1,0 +1,286 @@
+import { z } from 'zod'
+import { aiReferralEngineSchema } from './ai-referral-engine.js'
+import { fraction } from './ratio-unit.js'
+
+/**
+ * Web analytics providers bring a site's own analytics (Amplitude first;
+ * Mixpanel, PostHog, Plausible, Heap or Adobe Analytics later) into Canonry as
+ * aggregate AI-referral counts, for sites that cannot run GA4.
+ *
+ * A provider is described entirely by one {@link WebAnalyticsProviderDescriptor}.
+ * Storage, sync runs, routes, CLI and MCP read the descriptor, so adding a
+ * provider never edits a shared surface (`packages/integration-web-analytics`).
+ *
+ * Aggregate only, for every provider: counts by day, AI source and landing
+ * page, plus each day's site total in the same unit. Never raw events, user or
+ * device ids, or user properties.
+ */
+
+/** The unit a provider counts in. Fixed per provider id: a provider that counts something else is a different provider. */
+export const webAnalyticsCountUnitSchema = z.enum(['page_views', 'sessions', 'visits'])
+export type WebAnalyticsCountUnit = z.infer<typeof webAnalyticsCountUnitSchema>
+export const WebAnalyticsCountUnits = webAnalyticsCountUnitSchema.enum
+
+/**
+ * Which value attributed a count to an AI source.
+ *
+ * - `referrer`: the referring host the browser sent.
+ * - `utm`: a `utm_source` tag on a page view that arrived with no referrer
+ *   (an assistant's app opening a tagged link, for example).
+ * - `source`: the provider's own merged attribution (referrer or campaign tag),
+ *   for a provider that reports only one source dimension.
+ */
+export const webAnalyticsSignalSchema = z.enum(['referrer', 'utm', 'source'])
+export type WebAnalyticsSignal = z.infer<typeof webAnalyticsSignalSchema>
+export const WebAnalyticsSignals = webAnalyticsSignalSchema.enum
+
+/**
+ * The landing page of counts a provider could not break down by page (a
+ * provider's group limit cut the page list short). Counted in every total,
+ * listed as its own row, never matched to a real page.
+ */
+export const WEB_ANALYTICS_OTHER_LANDING_PAGES = '(other)'
+
+/** The landing page of counts whose page the provider did not record. */
+export const WEB_ANALYTICS_UNKNOWN_LANDING_PAGE = '(not set)'
+
+/** Rolling windows the stored read accepts. Explicit dates win over the window. */
+export const WEB_ANALYTICS_WINDOWS = ['7d', '30d', '90d', '180d', 'all'] as const
+export const WEB_ANALYTICS_DEFAULT_WINDOW = '30d'
+
+/** Days a sync refreshes when the request names none. */
+export const WEB_ANALYTICS_DEFAULT_SYNC_DAYS = 30
+
+export const webAnalyticsFieldKindSchema = z.enum(['secret', 'choice', 'text'])
+export type WebAnalyticsFieldKind = z.infer<typeof webAnalyticsFieldKindSchema>
+
+/** One credential (secret) or setting (not secret) a provider takes on connect. */
+export const webAnalyticsFieldSchema = z.object({
+  /** Key in the connect request's `credentials` or `settings` map. */
+  key: z.string(),
+  label: z.string(),
+  description: z.string(),
+  /** `secret` values are stored in config.yaml and never returned; `choice` takes one of `options`; `text` is free text. */
+  kind: webAnalyticsFieldKindSchema,
+  required: z.boolean(),
+  options: z.array(z.string()).optional(),
+  /** Used when the field is omitted. Settings only. */
+  default: z.string().optional(),
+  /**
+   * Whether the value names the data the counts come from (a project key, a
+   * region, the event counted). Changing one on reconnect clears the
+   * provider's stored counts, which came from the old source; changing any
+   * other field (a rotated secret) keeps them.
+   */
+  identifiesSource: z.boolean(),
+})
+export type WebAnalyticsField = z.infer<typeof webAnalyticsFieldSchema>
+
+/** Everything shared surfaces know about a provider. */
+export const webAnalyticsProviderDescriptorSchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  description: z.string(),
+  countUnit: webAnalyticsCountUnitSchema,
+  /** The provider's own API documentation the adapter follows. */
+  vendorDocsUrl: z.string(),
+  /** Canonry's page for this provider, relative to the repository root. */
+  docsPath: z.string(),
+  credentials: z.array(webAnalyticsFieldSchema),
+  settings: z.array(webAnalyticsFieldSchema),
+  /** Longest window one sync refreshes; a longer request is clamped. */
+  maxSyncDays: z.number().int().positive(),
+})
+export type WebAnalyticsProviderDescriptor = z.infer<typeof webAnalyticsProviderDescriptorSchema>
+
+export const webAnalyticsProvidersResponseSchema = z.object({
+  providers: z.array(webAnalyticsProviderDescriptorSchema),
+})
+export type WebAnalyticsProvidersResponse = z.infer<typeof webAnalyticsProvidersResponseSchema>
+
+export const webAnalyticsConnectRequestSchema = z.object({
+  provider: z.string().min(1),
+  /** Secret fields, by the descriptor's credential keys. */
+  credentials: z.record(z.string(), z.string()),
+  /** Non-secret fields, by the descriptor's setting keys. Omitted ones take their default. */
+  settings: z.record(z.string(), z.string()).optional(),
+}).strict()
+export type WebAnalyticsConnectRequest = z.infer<typeof webAnalyticsConnectRequestSchema>
+
+export const webAnalyticsSyncRequestSchema = z.object({
+  /** Sync one provider. Omitted: every provider the project has connected, one run each. */
+  provider: z.string().min(1).optional(),
+  /** Days to refresh, ending today. Clamped to the provider's `maxSyncDays`. */
+  days: z.number().int().optional(),
+}).strict()
+export type WebAnalyticsSyncRequest = z.infer<typeof webAnalyticsSyncRequestSchema>
+
+const count = z.number().int().nonnegative()
+
+export const webAnalyticsLastSyncSchema = z.object({
+  runId: z.string(),
+  status: z.string(),
+  startedAt: z.string().nullable(),
+  finishedAt: z.string().nullable(),
+  error: z.string().nullable(),
+})
+export type WebAnalyticsLastSync = z.infer<typeof webAnalyticsLastSyncSchema>
+
+/** One provider connected to a project. Secrets never appear. */
+export const webAnalyticsConnectionDtoSchema = z.object({
+  provider: z.string(),
+  displayName: z.string(),
+  countUnit: webAnalyticsCountUnitSchema,
+  /** Every setting with its effective value (defaults filled in). */
+  settings: z.record(z.string(), z.string()),
+  /** When the current data source was connected; counts stored before it were cleared. */
+  connectedAt: z.string(),
+  updatedAt: z.string(),
+  /** The provider's latest sync run, or null before the first one. */
+  lastSync: webAnalyticsLastSyncSchema.nullable(),
+  /** First and last day with a stored daily total, or null when nothing is stored. */
+  dataFrom: z.string().nullable(),
+  dataThrough: z.string().nullable(),
+})
+export type WebAnalyticsConnectionDto = z.infer<typeof webAnalyticsConnectionDtoSchema>
+
+export const webAnalyticsStatusResponseSchema = z.object({
+  connections: z.array(webAnalyticsConnectionDtoSchema),
+})
+export type WebAnalyticsStatusResponse = z.infer<typeof webAnalyticsStatusResponseSchema>
+
+export const webAnalyticsVerificationSchema = z.object({
+  /** Whether the provider reported the event the sync counts; null when the provider cannot tell. */
+  trackedEventSeen: z.boolean().nullable(),
+  /** Plain-language findings from the check, such as an event the provider has never received. */
+  notes: z.array(z.string()),
+})
+export type WebAnalyticsVerification = z.infer<typeof webAnalyticsVerificationSchema>
+
+export const webAnalyticsConnectResponseSchema = z.object({
+  connection: webAnalyticsConnectionDtoSchema,
+  verification: webAnalyticsVerificationSchema,
+  /** True when this connect changed the data source and the provider's stored counts were cleared. */
+  clearedStoredData: z.boolean(),
+})
+export type WebAnalyticsConnectResponse = z.infer<typeof webAnalyticsConnectResponseSchema>
+
+export const webAnalyticsDisconnectResponseSchema = z.object({
+  provider: z.string(),
+  /** False when nothing was connected (the call is idempotent). */
+  disconnected: z.boolean(),
+})
+export type WebAnalyticsDisconnectResponse = z.infer<typeof webAnalyticsDisconnectResponseSchema>
+
+/** What one provider's sync stored. */
+export const webAnalyticsSyncResultSchema = z.object({
+  provider: z.string(),
+  runId: z.string(),
+  /** Inclusive dates asked of the provider, in the provider's reporting days. */
+  startDate: z.string(),
+  endDate: z.string(),
+  /** The window refreshed, after clamping. */
+  days: count,
+  /** The window the request asked for; null when it named none. */
+  requestedDays: count.nullable(),
+  clamped: z.boolean(),
+  /** Days stored with a site total: each is measured, so a day without an AI row is a measured zero. */
+  totalDays: count,
+  /** AI-referral rows stored (one per day, signal, source and landing page). */
+  aiReferralRows: count,
+  /** Sum of the AI-referral counts stored, in the provider's `countUnit`. */
+  aiReferralCount: count,
+  /** Requests made to the provider. */
+  requests: count,
+  /**
+   * True when a provider limit cut a breakdown short. A page list cut short
+   * keeps its remainder as the `(other)` landing page; a source list cut short
+   * loses its smallest sources.
+   */
+  breakdownCapped: z.boolean(),
+  syncedAt: z.string(),
+})
+export type WebAnalyticsSyncResult = z.infer<typeof webAnalyticsSyncResultSchema>
+
+export const webAnalyticsSyncResponseSchema = z.object({
+  syncs: z.array(webAnalyticsSyncResultSchema),
+})
+export type WebAnalyticsSyncResponse = z.infer<typeof webAnalyticsSyncResponseSchema>
+
+export const webAnalyticsEngineCountSchema = z.object({
+  engine: aiReferralEngineSchema,
+  label: z.string(),
+  count,
+  /** The engine's 0..1 share of the range's AI-referral count; the shares add up to 1. */
+  share: fraction(),
+})
+export type WebAnalyticsEngineCount = z.infer<typeof webAnalyticsEngineCountSchema>
+
+export const webAnalyticsSourceCountSchema = z.object({
+  signal: webAnalyticsSignalSchema,
+  /** The value as the provider reported it (`chatgpt.com`, `www.perplexity.ai`). */
+  source: z.string(),
+  engine: aiReferralEngineSchema,
+  count,
+})
+export type WebAnalyticsSourceCount = z.infer<typeof webAnalyticsSourceCountSchema>
+
+export const webAnalyticsDaySchema = z.object({
+  date: z.string(),
+  /** A stored site total exists for the day, so its AI-referral count is a reading, zero included. */
+  measured: z.boolean(),
+  /** AI-referral count; null on an unmeasured day. */
+  aiReferrals: count.nullable(),
+  /** The day's site total in the same unit; null on an unmeasured day. */
+  siteTotal: count.nullable(),
+  /** AI-referral count per engine id; only engines with a count appear. */
+  byEngine: z.record(z.string(), count),
+})
+export type WebAnalyticsDay = z.infer<typeof webAnalyticsDaySchema>
+
+export const webAnalyticsLandingPageSchema = z.object({
+  /** The page as the provider reported it, or `(other)` for counts it could not break down by page. */
+  landingPage: z.string(),
+  count,
+  /** The page's 0..1 share of the range's AI-referral count. */
+  share: fraction(),
+  engines: z.array(z.object({ engine: aiReferralEngineSchema, count })),
+})
+export type WebAnalyticsLandingPage = z.infer<typeof webAnalyticsLandingPageSchema>
+
+/**
+ * Stored AI-referral counts from one provider over one range. Every figure is
+ * computed here so the CLI, MCP and any dashboard read the same numbers.
+ */
+export const webAnalyticsAiReferralsResponseSchema = z.object({
+  provider: z.string(),
+  displayName: z.string(),
+  countUnit: webAnalyticsCountUnitSchema,
+  range: z.object({
+    startDate: z.string().nullable(),
+    endDate: z.string().nullable(),
+    window: z.string(),
+  }),
+  lastSyncedAt: z.string().nullable(),
+  /** Days in `days` with a stored site total. */
+  measuredDays: count,
+  totals: z.object({
+    /** AI-referral count over the measured days. */
+    aiReferrals: count,
+    /** Site total over the measured days; null when no day is measured. */
+    siteTotal: count.nullable(),
+    /** `aiReferrals` as a 0..1 share of `siteTotal`; null when no day is measured. */
+    aiShare: fraction().nullable(),
+  }),
+  /** Engines with a count, largest first. */
+  engines: z.array(webAnalyticsEngineCountSchema),
+  /** Each reported source value, largest first. */
+  sources: z.array(webAnalyticsSourceCountSchema),
+  /** Every calendar day of the range, oldest first. */
+  days: z.array(webAnalyticsDaySchema),
+  /** Landing pages, largest first, up to `limit`. */
+  landingPages: z.array(webAnalyticsLandingPageSchema),
+  /** Distinct landing pages in the range before `limit`. */
+  landingPagesTotal: count,
+})
+export type WebAnalyticsAiReferralsResponse = z.infer<typeof webAnalyticsAiReferralsResponseSchema>

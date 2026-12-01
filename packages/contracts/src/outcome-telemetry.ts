@@ -49,6 +49,8 @@ export const INTEGRATION_NAMES = [
   'cdp',
   /** The WordPress traffic-logger plugin source, apart from the WordPress publishing connection. */
   'traffic_wordpress',
+  /** A web analytics provider (Amplitude and later ones), through the shared web analytics layer. */
+  'web_analytics',
 ] as const
 export const integrationNameSchema = z.enum(INTEGRATION_NAMES)
 export type IntegrationName = z.infer<typeof integrationNameSchema>
@@ -146,6 +148,7 @@ export const FEATURE_OPERATIONS = {
   site_liveness: ['check'],
   reports: ['download'],
   data_refresh: ['refresh'],
+  web_analytics: ['sync'],
   server: ['start', 'crash'],
 } as const satisfies Record<string, readonly string[]>
 export type FeatureName = keyof typeof FEATURE_OPERATIONS

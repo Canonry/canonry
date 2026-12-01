@@ -819,6 +819,16 @@ Date windows and headers:
 - `ga overview` takes `--window 7d|30d|90d|180d` and no calendar bounds: it reads GA4's own totals for a fixed window of complete days ending yesterday and for the period before it, which the sync stores per window (`WINDOW_SETS.gaOverview`).
 - `ga attribution` and `ga social-referral-summary` print `windowLine` — the measured window and its day count — ABOVE the numbers rather than as a trailing `Period:` footer, and carry `windowStart` / `windowEnd` / `windowDays` in `--format json`. Both render percentages that are only meaningful against that window, and a reader who meets "Direct 69%" before the period has already formed a view of the business by the time a footer tells them what it covers.
 
+### Web analytics commands
+
+`src/commands/web-analytics.ts`: one command group for every web analytics provider (Amplitude first; `docs/web-analytics.md`): `web-analytics providers`, `connect`, `disconnect`, `status`, `sync`, `ai-referrals`.
+
+- Flags are provider-neutral. `connect` takes `--provider`, `--credentials-file` (a JSON object of credential keys, preferred so secrets stay out of shell history), repeatable `--credential key=value` and `--setting key=value`; the server checks them against the provider's descriptor. A new provider never needs a CLI change.
+- Connect and disconnect carry secrets and stay off MCP (`deferred` in `openapi-classification.ts`), as `ads connect` does. Never print a credentials file's contents in an error.
+- `ai-referrals` prints the server's figures only: the AI share, engine and page shares come from the API, and unmeasured days print as "Not synced", never as zero. `--format jsonl` streams the day series; `--format json` is the API response unchanged.
+- `sync` warns on stderr when a provider clamped `--days`.
+- `src/web-analytics-config.ts` holds the `webAnalytics.connections` config edits (keyed by project id); `server.ts` wires them as the routes' credential store and removes a deleted project's connections.
+
 ### Google Business Profile
 
 `src/commands/gbp.ts` — Google Business Profile commands:

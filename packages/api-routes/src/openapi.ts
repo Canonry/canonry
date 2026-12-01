@@ -7239,6 +7239,124 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
 
+  // Web analytics providers (Amplitude first): one shared layer, providers as adapters.
+  {
+    method: 'get',
+    path: '/api/v1/web-analytics/providers',
+    summary: 'List web analytics providers and the fields each takes on connect',
+    description: 'Every provider this install serves, with its count unit, credential fields (secret, never returned) and setting fields (with defaults). Stored data only: no provider call.',
+    tags: ['web-analytics'],
+    responses: {
+      200: jsonResponse('Providers returned.', 'WebAnalyticsProvidersResponse'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/web-analytics/connect',
+    summary: 'Connect a web analytics provider to a project',
+    description: 'Checks the credentials with one cheap provider read, then stores them in the host\'s config.yaml (never the database). Settings left out take their defaults. Reconnecting with a different data source (a field the provider marks identifiesSource) deletes the provider\'s stored counts; rotating a secret keeps them.',
+    tags: ['web-analytics'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['provider', 'credentials'],
+            additionalProperties: false,
+            properties: {
+              provider: { type: 'string', description: 'Provider id from GET /web-analytics/providers.' },
+              credentials: { type: 'object', additionalProperties: stringSchema, description: 'Secret fields by the provider\'s credential keys.' },
+              settings: { type: 'object', additionalProperties: stringSchema, description: 'Non-secret fields by the provider\'s setting keys.' },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Connected; credentials verified with the provider.', 'WebAnalyticsConnectResponse'),
+      400: errorResponse('Invalid request, unknown provider, missing credential, refused credentials, or credential storage unavailable.'),
+      404: errorResponse('Project not found.'),
+      429: errorResponse('The provider rate limit held through every retry.'),
+      502: errorResponse('The provider could not be reached or answered with an error.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/web-analytics/connections/{provider}',
+    summary: 'Disconnect a web analytics provider from a project',
+    description: 'Removes the stored credentials and deletes the provider\'s stored counts for the project. Idempotent: disconnected is false when nothing was connected.',
+    tags: ['web-analytics'],
+    parameters: [nameParameter, { name: 'provider', in: 'path', required: true, description: 'Provider id.', schema: stringSchema }],
+    responses: {
+      200: jsonResponse('Disconnected.', 'WebAnalyticsDisconnectResponse'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/web-analytics/status',
+    summary: 'Web analytics connections, settings, last sync and stored date span',
+    description: 'One entry per connected provider. Secrets are never returned. Stored data only.',
+    tags: ['web-analytics'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Connections returned.', 'WebAnalyticsStatusResponse'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/web-analytics/sync',
+    summary: 'Sync aggregate AI-referral counts from web analytics providers',
+    description: 'Runs one web-analytics-sync run per provider and waits for it: aggregate counts by day, AI source and landing page, plus each day\'s site total, replacing the window\'s stored rows. Omit provider to sync every connected provider. days is clamped to 1 and the provider\'s maxSyncDays; the response reports the effective days, the request and clamped. Not connected answers INTEGRATION_NOT_CONNECTED. A failure carries the failed run id in details.runId.',
+    tags: ['web-analytics'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              provider: { type: 'string', description: 'Provider id. Omit for every connected provider.' },
+              days: { ...integerSchema, description: 'Days to refresh, ending today. Defaults to 30.' },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Sync completed for every provider asked.', 'WebAnalyticsSyncResponse'),
+      400: errorResponse('Invalid request, unknown provider, no provider connected, or refused credentials.'),
+      404: errorResponse('Project not found.'),
+      429: errorResponse('The provider rate limit held through every retry.'),
+      502: errorResponse('The provider could not be reached or answered with an error.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/web-analytics/ai-referrals',
+    summary: 'Read stored AI-referral counts from a web analytics provider',
+    description: 'Stored data only: no provider call. Totals, engines, sources, every calendar day of the range and landing pages, all computed here, in the provider\'s countUnit. A day is measured when a sync stored its site total; an unmeasured day reads null, never zero. Landing pages are paths without query strings; (other) holds counts the provider could not break down by page. Project-scoped for Simple and Advanced projects alike: rows carry no Property, Target or market.',
+    tags: ['web-analytics'],
+    parameters: [
+      nameParameter,
+      { name: 'provider', in: 'query', description: 'Provider id. Optional when the project has one provider.', schema: stringSchema },
+      { name: 'window', in: 'query', description: 'Rolling window, default 30d; explicit dates take precedence.', schema: { type: 'string', enum: ['7d', '30d', '90d', '180d', 'all'] } },
+      { name: 'startDate', in: 'query', description: 'Inclusive calendar date (YYYY-MM-DD).', schema: stringSchema },
+      { name: 'endDate', in: 'query', description: 'Inclusive calendar date (YYYY-MM-DD). Defaults to today (UTC).', schema: stringSchema },
+      { name: 'limit', in: 'query', description: 'Landing pages returned, default 50. landingPagesTotal counts them all.', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
+    ],
+    responses: {
+      200: jsonResponse('Stored AI-referral counts returned.', 'WebAnalyticsAiReferralsResponse'),
+      400: errorResponse('Invalid range, limit or provider; no provider connected; or several connected and none named.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+
   // Intelligence
   {
     method: 'get',

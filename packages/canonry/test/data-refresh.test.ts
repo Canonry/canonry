@@ -31,6 +31,7 @@ function makeClient(overrides: Partial<DataRefreshClient> = {}): DataRefreshClie
     triggerAdsSync: vi.fn(async () => ({ runId: 'ads-run', status: 'queued' })),
     triggerGoogleAdsSync: vi.fn(async () => ({ id: 'google-ads-run', status: 'queued' })),
     triggerGtmSync: vi.fn(async () => ({ id: 'gtm-run', status: 'queued' })),
+    webAnalyticsSync: vi.fn(async () => ({ syncs: [] })),
     failedRun: vi.fn(async () => null),
     ...overrides,
   }
@@ -57,7 +58,7 @@ describe('gaRefreshDays', () => {
 describe('refreshAllIntegrations', () => {
   test('holds one claim per integration while its scheduled call is pending and clears every claim', async () => {
     const claims = new Set<string>()
-    const pending = Array.from({ length: 8 }, () => deferred<void>())
+    const pending = Array.from({ length: 9 }, () => deferred<void>())
     const client = makeClient({
       gscSync: vi.fn(async () => { await pending[0]!.promise; return { id: 'gsc-run', status: 'queued' } }),
       bingInspectSitemap: vi.fn(async () => { await pending[1]!.promise; return { id: 'bing-run', status: 'queued' } }),
@@ -67,6 +68,7 @@ describe('refreshAllIntegrations', () => {
       triggerGoogleAdsSync: vi.fn(async () => { await pending[5]!.promise; return { id: 'google-ads-run', status: 'queued' } }),
       triggerGtmSync: vi.fn(async () => { await pending[6]!.promise; return { id: 'gtm-run', status: 'queued' } }),
       bingSync: vi.fn(async () => { await pending[7]!.promise; return { id: 'bing-sync-run', status: 'queued' } }),
+      webAnalyticsSync: vi.fn(async () => { await pending[8]!.promise; return { syncs: [] } }),
     })
 
     const refresh = refreshAllIntegrations(client, 'proj', new Date('2026-09-28T12:00:00Z'), {
@@ -83,6 +85,7 @@ describe('refreshAllIntegrations', () => {
       syncRunClaimKey('proj', RunKinds['ads-sync']),
       syncRunClaimKey('proj', RunKinds['google-ads-sync']),
       syncRunClaimKey('proj', RunKinds['gtm-sync']),
+      syncRunClaimKey('proj', RunKinds['web-analytics-sync']),
     ]))
     pending.forEach(item => item.resolve())
     await refresh
@@ -117,6 +120,8 @@ describe('refreshAllIntegrations', () => {
     expect(client.triggerAdsSync).toHaveBeenCalledWith('proj')
     expect(client.triggerGoogleAdsSync).toHaveBeenCalledWith('proj')
     expect(client.triggerGtmSync).toHaveBeenCalledWith('proj')
+    // Every connected web analytics provider, at the sync's default window.
+    expect(client.webAnalyticsSync).toHaveBeenCalledWith('proj', {})
   })
 
   test('one integration failing does not block the others and never throws', async () => {
@@ -128,7 +133,7 @@ describe('refreshAllIntegrations', () => {
 
     await expect(refreshAllIntegrations(client, 'proj')).resolves.toBeUndefined()
 
-    // The remaining seven still fired despite the Bing sweep rejecting.
+    // The remaining eight still fired despite the Bing sweep rejecting.
     expect(client.gscSync).toHaveBeenCalledTimes(1)
     expect(client.bingSync).toHaveBeenCalledTimes(1)
     expect(client.gaSync).toHaveBeenCalledTimes(1)
@@ -136,6 +141,7 @@ describe('refreshAllIntegrations', () => {
     expect(client.triggerAdsSync).toHaveBeenCalledTimes(1)
     expect(client.triggerGoogleAdsSync).toHaveBeenCalledTimes(1)
     expect(client.triggerGtmSync).toHaveBeenCalledTimes(1)
+    expect(client.webAnalyticsSync).toHaveBeenCalledTimes(1)
   })
 
   test('all integrations failing still resolves (fire-and-forget)', async () => {
@@ -151,13 +157,14 @@ describe('refreshAllIntegrations', () => {
       triggerAdsSync: boom,
       triggerGoogleAdsSync: boom,
       triggerGtmSync: boom,
+      webAnalyticsSync: boom,
     })
 
     await expect(refreshAllIntegrations(client, 'proj')).resolves.toBeUndefined()
-    expect(boom).toHaveBeenCalledTimes(8)
+    expect(boom).toHaveBeenCalledTimes(9)
   })
 
-  test('logs refreshed only for the synchronous GA sync and queued, with the run id, for the rest', async () => {
+  test('logs refreshed only for the synchronous GA and web analytics syncs and queued, with the run id, for the rest', async () => {
     const entries: LogEntry[] = []
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
     const client = makeClient({
@@ -182,8 +189,9 @@ describe('refreshAllIntegrations', () => {
     expect(byIntegration['google-ads']).toMatchObject({ action: 'integration.queued', runId: 'google-ads-run', runStatus: 'queued' })
     expect(byIntegration.gtm).toMatchObject({ action: 'integration.queued', runId: 'gtm-run', runStatus: 'queued' })
     expect(byIntegration['bing-sync']).toMatchObject({ action: 'integration.queued', runId: 'bing-sync-run', runStatus: 'queued' })
-    expect(entries.filter(entry => entry.action === 'integration.refreshed').map(entry => entry.integration)).toEqual(['ga'])
-    expect(entries).toHaveLength(8)
+    expect(byIntegration['web-analytics']).toMatchObject({ action: 'integration.refreshed', projectName: 'proj' })
+    expect(entries.filter(entry => entry.action === 'integration.refreshed').map(entry => entry.integration)).toEqual(['ga', 'web-analytics'])
+    expect(entries).toHaveLength(9)
   })
 
   test('logs integration.skipped at info for integrations that were never connected, and no refresh-failed', async () => {
@@ -210,7 +218,7 @@ describe('refreshAllIntegrations', () => {
       expect(entry).toMatchObject({ projectName: 'proj', reason: 'not-connected' })
     }
     expect(entries.filter(entry => entry.action === 'integration.refresh-failed')).toHaveLength(0)
-    expect(entries).toHaveLength(8)
+    expect(entries).toHaveLength(9)
   })
 
   test('names only the GA failure saved by its response despite competing runs', async () => {

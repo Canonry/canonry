@@ -1,0 +1,123 @@
+import {
+  WEB_ANALYTICS_OTHER_LANDING_PAGES,
+  WEB_ANALYTICS_UNKNOWN_LANDING_PAGE,
+  webAnalyticsSignalSchema,
+  type WebAnalyticsProviderDescriptor,
+} from '@canonry/canonry-contracts'
+import { aiEngineForWebAnalyticsSource } from './ai-sources.js'
+import type { WebAnalyticsAiReferralRow, WebAnalyticsDateRange, WebAnalyticsReport } from './types.js'
+
+const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/
+/** A source value longer than this names no AI engine and is not stored. */
+const MAX_SOURCE_CHARS = 255
+const MAX_LANDING_PAGE_CHARS = 2_048
+
+/** An adapter returned something outside the shared contract: a bug in the adapter, never retried. */
+export class WebAnalyticsAdapterError extends Error {
+  constructor(provider: string, message: string) {
+    super(`${provider} adapter: ${message}`)
+    this.name = 'WebAnalyticsAdapterError'
+  }
+}
+
+function isUrlShaped(value: string): boolean {
+  return value.includes('://') || value.startsWith('//')
+}
+
+/**
+ * The source value to store. A full referrer URL is cut to its host, so a
+ * path or query (a conversation id, a search) is never stored; a host,
+ * campaign tag or app id is kept as the provider reported it. Null when
+ * nothing storable is left.
+ */
+export function storedWebAnalyticsSource(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_SOURCE_CHARS) return null
+  if (!isUrlShaped(trimmed)) return trimmed
+  try {
+    const host = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed).hostname.toLowerCase()
+    return host || null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The landing page to store: a path, without its query string or fragment,
+ * so no identifier a URL may carry is stored. A full URL is cut to its path.
+ * An empty value is the shared "not set" page.
+ */
+export function storedWebAnalyticsLandingPage(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return WEB_ANALYTICS_UNKNOWN_LANDING_PAGE
+  if (trimmed === WEB_ANALYTICS_OTHER_LANDING_PAGES || trimmed === WEB_ANALYTICS_UNKNOWN_LANDING_PAGE) return trimmed
+  let path = trimmed
+  if (isUrlShaped(trimmed)) {
+    try {
+      path = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed).pathname
+    } catch {
+      path = trimmed
+    }
+  }
+  path = path.split(/[?#]/, 1)[0] ?? ''
+  if (!path) return '/'
+  return path.length > MAX_LANDING_PAGE_CHARS ? path.slice(0, MAX_LANDING_PAGE_CHARS) : path
+}
+
+function requireCount(provider: string, value: unknown, where: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new WebAnalyticsAdapterError(provider, `${where} count must be a non-negative integer, got ${String(value)}`)
+  }
+  return value
+}
+
+/**
+ * Check an adapter's report against the shared contract and classify it:
+ * every date inside the range, one total per day, every row on a day with a
+ * total, whole non-negative counts. Each row's engine comes from the shared
+ * AI-referrer classification; a row whose source names no engine is dropped
+ * and counted, and rows that land on the same day, signal, source and page
+ * are added together.
+ */
+export function normalizeWebAnalyticsReport(
+  descriptor: WebAnalyticsProviderDescriptor,
+  range: WebAnalyticsDateRange,
+  report: WebAnalyticsReport,
+): { dailyTotals: Array<{ date: string; count: number }>; rows: WebAnalyticsAiReferralRow[]; breakdownCapped: boolean; droppedRows: number } {
+  const provider = descriptor.displayName
+  const inRange = (date: string) => CALENDAR_DATE.test(date) && date >= range.startDate && date <= range.endDate
+
+  const totals = new Map<string, number>()
+  for (const day of report.dailyTotals) {
+    if (!inRange(day.date)) throw new WebAnalyticsAdapterError(provider, `daily total for ${day.date} is outside ${range.startDate} to ${range.endDate}`)
+    if (totals.has(day.date)) throw new WebAnalyticsAdapterError(provider, `two daily totals for ${day.date}`)
+    totals.set(day.date, requireCount(provider, day.count, `daily total for ${day.date}`))
+  }
+
+  const merged = new Map<string, WebAnalyticsAiReferralRow>()
+  let droppedRows = 0
+  for (const row of report.rows) {
+    if (!totals.has(row.date)) throw new WebAnalyticsAdapterError(provider, `row for ${row.date} has no daily total`)
+    const signal = webAnalyticsSignalSchema.safeParse(row.signal)
+    if (!signal.success) throw new WebAnalyticsAdapterError(provider, `unknown signal ${String(row.signal)}`)
+    const count = requireCount(provider, row.count, `row for ${row.date}`)
+    if (count === 0) continue
+    const source = storedWebAnalyticsSource(row.source)
+    const engine = source === null ? null : aiEngineForWebAnalyticsSource(source)
+    if (source === null || engine === null) {
+      droppedRows += 1
+      continue
+    }
+    const landingPage = storedWebAnalyticsLandingPage(row.landingPage)
+    const key = JSON.stringify([row.date, signal.data, source, landingPage])
+    const existing = merged.get(key)
+    if (existing) existing.count += count
+    else merged.set(key, { date: row.date, signal: signal.data, source, landingPage, count, engine })
+  }
+
+  const rows = [...merged.values()].sort((a, b) => (
+    a.date.localeCompare(b.date) || a.signal.localeCompare(b.signal) || a.source.localeCompare(b.source) || a.landingPage.localeCompare(b.landingPage)
+  ))
+  const dailyTotals = [...totals.entries()].map(([date, count]) => ({ date, count })).sort((a, b) => a.date.localeCompare(b.date))
+  return { dailyTotals, rows, breakdownCapped: report.breakdownCapped === true, droppedRows }
+}

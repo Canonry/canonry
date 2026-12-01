@@ -30,6 +30,7 @@ import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchem
 import { seoContextSchema, seoStatusSchema, seoProfileSchema, seoProfileListSchema, seoProfileInputSchema, seoQuoteSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, seoRunSchema, seoRunDetailSchema, seoRunListSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoMarketRankingListSchema, seoMarketRankingSummarySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
 import { sentimentSummarySchema, sentimentSettingsSchema, sentimentSettingsUpdateSchema, sentimentEvidencePageSchema, sentimentComparisonSchema, sentimentBackfillPreviewSchema, sentimentBackfillRequestSchema, sentimentJobsSchema, sentimentJobSchema } from '@canonry/canonry-contracts'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
+import { webAnalyticsAiReferralsResponseSchema, webAnalyticsConnectResponseSchema, webAnalyticsDisconnectResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { queryTrackingWorkspaceResponseSchema, queryTrackingPreviewRequestSchema, queryTrackingPreviewResponseSchema, queryTrackingCommitRequestSchema, queryTrackingCommitResponseSchema } from '@canonry/canonry-contracts'
 import {
   agentProvidersResponseDtoSchema,
@@ -768,6 +769,12 @@ const SCHEMA_TABLE = {
   LoginRequest: loginRequestSchema,
   VisibilityCompareDto: visibilityCompareDtoSchema,
   VisibilityStatsDto: visibilityStatsDtoSchema,
+  WebAnalyticsAiReferralsResponse: webAnalyticsAiReferralsResponseSchema,
+  WebAnalyticsConnectResponse: webAnalyticsConnectResponseSchema,
+  WebAnalyticsDisconnectResponse: webAnalyticsDisconnectResponseSchema,
+  WebAnalyticsProvidersResponse: webAnalyticsProvidersResponseSchema,
+  WebAnalyticsStatusResponse: webAnalyticsStatusResponseSchema,
+  WebAnalyticsSyncResponse: webAnalyticsSyncResponseSchema,
   WordpressAuditDto: wordpressAuditDtoSchema,
   WordpressBulkMetaResultDto: wordpressBulkMetaResultDtoSchema,
   WordpressDiffDto: wordpressDiffDtoSchema,

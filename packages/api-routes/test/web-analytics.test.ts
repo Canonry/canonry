@@ -1,0 +1,367 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import Fastify from 'fastify'
+import { afterEach, describe, expect, it } from 'vitest'
+import { and, eq } from 'drizzle-orm'
+import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
+import { auditLog, createClient, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
+import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
+import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID } from '@canonry/canonry-integration-web-analytics/testing'
+import { webAnalyticsRoutes, type WebAnalyticsCredentialStore, type WebAnalyticsStoredConnection } from '../src/web-analytics.js'
+
+const API_KEY = 'amp-route-test-key'
+const SECRET_KEY = 'amp-route-test-secret'
+const NOW = new Date('2026-11-30T12:00:00.000Z')
+const tmpDirs: string[] = []
+
+afterEach(() => {
+  for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+})
+
+function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsStoredConnection[] } {
+  const entries: WebAnalyticsStoredConnection[] = []
+  const index = (projectId: string, provider: string) => entries.findIndex(entry => entry.projectId === projectId && entry.provider === provider)
+  return {
+    entries,
+    get: (projectId, provider) => {
+      const found = entries[index(projectId, provider)]
+      return found ? structuredClone(found) : undefined
+    },
+    list: projectId => entries.filter(entry => entry.projectId === projectId).map(entry => structuredClone(entry)),
+    upsert: (connection) => {
+      const at = index(connection.projectId, connection.provider)
+      if (at === -1) entries.push(structuredClone(connection))
+      else entries[at] = structuredClone(connection)
+    },
+    delete: (projectId, provider) => {
+      const at = index(projectId, provider)
+      if (at === -1) return false
+      entries.splice(at, 1)
+      return true
+    },
+  }
+}
+
+async function buildApp(options: { providers?: WebAnalyticsProviderDefinition[]; fetchImpl?: typeof fetch; claimScheduledSync?: (projectName: string, kind: string) => boolean } = {}) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-analytics-routes-'))
+  tmpDirs.push(tmpDir)
+  const db = createClient(path.join(tmpDir, 'test.db'))
+  migrate(db)
+  const projectId = crypto.randomUUID()
+  db.insert(projects).values({
+    id: projectId,
+    name: 'site',
+    displayName: 'Site',
+    canonicalDomain: 'example.com',
+    country: 'US',
+    language: 'en',
+    createdAt: NOW.toISOString(),
+    updatedAt: NOW.toISOString(),
+  }).run()
+
+  const store = memoryStore()
+  const amplitude = fakeAmplitude()
+  const app = Fastify()
+  app.decorate('db', db)
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof AppError) return reply.status(error.statusCode).send(error.toJSON())
+    throw error
+  })
+  await app.register(webAnalyticsRoutes, {
+    webAnalyticsCredentialStore: store,
+    webAnalyticsProviders: options.providers ?? [amplitudeProvider],
+    webAnalyticsTransport: { fetchImpl: options.fetchImpl ?? amplitude.fetchImpl, sleep: async () => undefined },
+    ...(options.claimScheduledSync ? { claimScheduledSync: options.claimScheduledSync } : {}),
+    now: () => NOW,
+  })
+  await app.ready()
+  return { app, db, store, projectId, amplitude }
+}
+
+const connectAmplitude = (app: Awaited<ReturnType<typeof buildApp>>['app'], credentials: Record<string, string> = { apiKey: API_KEY, secretKey: SECRET_KEY }, settings?: Record<string, string>) =>
+  app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: 'amplitude', credentials, ...(settings ? { settings } : {}) } })
+
+describe('web analytics providers', () => {
+  it('lists every served provider with its fields, never a value', async () => {
+    const fake = createFakeWebAnalyticsProvider()
+    const { app } = await buildApp({ providers: [amplitudeProvider, fake.provider] })
+    const response = await app.inject({ method: 'GET', url: '/web-analytics/providers' })
+    expect(response.statusCode).toBe(200)
+    const body = response.json<{ providers: Array<{ id: string; countUnit: string; credentials: Array<{ key: string; kind: string }> }> }>()
+    expect(body.providers.map(provider => [provider.id, provider.countUnit])).toEqual([['amplitude', 'page_views'], [FAKE_WEB_ANALYTICS_PROVIDER_ID, 'sessions']])
+    expect(body.providers[0]!.credentials.map(field => [field.key, field.kind])).toEqual([['apiKey', 'secret'], ['secretKey', 'secret']])
+  })
+})
+
+describe('web analytics connect', () => {
+  it('verifies the key pair, stores it outside the database with every default setting, and never returns it', async () => {
+    const { app, db, store, projectId, amplitude } = await buildApp()
+    const response = await connectAmplitude(app)
+    expect(response.statusCode).toBe(200)
+    expect(response.body).not.toContain(API_KEY)
+    expect(response.body).not.toContain(SECRET_KEY)
+    const body = response.json<WebAnalyticsConnectResponse>()
+    expect(body).toEqual({
+      connection: {
+        provider: 'amplitude',
+        displayName: 'Amplitude',
+        countUnit: 'page_views',
+        settings: { region: 'us', eventType: '[Amplitude] Page Viewed', pageProperty: '[Amplitude] Page Path', referrerProperty: 'referring_domain', utmSourceProperty: 'utm_source' },
+        connectedAt: NOW.toISOString(),
+        updatedAt: NOW.toISOString(),
+        lastSync: null,
+        dataFrom: null,
+        dataThrough: null,
+      },
+      verification: { trackedEventSeen: true, notes: [] },
+      clearedStoredData: false,
+    })
+    expect(amplitude.urls).toEqual(['https://amplitude.com/api/2/events/list'])
+    expect(store.entries).toEqual([expect.objectContaining({ projectId, projectName: 'site', provider: 'amplitude', credentials: { apiKey: API_KEY, secretKey: SECRET_KEY } })])
+    const audit = db.select().from(auditLog).where(eq(auditLog.projectId, projectId)).all()
+    expect(audit.map(entry => [entry.action, entry.entityId])).toEqual([['web-analytics.connected', 'amplitude']])
+    expect(JSON.stringify(audit)).not.toContain(SECRET_KEY)
+  })
+
+  it('refuses a missing credential or an unknown provider without echoing what was sent', async () => {
+    const { app, store } = await buildApp()
+    const missing = await connectAmplitude(app, { apiKey: API_KEY })
+    expect(missing.statusCode).toBe(400)
+    expect(missing.json<{ error: { message: string } }>().error.message).toBe('Amplitude secretKey is required.')
+    const unknown = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: 'mixpanel', credentials: { token: SECRET_KEY } } })
+    expect(unknown.statusCode).toBe(400)
+    expect(unknown.json<{ error: { message: string } }>().error.message).toBe('Unknown web analytics provider "mixpanel". Available: amplitude.')
+    expect(unknown.body).not.toContain(SECRET_KEY)
+    const malformed = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: 'amplitude', credentials: { apiKey: 42, secretKey: SECRET_KEY } } })
+    expect(malformed.statusCode).toBe(400)
+    expect(malformed.body).not.toContain(SECRET_KEY)
+    expect(store.entries).toEqual([])
+  })
+
+  it('stores nothing when Amplitude refuses the key pair, and says to check the region', async () => {
+    const refusing = (async () => new Response('Invalid API key', { status: 403 })) as typeof fetch
+    const { app, store } = await buildApp({ fetchImpl: refusing })
+    const response = await connectAmplitude(app)
+    expect(response.statusCode).toBe(400)
+    const error = response.json<{ error: { message: string; details: Record<string, unknown> } }>().error
+    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and the data region, then reconnect with "canonry web-analytics connect".')
+    expect(error.details).toMatchObject({ reason: 'web-analytics-credentials-refused', upstreamStatus: 403 })
+    expect(store.entries).toEqual([])
+  })
+
+  it('keeps stored counts for a rotated secret and clears them for another project key', async () => {
+    const { app, db, projectId } = await buildApp()
+    await connectAmplitude(app)
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    const storedRows = () => db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.projectId, projectId)).all().length
+    expect(storedRows()).toBe(12)
+
+    const rotated = await connectAmplitude(app, { apiKey: API_KEY, secretKey: 'rotated-secret' })
+    expect(rotated.json<WebAnalyticsConnectResponse>().clearedStoredData).toBe(false)
+    expect(storedRows()).toBe(12)
+
+    const otherProject = await connectAmplitude(app, { apiKey: 'another-project-key', secretKey: 'rotated-secret' })
+    expect(otherProject.json<WebAnalyticsConnectResponse>()).toMatchObject({ clearedStoredData: true, connection: { connectedAt: NOW.toISOString() } })
+    expect(storedRows()).toBe(0)
+    expect(db.select().from(webAnalyticsDailyTotals).where(eq(webAnalyticsDailyTotals.projectId, projectId)).all()).toEqual([])
+  })
+})
+
+describe('web analytics sync', () => {
+  it('stores daily totals and classified AI rows in one completed run, and a resync replaces them', async () => {
+    const { app, db, projectId, amplitude } = await buildApp()
+    await connectAmplitude(app)
+    const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    expect(response.statusCode).toBe(200)
+    const [sync] = response.json<WebAnalyticsSyncResponse>().syncs
+    expect(sync).toMatchObject({
+      provider: 'amplitude',
+      startDate: '2026-11-28',
+      endDate: '2026-11-30',
+      days: 3,
+      requestedDays: 3,
+      clamped: false,
+      totalDays: 3,
+      aiReferralRows: 12,
+      aiReferralCount: 45,
+      requests: 6,
+      breakdownCapped: false,
+    })
+    const run = db.select().from(runs).where(eq(runs.id, sync!.runId)).get()!
+    expect(run).toMatchObject({ kind: RunKinds['web-analytics-sync'], status: RunStatuses.completed, sourceId: 'amplitude', trigger: 'manual' })
+    expect(run.syncSummary).toEqual({ type: 'web-analytics', provider: 'amplitude', days: 3, startDate: '2026-11-28', endDate: '2026-11-30', totalDays: 3, aiReferralRows: 12, aiReferralCount: 45, requests: 6, breakdownCapped: false })
+    // Every request read aggregates; none carried the keys in its URL.
+    for (const url of amplitude.urls.slice(1)) {
+      expect(new URL(url).pathname).toBe('/api/2/events/segmentation')
+      expect(url).not.toContain(API_KEY)
+    }
+
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    const totals = db.select().from(webAnalyticsDailyTotals).where(eq(webAnalyticsDailyTotals.projectId, projectId)).all()
+    expect(totals.map(day => [day.date, day.count]).sort()).toEqual([['2026-11-28', 1200], ['2026-11-29', 1350], ['2026-11-30', 980]])
+    expect(db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.projectId, projectId)).all()).toHaveLength(12)
+    const stored = db.select().from(webAnalyticsAiReferrals).where(and(eq(webAnalyticsAiReferrals.projectId, projectId), eq(webAnalyticsAiReferrals.landingPage, '/pricing'))).all()
+    expect(stored.every(row => row.landingPageNormalized === '/pricing')).toBe(true)
+  })
+
+  it('answers INTEGRATION_NOT_CONNECTED when no provider is connected, so the daily refresh skips it', async () => {
+    const { app } = await buildApp()
+    const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: {} })
+    expect(response.statusCode).toBe(400)
+    expect(response.json<{ error: { code: string } }>().error.code).toBe('INTEGRATION_NOT_CONNECTED')
+  })
+
+  it('fails the run with the provider error and names it in the response after the retries run out', async () => {
+    let failing = false
+    const amplitude = fakeAmplitude()
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => (
+      failing ? new Response(JSON.stringify({ error: 'upstream unavailable' }), { status: 503 }) : amplitude.fetchImpl(input, init)
+    )) as typeof fetch
+    const { app, db, projectId } = await buildApp({ fetchImpl })
+    await connectAmplitude(app)
+    failing = true
+    const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    expect(response.statusCode).toBe(502)
+    const error = response.json<{ error: { code: string; message: string; details: { runId: string; provider: string } } }>().error
+    expect(error.code).toBe('PROVIDER_ERROR')
+    expect(error.message).toBe('Amplitude sync failed: Amplitude event segmentation failed (HTTP 503): upstream unavailable')
+    const run = db.select().from(runs).where(eq(runs.id, error.details.runId)).get()!
+    expect(run).toMatchObject({ status: RunStatuses.failed, error: error.message, projectId })
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toEqual([])
+  })
+
+  it('discards a sync whose connection changed to another source while the provider answered', async () => {
+    const fake = createFakeWebAnalyticsProvider()
+    const during: { change?: () => void } = {}
+    const provider: WebAnalyticsProviderDefinition = {
+      ...fake.provider,
+      fetchAiReferrals: async (connection, range, context) => {
+        const report = await fake.provider.fetchAiReferrals(connection, range, context)
+        during.change?.()
+        return report
+      },
+    }
+    const { app, db, store, projectId } = await buildApp({ providers: [provider] })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't1' } } })
+    // Another request reconnects the project to a different source mid-sync.
+    during.change = () => {
+      const current = store.get(projectId, FAKE_WEB_ANALYTICS_PROVIDER_ID)!
+      store.upsert({ ...current, credentials: { token: 't2' }, connectedAt: '2026-11-30T12:00:01.000Z' })
+    }
+    const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 2 } })
+    expect(response.statusCode).toBe(400)
+    const error = response.json<{ error: { message: string; details: { runId: string } } }>().error
+    expect(error.message).toBe('The Fake Analytics connection changed during the sync; run the sync again.')
+    expect(db.select().from(runs).where(eq(runs.id, error.details.runId)).get()).toMatchObject({ status: RunStatuses.failed })
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toEqual([])
+    expect(db.select().from(webAnalyticsAiReferrals).all()).toEqual([])
+  })
+})
+
+describe('web analytics ai-referrals read', () => {
+  it('reports totals, shares, engines, sources, landing pages and unmeasured days from stored rows only', async () => {
+    const { app, amplitude } = await buildApp()
+    await connectAmplitude(app)
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    const requestsBefore = amplitude.urls.length
+    const response = await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-11-27&endDate=2026-12-01&limit=3' })
+    expect(response.statusCode).toBe(200)
+    expect(amplitude.urls).toHaveLength(requestsBefore)
+    const body = response.json<WebAnalyticsAiReferralsResponse>()
+    expect(body).toMatchObject({
+      provider: 'amplitude',
+      countUnit: 'page_views',
+      range: { startDate: '2026-11-27', endDate: '2026-12-01' },
+      lastSyncedAt: NOW.toISOString(),
+      measuredDays: 3,
+      // 45 AI page views of 1200 + 1350 + 980 = 3530.
+      totals: { aiReferrals: 45, siteTotal: 3530, aiShare: 0.01274788 },
+      landingPagesTotal: 5,
+    })
+    expect(body.engines).toEqual([
+      { engine: 'chatgpt', label: 'ChatGPT', count: 40, share: 0.88888889 },
+      { engine: 'perplexity', label: 'Perplexity', count: 5, share: 0.11111111 },
+    ])
+    expect(body.sources).toEqual([
+      { signal: 'referrer', source: 'chatgpt.com', engine: 'chatgpt', count: 34 },
+      { signal: 'utm', source: 'chatgpt.com', engine: 'chatgpt', count: 6 },
+      { signal: 'referrer', source: 'www.perplexity.ai', engine: 'perplexity', count: 5 },
+    ])
+    expect(body.days).toEqual([
+      { date: '2026-11-27', measured: false, aiReferrals: null, siteTotal: null, byEngine: {} },
+      { date: '2026-11-28', measured: true, aiReferrals: 21, siteTotal: 1200, byEngine: { chatgpt: 18, perplexity: 3 } },
+      { date: '2026-11-29', measured: true, aiReferrals: 11, siteTotal: 1350, byEngine: { chatgpt: 11 } },
+      { date: '2026-11-30', measured: true, aiReferrals: 13, siteTotal: 980, byEngine: { chatgpt: 11, perplexity: 2 } },
+      { date: '2026-12-01', measured: false, aiReferrals: null, siteTotal: null, byEngine: {} },
+    ])
+    // /pricing 8+5+7 referrer + 3+2 utm = 25; / 13; /blog/guide 5; (other) 1; (not set) 1.
+    expect(body.landingPages).toEqual([
+      { landingPage: '/pricing', count: 25, share: 0.55555556, engines: [{ engine: 'chatgpt', count: 25 }] },
+      { landingPage: '/', count: 13, share: 0.28888889, engines: [{ engine: 'chatgpt', count: 13 }] },
+      { landingPage: '/blog/guide', count: 5, share: 0.11111111, engines: [{ engine: 'perplexity', count: 5 }] },
+    ])
+    // Days add up to the total, and engines to each day.
+    expect(body.days.reduce((sum, day) => sum + (day.aiReferrals ?? 0), 0)).toBe(body.totals.aiReferrals)
+    for (const day of body.days) expect(Object.values(day.byEngine).reduce((sum, count) => sum + count, 0)).toBe(day.aiReferrals ?? 0)
+  })
+
+  it('reads a measured zero as zero and a range with no synced day as unmeasured', async () => {
+    const quiet = createFakeWebAnalyticsProvider({ report: range => ({ dailyTotals: [{ date: range.endDate, count: 40 }], rows: [], breakdownCapped: false }) })
+    const { app } = await buildApp({ providers: [quiet.provider] })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't' } } })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 1 } })
+    const measured = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-11-30&endDate=2026-11-30' })).json<WebAnalyticsAiReferralsResponse>()
+    expect(measured).toMatchObject({ countUnit: 'sessions', measuredDays: 1, totals: { aiReferrals: 0, siteTotal: 40, aiShare: 0 } })
+    const unsynced = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-10-01&endDate=2026-10-02' })).json<WebAnalyticsAiReferralsResponse>()
+    expect(unsynced).toMatchObject({ measuredDays: 0, totals: { aiReferrals: 0, siteTotal: null, aiShare: null } })
+    expect(unsynced.days.every(day => !day.measured && day.aiReferrals === null)).toBe(true)
+  })
+
+  it('records one scheduled claim on every provider run of the request', async () => {
+    const claims = new Set(['site\u0000web-analytics-sync'])
+    const fake = createFakeWebAnalyticsProvider()
+    const { app, db } = await buildApp({ providers: [amplitudeProvider, fake.provider], claimScheduledSync: (projectName, kind) => claims.delete(`${projectName}\u0000${kind}`) })
+    await connectAmplitude(app)
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't' } } })
+    const sync = (await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })).json<WebAnalyticsSyncResponse>()
+    expect(sync.syncs.map(entry => db.select().from(runs).where(eq(runs.id, entry.runId)).get()?.trigger)).toEqual(['scheduled', 'scheduled'])
+  })
+
+  it('needs a provider when two are connected, and syncs both when none is named', async () => {
+    const fake = createFakeWebAnalyticsProvider()
+    const { app } = await buildApp({ providers: [amplitudeProvider, fake.provider] })
+    await connectAmplitude(app)
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't' } } })
+    const sync = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    expect(sync.json<WebAnalyticsSyncResponse>().syncs.map(entry => entry.provider)).toEqual(['amplitude', FAKE_WEB_ANALYTICS_PROVIDER_ID])
+    const ambiguous = await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals' })
+    expect(ambiguous.statusCode).toBe(400)
+    expect(ambiguous.body).toContain(`more than one web analytics provider (amplitude, ${FAKE_WEB_ANALYTICS_PROVIDER_ID})`)
+    const fakeRead = await app.inject({ method: 'GET', url: `/projects/site/web-analytics/ai-referrals?provider=${FAKE_WEB_ANALYTICS_PROVIDER_ID}&startDate=2026-11-28&endDate=2026-11-30` })
+    expect(fakeRead.json<WebAnalyticsAiReferralsResponse>()).toMatchObject({ countUnit: 'sessions', totals: { aiReferrals: 9, siteTotal: 300 }, sources: [{ signal: 'source', source: 'chatgpt.com', engine: 'chatgpt', count: 9 }] })
+  })
+})
+
+describe('web analytics disconnect and status', () => {
+  it('reports the connection without secrets, then removes the credential and the stored counts', async () => {
+    const { app, db, store, projectId } = await buildApp()
+    await connectAmplitude(app, { apiKey: API_KEY, secretKey: SECRET_KEY }, { region: 'EU' })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    const status = await app.inject({ method: 'GET', url: '/projects/site/web-analytics/status' })
+    expect(status.body).not.toContain(SECRET_KEY)
+    expect(status.body).not.toContain(API_KEY)
+    expect(status.json<{ connections: Array<{ settings: Record<string, string>; dataFrom: string | null; dataThrough: string | null }> }>().connections).toEqual([
+      expect.objectContaining({ settings: expect.objectContaining({ region: 'eu' }), dataFrom: '2026-11-28', dataThrough: '2026-11-30' }),
+    ])
+
+    const response = await app.inject({ method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude' })
+    expect(response.json()).toEqual({ provider: 'amplitude', disconnected: true })
+    expect(store.entries).toEqual([])
+    expect(db.select().from(webAnalyticsDailyTotals).where(eq(webAnalyticsDailyTotals.projectId, projectId)).all()).toEqual([])
+    expect(db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.projectId, projectId)).all()).toEqual([])
+    const again = await app.inject({ method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude' })
+    expect(again.json()).toEqual({ provider: 'amplitude', disconnected: false })
+  })
+})

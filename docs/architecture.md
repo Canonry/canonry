@@ -97,6 +97,7 @@ flowchart TD
   subgraph Integrations
     gsc["integration-google"]
     ga4["integration-google-analytics"]
+    webAnalytics["integration-web-analytics"]
     bing["integration-bing"]
     wp["integration-wordpress"]
   end
@@ -113,10 +114,10 @@ flowchart TD
 
   routes --> db
   routes --> contracts
-  routes --> gsc & ga4 & bing & wp
+  routes --> gsc & ga4 & webAnalytics & bing & wp
 
   gemini & openai & openrouter & muse & claude & local & perplexity & cdp & answerServices --> contracts
-  gsc & ga4 & bing & wp --> contracts
+  gsc & ga4 & webAnalytics & bing & wp --> contracts
   db --> contracts
 ```
 

@@ -466,6 +466,15 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/wordpress/staging/push': 'deferred',
   'POST /api/v1/projects/{name}/wordpress/onboard': 'deferred',
   'POST /api/v1/projects/{name}/ga/connect': 'included',
+  'GET /api/v1/web-analytics/providers': 'included',
+  // Web analytics connect carries provider secrets (an Amplitude key pair) and
+  // disconnect destroys the stored credential and its counts: both stay off
+  // the MCP/agent surface, as OpenAI Ads connect does. Reads and sync are tools.
+  'POST /api/v1/projects/{name}/web-analytics/connect': 'deferred',
+  'DELETE /api/v1/projects/{name}/web-analytics/connections/{provider}': 'deferred',
+  'GET /api/v1/projects/{name}/web-analytics/status': 'included',
+  'POST /api/v1/projects/{name}/web-analytics/sync': 'included',
+  'GET /api/v1/projects/{name}/web-analytics/ai-referrals': 'included',
   'DELETE /api/v1/projects/{name}/ga/disconnect': 'deferred',
   'GET /api/v1/projects/{name}/ga/properties': 'included',
   'GET /api/v1/projects/{name}/ga/status': 'included',

@@ -238,6 +238,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Social connection metadata only (secrets live in config.yaml); its public DTO arrives with the social monitoring API (#98).',
   },
+  webAnalyticsAiReferrals: {
+    kind: 'internal-only',
+    reason: 'Aggregate web analytics AI-referral counts; read only as server-computed totals, engines, sources, days and landing pages through the /web-analytics/ai-referrals response, never as raw rows.',
+  },
+  webAnalyticsDailyTotals: {
+    kind: 'internal-only',
+    reason: 'Each synced day\'s web analytics site total; it marks the day measured and is the AI share denominator in the /web-analytics/ai-referrals response, never a raw row DTO.',
+  },
   runtimeLogMetadata: {
     kind: 'internal-only',
     reason: 'Private cursor namespace and sequence accounting; only explicit retention/loss metadata is returned by the log store.',

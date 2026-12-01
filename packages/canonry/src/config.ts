@@ -102,6 +102,27 @@ export interface Ga4ConfigEntry {
   connections?: Ga4ConnectionConfigEntry[]
 }
 
+/**
+ * One web analytics provider (Amplitude first) connected to a project. Bound
+ * to the immutable `projects.id`; `projectName` is descriptive only and never
+ * used for lookup. `credentials` holds the provider's secret fields and never
+ * leaves config.yaml; `settings` holds its non-secret fields.
+ */
+export interface WebAnalyticsConnectionConfigEntry {
+  projectId: string
+  projectName: string
+  provider: string
+  credentials: Record<string, string>
+  settings: Record<string, string>
+  /** When the current data source was connected; reset when it changes. */
+  connectedAt: string
+  updatedAt: string
+}
+
+export interface WebAnalyticsConfigEntry {
+  connections?: WebAnalyticsConnectionConfigEntry[]
+}
+
 export type CloudRunAuthMode = 'oauth' | 'service-account'
 
 export interface CloudRunConnectionConfigEntry {
@@ -540,6 +561,8 @@ export interface CanonryConfig {
   google?: GoogleConfigEntry
   bing?: BingConfigEntry
   ga4?: Ga4ConfigEntry
+  /** Web analytics providers (Amplitude first), per project. Secrets stay here, never in the database. */
+  webAnalytics?: WebAnalyticsConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry
   wordpressTraffic?: WordpressTrafficConfigEntry

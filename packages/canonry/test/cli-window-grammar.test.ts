@@ -16,6 +16,7 @@ const selections: Array<[string[], string[]]> = [
   [['google-ads', 'performance'], ['7d', '14d', '30d']],
   [['traffic', 'analytics'], ['7d', '14d', '30d', '90d']],
   [['organic-evidence'], ['60d', '90d']],
+  [['web-analytics', 'ai-referrals'], ['7d', '30d', '90d', '180d', 'all']],
 ]
 
 beforeEach(() => { createApiClient.mockClear(); vi.stubEnv('DO_NOT_TRACK', '1'); vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '1') })

@@ -105,6 +105,7 @@ import type {
   CloudRunConnectionConfigEntry,
   ProviderConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
+  WebAnalyticsConnectionConfigEntry,
 } from "./config.js";
 import { createProviderSettingsController } from "./provider-settings.js";
 import { createProviderConnectionTestStore } from "./provider-connection-tests.js";
@@ -143,6 +144,12 @@ import {
   upsertGa4Connection,
   removeGa4Connection,
 } from "./ga4-config.js";
+import {
+  getWebAnalyticsConnection,
+  listWebAnalyticsConnections,
+  removeWebAnalyticsConnections,
+  upsertWebAnalyticsConnection,
+} from "./web-analytics-config.js";
 import {
   getCloudRunConnection,
   upsertCloudRunConnection,
@@ -2270,6 +2277,23 @@ export async function createServer(opts: {
     },
   } as const;
 
+  // Web analytics credential store — stores provider secrets (Amplitude key
+  // pairs and later providers' keys) in ~/.canonry/config.yaml, keyed by the
+  // immutable project id, never in the database.
+  const webAnalyticsCredentialStore = {
+    get: (projectId: string, provider: string) => getWebAnalyticsConnection(opts.config, projectId, provider),
+    list: (projectId: string) => listWebAnalyticsConnections(opts.config, projectId),
+    upsert: (connection: WebAnalyticsConnectionConfigEntry) => {
+      upsertWebAnalyticsConnection(opts.config, connection);
+      persistConfigPatch({ webAnalytics: opts.config.webAnalytics });
+    },
+    delete: (projectId: string, provider: string) => {
+      const removed = removeWebAnalyticsConnections(opts.config, projectId, provider);
+      if (removed) persistConfigPatch({ webAnalytics: opts.config.webAnalytics });
+      return removed;
+    },
+  } as const;
+
   // Cloud Run credential store — stores SA keys / OAuth tokens in ~/.canonry/config.yaml
   const cloudRunCredentialStore = {
     getConnection: (projectName: string) => {
@@ -3692,6 +3716,7 @@ export async function createServer(opts: {
     },
     wordpressConnectionStore,
     ga4CredentialStore,
+    webAnalyticsCredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,
     vercelTrafficCredentialStore,
@@ -3840,10 +3865,13 @@ export async function createServer(opts: {
       scheduler.removeAllForProject(projectId);
       const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
       const removedGtm = removeGtmConnection(opts.config, projectId);
-      if (removedGoogleAds || removedGtm) {
+      // The project's web analytics secrets go with it; its rows cascade.
+      const removedWebAnalytics = removeWebAnalyticsConnections(opts.config, projectId);
+      if (removedGoogleAds || removedGtm || removedWebAnalytics) {
         persistConfigPatch({
           googleAds: opts.config.googleAds,
           gtm: opts.config.gtm,
+          webAnalytics: opts.config.webAnalytics,
         });
       }
     },

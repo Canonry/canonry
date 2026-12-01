@@ -78,6 +78,9 @@ erDiagram
   projects ||--o{ ga_search_landing_windows : has
   projects ||--o{ ga_search_landing_pages : has
 
+  projects ||--o{ web_analytics_ai_referrals : has
+  projects ||--o{ web_analytics_daily_totals : has
+
   projects ||--o{ gbp_locations : has
   projects ||--o{ gbp_daily_metrics : has
   projects ||--o{ gbp_keyword_impressions : has
@@ -344,6 +347,15 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 | **ga_measurement_sync_state** | One per-project status row for the acquisition, lead and Search Console landing-page components. Acquisition and leads are `never-synced`, `ready`, or `error`, with their error/timestamp; lead scope is nullable until a lead sync establishes `landing-page` or `channel`. The landing-page component (v176, defaulted columns `search_landing_status` / `_error` / `_synced_at` / `_attempted_at`) adds `unavailable` (GA4 refused the Search Console metrics); `synced_at` is when the stored snapshot was written and `attempted_at` the last try, so a failed try keeps the old snapshot and its time. `lead_event_names` is the event set the last lead sync counted (a changed set refreshes the full GA4 window), `key_event_names` the property's key events from the last successful Admin API read, and `key_events_error` the latest failed read (v194). |
 | **ga_search_landing_windows** | GA4's "Google organic search traffic: Landing page + query string" report (Search Console link). Each window (`7d` / `28d` / `90d` / `180d`) ends yesterday in the property's reporting time zone. The row records the property ID, date range, time zone, GA4's TOTAL row, row count, and cap and data-quality flags. CTR and position are null when GA4 reports zero impressions. The sync can reuse fresh windows with identical request definitions. A failed sync keeps the last successful snapshot for the same property. Unique key `(project_id, window_key)`. |
 | **ga_search_landing_pages** | One landing page of one window of that report: GA4's raw `landingPagePlusQueryString` in `landing_page` (never normalized), `clicks`, `impressions`, `ctr` (0..1) and `average_position` (both null with no impressions), `active_users` (GA4's plain `activeUsers`). At most 10,000 rows per window, the most clicks, then impressions, first. Unique: `(project_id, window_key, landing_page)` |
+
+### Integrations — Web analytics providers
+
+Aggregate counts from a site's own analytics tool (Amplitude first; `packages/integration-web-analytics`, `docs/web-analytics.md`). Credentials live in `~/.canonry/config.yaml` (`webAnalytics.connections`, keyed by project id), never here. Rows carry no user, device or event identity. A sync replaces its window's rows for one provider in one transaction and records a `web-analytics-sync` run (`runs.source_id` is the provider id, `sync_summary` what it stored). A reconnect to another data source, a disconnect or a project delete removes the provider's rows (v226).
+
+| Table | Purpose |
+|-------|---------|
+| **web_analytics_ai_referrals** | AI-referral counts per `(project, provider, date, signal, source, landing page)`, in the provider's count unit (Amplitude: page views). `signal` is `referrer`, `utm` (a `utm_source` on a page view with no referrer) or `source` (a provider's merged source dimension). `source` is the reported host or tag, never a full URL; `engine` comes from the shared AI-referrer classification. `landing_page` is a path without query string or fragment, or `(other)` (counts the provider could not break down by page) or `(not set)`. Unique on that grain. |
+| **web_analytics_daily_totals** | Each synced day's site total in the same unit. A stored day is measured: a day with a total and no AI row had none; a day without a total was never synced. Unique `(project, provider, date)`. |
 
 ### Integrations — Google Business Profile
 
