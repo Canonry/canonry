@@ -512,6 +512,37 @@ export const siteCrawlTerminationSchema = z.enum([
 export type SiteCrawlTermination = z.infer<typeof siteCrawlTerminationSchema>
 
 /**
+ * Why a scan stopped, in plain words. A closed Record over the crawler's own
+ * vocabulary, so a new reason is a compile error rather than silently falling
+ * through to generic copy.
+ */
+const TERMINATION_COPY: Record<SiteCrawlTermination, string> = {
+  'complete': 'This scan finished on its own.',
+  'unknown': 'This scan stopped before it checked every page it found.',
+  'max-pages': 'This scan stopped at the page limit, so some pages were not checked.',
+  'max-edges': 'This scan stopped at the link limit, so some links are missing.',
+  'max-fetches': 'This scan stopped after checking as many pages as it could.',
+  'max-duration': 'This scan ran out of time, so some pages were not checked.',
+  'max-bytes': 'This scan stopped at the data limit, so some pages were not checked.',
+  'max-page-bytes': 'This scan skipped a page that was too large to read.',
+  'max-depth': 'This scan stopped at the depth limit, so deeper pages were not checked.',
+  'max-links-per-page': 'This scan stopped reading links on pages that had too many.',
+  'max-query-variants': 'This scan stopped at the limit for pages that differ only by a query string.',
+  'max-sitemap-fanout': 'This scan stopped at the sitemap limit, so some sitemaps were not read.',
+  'max-sitemap-urls': 'This scan stopped at the sitemap page limit, so some pages were not found.',
+  'root-host-redirect': 'The site moved to another address during this scan.',
+}
+
+const TERMINATION_LABELS = new Map<string, string>(Object.entries(TERMINATION_COPY))
+
+export function describeSiteCrawlTermination(termination: string | null): string {
+  if (!termination) return 'This scan stopped before it checked every page it found.'
+  // An unrecognized reason is shown as-is: it is the only thing the crawler
+  // told us about why the scan stopped.
+  return TERMINATION_LABELS.get(termination) ?? `This scan stopped early: ${termination}.`
+}
+
+/**
  * A link from a page to itself.
  *
  * Self-links carry no navigational meaning: they are not a link to or from
@@ -2275,6 +2306,8 @@ export const siteAuditRunProgressSchema = z.object({
   phase: siteAuditRunPhaseSchema,
   attempt: siteAuditRunAttemptProgressSchema.nullable(),
   layout: siteAuditRunLayoutSchema,
+  /** Stop reason saved in this partial run's crawl snapshot, when available. */
+  termination: z.string().nullable().optional(),
   error: z.string().nullable(),
 })
 export type SiteAuditRunProgressDto = z.infer<typeof siteAuditRunProgressSchema>

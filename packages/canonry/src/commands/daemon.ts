@@ -12,6 +12,30 @@ function getPidPath(): string {
   return path.join(getConfigDir(), 'canonry.pid')
 }
 
+/**
+ * Where `start` launched the tracked daemon. The PID file keeps its one-number
+ * format for scripts that read it; this record sits beside it.
+ */
+function getEndpointPath(): string {
+  return path.join(getConfigDir(), 'canonry.endpoint.json')
+}
+
+/**
+ * The endpoint the daemon with this PID was started on, or null when no
+ * record names this PID (a daemon started by an older version, or a record
+ * left by an earlier daemon, which the next start overwrites).
+ */
+function readTrackedEndpoint(pid: number): DaemonEndpoint | null {
+  try {
+    const record: unknown = JSON.parse(fs.readFileSync(getEndpointPath(), 'utf-8'))
+    if (typeof record !== 'object' || record === null) return null
+    const { pid: recordedPid, host, port } = record as { pid?: unknown; host?: unknown; port?: unknown }
+    return recordedPid === pid && typeof host === 'string' && typeof port === 'number' ? { host, port } : null
+  } catch {
+    return null
+  }
+}
+
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
@@ -27,6 +51,18 @@ async function answersHealth(url: string): Promise<boolean> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(1000) })
     return res.ok
+  } catch {
+    return false
+  }
+}
+
+/** True only when the answer is Canonry's own health document, not any 200. */
+async function answersCanonryHealth(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(1000) })
+    if (!res.ok) return false
+    const body: unknown = await res.json()
+    return typeof body === 'object' && body !== null && (body as { service?: unknown }).service === 'canonry'
   } catch {
     return false
   }
@@ -132,6 +168,39 @@ export function buildServeForwardArgs(opts: ServeForwardOpts): string[] {
   return args
 }
 
+/**
+ * Report the tracked daemon as already running when it was started on the
+ * endpoint this start would use and Canonry answers there. Anything unproven
+ * (no config, no endpoint record for this PID, another host or port, another
+ * service answering) returns false so the caller keeps refusing: a Canonry on
+ * another port is not this daemon, so its PID is never paired with that URL.
+ */
+async function reportRunningDaemon(pid: number, opts: ServeForwardOpts, format: CliFormat): Promise<boolean> {
+  let endpoint: DaemonEndpoint
+  try {
+    endpoint = resolveDaemonEndpoint(opts, process.env, loadConfig().port)
+  } catch {
+    return false
+  }
+  const tracked = readTrackedEndpoint(pid)
+  if (!tracked || tracked.host !== endpoint.host || tracked.port !== endpoint.port) return false
+  const url = operatorHttpUrl(endpoint.host, String(endpoint.port))
+  if (!await answersCanonryHealth(`${url}/health`)) return false
+  if (isMachineFormat(format)) {
+    console.log(JSON.stringify({
+      started: false,
+      alreadyRunning: true,
+      pid,
+      host: endpoint.host,
+      port: endpoint.port,
+      url,
+    }, null, 2))
+  } else {
+    console.log(`Canonry is already running (PID: ${pid}), listening on ${url}`)
+  }
+  return true
+}
+
 export async function startDaemon(opts: ServeForwardOpts & { format?: CliFormat }): Promise<void> {
   const pidPath = getPidPath()
   const format = opts.format ?? 'text'
@@ -140,6 +209,9 @@ export async function startDaemon(opts: ServeForwardOpts & { format?: CliFormat 
   if (fs.existsSync(pidPath)) {
     const existingPid = parseInt(fs.readFileSync(pidPath, 'utf-8').trim(), 10)
     if (!isNaN(existingPid) && isProcessAlive(existingPid)) {
+      // Agents often run `start` without checking first. When the tracked
+      // daemon is up and serving Canonry at this endpoint, the work is done.
+      if (await reportRunningDaemon(existingPid, opts, format)) return
       throw new CliError({
         code: 'DAEMON_ALREADY_RUNNING',
         message: `Canonry is already running (PID: ${existingPid})`,
@@ -198,6 +270,11 @@ export async function startDaemon(opts: ServeForwardOpts & { format?: CliFormat 
   }
 
   fs.writeFileSync(pidPath, String(child.pid), 'utf-8')
+  try {
+    fs.writeFileSync(getEndpointPath(), JSON.stringify({ pid: child.pid, host, port: endpoint.port }), 'utf-8')
+  } catch {
+    // Only a later start's already-running report reads it; without it that start refuses, as before.
+  }
 
   if (!isMachineFormat(format)) {
     process.stderr.write('Waiting for server to start...')

@@ -412,7 +412,8 @@ export const runs = sqliteTable('runs', {
   /**
    * What a sync run did and why it stopped (counts and stop reason), written
    * when the run finishes. Only syncs that report one set it (a Cloudflare
-   * Queue traffic sync); null on every other run.
+   * Queue traffic sync, a completed Search Console sync); null on every other
+   * run.
    */
   syncSummary: text('sync_summary', { mode: 'json' }).$type<RunSyncSummary>(),
   createdAt: text('created_at').notNull(),

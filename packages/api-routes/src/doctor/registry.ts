@@ -18,6 +18,7 @@ import { PLACES_CHECKS } from './checks/places.js'
 import { GBP_REVIEWS_CHECKS } from './checks/gbp-reviews.js'
 import { GOOGLE_AUTH_CHECKS } from './checks/google-auth.js'
 import { PROVIDERS_CHECKS } from './checks/providers.js'
+import { PROVIDER_ACCOUNT_CHECKS } from './checks/provider-accounts.js'
 import { RUNTIME_STATE_CHECKS } from './checks/runtime-state.js'
 import { TRAFFIC_SOURCE_CHECKS } from './checks/traffic-source.js'
 import { WORDPRESS_PUBLISH_CHECKS } from './checks/wordpress-publish.js'
@@ -48,6 +49,7 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...GOOGLE_MARKETING_DOCTOR_CHECKS,
   ...INTEGRATION_SYNC_CHECKS,
   ...PROVIDERS_CHECKS,
+  ...PROVIDER_ACCOUNT_CHECKS,
   ...TRAFFIC_SOURCE_CHECKS,
   ...BACKLINKS_CHECKS,
   ...CONTENT_CHECKS,

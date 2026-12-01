@@ -10,7 +10,7 @@ import {
   usageCount,
 } from '@canonry/canonry-contracts'
 import type { ProviderUsage, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { withRetry } from './utils.js'
+import { GEMINI_HEALTHCHECK_MAX_RATE_LIMIT_WAIT_MS, withRetry } from './utils.js'
 import type {
   GeminiConfig,
   GeminiHealthcheckResult,
@@ -105,7 +105,7 @@ export async function healthcheck(config: GeminiConfig, signal?: AbortSignal): P
         contents: 'Say "ok"',
         ...(signal ? { config: { abortSignal: signal } } : {}),
       }),
-      { signal },
+      { signal, maxRateLimitWaitMs: GEMINI_HEALTHCHECK_MAX_RATE_LIMIT_WAIT_MS },
     )
     const text = result.text ?? ''
     const backend = isVertexConfig(config) ? 'vertex ai' : 'api key'

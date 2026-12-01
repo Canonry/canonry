@@ -34,6 +34,13 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.126.0',
+    highlights: () => [{
+      title: 'See why an Agent Readiness audit scan stopped',
+      text: 'Open a failed or partial scan to see what the crawler observed and what you can check next.',
+    }],
+  },
+  {
     version: '7.123.0',
     // Every dashboard shows Overview, hosted ones included.
     highlights: () => [{

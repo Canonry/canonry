@@ -171,11 +171,11 @@ export async function resolveMeasurementSitemapTarget(
   const addresses: readonly MeasurementSitemapAddress[] = literalFamily
     ? [{ address: hostname, family: literalFamily }]
     : await (options.resolveAddresses ?? resolveSitemapAddresses)(hostname)
-  if (addresses.length === 0) return { ok: false, message: `${hostname} does not resolve` }
+  if (addresses.length === 0) return { ok: false, message: `${hostname} does not resolve`, unresolved: true }
 
   for (const entry of addresses) {
     const reason = blockedAddressReason(entry.address)
-    if (reason) return { ok: false, message: `${hostname} resolves to ${entry.address}, ${reason}` }
+    if (reason) return { ok: false, message: `${hostname} resolves to ${entry.address}, ${reason}`, blocked: true }
   }
 
   return { ok: true, target: { url: parsed, address: addresses[0]!.address, family: addresses[0]!.family } }

@@ -110,7 +110,11 @@ export async function keysRoutes(app: FastifyInstance) {
     if (!row) {
       throw notFound('API key', id)
     }
-    return { ...toApiKeyDto({ ...row, scopes: request.apiKey?.scopes ?? row.scopes }, projectNameById(app.db)), operator: request.operatorAccess === true }
+    return {
+      ...toApiKeyDto({ ...row, scopes: request.apiKey?.scopes ?? row.scopes }, projectNameById(app.db)),
+      operator: request.operatorAccess === true,
+      namedAccount: row.delegatedUserId !== null,
+    }
   })
 
   // Create a key — requires the keys.write scope. Mints a `cnry_…` token,

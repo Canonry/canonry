@@ -229,7 +229,7 @@ describe('GET /projects/:name/answerability', () => {
       reason: 'The last 3 syncs failed, so stored data ends 2026-11-10. Latest error: DNS blocked',
       lastUpdatedAt: ago(19),
     })
-    expect(failing.nextStep).toBe('Fix the cause the error names, then: Sync Search Console (canonry google sync demo --type gsc, needs approval).')
+    expect(failing.nextStep).toBe('Fix the cause the error names, then: Sync Search Console (canonry_gsc_sync, needs approval).')
 
     const disconnected = signal((await read('?signals=search-console', { googleConnectionStore: connectedGoogle([]) })).body, 'search-console')
     expect(disconnected).toMatchObject({
