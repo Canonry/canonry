@@ -27,12 +27,6 @@ const JUSTIFIED_GAPS: ReadonlyArray<{ versions: number[]; reason: string }> = [
   // 99-103 (the ads-operator migrations) were once reserved here while they
   // were only on main; that entry went when they merged. Add an entry only when
   // a version is genuinely reserved-but-absent.
-  {
-    versions: [226],
-    reason: 'Claimed by open pull requests that had not merged when query-topics (227) was written. '
-      + 'Remove this entry once a 226 lands. A 226 merged AFTER 227 would be skipped on every '
-      + 'install that already applied 227, so such a pull request must renumber above 227 instead.',
-  },
 ]
 
 /** Every problem with a candidate version list, as human-readable strings. */

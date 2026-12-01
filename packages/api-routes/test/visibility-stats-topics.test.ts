@@ -15,9 +15,10 @@ import { apiRoutes } from '../src/index.js'
  * 1/0/NULL, `query_text` on every row, a NULL `answer_mentioned` (not checked),
  * an engine without sources stored both ways it has been (`not-measured`, and
  * the older `not-cited` + `retrieval_status = 'not-applicable'`), a row whose
- * query row was replaced (`query_id` NULL, text still tracked), a row of a
- * retired query, three locations, a probe run, a failed run and a run of
- * another kind. The recomputation reads those rows with plain SQL and applies
+ * query row was replaced (`query_id` NULL, text still tracked), a row whose
+ * query was removed and added back in another case (`query_id` NULL, the old
+ * spelling), a row of a retired query, three locations, a probe run, a failed
+ * run and a run of another kind. The recomputation reads those rows with plain SQL and applies
  * the rules by hand; it shares no code with the route.
  */
 
@@ -119,6 +120,10 @@ function seedHistory(): void {
     { query: 'physical', provider: 'gemini', citation: 'not-cited', mentioned: null, retrievalStatus: null },
     { query: 'urgent', provider: 'openai', citation: 'cited', mentioned: 0 },
     { query: 'brandedHours', provider: 'gemini', citation: 'cited', mentioned: 1 },
+    // Asked before the query was removed and added back in lower case: no
+    // query_id and the old spelling. It is the same query, so it stays in the
+    // query's topic, which is keyed by normalized text too.
+    { query: { text: 'Annual Physical Cost' }, provider: 'gemini', citation: 'cited', mentioned: 1 },
   ] satisfies StoredAnswer[]) insertAnswer(r1, '2026-06-01T10:05:00.000Z', answer)
 
   const r2 = insertRun({ createdAt: '2026-06-08T10:00:00.000Z', trigger: 'scheduled', status: 'partial' })
@@ -168,7 +173,8 @@ const emptyTally = (): Tally => ({ total: 0, checked: 0, mentioned: 0, cited: 0,
 /**
  * Every stored answer the per-query read counts, with the query it belongs to:
  * answer-visibility runs that completed (fully or partly) and are not probes;
- * attributed by `query_id`, else by the exact text of a tracked query.
+ * attributed by `query_id`, else by the text of a tracked query, trimmed and
+ * lowercased (the catalog's identity for one query).
  */
 function storedAnswersByQuery(): Array<{ key: QueryKey; row: RawRow }> {
   const rows = ctx.db.all(sql`SELECT s.run_id, s.query_id, s.query_text, s.provider, s.citation_state, s.retrieval_status, s.answer_mentioned
@@ -178,7 +184,8 @@ function storedAnswersByQuery(): Array<{ key: QueryKey; row: RawRow }> {
   const keyOf = (text: string) => (Object.keys(Q) as QueryKey[]).find(key => Q[key] === text)!
   return rows.flatMap((row) => {
     const byId = tracked.find(query => query.id === row.query_id)
-    const byText = tracked.find(query => query.query === row.query_text)
+    const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+    const byText = row.query_text === null ? undefined : tracked.find(query => same(query.query, row.query_text!))
     const owner = byId ?? byText
     return owner ? [{ key: keyOf(owner.query), row }] : []
   })
@@ -277,7 +284,8 @@ describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
       mentionRate: roundRatio(5 / 7, RatioUnits.fraction), citedRate: roundRatio(3 / 7, RatioUnits.fraction),
       firstObserved: '2026-06-01T10:05:00.000Z', lastObserved: '2026-06-08T10:05:00.000Z',
     })
-    expect(stats.byTopic!.rows[1]).toMatchObject({ queryCount: 1, otherClassQueryCount: 0, total: 3, checked: 2, mentioned: 1, cited: 1, citationMeasured: 3, mentionRate: 0.5, citedRate: roundRatio(1 / 3, RatioUnits.fraction) })
+    // Primary care counts the answer stored under the query's old spelling: 4 answers, not 3.
+    expect(stats.byTopic!.rows[1]).toMatchObject({ queryCount: 1, otherClassQueryCount: 0, total: 4, checked: 3, mentioned: 2, cited: 2, citationMeasured: 4, mentionRate: roundRatio(2 / 3, RatioUnits.fraction), citedRate: 0.5 })
     expect(stats.byTopic!.rows[2]).toMatchObject({ topicId: null, queryCount: 1, otherClassQueryCount: 1, total: 2, checked: 1, mentioned: 0, cited: 1, citationMeasured: 2, mentionRate: 0, citedRate: 0.5 })
   })
 

@@ -5720,7 +5720,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 227,
+    version: 226,
     name: 'query-topics',
     // Operator-chosen topics for a Simple project's tracked queries. Membership
     // is keyed by normalized query text, not by the query row, so a query

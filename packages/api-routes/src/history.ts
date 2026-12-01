@@ -6,6 +6,7 @@ import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
 import { runFillInProgress,
   auditHistoryQuerySchema,
   escapeLikePattern,
+  normalizeQueryText,
   type AuditHistoryQuery,
   CitationStates,
   resultsClearRequestSchema,
@@ -320,12 +321,15 @@ export async function historyRoutes(app: FastifyInstance) {
     // Map each query's id AND its text → the query row, so a snapshot
     // whose query_id matches OR (query_id is NULL and query_text matches)
     // lands on the right query in the timeline.
+    // Text is matched as `normalizeQueryText` reads it, the catalog's own
+    // identity: a query removed and added back in another case is the same
+    // query, and its earlier answers stay on its timeline.
     const queryByText = new Map<string, typeof projectQueries[number]>()
-    for (const q of projectQueries) queryByText.set(q.query, q)
+    for (const q of projectQueries) queryByText.set(normalizeQueryText(q.query), q)
     function resolveSnapQueryId(snap: typeof allSnapshots[number]): string | null {
       if (snap.queryId) return snap.queryId
       if (snap.queryText) {
-        const match = queryByText.get(snap.queryText)
+        const match = queryByText.get(normalizeQueryText(snap.queryText))
         if (match) return match.id
       }
       return null

@@ -19,7 +19,7 @@ import {
   runs,
   schedules,
 } from '@canonry/canonry-db'
-import { canonicalMeasurementPlanV2Json, type ApplyPreviewDto, type ProjectConfigExport, type QueryTopicListDto } from '@canonry/canonry-contracts'
+import { canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, type ApplyPreviewDto, type ProjectConfigExport, type QueryTopicListDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -402,5 +402,29 @@ describe('topics through apply and export', () => {
     const res = await call(app, 'POST', '/apply', config({ topics: [{ name: 'Cosmetic', queries: ['teeth whitening cost'] }] }))
     expect(res.status).toBe(400)
     expect(res.body).toMatchObject({ error: { message: expect.stringContaining('Simple projects only') } })
+  })
+
+  it('treats a legacy v1 portfolio as Simple, as every other read does, so it gets topics', async () => {
+    const { app, db } = buildApp()
+    await call(app, 'POST', '/apply', config({ queries: TEXTS }))
+    const projectId = db.select({ id: projects.id }).from(projects).get()!.id
+    const tracked = db.select({ id: queries.id, query: queries.query }).from(queries).where(eq(queries.projectId, projectId)).all()
+    const plan = compileMeasurementPlan({
+      schemaVersion: 1,
+      targets: [{ stableKey: 'site', label: 'Harbor Dental', urls: [{ kind: 'host', host: 'harbor-dental.example' }], aliases: ['Harbor Dental site'] }],
+      groups: [],
+      targetQuerySelections: [{ targetKey: 'site', queryIds: tracked.map(query => query.id) }],
+    }, {
+      canonicalDomain: 'harbor-dental.example', ownedDomains: [], brandNames: ['Harbor Dental'], trackedQueries: tracked,
+      locations: [], defaultContext: null, expectedSnapshots: 1,
+    })
+    db.insert(measurementPlanVersions).values({ id: 'version', projectId, revision: 1, schemaVersion: 1, canonicalJson: canonicalMeasurementPlanJson(plan), checksum: 'a'.repeat(64), createdAt: NOW }).run()
+    db.insert(measurementPlans).values({ projectId, activeVersionId: 'version', createdAt: NOW, updatedAt: NOW }).run()
+
+    const res = await call(app, 'POST', '/apply', config({ topics: [{ name: 'Cosmetic', queries: ['teeth whitening cost'] }] }))
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect((await topicList(app, 'clinic')).topics.map(topic => [topic.name, topic.queries])).toEqual([['Cosmetic', ['teeth whitening cost']]])
+    const stats = await call(app, 'GET', '/projects/clinic/visibility-stats?groupBy=topic')
+    expect(stats.status).toBe(200)
   })
 })

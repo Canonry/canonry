@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { queries, queryTopicMembers, queryTopics, type DatabaseClient } from '@canonry/canonry-db'
+import { measurementPlans, measurementPlanVersions, queries, queryTopicMembers, queryTopics, type DatabaseClient } from '@canonry/canonry-db'
 import {
   alreadyExists,
   findConfigTopicProblems,
@@ -24,7 +24,6 @@ import {
 } from '@canonry/canonry-contracts'
 import type { ZodError } from 'zod'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
-import { hasActiveMeasurementPlan } from './run-queue.js'
 
 type Reader = Pick<DatabaseClient, 'select'>
 type Writer = Pick<DatabaseClient, 'select' | 'insert' | 'update' | 'delete'>
@@ -127,7 +126,7 @@ export function readConfigStateTopics(db: Reader, projectId: string): ProjectCon
  * still applies.
  */
 export function exportConfigTopics(db: Reader, projectId: string): ConfigTopic[] | undefined {
-  if (hasActiveMeasurementPlan(db, projectId)) return undefined
+  if (measuresAdvancedPortfolio(db, projectId)) return undefined
   const { topics } = topicsWithQueries(db, projectId)
   if (topics.length === 0) return undefined
   return topics.map(topic => ({
@@ -137,9 +136,25 @@ export function exportConfigTopics(db: Reader, projectId: string): ConfigTopic[]
   }))
 }
 
-/** Query topics are for Simple projects; an Advanced portfolio's queries come from its plan. */
+/**
+ * Whether a project measures an Advanced portfolio: its active plan is a
+ * schema v2 revision. A legacy v1 plan is read as Simple everywhere else
+ * (query classes, analytics, competitor landscape), so topics treat it the
+ * same way. An active plan whose version row is missing is treated as
+ * Advanced, so topics stay out of a plan nobody can read.
+ */
+export function measuresAdvancedPortfolio(db: Reader, projectId: string): boolean {
+  const pointer = db.select({ activeVersionId: measurementPlans.activeVersionId }).from(measurementPlans)
+    .where(eq(measurementPlans.projectId, projectId)).get()
+  if (!pointer) return false
+  const version = db.select({ schemaVersion: measurementPlanVersions.schemaVersion }).from(measurementPlanVersions)
+    .where(and(eq(measurementPlanVersions.projectId, projectId), eq(measurementPlanVersions.id, pointer.activeVersionId))).get()
+  return version?.schemaVersion !== 1
+}
+
+/** Query topics are for Simple projects, legacy v1 portfolios included; an Advanced portfolio's queries come from its plan. */
 export function assertTopicsSupported(db: Reader, project: { id: string; name: string }): void {
-  if (hasActiveMeasurementPlan(db, project.id)) {
+  if (measuresAdvancedPortfolio(db, project.id)) {
     throw validationError(
       `Query topics are available for Simple projects only. "${project.name}" measures a published Advanced plan, whose queries come from the plan; topics for Advanced portfolios are not supported yet.`,
       { project: project.name },

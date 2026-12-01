@@ -45,6 +45,7 @@ import { readVisibilityComparisonRuns } from './visibility-report.js'
 import { visibilityComparisonPopulation, VisibilityReportScopeError, type VisibilityReportReaderSelection } from './visibility-report-reader.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { assertTopicsSupported, readQueryTopicMembership, resolveQueryTopic } from './query-topics.js'
+import { buildQueryAttribution, resolveCurrentQuery } from './visibility-attribution.js'
 
 /** Snapshot fields the aggregation reads. Tri-state `answerMentioned` is read RAW. */
 export interface VisibilityStatsSnapshotInput {
@@ -162,31 +163,6 @@ function topicProviderEntries(byProvider: Map<string, Agg>): VisibilityStatsTopi
 
 /** The `byTopic` row key for queries with no topic. Topic ids are UUIDs, so it cannot collide. */
 const UNASSIGNED_ROW = '\u0000unassigned'
-
-type QueryAttributionSnapshot = Pick<VisibilityStatsSnapshotInput, 'queryId' | 'queryText'>
-type CurrentQuery = { id: string; query: string }
-
-export function buildQueryAttribution(projectQueries: CurrentQuery[]): {
-  byId: Map<string, CurrentQuery>
-  byText: Map<string, CurrentQuery>
-} {
-  const byId = new Map<string, CurrentQuery>()
-  const byText = new Map<string, CurrentQuery>()
-  for (const q of projectQueries) {
-    byId.set(q.id, q)
-    byText.set(q.query, q)
-  }
-  return { byId, byText }
-}
-
-export function resolveCurrentQuery(
-  attribution: ReturnType<typeof buildQueryAttribution>,
-  snap: QueryAttributionSnapshot,
-): CurrentQuery | undefined {
-  if (snap.queryId && attribution.byId.has(snap.queryId)) return attribution.byId.get(snap.queryId)
-  if (snap.queryText && attribution.byText.has(snap.queryText)) return attribution.byText.get(snap.queryText)
-  return undefined
-}
 
 /**
  * Pure aggregation: attribute snapshots to currently-tracked queries (by
