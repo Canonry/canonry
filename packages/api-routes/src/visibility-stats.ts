@@ -383,27 +383,25 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
     // Loads answerText only on this path so the default endpoint stays lean.
     let shareOfVoice: VisibilityStatsShareOfVoice | undefined
     if (wantShareOfVoice) {
-      const sovSnapshots =
-        runIds.length > 0
-          ? app.db
-              .select({
-                id: querySnapshots.id,
-                queryId: querySnapshots.queryId,
-                queryText: querySnapshots.queryText,
-                answerMentioned: querySnapshots.answerMentioned,
-                answerText: querySnapshots.answerText,
-              })
-              .from(querySnapshots)
-              .where(inArray(querySnapshots.runId, runIds))
-              .all()
-          : []
-      const attributedSovSnapshots = sovSnapshots.filter((s) => resolveCurrentQuery(queryAttribution, s) !== undefined)
       const advanced = activeMeasurementPlan(app.db, project.id)?.plan.schemaVersion === 2
+      const attributedSnapshotIds = !advanced && runIds.length > 0
+        ? app.db
+            .select({
+              id: querySnapshots.id,
+              queryId: querySnapshots.queryId,
+              queryText: querySnapshots.queryText,
+            })
+            .from(querySnapshots)
+            .where(inArray(querySnapshots.runId, runIds))
+            .all()
+            .filter((s) => resolveCurrentQuery(queryAttribution, s) !== undefined)
+            .map((snapshot) => snapshot.id)
+        : []
       const queryClass = advanced || projectQueryClassifier(project) ? requestedQueryClass : 'all'
       const landscape = readCompetitorLandscape(app, project.name, { window: 'all', queryClass }, {
         runIds,
         // Advanced assignment edges own attribution; Simple keeps the stats basket.
-        ...(advanced ? {} : { snapshotIds: attributedSovSnapshots.map(snapshot => snapshot.id) }),
+        ...(advanced ? {} : { snapshotIds: attributedSnapshotIds }),
         autoAdvanced: true,
       })
       shareOfVoice = shareOfVoiceFromLandscape(landscape, queryClass === 'all' ? 'pooled' : queryClass)

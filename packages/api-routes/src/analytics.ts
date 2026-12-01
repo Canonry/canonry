@@ -22,7 +22,7 @@ import { buildMentionShare, type MentionShareCompetitor } from '@canonry/canonry
 import { mentionShareCompetitors as mentionShareCompetitorsFor, projectQueryClassifier } from './mention-share-inputs.js'
 import { latestSweepRuns, planQueryClassesByRun, pooledRunIds, readCompetitorIdentityChangedAt, readCompetitorSetChangedAt } from './competitor-landscape.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
-import { isScopedRun, notProbeRun, resolveProject, resolveSnapshotAnswerMentioned } from './helpers.js'
+import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, resolveProject } from './helpers.js'
 import { buildModelAttribution, buildServedModelAttribution } from './analytics-model-attribution.js'
 import {
   classifyModelEvidence, classifyServedModelEvidence, modelEvidenceMismatched, type ModelEvidenceValue,
@@ -188,6 +188,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       : filterTrackedSnapshots(loadedSnapshots)
 
     // Resolve answerMentioned for each snapshot (handles null/legacy data)
+    const mentionResolver = compileSnapshotMentionResolver(project)
     const runCreatedAt = new Map(projectRuns.map(run => [run.id, run.createdAt]))
     const runBasketRevision = new Map(projectRuns.map(run => [run.id, run.queryBasketRevision ?? null]))
     const allSnapshots = rawSnapshots.map(s => ({
@@ -196,7 +197,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       // as such or (an older row) as `not-cited` beside retrieval `not-applicable`.
       citationState: readCitationState(s),
       runCreatedAt: runCreatedAt.get(s.runId)!,
-      resolvedMentioned: resolveSnapshotAnswerMentioned(s, project),
+      resolvedMentioned: mentionResolver.mentioned(s),
       queryClass: classifyQuery
         ? classifyQuery((s.queryId ? queryTextById.get(s.queryId) : undefined) ?? s.queryText ?? null)
         : null,
@@ -598,6 +599,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Consistency: for each query, count how many *time-points* cited/mentioned
     // it, and at how many any answer's sources were checked: a time-point that
     // only an engine without sources answered says nothing about citation.
+    const mentionResolver = compileSnapshotMentionResolver(project)
     const consistencyMap = new Map<string, { citedRuns: Set<string>; totalRuns: Set<string>; mentionedRuns: Set<string>; citationMeasuredRuns: Set<string> }>()
     if (windowRunIds.length > 0) {
       const allWindowSnaps = filterTrackedSnapshots(app.db
@@ -628,7 +630,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
         entry.totalRuns.add(timePoint)
         if (isCitationStateMeasured(citationState)) entry.citationMeasuredRuns.add(timePoint)
         if (citationState === CitationStates.cited) entry.citedRuns.add(timePoint)
-        if (resolveSnapshotAnswerMentioned(s, project)) entry.mentionedRuns.add(timePoint)
+        if (mentionResolver.mentioned(s)) entry.mentionedRuns.add(timePoint)
       }
     }
 
@@ -655,7 +657,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const snapshots = rawSnapshots.map(s => ({
       ...s,
       citationState: readCitationState(s),
-      resolvedMentioned: resolveSnapshotAnswerMentioned(s, project),
+      resolvedMentioned: mentionResolver.mentioned(s),
     }))
 
     // Group by query

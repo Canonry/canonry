@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, isNotNull, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { competitors, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import {
@@ -26,7 +26,7 @@ interface SnapshotRow {
   /** As read through `readCitationState`. */
   citationState: CitationState
   citedDomains: string[]
-  competitorOverlap: string[]
+  competitorOverlap?: string[]
   answerMentioned: boolean | null
   createdAt: string
   runCreatedAt: string
@@ -52,19 +52,26 @@ export async function citationRoutes(app: FastifyInstance) {
       return reply.send(emptyCitationVisibility('no-queries'))
     }
 
-    const projectRuns = app.db
-      .select({ id: runs.id, createdAt: runs.createdAt })
-      .from(runs)
-      .where(and(eq(runs.projectId, project.id), notProbeRun()))
-      .all()
-
-    if (projectRuns.length === 0) {
-      return reply.send(emptyCitationVisibility('no-runs-yet'))
-    }
-
-    const runCreatedAt = new Map(projectRuns.map(r => [r.id, r.createdAt]))
+    // Select only the latest non-probe snapshot per (queryId, provider) via a
+    // window function so long-lived projects never load full historical snapshot
+    // scans or overflow SQLite's bind parameter limit on `inArray(runId, ...)`.
+    const ranked = app.db.$with('latest_citation_snapshots').as(
+      app.db
+        .select({
+          snapshotId: querySnapshots.id,
+          rowNum: sql<number>`row_number() over (partition by ${querySnapshots.queryId}, ${querySnapshots.provider} order by ${querySnapshots.createdAt} desc, ${querySnapshots.id} asc)`.as('row_num'),
+        })
+        .from(querySnapshots)
+        .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+        .where(and(
+          eq(runs.projectId, project.id),
+          notProbeRun(),
+          isNotNull(querySnapshots.queryId),
+        )),
+    )
 
     const rawSnapshots = app.db
+      .with(ranked)
       .select({
         id: querySnapshots.id,
         runId: querySnapshots.runId,
@@ -73,28 +80,27 @@ export async function citationRoutes(app: FastifyInstance) {
         citationState: querySnapshots.citationState,
         retrievalStatus: querySnapshots.retrievalStatus,
         citedDomains: querySnapshots.citedDomains,
-        competitorOverlap: querySnapshots.competitorOverlap,
         answerMentioned: querySnapshots.answerMentioned,
         createdAt: querySnapshots.createdAt,
+        runCreatedAt: runs.createdAt,
       })
-      .from(querySnapshots)
-      .where(inArray(querySnapshots.runId, projectRuns.map(r => r.id)))
+      .from(ranked)
+      .innerJoin(querySnapshots, eq(querySnapshots.id, ranked.snapshotId))
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+      .where(eq(ranked.rowNum, 1))
       .all()
 
     if (rawSnapshots.length === 0) {
       return reply.send(emptyCitationVisibility('no-runs-yet'))
     }
 
-    // Skip orphan snapshots (query_id NULL because the tracked query was
-    // deleted post-v58). `byQuery` groups by query; an orphan would collide
-    // with every other orphan under a null key.
     const snapshots: SnapshotRow[] = rawSnapshots
       .filter(s => s.queryId !== null)
       .map(({ retrievalStatus, ...s }) => ({
         ...s,
         queryId: s.queryId as string,
         citationState: readCitationState({ provider: s.provider, citationState: s.citationState, retrievalStatus }),
-        runCreatedAt: runCreatedAt.get(s.runId) ?? s.createdAt,
+        runCreatedAt: s.runCreatedAt ?? s.createdAt,
       }))
 
     const projectCompetitors = app.db

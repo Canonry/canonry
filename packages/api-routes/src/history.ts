@@ -1,4 +1,4 @@
-import { and, asc, count, getTableColumns, desc, eq, gte, inArray, like, lte, ne, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, count, getTableColumns, desc, eq, gte, inArray, isNull, like, lte, ne, notInArray, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { runFills, auditLog, projects, competitors, querySnapshots, runs, queries, parseJsonColumn, researchRuns, researchRunQueries, insights, healthSnapshots } from '@canonry/canonry-db'
@@ -25,7 +25,7 @@ import { runFillInProgress,
   isCitationStateMeasured,
 } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope } from './auth.js'
-import { writeAuditLog, notProbeRun, resolveProject, resolveSnapshotAnswerMentioned, resolveSnapshotMentionState, resolveSnapshotVisibilityState } from './helpers.js'
+import { compileSnapshotMentionResolver, writeAuditLog, notProbeRun, resolveProject } from './helpers.js'
 import { redactNotificationDiff } from './notification-redaction.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 
@@ -123,18 +123,32 @@ export async function historyRoutes(app: FastifyInstance) {
   }>('/projects/:name/snapshots', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const limit = parseInt(request.query.limit ?? '50', 10)
-    const offset = parseInt(request.query.offset ?? '0', 10)
+    const parsedLimit = Number.parseInt(request.query.limit ?? '50', 10)
+    const parsedOffset = Number.parseInt(request.query.offset ?? '0', 10)
+    const limit = Number.isFinite(parsedLimit) ? Math.max(0, Math.min(parsedLimit, 500)) : 50
+    const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0
 
-    // Get all runs for this project
-    const projectRuns = app.db
-      .select({ id: runs.id })
-      .from(runs)
-      .where(and(eq(runs.projectId, project.id), notProbeRun()))
-      .all()
+    const locationFilter = request.query.location
+    const snapshotWhere = and(
+      eq(runs.projectId, project.id),
+      notProbeRun(),
+      locationFilter === undefined
+        ? undefined
+        : locationFilter === ''
+          ? isNull(querySnapshots.location)
+          : eq(querySnapshots.location, locationFilter),
+    )
 
-    if (projectRuns.length === 0) {
-      return reply.send({ snapshots: [], total: 0 })
+    const totalRow = app.db
+      .select({ value: count() })
+      .from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+      .where(snapshotWhere)
+      .get()
+    const total = totalRow?.value ?? 0
+
+    if (total === 0 || limit === 0 || offset >= total) {
+      return reply.send({ snapshots: [], total })
     }
 
     const competitiveSignalResolver = compileCompetitiveSignalResolver(app.db
@@ -143,9 +157,11 @@ export async function historyRoutes(app: FastifyInstance) {
       .where(eq(competitors.projectId, project.id))
       .orderBy(competitors.domain)
       .all())
+    const mentionResolver = compileSnapshotMentionResolver(project)
 
-    // Get snapshots for these runs
-    const allSnapshots = app.db
+    // Paginate in SQL via the runs join so large projects never materialize
+    // full-history rawResponse blobs in memory or hit SQLite's bind limit.
+    const paged = app.db
       .select({
         id: querySnapshots.id,
         runId: querySnapshots.runId,
@@ -171,19 +187,13 @@ export async function historyRoutes(app: FastifyInstance) {
         createdAt: querySnapshots.createdAt,
       })
       .from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
       .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
-      .where(inArray(querySnapshots.runId, projectRuns.map(r => r.id)))
-      .orderBy(desc(querySnapshots.createdAt))
+      .where(snapshotWhere)
+      .orderBy(desc(querySnapshots.createdAt), desc(querySnapshots.id))
+      .limit(limit)
+      .offset(offset)
       .all()
-
-    // Filter by location if requested
-    const locationFilter = request.query.location
-    const filtered = locationFilter !== undefined
-      ? allSnapshots.filter(s => s.location === (locationFilter || null))
-      : allSnapshots
-
-    const total = filtered.length
-    const paged = filtered.slice(offset, offset + limit)
 
     return reply.send({
       snapshots: paged.map(s => {
@@ -202,6 +212,7 @@ export async function historyRoutes(app: FastifyInstance) {
           groundingSources,
           answerText: s.answerText,
         })
+        const resolvedMention = mentionResolver.resolve(s)
 
         return {
           id: s.id,
@@ -211,9 +222,9 @@ export async function historyRoutes(app: FastifyInstance) {
           provider: s.provider,
           model: s.model,
           citationState: readCitationState(s),
-          answerMentioned: resolveSnapshotAnswerMentioned(s, project),
-          visibilityState: resolveSnapshotVisibilityState(s, project),
-          mentionState: resolveSnapshotMentionState(s, project),
+          answerMentioned: resolvedMention.mentioned,
+          visibilityState: resolvedMention.visibilityState,
+          mentionState: resolvedMention.mentionState,
           mentionIdentity: s.mentionIdentity ?? null,
           answerText: s.answerText,
           citedDomains: s.citedDomains,
@@ -287,24 +298,50 @@ export async function historyRoutes(app: FastifyInstance) {
       return reply.send([])
     }
 
-    const runIds = new Set(projectRuns.map(r => r.id))
+    const runIds = projectRuns.map(r => r.id)
+    const runCreatedAtById = new Map(projectRuns.map(r => [r.id, r.createdAt]))
 
-    // Get snapshots for these runs
+    // Project only the columns timeline computes from (never load unused
+    // rawResponse / answerEvidence / citedUrls / usage blobs) and push the
+    // optional location predicate into SQL.
+    const timelineLocationFilter = request.query.location
     const rawSnapshots = app.db
-      .select()
+      .select({
+        runId: querySnapshots.runId,
+        queryId: querySnapshots.queryId,
+        queryText: querySnapshots.queryText,
+        provider: querySnapshots.provider,
+        model: querySnapshots.model,
+        citationState: querySnapshots.citationState,
+        retrievalStatus: querySnapshots.retrievalStatus,
+        answerMentioned: querySnapshots.answerMentioned,
+        mentionIdentity: querySnapshots.mentionIdentity,
+        answerText: querySnapshots.answerText,
+        location: querySnapshots.location,
+        createdAt: querySnapshots.createdAt,
+      })
       .from(querySnapshots)
-      .where(inArray(querySnapshots.runId, [...runIds]))
+      .where(and(
+        inArray(querySnapshots.runId, runIds),
+        timelineLocationFilter === undefined
+          ? undefined
+          : timelineLocationFilter === ''
+            ? isNull(querySnapshots.location)
+            : eq(querySnapshots.location, timelineLocationFilter),
+      ))
       .all()
 
-    // Filter by location if requested
-    const timelineLocationFilter = request.query.location
-    const filteredSnapshots = timelineLocationFilter !== undefined
-      ? rawSnapshots.filter(s => s.location === (timelineLocationFilter || null))
-      : rawSnapshots
-    const allSnapshots = filteredSnapshots.map(snapshot => ({
-      ...snapshot,
+    const mentionResolver = compileSnapshotMentionResolver(project)
+    const allSnapshots = rawSnapshots.map(snapshot => ({
+      runId: snapshot.runId,
+      queryId: snapshot.queryId,
+      queryText: snapshot.queryText,
+      provider: snapshot.provider,
+      model: snapshot.model,
       citationState: readCitationState(snapshot),
-      answerMentioned: resolveSnapshotAnswerMentioned(snapshot, project),
+      answerMentioned: mentionResolver.mentioned(snapshot),
+      location: snapshot.location,
+      createdAt: snapshot.createdAt,
     }))
 
     // Query attribution fallback ladder. A snapshot's primary link to a
@@ -330,69 +367,73 @@ export async function historyRoutes(app: FastifyInstance) {
       }
       return null
     }
-    // Pre-compute the resolved query id for each snapshot so downstream
-    // grouping never has to recompute it.
-    const allSnapshotsResolved = allSnapshots.map(s => ({
-      ...s,
-      resolvedQueryId: resolveSnapQueryId(s),
-    }))
 
-    // Deduplicate to one entry per (runId, queryId) before building transitions so that
-    // multi-provider runs don't produce spurious transition events within a single run.
-    // Citation and mention are combined independently across the run's answers:
-    // the entry is mentioned when any answer names the project, and its citation
-    // state is `combineCitationStates` (cited when any answer cites it, not
-    // measured only when no answer carries sources), so an engine without
-    // sources never stands for a query another engine checked.
-    const deduped = new Map<string, typeof allSnapshotsResolved[number]>()
+    type ResolvedTimelineSnapshot = typeof allSnapshots[number] & { resolvedQueryId: string }
+
+    // Single pass: deduplicate per (runId, queryId) and pre-index by query,
+    // query->provider, and query->model so assembling per-query timelines is
+    // O(S) rather than O(Q * S + Q^2 * M).
+    const deduped = new Map<string, ResolvedTimelineSnapshot>()
     const runQueryStates = new Map<string, CitationState[]>()
-    for (const snap of allSnapshotsResolved) {
+    const rawByQueryProvider = new Map<string, Map<string, ResolvedTimelineSnapshot[]>>()
+    const rawByQueryModel = new Map<string, Map<string, ResolvedTimelineSnapshot[]>>()
+
+    for (const snap of allSnapshots) {
       // Skip snapshots that can't be attributed to a current query — they
       // have no query_id and their query_text doesn't match any current
       // query (likely an archived query). The repair command can recover
       // these by populating query_text from the audit log.
-      if (!snap.resolvedQueryId) continue
-      const key = `${snap.runId}:${snap.resolvedQueryId}`
-      const states = runQueryStates.get(key)
-      if (states) states.push(snap.citationState)
-      else runQueryStates.set(key, [snap.citationState])
-      const existing = deduped.get(key)
-      if (!existing || (!existing.answerMentioned && snap.answerMentioned)) {
-        deduped.set(key, snap)
+      const resolvedQueryId = resolveSnapQueryId(snap)
+      if (!resolvedQueryId) continue
+      const resolved: ResolvedTimelineSnapshot = { ...snap, resolvedQueryId }
+
+      const runQueryKey = `${resolved.runId}:${resolvedQueryId}`
+      const states = runQueryStates.get(runQueryKey)
+      if (states) states.push(resolved.citationState)
+      else runQueryStates.set(runQueryKey, [resolved.citationState])
+      const existing = deduped.get(runQueryKey)
+      if (!existing || (!existing.answerMentioned && resolved.answerMentioned)) {
+        deduped.set(runQueryKey, resolved)
       }
-    }
-    const dedupedSnapshots = [...deduped].map(([key, snap]) => ({
-      ...snap,
-      citationState: combineCitationStates(runQueryStates.get(key)!)!,
-    }))
 
-    // Index raw (un-deduplicated) snapshots by query+provider for per-provider timelines
-    const rawByQueryProvider = new Map<string, typeof allSnapshotsResolved[number][]>()
-    for (const snap of allSnapshotsResolved) {
-      if (!snap.resolvedQueryId) continue
-      const key = `${snap.resolvedQueryId}::${snap.provider}`
-      const arr = rawByQueryProvider.get(key)
-      if (arr) arr.push(snap)
-      else rawByQueryProvider.set(key, [snap])
-    }
+      let byProvider = rawByQueryProvider.get(resolvedQueryId)
+      if (!byProvider) {
+        byProvider = new Map()
+        rawByQueryProvider.set(resolvedQueryId, byProvider)
+      }
+      const provList = byProvider.get(resolved.provider)
+      if (provList) provList.push(resolved)
+      else byProvider.set(resolved.provider, [resolved])
 
-    // Index raw snapshots by query+provider+model for per-model timelines
-    const rawByQueryModel = new Map<string, typeof allSnapshotsResolved[number][]>()
-    for (const snap of allSnapshotsResolved) {
-      if (!snap.resolvedQueryId) continue
-      const key = `${snap.resolvedQueryId}::${snap.provider}:${snap.model ?? 'unknown'}`
-      const arr = rawByQueryModel.get(key)
-      if (arr) arr.push(snap)
-      else rawByQueryModel.set(key, [snap])
+      let byModel = rawByQueryModel.get(resolvedQueryId)
+      if (!byModel) {
+        byModel = new Map()
+        rawByQueryModel.set(resolvedQueryId, byModel)
+      }
+      const modelKey = `${resolved.provider}:${resolved.model ?? 'unknown'}`
+      const modelList = byModel.get(modelKey)
+      if (modelList) modelList.push(resolved)
+      else byModel.set(modelKey, [resolved])
     }
 
-    function computeTransitions(snaps: typeof allSnapshots) {
+    const dedupedByQuery = new Map<string, ResolvedTimelineSnapshot[]>()
+    for (const [key, snap] of deduped) {
+      const combined: ResolvedTimelineSnapshot = {
+        ...snap,
+        citationState: combineCitationStates(runQueryStates.get(key)!)!,
+      }
+      const list = dedupedByQuery.get(combined.resolvedQueryId)
+      if (list) list.push(combined)
+      else dedupedByQuery.set(combined.resolvedQueryId, [combined])
+    }
+
+    function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[]) {
       // The last measured citation state. An answer without sources neither
       // gains nor loses a citation, so a measured answer after one compares
       // with the measured answer before it.
       let lastMeasured: CitationState | null = null
       return snaps.map((snap, idx) => {
-        const run = projectRuns.find(r => r.id === snap.runId)
+        const runCreatedAt = runCreatedAtById.get(snap.runId)
         const transition = citationTransition(lastMeasured, snap.citationState)
         if (isCitationStateMeasured(snap.citationState)) lastMeasured = snap.citationState
         let visibilityTransition: string = snap.answerMentioned ? 'visible' : 'not-visible'
@@ -415,7 +456,7 @@ export async function historyRoutes(app: FastifyInstance) {
 
         return {
           runId: snap.runId,
-          createdAt: run?.createdAt ?? snap.createdAt,
+          createdAt: runCreatedAt ?? snap.createdAt,
           citationState: snap.citationState,
           transition,
           answerMentioned: snap.answerMentioned,
@@ -432,30 +473,29 @@ export async function historyRoutes(app: FastifyInstance) {
 
     // Build per-query timeline
     const timeline = projectQueries.map(q => {
-      const qSnapshots = dedupedSnapshots
-        .filter(s => s.resolvedQueryId === q.id)
+      const qSnapshots = (dedupedByQuery.get(q.id) ?? [])
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 
       const runEntries = computeTransitions(qSnapshots)
 
       // Build per-provider run histories from raw snapshots
       const providerRuns: Record<string, typeof runEntries> = {}
-      const providerKeys = [...rawByQueryProvider.keys()].filter(k => k.startsWith(`${q.id}::`))
-      for (const pk of providerKeys) {
-        const provider = pk.split('::')[1]!
-        const provSnaps = rawByQueryProvider.get(pk)!
-          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        providerRuns[provider] = computeTransitions(provSnaps)
+      const byProvider = rawByQueryProvider.get(q.id)
+      if (byProvider) {
+        for (const [provider, provSnaps] of byProvider) {
+          provSnaps.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          providerRuns[provider] = computeTransitions(provSnaps)
+        }
       }
 
       // Build per-model run histories (keyed by "provider:model")
       const modelRuns: Record<string, typeof runEntries> = {}
-      const modelKeys = [...rawByQueryModel.keys()].filter(k => k.startsWith(`${q.id}::`))
-      for (const mk of modelKeys) {
-        const modelKey = mk.split('::')[1]! // "provider:model"
-        const modelSnaps = rawByQueryModel.get(mk)!
-          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        modelRuns[modelKey] = computeTransitions(modelSnaps)
+      const byModel = rawByQueryModel.get(q.id)
+      if (byModel) {
+        for (const [modelKey, modelSnaps] of byModel) {
+          modelSnaps.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          modelRuns[modelKey] = computeTransitions(modelSnaps)
+        }
       }
 
       return {
@@ -500,6 +540,7 @@ export async function historyRoutes(app: FastifyInstance) {
     // mentioned by another, and neither signal may erase the other. An answer
     // without sources makes the query `not-measured` only when no other answer
     // in the run checked its sources (`combineCitationStates`).
+    const mentionResolver = compileSnapshotMentionResolver(project)
     const diffSide = (runId: string) => {
       const rows = app.db
         .select({
@@ -522,7 +563,7 @@ export async function historyRoutes(app: FastifyInstance) {
         byQuery.set(s.queryId, {
           query: existing?.query ?? s.query,
           citationState: combineCitationStates([...(existing ? [existing.citationState] : []), readCitationState(s)])!,
-          resolvedAnswerMentioned: (existing?.resolvedAnswerMentioned ?? false) || resolveSnapshotAnswerMentioned(s, project),
+          resolvedAnswerMentioned: (existing?.resolvedAnswerMentioned ?? false) || mentionResolver.mentioned(s),
         })
       }
       return byQuery

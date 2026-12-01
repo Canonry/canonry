@@ -18,6 +18,7 @@ import {
 import { postApiV1ProjectsByNameAdsSync, postApiV1ProjectsByNameGbpSync, postApiV1ProjectsByNameGoogleAdsSync, postApiV1ProjectsByNameGtmSync, postApiV1ProjectsByNameQueryTrackingCommit, postApiV1ProjectsByNameQueryTrackingPreview, putApiV1ProjectsByName } from '@canonry/canonry-api-client'
 import { appendQueries, applyProjectConfig, deleteAgentConversation, deleteProject, fetchSettings, heyClient, inspectBingSitemap, recordOnboardingEvent, removeLocation, triggerAllRuns, triggerGscSync, triggerInspectSitemap, triggerRun, triggerSiteAudit, updateGoogleAuthConfig } from '../src/api.js'
 import { createQueryClient } from '../src/queries/query-client.js'
+import { invalidateProjectQueryDomain } from '../src/queries/query-invalidation.js'
 import { jsonResponse, mockFetch as installMockFetch, pathOf } from './mock-fetch.js'
 
 const clients: Array<ReturnType<typeof createQueryClient>> = []
@@ -446,4 +447,58 @@ test.each([
   await appendQueries('alpha', ['new'])
   releaseRead(jsonResponse({ connected: true }))
   expect(await initial).toEqual({ data: { connected: true } })
+})
+
+test('invalidateProjectQueryDomain("project") invalidates only the project root read without wiping sibling sub-domains', async () => {
+  let alphaProjectReads = 0
+  let alphaGscReads = 0
+  let alphaBingReads = 0
+  let betaProjectReads = 0
+  const restore = mockFetch((url) => {
+    const requestPath = pathOf(url)
+    if (requestPath === '/api/v1/projects/alpha') {
+      alphaProjectReads += 1
+      return jsonResponse({ id: 'alpha-id', name: 'alpha', configRevision: alphaProjectReads })
+    }
+    if (requestPath === '/api/v1/projects/alpha/google/gsc/performance') {
+      alphaGscReads += 1
+      return jsonResponse({ rows: [] })
+    }
+    if (requestPath === '/api/v1/projects/alpha/bing/status') {
+      alphaBingReads += 1
+      return jsonResponse({ connected: true })
+    }
+    if (requestPath === '/api/v1/projects/beta') {
+      betaProjectReads += 1
+      return jsonResponse({ id: 'beta-id', name: 'beta', configRevision: betaProjectReads })
+    }
+    return jsonResponse({ error: { message: `Unexpected ${requestPath}` } }, 404)
+  })
+  onTestFinished(restore)
+  const queryClient = client()
+  const alphaProject = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'alpha' } }))
+  onTestFinished(alphaProject.subscribe(() => {}))
+  const alphaGsc = new QueryObserver(queryClient, getApiV1ProjectsByNameGoogleGscPerformanceOptions({ client: heyClient, path: { name: 'alpha' } }))
+  onTestFinished(alphaGsc.subscribe(() => {}))
+  const alphaBing = new QueryObserver(queryClient, getApiV1ProjectsByNameBingStatusOptions({ client: heyClient, path: { name: 'alpha' } }))
+  onTestFinished(alphaBing.subscribe(() => {}))
+  const betaProject = new QueryObserver(queryClient, getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: 'beta' } }))
+  onTestFinished(betaProject.subscribe(() => {}))
+
+  await waitFor(() => expect(
+    alphaProject.getCurrentResult().isSuccess
+    && alphaGsc.getCurrentResult().isSuccess
+    && alphaBing.getCurrentResult().isSuccess
+    && betaProject.getCurrentResult().isSuccess,
+  ).toBe(true))
+
+  await invalidateProjectQueryDomain(queryClient, 'project', { projectName: 'alpha' })
+
+  await waitFor(() => expect(alphaProjectReads).toBe(2))
+  expect(alphaGscReads).toBe(1)
+  expect(alphaBingReads).toBe(1)
+  expect(betaProjectReads).toBe(1)
+  expect(alphaGsc.getCurrentResult().isStale).toBe(false)
+  expect(alphaBing.getCurrentResult().isStale).toBe(false)
+  expect(betaProject.getCurrentResult().isStale).toBe(false)
 })
