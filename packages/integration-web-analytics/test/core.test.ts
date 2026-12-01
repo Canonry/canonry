@@ -91,6 +91,26 @@ describe('normalizeWebAnalyticsReport', () => {
     expect(result.dailyTotals).toEqual(totals)
   })
 
+  it.each([
+    ['a scheme-less URL with a private path and query', 'chatgpt.com/c/abc123?model=x&q=private', 'chatgpt.com'],
+    ['a full URL with a fragment', 'https://chatgpt.com/c/abc123#top', 'chatgpt.com'],
+    ['a protocol-relative URL', '//chat.openai.com/share/xyz', 'chat.openai.com'],
+    ['a port', 'www.perplexity.ai:8443/search?q=private', 'www.perplexity.ai'],
+    ['userinfo', 'https://user:secret@chatgpt.com/c/abc', 'chatgpt.com'],
+    ['upper case', 'HTTPS://WWW.Perplexity.AI/Search?q=x', 'www.perplexity.ai'],
+    ['a trailing dot', 'gemini.google.com.', 'gemini.google.com'],
+    ['an app link', 'android-app://com.openai.chatgpt/', 'com.openai.chatgpt'],
+    ['a bare host', 'claude.ai', 'claude.ai'],
+    ['a campaign tag', 'perplexity_ai', 'perplexity_ai'],
+  ])('stores only the bare host of %s', (_case, source, stored) => {
+    const result = normalizeWebAnalyticsReport(amplitudeDescriptor, range, {
+      dailyTotals: [{ date: '2026-11-28', count: 50 }],
+      rows: [{ date: '2026-11-28', signal: 'referrer', source, landingPage: '/a', count: 1 }],
+      breakdownCapped: false,
+    })
+    expect(result.rows.map(row => row.source)).toEqual([stored])
+  })
+
   it('refuses a report outside the shared contract', () => {
     const report = (overrides: Partial<Parameters<typeof normalizeWebAnalyticsReport>[2]>) => () => normalizeWebAnalyticsReport(amplitudeDescriptor, range, {
       dailyTotals: totals, rows: [], breakdownCapped: false, ...overrides,

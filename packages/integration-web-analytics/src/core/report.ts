@@ -24,22 +24,44 @@ function isUrlShaped(value: string): boolean {
   return value.includes('://') || value.startsWith('//')
 }
 
+/** A value that carries a host: a dot, or any URL punctuation (path, query, fragment, port, userinfo). */
+const HOST_BEARING = /[./?#@:\\]/
+/** Dot-separated labels of letters, digits, `-` and `_` (app ids and campaign tags use `_`). */
+const BARE_HOST = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
+/** A scheme with an authority (`https://`, `android-app://`). */
+const SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i
+
 /**
- * The source value to store. A full referrer URL is cut to its host, so a
- * path or query (a conversation id, a search) is never stored; a host,
- * campaign tag or app id is kept as the provider reported it. Null when
- * nothing storable is left.
+ * The bare host of a host-bearing value: the scheme, userinfo, port, path,
+ * query and fragment removed, lowercased, without trailing dots. Accepts a
+ * URL with or without a scheme (`chatgpt.com/c/abc?x=y`), `//host`, and an
+ * app link (`android-app://com.openai.chatgpt/`). Null when no valid host
+ * remains (an IPv6 literal names no AI engine).
+ */
+function bareHost(value: string): string | null {
+  let rest = value
+  const scheme = SCHEME_PREFIX.exec(rest)
+  if (scheme) rest = rest.slice(scheme[0].length)
+  else if (rest.startsWith('//')) rest = rest.slice(2)
+  rest = rest.split(/[/?#\\]/, 1)[0] ?? ''
+  const userinfo = rest.lastIndexOf('@')
+  if (userinfo >= 0) rest = rest.slice(userinfo + 1)
+  rest = rest.replace(/:\d*$/, '').toLowerCase().replace(/\.+$/, '')
+  return BARE_HOST.test(rest) ? rest : null
+}
+
+/**
+ * The source value to store. Anything that carries a host (a referrer URL
+ * with or without a scheme, a host with a port, userinfo, odd case or a
+ * trailing dot) is cut to its bare host, so a path or query (a conversation
+ * id, a search) is never stored. A campaign tag without a host (`chatgpt`,
+ * `perplexity_ai`) is kept as the provider reported it. Null when nothing
+ * storable is left.
  */
 export function storedWebAnalyticsSource(value: string): string | null {
   const trimmed = value.trim()
   if (!trimmed || trimmed.length > MAX_SOURCE_CHARS) return null
-  if (!isUrlShaped(trimmed)) return trimmed
-  try {
-    const host = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed).hostname.toLowerCase()
-    return host || null
-  } catch {
-    return null
-  }
+  return HOST_BEARING.test(trimmed) ? bareHost(trimmed) : trimmed
 }
 
 /**
