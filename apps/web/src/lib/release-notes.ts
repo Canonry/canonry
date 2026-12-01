@@ -34,6 +34,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.128.0',
+    highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
+      title: 'Sign in with a one-time setup link',
+      text: 'When you first start Canonry on your computer, open the link printed in your terminal to sign in without creating a dashboard password.',
+      command: 'canonry serve',
+    }],
+  },
+  {
     version: '7.126.0',
     highlights: () => [{
       title: 'See why an Agent Readiness audit scan stopped',
