@@ -50,6 +50,16 @@ describe('walkPath', () => {
     return value
   }
 
+  it('prints a bare scalar off a terminal with no format asked for, so $(...) capture gets no quotes', async () => {
+    // The shared test setup pins text; clear it so the agent default (JSON off a terminal) applies.
+    vi.stubEnv('CANONRY_FORMAT', '')
+    const result = await invokeCliRead(['get', 'acme-iq', 'project.name'], fixture, { pathname: '/prefix/api/v1/projects/acme-iq/overview' })
+    expect(result.exitCode).toBeUndefined()
+    expect(result.stdout).toBe('acme-iq')
+    const json = await invokeCliRead(['get', 'acme-iq', 'project.name', '--format', 'json'], fixture, { pathname: '/prefix/api/v1/projects/acme-iq/overview' })
+    expect(json.stdout).toBe('"acme-iq"')
+  })
+
   it('returns the root value for empty or "." path', async () => {
     expect(await readPath(fixture, '.')).toEqual(fixture)
     const empty = await invokeCli(['get', 'acme-iq', '', '--format', 'json'])

@@ -5,6 +5,7 @@ import { OperationAccesses, type OperationAccess } from '@canonry/canonry-contra
 import { CliError, EXIT_USER_ERROR, type CliFormat, usageError } from './cli-error.js'
 import { resolveCliAccessForInvocation } from './cli-access.js'
 import { CLI_OUTPUT_FORMATS, isCliOutputFormat } from './cli-format.js'
+import { withOutputFormat } from './cli-output.js'
 
 type CliValue = string | boolean | string[] | boolean[] | undefined
 
@@ -319,19 +320,20 @@ export async function dispatchRegisteredCommand(
     )
   }
 
+  const format = commandFormat(spec, values.format, fallbackFormat)
   if (spec.windows || spec.windowAliases) {
-    const selection = readWindowOptions({ positionals, values, format: commandFormat(spec, values.format, fallbackFormat), dryRun: dryRunRequested }, { allowed: spec.windows, aliases: spec.windowAliases, command: commandId(spec), usage: commandUsage(spec) })
+    const selection = readWindowOptions({ positionals, values, format, dryRun: dryRunRequested }, { allowed: spec.windows, aliases: spec.windowAliases, command: commandId(spec), usage: commandUsage(spec) })
     values.window = selection.window
     values.start = selection.startDate
     values.end = selection.endDate
   }
 
-  await spec.run({
+  await withOutputFormat(format, () => spec.run({
     positionals,
     values,
-    format: commandFormat(spec, values.format, fallbackFormat),
+    format,
     dryRun: dryRunRequested,
-  })
+  }))
 
   return true
 }

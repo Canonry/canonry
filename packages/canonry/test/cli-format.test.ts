@@ -60,6 +60,24 @@ describe('per-command format in dispatch', () => {
     expect(formatOf(asked)).toBe('json')
   })
 
+  it('keeps a JSON document on one line under --format jsonl, at a terminal too', async () => {
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { lines.push(args.join(' ')) })
+    const printer = (): CliCommandSpec => spec({ run: () => { printJson({ status: 'detached', project: 'demo' }) } })
+    try {
+      setStdoutTTY(true)
+      await dispatchRegisteredCommand(['thing', '--format', 'jsonl'], 'text', [printer()])
+      await dispatchRegisteredCommand(['thing', '--format', 'json'], 'text', [printer()])
+    } finally {
+      log.mockRestore()
+      restoreStdoutTTY()
+    }
+    // A command with no list to stream degrades jsonl to its document: one line, JSONL's contract.
+    expect(lines[0]).toBe('{"status":"detached","project":"demo"}')
+    // --format json at a terminal stays indented for a person to read.
+    expect(lines[1]).toBe(JSON.stringify({ status: 'detached', project: 'demo' }, null, 2))
+  })
+
   it('refuses a --format value the command does not take, and lets a command own extra values', async () => {
     await expect(dispatchRegisteredCommand(['thing', '--format', 'yaml'], 'json', [spec()]))
       .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: '--format must be one of text, json, jsonl' })

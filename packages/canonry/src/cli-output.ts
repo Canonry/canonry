@@ -1,3 +1,5 @@
+import type { CliFormat } from './cli-error.js'
+
 /**
  * Emit a list of records as newline-delimited JSON (JSONL / NDJSON) on stdout —
  * one compact JSON object per line, no enclosing array, no pretty-printing.
@@ -24,12 +26,32 @@ export function emitJsonl(records: Iterable<unknown>): void {
 }
 
 /**
+ * The format the running command resolved to, set by the dispatcher. JSONL
+ * is one value per line, so under `--format jsonl` a command with no list to
+ * stream prints its document on one line, at a terminal too.
+ */
+let activeOutputFormat: CliFormat | undefined
+
+/** Run a command's body with its resolved format in effect for `printJson`. */
+export async function withOutputFormat<T>(format: CliFormat, body: () => T | Promise<T>): Promise<T> {
+  const previous = activeOutputFormat
+  activeOutputFormat = format
+  try {
+    return await body()
+  } finally {
+    activeOutputFormat = previous
+  }
+}
+
+/**
  * Print one JSON document on stdout: indented at a terminal, compact (one
- * line) everywhere else. Off a terminal the reader is an agent or a script,
- * which pays for every byte of indentation and parses either form.
+ * line) everywhere else and under `--format jsonl`. Off a terminal the reader
+ * is an agent or a script, which pays for every byte of indentation and
+ * parses either form.
  */
 export function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined))
+  const indent = process.stdout.isTTY && activeOutputFormat !== 'jsonl' ? 2 : undefined
+  console.log(JSON.stringify(value, null, indent))
 }
 
 /**
