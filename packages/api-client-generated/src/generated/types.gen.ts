@@ -37463,7 +37463,7 @@ export type GetApiV1ProjectsByNameWebAnalyticsAiReferralsData = {
          */
         provider?: string;
         /**
-         * Rolling window, default 30d; explicit dates take precedence.
+         * The N days ending on endDate, default 30d; all starts at the first stored day. startDate wins over it. At most 3,660 days.
          */
         window?: '7d' | '30d' | '90d' | '180d' | 'all';
         /**

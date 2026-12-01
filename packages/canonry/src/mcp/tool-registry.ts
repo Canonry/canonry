@@ -794,7 +794,7 @@ const webAnalyticsSyncInputSchema = z.object({
 const webAnalyticsAiReferralsInputSchema = z.object({
   project: projectNameSchema,
   provider: z.string().min(1).optional().describe('Provider id. Optional when the project has one provider.'),
-  window: z.enum(WEB_ANALYTICS_WINDOWS).optional().describe('Rolling window, default 30d. Explicit dates win.'),
+  window: z.enum(WEB_ANALYTICS_WINDOWS).optional().describe('The N days ending on endDate, default 30d; all starts at the first stored day. startDate wins.'),
   startDate: z.string().optional().describe('Inclusive YYYY-MM-DD.'),
   endDate: z.string().optional().describe('Inclusive YYYY-MM-DD. Defaults to today (UTC).'),
   limit: z.number().int().min(1).max(1000).optional().describe('Landing pages returned, default 50.'),

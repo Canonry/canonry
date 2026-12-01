@@ -7345,7 +7345,7 @@ const routeCatalog: OpenApiOperation[] = [
     parameters: [
       nameParameter,
       { name: 'provider', in: 'query', description: 'Provider id. Optional when the project has one provider.', schema: stringSchema },
-      { name: 'window', in: 'query', description: 'Rolling window, default 30d; explicit dates take precedence.', schema: { type: 'string', enum: ['7d', '30d', '90d', '180d', 'all'] } },
+      { name: 'window', in: 'query', description: 'The N days ending on endDate, default 30d; all starts at the first stored day. startDate wins over it. At most 3,660 days.', schema: { type: 'string', enum: ['7d', '30d', '90d', '180d', 'all'] } },
       { name: 'startDate', in: 'query', description: 'Inclusive calendar date (YYYY-MM-DD).', schema: stringSchema },
       { name: 'endDate', in: 'query', description: 'Inclusive calendar date (YYYY-MM-DD). Defaults to today (UTC).', schema: stringSchema },
       { name: 'limit', in: 'query', description: 'Landing pages returned, default 50. landingPagesTotal counts them all.', schema: { type: 'integer', minimum: 1, maximum: 1000 } },

@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { afterEach, describe, expect, it } from 'vitest'
-import { and, eq } from 'drizzle-orm'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { and, eq, getTableName, type Table } from 'drizzle-orm'
 import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
 import { auditLog, createClient, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
 import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
@@ -373,6 +373,41 @@ describe('web analytics ai-referrals read', () => {
     expect(ambiguous.body).toContain(`more than one web analytics provider (amplitude, ${FAKE_WEB_ANALYTICS_PROVIDER_ID})`)
     const fakeRead = await app.inject({ method: 'GET', url: `/projects/site/web-analytics/ai-referrals?provider=${FAKE_WEB_ANALYTICS_PROVIDER_ID}&startDate=2026-11-28&endDate=2026-11-30` })
     expect(fakeRead.json<WebAnalyticsAiReferralsResponse>()).toMatchObject({ countUnit: 'sessions', totals: { aiReferrals: 9, siteTotal: 300 }, sources: [{ signal: 'source', source: 'chatgpt.com', engine: 'chatgpt', count: 9 }] })
+  })
+})
+
+describe('web analytics ai-referrals range', () => {
+  it('reads a rolling window as that many days ending today', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    onTestFinished(() => { vi.useRealTimers() })
+    const { app } = await buildApp()
+    await connectAmplitude(app)
+    const thirty = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals' })).json<WebAnalyticsAiReferralsResponse>()
+    expect(thirty.days).toHaveLength(30)
+    expect(thirty.range).toEqual({ startDate: '2026-11-01', endDate: '2026-11-30', window: '30d' })
+    const seven = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?window=7d' })).json<WebAnalyticsAiReferralsResponse>()
+    expect(seven.days.map(day => day.date)).toEqual(['2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30'])
+  })
+
+  it('refuses a range longer than ten years before reading any stored row', async () => {
+    const { app, db } = await buildApp()
+    await connectAmplitude(app)
+    const tablesRead: string[] = []
+    const select = db.select.bind(db)
+    vi.spyOn(db, 'select').mockImplementation(((...args: Parameters<typeof db.select>) => {
+      const builder = select(...args)
+      const from = builder.from.bind(builder)
+      builder.from = ((table: Parameters<typeof from>[0]) => {
+        tablesRead.push(getTableName(table as Table))
+        return from(table)
+      }) as typeof builder.from
+      return builder
+    }) as typeof db.select)
+    const response = await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=1900-01-01&endDate=2026-11-30' })
+    expect(response.statusCode).toBe(400)
+    expect(response.json<{ error: { message: string } }>().error.message).toBe('Choose a range of at most 3660 days.')
+    expect(tablesRead.filter(table => table.startsWith('web_analytics_'))).toEqual([])
   })
 })
 

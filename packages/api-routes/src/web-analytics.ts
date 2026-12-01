@@ -26,6 +26,8 @@ import {
   roundRatio,
   shareOf,
   shiftIsoCalendarDate,
+  inclusiveDayCount,
+  windowDays,
   validationError,
   webAnalyticsConnectRequestSchema,
   webAnalyticsSyncRequestSchema,
@@ -475,6 +477,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     }
     const provider = requireProvider(providerId)
 
+    // Checks the window token and both dates; the bounds themselves are set below.
     const range = resolveDateRange({ window: query.window ?? WEB_ANALYTICS_DEFAULT_WINDOW, startDate: query.startDate, endDate: query.endDate }, WEB_ANALYTICS_WINDOWS)
     let limit = DEFAULT_LANDING_PAGE_LIMIT
     if (query.limit !== undefined && query.limit !== '') {
@@ -485,15 +488,33 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       limit = parsedLimit
     }
 
-    const scope = (table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals) => and(
+    const providerScope = (table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals) => and(
       eq(table.projectId, project.id),
       eq(table.provider, provider.descriptor.id),
-      ...(range.startDate ? [sql`${table.date} >= ${range.startDate}`] : []),
-      ...(range.endDate ? [sql`${table.date} <= ${range.endDate}`] : []),
     )
-    const totals = app.db.select({ date: webAnalyticsDailyTotals.date, count: webAnalyticsDailyTotals.count, aiComplete: webAnalyticsDailyTotals.aiComplete })
+    // A rolling window of N days is the N days ending on the last day, today
+    // included; `all` starts at the first stored day. The span is checked
+    // before any row is read.
+    const lastDay = range.endDate ?? now().toISOString().slice(0, 10)
+    const windowLength = range.window === 'all' ? null : windowDays(range.window)
+    const firstDay = query.startDate
+      ? range.startDate
+      : windowLength !== null
+        ? shiftIsoCalendarDate(lastDay, -(windowLength - 1))
+        : app.db.select({ date: sql<string | null>`MIN(${webAnalyticsDailyTotals.date})` })
+          .from(webAnalyticsDailyTotals).where(providerScope(webAnalyticsDailyTotals)).get()?.date ?? null
+    const span = firstDay !== null && firstDay <= lastDay ? inclusiveDayCount(firstDay, lastDay) ?? 0 : 0
+    if (span > MAX_READ_DAYS) throw validationError(`Choose a range of at most ${MAX_READ_DAYS} days.`, { days: span })
+    const listed = span > 0 ? calendarDays(firstDay!, lastDay) : []
+
+    const scope = (table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals) => and(
+      providerScope(table),
+      sql`${table.date} >= ${listed[0] ?? lastDay}`,
+      sql`${table.date} <= ${lastDay}`,
+    )
+    const totals = listed.length === 0 ? [] : app.db.select({ date: webAnalyticsDailyTotals.date, count: webAnalyticsDailyTotals.count, aiComplete: webAnalyticsDailyTotals.aiComplete })
       .from(webAnalyticsDailyTotals).where(scope(webAnalyticsDailyTotals)).all()
-    const rows = app.db.select({
+    const rows = listed.length === 0 ? [] : app.db.select({
       date: webAnalyticsAiReferrals.date,
       signal: webAnalyticsAiReferrals.signal,
       source: webAnalyticsAiReferrals.source,
@@ -505,11 +526,6 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     const totalByDate = new Map(totals.map(day => [day.date, day.count] as const))
     // A day counts toward every figure only when its AI sources were all counted.
     const completeDates = new Set(totals.filter(day => day.aiComplete).map(day => day.date))
-    const storedDates = [...totalByDate.keys()].sort()
-    const firstDay = range.startDate ?? storedDates[0] ?? null
-    const lastDay = range.endDate ?? now().toISOString().slice(0, 10)
-    const listed = firstDay !== null && firstDay <= lastDay ? calendarDays(firstDay, lastDay) : []
-    if (listed.length > MAX_READ_DAYS) throw validationError(`Choose a range of at most ${MAX_READ_DAYS} days.`, { days: listed.length })
 
     const aiByDate = new Map<string, number>()
     const engineByDate = new Map<string, Record<string, number>>()
@@ -550,7 +566,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       provider: provider.descriptor.id,
       displayName: provider.descriptor.displayName,
       countUnit: provider.descriptor.countUnit,
-      range: { startDate: range.startDate, endDate: range.endDate, window: range.window },
+      range: { startDate: listed[0] ?? null, endDate: lastDay, window: range.window },
       lastSyncedAt: lastCompletedSyncAt(project.id, provider.descriptor.id),
       measuredDays: measuredDates.length,
       incompleteDays,
