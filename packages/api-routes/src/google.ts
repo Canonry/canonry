@@ -4,7 +4,7 @@ import { eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
-  validationError, integrationNotConnected, notFound, normalizeProjectDomain, parseWindow,
+  validationError, googleOAuthNotConfigured, integrationNotConnected, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, escapeLikePattern, AppError,
   isSitemapOwnedByProperty,
   effectiveDomains,
@@ -561,7 +561,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }, async (request, _reply, attempt) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured. Set Google OAuth credentials in the local Canonry config.')
+      throw googleOAuthNotConfigured()
     }
 
     const { type, propertyId, publicUrl } = request.body ?? {}
@@ -884,7 +884,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured')
+      throw googleOAuthNotConfigured()
     }
 
     const store = requireConnectionStore()
@@ -1449,7 +1449,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }>('/projects/:name/google/gsc/inspect', async (request) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured')
+      throw googleOAuthNotConfigured()
     }
 
     const store = requireConnectionStore()
@@ -1790,7 +1790,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }>('/projects/:name/google/gsc/sitemaps', async (request) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured')
+      throw googleOAuthNotConfigured()
     }
 
     const store = requireConnectionStore()
@@ -1866,7 +1866,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw outcome.refuse(OutcomeReasonCodes.NOT_CONNECTED, validationError('Google OAuth is not configured'))
+      throw outcome.refuse(OutcomeReasonCodes.NOT_CONNECTED, googleOAuthNotConfigured())
     }
     let accessToken: string
     try {
@@ -1908,7 +1908,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   app.post<{ Params: { name: string } }>('/projects/:name/google/gsc/discover-sitemaps', async (request) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured')
+      throw googleOAuthNotConfigured()
     }
 
     const store = requireConnectionStore()
@@ -2072,7 +2072,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }>('/projects/:name/google/indexing/request', async (request) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured')
+      throw googleOAuthNotConfigured()
     }
 
     const store = requireConnectionStore()
@@ -2326,7 +2326,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }>('/projects/:name/gbp/locations/discover', async (request) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured')
+      throw googleOAuthNotConfigured('canonry gbp connect <project>')
     }
     const project = resolveProject(app.db, request.params.name)
     const store = requireConnectionStore()
@@ -2464,7 +2464,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw validationError('Google OAuth is not configured')
+      throw googleOAuthNotConfigured('canonry gbp connect <project>')
     }
     const project = resolveProject(app.db, request.params.name)
     const store = requireConnectionStore()

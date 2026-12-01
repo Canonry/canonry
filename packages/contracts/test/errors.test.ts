@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, describeError, describeFetchError, isFetchTransportError, isTransientNetworkError, notFound, queryTrackingPreviewStale, researchDailyLimitExceeded, validationError } from '../src/errors.js'
+import { AppError, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, isFetchTransportError, isTransientNetworkError, notFound, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
 
 describe('describeError', () => {
   it('returns the message of an Error', () => {
@@ -222,5 +222,49 @@ describe('research errors', () => {
       statusCode: 429,
       details: { projectName: 'demo', limit: 20, date: '2026-09-08' },
     })
+  })
+})
+
+// An agent reads the message (CLI text output prints nothing else) and
+// branches on details: both carry the cause and the next step.
+describe('errors that name their cause and next step', () => {
+  it('runInProgress names the run and how to wait for it or cancel it, keeping the code', () => {
+    const error = runInProgress('demo', 'answer-visibility', 'run-7')
+    expect(error.code).toBe('RUN_IN_PROGRESS')
+    expect(error.statusCode).toBe(409)
+    expect(error.message).toBe("A 'answer-visibility' run (run-7) is already in progress for 'demo'. Wait for it to finish (`canonry run show run-7`) or cancel it (`canonry run cancel demo run-7`), then retry.")
+    expect(error.details).toEqual({ projectName: 'demo', kind: 'answer-visibility', activeRunId: 'run-7', reason: 'run-in-progress', remediation: 'Wait for it to finish (`canonry run show run-7`) or cancel it (`canonry run cancel demo run-7`), then retry.' })
+  })
+
+  it('runInProgress without a run id still says what to do', () => {
+    expect(runInProgress('demo').message).toBe("A 'answer-visibility' run is already in progress for 'demo'. Wait for it to finish or cancel it (`canonry run cancel demo`), then retry.")
+  })
+
+  it('a research run has no cancel command, so it is waited on, not cancelled', () => {
+    const error = runInProgress('demo', 'research', 'research-1')
+    expect(error.message).toBe("A 'research' run (research-1) is already in progress for 'demo'. Wait for it to finish (`canonry research show demo research-1`), then retry.")
+    expect(error.message).not.toContain('cancel')
+  })
+
+  it('trackedQueriesLockedByRun says the queries are locked by a sweep the caller never asked for', () => {
+    const error = trackedQueriesLockedByRun('demo', 'run-7')
+    expect(error.code).toBe('RUN_IN_PROGRESS')
+    expect(error.message).toBe("Tracked queries for 'demo' can't change while sweep run-7 is queued or running. Wait for it to finish (`canonry run show run-7`) or cancel it (`canonry run cancel demo run-7`), then retry.")
+    expect(error.details).toMatchObject({ activeRunId: 'run-7', reason: 'queries-locked-by-run' })
+  })
+
+  it('googleOAuthNotConfigured gives the setup commands, with GBP and an in-progress connect getting their own last step', () => {
+    const error = googleOAuthNotConfigured()
+    expect(error.code).toBe('VALIDATION_ERROR')
+    expect(error.message).toBe('Google OAuth is not configured on this instance. Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`, then connect with `canonry google connect <project>`.')
+    expect(error.details).toEqual({ reason: 'google-oauth-not-configured', remediation: googleOAuthSetupSteps() })
+    expect(googleOAuthNotConfigured('canonry gbp connect <project>').message).toMatch(/then connect with `canonry gbp connect <project>`\.$/)
+    expect(googleOAuthSetupSteps(null)).toBe('Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`, then retry.')
+  })
+
+  it('quotaExceeded keeps its generic message unless the caller knows the limit', () => {
+    expect(quotaExceeded('provider requests').message).toBe('Quota exceeded for provider requests')
+    const local = quotaExceeded('live reads', { reason: 'min-interval' }, 'Live reads are limited to one a minute. Retry in 5 s.')
+    expect(local).toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429, message: 'Live reads are limited to one a minute. Retry in 5 s.', details: { reason: 'min-interval' } })
   })
 })

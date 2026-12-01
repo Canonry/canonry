@@ -247,7 +247,18 @@ describe('legacy query catalog mutation guard', () => {
     })
 
     expect(response.statusCode).toBe(400)
-    expect(response.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    // The refusal names the query, what holds it and where to change that.
+    expect(response.json()).toEqual({ error: {
+      code: 'VALIDATION_ERROR',
+      message: 'This query is assigned to the published measurement plan: "Frozen legacy wording". Change its assignments first: in the dashboard\'s Queries tab, or with `canonry measurement-plan advanced legacy query-preview` and `query-commit`.',
+      details: {
+        displayToOperator: true,
+        reason: 'query-assigned-to-measurement',
+        queries: [{ queryId, query: 'Frozen legacy wording', heldBy: ['plan'] }],
+        heldCount: 1,
+        remediation: 'Change its assignments first: in the dashboard\'s Queries tab, or with `canonry measurement-plan advanced legacy query-preview` and `query-commit`.',
+      },
+    } })
     expect(db.select().from(queries).where(eq(queries.id, queryId)).get()).toMatchObject({ query: 'Frozen legacy wording' })
     expect(db.select().from(querySnapshots).where(eq(querySnapshots.id, snapshotId)).get())
       .toMatchObject({ queryId, queryText: 'Wording captured with the answer' })
@@ -296,8 +307,9 @@ describe('legacy query catalog mutation guard', () => {
     const projectId = seedProject(db, 'late-plan')
     const assignedId = seedQuery(db, projectId, 'homes near harbor', 'q-nearby')
     const unassignedId = seedQuery(db, projectId, 'catalog-only question', 'catalog-only')
+    const runId = crypto.randomUUID()
     db.insert(runs).values({
-      id: crypto.randomUUID(),
+      id: runId,
       projectId,
       kind: 'answer-visibility',
       status: RunStatuses.queued,
@@ -314,7 +326,18 @@ describe('legacy query catalog mutation guard', () => {
     })
 
     expect(response.statusCode).toBe(409)
-    expect(response.json()).toMatchObject({ error: { code: 'RUN_IN_PROGRESS' } })
+    // The caller never asked for a run: the refusal says the queries are locked by one, and how to get past it.
+    expect(response.json()).toEqual({ error: {
+      code: 'RUN_IN_PROGRESS',
+      message: `Tracked queries for 'late-plan' can't change while sweep ${runId} is queued or running. Wait for it to finish (\`canonry run show ${runId}\`) or cancel it (\`canonry run cancel late-plan ${runId}\`), then retry.`,
+      details: {
+        projectName: 'late-plan',
+        kind: 'answer-visibility',
+        activeRunId: runId,
+        reason: 'queries-locked-by-run',
+        remediation: `Wait for it to finish (\`canonry run show ${runId}\`) or cancel it (\`canonry run cancel late-plan ${runId}\`), then retry.`,
+      },
+    } })
     expect(db.select().from(queries).where(eq(queries.id, unassignedId)).get()).toBeDefined()
   })
 
@@ -334,6 +357,11 @@ describe('legacy query catalog mutation guard', () => {
     })
 
     expect(response.statusCode).toBe(400)
+    // Only the assigned query is named: the unassigned one in the same request is not what blocks it.
+    expect(response.json().error).toMatchObject({
+      message: expect.stringMatching(/^This query is assigned to the published measurement plan: "homes near harbor"\. /),
+      details: { queries: [{ queryId: assignedId, query: 'homes near harbor', heldBy: ['plan'] }], heldCount: 1 },
+    })
     expect(db.select().from(queries).where(eq(queries.id, assignedId)).get()).toBeDefined()
     expect(db.select().from(queries).where(eq(queries.id, unassignedId)).get()).toBeDefined()
     expect(db.select().from(querySnapshots).where(eq(querySnapshots.id, snapshotId)).get())
@@ -372,6 +400,10 @@ describe('legacy query catalog mutation guard', () => {
       url: `/api/v1/projects/draft/queries/${assignedId}`,
     })
     expect(protectedDelete.statusCode).toBe(400)
+    expect(protectedDelete.json().error).toMatchObject({
+      message: expect.stringMatching(/^This query is assigned to the measurement draft: "Draft-managed wording"\. Change its assignments first/),
+      details: { reason: 'query-assigned-to-measurement', queries: [{ queryId: assignedId, query: 'Draft-managed wording', heldBy: ['draft'] }] },
+    })
     expect(db.select().from(queries).where(eq(queries.id, assignedId)).get()).toBeDefined()
 
     const cleanup = await app.inject({

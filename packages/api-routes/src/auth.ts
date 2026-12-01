@@ -852,7 +852,17 @@ function applyScopedWriteGates(request: FastifyRequest): void {
   const required = request.routeOptions.config.writeScope
   if (required && restricted.includes(required)) return
   if (restricted.some(scope => ADS_MUTATION_SCOPES.has(scope)) && isAdsWriteRoute(request.url.split('?')[0]!)) return
-  throw forbidden('This credential can only perform operations explicitly granted by its scopes.')
+  throw narrowCredentialRefused(restricted, required)
+}
+
+/** A credential holding only named grants reached a write those grants do not cover: name both sides and the way through. */
+function narrowCredentialRefused(granted: readonly string[], required: string | undefined) {
+  const needs = required ? `the "${required}" scope` : 'general write access'
+  const remediation = `Use a credential that holds ${required ? `"${required}"` : '"*" or "write"'}, for example an API key from \`canonry key create --name <name> --scope ${required ?? 'write'}\`.`
+  return forbidden(
+    `This credential holds only ${granted.map(scope => `"${scope}"`).join(', ')}, and this operation needs ${needs}. ${remediation}`,
+    { reason: 'scope-not-granted', grantedScopes: [...granted], requiredScope: required ?? null, remediation },
+  )
 }
 
 /**

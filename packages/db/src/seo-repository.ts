@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
-import { RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoRunStatuses, validationError, type RunTrigger, type SeoAdapterResult, type SeoProfileInput, emptySeoResults } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoRunStatuses, seoBudgetExhausted, seoEstimateUnusable, seoReconciliationRequired, validationError, type RunTrigger, type SeoAdapterResult, type SeoProfileInput, emptySeoResults } from '@canonry/canonry-contracts'
 import type { DatabaseClient } from './client.js'
 import { measurementPlans, runs } from './schema.js'
 import { seoBudgets, seoJobs, seoProfiles, seoTasks, type SeoBudgetBucket } from './seo-schema.js'
@@ -72,9 +72,14 @@ export class SeoRepository {
       if (!profile || profile.revision !== input.profileRevision) throw validationError('The SEO profile changed. Create a new refresh intent.')
       const activePlan = tx.select().from(measurementPlans).where(eq(measurementPlans.projectId, input.projectId)).get()
       if ((activePlan?.activeVersionId ?? null) !== (input.scopeSnapshot.planVersionId ?? null)) throw validationError('The measurement plan changed. Create a new refresh intent.')
-      if (tx.select({ id: seoJobs.id }).from(seoJobs).where(and(eq(seoJobs.accountKey, input.accountKey), eq(seoJobs.status, SeoRunStatuses['reconciliation-required']))).get()) throw validationError('SEO refresh is unavailable while a previous request needs reconciliation.')
+      const blocking = tx.select({ id: seoJobs.id, projectId: seoJobs.projectId, runId: seoJobs.runId }).from(seoJobs).where(and(eq(seoJobs.accountKey, input.accountKey), eq(seoJobs.status, SeoRunStatuses['reconciliation-required']))).get()
+      if (blocking) {
+        const sameProject = blocking.projectId === input.projectId
+        const task = sameProject ? tx.select({ id: seoTasks.id }).from(seoTasks).where(and(eq(seoTasks.jobId, blocking.id), eq(seoTasks.status, SeoRunStatuses['reconciliation-required']))).orderBy(asc(seoTasks.id)).get() : undefined
+        throw seoReconciliationRequired({ sameProject, runId: blocking.runId, taskId: task?.id })
+      }
       const total = input.tasks.reduce((sum, task) => sum + task.reservedMicros, 0)
-      if (!Number.isSafeInteger(total) || total <= 0) throw validationError('SEO refresh is unavailable under the current policy.')
+      if (!Number.isSafeInteger(total) || total <= 0) throw seoEstimateUnusable()
       for (const bucket of input.buckets) {
         tx.insert(seoBudgets).values({ scope: bucket.scope, period: bucket.period }).onConflictDoNothing().run()
         // Prior-period unresolved reservations count against today's capacity too.
@@ -82,7 +87,7 @@ export class SeoRepository {
           eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period),
           sql`${seoBudgets.spentMicros} + (SELECT COALESCE(SUM(reserved_micros),0) FROM seo_budgets b WHERE b.scope = ${bucket.scope}) + ${total} <= ${bucket.limit}`,
         )).run()
-        if (!claim.changes) throw validationError('SEO refresh is unavailable under the current policy.')
+        if (!claim.changes) throw seoBudgetExhausted(bucket)
       }
       tx.insert(runs).values({ id: input.id, projectId: input.projectId, kind: RunKinds['seo-sync'], status: RunStatuses.queued, trigger: input.trigger ?? RunTriggers.manual, createdAt: input.now }).run()
       tx.insert(seoJobs).values({ id: input.id, projectId: input.projectId, projectKey: input.projectId, runId: input.id, profileId: input.profileId, profileRevision: input.profileRevision, profile: input.profile, scopeSnapshot: input.scopeSnapshot, requestHash: input.requestHash, idempotencyKey: input.idempotencyKey, principalId: input.principalId, connectionId: input.profile.connectionId, accountKey: input.accountKey, buckets: input.buckets, status: SeoRunStatuses.queued, createdAt: input.now }).run()

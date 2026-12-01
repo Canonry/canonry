@@ -4,7 +4,7 @@ Phase one adds stored keyword metrics, ranked keywords and domain intelligence t
 
 ## Host configuration
 
-Credentials and financial policy live in the host config file and reload when it changes. A temporary read or validation failure pauses dispatch without cancelling queued refreshes. Neither credentials nor financial policy appears in customer API, CLI, MCP, browser or Aero responses. Hosted administrators cannot change this policy.
+Credentials and financial policy live in the host config file and reload when it changes. A temporary read or validation failure pauses dispatch without cancelling queued refreshes. Neither credentials nor financial policy appears in customer API, CLI, MCP, browser or Aero responses: a refusal names which limit refused it (the per-run cap, the account's daily or monthly budget, or the project's monthly budget), that limit's config key and when a budget resets, never an amount. Hosted administrators cannot change this policy.
 
 ```yaml
 seo:

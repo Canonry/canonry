@@ -604,7 +604,11 @@ test.each([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE])(
       payload: {},
     })
     expect(unrelated.statusCode).toBe(403)
-    expect(JSON.parse(unrelated.body).error.message).toContain('only perform operations explicitly granted by its scopes')
+    expect(JSON.parse(unrelated.body).error).toMatchObject({
+      code: 'FORBIDDEN',
+      message: expect.stringContaining(`This credential holds only "${adsScope}", and this operation needs general write access.`),
+      details: { reason: 'scope-not-granted', grantedScopes: [adsScope], requiredScope: null },
+    })
 
     const adsWrite = await app.inject({
       method: 'POST',

@@ -105,8 +105,13 @@ export function storedOnlyRefused(message = 'Stored-only mode refuses live or wr
   return new AppError('STORED_ONLY_REFUSED', message, 403, details)
 }
 
-export function quotaExceeded(metric: string, details?: Record<string, unknown>): AppError {
-  return new AppError('QUOTA_EXCEEDED', `Quota exceeded for ${metric}`, 429, details)
+/**
+ * A limit refused the request. Pass `message` when the limit is local and
+ * known (a read already running, an interval not yet over), so the caller
+ * reads which one and when to retry instead of a bare "quota exceeded".
+ */
+export function quotaExceeded(metric: string, details?: Record<string, unknown>, message?: string): AppError {
+  return new AppError('QUOTA_EXCEEDED', message ?? `Quota exceeded for ${metric}`, 429, details)
 }
 
 export function researchDailyLimitExceeded(
@@ -169,13 +174,61 @@ export function noQueries(projectName: string): AppError {
   )
 }
 
+/** How to get past a run that is still queued or running: wait for it, or cancel it where the CLI can. */
+function activeRunRemediation(projectName: string, kind: string, activeRunId?: string): string {
+  if (kind === 'research') {
+    return activeRunId
+      ? `Wait for it to finish (\`canonry research show ${projectName} ${activeRunId}\`), then retry.`
+      : `Wait for it to finish (\`canonry research list ${projectName}\`), then retry.`
+  }
+  return activeRunId
+    ? `Wait for it to finish (\`canonry run show ${activeRunId}\`) or cancel it (\`canonry run cancel ${projectName} ${activeRunId}\`), then retry.`
+    : `Wait for it to finish or cancel it (\`canonry run cancel ${projectName}\`), then retry.`
+}
+
 export function runInProgress(projectName: string, kind = 'answer-visibility', activeRunId?: string): AppError {
+  const remediation = activeRunRemediation(projectName, kind, activeRunId)
   return new AppError(
     'RUN_IN_PROGRESS',
-    `A '${kind}' run is already in progress for '${projectName}'`,
+    `A '${kind}' run${activeRunId ? ` (${activeRunId})` : ''} is already in progress for '${projectName}'. ${remediation}`,
     409,
-    { projectName, kind, ...(activeRunId ? { activeRunId } : {}) },
+    { projectName, kind, ...(activeRunId ? { activeRunId } : {}), reason: 'run-in-progress', remediation },
   )
+}
+
+/**
+ * A query edit refused because a sweep without a measurement plan is queued
+ * or running: it reads the tracked queries as they are, so they are locked
+ * until it ends. The caller never asked for a run, so the message says what
+ * is locked and why rather than only that a run exists.
+ */
+export function trackedQueriesLockedByRun(projectName: string, activeRunId: string): AppError {
+  const remediation = activeRunRemediation(projectName, 'answer-visibility', activeRunId)
+  return new AppError(
+    'RUN_IN_PROGRESS',
+    `Tracked queries for '${projectName}' can't change while sweep ${activeRunId} is queued or running. ${remediation}`,
+    409,
+    { projectName, kind: 'answer-visibility', activeRunId, reason: 'queries-locked-by-run', remediation },
+  )
+}
+
+/**
+ * The setup steps for an instance with no Google OAuth client. GBP connects
+ * with its own command; pass null where the caller is already connecting and
+ * only needs to retry (Google Ads and Tag Manager fall back to this client).
+ */
+export function googleOAuthSetupSteps(connectCommand: string | null = 'canonry google connect <project>'): string {
+  const setClient = 'Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`'
+  return connectCommand ? `${setClient}, then connect with \`${connectCommand}\`.` : `${setClient}, then retry.`
+}
+
+/** Google OAuth client credentials are missing from this instance's config. */
+export function googleOAuthNotConfigured(connectCommand?: string | null): AppError {
+  const remediation = googleOAuthSetupSteps(connectCommand)
+  return validationError(`Google OAuth is not configured on this instance. ${remediation}`, {
+    reason: 'google-oauth-not-configured',
+    remediation,
+  })
 }
 
 export function operationInProgress(

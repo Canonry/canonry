@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { measurementPlanDrafts, measurementPlans, measurementPlanVersions, queries, querySnapshots, runs } from '@canonry/canonry-db'
-import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion, runInProgress, validationError } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion, trackedQueriesLockedByRun, validationError } from '@canonry/canonry-contracts'
 import { parseStoredAuthoring } from './measurement-draft-repo.js'
 
 /**
@@ -79,7 +79,12 @@ export function assertQueryCatalogMutationAllowed(
 ): void {
   if (affectedQueryIds.length === 0 && !addsQueries) return
 
-  const protectedIds = new Set<string>()
+  const heldBy = new Map<string, Set<'plan' | 'draft'>>()
+  const protect = (queryId: string, holder: 'plan' | 'draft') => {
+    const holders = heldBy.get(queryId) ?? new Set<'plan' | 'draft'>()
+    holders.add(holder)
+    heldBy.set(queryId, holders)
+  }
   const activePlan = tx.select({ activeVersionId: measurementPlans.activeVersionId })
     .from(measurementPlans)
     .where(eq(measurementPlans.projectId, scope.projectId))
@@ -103,13 +108,13 @@ export function assertQueryCatalogMutationAllowed(
     } catch {
       throw validationError('Tracked queries cannot be changed because the active measurement plan is unavailable. Reload and try again.')
     }
-    for (const snapshot of plan.querySnapshots) protectedIds.add(snapshot.queryId)
+    for (const snapshot of plan.querySnapshots) protect(snapshot.queryId, 'plan')
     if (plan.schemaVersion === 1) {
       for (const selection of plan.targetQuerySelections) {
-        for (const queryId of selection.queryIds) protectedIds.add(queryId)
+        for (const queryId of selection.queryIds) protect(queryId, 'plan')
       }
     } else {
-      for (const assignment of plan.assignments) protectedIds.add(assignment.queryId)
+      for (const assignment of plan.assignments) protect(assignment.queryId, 'plan')
     }
   }
 
@@ -124,15 +129,11 @@ export function assertQueryCatalogMutationAllowed(
     } catch {
       throw validationError('Tracked queries cannot be changed because the measurement draft is unavailable. Reload and try again.')
     }
-    for (const assignment of authoring.assignments) protectedIds.add(assignment.queryId)
+    for (const assignment of authoring.assignments) protect(assignment.queryId, 'draft')
   }
 
-  if (affectedQueryIds.some(queryId => protectedIds.has(queryId))) {
-    throw validationError(
-      'This query is assigned to a measurement plan or draft. Use Queries to change its assignments first.',
-      { displayToOperator: true },
-    )
-  }
+  const held = [...new Set(affectedQueryIds)].filter(queryId => heldBy.has(queryId))
+  if (held.length > 0) throw queriesHeldByMeasurement(tx, scope, held, heldBy)
 
   assertNoActivePlanlessSweep(tx, scope)
 }
@@ -150,7 +151,42 @@ export function assertNoActivePlanlessSweep(
     inArray(runs.status, [RunStatuses.queued, RunStatuses.running]),
     isNull(runs.measurementPlanVersionId),
   )).get()
-  if (activeRun) throw runInProgress(scope.projectName, RunKinds['answer-visibility'], activeRun.id)
+  if (activeRun) throw trackedQueriesLockedByRun(scope.projectName, activeRun.id)
+}
+
+/** How many held queries a refusal names in its message; `details.queries` lists up to `HELD_QUERY_DETAIL_LIMIT`. */
+const HELD_QUERY_MESSAGE_LIMIT = 3
+const HELD_QUERY_DETAIL_LIMIT = 50
+
+/**
+ * The refusal for a catalog edit that would change queries the published
+ * plan or its draft still references: it names the queries, which reference
+ * holds them, and where to change their assignments first.
+ */
+function queriesHeldByMeasurement(
+  tx: Pick<DatabaseClient, 'select'>,
+  scope: QueryCatalogMutationScope,
+  held: readonly string[],
+  heldBy: ReadonlyMap<string, ReadonlySet<'plan' | 'draft'>>,
+) {
+  const textById = new Map(tx.select({ id: queries.id, text: queries.query }).from(queries)
+    .where(and(eq(queries.projectId, scope.projectId), inArray(queries.id, held.slice(0, HELD_QUERY_DETAIL_LIMIT)))).all()
+    .map(row => [row.id, row.text]))
+  const named = held.slice(0, HELD_QUERY_MESSAGE_LIMIT).map(queryId => `"${textById.get(queryId) ?? queryId}"`)
+  const more = held.length - named.length
+  const holders = new Set(held.flatMap(queryId => [...heldBy.get(queryId)!]))
+  const where = holders.size === 2 ? 'the published measurement plan and its draft' : holders.has('plan') ? 'the published measurement plan' : 'the measurement draft'
+  const remediation = `Change ${held.length === 1 ? 'its' : 'their'} assignments first: in the dashboard's Queries tab, or with \`canonry measurement-plan advanced ${scope.projectName} query-preview\` and \`query-commit\`.`
+  return validationError(
+    `${held.length === 1 ? 'This query is' : `${held.length} of these queries are`} assigned to ${where}: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}. ${remediation}`,
+    {
+      displayToOperator: true,
+      reason: 'query-assigned-to-measurement',
+      queries: held.slice(0, HELD_QUERY_DETAIL_LIMIT).map(queryId => ({ queryId, query: textById.get(queryId) ?? null, heldBy: [...heldBy.get(queryId)!].sort() })),
+      heldCount: held.length,
+      remediation,
+    },
+  )
 }
 
 /** Check the legacy replacement inside the same transaction as its writes. */

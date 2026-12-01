@@ -99,6 +99,7 @@ import {
   canGenerateText,
   answerServiceCatalogFields,
   routeFamiliesOf,
+  googleOAuthSetupSteps,
 } from "@canonry/canonry-contracts";
 import type {
   CanonryConfig,
@@ -1496,7 +1497,7 @@ export async function createServer(opts: {
         ? getGoogleAdsAuthConfig(opts.config)
         : getGtmAuthConfig(opts.config);
       if (!auth.clientId || !auth.clientSecret) {
-        throw new Error("Google OAuth client credentials are not configured.");
+        throw new Error(`Google OAuth client credentials are not configured. ${googleOAuthSetupSteps(null)}`);
       }
       return getGoogleOAuthUrl(auth.clientId, input.redirectUri, [...input.scopes], input.state);
     },
@@ -1509,7 +1510,7 @@ export async function createServer(opts: {
         ? getGoogleAdsAuthConfig(opts.config)
         : getGtmAuthConfig(opts.config);
       if (!auth.clientId || !auth.clientSecret) {
-        throw new Error("Google OAuth client credentials are not configured.");
+        throw new Error(`Google OAuth client credentials are not configured. ${googleOAuthSetupSteps(null)}`);
       }
       const tokens = await exchangeGoogleOAuthCode(
         auth.clientId,

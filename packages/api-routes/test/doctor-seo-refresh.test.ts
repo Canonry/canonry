@@ -139,18 +139,22 @@ describe('seo.data.recent-refresh', () => {
     h.state.policy.projectMonthlyLimitMicros = 50
     const [skipped] = fire('2026-11-02T07:00:00.000Z', scheduleId)
 
+    // The stored reason names the budget that refused; the alert line is its first sentence.
+    expect(skipped!.reason).toMatch(/^This project's monthly SEO budget is used up\. .*It resets at 2026-12-01T00:00:00\.000Z\. /)
+    const reason = `Scheduled SEO refresh for profile "main" did not start: ${skipped!.reason}`
     const failed = await grade('2026-11-02T12:00:00.000Z')
     expect(failed).toEqual({
       status: 'warn',
       code: 'seo.data.refresh-failed',
-      summary: 'The scheduled SEO refresh on 2026-11-02 failed. Reason: Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy. No SEO refresh has completed yet.',
+      // The summary carries the reason up to its 300-character limit.
+      summary: `The scheduled SEO refresh on 2026-11-02 failed. Reason: ${reason.slice(0, 300)}... No SEO refresh has completed yet.`,
       remediation: 'Fix what the reason names, then refresh now with `canonry seo refresh-intent alpha <profile-id>` and `canonry seo sync`, or wait for the next scheduled refresh on 2026-12-02. A completed refresh of the same profile clears this warning.',
       details: expect.objectContaining({
-        latestScheduledRuns: [{ id: skipped!.runId, profileId: 'main', status: 'failed', createdAt: '2026-11-02T07:00:00.000Z', reason: 'Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy.' }],
+        latestScheduledRuns: [{ id: skipped!.runId, profileId: 'main', status: 'failed', createdAt: '2026-11-02T07:00:00.000Z', reason }],
       }),
       alert: {
         label: 'SEO refresh failed',
-        line: 'Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy.',
+        line: 'Scheduled SEO refresh for profile "main" did not start: This project\'s monthly SEO budget is used up.',
         next: 'Fix the cause, then refresh by hand or wait for the next scheduled refresh on 2026-12-02.',
       },
     })
@@ -294,7 +298,7 @@ describe('seo.data.recent-refresh', () => {
     expect([main?.status, wide?.status]).toEqual(['started', 'skipped'])
     at('2026-11-02T07:10:00.000Z')
     settle(main!.runId, 'completed')
-    const failing = { status: 'warn', code: 'seo.data.refresh-failed', summary: expect.stringMatching(/^1 of 2 profile refreshes in the scheduled SEO refresh on 2026-11-02 did not fully complete\. Reason: Scheduled SEO refresh for profile "wide" did not start: SEO refresh is unavailable under the current policy\. /) }
+    const failing = { status: 'warn', code: 'seo.data.refresh-failed', summary: expect.stringMatching(/^1 of 2 profile refreshes in the scheduled SEO refresh on 2026-11-02 did not fully complete\. Reason: Scheduled SEO refresh for profile "wide" did not start: This SEO profile's estimated cost \(2 provider requests\) is over the host's per-run cost cap\. /) }
     expect(await grade('2026-11-02T12:00:00.000Z')).toMatchObject(failing)
 
     // A manual refresh of the other profile does not make good the one that failed.
