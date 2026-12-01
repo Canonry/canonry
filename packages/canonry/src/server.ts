@@ -251,7 +251,7 @@ import { executeBingSync } from "./bing-sync.js";
 import { runBingJob } from "./bing-job-lane.js";
 import { maybeRefreshGscCoverage, runWasUserInitiated, type CoverageRefreshDeps } from "./coverage-refresh.js";
 import { executeReleaseSync, syncLatestReleaseOnSchedule } from "./commoncrawl-sync.js";
-import { executeBacklinkExtract } from "./backlink-extract.js";
+import { createBacklinkExtractQueue, executeBacklinkExtract } from "./backlink-extract.js";
 import { executeDiscoveryRun } from "./discovery-run.js";
 import { executeSiteAudit, type SiteAuditOptions } from "./execute-site-audit.js";
 import { createAnswerFieldRecomputeQueue, type AnswerFieldRecomputeRequest } from "./answer-field-recompute.js";
@@ -3402,6 +3402,9 @@ export async function createServer(opts: {
     refreshSummary: () => { providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config)); },
     connectionTests,
   });
+  const backlinkExtractQueue = createBacklinkExtractQueue((runId, projectId, release) =>
+    executeBacklinkExtract(opts.db, runId, projectId, { release }),
+  );
   await app.register(apiRoutes, {
     // Outcome telemetry reported from route code (`app.emitOutcome`).
     onOutcome: handleRouteOutcome,
@@ -3697,9 +3700,7 @@ export async function createServer(opts: {
                 createdAt: now,
               })
               .run();
-            executeBacklinkExtract(opts.db, runId, projectId, {
-              release: r,
-            }).catch((err: unknown) => {
+            backlinkExtractQueue.enqueue(runId, projectId, r).catch((err: unknown) => {
               app.log.error(
                 { runId, projectId, err },
                 "Auto backlink extract failed",
@@ -3716,7 +3717,7 @@ export async function createServer(opts: {
       projectId: string,
       release?: string,
     ) => {
-      executeBacklinkExtract(opts.db, runId, projectId, { release }).catch(
+      backlinkExtractQueue.enqueue(runId, projectId, release).catch(
         (err: unknown) => {
           app.log.error({ runId, err }, "Backlink extract failed");
         },

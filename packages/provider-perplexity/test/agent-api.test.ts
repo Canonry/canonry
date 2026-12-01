@@ -333,4 +333,39 @@ describe('model registry', () => {
   it('lists its default among the known models', () => {
     expect(perplexityAdapter.modelRegistry.knownModels.map(model => model.id)).toContain(defaultModel)
   })
+
+  it('retries are owned solely by withRetry (no SDK double-retry storm) and fail fast on long Retry-After', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      let calls = 0
+      vi.stubGlobal('fetch', async () => {
+        calls += 1
+        return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'retry-after': '0' },
+        })
+      })
+      await expect(executeTrackedQuery({
+        query: 'ping',
+        config: { apiKey: 'test-key' },
+      })).rejects.toThrow(/429/)
+      expect(calls).toBe(4)
+
+      calls = 0
+      vi.stubGlobal('fetch', async () => {
+        calls += 1
+        return new Response(JSON.stringify({ error: { message: 'long window' } }), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'retry-after': '120' },
+        })
+      })
+      await expect(executeTrackedQuery({
+        query: 'ping',
+        config: { apiKey: 'test-key' },
+      })).rejects.toThrow(/429/)
+      expect(calls).toBe(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

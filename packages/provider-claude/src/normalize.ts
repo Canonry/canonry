@@ -181,6 +181,11 @@ export function validateConfig(config: ClaudeConfig): ClaudeHealthcheckResult {
 }
 
 /** Once `signal` aborts, no further attempt starts and the request in flight is cancelled. */
+function createClient(apiKey: string): Anthropic {
+  // Retries are canonry's (`withRetry`), not the SDK's.
+  return new Anthropic({ apiKey, maxRetries: 0 });
+}
+
 export async function healthcheck(
   config: ClaudeConfig,
   signal?: AbortSignal,
@@ -190,7 +195,7 @@ export async function healthcheck(
 
   try {
     const model = resolveModel(config);
-    const client = new Anthropic({ apiKey: config.apiKey });
+    const client = createClient(config.apiKey);
     const response = await withRetry(
       () =>
         client.messages.create(
@@ -271,7 +276,7 @@ export async function executeTrackedQuery(
 ): Promise<ClaudeRawResult> {
   const params = buildTrackedQueryRequest(input)
     .body as unknown as MessageCreateParamsNonStreaming;
-  const client = new Anthropic({ apiKey: input.config.apiKey });
+  const client = createClient(input.config.apiKey);
 
   let response: Anthropic.Message;
   try {
@@ -642,7 +647,7 @@ export async function generateText(
   config: ClaudeConfig,
 ): Promise<string> {
   const model = resolveModel(config);
-  const client = new Anthropic({ apiKey: config.apiKey });
+  const client = createClient(config.apiKey);
   const response = await withRetry(() =>
     client.messages.create({
       model,
