@@ -224,7 +224,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
   },
   'search-console': {
     setUp: () => 'Connect Search Console (canonry_gsc_connect).',
-    refresh: (project: string) => `Sync Search Console (canonry google sync ${project} --type gsc, ${APPROVAL}).`,
+    refresh: () => `Sync Search Console (canonry_gsc_sync, ${APPROVAL}).`,
   },
   'google-analytics': {
     setUp: () => 'Connect GA4 (canonry_ga_connect).',
@@ -576,7 +576,7 @@ function readSearchConsole(ctx: ReadContext): SignalRead {
   const to = latestOf([span.to, dayOf(watermark?.through)])
   const from = span.from ?? to
   const steps = ANSWERABILITY_NEXT_STEPS['search-console']
-  const graded = gradeSynced({ label: 'Search Console', connection: gscConnection(ctx.doctor, ctx.info), row: statusRow(ctx, StatusIntegrations.gsc), storedThrough: to, setUp: steps.setUp(), refresh: steps.refresh(ctx.project.name) })
+  const graded = gradeSynced({ label: 'Search Console', connection: gscConnection(ctx.doctor, ctx.info), row: statusRow(ctx, StatusIntegrations.gsc), storedThrough: to, setUp: steps.setUp(), refresh: steps.refresh() })
   return dailyRead(ctx, graded, from, to)
 }
 

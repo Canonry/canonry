@@ -57,8 +57,33 @@ export const cloudflareQueueDrainSummarySchema = z.object({
 export type CloudflareQueueDrainSummary = z.infer<typeof cloudflareQueueDrainSummarySchema>
 
 /**
+ * What one Search Console sync stored, recorded when it completes. Dates are
+ * days on Google's reporting calendar (Pacific time).
+ */
+export const gscSyncSummarySchema = z.object({
+  type: z.literal('gsc'),
+  /** Days of history the sync asked for: the request's `days` (30 by default), or 480 for a full sync. */
+  days: count,
+  /** First day asked of Google: `days` plus Google's 3-day reporting lag before `endDate`. */
+  startDate: z.string(),
+  /** Last day asked of Google: today. Google returns only the days it has published. */
+  endDate: z.string(),
+  /** Search rows stored (one per day, query, page, country and device), replacing the window's earlier rows. */
+  searchRows: count,
+  /** Days of property totals stored. Google leaves out days with no data. */
+  dailyTotals: count,
+  /** Per-query daily totals stored. */
+  queryTotals: count,
+  /** Sitemaps stored, top level and the files inside indexes. Null when the list could not be read; the previous list stays. */
+  sitemaps: count.nullable(),
+  /** Last day the project's stored Search Console data covers after the sync. Null when none is stored. */
+  dataThroughDate: z.string().nullable(),
+})
+export type GscSyncSummary = z.infer<typeof gscSyncSummarySchema>
+
+/**
  * What a sync run did, by source kind. Recorded only by syncs that report
  * one; other runs omit it.
  */
-export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema])
+export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema, gscSyncSummarySchema])
 export type RunSyncSummary = z.infer<typeof runSyncSummarySchema>

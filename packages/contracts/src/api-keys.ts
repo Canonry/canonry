@@ -34,6 +34,11 @@ export const apiKeyDtoSchema = z.object({
   readOnly: z.boolean(),
   /** Present on /keys/self: host-derived direct-bearer authority, never a mintable scope. */
   operator: z.boolean().optional(),
+  /**
+   * Present on /keys/self: true when the key acts for a named account. Only
+   * such a key can read an MCP connection profile; any other gets a 403 there.
+   */
+  namedAccount: z.boolean().optional(),
   createdAt: z.string(),
   lastUsedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),

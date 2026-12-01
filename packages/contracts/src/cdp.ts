@@ -26,3 +26,12 @@ export const cdpStatusDtoSchema = z.object({
   targets: z.array(cdpTargetStatusDtoSchema).default([]),
 })
 export type CdpStatusDto = z.infer<typeof cdpStatusDtoSchema>
+
+/**
+ * How to start Chrome for the browser providers, shared by the CLI and the
+ * adapter's connection check. Chrome 136 and later ignore the debugging port on
+ * the default profile, so the separate profile is part of the instruction.
+ */
+export function cdpChromeLaunchHint(port: number | string = 9222): string {
+  return `Start Chrome with --remote-debugging-port=${port} and --user-data-dir set to a separate profile folder (Chrome 136 and later ignore the port on your everyday profile), then sign in to ChatGPT in that window.`
+}

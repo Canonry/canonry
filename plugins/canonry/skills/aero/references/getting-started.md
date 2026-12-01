@@ -110,9 +110,8 @@ to the project dashboard.
 - Connect Search Console for every project. Skipping it should be the user's
   stated choice, since the plan then cannot see real searches.
 - A short first Search Console sync can start on an unusual week. Before
-  reading any trend, propose a longer backfill, which the operator or a CLI
-  host runs: `cnry google sync <project> --days 180 --wait`. No MCP tool does
-  this.
+  reading any trend, propose a longer backfill: `canonry_gsc_sync` with
+  `days: 180` (CLI: `cnry google sync <project> --days 180 --wait`).
 - Check what each source measures. Search Console should list the sitemap
   index, not one sub-sitemap (`canonry_sitemaps`). A GA4 sync can complete
   with zero rows when the tag is missing, so confirm recent days hold visits.

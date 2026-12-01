@@ -28,10 +28,17 @@ export function isGeminiDailyQuotaError(err: unknown): boolean {
   return /"quotaId"\s*:\s*"[^"]*PerDay/i.test(describeError(err))
 }
 
-export function isGeminiRetryable(err: unknown): boolean {
+/**
+ * Longest wait a connection test honors. The host gives a test 30 seconds, and
+ * a free-tier per-minute limit asks for 30-60, so waiting it out turned every
+ * rate-limited key test into a timeout. The test reports the limit instead.
+ */
+export const GEMINI_HEALTHCHECK_MAX_RATE_LIMIT_WAIT_MS = 5_000
+
+export function isGeminiRetryable(err: unknown, maxRateLimitWaitMs = GEMINI_MAX_RATE_LIMIT_WAIT_MS): boolean {
   if (!isRetryableHttpError(err) || isGeminiDailyQuotaError(err)) return false
   const asked = geminiRetryDelayMs(err)
-  return asked === null || asked <= GEMINI_MAX_RATE_LIMIT_WAIT_MS
+  return asked === null || asked <= maxRateLimitWaitMs
 }
 
 /**
@@ -49,8 +56,16 @@ export function isGeminiRetryable(err: unknown): boolean {
  */
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  options: { maxRetries?: number; initialDelay?: number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal } = {},
+  options: {
+    maxRetries?: number
+    initialDelay?: number
+    sleep?: (ms: number) => Promise<void>
+    signal?: AbortSignal
+    /** Longest `retryDelay` to wait for; a longer one surfaces the 429. */
+    maxRateLimitWaitMs?: number
+  } = {},
 ): Promise<T> {
+  const maxRateLimitWaitMs = options.maxRateLimitWaitMs ?? GEMINI_MAX_RATE_LIMIT_WAIT_MS
   return sharedWithRetry(fn, {
     maxRetries: options.maxRetries ?? 3,
     signal: options.signal,
@@ -59,7 +74,7 @@ export async function withRetry<T>(
     // provider has shipped to date (1000, 2000, 4000ms). Enable per-caller
     // if you need it.
     jitter: false,
-    isRetryable: isGeminiRetryable,
+    isRetryable: (err) => isGeminiRetryable(err, maxRateLimitWaitMs),
     computeDelayMs: (_attempt, err, defaultMs) => {
       const asked = geminiRetryDelayMs(err)
       return asked === null ? defaultMs : asked + 500

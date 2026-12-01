@@ -235,6 +235,15 @@ export type OutcomeOperationKind = z.infer<typeof outcomeOperationKindSchema>
 export const outcomePhaseSchema = z.enum(['setup', 'provider-request', 'crawl', 'persistence', 'unknown'])
 export const OutcomePhases = outcomePhaseSchema.enum
 export type OutcomePhase = z.infer<typeof outcomePhaseSchema>
+
+/** The cause recorded by a failed site audit before crawling begins. Older clients omit it. */
+export const siteAuditSetupFailureReasonSchema = z.enum([
+  'project_missing', 'invalid_root', 'dns', 'tls', 'timeout', 'redirect',
+  'target_rejected', 'sitemap_rejected', 'network', 'unknown',
+])
+export const SiteAuditSetupFailureReasons = siteAuditSetupFailureReasonSchema.enum
+export type SiteAuditSetupFailureReason = z.infer<typeof siteAuditSetupFailureReasonSchema>
+
 export const outcomeDiagnosticsSchema = z.object({
   phase: outcomePhaseSchema,
   httpStatus: z.number().int().min(100).max(599).optional(),

@@ -50,6 +50,7 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
   'gsc.sync.recent-failures': 'Search Console sync failing',
   'bing.sync.recent-failures': 'Bing sync failing',
   'config.providers': 'AI provider keys',
+  'providers.account-failures': 'AI provider account failing',
   'config.agent-providers': 'Agent provider keys',
   'traffic.source.connected': 'Traffic sync failing',
   'traffic.source.recent-data': 'Traffic data stopped',
@@ -92,6 +93,8 @@ export const HEALTH_FIXED_LINES: Readonly<Record<string, string>> = {
   'seo.data.refresh-partial': 'SEO refreshes complete again.',
   'seo.data.overdue': 'SEO data is current again.',
   'seo.data.schedule-invalid': 'The SEO refresh schedule can run again.',
+  'providers.account.held': "Every AI provider is back in this project's checks.",
+  'providers.account.failing': 'AI provider accounts work again.',
 }
 
 /** The first sentence of a check's prose, so a fallback line stays one line. */

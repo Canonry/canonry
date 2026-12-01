@@ -35,7 +35,7 @@ it('adds the feedback note from 7.122.0, newest first, and carries it through la
   for (const build of ['7.122.0', '7.122.3+custom-build']) {
     expect(availableReleaseNotes(build, operator)).toEqual([feedback, discord])
   }
-  for (const build of ['7.123.0', '8.0.0-rc.1']) {
+  for (const build of ['7.123.0', '7.125.5']) {
     expect(availableReleaseNotes(build, operator)).toEqual([overview, feedback, discord])
   }
   // A prerelease of 7.122.0 has not shipped the note yet.
@@ -51,6 +51,11 @@ const hostedFeedback = {
 }
 
 it('shows each note only to readers who can act on it', () => {
+  const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
+  expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.128.0', reader)).not.toContainEqual(setup)
+  }
   // Hosted customers have no CLI, so their note names only the agent.
   expect(availableReleaseNotes('7.122.0', { ...operator, whatsNewOnly: true })).toEqual([hostedFeedback, discord])
   // Sending feedback needs write authority.
@@ -63,6 +68,17 @@ it('shows each note only to readers who can act on it', () => {
 
 it('shows the Overview note to every reader, hosted and read-only included', () => {
   expect(availableReleaseNotes('7.123.0', { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: false })).toEqual([overview])
+})
+
+it('shows the scan diagnostics note to hosted read-only viewers starting with its stable release', () => {
+  const viewer = { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: false }
+  expect(availableReleaseNotes('7.126.0-rc.1', viewer)).toEqual([overview])
+  for (const build of ['7.126.0', '8.0.0-rc.1']) {
+    expect(availableReleaseNotes(build, viewer)).toEqual([
+      { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+      overview,
+    ])
+  }
 })
 
 it('excludes future, malformed or inapplicable release highlights', () => {

@@ -18,6 +18,7 @@ vi.mock('../src/site-audit-root.js', () => ({ resolveSiteAuditRootUrl: vi.fn() }
 import { runSiteCrawl } from '@canonry/agent-readiness'
 import { executeSiteAudit } from '../src/execute-site-audit.js'
 import { resolveSiteAuditRootUrl } from '../src/site-audit-root.js'
+import { SiteAuditSetupError } from '../src/site-audit-setup-error.js'
 
 const NOW = '2026-11-11T00:00:00.000Z'
 
@@ -159,7 +160,7 @@ describe('Agent Readiness scans of more than one owned site', () => {
   it('records a site it could not reach with the reason, and still scans the main domain', async () => {
     vi.mocked(resolveSiteAuditRootUrl).mockImplementation(async (url) => {
       const requested = new URL(url).href
-      if (requested === 'https://apartments.example.com/') throw new Error('Site audit root URL rejected: host resolves to a private address')
+      if (requested === 'https://apartments.example.com/') throw new SiteAuditSetupError('target_rejected', 'Site audit root URL rejected: host resolves to a private address')
       return { requestedUrl: requested, effectiveUrl: requested, redirects: [] }
     })
     vi.mocked(runSiteCrawl).mockImplementation(async (url, options) => emitTwoSites(url, options))
@@ -172,8 +173,9 @@ describe('Agent Readiness scans of more than one owned site', () => {
     expect(sites[1]).toMatchObject({
       host: 'apartments.example.com',
       rootUrl: null,
-      error: 'Site audit root URL rejected: host resolves to a private address',
+      error: expect.stringContaining('host resolves to a private address'),
     })
+    expect(sites[1]?.error).toContain('intended public website')
   })
 
   it('looks up the extra sites at the same time, not one after another', async () => {
@@ -186,7 +188,7 @@ describe('Agent Readiness scans of more than one owned site', () => {
       mostInFlight = Math.max(mostInFlight, inFlight)
       await new Promise((resolve) => setTimeout(resolve, 20))
       inFlight--
-      if (requested === 'https://slow.example.com/') throw new Error('Site audit root resolution exceeded its 10000ms deadline')
+      if (requested === 'https://slow.example.com/') throw new SiteAuditSetupError('timeout', 'Site audit root resolution exceeded its 10000ms deadline')
       return { requestedUrl: requested, effectiveUrl: requested, redirects: [] }
     })
     db.update(projects).set({ ownedDomains: ['apartments.example.com', 'slow.example.com', 'shop.example.com'] }).where(eq(projects.id, projectId)).run()
@@ -201,7 +203,7 @@ describe('Agent Readiness scans of more than one owned site', () => {
       .toEqual([
         ['example.com', null],
         ['apartments.example.com', null],
-        ['slow.example.com', 'Site audit root resolution exceeded its 10000ms deadline'],
+        ['slow.example.com', expect.stringContaining('response time')],
         ['shop.example.com', null],
       ])
   })
