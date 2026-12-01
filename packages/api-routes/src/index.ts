@@ -1077,7 +1077,8 @@ export {
   type ChatGptSignInSettings,
 } from './chatgpt-accounts.js'
 export { CHATGPT_SIGN_IN_COOKIE_NAME, safeReturnTo } from './chatgpt-routes.js'
-export { anyUsersExist, cookieIsSecure, createCredentialChecker, createUserSession, hashSessionToken, parseCookieHeader, resolveUserSession, serializeUserSessionCookie, USER_SESSION_COOKIE_NAME, USER_SESSION_TTL_MS } from './user-session.js'
+export { registerResponseCompression } from './compression.js'
+export { anyUsersExist, cookieIsSecure, createCredentialChecker, createUserSession, hashSessionToken, LoginAttemptLimiter, parseCookieHeader, resolveUserSession, serializeUserSessionCookie, USER_SESSION_COOKIE_NAME, USER_SESSION_TTL_MS } from './user-session.js'
 export type { UserSessionCookieOptions } from './user-session.js'
 export { requireAdminSession, requireBroadInstanceKey, requireInstanceAdministrator, isInstanceAdministrator, requirePaidReadScope, requireResearchGrant } from './auth.js'
 export { assertSameOriginWrite, assertCookieWriteOrigin, FOREIGN_ORIGIN_MESSAGE } from './same-origin.js'

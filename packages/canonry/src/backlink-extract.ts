@@ -121,6 +121,7 @@ export async function executeBacklinkExtract(
       ).run()
 
       if (rows.length > 0) {
+        const INSERT_CHUNK_SIZE = 500
         const values = rows.map((r) => ({
           id: crypto.randomUUID(),
           projectId,
@@ -132,7 +133,9 @@ export async function executeBacklinkExtract(
           numHosts: r.numHosts,
           createdAt: queriedAt,
         }))
-        tx.insert(backlinkDomains).values(values).run()
+        for (let i = 0; i < values.length; i += INSERT_CHUNK_SIZE) {
+          tx.insert(backlinkDomains).values(values.slice(i, i + INSERT_CHUNK_SIZE)).run()
+        }
       }
 
       const summary = computeSummary(rows)

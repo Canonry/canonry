@@ -196,8 +196,19 @@ export async function serveCommand(format: CliFormat = 'text'): Promise<void> {
         console.log(`\nReceived ${signal}, stopping server...`)
       }
       closeWithIdleSweep(app).then(() => {
+        try {
+          db.$client.pragma('optimize')
+          db.$client.close()
+        } catch {
+          // Best-effort clean SQLite close on exit
+        }
         process.exit(0)
       }).catch((err) => {
+        try {
+          db.$client.close()
+        } catch {
+          // ignore
+        }
         console.error('Error during shutdown:', err)
         process.exit(1)
       })
