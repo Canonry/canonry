@@ -240,6 +240,9 @@ const RUN_HOOK_ALLOWLIST: ReadonlySet<number> = new Set([
   // legacy database that resumes past the migrations creating the hourly
   // tables must skip the stamp. Idempotent: it only fills a NULL stamp.
   222,
+  // v226 adds only nullable inspection columns. Older writers omit them. The
+  // hook skips absent inspection tables on partial legacy installations.
+  226,
 ])
 
 test(`migrations after v${DOWNGRADE_BASELINE} define no run() hook unless explicitly allowlisted`, () => {
