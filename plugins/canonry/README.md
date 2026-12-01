@@ -62,8 +62,8 @@ cnry start
 cnry doctor --check 'agent.skills.*' --format json
 ```
 
-`cnry start` waits for the health endpoint and refuses to start over a live
-tracked daemon. A successful doctor JSON response confirms transport; inspect
+`cnry start` waits for the health endpoint. When its tracked daemon already
+answers there, it reports that daemon and exits 0 instead of starting another. A successful doctor JSON response confirms transport; inspect
 individual check statuses separately because a fresh setup can still report
 provider or integration warnings. The agent-skills check warns when this
 plugin's cached manifest version does not match the running Canonry version.

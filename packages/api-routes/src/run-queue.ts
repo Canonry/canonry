@@ -842,7 +842,7 @@ const PROVIDER_ACCOUNT_LOOKBACK = PROVIDER_ACCOUNT_FAILURE_STREAK * 5
  * (`apiKeyRotated`), Vertex identity, model or endpoint, or a provider configured for the
  * first time. A quota-only edit cannot, so it does not restart the count.
  */
-function providerSettingsChangeCouldFix(action: string, diff: string | null): boolean {
+export function providerSettingsChangeCouldFix(action: string, diff: string | null): boolean {
   if (action === 'provider.created') return true
   try {
     const parsed = JSON.parse(diff ?? 'null') as {

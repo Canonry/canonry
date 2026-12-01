@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { providerErrorCodeSchema } from './provider-errors.js'
 import { observedQueryCountsSchema, runPreviewDtoSchema, runProviderFailureSchema, runQueryCountsByClassSchema, runStatusSchema } from './run.js'
-import { siteAuditRunPhaseSchema } from './technical-aeo.js'
+import { describeSiteCrawlTermination, siteAuditRunPhaseSchema } from './technical-aeo.js'
 
 /**
  * Where one setup track stands: the status of the project's latest non-probe
@@ -74,10 +74,21 @@ export const agentReadinessSetupTrackSchema = z.object({
     score: z.number().nullable(),
     pagesScored: countSchema,
   }).strict().nullable(),
-  /** Why the scan failed, null in every other state. */
+  /** Stop reason from a partial scan’s stored snapshot. */
+  termination: z.string().optional(),
+  /** Recorded failure or no-score explanation, when available. */
   error: z.string().nullable(),
 }).strict()
 export type AgentReadinessSetupTrack = z.infer<typeof agentReadinessSetupTrackSchema>
+
+/** A page error and the crawl's stop reason can both explain the same run. */
+export function agentReadinessDiagnosticLines(track: AgentReadinessSetupTrack): string[] {
+  const lines = track.error ? [track.error] : []
+  if (track.state === 'partial' && (track.termination || lines.length === 0)) {
+    lines.push(describeSiteCrawlTermination(track.termination ?? null))
+  }
+  return lines
+}
 
 /**
  * The AI Visibility check track: the latest non-probe `answer-visibility`
