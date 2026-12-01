@@ -613,7 +613,7 @@ test.each([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE])(
     })
     if (adsScope === ADS_WRITE_SCOPE) {
       expect(adsWrite.statusCode).toBe(400)
-      expect(JSON.parse(adsWrite.body).error.code).toBe('VALIDATION_ERROR')
+      expect(JSON.parse(adsWrite.body).error.code).toBe('INTEGRATION_NOT_CONNECTED')
     } else {
       expect(adsWrite.statusCode).toBe(403)
       expect(JSON.parse(adsWrite.body).error.code).toBe('FORBIDDEN')

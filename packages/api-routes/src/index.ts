@@ -11,6 +11,7 @@ import type { DatabaseClient } from '@canonry/canonry-db'
 import fs from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { sentimentRoutes, type SentimentRoutesOptions } from './sentiment.js'
+export { ANSWERABILITY_NEXT_STEPS, ANSWERABILITY_SIGNAL_CATALOG, ANSWERABILITY_ADVANCED_AI_READS, readAnswerability } from './answerability.js'
 export { SentimentService } from './sentiment-service.js'
 export type { SentimentServiceOptions, SentimentInstallState } from './sentiment-service.js'
 export { selectSentimentSources } from './sentiment-source.js'
@@ -130,6 +131,7 @@ import {
 } from '@canonry/canonry-integration-vercel'
 import { doctorRoutes, type DoctorRoutesOptions } from './doctor.js'
 import { statusRoutes, type StatusRoutesOptions } from './status.js'
+import { answerabilityRoutes } from './answerability.js'
 import { discoveryRoutes } from './discovery/index.js'
 import type { DiscoveryRoutesOptions } from './discovery/index.js'
 import { technicalAeoRoutes } from './technical-aeo.js'
@@ -1021,6 +1023,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       getPlacesConfig: opts.getPlacesConfig,
       publicUrl: opts.publicUrl,
       providerSummary: opts.providerSummary,
+      getRunnableProviderNames: opts.getRunnableProviderNames,
+      providerRouteFamilies,
       getAgentProviderSummary: opts.getAgentProviderSummary,
       getAgentPin: opts.getAgentPin,
       trafficSourceValidators: buildTrafficSourceValidators(opts),
@@ -1035,6 +1039,13 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(statusRoutes, {
       db: opts.db,
       getMcpHealth: opts.getMcpHealth,
+      googleConnectionStore: opts.googleConnectionStore,
+      bingConnectionStore: opts.bingConnectionStore,
+      ga4CredentialStore: opts.ga4CredentialStore,
+      getGoogleMarketingDoctorInput: opts.getGoogleMarketingDoctorInput,
+    })
+    await api.register(answerabilityRoutes, {
+      db: opts.db,
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
       ga4CredentialStore: opts.ga4CredentialStore,

@@ -5,7 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, emptySeoResults, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, emptySeoResults, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
@@ -437,6 +437,22 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     })
     expect(body.firstResultAt).toBe('2026-10-11T12:05:00.000Z')
     expect({ complete: body.complete, nextAction: body.nextAction }).toEqual({ complete: true, nextAction: 'open_project' })
+  })
+
+  it('answerability counts the real check only and never names an engine only a probe asked', async () => {
+    const real = ctx.db.select().from(runs).where(eq(runs.id, ctx.realRunId)).get()!
+    // The probe also asked another engine; a leak would list it and date the series by the probe.
+    ctx.db.insert(querySnapshots).values({ id: crypto.randomUUID(), runId: ctx.probeRunId, queryId: ctx.queryId, provider: 'gemini', citationState: 'not-cited', createdAt: new Date().toISOString() }).run()
+    // A completed probe scan is not a scan result either.
+    ctx.db.insert(runs).values({ id: crypto.randomUUID(), projectId: ctx.projectId, kind: 'site-audit', status: 'completed', trigger: 'probe', createdAt: new Date().toISOString(), finishedAt: new Date().toISOString() }).run()
+
+    const { status, body } = await get<AnswerabilityDto>('/api/v1/projects/probe-excl/answerability?signals=ai-answers,agent-readiness')
+    expect(status).toBe(200)
+    const [ai, scans] = body.signals
+    expect(ai).toMatchObject({ signal: 'ai-answers', state: 'ready', stored: { checks: 1 }, lastUpdatedAt: real.finishedAt })
+    expect(ai!.scope).toContain('the latest check asked openai.')
+    expect(ai!.scope).not.toContain('gemini')
+    expect(scans).toMatchObject({ signal: 'agent-readiness', state: 'empty', stored: { checks: 0 } })
   })
 })
 

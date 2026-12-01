@@ -172,7 +172,10 @@ cnry project delete <name>                     # delete a project
 cnry project delete <name> --dry-run           # preview cascade impact (GET /delete-preview) without writing
 cnry status <project>                          # stored run, integration and health status for one project
 cnry status --all [--problems]                 # stored status for every project and connected integration
+cnry answerability <project> [--from YYYY-MM-DD --to YYYY-MM-DD] [--signal <id>]...   # which stored evidence can answer a question, for which dates
 ```
+
+`answerability` reads `GET /projects/<name>/answerability` from stored data only: no provider call, doctor check or write (MCP `canonry_answerability`, core tier). It lists one row per evidence signal: `ai-answers`, `sentiment`, `search-console`, `google-analytics`, `bing`, `server-traffic`, `business-profile`, `agent-readiness`, `seo-estimates`, `backlinks`, `chatgpt-ads`, `google-ads`, `tag-manager`. Each row carries what the signal answers (`answers`), its `state` (`ready`; `stale` when a sync or scheduled check is overdue or the source was disconnected with data still stored; `failing` after repeated failed syncs; `empty` when set up with nothing stored; `not-set-up`), `reason` and `nextStep` when it is not ready, the stored range (`stored.unit` is `day` for a daily series or `check` for separate measurements, with `stored.checks`), `lastUpdatedAt`, the MCP tools that read it (`readWith`) and `caveats`. With `--from` and `--to` each row adds `period`: a daily series says `full`, `partial` (naming the missing days) or `none`; a series of checks counts the checks inside the period, and one check cannot show a change within it. Connection and sync state come from the same readers as `cnry status`. Checks count whole-project, non-probe sweeps or scans that saved results, sibling location runs once. AI answer checks and scans are `stale` once a scheduled one is a day past due with nothing newer saved, or after 30 days without a schedule. A question no signal covers has no Canonry data: say what is missing instead of estimating. `--signal` repeats; `--format json` is the API object and `jsonl` prints one signal per line.
 
 `project setup` reads `GET /projects/<name>/setup` from stored state only: no provider call, crawl or write. Each track is the latest non-probe run of its kind (`not_started` when there is none): the Agent Readiness audit scan (`site-audit`) and the AI Visibility check (`answer-visibility`). A check that measured every location is one sweep of sibling runs (`aiVisibility.runIds`, newest first), read as one check: running while any run is, partial when only some saved results. Neither gates the other. A queued or running track reports stored progress (scan pages found and checked against its page budget; check answers saved against the answers it planned), a completed or partial one its result (scan score and pages scored; check answers, engines, and query counts with non-brand and branded kept apart, and text output labels it `Baseline` or `Latest check`). `aiVisibility.baselineRunId` names the baseline, the first check to finish with a result, in every state (null before any); the latest check is the baseline when `runId` equals it, and a failed one its reason; a failed check also lists each engine's failure kind (`failedEngines[].code`, such as `PROVIDER_BILLING` for an account out of credit), and text output adds the step that fixes it. `aiVisibility.blockedBy` is the run preview's readiness (`no_engine`, `no_queries`, `plan_unpublished`, `engines_failing`; Simple and Advanced). `nextAction` is the server's next step: `run_agent_readiness`, `retry_agent_readiness`, `connect_engine`, `add_queries`, `publish_plan`, `run_ai_visibility`, `repair_ai_visibility`, `wait` or `open_project`; text output prints it as a `Next:` command. It names a step and grants nothing: the scan and the check (which spends the operator's AI engine accounts) each need approval. `--format json` is the API object; MCP `canonry_project_setup` returns the same.
 
@@ -1005,8 +1008,13 @@ cnry google submit-sitemap <project> --all              # prefer sitemap indexes
 cnry google submit-sitemap <project> --all-files        # include top-level files and index children (batched by 50)
 cnry google discover-sitemaps <project> --wait         # auto-discover and inspect
 
-cnry google sync <project>                             # sync GSC data
+cnry google sync <project>                             # sync GSC data; MCP: canonry_gsc_sync (gsc toolkit)
 cnry google sync <project> --days 30 --full --wait     # full sync with wait
+# `canonry_gsc_sync` takes `days` (1-180) or `full: true` and waits like --wait.
+# It returns the finished run; `syncSummary` holds what the sync stored:
+# startDate, endDate, days, searchRows, dailyTotals, queryTotals, sitemaps
+# (null when the list could not be read), dataThroughDate. The same summary is
+# on the run (`cnry run show <id> --format json`).
 # `--full` re-fetches 480 days (GSC's 16-month retention ceiling) and is also the
 # BACKFILL path: it repopulates the accurate per-query totals (`dimensions:
 # ['date','query']`, no `page` fan-out) and the property daily totals for the
@@ -1887,7 +1895,7 @@ cnry cdp targets                               # list supported browser targets
 cnry cdp screenshot <query> --targets chatgpt  # screenshot a query result
 ```
 
-Start Chrome with `--remote-debugging-port=9222` and sign in to ChatGPT before you run browser queries.
+Start Chrome with `--remote-debugging-port=9222` and `--user-data-dir` set to a separate profile folder, then sign in to ChatGPT in that window before you run browser queries. Chrome 136 and later ignore the debugging port on your everyday profile.
 
 ## Telemetry
 

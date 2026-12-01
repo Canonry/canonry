@@ -77,6 +77,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Monitoring",
     "summary": "Show per-query results"
   },
+  "answerability": {
+    "section": "Monitoring",
+    "summary": "Show which stored data can answer a question"
+  },
   "analytics": {
     "section": "Monitoring",
     "summary": "Show analytics (metrics, gaps, sources)"

@@ -89,6 +89,7 @@ export const OPERATIONS_GUIDE = {
       ],
       "next": [
         "canonry_status",
+        "canonry_answerability",
         "canonry_projects_list",
         "canonry_project_overview"
       ],
@@ -108,6 +109,7 @@ export const OPERATIONS_GUIDE = {
       ],
       "next": [
         "canonry_projects_list",
+        "canonry_answerability",
         "canonry_project_overview",
         "canonry_project_history"
       ],
@@ -188,6 +190,7 @@ export const OPERATIONS_GUIDE = {
       ],
       "next": [
         "canonry_projects_list",
+        "canonry_answerability",
         "canonry_project_overview",
         "canonry_organic_evidence"
       ],
@@ -195,7 +198,7 @@ export const OPERATIONS_GUIDE = {
         "aero",
         "reporting"
       ],
-      "guidance": "Build the requested summary from stored project overview, organic evidence, and the relevant visibility, measurement, integration, or traffic reads. Retain evidence dates, scope, sample sizes, missing data, and separate mention/citation signals; do not generate fresh runs implicitly."
+      "guidance": "Read canonry_answerability for the report's period first, so the summary names any source that is missing or behind. Build the requested summary from stored project overview, organic evidence, and the relevant visibility, measurement, integration, or traffic reads. Retain evidence dates, scope, sample sizes, missing data, and separate mention/citation signals; do not generate fresh runs implicitly."
     },
     "start": {
       "keywords": [

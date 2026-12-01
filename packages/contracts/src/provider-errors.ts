@@ -42,6 +42,28 @@ export function isProviderAccountFailure(code: ProviderErrorCode | null | undefi
 }
 
 /**
+ * A provider failure in a few plain words, shared by the dashboard's hold
+ * notice and the `providers.account-failures` doctor check so the two always
+ * name a failure the same way. Codes other than the account failures are
+ * named as the API names them.
+ */
+export function providerFailureLabel(code: ProviderErrorCode): string {
+  switch (code) {
+    case ProviderErrorCodes.PROVIDER_BILLING:
+      return 'out of credit'
+    case ProviderErrorCodes.PROVIDER_AUTH:
+      return 'key rejected or access denied'
+    case ProviderErrorCodes.RATE_LIMITED:
+    case ProviderErrorCodes.PROVIDER_UNAVAILABLE:
+    case ProviderErrorCodes.NETWORK:
+    case ProviderErrorCodes.TIMEOUT:
+    case ProviderErrorCodes.PARSE_ERROR:
+    case ProviderErrorCodes.UNKNOWN:
+      return code
+  }
+}
+
+/**
  * Priority when several providers fail differently in one run: report the one
  * an operator can act on first. Auth and billing are standing account
  * problems, a rate limit is a retry, and `UNKNOWN` is what is left when

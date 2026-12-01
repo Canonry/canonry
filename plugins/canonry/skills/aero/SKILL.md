@@ -187,6 +187,14 @@ available tool catalog to check which actions this session permits.
 
 Persist only *user-scoped* context (operator preferences, communication style) in your platform's native memory. Project-scoped facts live in canonry and must be read back, not remembered.
 
+**Check the data exists before answering.** When a question needs a source you
+have not read this session, or a period you are not sure is stored, read
+`cnry answerability <project> [--from YYYY-MM-DD --to YYYY-MM-DD]`
+(`canonry_answerability` over MCP). Answer only from signals that are `ready`
+and cover the period. When the signal you need is `stale`, `failing`, `empty`
+or `not-set-up`, or no signal covers the question, say what is missing and
+name its `nextStep`; never estimate a figure Canonry does not store.
+
 **Two signals, not one.** Every (query × provider) snapshot tracks **mentioned** (brand in answer text) and **cited** (domain in source links) independently. Lead with **Mention Coverage** when narrating AI visibility and report **Citation Coverage** as the secondary signal. Never compute one from the other, and never collapse them into a single "visibility" headline. For Agent Readiness questions, lead with the requested audit or crawl evidence.
 
 When a project has GA4 connected, traffic is a first-class signal alongside

@@ -120,17 +120,17 @@ async function captureCli(args: string[]) {
 describe('run list discovery and filtering', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it('dispatches run list and runs to the same saved-run read including since', async () => {
+  it('dispatches run list and runs to the same saved-run read including both time bounds', async () => {
     mockListRuns.mockResolvedValue(runRows)
-    const args = ['sample', '--kind', 'traffic-sync', '--status', 'failed', '--since', '2026-10-01T00:00:00Z', '--limit', '20', '--format', 'json']
+    const args = ['sample', '--kind', 'traffic-sync', '--status', 'failed', '--since', '2026-10-01T00:00:00Z', '--until', '2026-10-31T23:59:59Z', '--limit', '20', '--format', 'json']
     const alias = await captureCli(['run', 'list', ...args])
     const existing = await captureCli(['runs', ...args])
     expect(alias.exitCode).toBe(0)
     expect(existing.exitCode).toBe(0)
     expect(JSON.parse(alias.text)).toEqual(runRows)
     expect(alias.text).toBe(existing.text)
-    expect(mockListRuns).toHaveBeenNthCalledWith(1, 'sample', 20, 'traffic-sync', 'failed', undefined, undefined, '2026-10-01T00:00:00Z')
-    expect(mockListRuns).toHaveBeenNthCalledWith(2, 'sample', 20, 'traffic-sync', 'failed', undefined, undefined, '2026-10-01T00:00:00Z')
+    expect(mockListRuns).toHaveBeenNthCalledWith(1, 'sample', 20, 'traffic-sync', 'failed', undefined, undefined, '2026-10-01T00:00:00Z', '2026-10-31T23:59:59Z')
+    expect(mockListRuns).toHaveBeenNthCalledWith(2, 'sample', 20, 'traffic-sync', 'failed', undefined, undefined, '2026-10-01T00:00:00Z', '2026-10-31T23:59:59Z')
   })
 
   it('keeps a project literally named list runnable without a second positional', async () => {

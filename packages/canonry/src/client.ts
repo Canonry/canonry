@@ -1,3 +1,5 @@
+import { RunStatuses, type AnswerabilityDto, type AnswerabilityQuery } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameAnswerability } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameRunPreview, getApiV1ProjectsByNameSetup } from '@canonry/canonry-api-client'
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
 import type { BingSubmitSitemapResponseDto, SitemapCoverageResponseDto, BingCrawlStatsResponseDto, BingFetchedUrlsResponseDto, BingKeywordDemandResponseDto, BingKeywordResearchResponseDto, BingLinksResponseDto, BingPageQueriesResponseDto, BingPageTotalsResponseDto, BingQueryHistoryResponseDto, BingQueryPagesResponseDto, BingQueryTotalsResponseDto, BingSiteResponseDto, BingSitemapsResponseDto, BingTrafficResponseDto, BingUrlChildrenResponseDto, BingUrlTrafficResponseDto } from '@canonry/canonry-contracts'
@@ -52,6 +54,7 @@ import { detectAgentRuntime, normalizeAgentSlug, USAGE_TELEMETRY_HEADERS, type O
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from './cli-error.js'
 import { loadConfig } from './config.js'
 import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redactRequestTarget } from './client-reliability.js'
+import type { FailedRunSummary } from './data-refresh.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { getApiV1ProjectsByNameSchedules, getApiV1NotificationsEvents } from '@canonry/canonry-api-client'
 import type { LogQuery, OperationalLogListDto, NotificationEvent } from '@canonry/canonry-contracts'
@@ -76,6 +79,7 @@ import type {
   ProjectUpsertRequest,
   ProjectPatchRequest,
   RunDto,
+  RunKind,
   RunsAttentionDto,
   RunDetailDto,
   MeasurementPlanInput,
@@ -1445,6 +1449,15 @@ export class ApiClient {
     return this.invoke<McpProfileDto>(() => getApiV1McpProfile({ client: this.heyClient }))
   }
 
+  /** Which stored evidence can answer a question about the project, for which dates. */
+  async getAnswerability(project: string, query: AnswerabilityQuery = {}): Promise<AnswerabilityDto> {
+    return this.invoke<AnswerabilityDto>(() => getApiV1ProjectsByNameAnswerability({
+      client: this.heyClient,
+      path: { name: project },
+      query: { from: query.from, to: query.to, signals: query.signals?.join(',') },
+    }))
+  }
+
   async getStatus(opts?: { project?: string; problems?: boolean }): Promise<InstanceStatusDto> {
     return this.invoke<InstanceStatusDto>(() =>
       getApiV1Status({ client: this.heyClient, query: { project: opts?.project, problems: opts?.problems } }),
@@ -2507,15 +2520,22 @@ export class ApiClient {
     )
   }
 
-  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string): Promise<RunDto[]> {
+  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string, until?: string): Promise<RunDto[]> {
     return this.invoke<RunDto[]>(() =>
       getApiV1ProjectsByNameRuns({
         client: this.heyClient,
         path: { name: project },
         // Filters arrive as free CLI strings; the server validates them against the enums.
-        query: { limit, kind, status, excludeKind, excludeKinds, since } as GetApiV1ProjectsByNameRunsData['query'],
+        query: { limit, kind, status, excludeKind, excludeKinds, since, until } as GetApiV1ProjectsByNameRunsData['query'],
       }),
     )
+  }
+
+  /** Read a response's exact failed run without substituting concurrent work. */
+  async failedRun(project: string, kind: RunKind, runId: string): Promise<FailedRunSummary | null> {
+    const [expectedProject, run] = await Promise.all([this.getProject(project), this.getRun(runId)])
+    if (run.id !== runId || run.projectId !== expectedProject.id || run.kind !== kind || run.status !== RunStatuses.failed) return null
+    return { id: run.id, error: run.error ?? null, createdAt: run.createdAt }
   }
 
   /**
