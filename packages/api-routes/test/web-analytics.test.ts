@@ -169,6 +169,27 @@ describe('web analytics connect', () => {
   })
 })
 
+describe('web analytics reconnect to another account', () => {
+  it('leaves none of the old account\'s counts when the request fails right after saving the new account', async () => {
+    const { app, db, store, projectId } = await buildApp()
+    await connectAmplitude(app)
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    expect(db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.projectId, projectId)).all()).toHaveLength(12)
+
+    // The new credential is saved, then the request stops (a crash, a failed write after it).
+    const upsert = store.upsert
+    store.upsert = (connection) => {
+      upsert(connection)
+      throw new Error('stopped after saving the credential')
+    }
+    const reconnect = await connectAmplitude(app, { apiKey: 'another-project-key', secretKey: SECRET_KEY })
+    expect(reconnect.statusCode).toBe(500)
+    expect(store.get(projectId, 'amplitude')?.credentials.apiKey).toBe('another-project-key')
+    expect(db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.projectId, projectId)).all()).toEqual([])
+    expect(db.select().from(webAnalyticsDailyTotals).where(eq(webAnalyticsDailyTotals.projectId, projectId)).all()).toEqual([])
+  })
+})
+
 describe('web analytics sync', () => {
   it('stores daily totals and classified AI rows in one completed run, and a resync replaces them', async () => {
     const { app, db, projectId, amplitude } = await buildApp()

@@ -267,25 +267,19 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       connectedAt: existing && !sourceChanged ? existing.connectedAt : at,
       updatedAt: at,
     }
+    // The old source's counts go before the new credential takes effect. If
+    // saving the credential then fails, the old connection stays active with
+    // no counts (its next sync refills them), and the new account never sees
+    // counts that are not its own.
+    const clearedRows = sourceChanged ? app.db.transaction(tx => clearProviderRows(tx, project.id, provider.descriptor.id)) : 0
     store.upsert(stored)
-    let clearedRows = 0
-    try {
-      app.db.transaction((tx) => {
-        if (sourceChanged) clearedRows = clearProviderRows(tx, project.id, provider.descriptor.id)
-        writeAuditLog(tx, {
-          projectId: project.id,
-          actor: 'api',
-          action: existing ? 'web-analytics.reconnected' : 'web-analytics.connected',
-          entityType: 'web_analytics_connection',
-          entityId: provider.descriptor.id,
-        })
-      })
-    } catch (err) {
-      // Put the previous connection back, so stored counts never sit beside credentials for another source.
-      if (existing) store.upsert(existing)
-      else store.delete(project.id, provider.descriptor.id)
-      throw err
-    }
+    writeAuditLog(app.db, {
+      projectId: project.id,
+      actor: 'api',
+      action: existing ? 'web-analytics.reconnected' : 'web-analytics.connected',
+      entityType: 'web_analytics_connection',
+      entityId: provider.descriptor.id,
+    })
     app.log.info({ projectId: project.id, provider: provider.descriptor.id, sourceChanged, clearedRows }, 'web-analytics.connected')
     return { connection: connectionDto(stored, provider), verification, clearedStoredData: clearedRows > 0 }
   }))

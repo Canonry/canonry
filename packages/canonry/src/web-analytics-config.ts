@@ -42,3 +42,34 @@ export function removeWebAnalyticsConnections(config: CanonryConfig, projectId: 
   else config.webAnalytics = { ...config.webAnalytics, connections: next }
   return true
 }
+
+/**
+ * The credential store the web analytics routes use. Every write is saved
+ * before it takes effect: the change is applied to a copy of the section,
+ * `persist` writes that copy, and only then does the running config see it.
+ * A failed write leaves the active connection exactly as it was, so a retry
+ * never finds the new account already connected.
+ */
+export function createWebAnalyticsCredentialStore(
+  config: CanonryConfig,
+  persist: (patch: Pick<CanonryConfig, 'webAnalytics'>) => void,
+) {
+  const commit = (edit: (draft: CanonryConfig) => boolean): boolean => {
+    const draft: CanonryConfig = { ...config, webAnalytics: config.webAnalytics ? structuredClone(config.webAnalytics) : undefined }
+    if (!edit(draft)) return false
+    persist({ webAnalytics: draft.webAnalytics })
+    config.webAnalytics = draft.webAnalytics
+    return true
+  }
+  return {
+    get: (projectId: string, provider: string) => getWebAnalyticsConnection(config, projectId, provider),
+    list: (projectId: string) => listWebAnalyticsConnections(config, projectId),
+    upsert: (connection: WebAnalyticsConnectionConfigEntry): void => {
+      commit((draft) => {
+        upsertWebAnalyticsConnection(draft, connection)
+        return true
+      })
+    },
+    delete: (projectId: string, provider: string): boolean => commit(draft => removeWebAnalyticsConnections(draft, projectId, provider)),
+  }
+}

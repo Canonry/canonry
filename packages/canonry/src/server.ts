@@ -105,7 +105,6 @@ import type {
   CloudRunConnectionConfigEntry,
   ProviderConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
-  WebAnalyticsConnectionConfigEntry,
 } from "./config.js";
 import { createProviderSettingsController } from "./provider-settings.js";
 import { createProviderConnectionTestStore } from "./provider-connection-tests.js";
@@ -145,10 +144,8 @@ import {
   removeGa4Connection,
 } from "./ga4-config.js";
 import {
-  getWebAnalyticsConnection,
-  listWebAnalyticsConnections,
+  createWebAnalyticsCredentialStore,
   removeWebAnalyticsConnections,
-  upsertWebAnalyticsConnection,
 } from "./web-analytics-config.js";
 import {
   getCloudRunConnection,
@@ -2279,20 +2276,9 @@ export async function createServer(opts: {
 
   // Web analytics credential store — stores provider secrets (Amplitude key
   // pairs and later providers' keys) in ~/.canonry/config.yaml, keyed by the
-  // immutable project id, never in the database.
-  const webAnalyticsCredentialStore = {
-    get: (projectId: string, provider: string) => getWebAnalyticsConnection(opts.config, projectId, provider),
-    list: (projectId: string) => listWebAnalyticsConnections(opts.config, projectId),
-    upsert: (connection: WebAnalyticsConnectionConfigEntry) => {
-      upsertWebAnalyticsConnection(opts.config, connection);
-      persistConfigPatch({ webAnalytics: opts.config.webAnalytics });
-    },
-    delete: (projectId: string, provider: string) => {
-      const removed = removeWebAnalyticsConnections(opts.config, projectId, provider);
-      if (removed) persistConfigPatch({ webAnalytics: opts.config.webAnalytics });
-      return removed;
-    },
-  } as const;
+  // immutable project id, never in the database. Each write is saved before
+  // the running config sees it.
+  const webAnalyticsCredentialStore = createWebAnalyticsCredentialStore(opts.config, patch => persistConfigPatch(patch));
 
   // Cloud Run credential store — stores SA keys / OAuth tokens in ~/.canonry/config.yaml
   const cloudRunCredentialStore = {

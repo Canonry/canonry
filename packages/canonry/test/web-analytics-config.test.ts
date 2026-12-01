@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import type { CanonryConfig, WebAnalyticsConnectionConfigEntry } from '../src/config.js'
+import { createWebAnalyticsCredentialStore } from '../src/web-analytics-config.js'
+
+const NOW = '2026-11-30T12:00:00.000Z'
+
+function connection(apiKey: string): WebAnalyticsConnectionConfigEntry {
+  return {
+    projectId: 'project-1',
+    projectName: 'site',
+    provider: 'amplitude',
+    credentials: { apiKey, secretKey: 'secret' },
+    settings: { region: 'us' },
+    connectedAt: NOW,
+    updatedAt: NOW,
+  }
+}
+
+function setup() {
+  const config: CanonryConfig = { apiUrl: 'http://127.0.0.1:4100', database: ':memory:', apiKey: 'cnry_test' }
+  const saved: unknown[] = []
+  const state = { failWrites: false }
+  const store = createWebAnalyticsCredentialStore(config, (patch) => {
+    if (state.failWrites) throw new Error('config.yaml could not be written')
+    saved.push(structuredClone(patch))
+  })
+  return { config, saved, state, store }
+}
+
+describe('createWebAnalyticsCredentialStore', () => {
+  it('keeps the active account when saving a new one fails, so a retry sees the old account', () => {
+    const { config, saved, state, store } = setup()
+    store.upsert(connection('account-a'))
+    state.failWrites = true
+    expect(() => store.upsert(connection('account-b'))).toThrow('config.yaml could not be written')
+    expect(store.get('project-1', 'amplitude')?.credentials.apiKey).toBe('account-a')
+    expect(config.webAnalytics?.connections?.map(entry => entry.credentials.apiKey)).toEqual(['account-a'])
+
+    state.failWrites = false
+    store.upsert(connection('account-b'))
+    expect(store.get('project-1', 'amplitude')?.credentials.apiKey).toBe('account-b')
+    expect(saved.at(-1)).toEqual({ webAnalytics: { connections: [connection('account-b')] } })
+  })
+
+  it('keeps a connection whose removal could not be saved', () => {
+    const { state, store } = setup()
+    store.upsert(connection('account-a'))
+    state.failWrites = true
+    expect(() => store.delete('project-1', 'amplitude')).toThrow('config.yaml could not be written')
+    expect(store.list('project-1').map(entry => entry.credentials.apiKey)).toEqual(['account-a'])
+  })
+})
