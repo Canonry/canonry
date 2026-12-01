@@ -1,4 +1,5 @@
 import type { RunData, PersistentGap } from './types.js'
+import { isCitationObservationEligible } from './observation-coverage.js'
 
 export const PERSISTENT_GAP_THRESHOLD = 3
 
@@ -32,8 +33,9 @@ export function detectPersistentGaps(
       const run = runs[i]!
       // Only answers whose sources were checked can show the query uncited. A
       // run that measured no citation for it (every answer came from an engine
-      // that returns no sources, or none answered) breaks the streak.
-      const snaps = run.snapshots.filter(s => s.query === query && s.cited !== null && s.retrievalStatus !== 'not-used')
+      // that returns no sources, ran without web search, or none answered)
+      // breaks the streak.
+      const snaps = run.snapshots.filter(s => s.query === query && isCitationObservationEligible(s))
       if (snaps.length === 0) break
       const anyCited = snaps.some(s => s.cited === true)
       if (anyCited) break

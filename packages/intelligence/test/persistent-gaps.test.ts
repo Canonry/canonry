@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { RetrievalStatuses } from '@canonry/canonry-contracts'
 import { detectPersistentGaps, PERSISTENT_GAP_THRESHOLD } from '../src/persistent-gaps.js'
 import type { RunData } from '../src/types.js'
 
@@ -42,7 +43,7 @@ describe('detectPersistentGaps', () => {
 
   it('breaks the streak on a run where the query was answered without web search (retrievalStatus: not-used)', () => {
     const r1 = makeRun('r1', [{ query: 'k1', provider: 'gemini', cited: false }])
-    const r2 = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false, retrievalStatus: 'not-used' }])
+    const r2 = makeRun('r2', [{ query: 'k1', provider: 'gemini', cited: false, retrievalStatus: RetrievalStatuses['not-used'] }])
     const r3 = makeRun('r3', [{ query: 'k1', provider: 'gemini', cited: false }])
 
     // r2 provided no search evidence, so the streak breaks: only r3 trailing

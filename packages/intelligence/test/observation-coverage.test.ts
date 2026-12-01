@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest'
+import { RetrievalStatuses } from '@canonry/canonry-contracts'
 import { detectGains } from '../src/gains.js'
 import { detectFirstCitations } from '../src/first-citations.js'
 import { detectProviderPickups } from '../src/provider-pickups.js'
 import { detectCompetitorGains, detectCompetitorLosses } from '../src/competitor-changes.js'
 import { detectRegressions } from '../src/regressions.js'
 import { detectPersistentGaps } from '../src/persistent-gaps.js'
-import { observedKeys } from '../src/observation-coverage.js'
+import { observedKeys, selectEligibleBaselineRun } from '../src/observation-coverage.js'
 import type { RunData, Snapshot } from '../src/types.js'
 
 function run(runId: string, snapshots: Snapshot[]): RunData {
@@ -31,7 +32,7 @@ describe('absence of an observation is not a negative observation', () => {
 
     it('does not report a gain when the baseline was written without web search', () => {
       // Baseline answer ran without search (not-used) — not a negative observation
-      const previous = run('r1', [{ ...snap('q1', 'openai', false), retrievalStatus: 'not-used' }])
+      const previous = run('r1', [{ ...snap('q1', 'openai', false), retrievalStatus: RetrievalStatuses['not-used'] }])
       const current = run('r2', [snap('q1', 'openai', true)])
 
       expect(detectGains(current, previous)).toHaveLength(0)
@@ -39,7 +40,7 @@ describe('absence of an observation is not a negative observation', () => {
 
     it('does not report a gain when the current answer was written without web search', () => {
       const previous = run('r1', [snap('q1', 'openai', false)])
-      const current = run('r2', [{ ...snap('q1', 'openai', true), retrievalStatus: 'not-used' }])
+      const current = run('r2', [{ ...snap('q1', 'openai', true), retrievalStatus: RetrievalStatuses['not-used'] }])
 
       expect(detectGains(current, previous)).toHaveLength(0)
     })
@@ -66,7 +67,7 @@ describe('absence of an observation is not a negative observation', () => {
     it('does not report a pickup when the baseline answer was not-used', () => {
       const previous = run('r1', [
         snap('q1', 'gemini', true),
-        { ...snap('q1', 'openai', false), retrievalStatus: 'not-used' },
+        { ...snap('q1', 'openai', false), retrievalStatus: RetrievalStatuses['not-used'] },
       ])
       const current = run('r2', [snap('q1', 'gemini', true), snap('q1', 'openai', true)])
 
@@ -93,7 +94,7 @@ describe('absence of an observation is not a negative observation', () => {
     })
 
     it('does not report a first citation when the baseline answer was not-used', () => {
-      const previous = run('r1', [{ ...snap('q2', 'gemini', false), retrievalStatus: 'not-used' }])
+      const previous = run('r1', [{ ...snap('q2', 'gemini', false), retrievalStatus: RetrievalStatuses['not-used'] }])
       const current = run('r2', [snap('q2', 'gemini', true)])
 
       expect(detectFirstCitations(current, previous)).toHaveLength(0)
@@ -123,7 +124,7 @@ describe('absence of an observation is not a negative observation', () => {
     })
 
     it('does not report a competitor gain on a query whose baseline was not-used', () => {
-      const previous = run('r1', [{ ...snap('q2', 'gemini', false), retrievalStatus: 'not-used' }])
+      const previous = run('r1', [{ ...snap('q2', 'gemini', false), retrievalStatus: RetrievalStatuses['not-used'] }])
       const current = run('r2', [snap('q2', 'gemini', false, ['rival.com'])])
 
       expect(detectCompetitorGains(current, previous, tracked)).toHaveLength(0)
@@ -139,7 +140,7 @@ describe('absence of an observation is not a negative observation', () => {
 
     it('does not report a competitor loss on a query whose CURRENT answer was not-used', () => {
       const previous = run('r1', [snap('q1', 'gemini', false, ['rival.com'])])
-      const current = run('r2', [{ ...snap('q1', 'gemini', false), retrievalStatus: 'not-used' }])
+      const current = run('r2', [{ ...snap('q1', 'gemini', false), retrievalStatus: RetrievalStatuses['not-used'] }])
 
       expect(detectCompetitorLosses(current, previous, tracked)).toHaveLength(0)
     })
@@ -167,7 +168,7 @@ describe('absence of an observation is not a negative observation', () => {
 
     it('does not report a regression when the current answer was written without web search', () => {
       const previous = run('r1', [snap('q1', 'gemini', true)])
-      const current = run('r2', [{ ...snap('q1', 'gemini', false), retrievalStatus: 'not-used' }])
+      const current = run('r2', [{ ...snap('q1', 'gemini', false), retrievalStatus: RetrievalStatuses['not-used'] }])
 
       expect(detectRegressions(current, previous)).toHaveLength(0)
     })
@@ -189,7 +190,7 @@ describe('absence of an observation is not a negative observation', () => {
     it('excludes rows where retrievalStatus is not-used', () => {
       const r = run('r1', [
         snap('q1', 'gemini', true),
-        { ...snap('q2', 'gemini', false), retrievalStatus: 'not-used' },
+        { ...snap('q2', 'gemini', false), retrievalStatus: RetrievalStatuses['not-used'] },
       ])
       expect(observedKeys(r, s => s.query)).toEqual(new Set(['q1']))
     })
@@ -284,5 +285,61 @@ describe('an answer whose citation was not measured is not a negative observatio
 
     expect(detectPersistentGaps(runs, 3)).toEqual([{ query: 'q1', streak: 3, threshold: 3 }])
     expect(detectPersistentGaps(runs, 4)).toEqual([])
+  })
+})
+
+describe('selectEligibleBaselineRun', () => {
+  it('selects the last eligible observation per (query, provider, location) and preserves its runId', () => {
+    const r1: RunData = {
+      runId: 'r1',
+      projectId: 'p',
+      completedAt: '2026-01-01T00:00:00Z',
+      location: 'florida',
+      snapshots: [
+        { query: 'q1', provider: 'gemini', cited: true, location: 'florida', retrievalStatus: RetrievalStatuses.used },
+        { query: 'q2', provider: 'gemini', cited: false, location: 'florida', retrievalStatus: RetrievalStatuses.used },
+      ],
+    }
+    const r2: RunData = {
+      runId: 'r2',
+      projectId: 'p',
+      completedAt: '2026-01-02T00:00:00Z',
+      location: 'florida',
+      snapshots: [
+        { query: 'q1', provider: 'gemini', cited: false, location: 'florida', retrievalStatus: RetrievalStatuses['not-used'] },
+        { query: 'q2', provider: 'gemini', cited: true, location: 'florida', retrievalStatus: RetrievalStatuses.used },
+        { query: 'q3', provider: 'local', cited: null, location: 'florida', retrievalStatus: RetrievalStatuses['not-applicable'] },
+      ],
+    }
+    const r2Michigan: RunData = {
+      runId: 'r2_mi',
+      projectId: 'p',
+      completedAt: '2026-01-02T01:00:00Z',
+      location: 'michigan',
+      snapshots: [
+        { query: 'q1', provider: 'gemini', cited: false, location: 'michigan', retrievalStatus: RetrievalStatuses.used },
+      ],
+    }
+    const r3: RunData = {
+      runId: 'r3',
+      projectId: 'p',
+      completedAt: '2026-01-03T00:00:00Z',
+      location: 'florida',
+      snapshots: [
+        { query: 'q1', provider: 'gemini', cited: false, location: 'florida', retrievalStatus: RetrievalStatuses.used },
+        { query: 'q2', provider: 'gemini', cited: false, location: 'florida', retrievalStatus: RetrievalStatuses.used },
+      ],
+    }
+
+    const baseline = selectEligibleBaselineRun(r3, [r1, r2, r2Michigan])
+    expect(baseline).not.toBeNull()
+    expect(baseline!.snapshots).toEqual([
+      { query: 'q1', provider: 'gemini', cited: true, location: 'florida', retrievalStatus: RetrievalStatuses.used, runId: 'r1' },
+      { query: 'q2', provider: 'gemini', cited: true, location: 'florida', retrievalStatus: RetrievalStatuses.used, runId: 'r2' },
+    ])
+    expect(detectRegressions(r3, baseline!)).toEqual([
+      { query: 'q1', provider: 'gemini', previousCitationUrl: undefined, currentRunId: 'r3', previousRunId: 'r1' },
+      { query: 'q2', provider: 'gemini', previousCitationUrl: undefined, currentRunId: 'r3', previousRunId: 'r2' },
+    ])
   })
 })

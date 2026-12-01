@@ -1,5 +1,5 @@
 import type { RunData, FirstCitation } from './types.js'
-import { observedKeys } from './observation-coverage.js'
+import { isCitationObservationEligible, observedKeys } from './observation-coverage.js'
 
 /**
  * A first-citation is a (query, provider) pair where the query had **no
@@ -8,6 +8,10 @@ import { observedKeys } from './observation-coverage.js'
  * query so the dashboard/CLI can show every provider that picked it up.
  */
 export function detectFirstCitations(currentRun: RunData, previousRun: RunData): FirstCitation[] {
+  if ((currentRun.location ?? null) !== (previousRun.location ?? null)) {
+    return []
+  }
+
   // "Had not been cited by any provider" is only knowable for a query the
   // baseline actually measured. A newly-added query, one every provider
   // errored on, or an answer written without web search (`not-used`), has no
@@ -16,13 +20,13 @@ export function detectFirstCitations(currentRun: RunData, previousRun: RunData):
   const previousObservedQueries = observedKeys(previousRun, snap => snap.query)
   const previousCitedQueries = new Set<string>()
   for (const snap of previousRun.snapshots) {
-    if (snap.cited === true) previousCitedQueries.add(snap.query)
+    if (isCitationObservationEligible(snap) && snap.cited === true) previousCitedQueries.add(snap.query)
   }
 
   const result: FirstCitation[] = []
   const seen = new Set<string>()
   for (const snap of currentRun.snapshots) {
-    if (snap.retrievalStatus === 'not-used' || snap.cited !== true) continue
+    if (!isCitationObservationEligible(snap) || snap.cited !== true) continue
     if (!previousObservedQueries.has(snap.query)) continue
     if (previousCitedQueries.has(snap.query)) continue
     const key = `${snap.query}:${snap.provider}`

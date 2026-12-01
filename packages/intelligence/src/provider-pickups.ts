@@ -1,5 +1,5 @@
 import type { RunData, ProviderPickup } from './types.js'
-import { observedKeys } from './observation-coverage.js'
+import { isCitationObservationEligible, observedKeys } from './observation-coverage.js'
 
 /**
  * A provider-pickup is a (query, provider) pair where:
@@ -11,6 +11,10 @@ import { observedKeys } from './observation-coverage.js'
  * no provider was citing the query previously).
  */
 export function detectProviderPickups(currentRun: RunData, previousRun: RunData): ProviderPickup[] {
+  if ((currentRun.location ?? null) !== (previousRun.location ?? null)) {
+    return []
+  }
+
   // "This provider STARTED citing" requires the baseline to have asked this
   // provider this query and been told no. If its call errored there is no row,
   // and no row is not a no. See `observation-coverage.ts`.
@@ -18,7 +22,7 @@ export function detectProviderPickups(currentRun: RunData, previousRun: RunData)
   const previousCitedQueries = new Set<string>()
   const previousCitedPairs = new Set<string>()
   for (const snap of previousRun.snapshots) {
-    if (snap.cited !== true) continue
+    if (!isCitationObservationEligible(snap) || snap.cited !== true) continue
     previousCitedQueries.add(snap.query)
     previousCitedPairs.add(`${snap.query}:${snap.provider}`)
   }
@@ -26,7 +30,7 @@ export function detectProviderPickups(currentRun: RunData, previousRun: RunData)
   const result: ProviderPickup[] = []
   const seen = new Set<string>()
   for (const snap of currentRun.snapshots) {
-    if (snap.cited !== true) continue
+    if (!isCitationObservationEligible(snap) || snap.cited !== true) continue
     if (!previousCitedQueries.has(snap.query)) continue
     const key = `${snap.query}:${snap.provider}`
     if (!previousObservedPairs.has(key)) continue

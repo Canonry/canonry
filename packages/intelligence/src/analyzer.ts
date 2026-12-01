@@ -7,6 +7,7 @@ import { detectCompetitorGains, detectCompetitorLosses } from './competitor-chan
 import { computeHealth, computeHealthTrend } from './health.js'
 import { analyzeCause } from './causes.js'
 import { generateInsights } from './insights.js'
+import { selectEligibleBaselineRun } from './observation-coverage.js'
 import type { RunData, AnalysisResult, CauseAnalysis } from './types.js'
 
 export interface AnalyzeRunsOptions {
@@ -14,8 +15,9 @@ export interface AnalyzeRunsOptions {
   trackedCompetitors?: readonly string[]
   /**
    * Optional run history (oldest → newest, including the current run).
-   * Required for persistent-gap detection. When omitted or shorter than the
-   * gap threshold, persistent-gap is skipped.
+   * Required for persistent-gap detection and used to look past skipped
+   * searches to each `(query, provider, location)` pair's last eligible
+   * observation when `previousRun` is not already a synthesized baseline.
    */
   history?: RunData[]
   /** Override the persistent-gap streak threshold. Default = 3. */
@@ -31,12 +33,18 @@ export function analyzeRuns(
   const history = opts.history ?? []
   const persistentGapThreshold = opts.persistentGapThreshold ?? PERSISTENT_GAP_THRESHOLD
 
-  const regressions = detectRegressions(currentRun, previousRun)
-  const gains = detectGains(currentRun, previousRun)
-  const firstCitations = detectFirstCitations(currentRun, previousRun)
-  const providerPickups = detectProviderPickups(currentRun, previousRun)
-  const competitorGains = detectCompetitorGains(currentRun, previousRun, { trackedCompetitors })
-  const competitorLosses = detectCompetitorLosses(currentRun, previousRun, { trackedCompetitors })
+  const priorHistory = history.filter(run => run.runId !== currentRun.runId)
+  const hasPreselectedBaseline = previousRun.snapshots.some(snap => snap.runId !== undefined)
+  const baselineRun = previousRun.runId !== currentRun.runId && priorHistory.length > 0 && !hasPreselectedBaseline
+    ? (selectEligibleBaselineRun(currentRun, priorHistory) ?? previousRun)
+    : previousRun
+
+  const regressions = detectRegressions(currentRun, baselineRun)
+  const gains = detectGains(currentRun, baselineRun)
+  const firstCitations = detectFirstCitations(currentRun, baselineRun)
+  const providerPickups = detectProviderPickups(currentRun, baselineRun)
+  const competitorGains = detectCompetitorGains(currentRun, baselineRun, { trackedCompetitors })
+  const competitorLosses = detectCompetitorLosses(currentRun, baselineRun, { trackedCompetitors })
   const persistentGaps = history.length >= persistentGapThreshold
     ? detectPersistentGaps(history, persistentGapThreshold)
     : []

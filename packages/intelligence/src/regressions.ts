@@ -1,4 +1,5 @@
 import type { RunData, Regression } from './types.js'
+import { isCitationObservationEligible } from './observation-coverage.js'
 import { snapshotKey } from './snapshot-key.js'
 
 export function detectRegressions(currentRun: RunData, previousRun: RunData): Regression[] {
@@ -12,25 +13,26 @@ export function detectRegressions(currentRun: RunData, previousRun: RunData): Re
   }
   const regressions: Regression[] = []
 
-  const previousCited = new Map<string, { citationUrl?: string }>()
+  const previousCited = new Map<string, { citationUrl?: string; runId: string }>()
   for (const snap of previousRun.snapshots) {
+    if (!isCitationObservationEligible(snap)) continue
     if (snap.cited === true) {
       previousCited.set(snapshotKey(snap), {
         citationUrl: snap.citationUrl,
+        runId: snap.runId ?? previousRun.runId,
       })
     }
   }
 
   for (const snap of currentRun.snapshots) {
-    // An answer written without a web search (`not-used`) cites nothing by
-    // construction, so it must not be counted as a lost citation (#1161).
-    if (snap.retrievalStatus === 'not-used') {
+    // A loss needs an eligible measured "not cited" now: unmeasured answers
+    // (`cited === null`) and answers written without web search (`not-used`)
+    // are not observations of a lost citation (#1161).
+    if (!isCitationObservationEligible(snap)) {
       continue
     }
 
     const key = snapshotKey(snap)
-    // A loss needs a measured "not cited" now. An answer whose engine returns
-    // no sources (`cited === null`) observed nothing about citation.
     if (snap.cited === false && previousCited.has(key)) {
       const prev = previousCited.get(key)!
       regressions.push({
@@ -38,7 +40,7 @@ export function detectRegressions(currentRun: RunData, previousRun: RunData): Re
         provider: snap.provider,
         previousCitationUrl: prev.citationUrl,
         currentRunId: currentRun.runId,
-        previousRunId: previousRun.runId,
+        previousRunId: prev.runId,
       })
     }
   }

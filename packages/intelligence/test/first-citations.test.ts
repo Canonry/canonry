@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { RetrievalStatuses } from '@canonry/canonry-contracts'
 import { detectFirstCitations } from '../src/first-citations.js'
 import type { RunData } from '../src/types.js'
 
@@ -27,7 +28,7 @@ describe('detectFirstCitations', () => {
 
   it('does NOT flag a query whose previous answer was written without web search', () => {
     const prev = makeRun('r1', [
-      { query: 'k1', provider: 'gemini', cited: false, retrievalStatus: 'not-used' },
+      { query: 'k1', provider: 'gemini', cited: false, retrievalStatus: RetrievalStatuses['not-used'] },
     ])
     const curr = makeRun('r2', [
       { query: 'k1', provider: 'gemini', cited: true, citationUrl: 'https://a.com' },

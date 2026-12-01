@@ -1,5 +1,5 @@
 import type { RunData, Gain } from './types.js'
-import { observedKeys } from './observation-coverage.js'
+import { isCitationObservationEligible, observedKeys } from './observation-coverage.js'
 import { snapshotKey } from './snapshot-key.js'
 
 export function detectGains(currentRun: RunData, previousRun: RunData): Gain[] {
@@ -18,13 +18,13 @@ export function detectGains(currentRun: RunData, previousRun: RunData): Gain[] {
 
   const previousCited = new Set<string>()
   for (const snap of previousRun.snapshots) {
-    if (snap.cited === true) {
+    if (isCitationObservationEligible(snap) && snap.cited === true) {
       previousCited.add(snapshotKey(snap))
     }
   }
 
   for (const snap of currentRun.snapshots) {
-    if (snap.retrievalStatus === 'not-used') {
+    if (!isCitationObservationEligible(snap)) {
       continue
     }
 
