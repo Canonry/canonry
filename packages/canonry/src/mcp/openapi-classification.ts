@@ -276,7 +276,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/google/properties': 'included',
   'PUT /api/v1/projects/{name}/google/connections/{type}/property': 'included',
   'PUT /api/v1/projects/{name}/google/connections/{type}/sitemap': 'deferred',
-  'POST /api/v1/projects/{name}/google/gsc/sync': 'deferred',
+  'POST /api/v1/projects/{name}/google/gsc/sync': 'included',
   'GET /api/v1/projects/{name}/google/gsc/performance': 'included',
   'GET /api/v1/projects/{name}/google/gsc/performance/daily': 'included',
   'GET /api/v1/projects/{name}/google/gsc/top-pages': 'included',

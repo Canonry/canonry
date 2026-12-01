@@ -108,6 +108,8 @@ uses the saved Settings key. Cloud Run reuses a credential bound to the exact
 target or returns the dashboard form for private setup. Keep help filtered
 to the caller's catalog and keep account credentials out of agent prompts.
 
+`canonry_gsc_sync` mirrors `google sync --wait`: `POST /google/gsc/sync` only queues the run, so the tool polls `GET /runs/{id}` for up to 10 minutes and returns the finished run, whose `syncSummary` (type `gsc`, written by `executeGscSync` on completion) says what was stored. A failed or unfinished run is the CLI's `GOOGLE_SYNC_FAILED` / `GOOGLE_SYNC_TIMEOUT`. Like the GA4 and Bing syncs, it is a write that built-in Aero keeps.
+
 `canonry dashboard reset-password` has no MCP tool and no API route to classify. It edits the local `config.yaml` and exists for an operator who cannot sign in; reopening first-run setup is a root action on the host. Do not add a tool or a route for it: agents tell the operator to run the CLI.
 
 `canonry_provider_test` mirrors `settings provider test` and `POST /settings/providers/{name}/test`: explicit operator approval, install administrator authority and `settings.write`. It runs one saved connection's healthcheck against the provider (it spends, usually a few tokens) and returns the result DTO; a failed check is `ok: false`, never a tool error. It accepts no credentials and changes no settings. Read-only and stored-only catalogs and native Aero exclude it.

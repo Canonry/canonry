@@ -1008,8 +1008,13 @@ cnry google submit-sitemap <project> --all              # prefer sitemap indexes
 cnry google submit-sitemap <project> --all-files        # include top-level files and index children (batched by 50)
 cnry google discover-sitemaps <project> --wait         # auto-discover and inspect
 
-cnry google sync <project>                             # sync GSC data
+cnry google sync <project>                             # sync GSC data; MCP: canonry_gsc_sync (gsc toolkit)
 cnry google sync <project> --days 30 --full --wait     # full sync with wait
+# `canonry_gsc_sync` takes `days` (1-180) or `full: true` and waits like --wait.
+# It returns the finished run; `syncSummary` holds what the sync stored:
+# startDate, endDate, days, searchRows, dailyTotals, queryTotals, sitemaps
+# (null when the list could not be read), dataThroughDate. The same summary is
+# on the run (`cnry run show <id> --format json`).
 # `--full` re-fetches 480 days (GSC's 16-month retention ceiling) and is also the
 # BACKFILL path: it repopulates the accurate per-query totals (`dimensions:
 # ['date','query']`, no `page` fan-out) and the property daily totals for the

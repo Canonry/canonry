@@ -130,6 +130,7 @@ const expectedToolNames = [
   'canonry_gsc_connect',
   'canonry_gsc_properties',
   'canonry_gsc_set_property',
+  'canonry_gsc_sync',
   'canonry_gsc_performance',
   'canonry_gsc_performance_daily',
   'canonry_gsc_top_pages',
@@ -928,7 +929,7 @@ describe('MCP tool registry', () => {
     // 66 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
     expect(counts.get('monitoring')).toBe(84)
     expect(counts.get('setup')).toBe(76)
-    expect(counts.get('gsc')).toBe(14)
+    expect(counts.get('gsc')).toBe(15)
     expect(counts.get('ga')).toBe(17)
     expect(counts.get('gbp')).toBe(18)
     expect(counts.get('ads')).toBe(26)
