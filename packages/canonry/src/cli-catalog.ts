@@ -336,6 +336,8 @@ export function renderTopLevelHelp(catalog: CliCatalogDto): string {
     '  --format text         Human-readable text. The default at a terminal',
     '                        CANONRY_FORMAT=json|jsonl|text sets the default. Help, init, serve, demo,',
     '                        export, mcp config and get print text unless --format is passed',
+    '  --fields <paths>      Print only these JSON fields: --fields id,status or rows.query.',
+    '                        Implies JSON. Paging fields (total, nextCursor) are always kept',
     '  --dry-run             Preview commands that support it',
     '  --stored-only         Refuse provider and write operations',
     '  --access <mode>       Filter help/catalog by stored, live, or write access',

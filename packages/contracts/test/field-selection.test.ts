@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest'
+import {
+  assertFieldPaths,
+  FieldSelectionError,
+  LIST_COMPLETENESS_KEYS,
+  parseFieldSelection,
+  pickFields,
+  type FieldPath,
+} from '../src/field-selection.js'
+
+/** A cursor-paged envelope as list reads return it: rows plus the fields that say more exist. */
+const page = {
+  project: 'demo',
+  rows: [
+    { query: 'emergency dentist near me', mentioned: 3, checked: 4, providers: [{ provider: 'openai', mentioned: true }] },
+    { query: 'teeth whitening cost', mentioned: 0, checked: 4, providers: [{ provider: 'gemini', mentioned: false }], note: 'no answer text' },
+  ],
+  total: 120,
+  nextCursor: 'opaque-next',
+  truncated: false,
+}
+
+function select(value: unknown, spec: string, keep?: readonly string[]): unknown {
+  const paths = parseFieldSelection(spec)
+  assertFieldPaths(value, paths)
+  return pickFields(value, paths, { keep })
+}
+
+describe('parseFieldSelection', () => {
+  it('splits commas and dots, trims spaces, and skips blank entries', () => {
+    expect(parseFieldSelection(' id, rows.query ,, status ')).toEqual([['id'], ['rows', 'query'], ['status']])
+  })
+
+  it.each(['a..b', '.a', 'rows.', 'rows. .query'])('refuses %j, whose path has an empty segment', spec => {
+    expect(() => parseFieldSelection(spec)).toThrow(FieldSelectionError)
+    expect(() => parseFieldSelection(spec)).toThrow('Join field names with dots')
+  })
+
+  it.each(['', ' ', ',', ' , '])('refuses %j, which names no field', spec => {
+    expect(() => parseFieldSelection(spec)).toThrow('No field named')
+  })
+})
+
+describe('pickFields', () => {
+  it('keeps only the selected keys of an object, in the order asked', () => {
+    expect(select({ id: 'r1', status: 'completed', kind: 'answer-visibility' }, 'status,id')).toEqual({ status: 'completed', id: 'r1' })
+    expect(Object.keys(select({ id: 'r1', status: 'completed' }, 'status,id') as object)).toEqual(['status', 'id'])
+  })
+
+  it('applies a path to every element of a top-level list', () => {
+    const runs = [{ id: 'r1', status: 'completed', createdAt: '2026-11-30' }, { id: 'r2', status: 'failed', createdAt: '2026-12-01' }]
+    expect(select(runs, 'id,status')).toEqual([{ id: 'r1', status: 'completed' }, { id: 'r2', status: 'failed' }])
+  })
+
+  it('opens lists inside an envelope, at any depth', () => {
+    expect(select(page, 'rows.query,rows.providers.provider')).toEqual({
+      rows: [
+        { query: 'emergency dentist near me', providers: [{ provider: 'openai' }] },
+        { query: 'teeth whitening cost', providers: [{ provider: 'gemini' }] },
+      ],
+    })
+  })
+
+  it('keeps the whole value when a path ends on it, and a shorter path wins over a longer one', () => {
+    expect(select(page, 'rows.providers')).toEqual({ rows: page.rows.map(row => ({ providers: row.providers })) })
+    expect(select(page, 'rows.query,rows')).toEqual({ rows: page.rows })
+    expect(select(page, 'rows,rows.query')).toEqual({ rows: page.rows })
+  })
+
+  it('leaves a key out of the rows that lack it instead of inventing a value', () => {
+    expect(select(page, 'rows.note')).toEqual({ rows: [{}, { note: 'no answer text' }] })
+  })
+
+  it('keeps null and other non-object values a path runs into', () => {
+    const value = { owner: null, rows: [{ meta: null }, { meta: { by: 'api' } }] }
+    expect(select(value, 'owner.name,rows.meta.by')).toEqual({ owner: null, rows: [{ meta: null }, { meta: { by: 'api' } }] })
+  })
+
+  it('keeps the list-completeness keys of a top-level envelope, never of nested objects', () => {
+    const nested = { summary: { total: 9, rows: [] }, total: 120, nextCursor: null }
+    expect(select(page, 'rows.query', LIST_COMPLETENESS_KEYS)).toEqual({
+      rows: [{ query: 'emergency dentist near me' }, { query: 'teeth whitening cost' }],
+      total: 120,
+      truncated: false,
+      nextCursor: 'opaque-next',
+    })
+    // A null cursor is a fact (no next page) and survives; a key the envelope lacks is not invented.
+    expect(select(nested, 'summary.rows', LIST_COMPLETENESS_KEYS)).toEqual({ summary: { rows: [] }, total: 120, nextCursor: null })
+  })
+
+  it('never changes a selected value', () => {
+    const paths: FieldPath[] = [['project'], ['rows', 'checked'], ['rows', 'providers', 'mentioned'], ['total']]
+    const picked = pickFields(page, paths) as typeof page
+    expect(picked.project).toBe(page.project)
+    expect(picked.total).toBe(page.total)
+    expect(picked.rows.map(row => row.checked)).toEqual(page.rows.map(row => row.checked))
+    expect(picked.rows.map(row => row.providers.map(p => p.mentioned))).toEqual([[true], [false]])
+    // The input is not mutated.
+    expect(page.rows[0]).toHaveProperty('mentioned', 3)
+  })
+
+  it('keeps a "__proto__" key as data instead of setting a prototype', () => {
+    const value = JSON.parse('{"__proto__":{"polluted":true},"a":1}') as unknown
+    const picked = select(value, '__proto__') as Record<string, unknown>
+    expect(Object.getPrototypeOf(picked)).toBe(Object.prototype)
+    expect(JSON.stringify(picked)).toBe('{"__proto__":{"polluted":true}}')
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+})
+
+describe('assertFieldPaths', () => {
+  it('names an unknown top-level field and lists the fields that exist', () => {
+    let error: unknown
+    try {
+      assertFieldPaths(page, parseFieldSelection('rows.query,totl'))
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(FieldSelectionError)
+    expect(error).toMatchObject({
+      field: 'totl',
+      available: ['nextCursor', 'project', 'rows', 'total', 'truncated'],
+      message: 'Unknown field "totl". Fields: nextCursor, project, rows, total, truncated',
+    })
+  })
+
+  it('names an unknown nested field with the fields of every row at that level', () => {
+    expect(() => assertFieldPaths(page, parseFieldSelection('rows.qury'))).toThrow(
+      'Unknown field "rows.qury". Fields under rows: checked, mentioned, note, providers, query',
+    )
+  })
+
+  it('accepts a field that only some rows carry', () => {
+    expect(() => assertFieldPaths(page, parseFieldSelection('rows.note'))).not.toThrow()
+  })
+
+  it('cannot check a level with no object in it, so the path passes', () => {
+    expect(() => assertFieldPaths({ rows: [] }, parseFieldSelection('rows.query'))).not.toThrow()
+    expect(() => assertFieldPaths([], parseFieldSelection('id'))).not.toThrow()
+    expect(() => assertFieldPaths({ owner: null }, parseFieldSelection('owner.name'))).not.toThrow()
+  })
+
+  it('still refuses the first segment when the document is an object', () => {
+    expect(() => assertFieldPaths({ rows: [] }, parseFieldSelection('row.query'))).toThrow('Unknown field "row". Fields: rows')
+  })
+
+  it('skips paths that start with an exempt key', () => {
+    expect(() => assertFieldPaths([{ url: 'https://example.com/' }], parseFieldSelection('url,kind,nextCursor'), { exempt: ['kind', 'nextCursor'] })).not.toThrow()
+    expect(() => assertFieldPaths([{ url: 'https://example.com/' }], parseFieldSelection('url,kind'))).toThrow('Unknown field "kind"')
+  })
+})

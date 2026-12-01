@@ -116,6 +116,7 @@ export function findCommandSpec(args: readonly string[], specs: readonly CliComm
 
 export const CLI_GLOBAL_OPTIONS: ParseArgsOptionsConfig = {
   format: { type: 'string' },
+  fields: { type: 'string' },
   'dry-run': { type: 'boolean' },
   trace: { type: 'boolean' },
   access: { type: 'string' },
@@ -139,11 +140,13 @@ function validateAccessFilter(value: string | undefined): asserts value is Opera
 }
 
 /**
- * An explicit `--format` wins, unless it names the file the command writes;
- * otherwise the call's format, or text for a command that keeps it.
+ * An explicit `--format` wins, unless it names the file the command writes.
+ * `--fields` asks for JSON, so it beats a command's text default; otherwise
+ * the call's format, or text for a command that keeps it.
  */
-function commandFormat(spec: CliCommandSpec, value: CliValue, fallbackFormat: CliFormat): CliFormat {
-  if (!spec.fileFormats && isCliOutputFormat(value)) return value
+function commandFormat(spec: CliCommandSpec, values: CliValues, fallbackFormat: CliFormat): CliFormat {
+  if (!spec.fileFormats && isCliOutputFormat(values.format)) return values.format
+  if (values.fields !== undefined) return fallbackFormat === 'text' ? 'json' : fallbackFormat
   return spec.textByDefault ? 'text' : fallbackFormat
 }
 
@@ -342,7 +345,7 @@ export async function dispatchRegisteredCommand(
     )
   }
 
-  const format = commandFormat(spec, values.format, fallbackFormat)
+  const format = commandFormat(spec, values, fallbackFormat)
   if (spec.windows || spec.windowAliases) {
     const selection = readWindowOptions({ positionals, values, format, dryRun: dryRunRequested }, { allowed: spec.windows, aliases: spec.windowAliases, command: commandId(spec), usage: commandUsage(spec) })
     values.window = selection.window
