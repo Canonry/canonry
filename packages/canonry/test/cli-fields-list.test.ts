@@ -6,11 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockListRuns = vi.fn()
 const mockCrawlPages = vi.fn()
+const mockCreateApiKey = vi.fn()
+const mockDoctor = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     listRuns: mockListRuns,
     getTechnicalAeoCrawlPages: mockCrawlPages,
+    createApiKey: mockCreateApiKey,
+    getDoctor: mockDoctor,
+    getProjectDoctor: mockDoctor,
   }),
 }))
 
@@ -105,6 +110,40 @@ describe('--fields on list commands', () => {
       { url: 'https://example.com/', indexable: true },
       { url: 'https://example.com/pricing', indexable: false },
     ])
+  })
+
+  it('accepts a field only the header has, and a typo prints nothing at all, header included', async () => {
+    const headerOnly = await cli(['technical-aeo', 'crawl-pages', 'demo', '--format', 'jsonl', '--fields', 'inventorySummary'])
+    expect(headerOnly.exitCode).toBe(0)
+    expect(headerOnly.stdout.map(line => JSON.parse(line))).toEqual([
+      { kind: 'technical-aeo-crawl-pages-header', inventorySummary: { pages: 1000, indexable: 812 }, total: 1000, nextCursor: 'page-2' },
+      {},
+      {},
+    ])
+
+    const typo = await cli(['technical-aeo', 'crawl-pages', 'demo', '--format', 'jsonl', '--fields', 'urll'])
+    expect(typo.exitCode).toBe(1)
+    expect(typo.stdout).toEqual([])
+    expect(JSON.parse(typo.stderr).error).toMatchObject({ code: 'CLI_USAGE_ERROR', details: { field: 'urll' } })
+  })
+
+  it('refuses --fields on a write before anything is written, so a one-time result is never lost', async () => {
+    const result = await cli(['key', 'create', '--name', 'agent', '--fields', 'typo'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toEqual([])
+    expect(mockCreateApiKey).not.toHaveBeenCalled()
+    expect(JSON.parse(result.stderr).error).toEqual({
+      code: 'CLI_USAGE_ERROR',
+      message: '--fields works only on commands that read stored data; "key create" changes state, so it prints its whole result. Drop --fields.',
+      details: { option: 'fields', command: 'key.create', access: 'write' },
+    })
+  })
+
+  it('refuses --fields on a live provider read before the call is made', async () => {
+    const result = await cli(['doctor', '--fields', 'checks.id'])
+    expect(result.exitCode).toBe(1)
+    expect(mockDoctor).not.toHaveBeenCalled()
+    expect(JSON.parse(result.stderr).error).toMatchObject({ code: 'CLI_USAGE_ERROR', details: { option: 'fields', command: 'doctor', access: 'live' } })
   })
 
   it('refuses a field no run has, lists the fields that exist, and prints nothing', async () => {

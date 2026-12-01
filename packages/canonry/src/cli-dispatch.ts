@@ -334,6 +334,18 @@ export async function dispatchRegisteredCommand(
     }
   }
 
+  // --fields can only be checked against the response, so on a write or a
+  // provider call a typo would surface after the work was done, and a field
+  // error must never cost the result (a key shown once, a paid read).
+  if (values.fields !== undefined && access !== OperationAccesses.stored) {
+    const what = access === OperationAccesses.write ? 'changes state' : 'calls a provider'
+    const message = `--fields works only on commands that read stored data; "${spec.path.join(' ')}" ${what}, so it prints its whole result. Drop --fields.`
+    throw usageError(`Error: ${message}`, {
+      message,
+      details: { option: 'fields', command: commandId(spec), access },
+    })
+  }
+
   if (dryRunRequested && !spec.supportsDryRun) {
     throw usageError(
       `Command "${spec.path.join(' ')}" does not support --dry-run. Either drop the flag, or run a different command that supports preview mode (e.g. ` +

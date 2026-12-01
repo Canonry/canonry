@@ -3,7 +3,7 @@ import { OperationAccesses } from '@canonry/canonry-contracts'
 import { dispatchRegisteredCommand, type CliCommandSpec } from '../src/cli-dispatch.js'
 import { CliError } from '../src/cli-error.js'
 import { resolveCliFormat, resolveFieldSelection } from '../src/cli-format.js'
-import { emitJsonl, printJson, printJsonLine, withFieldSelection } from '../src/cli-output.js'
+import { emitJsonl, emitJsonlPage, printJson, printJsonLine, withFieldSelection } from '../src/cli-output.js'
 import { FIELDS_NOT_APPLIED_NOTICE } from '../src/cli.js'
 import { invokeCli } from './cli-test-utils.js'
 
@@ -118,10 +118,9 @@ describe('the JSON helpers under a selection', () => {
     ]
     const out = captureOutput()
     try {
-      await withFieldSelection([['url'], ['score']], async () => {
-        emitJsonl([header])
-        emitJsonl(rows)
-      })
+      await withFieldSelection([['url'], ['score']], async () => emitJsonlPage(header, rows))
+      // A field only the header has is valid too: the rows keep nothing, the header keeps it.
+      await withFieldSelection([['inventorySummary']], async () => emitJsonlPage(header, rows))
     } finally {
       out.restore()
     }
@@ -129,7 +128,22 @@ describe('the JSON helpers under a selection', () => {
       { kind: 'technical-aeo-crawl-pages-header', total: 2, nextCursor: null },
       { url: 'https://example.com/', score: 91 },
       { url: 'https://example.com/about', score: 74 },
+      { kind: 'technical-aeo-crawl-pages-header', total: 2, nextCursor: null, inventorySummary: { pages: 2 } },
+      {},
+      {},
     ])
+  })
+
+  it('writes nothing at all when a field is unknown to the header and every row', async () => {
+    const header = { kind: 'site-health-changes-header', fromRunId: 'run-1', toRunId: 'run-2', nextCursor: 'next' }
+    const out = captureOutput()
+    try {
+      await expect(withFieldSelection([['scroe']], async () => emitJsonlPage(header, [{ url: 'https://example.com/', change: 'added' }])))
+        .rejects.toThrow('Unknown field "scroe". Fields: change, fromRunId, kind, nextCursor, toRunId, url')
+    } finally {
+      out.restore()
+    }
+    expect(out.lines()).toEqual([])
   })
 
   it('refuses an unknown field before anything is printed, and names the fields that exist', async () => {
@@ -151,14 +165,17 @@ describe('the JSON helpers under a selection', () => {
     })
   })
 
-  it('checks JSONL fields against the rows, not the header', async () => {
+  it('checks a plain JSONL list against its rows, and passes what an empty list cannot show', async () => {
     const out = captureOutput()
     try {
       await expect(withFieldSelection([['nope']], async () => emitJsonl([{ url: 'https://example.com/' }]))).rejects.toThrow('Unknown field "nope". Fields: url')
+      // A row's own kind (a run's kind) is data: it is checked and trimmed like any field.
+      await withFieldSelection([['id']], async () => emitJsonl([{ id: 'run-1', kind: 'answer-visibility' }]))
+      await withFieldSelection([['nope']], async () => emitJsonl([]))
     } finally {
       out.restore()
     }
-    expect(out.lines()).toEqual([])
+    expect(out.lines()).toEqual(['{"id":"run-1"}'])
   })
 
   it('reports nothing applied when the body printed JSON some other way, and leaves output alone outside a selection', async () => {

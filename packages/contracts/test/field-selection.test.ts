@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   assertFieldPaths,
+  assertPageFieldPaths,
   FieldSelectionError,
   LIST_COMPLETENESS_KEYS,
   parseFieldSelection,
@@ -147,5 +148,46 @@ describe('assertFieldPaths', () => {
   it('skips paths that start with an exempt key', () => {
     expect(() => assertFieldPaths([{ url: 'https://example.com/' }], parseFieldSelection('url,kind,nextCursor'), { exempt: ['kind', 'nextCursor'] })).not.toThrow()
     expect(() => assertFieldPaths([{ url: 'https://example.com/' }], parseFieldSelection('url,kind'))).toThrow('Unknown field "kind"')
+  })
+})
+
+describe('paths into values that have no fields', () => {
+  it('refuses a path that runs into a string, a number or a boolean', () => {
+    const runs = [{ id: 'run-1', attempts: 2, done: true }, { id: 'run-2', attempts: 1, done: false }]
+    expect(() => assertFieldPaths(runs, parseFieldSelection('id.typo'))).toThrow('Unknown field "id.typo": id is a string, which has no fields')
+    expect(() => assertFieldPaths(runs, parseFieldSelection('attempts.count'))).toThrow('attempts is a number')
+    expect(() => assertFieldPaths(runs, parseFieldSelection('done.at'))).toThrow('done is a boolean')
+    expect(() => assertFieldPaths({ tags: ['a', 'b'] }, parseFieldSelection('tags.name'))).toThrow('tags is a string')
+    expect(() => assertFieldPaths('completed', parseFieldSelection('status'))).toThrow('Unknown field "status": this output is a string, which has no fields')
+  })
+
+  it('still accepts what it cannot see: an empty list, null, or a level where some rows hold an object', () => {
+    expect(() => assertFieldPaths({ owner: null, rows: [] }, parseFieldSelection('owner.name,rows.query'))).not.toThrow()
+    expect(() => assertFieldPaths({ rows: [{ meta: 'none' }, { meta: { by: 'api' } }] }, parseFieldSelection('rows.meta.by'))).not.toThrow()
+  })
+})
+
+describe('paging fields a trimmed envelope keeps', () => {
+  it.each(['nextPageToken', 'totalEstimate', 'returned', 'nextCursor', 'truncated'])('keeps %s when present', key => {
+    const envelope = { posts: [{ name: 'post-1', summary: 'Open late' }], [key]: key === 'truncated' ? true : 'x' }
+    expect(pickFields(envelope, parseFieldSelection('posts.name'), { keep: LIST_COMPLETENESS_KEYS })).toEqual({ posts: [{ name: 'post-1' }], [key]: envelope[key as keyof typeof envelope] })
+  })
+})
+
+describe('assertPageFieldPaths', () => {
+  const header = { kind: 'crawl-pages-header', runId: 'run-9', inventorySummary: { pages: 2 }, total: 2, nextCursor: null }
+  const rows = [{ url: 'https://example.com/', score: 91 }, { url: 'https://example.com/about', score: 74 }]
+
+  it('accepts a field the header has and a field a row has', () => {
+    expect(() => assertPageFieldPaths(header, rows, parseFieldSelection('inventorySummary,url'))).not.toThrow()
+  })
+
+  it('refuses a field neither has, listing the fields of both', () => {
+    expect(() => assertPageFieldPaths(header, rows, parseFieldSelection('scroe'))).toThrow('Unknown field "scroe". Fields: inventorySummary, kind, nextCursor, runId, score, total, url')
+  })
+
+  it('with no rows, checks only what the header has and lets a row field pass unseen', () => {
+    expect(() => assertPageFieldPaths(header, [], parseFieldSelection('url'))).not.toThrow()
+    expect(() => assertPageFieldPaths(header, [], parseFieldSelection('inventorySummary.typo'))).toThrow('Unknown field "inventorySummary.typo"')
   })
 })

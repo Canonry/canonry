@@ -1,5 +1,6 @@
 import {
   assertFieldPaths,
+  assertPageFieldPaths,
   FieldSelectionError,
   LIST_COMPLETENESS_KEYS,
   pickFields,
@@ -25,8 +26,23 @@ import { usageError, type CliFormat } from './cli-error.js'
  * "no records" and "failure" stay distinguishable.
  */
 export function emitJsonl(records: Iterable<unknown>): void {
+  writeJsonlLines(selectRows([...records]))
+}
+
+/**
+ * Emit a JSONL page: one header line that describes the stream (its `kind`,
+ * the run, the paging fields) and then the rows, in one write. Use it, not
+ * two `emitJsonl` calls, whenever a stream opens with a header: `--fields` is
+ * checked against the header and the rows together before anything prints,
+ * and the header keeps its `kind` and paging fields.
+ */
+export function emitJsonlPage(header: Record<string, unknown>, rows: readonly unknown[]): void {
+  writeJsonlLines(selectPage(header, rows))
+}
+
+function writeJsonlLines(records: readonly unknown[]): void {
   let out = ''
-  for (const record of selectLines([...records])) {
+  for (const record of records) {
     out += `${JSON.stringify(record)}\n`
   }
   if (out) process.stdout.write(out)
@@ -102,13 +118,6 @@ export async function withFieldSelection<T>(
 /** A JSONL header line keeps what it is and the fields that say whether more rows exist. */
 const JSONL_HEADER_KEEP: readonly string[] = ['kind', ...LIST_COMPLETENESS_KEYS]
 
-/** A JSONL stream may open with a header line whose `kind` ends in `-header`; the records after it are rows. */
-function isJsonlHeader(record: unknown): boolean {
-  if (typeof record !== 'object' || record === null || Array.isArray(record)) return false
-  const kind = (record as { kind?: unknown }).kind
-  return typeof kind === 'string' && kind.endsWith('-header')
-}
-
 function refuseUnknownFields(check: () => void): void {
   try {
     check()
@@ -131,17 +140,24 @@ function selectDocument(value: unknown): unknown {
 }
 
 /**
- * JSONL records: each line is trimmed on its own, and fields are checked
- * against the rows. A header line is trimmed without a check, since the
- * fields an agent asks for are usually row fields, and keeps its `kind` and
- * paging fields. A call that prints only a header cannot check anything. A
- * row keeps only what was asked: its own `kind`, where it has one, is data
- * (a run's kind), not a line type.
+ * JSONL rows: each line is trimmed on its own and keeps only what was asked
+ * (a row's own `kind`, where it has one, is data such as a run's kind).
+ * Fields are checked against all the rows before anything prints; with no
+ * rows there is nothing to check them against, so they pass.
  */
-function selectLines(records: readonly unknown[]): readonly unknown[] {
+function selectRows(rows: readonly unknown[]): readonly unknown[] {
   const active = activeFieldSelection
-  if (!active) return records
+  if (!active) return rows
   active.applied = true
-  refuseUnknownFields(() => assertFieldPaths(records.filter(record => !isJsonlHeader(record)), active.paths, { exempt: JSONL_HEADER_KEEP }))
-  return records.map(record => (isJsonlHeader(record) ? pickFields(record, active.paths, { keep: JSONL_HEADER_KEEP }) : pickFields(record, active.paths)))
+  refuseUnknownFields(() => assertFieldPaths(rows, active.paths))
+  return rows.map(row => pickFields(row, active.paths))
+}
+
+/** A header and its rows: checked together (`assertPageFieldPaths`), then trimmed, the header keeping its kind and paging fields. */
+function selectPage(header: Record<string, unknown>, rows: readonly unknown[]): readonly unknown[] {
+  const active = activeFieldSelection
+  if (!active) return [header, ...rows]
+  active.applied = true
+  refuseUnknownFields(() => assertPageFieldPaths(header, rows, active.paths))
+  return [pickFields(header, active.paths, { keep: JSONL_HEADER_KEEP }), ...rows.map(row => pickFields(row, active.paths))]
 }

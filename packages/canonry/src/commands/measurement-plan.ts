@@ -42,7 +42,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { z } from 'zod'
 import { isMachineFormat, systemError } from '../cli-error.js'
-import { emitJsonl, printJson } from '../cli-output.js'
+import { emitJsonlPage, printJson } from '../cli-output.js'
 import { createApiClient } from '../client.js'
 import { measurementDraftOperationSchema, runMeasurementDraftAction } from '../measurement-draft-actions.js'
 
@@ -149,8 +149,7 @@ function emitAdvancedMeasurementJsonl(operation: AdvancedMeasurementOperation, r
   for (const [key, value] of Object.entries(envelope)) {
     if (key !== collectionKey) context[key] = value
   }
-  emitJsonl([{ kind: 'measurement-advanced-header', operation, ...context }])
-  emitJsonl(candidateRows.map(row => row as unknown))
+  emitJsonlPage({ kind: 'measurement-advanced-header', operation, ...context }, candidateRows)
   return true
 }
 
@@ -610,7 +609,7 @@ export async function showMeasurementPropertyEvidence(
     // with no evidence, drops the run and cursor a consumer needs to page, and
     // — now that a row can be a URL or a whole answer — cannot say what it is
     // streaming. The header line carries all three; the rows follow unchanged.
-    emitJsonl([{
+    emitJsonlPage({
       kind: 'measurement-property-evidence-header' as const,
       shape: page.shape,
       property: response.property,
@@ -618,8 +617,7 @@ export async function showMeasurementPropertyEvidence(
       measurement: response.measurement,
       totalEstimate: page.totalEstimate ?? null,
       nextCursor: page.nextCursor ?? null,
-    }])
-    emitJsonl(page.items)
+    }, page.items)
     return
   }
   if (opts.format === 'json') {
