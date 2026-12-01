@@ -305,10 +305,11 @@ export const webAnalyticsAiReferralsResponseSchema = z.object({
   targetKey: z.string().nullable(),
   attribution: webAnalyticsAttributionSchema,
   /**
-   * With `url-matchers`: AI referrals on the complete days whose page names no
-   * host or is a bucket (`(other)`, `(not set)`), so no URL matcher can test
-   * them. Some may be the Property's, so its count is a lower bound when this
-   * is above zero. Null with `connection`.
+   * With `url-matchers`: AI referrals on the complete days that may be the
+   * Property's but cannot be attributed to it: the page names no host or is a
+   * bucket (`(other)`, `(not set)`), or several Properties' URL matchers tie
+   * on it. The Property's count is a lower bound when this is above zero.
+   * Null with `connection`.
    */
   unattributedAiReferrals: count.nullable(),
   displayName: z.string(),
