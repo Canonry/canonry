@@ -51,6 +51,11 @@ const hostedFeedback = {
 }
 
 it('shows each note only to readers who can act on it', () => {
+  const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
+  expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.128.0', reader)).not.toContainEqual(setup)
+  }
   // Hosted customers have no CLI, so their note names only the agent.
   expect(availableReleaseNotes('7.122.0', { ...operator, whatsNewOnly: true })).toEqual([hostedFeedback, discord])
   // Sending feedback needs write authority.
