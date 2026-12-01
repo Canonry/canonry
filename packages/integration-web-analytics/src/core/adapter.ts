@@ -20,7 +20,8 @@ import type {
 function createContext(descriptor: WebAnalyticsProviderDescriptor, options: WebAnalyticsTransportOptions): { context: WebAnalyticsRequestContext; requests: () => number } {
   let requests = 0
   const context: WebAnalyticsRequestContext = {
-    getJson: (request) => {
+    getJson: async (request) => {
+      options.beforeRequest?.()
       requests += 1
       return getJson(descriptor.displayName, request, options)
     },

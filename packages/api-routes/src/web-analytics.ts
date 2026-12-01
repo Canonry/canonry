@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals, type DatabaseClient } from '@canonry/canonry-db'
 import {
@@ -24,6 +24,7 @@ import {
   quotaExceeded,
   resolveDateRange,
   roundRatio,
+  runCancelled,
   shareOf,
   shiftIsoCalendarDate,
   inclusiveDayCount,
@@ -149,6 +150,20 @@ function providerFailure(provider: WebAnalyticsProviderDefinition, err: unknown,
   }
   return providerError(`${context}: ${describeError(err)}`, { provider: provider.descriptor.id })
 }
+
+/**
+ * A sync that lost the right to write: its run was cancelled, or a newer sync
+ * of the same connection started after it. It stores nothing.
+ */
+class SyncStopped extends Error {
+  constructor(readonly reason: 'cancelled' | 'superseded', readonly supersededBy?: string) {
+    super(reason === 'superseded' ? `superseded by run ${supersededBy}` : 'run cancelled')
+    this.name = 'SyncStopped'
+  }
+}
+
+/** Run states that still own, or already wrote, a connection's rows. */
+const LIVE_RUN_STATUSES = [RunStatuses.queued, RunStatuses.running, RunStatuses.completed, RunStatuses.partial]
 
 export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalyticsRoutesOptions) {
   const providers = opts.webAnalyticsProviders ?? WEB_ANALYTICS_PROVIDERS
@@ -326,10 +341,15 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       createdAt: startedAt,
     }).run()
 
+    const runStatus = (db: Pick<DatabaseClient, 'select'>) => db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).get()?.status
     try {
       // Settings a provider added after this connection was saved read as their defaults.
       const connection = { credentials: stored.credentials, settings: publicSettings(provider.descriptor, stored) }
-      const report = await fetchWebAnalyticsAiReferrals(provider, connection, window, transport())
+      const report = await fetchWebAnalyticsAiReferrals(provider, connection, window, {
+        ...transport(),
+        // A cancelled run makes no further provider request.
+        beforeRequest: () => { if (runStatus(app.db) !== RunStatuses.running) throw new SyncStopped('cancelled') },
+      })
       // A reconnect to another data source, or a disconnect, while the provider answered.
       const current = opts.webAnalyticsCredentialStore?.get(project.id, provider.descriptor.id)
       if (!current || current.connectedAt !== stored.connectedAt) {
@@ -352,6 +372,19 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
         breakdownCapped: report.breakdownCapped,
       }
       app.db.transaction((tx) => {
+        // Ownership is decided inside the transaction that replaces the rows:
+        // only a run that is still running, and that no newer run of the same
+        // connection has followed, may write.
+        if (runStatus(tx) !== RunStatuses.running) throw new SyncStopped('cancelled')
+        // Insertion order (SQLite's rowid), not the start time: two syncs can start in the same millisecond.
+        const newer = tx.select({ id: runs.id }).from(runs).where(and(
+          eq(runs.projectId, project.id),
+          eq(runs.kind, RunKinds['web-analytics-sync']),
+          eq(runs.sourceId, provider.descriptor.id),
+          inArray(runs.status, LIVE_RUN_STATUSES),
+          sql`${runs}.rowid > (SELECT rowid FROM ${runs} WHERE ${runs.id} = ${runId})`,
+        )).limit(1).get()
+        if (newer) throw new SyncStopped('superseded', newer.id)
         const inWindow = (table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals) => and(
           eq(table.projectId, project.id),
           eq(table.provider, provider.descriptor.id),
@@ -388,7 +421,9 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
             syncRunId: runId,
           }))).run()
         }
-        tx.update(runs).set({ status: RunStatuses.completed, finishedAt: syncedAt, syncSummary: summary }).where(eq(runs.id, runId)).run()
+        const completed = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: syncedAt, syncSummary: summary })
+          .where(and(eq(runs.id, runId), eq(runs.status, RunStatuses.running))).run()
+        if (completed.changes !== 1) throw new SyncStopped('cancelled')
       })
       app.log.info({ projectId: project.id, runId, provider: provider.descriptor.id, days: window.days, rows: report.rows.length, droppedRows: report.droppedRows, droppedDays: report.droppedDays, requests: report.requests }, 'web-analytics.sync.complete')
       const counts = { rows: report.rows.length + report.dailyTotals.length }
@@ -413,9 +448,23 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
         syncedAt,
       }
     } catch (err) {
+      // Only a run still running is finished here: a cancelled run keeps its state.
+      const stillRunning = and(eq(runs.id, runId), eq(runs.status, RunStatuses.running))
+      if (err instanceof SyncStopped) {
+        const superseded = err.reason === 'superseded'
+        if (superseded) {
+          app.db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: now().toISOString(), error: `Superseded by the newer sync ${err.supersededBy}; this run stored nothing.` })
+            .where(stillRunning).run()
+        }
+        app.log.info({ projectId: project.id, runId, provider: provider.descriptor.id, reason: err.reason }, 'web-analytics.sync.stopped')
+        outcome.report({ status: OutcomeStatuses.cancelled, reasonCode: superseded ? OutcomeReasonCodes.OPERATION_IN_PROGRESS : OutcomeReasonCodes.CANCELLED_BY_USER })
+        throw runCancelled(runId, superseded
+          ? `A newer ${provider.descriptor.displayName} sync of this connection started, so this one stored nothing.`
+          : `The ${provider.descriptor.displayName} sync was cancelled, so it stored nothing.`, { reason: err.reason, ...(superseded ? { supersededBy: err.supersededBy } : {}) })
+      }
       const error = providerFailure(provider, err, `${provider.descriptor.displayName} sync failed`)
       app.log.warn({ projectId: project.id, runId, provider: provider.descriptor.id, error: error.message }, 'web-analytics.sync.failed')
-      app.db.update(runs).set({ status: RunStatuses.failed, error: error.message, finishedAt: now().toISOString() }).where(eq(runs.id, runId)).run()
+      app.db.update(runs).set({ status: RunStatuses.failed, error: error.message, finishedAt: now().toISOString() }).where(stillRunning).run()
       outcome.report({ status: OutcomeStatuses.failed, ...classifyOutcomeError(err) })
       throw new AppError(error.code, error.message, error.statusCode, { ...error.details, runId })
     }

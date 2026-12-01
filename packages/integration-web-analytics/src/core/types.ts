@@ -135,4 +135,6 @@ export interface WebAnalyticsTransportOptions {
   sleep?: (ms: number) => Promise<void>
   /** Per-request deadline. */
   timeoutMs?: number
+  /** Called before every provider request; throwing stops the read (a cancelled run, for example). */
+  beforeRequest?: () => void
 }

@@ -260,6 +260,86 @@ describe('web analytics sync', () => {
   })
 })
 
+describe('web analytics sync ownership', () => {
+  /** What POST /runs/:id/cancel does: a conditional write from running to cancelled. */
+  const cancelRunningSyncs = (db: Awaited<ReturnType<typeof buildApp>>['db']) => db.update(runs)
+    .set({ status: RunStatuses.cancelled, finishedAt: NOW.toISOString(), error: 'Cancelled by user' })
+    .where(and(eq(runs.kind, RunKinds['web-analytics-sync']), eq(runs.status, RunStatuses.running))).run()
+
+  it('stores nothing and leaves the run cancelled when it is cancelled while the provider answers', async () => {
+    const fake = createFakeWebAnalyticsProvider()
+    const during: { cancel?: () => void } = {}
+    const provider: WebAnalyticsProviderDefinition = {
+      ...fake.provider,
+      fetchAiReferrals: async (connection, range, context) => {
+        const report = await fake.provider.fetchAiReferrals(connection, range, context)
+        during.cancel?.()
+        return report
+      },
+    }
+    const { app, db } = await buildApp({ providers: [provider] })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't' } } })
+    during.cancel = () => cancelRunningSyncs(db)
+    const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 2 } })
+    expect(response.statusCode).toBe(409)
+    const error = response.json<{ error: { code: string; details: { runId: string; reason: string } } }>().error
+    expect(error).toMatchObject({ code: 'RUN_CANCELLED', details: { reason: 'cancelled' } })
+    expect(db.select().from(runs).where(eq(runs.id, error.details.runId)).get()).toMatchObject({ status: RunStatuses.cancelled, error: 'Cancelled by user' })
+    expect(db.select().from(webAnalyticsDailyTotals).all()).toEqual([])
+    expect(db.select().from(webAnalyticsAiReferrals).all()).toEqual([])
+  })
+
+  it('makes no further provider request once its run is cancelled', async () => {
+    const amplitude = fakeAmplitude()
+    const holder: { db?: Awaited<ReturnType<typeof buildApp>>['db'] } = {}
+    let segmentationRequests = 0
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes('/events/segmentation') && ++segmentationRequests === 1) cancelRunningSyncs(holder.db!)
+      return amplitude.fetchImpl(input, init)
+    }) as typeof fetch
+    const { app, db } = await buildApp({ fetchImpl })
+    holder.db = db
+    await connectAmplitude(app)
+    const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    expect(response.json<{ error: { code: string } }>().error.code).toBe('RUN_CANCELLED')
+    expect(segmentationRequests).toBe(1)
+  })
+
+  it('never lets an older sync overwrite the rows of a newer one', async () => {
+    let releaseOlder!: () => void
+    const olderGate = new Promise<void>((resolve) => { releaseOlder = resolve })
+    let calls = 0
+    const fake = createFakeWebAnalyticsProvider()
+    const provider: WebAnalyticsProviderDefinition = {
+      ...fake.provider,
+      fetchAiReferrals: async (_connection, range) => {
+        const call = ++calls
+        if (call === 1) await olderGate
+        return {
+          dailyTotals: [{ date: range.endDate, count: 100 }],
+          rows: [{ date: range.endDate, signal: 'source', source: 'chatgpt.com', landingPage: '/a', count: call === 1 ? 7 : 9 }],
+          breakdownCapped: false,
+        }
+      },
+    }
+    const { app, db } = await buildApp({ providers: [provider] })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't' } } })
+    const older = app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 1 } })
+    await vi.waitFor(() => expect(calls).toBe(1))
+    const newer = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 1 } })
+    expect(newer.statusCode).toBe(200)
+    const newerRunId = newer.json<WebAnalyticsSyncResponse>().syncs[0]!.runId
+    releaseOlder()
+    const olderResponse = await older
+    expect(olderResponse.statusCode).toBe(409)
+    const error = olderResponse.json<{ error: { code: string; details: { runId: string; reason: string; supersededBy: string } } }>().error
+    expect(error).toMatchObject({ code: 'RUN_CANCELLED', details: { reason: 'superseded', supersededBy: newerRunId } })
+    expect(db.select({ count: webAnalyticsAiReferrals.count }).from(webAnalyticsAiReferrals).all()).toEqual([{ count: 9 }])
+    expect(db.select({ status: runs.status }).from(runs).where(eq(runs.id, error.details.runId)).get()).toEqual({ status: RunStatuses.cancelled })
+    expect(db.select({ status: runs.status }).from(runs).where(eq(runs.id, newerRunId)).get()).toEqual({ status: RunStatuses.completed })
+  })
+})
+
 describe('web analytics ai-referrals read', () => {
   it('reports totals, shares, engines, sources, landing pages and unmeasured days from stored rows only', async () => {
     const { app, amplitude } = await buildApp()
