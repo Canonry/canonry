@@ -54,9 +54,11 @@ describe.each(WEB_ANALYTICS_PROVIDERS.map(provider => [provider.descriptor.id, p
     expect(report.dailyTotals.map(day => day.date)).toEqual(scenario!.dates)
     // Rows carry the shared fields and nothing else: no user, device or event identity.
     for (const row of report.rows) {
-      expect(Object.keys(row).sort()).toEqual(['count', 'date', 'engine', 'landingPage', 'signal', 'source'])
+      expect(Object.keys(row).sort()).toEqual(['count', 'date', 'engine', 'host', 'landingPage', 'signal', 'source'])
       expect(Number.isInteger(row.count) && row.count > 0).toBe(true)
-      expect(row.landingPage).not.toMatch(/[?#]/)
+      // A page is a bare host (or none) and a path: no scheme, port, query or fragment.
+      expect(row.host).toMatch(/^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)?$/)
+      expect(row.landingPage).not.toMatch(/[?#]|:\/\//)
     }
     for (const day of report.dailyTotals) {
       const ai = report.rows.filter(row => row.date === day.date).reduce((sum, row) => sum + row.count, 0)

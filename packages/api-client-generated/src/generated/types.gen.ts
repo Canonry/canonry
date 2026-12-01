@@ -9936,6 +9936,7 @@ export type LatestProjectRunDto = {
         } | {
             type: 'web-analytics';
             provider: string;
+            targetKey: string | null;
             days: number;
             startDate: string;
             endDate: string;
@@ -15261,6 +15262,7 @@ export type ProjectOverviewDto = {
             } | {
                 type: 'web-analytics';
                 provider: string;
+                targetKey: string | null;
                 days: number;
                 startDate: string;
                 endDate: string;
@@ -16697,6 +16699,7 @@ export type RunDetailDto = {
     } | {
         type: 'web-analytics';
         provider: string;
+        targetKey: string | null;
         days: number;
         startDate: string;
         endDate: string;
@@ -17061,6 +17064,7 @@ export type RunDto = {
     } | {
         type: 'web-analytics';
         provider: string;
+        targetKey: string | null;
         days: number;
         startDate: string;
         endDate: string;
@@ -17164,6 +17168,7 @@ export type RunsAttentionDto = {
             } | {
                 type: 'web-analytics';
                 provider: string;
+                targetKey: string | null;
                 days: number;
                 startDate: string;
                 endDate: string;
@@ -19924,6 +19929,7 @@ export type TrafficSourceDetailDto = {
         } | {
             type: 'web-analytics';
             provider: string;
+            targetKey: string | null;
             days: number;
             startDate: string;
             endDate: string;
@@ -20065,6 +20071,7 @@ export type TrafficStatusResponse = {
             } | {
                 type: 'web-analytics';
                 provider: string;
+                targetKey: string | null;
                 days: number;
                 startDate: string;
                 endDate: string;
@@ -20464,6 +20471,9 @@ export type VisibilityStatsDto = {
 
 export type WebAnalyticsAiReferralsResponse = {
     provider: string;
+    targetKey: string | null;
+    attribution: 'connection' | 'url-matchers';
+    unattributedAiReferrals: number | null;
     displayName: string;
     countUnit: 'page_views' | 'sessions' | 'visits';
     range: {
@@ -20502,6 +20512,7 @@ export type WebAnalyticsAiReferralsResponse = {
         };
     }>;
     landingPages: Array<{
+        host: string | null;
         landingPage: string;
         count: number;
         share: number;
@@ -20516,6 +20527,7 @@ export type WebAnalyticsAiReferralsResponse = {
 export type WebAnalyticsConnectResponse = {
     connection: {
         provider: string;
+        targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
         settings: {
@@ -20542,6 +20554,7 @@ export type WebAnalyticsConnectResponse = {
 
 export type WebAnalyticsDisconnectResponse = {
     provider: string;
+    targetKey: string | null;
     disconnected: boolean;
 };
 
@@ -20580,6 +20593,7 @@ export type WebAnalyticsProvidersResponse = {
 export type WebAnalyticsStatusResponse = {
     connections: Array<{
         provider: string;
+        targetKey: string | null;
         displayName: string;
         countUnit: 'page_views' | 'sessions' | 'visits';
         settings: {
@@ -20602,6 +20616,7 @@ export type WebAnalyticsStatusResponse = {
 export type WebAnalyticsSyncResponse = {
     syncs: Array<{
         provider: string;
+        targetKey: string | null;
         runId: string;
         startDate: string;
         endDate: string;
@@ -37282,6 +37297,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectData = {
          */
         provider: string;
         /**
+         * Stable key of the Property this connection belongs to. Omit for the project-wide connection.
+         */
+        targetKey?: string;
+        /**
          * Secret fields by the provider's credential keys.
          */
         credentials: {
@@ -37306,7 +37325,7 @@ export type PostApiV1ProjectsByNameWebAnalyticsConnectData = {
 
 export type PostApiV1ProjectsByNameWebAnalyticsConnectErrors = {
     /**
-     * Invalid request, unknown provider, missing credential, refused credentials, or credential storage unavailable.
+     * Invalid request, unknown provider or Property, missing credential, refused credentials, a data source already connected under another targetKey, or credential storage unavailable.
      */
     400: ErrorEnvelope;
     /**
@@ -37346,7 +37365,12 @@ export type DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData = {
          */
         provider: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Stable key of the Property whose connection to remove. Omit for the project-wide connection.
+         */
+        targetKey?: string;
+    };
     url: '/api/v1/projects/{name}/web-analytics/connections/{provider}';
 };
 
@@ -37405,6 +37429,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsSyncData = {
          */
         provider?: string;
         /**
+         * Sync only the connection bound to this Property.
+         */
+        targetKey?: string;
+        /**
          * Days to refresh, ending today. Defaults to 30.
          */
         days?: number;
@@ -37421,7 +37449,7 @@ export type PostApiV1ProjectsByNameWebAnalyticsSyncData = {
 
 export type PostApiV1ProjectsByNameWebAnalyticsSyncErrors = {
     /**
-     * Invalid request, unknown provider, no provider connected, or refused credentials.
+     * Invalid request, unknown provider, no connection to sync, or refused credentials.
      */
     400: ErrorEnvelope;
     /**
@@ -37463,6 +37491,10 @@ export type GetApiV1ProjectsByNameWebAnalyticsAiReferralsData = {
          */
         provider?: string;
         /**
+         * Stable key of the Property to read. Without it: the project-wide connection, or the only connection there is.
+         */
+        targetKey?: string;
+        /**
          * The N days ending on endDate, default 30d; all starts at the first stored day. startDate wins over it. At most 3,660 days.
          */
         window?: '7d' | '30d' | '90d' | '180d' | 'all';
@@ -37484,7 +37516,7 @@ export type GetApiV1ProjectsByNameWebAnalyticsAiReferralsData = {
 
 export type GetApiV1ProjectsByNameWebAnalyticsAiReferralsErrors = {
     /**
-     * Invalid range, limit or provider; no provider connected; or several connected and none named.
+     * Invalid range, limit, provider or Property; no provider connected; several providers or Property connections and none named; or no connection covers the Property.
      */
     400: ErrorEnvelope;
     /**

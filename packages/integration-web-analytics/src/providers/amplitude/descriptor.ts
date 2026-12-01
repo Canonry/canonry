@@ -4,7 +4,7 @@ import { WebAnalyticsCountUnits, type WebAnalyticsProviderDescriptor } from '@ca
 export const AMPLITUDE_DEFAULT_SETTINGS = {
   region: 'us',
   eventType: '[Amplitude] Page Viewed',
-  pageProperty: '[Amplitude] Page Path',
+  pageProperty: '[Amplitude] Page URL',
   referrerProperty: 'referring_domain',
   utmSourceProperty: 'utm_source',
 } as const
@@ -64,7 +64,7 @@ export const amplitudeDescriptor: WebAnalyticsProviderDescriptor = {
     {
       key: 'pageProperty',
       label: 'Page property',
-      description: 'Event property holding the page path. Query strings are never stored.',
+      description: 'Event property holding the page. The Browser SDK\'s "[Amplitude] Page URL" is the address without its query string, so pages keep their host and the same path on two sites stays two pages. A path-only property also works but cannot tell sites apart. Query strings are never stored.',
       kind: 'text',
       default: AMPLITUDE_DEFAULT_SETTINGS.pageProperty,
       required: false,

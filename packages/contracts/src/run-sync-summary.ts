@@ -82,13 +82,15 @@ export const gscSyncSummarySchema = z.object({
 export type GscSyncSummary = z.infer<typeof gscSyncSummarySchema>
 
 /**
- * What one web analytics sync stored for one provider, recorded when it
+ * What one web analytics sync stored for one connection, recorded when it
  * completes. Dates are the provider's reporting days.
  */
 export const webAnalyticsSyncSummarySchema = z.object({
   type: z.literal('web-analytics'),
   /** Provider id (`amplitude`). */
   provider: z.string(),
+  /** The connection's Property stable key; null for the project-wide connection. */
+  targetKey: z.string().nullable(),
   /** Days refreshed, after clamping to the provider's limit. */
   days: count,
   /** First day asked of the provider. */

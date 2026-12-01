@@ -53,7 +53,11 @@ export interface WebAnalyticsReportRow {
   signal: WebAnalyticsSignal
   /** The value that attributed the count (a referring host, a `utm_source`). */
   source: string
-  /** The page as the provider reported it, or `WEB_ANALYTICS_OTHER_LANDING_PAGES`. */
+  /**
+   * The page as the provider reported it: a full URL (which keeps the host,
+   * so pages of different sites stay apart), a path, or
+   * `WEB_ANALYTICS_OTHER_LANDING_PAGES`.
+   */
   landingPage: string
   count: number
 }
@@ -104,9 +108,13 @@ export interface WebAnalyticsProviderDefinition {
   ) => Promise<WebAnalyticsReport>
 }
 
-/** A report row after the shared checks, with its engine. */
+/** A report row after the shared checks, with its engine and the page split into host and path. */
 export interface WebAnalyticsAiReferralRow extends WebAnalyticsReportRow {
   engine: AiReferralEngine
+  /** The page's bare host; empty when the provider reported a path or a page bucket. */
+  host: string
+  /** The page's path without query string or fragment, `(other)` or `(not set)`. */
+  landingPage: string
 }
 
 /** What the shared layer returns from one fetch, ready to store. */

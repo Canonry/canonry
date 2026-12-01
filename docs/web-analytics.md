@@ -9,13 +9,13 @@ It is one provider-neutral layer. Each analytics tool plugs in as an adapter tha
 Every provider follows the same rules:
 
 - **Aggregate counts only:** counts by day, AI source and landing page, plus each day's site total. Canonry never requests raw events, user or device ids, or user properties, and stores nothing that could name a person.
-- **Paths, not URLs:** landing pages are stored as paths without query strings or fragments, and a referrer URL is cut to its host, so an identifier a URL may carry is never stored.
+- **Host and path, never a full URL:** a landing page is stored as its host and its path, without query string or fragment, and a referrer URL is cut to its host, so an identifier a URL may carry is never stored.
 - **Secrets stay in config.yaml:** a provider's credentials are stored in `~/.canonry/config.yaml` (`webAnalytics.connections`), never in the database, API responses, logs or MCP. Connect and disconnect are CLI and API only.
 
 ## How it works
 
 1. **Connect** a project with `canonry web-analytics connect`. Canonry checks the credentials with one cheap provider read before it stores them.
-2. **Sync** with `canonry web-analytics sync`, or let the daily data refresh do it. Each sync is a `web-analytics-sync` run per provider. It replaces the window's stored rows (30 days by default, up to the provider's `maxSyncDays`).
+2. **Sync** with `canonry web-analytics sync`, or let the daily data refresh do it. Each sync is a `web-analytics-sync` run per connection. It replaces that connection's rows in the window (30 days by default, up to the provider's `maxSyncDays`).
 3. **Read** with `canonry web-analytics ai-referrals`. The read never calls the provider.
 
 The shared layer classifies every reported source with the same rule the GA4 sync uses (`aiEngineForReferralSource`), so `chatgpt.com`, `www.perplexity.ai` or a `perplexity_ai` tag land on the same engine everywhere. A source that names no AI engine is dropped.
@@ -28,20 +28,29 @@ The shared layer classifies every reported source with the same rule the GA4 syn
 - **Signals:** `referrer` (the referring host), `utm` (a `utm_source` tag on a visit with no referrer, such as an assistant's app opening a tagged link) or `source` (a provider's own merged source dimension). Each count is attributed to one signal only.
 - **`(other)`** holds counts a provider could not break down by page (its group limit cut the page list short). It is counted in every total. **`(not set)`** is a visit whose page the provider did not record.
 - **AI share** is AI-referral counts over the site total for the measured days, in the same unit.
-- **Simple and Advanced projects** read the same project-scoped counts: rows carry no Property, Target or market.
+- **Pages keep their host:** the same path on two sites is two pages (`host` and `landingPage` in the read). A provider set to report only a path stores no host, and cannot tell sites apart.
+
+## Advanced portfolios
+
+A connection belongs to the whole project, or to one Property of the current measurement plan (`--target-key`, the Property's stable key):
+
+- **One account per Property:** connect each Property's account with its own `--target-key`. Each keeps its own connection, sync runs (`runs.source_id` is `amplitude:<targetKey>`) and history; connecting, reconnecting or disconnecting one never touches another's counts. Read it with `--target-key`; the read reports `attribution: connection` with the account's own site total.
+- **One account for several Properties:** connect it once, without `--target-key`. A read with `--target-key` then keeps the pages that Property's URL matchers cover (`attribution: url-matchers`). The account's site total covers every Property, so that read reports no site total or share. `unattributedAiReferrals` counts AI referrals no matcher could test (a page with no host, `(other)`, `(not set)`, or a tie between Properties); when it is above zero the Property's count is a lower bound.
+- **One data source, one connection:** connecting a source that is already connected under another key (or project-wide) is refused, since it would count the same traffic twice.
+- A read without `--target-key` answers for the project-wide connection, or the only connection there is; with one connection per Property, name the Property.
 
 ## Commands
 
 | Task | CLI | API | MCP |
 |---|---|---|---|
 | What a provider takes | `canonry web-analytics providers` | `GET /api/v1/web-analytics/providers` | `canonry_web_analytics_providers` |
-| Connect | `canonry web-analytics connect <project> --provider <id> --credentials-file <path> [--setting key=value]` | `POST /api/v1/projects/{name}/web-analytics/connect` | CLI and API only (carries secrets) |
+| Connect | `canonry web-analytics connect <project> --provider <id> [--target-key <property>] --credentials-file <path> [--setting key=value]` | `POST /api/v1/projects/{name}/web-analytics/connect` | CLI and API only (carries secrets) |
 | Status | `canonry web-analytics status <project>` | `GET /api/v1/projects/{name}/web-analytics/status` | `canonry_web_analytics_status` |
-| Sync | `canonry web-analytics sync <project> [--provider <id>] [--days 30]` | `POST /api/v1/projects/{name}/web-analytics/sync` | `canonry_web_analytics_sync` |
-| Read | `canonry web-analytics ai-referrals <project> [--window 30d] [--start] [--end]` | `GET /api/v1/projects/{name}/web-analytics/ai-referrals` | `canonry_web_analytics_ai_referrals` |
-| Disconnect | `canonry web-analytics disconnect <project> --provider <id>` | `DELETE /api/v1/projects/{name}/web-analytics/connections/{provider}` | CLI and API only |
+| Sync | `canonry web-analytics sync <project> [--provider <id>] [--target-key <property>] [--days 30]` | `POST /api/v1/projects/{name}/web-analytics/sync` | `canonry_web_analytics_sync` |
+| Read | `canonry web-analytics ai-referrals <project> [--target-key <property>] [--window 30d] [--start] [--end]` | `GET /api/v1/projects/{name}/web-analytics/ai-referrals` | `canonry_web_analytics_ai_referrals` |
+| Disconnect | `canonry web-analytics disconnect <project> --provider <id> [--target-key <property>]` | `DELETE /api/v1/projects/{name}/web-analytics/connections/{provider}` | CLI and API only |
 
-`--credentials-file` takes a JSON object of the provider's credential keys and keeps secrets out of shell history; `--credential key=value` also works. Reconnecting with a different data source (a field the provider marks `identifiesSource`, such as another project key) deletes the provider's stored counts, because rows record no source of their own. Rotating a secret keeps them.
+`--credentials-file` takes a JSON object of the provider's credential keys and keeps secrets out of shell history; `--credential key=value` also works. Reconnecting with a different data source (a field the provider marks `identifiesSource`, such as another project key) deletes that connection's stored counts, because rows record no source of their own. Rotating a secret keeps them.
 
 ## Adding a provider
 
@@ -51,9 +60,9 @@ The adapter implements `WebAnalyticsProviderDefinition`:
 
 - **`descriptor`:** id, name, docs links, the unit it counts (`page_views`, `sessions` or `visits`), credential fields (secret) and setting fields (not secret, with defaults), which fields identify the data source, and `maxSyncDays`.
 - **`verify(connection, context)`:** one cheap read that proves the credentials work.
-- **`fetchAiReferrals(connection, range, context)`:** aggregate queries for an inclusive date range, mapped to daily totals plus rows of date, signal, source, landing page and count.
+- **`fetchAiReferrals(connection, range, context)`:** aggregate queries for an inclusive date range, mapped to daily totals plus rows of date, signal, source, landing page and count. Report a page as a full URL when the provider has one, so its host is kept.
 
-`context` gives the adapter the shared HTTP client (`getJson`: retries for throttles, 5xx and dropped connections, honouring `Retry-After`; deadline; size cap; error mapping), the shared AI source matcher (`isAiSource`) and `aiSourceFragments` for a provider-side "contains" pre-filter. The shared layer checks the report (dates inside the range, one total per day, whole counts, rows only on days with a total), classifies engines, strips query strings and stores it.
+`context` gives the adapter the shared HTTP client (`getJson`: retries for throttles, 5xx and dropped connections, honouring `Retry-After`; deadline; size cap; error mapping), the shared AI source matcher (`isAiSource`) and `aiSourceFragments` for a provider-side "contains" pre-filter. The shared layer checks the report (dates inside the range, one total per day, whole counts, rows only on days with a total), classifies engines, splits each page into host and path, strips query strings and stores it.
 
 Checklist:
 

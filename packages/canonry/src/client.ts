@@ -4194,9 +4194,13 @@ export class ApiClient {
     )
   }
 
-  async webAnalyticsDisconnect(project: string, provider: string): Promise<WebAnalyticsDisconnectResponse> {
+  async webAnalyticsDisconnect(project: string, provider: string, targetKey?: string): Promise<WebAnalyticsDisconnectResponse> {
     return this.invoke<WebAnalyticsDisconnectResponse>(() =>
-      deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider({ client: this.heyClient, path: { name: project, provider } }),
+      deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider({
+        client: this.heyClient,
+        path: { name: project, provider },
+        ...(targetKey ? { query: { targetKey } } : {}),
+      }),
     )
   }
 

@@ -103,15 +103,18 @@ export interface Ga4ConfigEntry {
 }
 
 /**
- * One web analytics provider (Amplitude first) connected to a project. Bound
+ * One web analytics provider (Amplitude first) connection of a project. Bound
  * to the immutable `projects.id`; `projectName` is descriptive only and never
- * used for lookup. `credentials` holds the provider's secret fields and never
- * leaves config.yaml; `settings` holds its non-secret fields.
+ * used for lookup. `targetKey` binds it to one Property of an Advanced
+ * portfolio (absent: the project-wide connection), so each Property keeps its
+ * own. `credentials` holds the provider's secret fields and never leaves
+ * config.yaml; `settings` holds its non-secret fields.
  */
 export interface WebAnalyticsConnectionConfigEntry {
   projectId: string
   projectName: string
   provider: string
+  targetKey?: string
   credentials: Record<string, string>
   settings: Record<string, string>
   /** When the current data source was connected; reset when it changes. */

@@ -111,20 +111,22 @@ describe('Amplitude AI-referral plan', () => {
       { date: '2026-11-29', count: 1350, aiComplete: true },
       { date: '2026-11-30', count: 980, aiComplete: true },
     ])
-    const rows = report.rows.map(({ date, signal, source, landingPage, count, engine }) => [date, signal, source, landingPage, count, engine])
+    const rows = report.rows.map(({ date, signal, source, host, landingPage, count, engine }) => [date, signal, source, host, landingPage, count, engine])
+    // Each page URL is stored as its host and path; a page bucket has no host.
+    const site = 'www.example.com'
     expect(rows).toEqual([
-      ['2026-11-28', 'referrer', 'chatgpt.com', '(other)', 1, 'chatgpt'],
-      ['2026-11-28', 'referrer', 'chatgpt.com', '/', 5, 'chatgpt'],
-      ['2026-11-28', 'referrer', 'chatgpt.com', '/pricing', 8, 'chatgpt'],
-      ['2026-11-28', 'referrer', 'www.perplexity.ai', '/blog/guide', 3, 'perplexity'],
-      ['2026-11-28', 'utm', 'chatgpt.com', '(not set)', 1, 'chatgpt'],
-      ['2026-11-28', 'utm', 'chatgpt.com', '/pricing', 3, 'chatgpt'],
-      ['2026-11-29', 'referrer', 'chatgpt.com', '/', 4, 'chatgpt'],
-      ['2026-11-29', 'referrer', 'chatgpt.com', '/pricing', 5, 'chatgpt'],
-      ['2026-11-29', 'utm', 'chatgpt.com', '/pricing', 2, 'chatgpt'],
-      ['2026-11-30', 'referrer', 'chatgpt.com', '/', 4, 'chatgpt'],
-      ['2026-11-30', 'referrer', 'chatgpt.com', '/pricing', 7, 'chatgpt'],
-      ['2026-11-30', 'referrer', 'www.perplexity.ai', '/blog/guide', 2, 'perplexity'],
+      ['2026-11-28', 'referrer', 'chatgpt.com', '', '(other)', 1, 'chatgpt'],
+      ['2026-11-28', 'referrer', 'chatgpt.com', site, '/', 5, 'chatgpt'],
+      ['2026-11-28', 'referrer', 'chatgpt.com', site, '/pricing', 8, 'chatgpt'],
+      ['2026-11-28', 'referrer', 'www.perplexity.ai', site, '/blog/guide', 3, 'perplexity'],
+      ['2026-11-28', 'utm', 'chatgpt.com', '', '(not set)', 1, 'chatgpt'],
+      ['2026-11-28', 'utm', 'chatgpt.com', site, '/pricing', 3, 'chatgpt'],
+      ['2026-11-29', 'referrer', 'chatgpt.com', site, '/', 4, 'chatgpt'],
+      ['2026-11-29', 'referrer', 'chatgpt.com', site, '/pricing', 5, 'chatgpt'],
+      ['2026-11-29', 'utm', 'chatgpt.com', site, '/pricing', 2, 'chatgpt'],
+      ['2026-11-30', 'referrer', 'chatgpt.com', site, '/', 4, 'chatgpt'],
+      ['2026-11-30', 'referrer', 'chatgpt.com', site, '/pricing', 7, 'chatgpt'],
+      ['2026-11-30', 'referrer', 'www.perplexity.ai', site, '/blog/guide', 2, 'perplexity'],
     ])
     // Each day's rows add up to that day's AI source counts: referrer + no-referrer utm.
     const perDay = (date: string) => report.rows.filter(row => row.date === date).reduce((sum, row) => sum + row.count, 0)
@@ -134,7 +136,7 @@ describe('Amplitude AI-referral plan', () => {
     // Two source lists, one page list per AI source with a count (Gemini had none), then totals.
     expect(report.requests).toBe(6)
     expect(fake.urls).toHaveLength(6)
-    const pageFilters = fake.urls.map(url => eventOf(url)).filter(event => event.group_by?.[0]?.value === '[Amplitude] Page Path')
+    const pageFilters = fake.urls.map(url => eventOf(url)).filter(event => event.group_by?.[0]?.value === '[Amplitude] Page URL')
       .map(event => event.filters?.map(filter => `${filter.subprop_key} ${filter.subprop_op} ${filter.subprop_value.join('|')}`))
     expect(pageFilters).toEqual([
       ['referring_domain is chatgpt.com'],

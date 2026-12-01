@@ -27,9 +27,10 @@ const { WEB_ANALYTICS_CLI_COMMANDS } = await import('../src/cli-commands/web-ana
 
 const CONNECTION: WebAnalyticsConnectResponse['connection'] = {
   provider: 'amplitude',
+  targetKey: null,
   displayName: 'Amplitude',
   countUnit: 'page_views',
-  settings: { region: 'eu', eventType: '[Amplitude] Page Viewed', pageProperty: '[Amplitude] Page Path', referrerProperty: 'referring_domain', utmSourceProperty: 'utm_source' },
+  settings: { region: 'eu', eventType: '[Amplitude] Page Viewed', pageProperty: '[Amplitude] Page URL', referrerProperty: 'referring_domain', utmSourceProperty: 'utm_source' },
   connectedAt: '2026-11-30T12:00:00.000Z',
   updatedAt: '2026-11-30T12:00:00.000Z',
   lastSync: null,
@@ -71,11 +72,20 @@ describe('canonry web-analytics connect', () => {
       credentials: { apiKey: 'from-file', secretKey: 'a=b' },
       settings: { region: 'eu' },
     })
-    expect(logs[0]).toBe('Connected Amplitude to site.')
+    expect(logs[0]).toBe('Connected Amplitude to site for the whole project.')
+    expect(logs).toContain(`  ${'For:'.padEnd(19)} the whole project`)
     expect(logs).toContain(`  ${'region:'.padEnd(19)} eu`)
     expect(logs).toContain(`  ${'utmSourceProperty:'.padEnd(19)} utm_source`)
     expect(logs.join('\n')).not.toContain('file-secret')
     expect(logs.at(-1)).toBe('  Next: canonry web-analytics sync site --provider amplitude')
+  })
+
+  it('binds the connection to a Property with --target-key and names it in the next step', async () => {
+    mockConnect.mockResolvedValue({ connection: { ...CONNECTION, targetKey: 'harbor' }, verification: { trackedEventSeen: true, notes: [] }, clearedStoredData: false } satisfies WebAnalyticsConnectResponse)
+    await run(['web-analytics', 'connect', 'site', '--provider', 'amplitude', '--target-key', 'harbor', '--credential', 'apiKey=k', '--credential', 'secretKey=s'])
+    expect(mockConnect).toHaveBeenCalledWith('site', { provider: 'amplitude', targetKey: 'harbor', credentials: { apiKey: 'k', secretKey: 's' }, settings: {} })
+    expect(logs[0]).toBe('Connected Amplitude to site for Property harbor.')
+    expect(logs.at(-1)).toBe('  Next: canonry web-analytics sync site --provider amplitude --target-key harbor')
   })
 
   it('prints the verification notes and a cleared source', async () => {
@@ -100,10 +110,19 @@ describe('canonry web-analytics connect', () => {
   })
 })
 
+describe('canonry web-analytics disconnect', () => {
+  it('removes one Property\'s connection with --target-key', async () => {
+    mockDisconnect.mockResolvedValue({ provider: 'amplitude', targetKey: 'harbor', disconnected: true })
+    await run(['web-analytics', 'disconnect', 'site', '--provider', 'amplitude', '--target-key', 'harbor'])
+    expect(mockDisconnect).toHaveBeenCalledWith('site', 'amplitude', 'harbor')
+    expect(logs).toEqual(['Disconnected amplitude for Property harbor from site and deleted its stored counts.'])
+  })
+})
+
 describe('canonry web-analytics sync', () => {
   const syncs: WebAnalyticsSyncResponse = {
     syncs: [{
-      provider: 'amplitude', runId: 'run_1', startDate: '2026-06-04', endDate: '2026-11-30', days: 180, requestedDays: 400, clamped: true,
+      provider: 'amplitude', targetKey: null, runId: 'run_1', startDate: '2026-06-04', endDate: '2026-11-30', days: 180, requestedDays: 400, clamped: true,
       totalDays: 180, incompleteDays: 0, droppedDays: 0, aiReferralRows: 1200, aiReferralCount: 4321, requests: 9, breakdownCapped: false, syncedAt: '2026-11-30T12:00:00.000Z',
     }],
   }
@@ -116,16 +135,21 @@ describe('canonry web-analytics sync', () => {
     expect(JSON.parse(logs.join('\n'))).toEqual(syncs)
   })
 
-  it('syncs every connected provider when none is named', async () => {
+  it('syncs every connection when none is named, and one Property\'s with --target-key', async () => {
     mockSync.mockResolvedValue({ syncs: [] })
     await run(['web-analytics', 'sync', 'site'])
     expect(mockSync).toHaveBeenCalledWith('site', {})
+    await run(['web-analytics', 'sync', 'site', '--target-key', 'harbor'])
+    expect(mockSync).toHaveBeenLastCalledWith('site', { targetKey: 'harbor' })
   })
 })
 
 describe('canonry web-analytics ai-referrals', () => {
   const response: WebAnalyticsAiReferralsResponse = {
     provider: 'amplitude',
+    targetKey: null,
+    attribution: 'connection',
+    unattributedAiReferrals: null,
     displayName: 'Amplitude',
     countUnit: 'page_views',
     range: { startDate: '2026-11-29', endDate: '2026-11-30', window: '30d' },
@@ -142,7 +166,7 @@ describe('canonry web-analytics ai-referrals', () => {
       { date: '2026-11-29', measured: false, complete: false, aiReferrals: null, siteTotal: null, byEngine: {} },
       { date: '2026-11-30', measured: true, complete: true, aiReferrals: 13, siteTotal: 980, byEngine: { chatgpt: 11, perplexity: 2 } },
     ],
-    landingPages: [{ landingPage: '/pricing', count: 7, share: 0.53846154, engines: [{ engine: 'chatgpt', count: 7 }] }],
+    landingPages: [{ host: 'www.example.com', landingPage: '/pricing', count: 7, share: 0.53846154, engines: [{ engine: 'chatgpt', count: 7 }] }],
     landingPagesTotal: 3,
   }
 
@@ -154,7 +178,23 @@ describe('canonry web-analytics ai-referrals', () => {
     expect(logs).toContain('  AI referrals:  13 of 980 page views (1.3%)')
     expect(logs).toContain('  Not synced:    1 of 2 days, left out (never counted as zero)')
     expect(logs.some(line => /^ {2}ChatGPT +11 {2}84\.6%$/.test(line))).toBe(true)
-    expect(logs).toContain('  /pricing  7  53.8%  ChatGPT 7')
+    expect(logs).toContain('  www.example.com/pricing  7  53.8%  ChatGPT 7')
+  })
+
+  it('reads one Property with --target-key and says when its count comes from URL matchers', async () => {
+    mockAiReferrals.mockResolvedValue({
+      ...response,
+      targetKey: 'harbor',
+      attribution: 'url-matchers',
+      unattributedAiReferrals: 2,
+      totals: { aiReferrals: 13, siteTotal: null, aiShare: null },
+    } satisfies WebAnalyticsAiReferralsResponse)
+    await run(['web-analytics', 'ai-referrals', 'site', '--target-key', 'harbor'])
+    expect(mockAiReferrals).toHaveBeenCalledWith('site', { targetKey: 'harbor' })
+    expect(logs).toContain('Amplitude AI referrals for site, Property harbor, 2026-11-29 to 2026-11-30 (page views)')
+    expect(logs).toContain('  From the project-wide connection: pages this Property\'s URL matchers cover.')
+    expect(logs).toContain('  AI referrals:  13 page views (no share: the site total covers every Property)')
+    expect(logs).toContain('  Unattributed:  2 page views on pages no URL matcher could test, so the count above is a lower bound')
   })
 
   it('streams the day series as JSONL', async () => {

@@ -25,7 +25,7 @@ describe('resolveWebAnalyticsConnection', () => {
       settings: {
         region: 'us',
         eventType: '[Amplitude] Page Viewed',
-        pageProperty: '[Amplitude] Page Path',
+        pageProperty: '[Amplitude] Page URL',
         referrerProperty: 'referring_domain',
         utmSourceProperty: 'utm_source',
       },
@@ -84,11 +84,29 @@ describe('normalizeWebAnalyticsReport', () => {
     })
     expect(result.droppedRows).toBe(1)
     expect(result.rows).toEqual([
-      { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: '/a', count: 3, engine: 'chatgpt' },
-      { date: '2026-11-29', signal: 'referrer', source: 'chatgpt.com', landingPage: '/c', count: 1, engine: 'chatgpt' },
-      { date: '2026-11-29', signal: 'utm', source: 'perplexity_ai', landingPage: '/b', count: 4, engine: 'perplexity' },
+      { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', host: '', landingPage: '/a', count: 3, engine: 'chatgpt' },
+      { date: '2026-11-29', signal: 'referrer', source: 'chatgpt.com', host: '', landingPage: '/c', count: 1, engine: 'chatgpt' },
+      { date: '2026-11-29', signal: 'utm', source: 'perplexity_ai', host: 'www.example.com', landingPage: '/b', count: 4, engine: 'perplexity' },
     ])
     expect(result.dailyTotals).toEqual(totals.map(day => ({ ...day, aiComplete: true })))
+  })
+
+  it('keeps the same path on two sites as two pages, each under its bare host', () => {
+    const result = normalizeWebAnalyticsReport(amplitudeDescriptor, range, {
+      dailyTotals: [{ date: '2026-11-28', count: 50 }],
+      rows: [
+        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: 'https://www.example.com/pricing', count: 2 },
+        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: 'HTTPS://WWW.EXAMPLE.COM:8443/pricing?plan=pro', count: 1 },
+        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: 'https://shop.example.com/pricing', count: 3 },
+        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: '/pricing', count: 4 },
+      ],
+      breakdownCapped: false,
+    })
+    expect(result.rows.map(row => [row.host, row.landingPage, row.count])).toEqual([
+      ['', '/pricing', 4],
+      ['shop.example.com', '/pricing', 3],
+      ['www.example.com', '/pricing', 3],
+    ])
   })
 
   it.each([

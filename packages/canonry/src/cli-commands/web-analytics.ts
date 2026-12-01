@@ -3,11 +3,11 @@ import type { CliCommandSpec } from '../cli-dispatch.js'
 import { getString, getStringArray, multiStringOption, parseIntegerOption, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 
 const PROVIDERS_USAGE = 'canonry web-analytics providers [--format json]'
-const CONNECT_USAGE = 'canonry web-analytics connect <project> --provider <id> (--credentials-file <path> | --credential <key=value> ...) [--setting <key=value> ...] [--format json]'
-const DISCONNECT_USAGE = 'canonry web-analytics disconnect <project> --provider <id> [--format json]'
+const CONNECT_USAGE = 'canonry web-analytics connect <project> --provider <id> [--target-key <property>] (--credentials-file <path> | --credential <key=value> ...) [--setting <key=value> ...] [--format json]'
+const DISCONNECT_USAGE = 'canonry web-analytics disconnect <project> --provider <id> [--target-key <property>] [--format json]'
 const STATUS_USAGE = 'canonry web-analytics status <project> [--format json]'
-const SYNC_USAGE = 'canonry web-analytics sync <project> [--provider <id>] [--days 30] [--format json]'
-const AI_REFERRALS_USAGE = `canonry web-analytics ai-referrals <project> [--provider <id>] [--window ${WEB_ANALYTICS_WINDOWS.join('|')}] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 50] [--format json|jsonl]`
+const SYNC_USAGE = 'canonry web-analytics sync <project> [--provider <id>] [--target-key <property>] [--days 30] [--format json]'
+const AI_REFERRALS_USAGE = `canonry web-analytics ai-referrals <project> [--provider <id>] [--target-key <property>] [--window ${WEB_ANALYTICS_WINDOWS.join('|')}] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 50] [--format json|jsonl]`
 
 /**
  * One command group for every web analytics provider (Amplitude first). The
@@ -27,9 +27,10 @@ export const WEB_ANALYTICS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['web-analytics', 'connect'],
     usage: CONNECT_USAGE,
-    help: 'Check credentials with one provider read and store them in config.yaml. Prefer --credentials-file (a JSON object of credential keys) so secrets stay out of shell history. Reconnecting to another data source deletes the provider\'s stored counts.',
+    help: 'Check credentials with one provider read and store them in config.yaml. Prefer --credentials-file (a JSON object of credential keys) so secrets stay out of shell history. --target-key binds the connection to one Property of an Advanced portfolio, beside the other Properties\' connections. Reconnecting to another data source deletes that connection\'s stored counts.',
     options: {
       provider: stringOption(),
+      'target-key': stringOption(),
       'credentials-file': stringOption(),
       credential: multiStringOption(),
       setting: multiStringOption(),
@@ -40,6 +41,7 @@ export const WEB_ANALYTICS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const provider = requireStringOption(input, 'provider', { command: 'web-analytics.connect', usage: CONNECT_USAGE, message: '--provider is required' })
       await webAnalyticsConnect(project, {
         provider,
+        targetKey: getString(input.values, 'target-key'),
         credentialsFile: getString(input.values, 'credentials-file'),
         credentials: getStringArray(input.values, 'credential') ?? [],
         settings: getStringArray(input.values, 'setting') ?? [],
@@ -50,19 +52,19 @@ export const WEB_ANALYTICS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['web-analytics', 'disconnect'],
     usage: DISCONNECT_USAGE,
-    help: 'Remove a provider\'s stored credentials and delete its stored counts for the project.',
-    options: { provider: stringOption() },
+    help: 'Remove one connection\'s stored credentials and delete its stored counts: the project-wide connection, or with --target-key the Property\'s.',
+    options: { provider: stringOption(), 'target-key': stringOption() },
     run: async (input) => {
       const { webAnalyticsDisconnect } = await import('../commands/web-analytics.js')
       const project = requireProject(input, 'web-analytics.disconnect', DISCONNECT_USAGE)
       const provider = requireStringOption(input, 'provider', { command: 'web-analytics.disconnect', usage: DISCONNECT_USAGE, message: '--provider is required' })
-      await webAnalyticsDisconnect(project, provider, { format: input.format })
+      await webAnalyticsDisconnect(project, provider, { targetKey: getString(input.values, 'target-key'), format: input.format })
     },
   },
   {
     path: ['web-analytics', 'status'],
     usage: STATUS_USAGE,
-    help: 'Connected providers with their settings, last sync and the dates their stored counts cover. Secrets are never shown.',
+    help: 'Connections (per provider, and per Property when bound to one) with their settings, last sync and the dates their stored counts cover. Secrets are never shown.',
     run: async (input) => {
       const { webAnalyticsStatus } = await import('../commands/web-analytics.js')
       const project = requireProject(input, 'web-analytics.status', STATUS_USAGE)
@@ -72,26 +74,27 @@ export const WEB_ANALYTICS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['web-analytics', 'sync'],
     usage: SYNC_USAGE,
-    help: 'Pull aggregate AI-referral counts and daily site totals from every connected provider (or one) and wait. Also runs in the daily data refresh.',
-    options: { provider: stringOption(), days: stringOption() },
+    help: 'Pull aggregate AI-referral counts and daily site totals from every connection (or one provider\'s, or one Property\'s) and wait. Also runs in the daily data refresh.',
+    options: { provider: stringOption(), 'target-key': stringOption(), days: stringOption() },
     run: async (input) => {
       const { webAnalyticsSync } = await import('../commands/web-analytics.js')
       const project = requireProject(input, 'web-analytics.sync', SYNC_USAGE)
       const days = parseIntegerOption(input, 'days', { command: 'web-analytics.sync', usage: SYNC_USAGE, message: '--days must be a whole number' })
-      await webAnalyticsSync(project, { provider: getString(input.values, 'provider'), days, format: input.format })
+      await webAnalyticsSync(project, { provider: getString(input.values, 'provider'), targetKey: getString(input.values, 'target-key'), days, format: input.format })
     },
   },
   {
     path: ['web-analytics', 'ai-referrals'],
     windows: WEB_ANALYTICS_WINDOWS,
     usage: AI_REFERRALS_USAGE,
-    help: 'Stored AI-referral counts by engine, day, source and landing page, with the share of all counted traffic. Never calls the provider. An unmeasured day reads as not synced, never zero.',
-    options: { provider: stringOption(), window: stringOption(), start: stringOption(), end: stringOption(), limit: stringOption() },
+    help: 'Stored AI-referral counts by engine, day, source and landing page (host and path), with the share of all counted traffic. --target-key reads one Property: its own connection, or the project-wide connection\'s counts its URL matchers attribute to it. Never calls the provider. An unmeasured day reads as not synced, never zero.',
+    options: { provider: stringOption(), 'target-key': stringOption(), window: stringOption(), start: stringOption(), end: stringOption(), limit: stringOption() },
     run: async (input) => {
       const { webAnalyticsAiReferrals } = await import('../commands/web-analytics.js')
       const project = requireProject(input, 'web-analytics.ai-referrals', AI_REFERRALS_USAGE)
       await webAnalyticsAiReferrals(project, {
         provider: getString(input.values, 'provider'),
+        targetKey: getString(input.values, 'target-key'),
         window: getString(input.values, 'window'),
         startDate: getString(input.values, 'start'),
         endDate: getString(input.values, 'end'),

@@ -42,6 +42,22 @@ describe('createWebAnalyticsCredentialStore', () => {
     expect(saved.at(-1)).toEqual({ webAnalytics: { connections: [connection('account-b')] } })
   })
 
+  it('keeps one connection per Property beside the project-wide one, so connecting another Property replaces nothing', () => {
+    const { store } = setup()
+    store.upsert(connection('project-account'))
+    store.upsert({ ...connection('harbor-account'), targetKey: 'harbor' })
+    store.upsert({ ...connection('bayside-account'), targetKey: 'bayside' })
+    expect(store.list('project-1').map(entry => [entry.targetKey ?? null, entry.credentials.apiKey])).toEqual([
+      [null, 'project-account'],
+      ['harbor', 'harbor-account'],
+      ['bayside', 'bayside-account'],
+    ])
+    expect(store.get('project-1', 'amplitude', 'harbor')?.credentials.apiKey).toBe('harbor-account')
+    expect(store.get('project-1', 'amplitude')?.credentials.apiKey).toBe('project-account')
+    expect(store.delete('project-1', 'amplitude', 'harbor')).toBe(true)
+    expect(store.list('project-1').map(entry => entry.targetKey ?? null)).toEqual([null, 'bayside'])
+  })
+
   it('keeps a connection whose removal could not be saved', () => {
     const { state, store } = setup()
     store.upsert(connection('account-a'))

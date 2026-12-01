@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { aiReferralEngineSchema } from './ai-referral-engine.js'
+import { measurementStableKeySchema } from './measurement-plan.js'
 import { fraction } from './ratio-unit.js'
 
 /**
@@ -14,6 +15,12 @@ import { fraction } from './ratio-unit.js'
  * Aggregate only, for every provider: counts by day, AI source and landing
  * page, plus each day's site total in the same unit. Never raw events, user or
  * device ids, or user properties.
+ *
+ * A connection is one provider account for a project. In an Advanced
+ * portfolio a connection may be bound to one Property (`targetKey`, the
+ * measurement plan's stable key), so each Property keeps its own account and
+ * history; a connection without one is project-wide. Pages keep their host,
+ * so the same path on two sites never merges.
  */
 
 /** The unit a provider counts in. Fixed per provider id: a provider that counts something else is a different provider. */
@@ -100,6 +107,12 @@ export type WebAnalyticsProvidersResponse = z.infer<typeof webAnalyticsProviders
 
 export const webAnalyticsConnectRequestSchema = z.object({
   provider: z.string().min(1),
+  /**
+   * Bind the connection to one Property of the current measurement plan (its
+   * stable key), beside the other Properties' connections. Omitted: the
+   * project-wide connection.
+   */
+  targetKey: measurementStableKeySchema.optional(),
   /** Secret fields, by the descriptor's credential keys. */
   credentials: z.record(z.string(), z.string()),
   /** Non-secret fields, by the descriptor's setting keys. Omitted ones take their default. */
@@ -108,8 +121,10 @@ export const webAnalyticsConnectRequestSchema = z.object({
 export type WebAnalyticsConnectRequest = z.infer<typeof webAnalyticsConnectRequestSchema>
 
 export const webAnalyticsSyncRequestSchema = z.object({
-  /** Sync one provider. Omitted: every provider the project has connected, one run each. */
+  /** Sync one provider. Omitted: every provider the project has connected, one run per connection. */
   provider: z.string().min(1).optional(),
+  /** Sync only the connection bound to this Property. */
+  targetKey: measurementStableKeySchema.optional(),
   /** Days to refresh, ending today. Clamped to the provider's `maxSyncDays`. */
   days: z.number().int().optional(),
 }).strict()
@@ -126,9 +141,11 @@ export const webAnalyticsLastSyncSchema = z.object({
 })
 export type WebAnalyticsLastSync = z.infer<typeof webAnalyticsLastSyncSchema>
 
-/** One provider connected to a project. Secrets never appear. */
+/** One provider connection of a project. Secrets never appear. */
 export const webAnalyticsConnectionDtoSchema = z.object({
   provider: z.string(),
+  /** The Property the connection is bound to; null for the project-wide connection. */
+  targetKey: z.string().nullable(),
   displayName: z.string(),
   countUnit: webAnalyticsCountUnitSchema,
   /** Every setting with its effective value (defaults filled in). */
@@ -167,14 +184,17 @@ export type WebAnalyticsConnectResponse = z.infer<typeof webAnalyticsConnectResp
 
 export const webAnalyticsDisconnectResponseSchema = z.object({
   provider: z.string(),
+  targetKey: z.string().nullable(),
   /** False when nothing was connected (the call is idempotent). */
   disconnected: z.boolean(),
 })
 export type WebAnalyticsDisconnectResponse = z.infer<typeof webAnalyticsDisconnectResponseSchema>
 
-/** What one provider's sync stored. */
+/** What one connection's sync stored. */
 export const webAnalyticsSyncResultSchema = z.object({
   provider: z.string(),
+  /** The connection's Property; null for the project-wide connection. */
+  targetKey: z.string().nullable(),
   runId: z.string(),
   /** Inclusive dates asked of the provider, in the provider's reporting days. */
   startDate: z.string(),
@@ -241,7 +261,7 @@ export const webAnalyticsDaySchema = z.object({
   complete: z.boolean(),
   /** AI-referral count; null unless the day is complete. */
   aiReferrals: count.nullable(),
-  /** The day's site total in the same unit; null on an unmeasured day. */
+  /** The day's site total in the same unit; null on an unmeasured day, and on every day of a `url-matchers` read. */
   siteTotal: count.nullable(),
   /** AI-referral count per engine id on a complete day; only engines with a count appear. */
   byEngine: z.record(z.string(), count),
@@ -249,7 +269,9 @@ export const webAnalyticsDaySchema = z.object({
 export type WebAnalyticsDay = z.infer<typeof webAnalyticsDaySchema>
 
 export const webAnalyticsLandingPageSchema = z.object({
-  /** The page as the provider reported it, or `(other)` for counts it could not break down by page. */
+  /** The page's host; null when the provider reported only a path, and for `(other)` and `(not set)`. */
+  host: z.string().nullable(),
+  /** The page's path, or `(other)` for counts the provider could not break down by page. */
   landingPage: z.string(),
   count,
   /** The page's 0..1 share of the range's AI-referral count. */
@@ -259,11 +281,36 @@ export const webAnalyticsLandingPageSchema = z.object({
 export type WebAnalyticsLandingPage = z.infer<typeof webAnalyticsLandingPageSchema>
 
 /**
- * Stored AI-referral counts from one provider over one range. Every figure is
- * computed here so the CLI, MCP and any dashboard read the same numbers.
+ * How a read tied its counts to `targetKey`.
+ *
+ * - `connection`: every count is the connection's own: the Property's
+ *   connection, or the project-wide one when `targetKey` is null.
+ * - `url-matchers`: the project-wide connection's counts whose page the
+ *   current measurement plan's URL matchers attribute to the Property. The
+ *   provider's site total covers every Property, so no site total or share
+ *   is reported.
+ */
+export const webAnalyticsAttributionSchema = z.enum(['connection', 'url-matchers'])
+export type WebAnalyticsAttribution = z.infer<typeof webAnalyticsAttributionSchema>
+export const WebAnalyticsAttributions = webAnalyticsAttributionSchema.enum
+
+/**
+ * Stored AI-referral counts from one provider connection over one range.
+ * Every figure is computed here so the CLI, MCP and any dashboard read the
+ * same numbers.
  */
 export const webAnalyticsAiReferralsResponseSchema = z.object({
   provider: z.string(),
+  /** The Property read; null for the project-wide connection. */
+  targetKey: z.string().nullable(),
+  attribution: webAnalyticsAttributionSchema,
+  /**
+   * With `url-matchers`: AI referrals on the complete days whose page names no
+   * host or is a bucket (`(other)`, `(not set)`), so no URL matcher can test
+   * them. Some may be the Property's, so its count is a lower bound when this
+   * is above zero. Null with `connection`.
+   */
+  unattributedAiReferrals: count.nullable(),
   displayName: z.string(),
   countUnit: webAnalyticsCountUnitSchema,
   range: z.object({
@@ -279,9 +326,9 @@ export const webAnalyticsAiReferralsResponseSchema = z.object({
   totals: z.object({
     /** AI-referral count over the complete days. */
     aiReferrals: count,
-    /** Site total over the same days; null when no day is complete. */
+    /** Site total over the same days; null when no day is complete, and with `url-matchers`. */
     siteTotal: count.nullable(),
-    /** `aiReferrals` as a 0..1 share of `siteTotal`; null when no day is complete. */
+    /** `aiReferrals` as a 0..1 share of `siteTotal`; null when `siteTotal` is. */
     aiShare: fraction().nullable(),
   }),
   /** Engines with a count, largest first. */
@@ -290,7 +337,7 @@ export const webAnalyticsAiReferralsResponseSchema = z.object({
   sources: z.array(webAnalyticsSourceCountSchema),
   /** Every calendar day of the range, oldest first. */
   days: z.array(webAnalyticsDaySchema),
-  /** Landing pages, largest first, up to `limit`. */
+  /** Landing pages (host and path), largest first, up to `limit`. */
   landingPages: z.array(webAnalyticsLandingPageSchema),
   /** Distinct landing pages in the range before `limit`. */
   landingPagesTotal: count,

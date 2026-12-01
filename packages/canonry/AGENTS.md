@@ -824,10 +824,11 @@ Date windows and headers:
 `src/commands/web-analytics.ts`: one command group for every web analytics provider (Amplitude first; `docs/web-analytics.md`): `web-analytics providers`, `connect`, `disconnect`, `status`, `sync`, `ai-referrals`.
 
 - Flags are provider-neutral. `connect` takes `--provider`, `--credentials-file` (a JSON object of credential keys, preferred so secrets stay out of shell history), repeatable `--credential key=value` and `--setting key=value`; the server checks them against the provider's descriptor. A new provider never needs a CLI change.
+- `--target-key` (connect, disconnect, sync, ai-referrals) names one Property of an Advanced portfolio: a connection bound to it keeps its own account and history beside the other Properties'.
 - Connect and disconnect carry secrets and stay off MCP (`deferred` in `openapi-classification.ts`), as `ads connect` does. Never print a credentials file's contents in an error.
 - `ai-referrals` prints the server's figures only: the AI share, engine and page shares come from the API, and unmeasured days print as "Not synced", never as zero. `--format jsonl` streams the day series; `--format json` is the API response unchanged.
 - `sync` warns on stderr when a provider clamped `--days`.
-- `src/web-analytics-config.ts` holds the `webAnalytics.connections` config edits (keyed by project id); `server.ts` wires them as the routes' credential store and removes a deleted project's connections.
+- `src/web-analytics-config.ts` holds the `webAnalytics.connections` config edits (keyed by project id, provider and `targetKey`) and the credential store, which saves each change before the running config sees it; `server.ts` wires it into the routes and removes a deleted project's connections.
 
 ### Google Business Profile
 

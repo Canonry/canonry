@@ -49,19 +49,22 @@ export const UTM_SEGMENTATION = segmentation([
   ['newsletter', [7, 1, 3]],
 ])
 
+/** The site the page fixtures are on. Pages are `[Amplitude] Page URL` values: the address without its query string. */
+export const SITE = 'https://www.example.com'
+
 /** ChatGPT-referred page views by page. Day one is 1 short of the source total. */
 export const CHATGPT_PAGES_SEGMENTATION = segmentation([
-  ['/pricing', [8, 5, 7]],
-  ['/', [5, 4, 4]],
+  [`${SITE}/pricing`, [8, 5, 7]],
+  [`${SITE}/`, [5, 4, 4]],
 ])
 
 export const PERPLEXITY_PAGES_SEGMENTATION = segmentation([
-  ['/blog/guide', [3, 0, 2]],
+  [`${SITE}/blog/guide`, [3, 0, 2]],
 ])
 
 /** ChatGPT app arrivals (no referrer) by page; one page view had no page property. */
 export const CHATGPT_UTM_PAGES_SEGMENTATION = segmentation([
-  ['/pricing', [3, 2, 0]],
+  [`${SITE}/pricing`, [3, 2, 0]],
   ['(none)', [1, 0, 0]],
 ])
 
@@ -143,7 +146,7 @@ export function requestDates(url: string): string[] {
  * A fake Amplitude that answers any requested range in the documented shape,
  * with the same counts every day: 1,000 page views; ChatGPT 3 by referrer
  * (2 on /pricing, 1 on /) and 1 by `utm_source` (/pricing); Perplexity 1 by
- * referrer (/guide).
+ * referrer (/guide). Every page is on {@link SITE}.
  */
 export function dailyAmplitude(): { fetchImpl: typeof fetch; urls: string[] } {
   const urls: string[] = []
@@ -157,9 +160,9 @@ export function dailyAmplitude(): { fetchImpl: typeof fetch; urls: string[] } {
     const groups: Array<[string | number, number]> = !groupBy ? [[0, 1_000]]
       : groupBy === 'referring_domain' ? [['chatgpt.com', 3], ['www.perplexity.ai', 1]]
         : groupBy === 'utm_source' ? [['chatgpt.com', 1]]
-          : filter('utm_source') === 'chatgpt.com' ? [['/pricing', 1]]
-            : filter('referring_domain') === 'chatgpt.com' ? [['/pricing', 2], ['/', 1]]
-              : [['/guide', 1]]
+          : filter('utm_source') === 'chatgpt.com' ? [[`${SITE}/pricing`, 1]]
+            : filter('referring_domain') === 'chatgpt.com' ? [[`${SITE}/pricing`, 2], [`${SITE}/`, 1]]
+              : [[`${SITE}/guide`, 1]]
     const body = {
       data: {
         series: groups.map(([, perDay]) => dates.map(() => perDay)),

@@ -7,8 +7,9 @@ import { createClient, migrate, MIGRATION_VERSIONS, webAnalyticsAiReferrals, web
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
 // v226 adds the web analytics tables: aggregate AI-referral counts per
-// project, provider, day, signal, source and landing page, and each synced
-// day's site total. No credential column: secrets live in config.yaml.
+// connection (project, provider and Property), day, signal, source and page
+// (host and path), and each synced day's site total. No credential column:
+// secrets live in config.yaml.
 
 const WEB_ANALYTICS_VERSION = 226
 const NOW = '2026-11-30T12:00:00.000Z'
@@ -46,16 +47,16 @@ function columnNames(db: DatabaseClient, table: string): string[] {
 
 function expectTables(db: DatabaseClient): void {
   expect(columnNames(db, 'web_analytics_ai_referrals')).toEqual([
-    'id', 'project_id', 'provider', 'date', 'signal', 'source', 'engine', 'landing_page', 'landing_page_normalized', 'count', 'synced_at', 'sync_run_id',
+    'id', 'project_id', 'provider', 'target_key', 'date', 'signal', 'source', 'engine', 'host', 'landing_page', 'landing_page_normalized', 'count', 'synced_at', 'sync_run_id',
   ])
-  expect(columnNames(db, 'web_analytics_daily_totals')).toEqual(['id', 'project_id', 'provider', 'date', 'count', 'ai_complete', 'synced_at', 'sync_run_id'])
+  expect(columnNames(db, 'web_analytics_daily_totals')).toEqual(['id', 'project_id', 'provider', 'target_key', 'date', 'count', 'ai_complete', 'synced_at', 'sync_run_id'])
   expect(indexes(db, 'web_analytics_ai_referrals')).toEqual([
     { name: 'idx_web_analytics_ai_ref_run', unique: 0, columns: ['sync_run_id'] },
-    { name: 'idx_web_analytics_ai_ref_unique', unique: 1, columns: ['project_id', 'provider', 'date', 'signal', 'source', 'landing_page'] },
+    { name: 'idx_web_analytics_ai_ref_unique', unique: 1, columns: ['project_id', 'provider', 'target_key', 'date', 'signal', 'source', 'host', 'landing_page'] },
   ])
   expect(indexes(db, 'web_analytics_daily_totals')).toEqual([
     { name: 'idx_web_analytics_daily_totals_run', unique: 0, columns: ['sync_run_id'] },
-    { name: 'idx_web_analytics_daily_totals_unique', unique: 1, columns: ['project_id', 'provider', 'date'] },
+    { name: 'idx_web_analytics_daily_totals_unique', unique: 1, columns: ['project_id', 'provider', 'target_key', 'date'] },
   ])
 }
 
@@ -65,7 +66,7 @@ function seedRows(db: DatabaseClient): void {
   db.insert(webAnalyticsDailyTotals).values({ id: 'total-1', projectId: 'project-1', provider: 'amplitude', date: '2026-11-30', count: 980, syncedAt: NOW, syncRunId: 'run-1' }).run()
   db.insert(webAnalyticsAiReferrals).values({
     id: 'row-1', projectId: 'project-1', provider: 'amplitude', date: '2026-11-30', signal: 'referrer', source: 'chatgpt.com',
-    engine: 'chatgpt', landingPage: '/pricing', landingPageNormalized: '/pricing', count: 7, syncedAt: NOW, syncRunId: 'run-1',
+    engine: 'chatgpt', host: 'www.example.com', landingPage: '/pricing', landingPageNormalized: '/pricing', count: 7, syncedAt: NOW, syncRunId: 'run-1',
   }).run()
 }
 
@@ -87,13 +88,25 @@ describe('web analytics tables (v226)', () => {
     expect(db.$client.prepare(`SELECT id FROM projects`).all()).toEqual([{ id: 'project-old' }])
   })
 
-  it('refuses a second row for the same day, signal, source and page', () => {
+  it('refuses a second row for the same connection, day, signal, source and page', () => {
     const db = tempDb()
     seedRows(db)
     expect(() => db.insert(webAnalyticsAiReferrals).values({
       id: 'row-2', projectId: 'project-1', provider: 'amplitude', date: '2026-11-30', signal: 'referrer', source: 'chatgpt.com',
-      engine: 'chatgpt', landingPage: '/pricing', count: 1, syncedAt: NOW,
+      engine: 'chatgpt', host: 'www.example.com', landingPage: '/pricing', count: 1, syncedAt: NOW,
     }).run()).toThrow(/UNIQUE/)
+    expect(() => db.insert(webAnalyticsDailyTotals).values({ id: 'total-2', projectId: 'project-1', provider: 'amplitude', date: '2026-11-30', count: 1, syncedAt: NOW }).run()).toThrow(/UNIQUE/)
+  })
+
+  it('keeps the same path on another host, and another Property\'s connection, as their own rows', () => {
+    const db = tempDb()
+    seedRows(db)
+    const row = { projectId: 'project-1', provider: 'amplitude', date: '2026-11-30', signal: 'referrer', source: 'chatgpt.com', engine: 'chatgpt', landingPage: '/pricing', count: 1, syncedAt: NOW } as const
+    db.insert(webAnalyticsAiReferrals).values({ ...row, id: 'row-shop', host: 'shop.example.com' }).run()
+    db.insert(webAnalyticsAiReferrals).values({ ...row, id: 'row-nyc', targetKey: 'nyc', host: 'www.example.com' }).run()
+    db.insert(webAnalyticsDailyTotals).values({ id: 'total-nyc', projectId: 'project-1', provider: 'amplitude', targetKey: 'nyc', date: '2026-11-30', count: 40, syncedAt: NOW }).run()
+    expect(db.select({ id: webAnalyticsAiReferrals.id }).from(webAnalyticsAiReferrals).all().map(entry => entry.id).sort()).toEqual(['row-1', 'row-nyc', 'row-shop'])
+    expect(db.select({ id: webAnalyticsDailyTotals.id }).from(webAnalyticsDailyTotals).all().map(entry => entry.id).sort()).toEqual(['total-1', 'total-nyc'])
   })
 
   it('deletes the rows with their project and with their sync run', () => {

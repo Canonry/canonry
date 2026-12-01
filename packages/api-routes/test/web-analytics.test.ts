@@ -5,11 +5,12 @@ import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, getTableName, type Table } from 'drizzle-orm'
-import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
+import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsStatusResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
 import { auditLog, createClient, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
 import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
 import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID } from '@canonry/canonry-integration-web-analytics/testing'
 import { webAnalyticsRoutes, type WebAnalyticsCredentialStore, type WebAnalyticsStoredConnection } from '../src/web-analytics.js'
+import { measurementPlanV2Fixture, publishPlanV2 } from './measurement-plan-v2-fixture.js'
 
 const API_KEY = 'amp-route-test-key'
 const SECRET_KEY = 'amp-route-test-secret'
@@ -20,23 +21,25 @@ afterEach(() => {
   for (const dir of tmpDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
 })
 
+/** Keyed like the host's config.yaml store: project, provider and Property ('' project-wide). */
 function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsStoredConnection[] } {
   const entries: WebAnalyticsStoredConnection[] = []
-  const index = (projectId: string, provider: string) => entries.findIndex(entry => entry.projectId === projectId && entry.provider === provider)
+  const index = (projectId: string, provider: string, targetKey: string | undefined) => entries.findIndex(entry =>
+    entry.projectId === projectId && entry.provider === provider && (entry.targetKey ?? '') === (targetKey ?? ''))
   return {
     entries,
-    get: (projectId, provider) => {
-      const found = entries[index(projectId, provider)]
+    get: (projectId, provider, targetKey) => {
+      const found = entries[index(projectId, provider, targetKey)]
       return found ? structuredClone(found) : undefined
     },
     list: projectId => entries.filter(entry => entry.projectId === projectId).map(entry => structuredClone(entry)),
     upsert: (connection) => {
-      const at = index(connection.projectId, connection.provider)
+      const at = index(connection.projectId, connection.provider, connection.targetKey)
       if (at === -1) entries.push(structuredClone(connection))
       else entries[at] = structuredClone(connection)
     },
-    delete: (projectId, provider) => {
-      const at = index(projectId, provider)
+    delete: (projectId, provider, targetKey) => {
+      const at = index(projectId, provider, targetKey)
       if (at === -1) return false
       entries.splice(at, 1)
       return true
@@ -106,9 +109,10 @@ describe('web analytics connect', () => {
     expect(body).toEqual({
       connection: {
         provider: 'amplitude',
+        targetKey: null,
         displayName: 'Amplitude',
         countUnit: 'page_views',
-        settings: { region: 'us', eventType: '[Amplitude] Page Viewed', pageProperty: '[Amplitude] Page Path', referrerProperty: 'referring_domain', utmSourceProperty: 'utm_source' },
+        settings: { region: 'us', eventType: '[Amplitude] Page Viewed', pageProperty: '[Amplitude] Page URL', referrerProperty: 'referring_domain', utmSourceProperty: 'utm_source' },
         connectedAt: NOW.toISOString(),
         updatedAt: NOW.toISOString(),
         lastSync: null,
@@ -212,7 +216,7 @@ describe('web analytics sync', () => {
     })
     const run = db.select().from(runs).where(eq(runs.id, sync!.runId)).get()!
     expect(run).toMatchObject({ kind: RunKinds['web-analytics-sync'], status: RunStatuses.completed, sourceId: 'amplitude', trigger: 'manual' })
-    expect(run.syncSummary).toEqual({ type: 'web-analytics', provider: 'amplitude', days: 3, startDate: '2026-11-28', endDate: '2026-11-30', totalDays: 3, incompleteDays: 0, droppedDays: 0, aiReferralRows: 12, aiReferralCount: 45, requests: 6, breakdownCapped: false })
+    expect(run.syncSummary).toEqual({ type: 'web-analytics', provider: 'amplitude', targetKey: null, days: 3, startDate: '2026-11-28', endDate: '2026-11-30', totalDays: 3, incompleteDays: 0, droppedDays: 0, aiReferralRows: 12, aiReferralCount: 45, requests: 6, breakdownCapped: false })
     // Every request read aggregates; none carried the keys in its URL.
     for (const url of amplitude.urls.slice(1)) {
       expect(new URL(url).pathname).toBe('/api/2/events/segmentation')
@@ -373,6 +377,9 @@ describe('web analytics ai-referrals read', () => {
     const body = response.json<WebAnalyticsAiReferralsResponse>()
     expect(body).toMatchObject({
       provider: 'amplitude',
+      targetKey: null,
+      attribution: 'connection',
+      unattributedAiReferrals: null,
       countUnit: 'page_views',
       range: { startDate: '2026-11-27', endDate: '2026-12-01' },
       lastSyncedAt: NOW.toISOString(),
@@ -399,9 +406,9 @@ describe('web analytics ai-referrals read', () => {
     ])
     // /pricing 8+5+7 referrer + 3+2 utm = 25; / 13; /blog/guide 5; (other) 1; (not set) 1.
     expect(body.landingPages).toEqual([
-      { landingPage: '/pricing', count: 25, share: 0.55555556, engines: [{ engine: 'chatgpt', count: 25 }] },
-      { landingPage: '/', count: 13, share: 0.28888889, engines: [{ engine: 'chatgpt', count: 13 }] },
-      { landingPage: '/blog/guide', count: 5, share: 0.11111111, engines: [{ engine: 'perplexity', count: 5 }] },
+      { host: 'www.example.com', landingPage: '/pricing', count: 25, share: 0.55555556, engines: [{ engine: 'chatgpt', count: 25 }] },
+      { host: 'www.example.com', landingPage: '/', count: 13, share: 0.28888889, engines: [{ engine: 'chatgpt', count: 13 }] },
+      { host: 'www.example.com', landingPage: '/blog/guide', count: 5, share: 0.11111111, engines: [{ engine: 'perplexity', count: 5 }] },
     ])
     // Days add up to the total, and engines to each day.
     expect(body.days.reduce((sum, day) => sum + (day.aiReferrals ?? 0), 0)).toBe(body.totals.aiReferrals)
@@ -512,6 +519,111 @@ describe('web analytics ai-referrals range', () => {
   })
 })
 
+describe('web analytics Properties of an Advanced portfolio', () => {
+  /** Two Properties on two sites: harbor on harbor.example, bayside on bayside.example. */
+  const publishTwoSites = (db: Awaited<ReturnType<typeof buildApp>>['db'], projectId: string) => {
+    const base = measurementPlanV2Fixture()
+    publishPlanV2(db, projectId, measurementPlanV2Fixture({
+      targets: base.targets.map(target => ({ ...target, urlMatchers: [{ kind: 'host' as const, host: `${target.stableKey}.example` }] })),
+    }), NOW.toISOString())
+  }
+  const connectProperty = (app: Awaited<ReturnType<typeof buildApp>>['app'], targetKey: string, apiKey: string) =>
+    app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: 'amplitude', targetKey, credentials: { apiKey, secretKey: SECRET_KEY } } })
+
+  it('keeps each Property\'s own connection and history when another Property connects its account', async () => {
+    const { app, db, store, projectId } = await buildApp()
+    publishTwoSites(db, projectId)
+    const rowsOf = (targetKey: string) => db.select().from(webAnalyticsAiReferrals)
+      .where(and(eq(webAnalyticsAiReferrals.projectId, projectId), eq(webAnalyticsAiReferrals.targetKey, targetKey))).all()
+    expect((await connectProperty(app, 'harbor', 'harbor-key')).statusCode).toBe(200)
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { targetKey: 'harbor', days: 3 } })
+    expect(rowsOf('harbor')).toHaveLength(12)
+
+    const bayside = await connectProperty(app, 'bayside', 'bayside-key')
+    expect(bayside.json<WebAnalyticsConnectResponse>()).toMatchObject({ clearedStoredData: false, connection: { targetKey: 'bayside', dataFrom: null } })
+    // Harbor keeps its connection and every stored count.
+    expect(store.entries.map(entry => [entry.targetKey, entry.credentials.apiKey]).sort()).toEqual([['bayside', 'bayside-key'], ['harbor', 'harbor-key']])
+    expect(rowsOf('harbor')).toHaveLength(12)
+
+    const sync = (await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })).json<WebAnalyticsSyncResponse>()
+    expect(sync.syncs.map(entry => entry.targetKey)).toEqual(['bayside', 'harbor'])
+    expect(sync.syncs.map(entry => db.select().from(runs).where(eq(runs.id, entry.runId)).get()?.sourceId)).toEqual(['amplitude:bayside', 'amplitude:harbor'])
+    expect([rowsOf('bayside').length, rowsOf('harbor').length]).toEqual([12, 12])
+    const status = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/status' })).json<WebAnalyticsStatusResponse>()
+    expect(status.connections.map(connection => [connection.targetKey, connection.dataFrom, connection.lastSync?.status])).toEqual([
+      ['bayside', '2026-11-28', 'completed'],
+      ['harbor', '2026-11-28', 'completed'],
+    ])
+
+    const harbor = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?targetKey=harbor&startDate=2026-11-28&endDate=2026-11-30' })).json<WebAnalyticsAiReferralsResponse>()
+    expect(harbor).toMatchObject({ targetKey: 'harbor', attribution: 'connection', unattributedAiReferrals: null, totals: { aiReferrals: 45, siteTotal: 3530 } })
+    const unnamed = await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals' })
+    expect(unnamed.statusCode).toBe(400)
+    expect(unnamed.json<{ error: { message: string } }>().error.message).toBe('Project "site" has one Amplitude connection per Property (bayside, harbor). Pass targetKey.')
+
+    // Disconnecting one Property leaves the other's connection and counts.
+    const removed = await app.inject({ method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude?targetKey=bayside' })
+    expect(removed.json()).toEqual({ provider: 'amplitude', targetKey: 'bayside', disconnected: true })
+    expect(rowsOf('bayside')).toEqual([])
+    expect(rowsOf('harbor')).toHaveLength(12)
+    expect(store.entries.map(entry => entry.targetKey)).toEqual(['harbor'])
+  })
+
+  it('refuses a Property outside the measurement plan, and one data source connected under two keys', async () => {
+    const { app, db, store, projectId } = await buildApp()
+    const noPlan = await connectProperty(app, 'harbor', API_KEY)
+    expect(noPlan.statusCode).toBe(400)
+    expect(noPlan.json<{ error: { details: Record<string, unknown> } }>().error.details).toMatchObject({ reason: 'unknown-target', targetKey: 'harbor' })
+
+    publishTwoSites(db, projectId)
+    expect((await connectAmplitude(app)).statusCode).toBe(200)
+    // The project-wide account again for one Property would count its traffic twice.
+    const twice = await connectProperty(app, 'harbor', API_KEY)
+    expect(twice.statusCode).toBe(400)
+    expect(twice.json<{ error: { details: Record<string, unknown> } }>().error.details).toMatchObject({ reason: 'web-analytics-source-already-connected', targetKey: null })
+    expect(store.entries.map(entry => entry.targetKey)).toEqual([undefined])
+  })
+
+  it('keeps one path on two sites as two pages, and reads a shared connection per Property through its URL matchers', async () => {
+    const days = ['2026-11-28', '2026-11-29', '2026-11-30']
+    const shared = createFakeWebAnalyticsProvider({
+      report: () => ({
+        dailyTotals: days.map(date => ({ date, count: 100 })),
+        rows: days.flatMap(date => [
+          { date, signal: 'source' as const, source: 'chatgpt.com', landingPage: 'https://harbor.example/pricing', count: 3 },
+          { date, signal: 'source' as const, source: 'chatgpt.com', landingPage: 'https://bayside.example/pricing', count: 2 },
+          { date, signal: 'source' as const, source: 'chatgpt.com', landingPage: '(other)', count: 1 },
+        ]),
+        breakdownCapped: false,
+      }),
+    })
+    const { app, db, projectId } = await buildApp({ providers: [shared.provider] })
+    publishTwoSites(db, projectId)
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't' } } })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })
+    const read = async (query: string) => (await app.inject({ method: 'GET', url: `/projects/site/web-analytics/ai-referrals?startDate=2026-11-28&endDate=2026-11-30${query}` })).json<WebAnalyticsAiReferralsResponse>()
+
+    const whole = await read('')
+    expect(whole).toMatchObject({ targetKey: null, attribution: 'connection', totals: { aiReferrals: 18, siteTotal: 300 } })
+    expect(whole.landingPages.map(page => [page.host, page.landingPage, page.count])).toEqual([
+      ['harbor.example', '/pricing', 9],
+      ['bayside.example', '/pricing', 6],
+      [null, '(other)', 3],
+    ])
+
+    // The site total covers both Properties, so a Property's read carries none.
+    const harbor = await read('&targetKey=harbor')
+    expect(harbor).toMatchObject({ targetKey: 'harbor', attribution: 'url-matchers', unattributedAiReferrals: 3, measuredDays: 3, totals: { aiReferrals: 9, siteTotal: null, aiShare: null } })
+    expect(harbor.landingPages.map(page => [page.host, page.landingPage, page.count])).toEqual([['harbor.example', '/pricing', 9]])
+    expect(harbor.days.map(day => [day.aiReferrals, day.siteTotal])).toEqual([[3, null], [3, null], [3, null]])
+    expect((await read('&targetKey=bayside')).totals.aiReferrals).toBe(6)
+
+    const unknown = await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?targetKey=elsewhere' })
+    expect(unknown.statusCode).toBe(400)
+    expect(unknown.json<{ error: { details: Record<string, unknown> } }>().error.details).toMatchObject({ reason: 'unknown-target' })
+  })
+})
+
 describe('web analytics disconnect and status', () => {
   it('reports the connection without secrets, then removes the credential and the stored counts', async () => {
     const { app, db, store, projectId } = await buildApp()
@@ -525,11 +637,11 @@ describe('web analytics disconnect and status', () => {
     ])
 
     const response = await app.inject({ method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude' })
-    expect(response.json()).toEqual({ provider: 'amplitude', disconnected: true })
+    expect(response.json()).toEqual({ provider: 'amplitude', targetKey: null, disconnected: true })
     expect(store.entries).toEqual([])
     expect(db.select().from(webAnalyticsDailyTotals).where(eq(webAnalyticsDailyTotals.projectId, projectId)).all()).toEqual([])
     expect(db.select().from(webAnalyticsAiReferrals).where(eq(webAnalyticsAiReferrals.projectId, projectId)).all()).toEqual([])
     const again = await app.inject({ method: 'DELETE', url: '/projects/site/web-analytics/connections/amplitude' })
-    expect(again.json()).toEqual({ provider: 'amplitude', disconnected: false })
+    expect(again.json()).toEqual({ provider: 'amplitude', targetKey: null, disconnected: false })
   })
 })

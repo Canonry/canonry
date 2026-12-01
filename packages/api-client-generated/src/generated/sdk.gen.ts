@@ -4413,7 +4413,7 @@ export const getApiV1WebAnalyticsProviders = <ThrowOnError extends boolean = fal
 /**
  * Connect a web analytics provider to a project
  *
- * Checks the credentials with one cheap provider read, then stores them in the host's config.yaml (never the database). Settings left out take their defaults. Reconnecting with a different data source (a field the provider marks identifiesSource) deletes the provider's stored counts; rotating a secret keeps them.
+ * Checks the credentials with one cheap provider read, then stores them in the host's config.yaml (never the database). Settings left out take their defaults. targetKey binds the connection to one Property of the current measurement plan, beside the other Properties' connections; without it the connection is project-wide. Reconnecting with a different data source (a field the provider marks identifiesSource) deletes that connection's stored counts; rotating a secret keeps them. One data source is connected once: connecting it under a second targetKey is refused.
  */
 export const postApiV1ProjectsByNameWebAnalyticsConnect = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameWebAnalyticsConnectData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameWebAnalyticsConnectResponses, PostApiV1ProjectsByNameWebAnalyticsConnectErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameWebAnalyticsConnectResponses, PostApiV1ProjectsByNameWebAnalyticsConnectErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -4428,7 +4428,7 @@ export const postApiV1ProjectsByNameWebAnalyticsConnect = <ThrowOnError extends 
 /**
  * Disconnect a web analytics provider from a project
  *
- * Removes the stored credentials and deletes the provider's stored counts for the project. Idempotent: disconnected is false when nothing was connected.
+ * Removes one connection's stored credentials and deletes its stored counts: the project-wide connection, or with targetKey the Property's. Other connections keep theirs. Idempotent: disconnected is false when nothing was connected.
  */
 export const deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider = <ThrowOnError extends boolean = false>(options: Options<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData, ThrowOnError>): RequestResult<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderResponses, DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors, ThrowOnError> => (options.client ?? client).delete<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderResponses, DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -4439,7 +4439,7 @@ export const deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider = <Throw
 /**
  * Web analytics connections, settings, last sync and stored date span
  *
- * One entry per connected provider. Secrets are never returned. Stored data only.
+ * One entry per connection: per provider, and per Property for connections bound to one (targetKey). Secrets are never returned. Stored data only.
  */
 export const getApiV1ProjectsByNameWebAnalyticsStatus = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameWebAnalyticsStatusData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameWebAnalyticsStatusResponses, GetApiV1ProjectsByNameWebAnalyticsStatusErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameWebAnalyticsStatusResponses, GetApiV1ProjectsByNameWebAnalyticsStatusErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -4450,7 +4450,7 @@ export const getApiV1ProjectsByNameWebAnalyticsStatus = <ThrowOnError extends bo
 /**
  * Sync aggregate AI-referral counts from web analytics providers
  *
- * Runs one web-analytics-sync run per provider and waits for it: aggregate counts by day, AI source and landing page, plus each day's site total, replacing the window's stored rows. Omit provider to sync every connected provider. days is clamped to 1 and the provider's maxSyncDays; the response reports the effective days, the request and clamped. Not connected answers INTEGRATION_NOT_CONNECTED. A failure carries the failed run id in details.runId.
+ * Runs one web-analytics-sync run per connection and waits for it: aggregate counts by day, AI source and page, plus each day's site total, replacing that connection's rows in the window. Omit provider and targetKey to sync every connection. days is clamped to 1 and the provider's maxSyncDays; the response reports the effective days, the request and clamped. Not connected answers INTEGRATION_NOT_CONNECTED. A failure carries the failed run id in details.runId.
  */
 export const postApiV1ProjectsByNameWebAnalyticsSync = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameWebAnalyticsSyncData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameWebAnalyticsSyncResponses, PostApiV1ProjectsByNameWebAnalyticsSyncErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameWebAnalyticsSyncResponses, PostApiV1ProjectsByNameWebAnalyticsSyncErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -4465,7 +4465,7 @@ export const postApiV1ProjectsByNameWebAnalyticsSync = <ThrowOnError extends boo
 /**
  * Read stored AI-referral counts from a web analytics provider
  *
- * Stored data only: no provider call. Totals, engines, sources, every calendar day of the range and landing pages, all computed here, in the provider's countUnit. A day is measured when a sync stored its site total; an unmeasured day reads null, never zero. Landing pages are paths without query strings; (other) holds counts the provider could not break down by page. Project-scoped for Simple and Advanced projects alike: rows carry no Property, Target or market.
+ * Stored data only: no provider call. Totals, engines, sources, every calendar day of the range and landing pages, all computed here, in the provider's countUnit. A day is measured when a sync stored its site total; an unmeasured day reads null, never zero. Landing pages are a host and a path without query string, so one path on two sites stays two pages; (other) holds counts the provider could not break down by page. targetKey reads one Property of an Advanced portfolio: its own connection when it has one (attribution connection), else the project-wide connection's counts whose page the current plan's URL matchers attribute to it (attribution url-matchers: no site total or share, and unattributedAiReferrals counts what no matcher could test).
  */
 export const getApiV1ProjectsByNameWebAnalyticsAiReferrals = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameWebAnalyticsAiReferralsData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponses, GetApiV1ProjectsByNameWebAnalyticsAiReferralsErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponses, GetApiV1ProjectsByNameWebAnalyticsAiReferralsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

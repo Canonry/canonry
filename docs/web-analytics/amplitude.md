@@ -9,11 +9,11 @@ Canonry counts one event as a page view and reads three of its event properties.
 | Setting | Default | What it is |
 |---|---|---|
 | `eventType` | `[Amplitude] Page Viewed` | The page-view event. Sent by the Browser SDK when page-view tracking is on. |
-| `pageProperty` | `[Amplitude] Page Path` | The page path on that event. |
+| `pageProperty` | `[Amplitude] Page URL` | The page on that event: the address without its query string, so each page keeps its host and the same path on two sites stays two pages. |
 | `referrerProperty` | `referring_domain` | The referring host, which the Browser SDK adds to a page view that has a referrer. |
 | `utmSourceProperty` | `utm_source` | The `utm_source` tag, which the Browser SDK adds when the URL carries one. |
 
-A site that tracks page views itself sets its own event and property names on connect, for example `--setting eventType="Viewed Page" --setting pageProperty=path`. These must be event properties on the page-view event, not user properties. Connect checks that Amplitude lists the event and says so when it does not.
+A site that tracks page views itself sets its own event and property names on connect, for example `--setting eventType="Viewed Page" --setting pageProperty=path`. These must be event properties on the page-view event, not user properties. A path-only page property works, but its pages carry no host, so one Amplitude project tracking several sites cannot tell them apart. Connect checks that Amplitude lists the event and says so when it does not.
 
 ## Keys and region
 
@@ -31,6 +31,8 @@ canonry web-analytics ai-referrals <project> --window 30d
 ```
 
 The sync then runs every day in the data refresh (the last 30 days).
+
+In an Advanced portfolio, connect each Property's own Amplitude project with `--target-key <property>`; each keeps its own counts. One Amplitude project that tracks several Properties is connected once, without `--target-key`, and `ai-referrals --target-key <property>` reads each Property's pages through its URL matchers ([Advanced portfolios](../web-analytics.md#advanced-portfolios)).
 
 ## How Canonry counts
 

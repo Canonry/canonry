@@ -64,26 +64,36 @@ export function storedWebAnalyticsSource(value: string): string | null {
   return HOST_BEARING.test(trimmed) ? bareHost(trimmed) : trimmed
 }
 
+/** A stored page: its bare host (empty when unknown) and its path. */
+export interface StoredWebAnalyticsPage {
+  host: string
+  landingPage: string
+}
+
 /**
- * The landing page to store: a path, without its query string or fragment,
- * so no identifier a URL may carry is stored. A full URL is cut to its path.
- * An empty value is the shared "not set" page.
+ * The page to store: its host and its path, without query string or
+ * fragment, so no identifier a URL may carry is stored. A full URL keeps its
+ * bare host, so the same path on two sites stays two pages; a path has no
+ * host. An empty value is the shared "not set" page.
  */
-export function storedWebAnalyticsLandingPage(value: string): string {
+export function storedWebAnalyticsPage(value: string): StoredWebAnalyticsPage {
   const trimmed = value.trim()
-  if (!trimmed) return WEB_ANALYTICS_UNKNOWN_LANDING_PAGE
-  if (trimmed === WEB_ANALYTICS_OTHER_LANDING_PAGES || trimmed === WEB_ANALYTICS_UNKNOWN_LANDING_PAGE) return trimmed
+  if (!trimmed) return { host: '', landingPage: WEB_ANALYTICS_UNKNOWN_LANDING_PAGE }
+  if (trimmed === WEB_ANALYTICS_OTHER_LANDING_PAGES || trimmed === WEB_ANALYTICS_UNKNOWN_LANDING_PAGE) return { host: '', landingPage: trimmed }
+  let host = ''
   let path = trimmed
   if (isUrlShaped(trimmed)) {
     try {
-      path = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed).pathname
+      const url = new URL(trimmed.startsWith('//') ? `https:${trimmed}` : trimmed)
+      host = bareHost(url.host) ?? ''
+      path = url.pathname
     } catch {
       path = trimmed
     }
   }
   path = path.split(/[?#]/, 1)[0] ?? ''
-  if (!path) return '/'
-  return path.length > MAX_LANDING_PAGE_CHARS ? path.slice(0, MAX_LANDING_PAGE_CHARS) : path
+  if (!path) path = '/'
+  return { host, landingPage: path.length > MAX_LANDING_PAGE_CHARS ? path.slice(0, MAX_LANDING_PAGE_CHARS) : path }
 }
 
 function requireCount(provider: string, value: unknown, where: string): number {
@@ -98,8 +108,8 @@ function requireCount(provider: string, value: unknown, where: string): number {
  * every date inside the range, one total per day, every row on a day with a
  * total, whole non-negative counts. Each row's engine comes from the shared
  * AI-referrer classification; a row whose source names no engine is dropped
- * and counted, and rows that land on the same day, signal, source and page
- * are added together.
+ * and counted, and rows that land on the same day, signal, source, host and
+ * path are added together.
  */
 export function normalizeWebAnalyticsReport(
   descriptor: WebAnalyticsProviderDescriptor,
@@ -130,11 +140,12 @@ export function normalizeWebAnalyticsReport(
       droppedRows += 1
       continue
     }
-    const landingPage = storedWebAnalyticsLandingPage(row.landingPage)
-    const key = JSON.stringify([row.date, signal.data, source, landingPage])
+    // The host is part of the key: the same path on two sites is two pages.
+    const { host, landingPage } = storedWebAnalyticsPage(row.landingPage)
+    const key = JSON.stringify([row.date, signal.data, source, host, landingPage])
     const existing = merged.get(key)
     if (existing) existing.count += count
-    else merged.set(key, { date: row.date, signal: signal.data, source, landingPage, count, engine })
+    else merged.set(key, { date: row.date, signal: signal.data, source, host, landingPage, count, engine })
   }
 
   // AI referrals are a subset of the counted traffic. A day whose AI count
@@ -149,7 +160,8 @@ export function normalizeWebAnalyticsReport(
   const dropped = new Set(droppedDays)
 
   const rows = [...merged.values()].filter(row => !dropped.has(row.date)).sort((a, b) => (
-    a.date.localeCompare(b.date) || a.signal.localeCompare(b.signal) || a.source.localeCompare(b.source) || a.landingPage.localeCompare(b.landingPage)
+    a.date.localeCompare(b.date) || a.signal.localeCompare(b.signal) || a.source.localeCompare(b.source)
+    || a.host.localeCompare(b.host) || a.landingPage.localeCompare(b.landingPage)
   ))
   const dailyTotals = [...totals.entries()]
     .filter(([date]) => !dropped.has(date))

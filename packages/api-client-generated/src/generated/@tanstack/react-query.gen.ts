@@ -8324,7 +8324,7 @@ export const getApiV1WebAnalyticsProvidersOptions = (options?: Options<GetApiV1W
 /**
  * Connect a web analytics provider to a project
  *
- * Checks the credentials with one cheap provider read, then stores them in the host's config.yaml (never the database). Settings left out take their defaults. Reconnecting with a different data source (a field the provider marks identifiesSource) deletes the provider's stored counts; rotating a secret keeps them.
+ * Checks the credentials with one cheap provider read, then stores them in the host's config.yaml (never the database). Settings left out take their defaults. targetKey binds the connection to one Property of the current measurement plan, beside the other Properties' connections; without it the connection is project-wide. Reconnecting with a different data source (a field the provider marks identifiesSource) deletes that connection's stored counts; rotating a secret keeps them. One data source is connected once: connecting it under a second targetKey is refused.
  */
 export const postApiV1ProjectsByNameWebAnalyticsConnectMutation = (options?: Partial<Options<PostApiV1ProjectsByNameWebAnalyticsConnectData>>): UseMutationOptions<PostApiV1ProjectsByNameWebAnalyticsConnectResponse, PostApiV1ProjectsByNameWebAnalyticsConnectError, Options<PostApiV1ProjectsByNameWebAnalyticsConnectData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameWebAnalyticsConnectResponse, PostApiV1ProjectsByNameWebAnalyticsConnectError, Options<PostApiV1ProjectsByNameWebAnalyticsConnectData>> = {
@@ -8343,7 +8343,7 @@ export const postApiV1ProjectsByNameWebAnalyticsConnectMutation = (options?: Par
 /**
  * Disconnect a web analytics provider from a project
  *
- * Removes the stored credentials and deletes the provider's stored counts for the project. Idempotent: disconnected is false when nothing was connected.
+ * Removes one connection's stored credentials and deletes its stored counts: the project-wide connection, or with targetKey the Property's. Other connections keep theirs. Idempotent: disconnected is false when nothing was connected.
  */
 export const deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderMutation = (options?: Partial<Options<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData>>): UseMutationOptions<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderResponse, DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderError, Options<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData>> => {
     const mutationOptions: UseMutationOptions<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderResponse, DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderError, Options<DeleteApiV1ProjectsByNameWebAnalyticsConnectionsByProviderData>> = {
@@ -8364,7 +8364,7 @@ export const getApiV1ProjectsByNameWebAnalyticsStatusQueryKey = (options: Option
 /**
  * Web analytics connections, settings, last sync and stored date span
  *
- * One entry per connected provider. Secrets are never returned. Stored data only.
+ * One entry per connection: per provider, and per Property for connections bound to one (targetKey). Secrets are never returned. Stored data only.
  */
 export const getApiV1ProjectsByNameWebAnalyticsStatusOptions = (options: Options<GetApiV1ProjectsByNameWebAnalyticsStatusData>) => queryOptions<GetApiV1ProjectsByNameWebAnalyticsStatusResponse, GetApiV1ProjectsByNameWebAnalyticsStatusError, GetApiV1ProjectsByNameWebAnalyticsStatusResponse, ReturnType<typeof getApiV1ProjectsByNameWebAnalyticsStatusQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -8382,7 +8382,7 @@ export const getApiV1ProjectsByNameWebAnalyticsStatusOptions = (options: Options
 /**
  * Sync aggregate AI-referral counts from web analytics providers
  *
- * Runs one web-analytics-sync run per provider and waits for it: aggregate counts by day, AI source and landing page, plus each day's site total, replacing the window's stored rows. Omit provider to sync every connected provider. days is clamped to 1 and the provider's maxSyncDays; the response reports the effective days, the request and clamped. Not connected answers INTEGRATION_NOT_CONNECTED. A failure carries the failed run id in details.runId.
+ * Runs one web-analytics-sync run per connection and waits for it: aggregate counts by day, AI source and page, plus each day's site total, replacing that connection's rows in the window. Omit provider and targetKey to sync every connection. days is clamped to 1 and the provider's maxSyncDays; the response reports the effective days, the request and clamped. Not connected answers INTEGRATION_NOT_CONNECTED. A failure carries the failed run id in details.runId.
  */
 export const postApiV1ProjectsByNameWebAnalyticsSyncMutation = (options?: Partial<Options<PostApiV1ProjectsByNameWebAnalyticsSyncData>>): UseMutationOptions<PostApiV1ProjectsByNameWebAnalyticsSyncResponse, PostApiV1ProjectsByNameWebAnalyticsSyncError, Options<PostApiV1ProjectsByNameWebAnalyticsSyncData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameWebAnalyticsSyncResponse, PostApiV1ProjectsByNameWebAnalyticsSyncError, Options<PostApiV1ProjectsByNameWebAnalyticsSyncData>> = {
@@ -8403,7 +8403,7 @@ export const getApiV1ProjectsByNameWebAnalyticsAiReferralsQueryKey = (options: O
 /**
  * Read stored AI-referral counts from a web analytics provider
  *
- * Stored data only: no provider call. Totals, engines, sources, every calendar day of the range and landing pages, all computed here, in the provider's countUnit. A day is measured when a sync stored its site total; an unmeasured day reads null, never zero. Landing pages are paths without query strings; (other) holds counts the provider could not break down by page. Project-scoped for Simple and Advanced projects alike: rows carry no Property, Target or market.
+ * Stored data only: no provider call. Totals, engines, sources, every calendar day of the range and landing pages, all computed here, in the provider's countUnit. A day is measured when a sync stored its site total; an unmeasured day reads null, never zero. Landing pages are a host and a path without query string, so one path on two sites stays two pages; (other) holds counts the provider could not break down by page. targetKey reads one Property of an Advanced portfolio: its own connection when it has one (attribution connection), else the project-wide connection's counts whose page the current plan's URL matchers attribute to it (attribution url-matchers: no site total or share, and unattributedAiReferrals counts what no matcher could test).
  */
 export const getApiV1ProjectsByNameWebAnalyticsAiReferralsOptions = (options: Options<GetApiV1ProjectsByNameWebAnalyticsAiReferralsData>) => queryOptions<GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponse, GetApiV1ProjectsByNameWebAnalyticsAiReferralsError, GetApiV1ProjectsByNameWebAnalyticsAiReferralsResponse, ReturnType<typeof getApiV1ProjectsByNameWebAnalyticsAiReferralsQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

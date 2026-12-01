@@ -84,8 +84,14 @@ export async function webAnalyticsProviders(opts: { format?: string } = {}): Pro
   }
 }
 
+/** Who a connection belongs to, for one line of output. */
+function scopeLabel(targetKey: string | null): string {
+  return targetKey ? `Property ${targetKey}` : 'the whole project'
+}
+
 export async function webAnalyticsConnect(project: string, opts: {
   provider: string
+  targetKey?: string
   credentialsFile?: string
   credentials: readonly string[]
   settings: readonly string[]
@@ -97,6 +103,7 @@ export async function webAnalyticsConnect(project: string, opts: {
   }
   const result = await getClient().webAnalyticsConnect(project, {
     provider: opts.provider,
+    ...(opts.targetKey ? { targetKey: opts.targetKey } : {}),
     credentials,
     settings: parsePairs(opts.settings, '--setting'),
   })
@@ -104,22 +111,24 @@ export async function webAnalyticsConnect(project: string, opts: {
     console.log(JSON.stringify(result, null, 2))
     return
   }
-  console.log(`Connected ${result.connection.displayName} to ${project}.`)
-  for (const line of describeConnection(result.connection)) console.log(line)
+  const { connection } = result
+  console.log(`Connected ${connection.displayName} to ${project} for ${scopeLabel(connection.targetKey)}.`)
+  for (const line of describeConnection(connection)) console.log(line)
   if (result.clearedStoredData) console.log(`  The data source changed, so the counts stored from the previous one were deleted.`)
   for (const note of result.verification.notes) console.log(`  Note: ${note}`)
-  console.log(`  Next: canonry web-analytics sync ${project} --provider ${result.connection.provider}`)
+  console.log(`  Next: canonry web-analytics sync ${project} --provider ${connection.provider}${connection.targetKey ? ` --target-key ${connection.targetKey}` : ''}`)
 }
 
-export async function webAnalyticsDisconnect(project: string, provider: string, opts: { format?: string } = {}): Promise<void> {
-  const result = await getClient().webAnalyticsDisconnect(project, provider)
+export async function webAnalyticsDisconnect(project: string, provider: string, opts: { targetKey?: string; format?: string } = {}): Promise<void> {
+  const result = await getClient().webAnalyticsDisconnect(project, provider, opts.targetKey)
   if (isMachineFormat(opts.format)) {
     console.log(JSON.stringify(result, null, 2))
     return
   }
+  const scope = scopeLabel(result.targetKey)
   console.log(result.disconnected
-    ? `Disconnected ${provider} from ${project} and deleted its stored counts.`
-    : `${provider} was not connected to ${project}.`)
+    ? `Disconnected ${provider} for ${scope} from ${project} and deleted its stored counts.`
+    : `${provider} was not connected for ${scope} in ${project}.`)
 }
 
 /** One `label: value` line, the values aligned past the longest setting key a provider declares today. */
@@ -130,6 +139,7 @@ function detailLine(label: string, value: string): string {
 function describeConnection(connection: WebAnalyticsConnectionDto): string[] {
   const sync = connection.lastSync
   return [
+    detailLine('For', scopeLabel(connection.targetKey)),
     detailLine('Counts', UNIT_LABELS[connection.countUnit]),
     ...Object.entries(connection.settings).map(([key, value]) => detailLine(key, value)),
     detailLine('Connected', connection.connectedAt),
@@ -157,9 +167,10 @@ export async function webAnalyticsStatus(project: string, opts: { format?: strin
   }
 }
 
-export async function webAnalyticsSync(project: string, opts: { provider?: string; days?: number; format?: string } = {}): Promise<void> {
+export async function webAnalyticsSync(project: string, opts: { provider?: string; targetKey?: string; days?: number; format?: string } = {}): Promise<void> {
   const result = await getClient().webAnalyticsSync(project, {
     ...(opts.provider ? { provider: opts.provider } : {}),
+    ...(opts.targetKey ? { targetKey: opts.targetKey } : {}),
     ...(opts.days !== undefined ? { days: opts.days } : {}),
   })
   for (const sync of result.syncs) {
@@ -171,7 +182,7 @@ export async function webAnalyticsSync(project: string, opts: { provider?: strin
     return
   }
   for (const sync of result.syncs) {
-    console.log(`Synced ${sync.provider} for ${project}: ${sync.startDate} to ${sync.endDate} (${sync.days} days, ${sync.requests} requests).`)
+    console.log(`Synced ${sync.provider} for ${project}${sync.targetKey ? ` (Property ${sync.targetKey})` : ''}: ${sync.startDate} to ${sync.endDate} (${sync.days} days, ${sync.requests} requests).`)
     console.log(`  ${formatNumber(sync.totalDays)} days with a site total, ${formatNumber(sync.aiReferralCount)} AI-referral counts in ${formatNumber(sync.aiReferralRows)} rows.`)
     if (sync.breakdownCapped) console.log('  A provider limit cut a source or page list short; page counts beyond it are kept as the (other) landing page.')
     if (sync.incompleteDays > 0) console.log(`  ${sync.incompleteDays} days have an incomplete AI source list and are left out of every read.`)
@@ -187,13 +198,18 @@ function printAiReferrals(project: string, result: WebAnalyticsAiReferralsRespon
   const unit = UNIT_LABELS[result.countUnit]
   const first = result.days[0]?.date ?? result.range.startDate ?? '—'
   const last = result.days.at(-1)?.date ?? result.range.endDate ?? '—'
-  console.log(`${result.displayName} AI referrals for ${project}, ${first} to ${last} (${unit})`)
+  const property = result.targetKey ? `, Property ${result.targetKey}` : ''
+  console.log(`${result.displayName} AI referrals for ${project}${property}, ${first} to ${last} (${unit})`)
+  if (result.attribution === 'url-matchers') console.log('  From the project-wide connection: pages this Property\'s URL matchers cover.')
   console.log(`  Measured days: ${result.measuredDays} of ${result.days.length}${result.lastSyncedAt ? ` · last synced ${result.lastSyncedAt}` : ' · never synced'}`)
   if (result.measuredDays === 0) {
     console.log(`  No synced day in this range, so there is nothing to report yet. Run "canonry web-analytics sync ${project}".`)
     return
   }
-  console.log(`  AI referrals:  ${formatNumber(result.totals.aiReferrals)} of ${formatNumber(result.totals.siteTotal ?? 0)} ${unit} (${formatPercent(result.totals.aiShare)})`)
+  console.log(result.totals.siteTotal === null
+    ? `  AI referrals:  ${formatNumber(result.totals.aiReferrals)} ${unit} (no share: the site total covers every Property)`
+    : `  AI referrals:  ${formatNumber(result.totals.aiReferrals)} of ${formatNumber(result.totals.siteTotal)} ${unit} (${formatPercent(result.totals.aiShare)})`)
+  if (result.unattributedAiReferrals) console.log(`  Unattributed:  ${formatNumber(result.unattributedAiReferrals)} ${unit} on pages no URL matcher could test, so the count above is a lower bound`)
   const unmeasured = result.days.filter(day => !day.measured).length
   if (unmeasured > 0) console.log(`  Not synced:    ${unmeasured} of ${result.days.length} days, left out (never counted as zero)`)
   if (result.incompleteDays > 0) console.log(`  Incomplete:    ${result.incompleteDays} of ${result.days.length} days, left out (a provider limit cut their AI source list short)`)
@@ -203,7 +219,7 @@ function printAiReferrals(project: string, result: WebAnalyticsAiReferralsRespon
   }
   if (result.landingPages.length > 0) {
     console.log(`\nLanding pages (top ${result.landingPages.length} of ${result.landingPagesTotal})`)
-    for (const page of result.landingPages) console.log(`  ${page.landingPage}  ${formatNumber(page.count)}  ${formatPercent(page.share)}  ${engineSummary(page.engines)}`)
+    for (const page of result.landingPages) console.log(`  ${page.host ?? ''}${page.landingPage}  ${formatNumber(page.count)}  ${formatPercent(page.share)}  ${engineSummary(page.engines)}`)
   }
   if (result.sources.length > 0) {
     console.log('\nSources')
@@ -213,6 +229,7 @@ function printAiReferrals(project: string, result: WebAnalyticsAiReferralsRespon
 
 export async function webAnalyticsAiReferrals(project: string, opts: {
   provider?: string
+  targetKey?: string
   window?: string
   startDate?: string
   endDate?: string
@@ -221,6 +238,7 @@ export async function webAnalyticsAiReferrals(project: string, opts: {
 } = {}): Promise<void> {
   const params: Record<string, string> = {}
   if (opts.provider) params.provider = opts.provider
+  if (opts.targetKey) params.targetKey = opts.targetKey
   if (opts.window) params.window = opts.window
   if (opts.startDate) params.startDate = opts.startDate
   if (opts.endDate) params.endDate = opts.endDate

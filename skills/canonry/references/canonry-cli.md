@@ -1449,21 +1449,22 @@ A GA4 report gets 60 seconds per attempt, and a request that runs out its time i
 
 ## Web analytics providers (Amplitude)
 
-For a site that does not run GA4: its own analytics tool's AI-referral counts, through one provider-neutral command group (`docs/web-analytics.md`). Amplitude is the first provider and counts page views (`countUnit: page_views`). Counts are aggregate only (by day, AI source and landing page, plus each day's site total); engines come from the same classification as GA4. Landing pages are paths without query strings; `(other)` holds counts the provider could not break down by page. A day no sync covered is unmeasured (`measured: false`, counts `null`), never zero. Rows are project-scoped, so Simple and Advanced projects read them alike. Connect and disconnect carry secrets and are CLI/API only; there is no MCP tool for them.
+For a site that does not run GA4: its own analytics tool's AI-referral counts, through one provider-neutral command group (`docs/web-analytics.md`). Amplitude is the first provider and counts page views (`countUnit: page_views`). Counts are aggregate only (by day, AI source and landing page, plus each day's site total); engines come from the same classification as GA4. Landing pages are a host and a path without query string, so one path on two sites stays two pages; `(other)` holds counts the provider could not break down by page. A day no sync covered is unmeasured (`measured: false`, counts `null`), never zero. In an Advanced portfolio a connection belongs to one Property (`--target-key`, its own account and history) or to the whole project; reading a Property from a project-wide connection keeps the pages its URL matchers cover (`attribution: url-matchers`: no site total or share, `unattributedAiReferrals` is the lower-bound gap). Connect and disconnect carry secrets and are CLI/API only; there is no MCP tool for them.
 
 ```bash
 cnry web-analytics providers                  # each provider's count unit, credential keys and settings (with defaults)
-cnry web-analytics connect <project> --provider amplitude --credentials-file amplitude.json [--setting region=eu]
+cnry web-analytics connect <project> --provider amplitude [--target-key <property>] --credentials-file amplitude.json [--setting region=eu]
                                                   # {"apiKey": "...", "secretKey": "..."}; verifies with one Amplitude read,
                                                   # stores the pair in config.yaml; settings: region, eventType,
-                                                  # pageProperty, referrerProperty, utmSourceProperty
-cnry web-analytics status <project>           # settings, last sync run, first/last stored day; never secrets
-cnry web-analytics sync <project> [--provider amplitude] [--days 30]   # MCP: canonry_web_analytics_sync
-                                                  # one web-analytics-sync run per provider; also runs in the daily refresh
-cnry web-analytics ai-referrals <project> [--window 7d|30d|90d|180d|all] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 50]
+                                                  # pageProperty, referrerProperty, utmSourceProperty;
+                                                  # --target-key binds it to one Property of the measurement plan
+cnry web-analytics status <project>           # per connection: targetKey, settings, last sync run, first/last stored day; never secrets
+cnry web-analytics sync <project> [--provider amplitude] [--target-key <property>] [--days 30]   # MCP: canonry_web_analytics_sync
+                                                  # one web-analytics-sync run per connection; also runs in the daily refresh
+cnry web-analytics ai-referrals <project> [--target-key <property>] [--window 7d|30d|90d|180d|all] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 50]
                                                   # MCP: canonry_web_analytics_ai_referrals; totals.aiShare, engines,
-                                                  # sources (referrer or no-referrer utm), days[], landingPages
-cnry web-analytics disconnect <project> --provider amplitude   # removes the key pair and the stored counts
+                                                  # sources (referrer or no-referrer utm), days[], landingPages (host, path)
+cnry web-analytics disconnect <project> --provider amplitude [--target-key <property>]   # removes that connection's key pair and counts
 ```
 
 Amplitude counts page-view events: on a single-page app later route changes keep the AI referrer, so one visit can count several page views. Compare its trend with GA4 or server-side traffic, never its totals.

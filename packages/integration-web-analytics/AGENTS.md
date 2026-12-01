@@ -22,6 +22,10 @@ and the provider checklist: `docs/web-analytics.md`.
   every provider.
 - Aggregate only. An adapter asks for counts, never raw events, user or device
   ids, or user properties. Secrets go in request headers, never in URLs.
+- An adapter reports a page as a full URL when the provider has one; the
+  shared layer splits it into host and path, so one path on two sites stays
+  two pages. Connections and Properties are the routes' concern, never an
+  adapter's.
 - An adapter never classifies engines: it returns the reported source value and
   the shared layer runs `aiEngineForReferralSource`. It may use
   `context.aiSourceFragments` for a provider-side "contains" pre-filter and

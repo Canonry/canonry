@@ -4606,21 +4606,25 @@ export const socialConnections = sqliteTable('social_connections', {
 
 /**
  * Web analytics providers (Amplitude first; `packages/integration-web-analytics`):
- * aggregate AI-referral counts per day, provider, signal, source and landing
- * page, in the provider's count unit. Rows record no user, device or event.
+ * aggregate AI-referral counts per connection, day, signal, source and page,
+ * in the provider's count unit. Rows record no user, device or event.
  * Connection credentials live in config.yaml (`webAnalytics.connections`),
  * never here. A sync replaces its window's rows; a reconnect to another data
- * source, or a disconnect, deletes the provider's rows.
+ * source, or a disconnect, deletes that connection's rows only.
  */
 export const webAnalyticsAiReferrals = sqliteTable('web_analytics_ai_referrals', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   provider: text('provider').notNull(),
+  /** The Property (measurement-plan target stable key) the connection is bound to; '' for the project-wide connection. */
+  targetKey: text('target_key').notNull().default(''),
   date: text('date').notNull(),
   signal: text('signal').$type<WebAnalyticsSignal>().notNull(),
   /** The referring host or `utm_source` the provider reported, never a full URL. */
   source: text('source').notNull(),
   engine: text('engine').$type<AiReferralEngine>().notNull(),
+  /** The page's bare host, part of the key so one path on two sites stays two pages; '' when the provider reported a path or a bucket. */
+  host: text('host').notNull().default(''),
   /** A path without query string or fragment, `(other)` or `(not set)`. */
   landingPage: text('landing_page').notNull(),
   landingPageNormalized: text('landing_page_normalized'),
@@ -4628,7 +4632,7 @@ export const webAnalyticsAiReferrals = sqliteTable('web_analytics_ai_referrals',
   syncedAt: text('synced_at').notNull(),
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
 }, (table) => [
-  uniqueIndex('idx_web_analytics_ai_ref_unique').on(table.projectId, table.provider, table.date, table.signal, table.source, table.landingPage),
+  uniqueIndex('idx_web_analytics_ai_ref_unique').on(table.projectId, table.provider, table.targetKey, table.date, table.signal, table.source, table.host, table.landingPage),
   index('idx_web_analytics_ai_ref_run').on(table.syncRunId),
 ])
 
@@ -4642,6 +4646,8 @@ export const webAnalyticsDailyTotals = sqliteTable('web_analytics_daily_totals',
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   provider: text('provider').notNull(),
+  /** The connection's Property stable key; '' for the project-wide connection. */
+  targetKey: text('target_key').notNull().default(''),
   date: text('date').notNull(),
   count: integer('count').notNull(),
   /** False when a provider limit cut the day's AI source list short: its AI count is only a lower bound. */
@@ -4649,7 +4655,7 @@ export const webAnalyticsDailyTotals = sqliteTable('web_analytics_daily_totals',
   syncedAt: text('synced_at').notNull(),
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
 }, (table) => [
-  uniqueIndex('idx_web_analytics_daily_totals_unique').on(table.projectId, table.provider, table.date),
+  uniqueIndex('idx_web_analytics_daily_totals_unique').on(table.projectId, table.provider, table.targetKey, table.date),
   index('idx_web_analytics_daily_totals_run').on(table.syncRunId),
 ])
 
