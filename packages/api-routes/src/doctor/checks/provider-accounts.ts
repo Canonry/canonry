@@ -16,6 +16,7 @@ import {
   RunStatuses,
   RunTriggers,
   type ProviderErrorCode,
+  type RunAdmissionDto,
 } from '@canonry/canonry-contracts'
 import { auditLog, runs } from '@canonry/canonry-db'
 import { providerSettingsChangeCouldFix, runAdmissionState } from '../../run-queue.js'
@@ -99,7 +100,7 @@ const REMEDIATION = "Fix it in the provider's console (a new key, restored acces
 function nextStep(failure: AccountFailure): string {
   return failure.code === ProviderErrorCodes.PROVIDER_BILLING
     ? `Add credit in ${defaultProviderDisplayName(failure.provider)}'s console.`
-    : `Save a working key with \`cnry settings provider ${failure.provider} --api-key <key>\`.`
+    : `Save a working key with \`canonry settings provider ${failure.provider} --api-key <key>\`.`
 }
 
 function gradeProviderAccounts(ctx: DoctorContext, project: ProjectInfo): CheckOutput {
@@ -111,7 +112,15 @@ function gradeProviderAccounts(ctx: DoctorContext, project: ProjectInfo): CheckO
     selection: RunTriggers.scheduled,
   })
   const newest = newestCheckAccountFailures(ctx, project)
-  const held = Object.entries(admission.providers)
+  // Admission lists each model route a sweep would skip; the operator fixes
+  // the connection that owns the key, so name each connection once. Routes of
+  // one connection share its streak.
+  const heldConnections = new Map<string, RunAdmissionDto['providers'][string]>()
+  for (const [provider, streak] of Object.entries(admission.providers)) {
+    const connection = providerConnectionName(provider, ctx.providerRouteFamilies ?? undefined)
+    if (!heldConnections.has(connection)) heldConnections.set(connection, streak)
+  }
+  const held = [...heldConnections]
 
   if (held.length > 0) {
     const [firstProvider, first] = held[0]!

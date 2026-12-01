@@ -694,7 +694,8 @@ function AgentReadinessRow({
       break
     }
     case SetupTrackStates.failed:
-      summary = `The scan did not finish.${track.error ? ` ${track.error}` : ''}`
+      // A setup error puts its next step on its own line.
+      summary = <span className="whitespace-pre-line">{`The scan did not finish.${track.error ? ` ${track.error}` : ''}`}</span>
       action = startButton('Run audit scan again')
       break
     default: {

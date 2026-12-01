@@ -87,7 +87,8 @@ function issueEvidenceProvenance(
 function scanHistoryHint(project: string, runId?: string): string {
   return runId
     ? `Check this scan with canonry agent-readiness progress ${project} --run-id ${runId}.`
-    : `Check scan history with canonry runs ${project} --kind site-audit.`
+    // A project that never scanned has no history to check.
+    : `Check scan history with canonry runs ${project} --kind site-audit, or start a scan with canonry agent-readiness run ${project}.`
 }
 
 /** `canonry agent-readiness score <project>` — site-level scorecard. Composite → json (not jsonl). */

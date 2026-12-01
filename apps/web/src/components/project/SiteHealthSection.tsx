@@ -1274,7 +1274,7 @@ function SiteBranch({ site, children }: { site: SiteScanSite; children: ReactNod
           ? <span className="shrink-0 px-2 text-label-12-mono text-muted">{metricValue(site.pages)}</span>
           : <span className="shrink-0 px-2 text-label-12 text-secondary">Not reached</span>}
       </div>
-      {site.error && <p className="break-words px-3 pb-2 text-copy-14 text-secondary">{site.error}</p>}
+      {site.error && <p className="whitespace-pre-line break-words px-3 pb-2 text-copy-14 text-secondary">{site.error}</p>}
       {expanded && <div className="ml-6 border-l border-default pl-1">{children}</div>}
     </li>
   )
@@ -1608,7 +1608,8 @@ function ScanIssueNotice({
         {error && <p className="whitespace-pre-line">{error}</p>}
         {!error && query.isError && <RetryScanDetails onRetry={() => void query.refetch()} />}
         {!error && query.isSuccess && query.data.phase === RunStatuses.failed && <p>This scan did not record a cause.</p>}
-        {!error && status === RunStatuses.completed && <p>This scan finished without a score.</p>}
+        {/* Wait for the stored cause before falling back, so the notice never swaps lines. */}
+        {!error && !query.isPending && status === RunStatuses.completed && <p>This scan finished without a score.</p>}
         {partial && stopReasonReady && (stopReason || !error) && (
           <p>{describeSiteCrawlTermination(stopReason)} {canChangeSettings && terminationRemedy(stopReason)}</p>
         )}

@@ -147,8 +147,11 @@ describe('deprecated names run the canonical command', () => {
     const empty = await invoke(['technical-aeo', 'score', 'acme'], 'text')
     expect(empty).toEqual(await invoke(['agent-readiness', 'score', 'acme'], 'text'))
     expect(empty.output).toContain('canonry runs acme --kind site-audit')
+    // A project that never scanned still learns how to start one.
+    expect(empty.output).toContain('canonry agent-readiness run acme')
     const pinned = await invoke(['agent-readiness', 'score', 'acme', '--run-id', 'failed-run'], 'text')
     expect(pinned.output).toContain('canonry agent-readiness progress acme --run-id failed-run')
+    expect(pinned.output).not.toContain('agent-readiness run acme')
   })
 
   it('starts the same scan with the same request and output under both names', async () => {

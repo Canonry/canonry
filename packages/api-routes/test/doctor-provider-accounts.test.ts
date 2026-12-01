@@ -27,7 +27,7 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close()
 })
 
-async function harness(runnable: string[] = ['claude', 'openai']) {
+async function harness(runnable: string[] = ['claude', 'openai'], providers: string[] = ['claude', 'openai']) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-accounts-'))
   const db = createClient(path.join(tmpDir, 'test.db'))
   migrate(db)
@@ -41,7 +41,7 @@ async function harness(runnable: string[] = ['claude', 'openai']) {
   const created = await app.inject({
     method: 'PUT',
     url: '/api/v1/projects/acme',
-    payload: { displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', providers: ['claude', 'openai'] },
+    payload: { displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', providers },
   })
   expect(created.statusCode).toBe(201)
   const projectId = db.select({ id: projects.id }).from(projects).where(eq(projects.name, 'acme')).get()!.id
@@ -84,6 +84,9 @@ describe('providers.account-failures', () => {
     const check = await h.doctor()
     expect(check).toMatchObject({ status: 'warn', code: 'providers.account.failing', details: { providers: { openai: 'PROVIDER_AUTH' } } })
     expect(check.summary).toContain('OpenAI (key rejected or access denied)')
+    // The alert's next step names the same command as the remediation.
+    expect(check.alert?.next).toBe('Save a working key with `canonry settings provider openai --api-key <key>`.')
+    expect(check.remediation).toContain('`canonry settings provider <name> --api-key <key>`')
   })
 
   it('fails with the hold the project page shows', async () => {
@@ -93,6 +96,22 @@ describe('providers.account-failures', () => {
     expect(Object.keys(admission.providers)).toEqual(['openai'])
     expect(await h.doctor()).toMatchObject({
       status: 'fail', code: 'providers.account.held', details: { refused: false, providers: admission.providers },
+    })
+  })
+
+  it('names a held OpenRouter connection once, by the name its key is saved under', async () => {
+    const routes = ['openrouter:anthropic/claude-sonnet-4.6', 'openrouter:google/gemini-2.5-flash']
+    const h = await harness(['claude', 'openrouter'], ['claude', ...routes])
+    const rejected: Check = { errors: routes.map(route => [route, '[provider-openrouter] 401 Incorrect API key provided']), answered: ['claude'] }
+    h.seed(Array.from({ length: PROVIDER_ACCOUNT_FAILURE_STREAK }, () => rejected))
+    const check = await h.doctor()
+    // The hold itself stays per route, as the project page reads it.
+    expect(check).toMatchObject({ status: 'fail', code: 'providers.account.held', details: { refused: false } })
+    expect(Object.keys((check.details as { providers: Record<string, unknown> }).providers).sort()).toEqual(routes)
+    expect(check.summary).toMatch(/^1 provider is left out .*: OpenRouter \(key rejected or access denied, left out until [^;]+\)\.$/)
+    expect(check.alert).toMatchObject({
+      label: 'OpenRouter left out of AI checks',
+      next: 'Save a working key with `canonry settings provider openrouter --api-key <key>`.',
     })
   })
 

@@ -1144,6 +1144,20 @@ test('shows the recorded reason a completed scan produced no score without hidin
   expect(screen.queryByText('3 crawl errors')).toBeNull()
 })
 
+test('waits for a completed scan’s stored cause before saying it finished without a score', async () => {
+  const queryClient = makeClient()
+  queryClient.setQueryData(scoreKey('run_1'), scoreResponse('run_1', 0, 'completed', false))
+  const progress = deferredResponse()
+  installSiteReads({ '/run_1/progress': progress.promise })
+  renderSection(queryClient)
+  // The generic line would be swapped for the recorded reason once it loads.
+  expect(screen.queryByText('This scan finished without a score.')).toBeNull()
+  await act(async () => {
+    progress.resolve(jsonResponse({ runId: 'run_1', phase: 'completed', attempt: null }))
+  })
+  expect(await screen.findByText('This scan finished without a score.')).not.toBeNull()
+})
+
 test('falls back to the newest terminal run when scan history omits preferred selection', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(scanHistoryKey(), scanHistory(scan('run_partial', 'partial'), scan('run_1')))
