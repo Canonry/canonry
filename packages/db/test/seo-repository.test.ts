@@ -183,15 +183,16 @@ test('a spent budget is refused by name, with its reset and next step, for each 
   expect(daily).toMatchObject({
     code: 'VALIDATION_ERROR',
     message: expect.stringMatching(/^The SEO funding account's daily budget is used up\. Every project on this funding account shares it\. /),
-    details: { reason: 'seo-budget-exhausted', limit: 'account-day', policyKey: 'seo.policy.accountDailyLimitMicros', period: day, resetsAt: nextDay },
+    details: { reason: 'seo-budget-exhausted', limit: 'account-day', period: day, resetsAt: nextDay },
   })
   expect(daily.message).toContain(`It resets at ${nextDay}. Wait until then, cancel a queued refresh`)
-  expect(daily.message).toContain('ask the host operator to raise seo.policy.accountDailyLimitMicros.')
+  expect(daily.message).toMatch(/or ask the host operator to raise this budget\.$/)
+  expect(daily.details).not.toHaveProperty('policyKey')
 
   const projectMonth = refusal(() => repo.admit({ ...second(admission), buckets: admission.buckets.map((bucket, index) => index === 2 ? { ...bucket, limit: 150 } : bucket) }))
   expect(projectMonth).toMatchObject({
     message: expect.stringMatching(/^This project's monthly SEO budget is used up\. Refreshes still queued or awaiting reconciliation count against it\. /),
-    details: { reason: 'seo-budget-exhausted', limit: 'project-month', policyKey: 'seo.policy.projectMonthlyLimitMicros' },
+    details: { reason: 'seo-budget-exhausted', limit: 'project-month' },
   })
   // A refused admission reserves nothing: only the first refresh's holds remain.
   expect(holds(db)).toEqual([[100, 0], [100, 0], [100, 0]])

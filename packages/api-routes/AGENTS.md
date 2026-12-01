@@ -317,9 +317,9 @@ Always use the factory functions from `@canonry/canonry-contracts` (`validationE
 Agents read these errors, and the CLI's text output prints only `message`, never `details`. An error that names a symptom ("unavailable under the current policy", "Quota exceeded", "can only perform operations explicitly granted by its scopes") costs the caller a guess at which limit, setting or state refused them. So for any refusal the caller can act on:
 
 - **The message says the cause and the next step**: which limit, setting or state refused the request, then what to do (the command to run, the value to change, when to retry, or who has to act). Keep the first sentence short and about the cause; doctor alerts and run errors show only the first sentence.
-- **`details` carries the same in fields**: `reason` (a stable kebab-case cause, such as `seo-budget-exhausted` or `queries-locked-by-run`), `remediation` (the next step, the same text the message ends with), and the facts behind it (the run id, the config key, the reset time, the scope it needs). Tests assert the code, the message and these fields.
+- **`details` carries the same in fields**: `reason` (a stable kebab-case cause, such as `seo-budget-exhausted` or `queries-locked-by-run`), `remediation` (the next step, the same text the message ends with), and the facts behind it (the run id, the reset time, the scope it needs, the setting to change where the caller may see it). Tests assert the code, the message and these fields.
 - **Keep the existing `code`.** Agents branch on it, so a clearer cause never changes it. Add a cause as a new `reason`, not a new code.
-- **Name only what the caller may see.** No amounts of host financial policy (`docs/seo-data.md`): name the limit and its config key instead. No other project's ids: say "another project".
+- **Name only what the caller may see.** Host financial policy stays out (`docs/seo-data.md`): name which limit refused, never its amount or its config key. No other project's ids: say "another project".
 - **Build repeated refusals in one factory** in contracts (`seo-errors.ts`, `runInProgress`, `trackedQueriesLockedByRun`, `googleOAuthNotConfigured`), so every route that refuses for the same cause says the same thing.
 
 ### Validation

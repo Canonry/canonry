@@ -36,16 +36,16 @@ describe('SEO durable API', () => {
     expect(response.statusCode).toBe(400)
     expect(response.json().error).toEqual({
       code: 'VALIDATION_ERROR',
-      message: "This SEO profile's estimated cost (1 provider request) is over the host's per-run cost cap. Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise seo.policy.maxRunCostMicros.",
+      message: "This SEO profile's estimated cost (1 provider request) is over the host's per-run cost cap. Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.",
       details: {
         reason: 'seo-run-cost-cap',
         limit: 'run-cost-cap',
-        policyKey: 'seo.policy.maxRunCostMicros',
         taskCount: 1,
-        remediation: 'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise seo.policy.maxRunCostMicros.',
+        remediation: 'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.',
       },
     })
-    expect(response.body).not.toMatch(/\b(50|100)\b/)
+    // Neither the amounts nor the host config key reach the caller.
+    expect(response.body).not.toMatch(/\b(50|100)\b|seo\.policy|Micros/)
   })
 
   it('reserves all ceilings atomically, replays accepted receipts, and keeps financial details out of customer reads', async () => {
@@ -77,17 +77,16 @@ describe('SEO durable API', () => {
     // when it resets and what to do, and never the amounts.
     expect(refused.json().error).toEqual({
       code: 'VALIDATION_ERROR',
-      message: "The SEO funding account's daily budget is used up. Every project on this funding account shares it. Refreshes still queued or awaiting reconciliation count against it. It resets at 2026-10-23T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise seo.policy.accountDailyLimitMicros.",
+      message: "The SEO funding account's daily budget is used up. Every project on this funding account shares it. Refreshes still queued or awaiting reconciliation count against it. It resets at 2026-10-23T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.",
       details: {
         reason: 'seo-budget-exhausted',
         limit: 'account-day',
-        policyKey: 'seo.policy.accountDailyLimitMicros',
         period: '2026-10-22',
         resetsAt: '2026-10-23T00:00:00.000Z',
-        remediation: 'It resets at 2026-10-23T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise seo.policy.accountDailyLimitMicros.',
+        remediation: 'It resets at 2026-10-23T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.',
       },
     })
-    expect(refused.body).not.toContain('150')
+    expect(refused.body).not.toMatch(/150|seo\.policy|Micros/)
     expect(h.db.select().from(seoJobs).all()).toHaveLength(1)
     expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([100, 100, 100])
     for (const suffix of ['context', 'status', 'profiles', 'overview?profileId=main', `runs/${run.id}`, 'keyword-metrics?profileId=main']) {

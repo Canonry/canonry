@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  SEO_POLICY_KEYS,
   seoBudgetExhausted,
   seoBudgetLimitOfScope,
   seoBudgetResetsAt,
@@ -11,8 +10,9 @@ import {
   seoRunCostCapExceeded,
 } from '../src/seo-errors.js'
 
-// Each SEO refusal names the limit behind it and the next step, and never an
-// amount: financial policy stays out of customer responses (docs/seo-data.md).
+// Each SEO refusal names the limit behind it and the next step, never an
+// amount or a config key: financial policy stays out of customer responses
+// (docs/seo-data.md).
 
 describe('seoBudgetResetsAt', () => {
   it.each([
@@ -45,51 +45,57 @@ describe('seoBudgetLimitOfScope', () => {
 })
 
 describe('SEO refusals', () => {
-  it('the per-run cap names the cap, its config key, the request count and the two ways through', () => {
+  it('the per-run cap names the cap, the request count and the two ways through', () => {
     const error = seoRunCostCapExceeded(13)
     expect(error.code).toBe('VALIDATION_ERROR')
-    expect(error.message).toBe("This SEO profile's estimated cost (13 provider requests) is over the host's per-run cost cap. Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise seo.policy.maxRunCostMicros.")
+    expect(error.message).toBe("This SEO profile's estimated cost (13 provider requests) is over the host's per-run cost cap. Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.")
     expect(error.details).toEqual({
       reason: 'seo-run-cost-cap',
       limit: 'run-cost-cap',
-      policyKey: SEO_POLICY_KEYS['run-cost-cap'],
       taskCount: 13,
-      remediation: 'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise seo.policy.maxRunCostMicros.',
+      remediation: 'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.',
     })
     expect(seoRunCostCapExceeded(1).message).toMatch(/^This SEO profile's estimated cost \(1 provider request\) /)
   })
 
-  it('each budget names itself, who shares it, when it resets and its config key', () => {
+  it('each budget names itself, who shares it and when it resets', () => {
     const daily = seoBudgetExhausted({ scope: 'account-day:acct', period: '2026-11-02' })
-    expect(daily.message).toBe("The SEO funding account's daily budget is used up. Every project on this funding account shares it. Refreshes still queued or awaiting reconciliation count against it. It resets at 2026-11-03T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise seo.policy.accountDailyLimitMicros.")
-    expect(daily.details).toMatchObject({ reason: 'seo-budget-exhausted', limit: 'account-day', policyKey: 'seo.policy.accountDailyLimitMicros', period: '2026-11-02', resetsAt: '2026-11-03T00:00:00.000Z' })
+    expect(daily.message).toBe("The SEO funding account's daily budget is used up. Every project on this funding account shares it. Refreshes still queued or awaiting reconciliation count against it. It resets at 2026-11-03T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.")
+    expect(daily.details).toEqual({ reason: 'seo-budget-exhausted', limit: 'account-day', period: '2026-11-02', resetsAt: '2026-11-03T00:00:00.000Z', remediation: expect.stringMatching(/^It resets at 2026-11-03T00:00:00\.000Z\. /) })
 
     const monthly = seoBudgetExhausted({ scope: 'account-month:acct', period: '2026-12' })
-    expect(monthly.message).toMatch(/^The SEO funding account's monthly budget is used up\. Every project on this funding account shares it\. .* It resets at 2027-01-01T00:00:00\.000Z\. .*raise seo\.policy\.accountMonthlyLimitMicros\.$/)
+    expect(monthly.message).toMatch(/^The SEO funding account's monthly budget is used up\. Every project on this funding account shares it\. .* It resets at 2027-01-01T00:00:00\.000Z\. .*raise this budget\.$/)
 
     const project = seoBudgetExhausted({ scope: 'project-month:project-1', period: '2026-11' })
     expect(project.message).toMatch(/^This project's monthly SEO budget is used up\. Refreshes still queued /)
     expect(project.message).not.toContain('shares it')
-    expect(project.details).toMatchObject({ limit: 'project-month', policyKey: 'seo.policy.projectMonthlyLimitMicros', resetsAt: '2026-12-01T00:00:00.000Z' })
+    expect(project.details).toMatchObject({ limit: 'project-month', resetsAt: '2026-12-01T00:00:00.000Z' })
   })
 
   it('a budget it cannot place still says what to do', () => {
     const error = seoBudgetExhausted({ scope: 'unknown:x', period: 'later' })
-    expect(error.message).toBe('An SEO budget this refresh reserves against is used up. Refreshes still queued or awaiting reconciliation count against it. Wait for the budget to reset, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise the SEO budget in the host config.')
-    expect(error.details).toMatchObject({ limit: null, policyKey: null })
+    expect(error.message).toBe('An SEO budget this refresh reserves against is used up. Refreshes still queued or awaiting reconciliation count against it. Wait for the budget to reset, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.')
+    expect(error.details).toMatchObject({ limit: null })
     expect(error.details).not.toHaveProperty('resetsAt')
   })
 
-  it('no refusal carries an amount', () => {
+  it('no refusal carries an amount or a host config key', () => {
     const errors = [
       seoRunCostCapExceeded(2),
       seoBudgetExhausted({ scope: 'account-day:acct', period: '2026-11-02' }),
+      seoBudgetExhausted({ scope: 'account-month:acct', period: '2026-11' }),
       seoBudgetExhausted({ scope: 'project-month:p', period: '2026-11' }),
+      seoBudgetExhausted({ scope: 'unknown:x', period: 'later' }),
       seoNothingToFetch(),
       seoEstimateUnusable(),
+      seoPlanRevisionStale(1, 2),
+      seoReconciliationRequired({ sameProject: true, runId: 'run-1', taskId: 'task-1' }),
+      seoReconciliationRequired({ sameProject: false }),
     ]
     for (const error of errors) {
-      expect(JSON.stringify(error.toJSON())).not.toMatch(/\$|USD|micro ?(usd|dollars)|"(spent|reserved|limit)Micros"/i)
+      const body = JSON.stringify(error.toJSON())
+      expect(body).not.toMatch(/\$|USD|micro ?(usd|dollars)|"(spent|reserved|limit)Micros"/i)
+      expect(body).not.toMatch(/seo\.policy|Micros|policyKey|config\.yaml/)
     }
   })
 

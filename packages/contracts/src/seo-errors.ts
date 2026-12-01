@@ -6,25 +6,18 @@ import { validationError, type AppError } from './errors.js'
  * One message used to cover every host limit ("SEO refresh is unavailable
  * under the current policy"), so an agent could not tell a per-run cost cap
  * from a spent budget, and a scheduled refresh stored a reason that named
- * nothing. Each refusal now names the limit, its config key and the next
- * step, in the message (CLI text output prints only the message) and in
+ * nothing. Each refusal now names the limit and the next step, in the
+ * message (CLI text output prints only the message) and in
  * `details.reason` / `details.remediation`.
  *
- * The amounts stay out: financial policy never appears in customer API, CLI,
- * MCP, browser or Aero responses (docs/seo-data.md). The codes stay
+ * Amounts and config key names stay out: financial policy never appears in
+ * customer API, CLI, MCP, browser or Aero responses (docs/seo-data.md), so a
+ * refusal says which limit, never what it is set to or where. The codes stay
  * `VALIDATION_ERROR` so nothing that branches on them changes.
  */
 
 /** A host budget one SEO admission reserves against. */
 export type SeoBudgetLimit = 'account-day' | 'account-month' | 'project-month'
-
-/** The host config key behind each SEO limit. */
-export const SEO_POLICY_KEYS = {
-  'run-cost-cap': 'seo.policy.maxRunCostMicros',
-  'account-day': 'seo.policy.accountDailyLimitMicros',
-  'account-month': 'seo.policy.accountMonthlyLimitMicros',
-  'project-month': 'seo.policy.projectMonthlyLimitMicros',
-} as const
 
 /** The budget a stored bucket scope (`account-day:<account>`, `project-month:<project>`) belongs to. */
 export function seoBudgetLimitOfScope(scope: string): SeoBudgetLimit | null {
@@ -51,11 +44,10 @@ function seoRefusal(message: string, remediation: string, details: Record<string
 
 /** The profile's estimated cost is over the per-run cap: it can be neither saved nor refreshed as it is. */
 export function seoRunCostCapExceeded(taskCount: number): AppError {
-  const policyKey = SEO_POLICY_KEYS['run-cost-cap']
   return seoRefusal(
     `This SEO profile's estimated cost (${taskCount} provider ${taskCount === 1 ? 'request' : 'requests'}) is over the host's per-run cost cap.`,
-    `Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with \`canonry seo profile set\`, or ask the host operator to raise ${policyKey}.`,
-    { reason: 'seo-run-cost-cap', limit: 'run-cost-cap', policyKey, taskCount },
+    'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.',
+    { reason: 'seo-run-cost-cap', limit: 'run-cost-cap', taskCount },
   )
 }
 
@@ -66,7 +58,6 @@ export function seoRunCostCapExceeded(taskCount: number): AppError {
  */
 export function seoBudgetExhausted(bucket: { scope: string; period: string }): AppError {
   const limit = seoBudgetLimitOfScope(bucket.scope)
-  const policyKey = limit ? SEO_POLICY_KEYS[limit] : null
   const resetsAt = seoBudgetResetsAt(bucket.period)
   const what = limit === 'project-month'
     ? "This project's monthly SEO budget is used up."
@@ -75,8 +66,8 @@ export function seoBudgetExhausted(bucket: { scope: string; period: string }): A
       : 'An SEO budget this refresh reserves against is used up.'
   return seoRefusal(
     `${what} Refreshes still queued or awaiting reconciliation count against it.`,
-    `${resetsAt ? `It resets at ${resetsAt}. Wait until then, ` : 'Wait for the budget to reset, '}cancel a queued refresh (\`canonry seo runs <project>\`, then \`canonry seo run cancel <project> <run-id>\`), or ask the host operator to raise ${policyKey ?? 'the SEO budget in the host config'}.`,
-    { reason: 'seo-budget-exhausted', limit, policyKey, period: bucket.period, ...(resetsAt ? { resetsAt } : {}) },
+    `${resetsAt ? `It resets at ${resetsAt}. Wait until then, ` : 'Wait for the budget to reset, '}cancel a queued refresh (\`canonry seo runs <project>\`, then \`canonry seo run cancel <project> <run-id>\`), or ask the host operator to raise this budget.`,
+    { reason: 'seo-budget-exhausted', limit, period: bucket.period, ...(resetsAt ? { resetsAt } : {}) },
   )
 }
 
