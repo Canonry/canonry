@@ -9923,6 +9923,16 @@ export type LatestProjectRunDto = {
             backlogAtFirstPull: number | null;
             backlogAtLastPull: number | null;
             elapsedMs: number;
+        } | {
+            type: 'gsc';
+            days: number;
+            startDate: string;
+            endDate: string;
+            searchRows: number;
+            dailyTotals: number;
+            queryTotals: number;
+            sitemaps: number | null;
+            dataThroughDate: string | null;
         };
         createdAt: string;
         snapshots?: Array<{
@@ -15225,6 +15235,16 @@ export type ProjectOverviewDto = {
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
+            } | {
+                type: 'gsc';
+                days: number;
+                startDate: string;
+                endDate: string;
+                searchRows: number;
+                dailyTotals: number;
+                queryTotals: number;
+                sitemaps: number | null;
+                dataThroughDate: string | null;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -16638,6 +16658,16 @@ export type RunDetailDto = {
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
+    } | {
+        type: 'gsc';
+        days: number;
+        startDate: string;
+        endDate: string;
+        searchRows: number;
+        dailyTotals: number;
+        queryTotals: number;
+        sitemaps: number | null;
+        dataThroughDate: string | null;
     };
     createdAt: string;
     snapshots?: Array<{
@@ -16979,6 +17009,16 @@ export type RunDto = {
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
+    } | {
+        type: 'gsc';
+        days: number;
+        startDate: string;
+        endDate: string;
+        searchRows: number;
+        dailyTotals: number;
+        queryTotals: number;
+        sitemaps: number | null;
+        dataThroughDate: string | null;
     };
     createdAt: string;
 };
@@ -17059,6 +17099,16 @@ export type RunsAttentionDto = {
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
+            } | {
+                type: 'gsc';
+                days: number;
+                startDate: string;
+                endDate: string;
+                searchRows: number;
+                dailyTotals: number;
+                queryTotals: number;
+                sitemaps: number | null;
+                dataThroughDate: string | null;
             };
             createdAt: string;
         };
@@ -19796,6 +19846,16 @@ export type TrafficSourceDetailDto = {
             backlogAtFirstPull: number | null;
             backlogAtLastPull: number | null;
             elapsedMs: number;
+        } | {
+            type: 'gsc';
+            days: number;
+            startDate: string;
+            endDate: string;
+            searchRows: number;
+            dailyTotals: number;
+            queryTotals: number;
+            sitemaps: number | null;
+            dataThroughDate: string | null;
         };
     } | null;
 };
@@ -19914,6 +19974,16 @@ export type TrafficStatusResponse = {
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
+            } | {
+                type: 'gsc';
+                days: number;
+                startDate: string;
+                endDate: string;
+                searchRows: number;
+                dailyTotals: number;
+                queryTotals: number;
+                sitemaps: number | null;
+                dataThroughDate: string | null;
             };
         } | null;
     }>;

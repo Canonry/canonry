@@ -169,6 +169,34 @@ export const registryDispatchCases: readonly NativeDispatchCase[] = [
   {"caseId":"original-133","tool":"canonry_agent_readiness_dead_links","channel":"mcp","input":{"project":"acme","runId":"run-1","cursor":"page-2","limit":25},"requests":[{"method":"GET","path":"/native-mcp/api/v1/projects/acme/agent-readiness/dead-links","query":[["cursor","page-2"],["limit","25"],["runId","run-1"]],"body":null,"status":200,"response":{"receipt":"original-133","resource":"canonry_agent_readiness_dead_links","payload":{"saved":true,"sequence":7}}}],"expectedText":{"receipt":"original-133","resource":"canonry_agent_readiness_dead_links","payload":{"saved":true,"sequence":7}},"expectedStructured":{"receipt":"original-133","resource":"canonry_agent_readiness_dead_links","payload":{"saved":true,"sequence":7}}},
   {"caseId":"original-134","tool":"canonry_agent_readiness_run","channel":"mcp","input":{"project":"acme","sitemapUrl":"https://acme.test/sitemap.xml","maxPages":50000,"maxEdges":1000000,"maxDepth":12,"checkDeadLinks":true},"requests":[{"method":"POST","path":"/native-mcp/api/v1/projects/acme/agent-readiness/runs","query":[],"body":{"sitemapUrl":"https://acme.test/sitemap.xml","maxPages":50000,"maxEdges":1000000,"maxDepth":12,"checkDeadLinks":true},"status":200,"response":{"receipt":"original-134","resource":"canonry_agent_readiness_run","payload":{"saved":true,"sequence":7}}}],"expectedText":{"receipt":"original-134","resource":"canonry_agent_readiness_run","payload":{"saved":true,"sequence":7}},"expectedStructured":{"receipt":"original-134","resource":"canonry_agent_readiness_run","payload":{"saved":true,"sequence":7}}},
   {"caseId":"ga-sync-days-only","tool":"canonry_ga_sync","channel":"mcp","input":{"project":"acme","days":90,"only":"ai"},"requests":[{"method":"POST","path":"/native-mcp/api/v1/projects/acme/ga/sync","query":[],"body":{"days":90,"only":"ai"},"status":200,"response":{"receipt":"ga-sync-days-only","resource":"canonry_ga_sync","payload":{"synced":true,"days":90}}}],"expectedText":{"receipt":"ga-sync-days-only","resource":"canonry_ga_sync","payload":{"synced":true,"days":90}},"expectedStructured":{"receipt":"ga-sync-days-only","resource":"canonry_ga_sync","payload":{"synced":true,"days":90}}},
+  {
+    // The route only queues the run, so the tool reads it again, under the same
+    // MCP call tags, until it finishes and returns it without answer-run detail.
+    caseId: 'gsc-sync-waits-for-run', tool: 'canonry_gsc_sync', channel: 'mcp',
+    input: { project: 'acme', days: 90 },
+    requests: [{
+      method: 'POST', path: '/native-mcp/api/v1/projects/acme/google/gsc/sync', query: [], body: { days: 90 },
+      status: 200, response: { id: 'run-gsc', projectId: 'proj-acme', kind: 'gsc-sync', status: 'running', trigger: 'manual', location: null, queries: null, startedAt: '2026-11-30T20:00:00.000Z', finishedAt: null, error: null, createdAt: '2026-11-30T20:00:00.000Z' },
+    }, {
+      method: 'GET', path: '/native-mcp/api/v1/runs/run-gsc', query: [], body: null,
+      status: 200, response: {
+        id: 'run-gsc', projectId: 'proj-acme', kind: 'gsc-sync', status: 'completed', trigger: 'manual', location: null, queries: null,
+        startedAt: '2026-11-30T20:00:00.000Z', finishedAt: '2026-11-30T20:00:03.000Z', error: null,
+        syncSummary: { type: 'gsc', days: 90, startDate: '2026-08-29', endDate: '2026-11-30', searchRows: 1840, dailyTotals: 91, queryTotals: 612, sitemaps: 3, dataThroughDate: '2026-11-28' },
+        createdAt: '2026-11-30T20:00:00.000Z', providerBatches: [], usage: [], snapshots: [], queryCounts: null, queryCountsByClass: null, providerFailures: null,
+      },
+    }],
+    expectedText: {
+      id: 'run-gsc', projectId: 'proj-acme', kind: 'gsc-sync', status: 'completed', trigger: 'manual', createdAt: '2026-11-30T20:00:00.000Z',
+      startedAt: '2026-11-30T20:00:00.000Z', finishedAt: '2026-11-30T20:00:03.000Z',
+      syncSummary: { type: 'gsc', days: 90, startDate: '2026-08-29', endDate: '2026-11-30', searchRows: 1840, dailyTotals: 91, queryTotals: 612, sitemaps: 3, dataThroughDate: '2026-11-28' },
+    },
+    expectedStructured: {
+      id: 'run-gsc', projectId: 'proj-acme', kind: 'gsc-sync', status: 'completed', trigger: 'manual', createdAt: '2026-11-30T20:00:00.000Z',
+      startedAt: '2026-11-30T20:00:00.000Z', finishedAt: '2026-11-30T20:00:03.000Z',
+      syncSummary: { type: 'gsc', days: 90, startDate: '2026-08-29', endDate: '2026-11-30', searchRows: 1840, dailyTotals: 91, queryTotals: 612, sitemaps: 3, dataThroughDate: '2026-11-28' },
+    },
+  },
   {"caseId":"bing-001","tool":"canonry_bing_sync","channel":"mcp","input":{"project":"acme"},"requests":[{"method":"POST","path":"/native-mcp/api/v1/projects/acme/bing/sync","query":[],"body":null,"status":200,"response":{"receipt":"bing-001","resource":"canonry_bing_sync","payload":{"saved":true,"sequence":7}}}],"expectedText":{"receipt":"bing-001","resource":"canonry_bing_sync","payload":{"saved":true,"sequence":7}},"expectedStructured":{"receipt":"bing-001","resource":"canonry_bing_sync","payload":{"saved":true,"sequence":7}}},
   {"caseId":"bing-002","tool":"canonry_bing_traffic","channel":"mcp","input":{"project":"acme","days":14,"endDate":"2026-11-01"},"requests":[{"method":"GET","path":"/native-mcp/api/v1/projects/acme/bing/traffic","query":[["days","14"],["endDate","2026-11-01"]],"body":null,"status":200,"response":{"receipt":"bing-002","resource":"canonry_bing_traffic","payload":{"saved":true,"sequence":7}}}],"expectedText":{"receipt":"bing-002","resource":"canonry_bing_traffic","payload":{"saved":true,"sequence":7}},"expectedStructured":{"receipt":"bing-002","resource":"canonry_bing_traffic","payload":{"saved":true,"sequence":7}}},
   {"caseId":"bing-003","tool":"canonry_bing_queries","channel":"mcp","input":{"project":"acme","query":"heater","groupBy":"week","limit":50,"offset":10},"requests":[{"method":"GET","path":"/native-mcp/api/v1/projects/acme/bing/queries","query":[["groupBy","week"],["limit","50"],["offset","10"],["query","heater"]],"body":null,"status":200,"response":{"receipt":"bing-003","resource":"canonry_bing_queries","payload":{"saved":true,"sequence":7}}}],"expectedText":{"receipt":"bing-003","resource":"canonry_bing_queries","payload":{"saved":true,"sequence":7}},"expectedStructured":{"receipt":"bing-003","resource":"canonry_bing_queries","payload":{"saved":true,"sequence":7}}},

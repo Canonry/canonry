@@ -115,6 +115,9 @@ canonry bootstrap
 2. With an instance administrator credential, call `canonry_gsc_properties`.
    Pass the exact `siteUrl` you want to `canonry_gsc_set_property`.
 3. Check the saved selection with `canonry_google_connections_list`.
+4. Fill the stored data with `canonry_gsc_sync`: `full: true` reads the 16
+   months Search Console keeps, `days` (1 to 180) a shorter window. It waits
+   for the sync and returns what it stored (`syncSummary`).
 
 Projects with the same connection domain share their selected property. Selecting a different property or disconnecting clears the previous property's stored Search Console data for all of them. A new sync fills the data for the selected property. Wait for active syncs and sitemap inspections to finish before switching.
 

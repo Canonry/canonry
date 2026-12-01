@@ -30,6 +30,9 @@ cnry google sync <project>                    # incremental sync
 cnry google sync <project> --full --wait      # full re-sync
 ```
 
+MCP: `canonry_gsc_sync` (gsc toolkit) runs the same sync and waits for it:
+`days` (1 to 180) or `full: true`. It returns what the sync stored.
+
 ### Check search performance
 ```bash
 cnry google performance <project>                        # top rows by clicks
@@ -168,7 +171,7 @@ HTTP `200` means the search engine received the URLs. HTTP `202` means it receiv
 | Audit what Bing currently knows | `cnry bing coverage <project>` |
 | Fast crawl of new/updated pages on Bing | IndexNow batch submit |
 | Ask Google to refetch changed sitemaps | `cnry google submit-sitemap <project> --all` |
-| Ongoing Google crawl health | `cnry google sync` + `cnry google performance` |
+| Ongoing Google crawl health | `cnry google sync` (MCP: `canonry_gsc_sync`) + `cnry google performance` |
 | Ongoing Bing crawl health | Bing WMT sitemap + `cnry bing performance` |
 | Find deindexed pages | `cnry google deindexed <project>` |
 

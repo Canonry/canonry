@@ -10,7 +10,7 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { saveConfigPatch } from './config.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -284,12 +284,14 @@ export async function executeGscSync(
       .map((row) => row.keys[0] ?? '')
       .filter((date) => date !== '')
       .reduce<string | null>((max, date) => (max === null || date > max ? date : max), null)
+    let dataThroughDate: string | null = null
     if (observedThrough !== null || endDate) {
       const existing = db.select().from(gscDataWatermarks)
         .where(eq(gscDataWatermarks.projectId, projectId)).get()
       const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
         .filter((d): d is string => d !== null)
         .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
+      dataThroughDate = nextThrough
       if (nextThrough !== null) {
         db.insert(gscDataWatermarks).values({
           projectId,
@@ -331,10 +333,12 @@ export async function executeGscSync(
       .run()
 
     const queryTotalsNow = new Date().toISOString()
+    let queryTotalsStored = 0
     for (const row of queryTotalRows) {
       // keys order matches dimensions: date, query
       const [date, query] = row.keys
       if (!date || !query) continue
+      queryTotalsStored += 1
       db.insert(gscQueryDailyTotals).values({
         id: crypto.randomUUID(),
         projectId,
@@ -354,8 +358,10 @@ export async function executeGscSync(
     // The sitemap list rides along with the sync so nothing has to ask Google
     // live to show it. A failure here keeps the last stored list and does not
     // fail the sync: the search data above is already saved.
+    let sitemapsStored: number | null = null
     try {
       const stored = await syncGscSitemaps(db, projectId, runId, accessToken, propertyId)
+      sitemapsStored = stored.sitemaps
       log.info('sitemaps.complete', { runId, projectId, ...stored })
     } catch (err) {
       log.warn('sitemaps.failed', { runId, projectId, error: describeError(err) })
@@ -384,9 +390,21 @@ export async function executeGscSync(
     // way or the chained run silently overwrites what this one derived.
     const coverage = writeCoverageSnapshot(db, projectId, runId)
 
-    // Mark run as completed
+    // Mark run as completed, with what it stored: the run is the only place a
+    // caller (`GET /runs/:id`, `canonry_gsc_sync`) can read that from.
+    const syncSummary: GscSyncSummary = {
+      type: 'gsc',
+      days,
+      startDate,
+      endDate,
+      searchRows: rows.length,
+      dailyTotals: totalRows.length,
+      queryTotals: queryTotalsStored,
+      sitemaps: sitemapsStored,
+      dataThroughDate,
+    }
     db.update(runs)
-      .set({ status: 'completed', finishedAt: new Date().toISOString() })
+      .set({ status: 'completed', finishedAt: new Date().toISOString(), syncSummary })
       .where(eq(runs.id, runId))
       .run()
 
