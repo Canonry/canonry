@@ -1,3 +1,4 @@
+import { shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import type { WebAnalyticsConnection, WebAnalyticsDateRange, WebAnalyticsHttpRequest } from '../../core/types.js'
 
 /**
@@ -20,6 +21,16 @@ export const AMPLITUDE_GROUP_LIMIT = 1_000
 
 /** Amplitude's value for an unset property, usable as a filter value. */
 export const AMPLITUDE_NONE = '(none)'
+
+/**
+ * The most cost one request may spend: half of Amplitude's limit of 1,000
+ * cost for queries running at the same time, so dashboards and other tools
+ * using the same key keep the other half.
+ */
+export const AMPLITUDE_REQUEST_COST_BUDGET = 500
+
+/** "Daily displays up to 365 days of data." */
+const AMPLITUDE_MAX_DAYS_PER_REQUEST = 365
 
 /** The Event Segmentation `i` value for daily counts. */
 const DAILY_INTERVAL = '1'
@@ -87,6 +98,46 @@ export function amplitudeSegmentationRequest(
     headers: amplitudeAuthHeaders(connection),
     operation: 'event segmentation',
   }
+}
+
+/**
+ * Amplitude's documented cost of one Event Segmentation request
+ * (https://amplitude.com/docs/apis/analytics/dashboard-rest#endpoint-costs):
+ * `days × conditions × query-type cost`, never below 10, a range shorter than
+ * 7 days counting as 7. Conditions are the segments plus their conditions; a
+ * group-by counts as 4 segments and event filters are free. The query-type
+ * cost is the number of events plus 4 per group-by on an event. Read
+ * conservatively: the default all-users segment counts as one condition.
+ */
+export function amplitudeSegmentationCost(event: AmplitudeEventDefinition, days: number): number {
+  const groupBys = event.group_by?.length ?? 0
+  const conditions = 1 + 4 * groupBys
+  const queryTypeCost = 1 + 4 * groupBys
+  return Math.max(10, Math.max(7, days) * conditions * queryTypeCost)
+}
+
+/** The most days one request for this event may cover within the cost budget. */
+export function amplitudeMaxRequestDays(event: AmplitudeEventDefinition): number {
+  const groupBys = event.group_by?.length ?? 0
+  const costPerDay = (1 + 4 * groupBys) * (1 + 4 * groupBys)
+  const days = Math.min(AMPLITUDE_MAX_DAYS_PER_REQUEST, Math.floor(AMPLITUDE_REQUEST_COST_BUDGET / costPerDay))
+  // Under 7 days a request is still charged as 7, so a smaller chunk saves nothing.
+  if (amplitudeSegmentationCost(event, 7) > AMPLITUDE_REQUEST_COST_BUDGET) {
+    throw new Error(`An Event Segmentation request with ${groupBys} group-bys costs more than ${AMPLITUDE_REQUEST_COST_BUDGET} even for 7 days`)
+  }
+  return Math.max(7, days)
+}
+
+/** Consecutive inclusive ranges of at most `maxDays` days covering `range` exactly once. */
+export function amplitudeRequestRanges(range: WebAnalyticsDateRange, maxDays: number): WebAnalyticsDateRange[] {
+  const ranges: WebAnalyticsDateRange[] = []
+  for (let startDate = range.startDate; startDate <= range.endDate;) {
+    const chunkEnd = shiftIsoCalendarDate(startDate, maxDays - 1)
+    const endDate = chunkEnd < range.endDate ? chunkEnd : range.endDate
+    ranges.push({ startDate, endDate })
+    startDate = shiftIsoCalendarDate(endDate, 1)
+  }
+  return ranges
 }
 
 /** Every page view: the site total each AI-referral count is a share of. */

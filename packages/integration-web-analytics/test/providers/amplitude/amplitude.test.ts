@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { fetchWebAnalyticsAiReferrals, verifyWebAnalyticsConnection, WebAnalyticsAdapterError } from '../../../src/index.js'
 import { amplitudeProvider, AMPLITUDE_DEFAULT_SETTINGS } from '../../../src/providers/amplitude/index.js'
 import { parseAmplitudeEventTypes, parseAmplitudeSegmentation } from '../../../src/providers/amplitude/parse.js'
-import { AMPLITUDE_GROUP_LIMIT, amplitudeEventsListRequest, amplitudeSegmentationRequest, referrerSourcesEvent, utmSourcesEvent } from '../../../src/providers/amplitude/request.js'
+import { AMPLITUDE_GROUP_LIMIT, AMPLITUDE_REQUEST_COST_BUDGET, amplitudeEventsListRequest, amplitudeSegmentationRequest, referrerSourcesEvent, utmSourcesEvent } from '../../../src/providers/amplitude/request.js'
 import { AI_SOURCE_FRAGMENTS } from '../../../src/core/ai-sources.js'
-import { DATES, PAIR_LABELS_SEGMENTATION, RANGE, REFERRER_SEGMENTATION, TOTALS_SEGMENTATION, eventOf, fakeAmplitude } from './fixtures.js'
+import { DATES, PAIR_LABELS_SEGMENTATION, RANGE, REFERRER_SEGMENTATION, TOTALS_SEGMENTATION, dailyAmplitude, eventOf, fakeAmplitude, requestDates } from './fixtures.js'
 
 const API_KEY = 'amp-test-api-key'
 const SECRET_KEY = 'amp-test-secret-key'
@@ -185,6 +185,43 @@ describe('Amplitude AI-referral plan', () => {
         group_by: [{ type: 'event', value: 'campaign_source' }],
       },
     ])
+  })
+
+  it('keeps every request of a 180-day sync within the cost budget and covers each day exactly once', async () => {
+    const fake = dailyAmplitude()
+    const range = { startDate: '2026-06-04', endDate: '2026-11-30' }
+    const report = await fetchWebAnalyticsAiReferrals(amplitudeProvider, connection(), range, { fetchImpl: fake.fetchImpl })
+
+    // Amplitude's documented formula, written out apart from the adapter: days
+    // (at least 7) × (1 segment + 4 per group-by) × (1 event + 4 per group-by), at least 10.
+    const documentedCost = (url: string) => {
+      const groupBys = eventOf(url).group_by?.length ?? 0
+      return Math.max(10, Math.max(7, requestDates(url).length) * (1 + 4 * groupBys) * (1 + 4 * groupBys))
+    }
+    expect(AMPLITUDE_REQUEST_COST_BUDGET).toBeLessThanOrEqual(1_000)
+    expect(fake.urls.map(documentedCost).filter(cost => cost > AMPLITUDE_REQUEST_COST_BUDGET)).toEqual([])
+
+    // Each query's requests tile the range: every day once, none twice.
+    const daysByQuery = new Map<string, string[]>()
+    for (const url of fake.urls) {
+      const key = new URL(url).searchParams.get('e')!
+      daysByQuery.set(key, [...(daysByQuery.get(key) ?? []), ...requestDates(url)])
+    }
+    expect(daysByQuery.size).toBe(6)
+    for (const days of daysByQuery.values()) {
+      expect(days).toHaveLength(180)
+      expect(new Set(days).size).toBe(180)
+      expect([days[0], days.at(-1)]).toEqual([range.startDate, range.endDate])
+    }
+
+    // The merged answer is every day's counts, not one request's.
+    expect(report.dailyTotals).toHaveLength(180)
+    expect(report.dailyTotals.every(day => day.count === 1_000)).toBe(true)
+    const perDay = new Map<string, number>()
+    for (const row of report.rows) perDay.set(row.date, (perDay.get(row.date) ?? 0) + row.count)
+    expect(perDay.size).toBe(180)
+    expect([...perDay.values()].every(count => count === 5)).toBe(true)
+    expect(report.rows.filter(row => row.landingPage === '(other)')).toEqual([])
   })
 
   it('flags a page list Amplitude cut at its group limit and keeps the remainder as (other)', async () => {

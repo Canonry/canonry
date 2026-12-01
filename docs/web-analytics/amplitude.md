@@ -41,7 +41,9 @@ Each sync sends a few Event Segmentation requests (`m=totals`, daily), one at a 
 3. Page views with no referrer whose `utm_source` contains an AI fragment, grouped by `utm_source`.
 4. For each value from 2 and 3 that the shared classification calls AI, its page views grouped by page, with an exact filter.
 
-A page view with a referrer is counted by its referrer, and one with no referrer by its `utm_source`, so none is counted twice. The "contains" filter over-selects (a lookalike host such as `notchatgpt.com` matches `chatgpt`); the shared classification drops anything that is not an AI engine before a page request is made. A sync of 30 days usually takes 5 to 10 requests, well inside Amplitude's limits (5 concurrent requests per key and an hourly query-cost budget). A throttle or a 5xx is retried with backoff.
+A page view with a referrer is counted by its referrer, and one with no referrer by its `utm_source`, so none is counted twice. The "contains" filter over-selects (a lookalike host such as `notchatgpt.com` matches `chatgpt`); the shared classification drops anything that is not an AI engine before a page request is made.
+
+Amplitude charges each request by its [documented cost formula](https://amplitude.com/docs/apis/analytics/dashboard-rest#endpoint-costs) (days × conditions × query-type cost, a group-by adding 4 to both) and allows 1,000 cost across requests running at the same time and 108,000 per hour. Canonry splits each query into date ranges sized so one request costs at most 500, half the concurrent limit, which leaves room for other tools on the same key: a grouped request covers at most 20 days. A 30-day sync with three AI sources takes about 11 requests; a 180-day backfill takes about 55. Requests run one at a time. A throttle or a 5xx is retried with backoff; a `Retry-After` longer than a minute (an exhausted hourly budget) fails the sync instead.
 
 ## Limits
 

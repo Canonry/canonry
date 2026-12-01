@@ -127,3 +127,48 @@ export function fakeAmplitude(overrides: { eventsList?: unknown } = {}): { fetch
   }) as typeof fetch
   return { fetchImpl, urls, authorizations }
 }
+
+/** The `YYYY-MM-DD` dates of a request's `start` and `end` (`YYYYMMDD`), inclusive. */
+export function requestDates(url: string): string[] {
+  const params = new URL(url).searchParams
+  const iso = (compact: string) => `${compact.slice(0, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 8)}`
+  const dates: string[] = []
+  for (let day = Date.parse(`${iso(params.get('start')!)}T00:00:00Z`); day <= Date.parse(`${iso(params.get('end')!)}T00:00:00Z`); day += 86_400_000) {
+    dates.push(new Date(day).toISOString().slice(0, 10))
+  }
+  return dates
+}
+
+/**
+ * A fake Amplitude that answers any requested range in the documented shape,
+ * with the same counts every day: 1,000 page views; ChatGPT 3 by referrer
+ * (2 on /pricing, 1 on /) and 1 by `utm_source` (/pricing); Perplexity 1 by
+ * referrer (/guide).
+ */
+export function dailyAmplitude(): { fetchImpl: typeof fetch; urls: string[] } {
+  const urls: string[] = []
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = String(input)
+    urls.push(url)
+    const dates = requestDates(url)
+    const event = eventOf(url)
+    const groupBy = event.group_by?.[0]?.value
+    const filter = (key: string) => event.filters?.find(entry => entry.subprop_key === key)?.subprop_value[0]
+    const groups: Array<[string | number, number]> = !groupBy ? [[0, 1_000]]
+      : groupBy === 'referring_domain' ? [['chatgpt.com', 3], ['www.perplexity.ai', 1]]
+        : groupBy === 'utm_source' ? [['chatgpt.com', 1]]
+          : filter('utm_source') === 'chatgpt.com' ? [['/pricing', 1]]
+            : filter('referring_domain') === 'chatgpt.com' ? [['/pricing', 2], ['/', 1]]
+              : [['/guide', 1]]
+    const body = {
+      data: {
+        series: groups.map(([, perDay]) => dates.map(() => perDay)),
+        seriesLabels: groups.map(([label]) => label),
+        seriesCollapsed: groups.map(([, perDay]) => [{ value: perDay * dates.length }]),
+        xValues: dates,
+      },
+    }
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+  }) as typeof fetch
+  return { fetchImpl, urls }
+}
