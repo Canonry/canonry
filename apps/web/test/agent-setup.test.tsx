@@ -368,7 +368,9 @@ test('the setup request asks before it acts, bounds the first scan, and never as
   expect(AGENT_SETUP_REQUEST).toContain('propose `npm install -g @canonry/canonry` and wait for approval')
   // It reuses what exists instead of creating or scanning twice.
   expect(AGENT_SETUP_REQUEST).toContain('cnry project list --format json')
-  expect(AGENT_SETUP_REQUEST).toContain('read that scan instead of starting a new one')
+  expect(AGENT_SETUP_REQUEST).toContain('For a queued or running scan, follow its progress until it finishes.')
+  expect(AGENT_SETUP_REQUEST).toContain('If it scored pages, use its results in step 6.')
+  expect(AGENT_SETUP_REQUEST).toContain('If the scan failed, was cancelled, or finished without scoring a page, report its status and any recorded reason, then propose a fresh scan in step 5.')
   // The crawl is its own approval, and the first one is bounded.
   expect(AGENT_SETUP_REQUEST).toContain('wait for separate approval before scanning')
   expect(AGENT_SETUP_REQUEST).toContain('--max-pages 100')
@@ -394,10 +396,12 @@ test('the setup request cannot strand an agent or point it at the wrong install'
   expect(AGENT_SETUP_REQUEST).toContain('not `cnry serve`, which runs in the foreground')
   // `score` reports aggregateScore 0 with hasData false for a never-scanned
   // project, which reads as a real score of zero.
-  expect(AGENT_SETUP_REQUEST).toContain('Read the `hasData` field, not the score')
+  expect(AGENT_SETUP_REQUEST).toContain('check `hasData` and `pagesAudited` in its scorecard')
   // Neither `score` nor `pages` carries the termination reason.
   expect(AGENT_SETUP_REQUEST).toContain('agent-readiness overview')
-  expect(AGENT_SETUP_REQUEST).toContain('only one of these commands that carries `termination`')
+  expect(AGENT_SETUP_REQUEST).toContain('Read `termination` and `complete` from that overview')
+  expect(AGENT_SETUP_REQUEST).toContain('tell me the recorded reason and next step')
+  expect(AGENT_SETUP_REQUEST).toContain('cnry agent-readiness issues <project> --run-id <run-id> --limit 3')
   // `--wait` gives up after 15 minutes and exits 0 with a non-terminal status,
   // which must not read as a finished scan. Rerunning is the wrong recovery.
   expect(AGENT_SETUP_REQUEST).toContain('polls for up to 15 minutes')

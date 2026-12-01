@@ -29,6 +29,9 @@ export interface DoctorRoutesOptions {
   /** Used to derive the redirect URI displayed by the redirect-uri check. */
   publicUrl?: string
   providerSummary?: ProviderSummaryEntry[]
+  /** Runnable providers and route families for `providers.account-failures`. See `DoctorContext.getRunnableProviderNames`. */
+  getRunnableProviderNames?: DoctorContext['getRunnableProviderNames']
+  providerRouteFamilies?: DoctorContext['providerRouteFamilies']
   /** Resolves agent LLM provider key status for the `config.agent-providers` check. See `DoctorContext.getAgentProviderSummary`. */
   getAgentProviderSummary?: () => AgentProviderOption[]
   /** The `agent.provider` pin for the same check. See `DoctorContext.getAgentPin`. */
@@ -95,6 +98,8 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       getPlacesConfig: opts.getPlacesConfig,
       redirectUri,
       providerSummary: opts.providerSummary,
+      getRunnableProviderNames: opts.getRunnableProviderNames,
+      providerRouteFamilies: opts.providerRouteFamilies,
       getAgentProviderSummary: opts.getAgentProviderSummary,
       getAgentPin: opts.getAgentPin,
       callerIsInstanceAdministrator: isInstanceAdministrator(request),
@@ -135,6 +140,8 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       getPlacesConfig: opts.getPlacesConfig,
       redirectUri,
       providerSummary: opts.providerSummary,
+      getRunnableProviderNames: opts.getRunnableProviderNames,
+      providerRouteFamilies: opts.providerRouteFamilies,
       getAgentProviderSummary: opts.getAgentProviderSummary,
       getAgentPin: opts.getAgentPin,
       callerIsInstanceAdministrator: isInstanceAdministrator(request),

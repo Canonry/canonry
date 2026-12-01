@@ -45,7 +45,7 @@ import { readQueryClasses } from './query-class-read.js'
 import { readRunAnswerSignals, summarizeRunQueryCounts } from './run-query-counts.js'
 import { previewManualRun, resolveRunnableProviderSelection } from './run-queue.js'
 import type { ProviderAdapterInfo } from './settings.js'
-import { siteAuditRunPhase } from './technical-aeo.js'
+import { siteAuditRunPhase, storedPartialCrawl } from './technical-aeo.js'
 import { simpleSweeps } from './visibility-report.js'
 
 export interface ProjectSetupRoutesOptions {
@@ -178,7 +178,8 @@ function agentReadinessTrack(db: DatabaseClient, projectId: string, run: RunRow 
   const state = runStatusOf(run)
   const active = isActive(state)
   // The same attempt the scan's own progress read reports.
-  const attempt = active || state === RunStatuses.failed
+  const hasDiagnostic = state === RunStatuses.failed || state === RunStatuses.partial
+  const attempt = active || hasDiagnostic
     ? db.select().from(siteCrawlAttempts)
       .where(and(eq(siteCrawlAttempts.projectId, projectId), eq(siteCrawlAttempts.runId, run.id)))
       .orderBy(desc(siteCrawlAttempts.attemptNumber), desc(siteCrawlAttempts.updatedAt))
@@ -202,7 +203,8 @@ function agentReadinessTrack(db: DatabaseClient, projectId: string, run: RunRow 
       : null,
     result: hasResult(state) ? scanResult(db, projectId, run.id) : null,
     // A scan stores its reason as plain text (its crawl attempt keeps the same one).
-    error: state === RunStatuses.failed ? run.error ?? attempt?.error ?? null : null,
+    error: hasDiagnostic || state === RunStatuses.completed ? run.error ?? attempt?.error ?? null : null,
+    ...storedPartialCrawl(db, projectId, run),
   }
 }
 

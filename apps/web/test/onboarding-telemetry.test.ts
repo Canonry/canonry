@@ -82,6 +82,9 @@ describe('onboarding telemetry classification', () => {
     expect(onboardingErrorReason({ code: 'AUTH_INVALID' }, 'unknown')).toBe('provider_auth')
     expect(onboardingErrorReason({ code: 'CONNECTION_ERROR' }, 'unknown')).toBe('network')
     expect(onboardingErrorReason({ code: 'NETWORK' }, 'unknown')).toBe('network')
+    // The generation route's own codes for a down or slow provider and an unrecognized failure.
+    expect(onboardingErrorReason({ code: 'PROVIDER_ERROR' }, 'unknown')).toBe('provider_unavailable')
+    expect(onboardingErrorReason({ code: 'INTERNAL_ERROR' }, 'unknown')).toBe('internal_error')
     // A code we have never seen still falls back rather than guessing.
     expect(onboardingErrorReason({ code: 'SOMETHING_NEW' }, 'unknown')).toBe('unknown')
   })

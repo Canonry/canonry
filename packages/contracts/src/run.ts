@@ -327,7 +327,8 @@ export const runDtoSchema = z.object({
   skippedProviders: z.record(z.string(), providerAccountStreakSchema).optional(),
   /**
    * What a sync run did and why it stopped, for syncs that record one (a
-   * Cloudflare Queue traffic sync). Omitted on every other run.
+   * Cloudflare Queue traffic sync, a completed Search Console sync). Omitted
+   * on every other run.
    */
   syncSummary: runSyncSummarySchema.optional(),
   createdAt: z.string(),
