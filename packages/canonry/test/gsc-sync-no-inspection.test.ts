@@ -27,7 +27,7 @@ function makeDb(project: unknown) {
     limit: () => ({ get: () => undefined, all: () => [] }),
     orderBy: () => ({ limit: () => ({ get: () => undefined, all: () => [] }), get: () => undefined, all: () => [] }),
   }
-  return {
+  const db = {
     runUpdates,
     inserted,
     update: () => ({ set: (vals: { status?: string }) => ({ where: () => ({ run: () => { runUpdates.push(vals); return { changes: 1 } } }) }) }),
@@ -49,7 +49,9 @@ function makeDb(project: unknown) {
       }),
     }),
     delete: () => ({ where: () => ({ run: () => ({ changes: 0 }) }) }),
+    transaction: <T>(fn: (tx: unknown) => T): T => fn(db),
   }
+  return db
 }
 
 const CONFIG = {

@@ -1017,7 +1017,7 @@ function writeConfigAtomically(configPath: string, contents: string): void {
 export function saveConfig(config: CanonryConfig, configPath = getConfigPath()): void {
   const configDir = path.dirname(configPath)
   if (!fs.existsSync(configDir)) {
-    fs.mkdirSync(configDir, { recursive: true })
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
   }
 
   const onDisk = loadConfigRaw(configPath)
@@ -1076,7 +1076,7 @@ export function saveConfigPatch(
   const configPath = options.configPath ?? getConfigPath()
   const configDir = path.dirname(configPath)
   if (!fs.existsSync(configDir)) {
-    fs.mkdirSync(configDir, { recursive: true })
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 })
   }
 
   let base: Partial<CanonryConfig> = {}

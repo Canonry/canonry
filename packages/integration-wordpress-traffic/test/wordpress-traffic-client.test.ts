@@ -535,5 +535,6 @@ describe('listWordpressTrafficEvents', () => {
     expect(fetchSpy.mock.calls.map(([, init]) => (
       ((init as RequestInit).headers as Record<string, string>)['Cache-Control']
     ))).toEqual(['no-cache', 'no-cache', 'no-cache', 'no-cache'])
+    expect(fetchSpy.mock.calls.every(([, init]) => (init as RequestInit).redirect === 'error')).toBe(true)
   })
 })
