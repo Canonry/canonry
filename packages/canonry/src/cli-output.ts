@@ -31,3 +31,11 @@ export function emitJsonl(records: Iterable<unknown>): void {
 export function printJson(value: unknown): void {
   console.log(JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined))
 }
+
+/**
+ * Print one JSON document on one line, at a terminal too: the `jsonl` form of
+ * a command that returns one object rather than a list of records.
+ */
+export function printJsonLine(value: unknown): void {
+  console.log(JSON.stringify(value))
+}

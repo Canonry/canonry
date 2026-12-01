@@ -3,7 +3,7 @@ import { OperationAccesses } from '@canonry/canonry-contracts'
 import { dispatchRegisteredCommand, type CliCommandSpec } from '../src/cli-dispatch.js'
 import { CliError } from '../src/cli-error.js'
 import { resolveCliFormat } from '../src/cli-format.js'
-import { printJson } from '../src/cli-output.js'
+import { printJson, printJsonLine } from '../src/cli-output.js'
 import { invokeCli } from './cli-test-utils.js'
 
 // Agents are the CLI's main users: off a terminal the default is compact JSON,
@@ -157,5 +157,17 @@ describe('printJson', () => {
     }
     expect(lines[0]).toBe('{"a":1,"b":[2]}')
     expect(lines[1]).toBe(JSON.stringify({ a: 1, b: [2] }, null, 2))
+  })
+
+  it('printJsonLine keeps one line at a terminal: the jsonl form of an object command', () => {
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { lines.push(args.join(' ')) })
+    try {
+      setStdoutTTY(true)
+      printJsonLine({ a: 1, b: [2] })
+    } finally {
+      log.mockRestore()
+    }
+    expect(lines).toEqual(['{"a":1,"b":[2]}'])
   })
 })

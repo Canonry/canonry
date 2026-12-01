@@ -68,7 +68,7 @@ export async function agentTranscriptReset(opts: AgentTranscriptOptions): Promis
     await client.resetAgentTranscript(opts.project)
     // Single-object result — both machine formats emit the same JSON.
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({ status: 'reset', project: opts.project }))
+      printJson({ status: 'reset', project: opts.project })
     } else {
       console.log(`Aero conversation reset for "${opts.project}".`)
     }

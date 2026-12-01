@@ -476,5 +476,5 @@ export async function gbpLocalPosts(project: string, action: string, opts: {acco
     if (!parsed.success) throw validationError('Invalid GBP package/attempt request.')
     result = await client.createGbpLocalPost(project,parsed.data)
   } else throw validationError('Unknown GBP Local Posts action.')
-  console.log(JSON.stringify(result,null,2))
+  printJson(result)
 }

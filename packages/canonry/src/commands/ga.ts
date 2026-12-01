@@ -2,7 +2,7 @@ import type { AiEngineLeadRateUnavailableReason, GaConnectResponse, GA4Propertie
 import { createApiClient } from '../client.js'
 import { formatValidationIssues, gaAcquisitionQuerySchema, type GaAcquisitionQuery } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl, printJson } from '../cli-output.js'
+import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
 import { GA_SEARCH_LANDING_WINDOW_DAYS, GaMoverChangeBases, describeError, formatPercent, gaSearchLandingHasSearchData, gaSearchLandingPageLabel } from '@canonry/canonry-contracts'
 import { GA_OVERVIEW_METRICS, GA_OVERVIEW_METRIC_ORDER, RatioUnits, formatGaOverviewValue, formatSignedPercent, isGaOverviewWindow, type GaOverviewResponse } from '@canonry/canonry-contracts'
 
@@ -815,7 +815,7 @@ export async function gaOverview(project: string, opts?: { window?: string; form
     return
   } else if (opts?.format === 'jsonl') {
     // An object command: `jsonl` is its JSON document on one line.
-    console.log(JSON.stringify(result))
+    printJsonLine(result)
     return
   }
 

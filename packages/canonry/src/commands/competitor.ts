@@ -17,7 +17,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl, printJson } from '../cli-output.js'
+import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
 import type { CompetitorChangePreviewResponse, CompetitorShareImpact, CompetitorLandscapeQuery, CompetitorLandscapeResponse, CompetitorSuggestionsQuery, CompetitorSuggestionsResponse, ModelEvidenceState } from '@canonry/canonry-contracts'
 
 function getClient() {
@@ -558,7 +558,7 @@ export async function showCompetitorLandscape(project: string, options: Competit
   // The response has several dependent row collections plus evidence metadata;
   // JSONL therefore emits one compact, self-contained document on one line.
   if (options.format === 'jsonl') {
-    console.log(JSON.stringify(data))
+    printJsonLine(data)
     return
   }
   printCompetitorLandscape(data)
