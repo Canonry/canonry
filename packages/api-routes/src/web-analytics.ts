@@ -342,6 +342,8 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
         startDate: window.startDate,
         endDate: window.endDate,
         totalDays: report.dailyTotals.length,
+        incompleteDays: report.dailyTotals.filter(day => !day.aiComplete).length,
+        droppedDays: report.droppedDays.length,
         aiReferralRows: report.rows.length,
         aiReferralCount,
         requests: report.requests,
@@ -363,6 +365,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
             provider: provider.descriptor.id,
             date: day.date,
             count: day.count,
+            aiComplete: day.aiComplete,
             syncedAt,
             syncRunId: runId,
           }))).run()
@@ -385,7 +388,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
         }
         tx.update(runs).set({ status: RunStatuses.completed, finishedAt: syncedAt, syncSummary: summary }).where(eq(runs.id, runId)).run()
       })
-      app.log.info({ projectId: project.id, runId, provider: provider.descriptor.id, days: window.days, rows: report.rows.length, droppedRows: report.droppedRows, requests: report.requests }, 'web-analytics.sync.complete')
+      app.log.info({ projectId: project.id, runId, provider: provider.descriptor.id, days: window.days, rows: report.rows.length, droppedRows: report.droppedRows, droppedDays: report.droppedDays, requests: report.requests }, 'web-analytics.sync.complete')
       const counts = { rows: report.rows.length + report.dailyTotals.length }
       outcome.report(report.dailyTotals.length === 0
         ? { status: OutcomeStatuses.skipped, reasonCode: OutcomeReasonCodes.NO_DATA, counts }
@@ -398,7 +401,9 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
         days: window.days,
         requestedDays: window.requestedDays,
         clamped: window.clamped,
-        totalDays: report.dailyTotals.length,
+        totalDays: summary.totalDays,
+        incompleteDays: summary.incompleteDays,
+        droppedDays: summary.droppedDays,
         aiReferralRows: report.rows.length,
         aiReferralCount,
         requests: report.requests,
@@ -486,7 +491,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       ...(range.startDate ? [sql`${table.date} >= ${range.startDate}`] : []),
       ...(range.endDate ? [sql`${table.date} <= ${range.endDate}`] : []),
     )
-    const totals = app.db.select({ date: webAnalyticsDailyTotals.date, count: webAnalyticsDailyTotals.count })
+    const totals = app.db.select({ date: webAnalyticsDailyTotals.date, count: webAnalyticsDailyTotals.count, aiComplete: webAnalyticsDailyTotals.aiComplete })
       .from(webAnalyticsDailyTotals).where(scope(webAnalyticsDailyTotals)).all()
     const rows = app.db.select({
       date: webAnalyticsAiReferrals.date,
@@ -498,6 +503,8 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     }).from(webAnalyticsAiReferrals).where(scope(webAnalyticsAiReferrals)).all()
 
     const totalByDate = new Map(totals.map(day => [day.date, day.count] as const))
+    // A day counts toward every figure only when its AI sources were all counted.
+    const completeDates = new Set(totals.filter(day => day.aiComplete).map(day => day.date))
     const storedDates = [...totalByDate.keys()].sort()
     const firstDay = range.startDate ?? storedDates[0] ?? null
     const lastDay = range.endDate ?? now().toISOString().slice(0, 10)
@@ -510,8 +517,9 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     const sourceTotals = new Map<string, { signal: WebAnalyticsSignal; source: string; engine: AiReferralEngine; count: number }>()
     const pageTotals = new Map<string, { count: number; engines: Map<AiReferralEngine, number> }>()
     for (const row of rows) {
-      // Rows only exist on synced days, but a row on a day without a total is unmeasured: never count it.
-      if (!totalByDate.has(row.date)) continue
+      // A row on a day without a total, or on a day whose AI sources were not
+      // all counted, would mix a lower bound into the figures: never count it.
+      if (!completeDates.has(row.date)) continue
       aiByDate.set(row.date, (aiByDate.get(row.date) ?? 0) + row.count)
       const dayEngines = engineByDate.get(row.date) ?? {}
       dayEngines[row.engine] = (dayEngines[row.engine] ?? 0) + row.count
@@ -527,7 +535,8 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       pageTotals.set(row.landingPage, page)
     }
 
-    const measuredDates = listed.filter(date => totalByDate.has(date))
+    const measuredDates = listed.filter(date => completeDates.has(date))
+    const incompleteDays = listed.filter(date => totalByDate.has(date) && !completeDates.has(date)).length
     const aiReferrals = measuredDates.reduce((sum, date) => sum + (aiByDate.get(date) ?? 0), 0)
     const siteTotal = measuredDates.length > 0 ? measuredDates.reduce((sum, date) => sum + (totalByDate.get(date) ?? 0), 0) : null
     const aiShare = siteTotal === null ? null : shareOf(aiReferrals, siteTotal)
@@ -544,6 +553,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       range: { startDate: range.startDate, endDate: range.endDate, window: range.window },
       lastSyncedAt: lastCompletedSyncAt(project.id, provider.descriptor.id),
       measuredDays: measuredDates.length,
+      incompleteDays,
       totals: {
         aiReferrals,
         siteTotal,
@@ -558,12 +568,14 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       sources: [...sourceTotals.values()].sort((a, b) => b.count - a.count || a.source.localeCompare(b.source) || a.signal.localeCompare(b.signal)),
       days: listed.map((date) => {
         const measured = totalByDate.has(date)
+        const complete = completeDates.has(date)
         return {
           date,
           measured,
-          aiReferrals: measured ? aiByDate.get(date) ?? 0 : null,
+          complete,
+          aiReferrals: complete ? aiByDate.get(date) ?? 0 : null,
           siteTotal: measured ? totalByDate.get(date) ?? 0 : null,
-          byEngine: engineByDate.get(date) ?? {},
+          byEngine: complete ? engineByDate.get(date) ?? {} : {},
         }
       }),
       landingPages: pages.slice(0, limit).map(([landingPage, page], index) => ({

@@ -9940,6 +9940,8 @@ export type LatestProjectRunDto = {
             startDate: string;
             endDate: string;
             totalDays: number;
+            incompleteDays: number;
+            droppedDays: number;
             aiReferralRows: number;
             aiReferralCount: number;
             requests: number;
@@ -15263,6 +15265,8 @@ export type ProjectOverviewDto = {
                 startDate: string;
                 endDate: string;
                 totalDays: number;
+                incompleteDays: number;
+                droppedDays: number;
                 aiReferralRows: number;
                 aiReferralCount: number;
                 requests: number;
@@ -16697,6 +16701,8 @@ export type RunDetailDto = {
         startDate: string;
         endDate: string;
         totalDays: number;
+        incompleteDays: number;
+        droppedDays: number;
         aiReferralRows: number;
         aiReferralCount: number;
         requests: number;
@@ -17059,6 +17065,8 @@ export type RunDto = {
         startDate: string;
         endDate: string;
         totalDays: number;
+        incompleteDays: number;
+        droppedDays: number;
         aiReferralRows: number;
         aiReferralCount: number;
         requests: number;
@@ -17160,6 +17168,8 @@ export type RunsAttentionDto = {
                 startDate: string;
                 endDate: string;
                 totalDays: number;
+                incompleteDays: number;
+                droppedDays: number;
                 aiReferralRows: number;
                 aiReferralCount: number;
                 requests: number;
@@ -19918,6 +19928,8 @@ export type TrafficSourceDetailDto = {
             startDate: string;
             endDate: string;
             totalDays: number;
+            incompleteDays: number;
+            droppedDays: number;
             aiReferralRows: number;
             aiReferralCount: number;
             requests: number;
@@ -20057,6 +20069,8 @@ export type TrafficStatusResponse = {
                 startDate: string;
                 endDate: string;
                 totalDays: number;
+                incompleteDays: number;
+                droppedDays: number;
                 aiReferralRows: number;
                 aiReferralCount: number;
                 requests: number;
@@ -20459,6 +20473,7 @@ export type WebAnalyticsAiReferralsResponse = {
     };
     lastSyncedAt: string | null;
     measuredDays: number;
+    incompleteDays: number;
     totals: {
         aiReferrals: number;
         siteTotal: number | null;
@@ -20479,6 +20494,7 @@ export type WebAnalyticsAiReferralsResponse = {
     days: Array<{
         date: string;
         measured: boolean;
+        complete: boolean;
         aiReferrals: number | null;
         siteTotal: number | null;
         byEngine: {
@@ -20593,6 +20609,8 @@ export type WebAnalyticsSyncResponse = {
         requestedDays: number | null;
         clamped: boolean;
         totalDays: number;
+        incompleteDays: number;
+        droppedDays: number;
         aiReferralRows: number;
         aiReferralCount: number;
         requests: number;

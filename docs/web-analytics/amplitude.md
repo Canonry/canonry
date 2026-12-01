@@ -36,20 +36,21 @@ The sync then runs every day in the data refresh (the last 30 days).
 
 Each sync sends a few Event Segmentation requests (`m=totals`, daily), one at a time, each with at most one group-by:
 
-1. Every page view per day: the site total.
-2. Page views whose referrer contains an AI engine fragment, grouped by referrer.
-3. Page views with no referrer whose `utm_source` contains an AI fragment, grouped by `utm_source`.
-4. For each value from 2 and 3 that the shared classification calls AI, its page views grouped by page, with an exact filter.
+1. Page views whose referrer contains an AI engine fragment, grouped by referrer.
+2. Page views with no referrer whose `utm_source` contains an AI fragment, grouped by `utm_source`.
+3. For each value from 1 and 2 that the shared classification calls AI, its page views grouped by page, with an exact filter.
+4. Every page view per day: the site total. It is read last, so it includes every event the AI counts saw.
 
 A page view with a referrer is counted by its referrer, and one with no referrer by its `utm_source`, so none is counted twice. The "contains" filter over-selects (a lookalike host such as `notchatgpt.com` matches `chatgpt`); the shared classification drops anything that is not an AI engine before a page request is made.
 
-Amplitude charges each request by its [documented cost formula](https://amplitude.com/docs/apis/analytics/dashboard-rest#endpoint-costs) (days × conditions × query-type cost, a group-by adding 4 to both) and allows 1,000 cost across requests running at the same time and 108,000 per hour. Canonry splits each query into date ranges sized so one request costs at most 500, half the concurrent limit, which leaves room for other tools on the same key: a grouped request covers at most 20 days. A 30-day sync with three AI sources takes about 11 requests; a 180-day backfill takes about 55. Requests run one at a time. A throttle or a 5xx is retried with backoff; a `Retry-After` longer than a minute (an exhausted hourly budget) fails the sync instead.
+Amplitude charges each request by its [documented cost formula](https://amplitude.com/docs/apis/analytics/dashboard-rest#endpoint-costs) (days × conditions × query-type cost, a group-by adding 4 to both) and allows 1,000 cost across requests running at the same time and 108,000 per hour. Canonry splits each query into date ranges sized so one request costs at most 500, half the concurrent limit, which leaves room for other tools on the same key: a grouped request covers at most 20 days. A 30-day sync with three AI sources takes about 11 requests; a 180-day backfill takes about 46. Requests run one at a time. A throttle or a 5xx is retried with backoff; a `Retry-After` longer than a minute (an exhausted hourly budget) fails the sync instead.
 
 ## Limits
 
 - **Single-page apps:** the browser keeps the original referrer on route changes, so later pages of an AI-referred visit also carry the AI referrer and each counts as a page view. On a multi-page site only the landing page carries it.
 - **Tagged links with a referrer** are counted by the referrer; tagged links that arrive with another site's referrer are not counted.
 - **Page lists over 1,000** for one source: Amplitude returns at most 1,000 group values per request, so the rest of that source's count is kept as the `(other)` landing page and the sync reports `breakdownCapped`.
+- **Source lists over 1,000:** if a request's referrer or `utm_source` list fills Amplitude's 1,000 group values, its days are stored as incomplete and left out of every total rather than read as a zero.
 - **Days** are the Amplitude project's reporting days (its time zone). The latest day is still filling; the next sync refreshes it.
 - **Hidden events:** the events list Canonry checks on connect lists visible events only, so a hidden page-view event reads as "not seen" although syncs still count it.
 

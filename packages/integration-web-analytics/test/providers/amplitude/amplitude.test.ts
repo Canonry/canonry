@@ -107,9 +107,9 @@ describe('Amplitude AI-referral plan', () => {
     const report = await fetchWebAnalyticsAiReferrals(amplitudeProvider, connection(), RANGE, { fetchImpl: fake.fetchImpl })
 
     expect(report.dailyTotals).toEqual([
-      { date: '2026-11-28', count: 1200 },
-      { date: '2026-11-29', count: 1350 },
-      { date: '2026-11-30', count: 980 },
+      { date: '2026-11-28', count: 1200, aiComplete: true },
+      { date: '2026-11-29', count: 1350, aiComplete: true },
+      { date: '2026-11-30', count: 980, aiComplete: true },
     ])
     const rows = report.rows.map(({ date, signal, source, landingPage, count, engine }) => [date, signal, source, landingPage, count, engine])
     expect(rows).toEqual([
@@ -131,7 +131,7 @@ describe('Amplitude AI-referral plan', () => {
     expect([perDay('2026-11-28'), perDay('2026-11-29'), perDay('2026-11-30')]).toEqual([14 + 3 + 4, 9 + 0 + 2, 11 + 2 + 0])
     expect(report.breakdownCapped).toBe(false)
     expect(report.droppedRows).toBe(0)
-    // Totals, two source lists, then one page list per AI source with a count (Gemini had none).
+    // Two source lists, one page list per AI source with a count (Gemini had none), then totals.
     expect(report.requests).toBe(6)
     expect(fake.urls).toHaveLength(6)
     const pageFilters = fake.urls.map(url => eventOf(url)).filter(event => event.group_by?.[0]?.value === '[Amplitude] Page Path')
@@ -141,6 +141,29 @@ describe('Amplitude AI-referral plan', () => {
       ['referring_domain is www.perplexity.ai'],
       ['utm_source is chatgpt.com', 'referring_domain is (none)'],
     ])
+  })
+
+  it('reads the site totals after every AI count, so a total includes the events those counts saw', async () => {
+    const fake = fakeAmplitude()
+    await fetchWebAnalyticsAiReferrals(amplitudeProvider, connection(), RANGE, { fetchImpl: fake.fetchImpl })
+    expect(fake.urls.map(url => eventOf(url).group_by ?? null).at(-1)).toBeNull()
+    expect(fake.urls.slice(0, -1).every(url => (eventOf(url).group_by?.length ?? 0) === 1)).toBe(true)
+  })
+
+  it('reports the days of a source list Amplitude cut short as incomplete, never as a measured zero', async () => {
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = String(input)
+      const dates = requestDates(url)
+      const groupBy = eventOf(url).group_by?.[0]?.value
+      // The referrer list fills Amplitude's group limit with non-AI hosts, so any AI host beyond it is missing.
+      const groups: Array<[string | number, number]> = !groupBy ? [[0, 500]]
+        : groupBy === 'referring_domain' ? Array.from({ length: AMPLITUDE_GROUP_LIMIT }, (_, index) => [`site-${index}.example`, 1] as [string, number])
+          : []
+      return new Response(JSON.stringify({ data: { series: groups.map(([, perDay]) => dates.map(() => perDay)), seriesLabels: groups.map(([label]) => label), seriesCollapsed: [], xValues: dates } }), { status: 200 })
+    }) as typeof fetch
+    const report = await fetchWebAnalyticsAiReferrals(amplitudeProvider, connection(), RANGE, { fetchImpl })
+    expect(report.rows).toEqual([])
+    expect(report.dailyTotals).toEqual(DATES.map(date => ({ date, count: 500, aiComplete: false })))
   })
 
   it('asks for aggregate totals only, over the shared AI fragments, with Basic auth on every request', async () => {
@@ -170,7 +193,6 @@ describe('Amplitude AI-referral plan', () => {
     expect(report.rows).toEqual([])
     expect(report.dailyTotals.map(day => day.count)).toEqual([1200, 1350, 980])
     expect(urls.map(url => eventOf(url))).toEqual([
-      { event_type: 'Viewed Page' },
       {
         event_type: 'Viewed Page',
         filters: [{ subprop_type: 'event', subprop_key: 'ref_host', subprop_op: 'contains', subprop_value: [...AI_SOURCE_FRAGMENTS] }],
@@ -184,6 +206,7 @@ describe('Amplitude AI-referral plan', () => {
         ],
         group_by: [{ type: 'event', value: 'campaign_source' }],
       },
+      { event_type: 'Viewed Page' },
     ])
   })
 

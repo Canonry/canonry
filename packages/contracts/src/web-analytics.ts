@@ -184,8 +184,12 @@ export const webAnalyticsSyncResultSchema = z.object({
   /** The window the request asked for; null when it named none. */
   requestedDays: count.nullable(),
   clamped: z.boolean(),
-  /** Days stored with a site total: each is measured, so a day without an AI row is a measured zero. */
+  /** Days stored with a site total: each is measured, so a complete day without an AI row is a measured zero. */
   totalDays: count,
+  /** Stored days whose AI source list a provider limit cut short: their AI count is only a lower bound. */
+  incompleteDays: count,
+  /** Days left unmeasured because the provider reported more AI referrals than total traffic. */
+  droppedDays: count,
   /** AI-referral rows stored (one per day, signal, source and landing page). */
   aiReferralRows: count,
   /** Sum of the AI-referral counts stored, in the provider's `countUnit`. */
@@ -227,13 +231,19 @@ export type WebAnalyticsSourceCount = z.infer<typeof webAnalyticsSourceCountSche
 
 export const webAnalyticsDaySchema = z.object({
   date: z.string(),
-  /** A stored site total exists for the day, so its AI-referral count is a reading, zero included. */
+  /** A sync stored the day's site total. */
   measured: z.boolean(),
-  /** AI-referral count; null on an unmeasured day. */
+  /**
+   * Measured, and every AI source was counted, so the AI-referral count is a
+   * reading, zero included. False on a day whose source list a provider limit
+   * cut short: its count would only be a lower bound, so it is not reported.
+   */
+  complete: z.boolean(),
+  /** AI-referral count; null unless the day is complete. */
   aiReferrals: count.nullable(),
   /** The day's site total in the same unit; null on an unmeasured day. */
   siteTotal: count.nullable(),
-  /** AI-referral count per engine id; only engines with a count appear. */
+  /** AI-referral count per engine id on a complete day; only engines with a count appear. */
   byEngine: z.record(z.string(), count),
 })
 export type WebAnalyticsDay = z.infer<typeof webAnalyticsDaySchema>
@@ -262,14 +272,16 @@ export const webAnalyticsAiReferralsResponseSchema = z.object({
     window: z.string(),
   }),
   lastSyncedAt: z.string().nullable(),
-  /** Days in `days` with a stored site total. */
+  /** Complete days in `days`: the days every total, engine, source and page below covers. */
   measuredDays: count,
+  /** Measured days left out of every total because their AI source list was cut short. */
+  incompleteDays: count,
   totals: z.object({
-    /** AI-referral count over the measured days. */
+    /** AI-referral count over the complete days. */
     aiReferrals: count,
-    /** Site total over the measured days; null when no day is measured. */
+    /** Site total over the same days; null when no day is complete. */
     siteTotal: count.nullable(),
-    /** `aiReferrals` as a 0..1 share of `siteTotal`; null when no day is measured. */
+    /** `aiReferrals` as a 0..1 share of `siteTotal`; null when no day is complete. */
     aiShare: fraction().nullable(),
   }),
   /** Engines with a count, largest first. */

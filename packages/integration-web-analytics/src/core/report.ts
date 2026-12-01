@@ -5,7 +5,7 @@ import {
   type WebAnalyticsProviderDescriptor,
 } from '@canonry/canonry-contracts'
 import { aiEngineForWebAnalyticsSource } from './ai-sources.js'
-import type { WebAnalyticsAiReferralRow, WebAnalyticsDateRange, WebAnalyticsReport } from './types.js'
+import type { WebAnalyticsAiReferralReport, WebAnalyticsAiReferralRow, WebAnalyticsDateRange, WebAnalyticsReport } from './types.js'
 
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/
 /** A source value longer than this names no AI engine and is not stored. */
@@ -105,15 +105,15 @@ export function normalizeWebAnalyticsReport(
   descriptor: WebAnalyticsProviderDescriptor,
   range: WebAnalyticsDateRange,
   report: WebAnalyticsReport,
-): { dailyTotals: Array<{ date: string; count: number }>; rows: WebAnalyticsAiReferralRow[]; breakdownCapped: boolean; droppedRows: number } {
+): Omit<WebAnalyticsAiReferralReport, 'provider' | 'startDate' | 'endDate' | 'requests'> {
   const provider = descriptor.displayName
   const inRange = (date: string) => CALENDAR_DATE.test(date) && date >= range.startDate && date <= range.endDate
 
-  const totals = new Map<string, number>()
+  const totals = new Map<string, { count: number; aiComplete: boolean }>()
   for (const day of report.dailyTotals) {
     if (!inRange(day.date)) throw new WebAnalyticsAdapterError(provider, `daily total for ${day.date} is outside ${range.startDate} to ${range.endDate}`)
     if (totals.has(day.date)) throw new WebAnalyticsAdapterError(provider, `two daily totals for ${day.date}`)
-    totals.set(day.date, requireCount(provider, day.count, `daily total for ${day.date}`))
+    totals.set(day.date, { count: requireCount(provider, day.count, `daily total for ${day.date}`), aiComplete: day.aiComplete !== false })
   }
 
   const merged = new Map<string, WebAnalyticsAiReferralRow>()
@@ -137,9 +137,23 @@ export function normalizeWebAnalyticsReport(
     else merged.set(key, { date: row.date, signal: signal.data, source, landingPage, count, engine })
   }
 
-  const rows = [...merged.values()].sort((a, b) => (
+  // AI referrals are a subset of the counted traffic. A day whose AI count
+  // exceeds its total was answered inconsistently (counts read at different
+  // moments, for one), so neither number is stored: the day stays unmeasured.
+  const aiByDate = new Map<string, number>()
+  for (const row of merged.values()) aiByDate.set(row.date, (aiByDate.get(row.date) ?? 0) + row.count)
+  const droppedDays = [...aiByDate.entries()]
+    .filter(([date, count]) => count > (totals.get(date)?.count ?? 0))
+    .map(([date]) => date)
+    .sort()
+  const dropped = new Set(droppedDays)
+
+  const rows = [...merged.values()].filter(row => !dropped.has(row.date)).sort((a, b) => (
     a.date.localeCompare(b.date) || a.signal.localeCompare(b.signal) || a.source.localeCompare(b.source) || a.landingPage.localeCompare(b.landingPage)
   ))
-  const dailyTotals = [...totals.entries()].map(([date, count]) => ({ date, count })).sort((a, b) => a.date.localeCompare(b.date))
-  return { dailyTotals, rows, breakdownCapped: report.breakdownCapped === true, droppedRows }
+  const dailyTotals = [...totals.entries()]
+    .filter(([date]) => !dropped.has(date))
+    .map(([date, total]) => ({ date, count: total.count, aiComplete: total.aiComplete }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+  return { dailyTotals, rows, breakdownCapped: report.breakdownCapped === true, droppedRows, droppedDays }
 }

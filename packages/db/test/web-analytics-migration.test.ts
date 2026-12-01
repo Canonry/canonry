@@ -48,7 +48,7 @@ function expectTables(db: DatabaseClient): void {
   expect(columnNames(db, 'web_analytics_ai_referrals')).toEqual([
     'id', 'project_id', 'provider', 'date', 'signal', 'source', 'engine', 'landing_page', 'landing_page_normalized', 'count', 'synced_at', 'sync_run_id',
   ])
-  expect(columnNames(db, 'web_analytics_daily_totals')).toEqual(['id', 'project_id', 'provider', 'date', 'count', 'synced_at', 'sync_run_id'])
+  expect(columnNames(db, 'web_analytics_daily_totals')).toEqual(['id', 'project_id', 'provider', 'date', 'count', 'ai_complete', 'synced_at', 'sync_run_id'])
   expect(indexes(db, 'web_analytics_ai_referrals')).toEqual([
     { name: 'idx_web_analytics_ai_ref_run', unique: 0, columns: ['sync_run_id'] },
     { name: 'idx_web_analytics_ai_ref_unique', unique: 1, columns: ['project_id', 'provider', 'date', 'signal', 'source', 'landing_page'] },

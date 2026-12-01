@@ -4634,8 +4634,9 @@ export const webAnalyticsAiReferrals = sqliteTable('web_analytics_ai_referrals',
 
 /**
  * Each synced day's site total from a web analytics provider, in the same
- * unit as its AI-referral counts. A stored day is measured: a day with a total
- * and no AI-referral row had none. A day without a total was never synced.
+ * unit as its AI-referral counts. A stored day is measured: a day with a
+ * complete total and no AI-referral row had none. A day without a total was
+ * never synced; a day with `ai_complete` false has only a lower bound.
  */
 export const webAnalyticsDailyTotals = sqliteTable('web_analytics_daily_totals', {
   id: text('id').primaryKey(),
@@ -4643,6 +4644,8 @@ export const webAnalyticsDailyTotals = sqliteTable('web_analytics_daily_totals',
   provider: text('provider').notNull(),
   date: text('date').notNull(),
   count: integer('count').notNull(),
+  /** False when a provider limit cut the day's AI source list short: its AI count is only a lower bound. */
+  aiComplete: integer('ai_complete', { mode: 'boolean' }).notNull().default(true),
   syncedAt: text('synced_at').notNull(),
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
 }, (table) => [

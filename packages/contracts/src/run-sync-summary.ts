@@ -97,6 +97,10 @@ export const webAnalyticsSyncSummarySchema = z.object({
   endDate: z.string(),
   /** Days stored with a site total, replacing the window's earlier rows. */
   totalDays: count,
+  /** Stored days whose AI source list a provider limit cut short. */
+  incompleteDays: count,
+  /** Days left unmeasured because the provider reported more AI referrals than total traffic. */
+  droppedDays: count,
   /** AI-referral rows stored (one per day, signal, source and landing page). */
   aiReferralRows: count,
   /** Sum of the stored AI-referral counts, in the provider's unit. */

@@ -5749,6 +5749,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         provider    TEXT NOT NULL,
         date        TEXT NOT NULL,
         count       INTEGER NOT NULL,
+        ai_complete INTEGER NOT NULL DEFAULT 1,
         synced_at   TEXT NOT NULL,
         sync_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE
       )`,

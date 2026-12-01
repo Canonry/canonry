@@ -88,7 +88,7 @@ describe('normalizeWebAnalyticsReport', () => {
       { date: '2026-11-29', signal: 'referrer', source: 'chatgpt.com', landingPage: '/c', count: 1, engine: 'chatgpt' },
       { date: '2026-11-29', signal: 'utm', source: 'perplexity_ai', landingPage: '/b', count: 4, engine: 'perplexity' },
     ])
-    expect(result.dailyTotals).toEqual(totals)
+    expect(result.dailyTotals).toEqual(totals.map(day => ({ ...day, aiComplete: true })))
   })
 
   it.each([
@@ -109,6 +109,22 @@ describe('normalizeWebAnalyticsReport', () => {
       breakdownCapped: false,
     })
     expect(result.rows.map(row => row.source)).toEqual([stored])
+  })
+
+  it('leaves a day unmeasured when it reports more AI referrals than total traffic', () => {
+    const result = normalizeWebAnalyticsReport(amplitudeDescriptor, range, {
+      dailyTotals: [{ date: '2026-11-28', count: 10 }, { date: '2026-11-29', count: 10, aiComplete: false }],
+      rows: [
+        { date: '2026-11-28', signal: 'referrer', source: 'chatgpt.com', landingPage: '/a', count: 6 },
+        { date: '2026-11-28', signal: 'utm', source: 'chatgpt.com', landingPage: '/b', count: 5 },
+        { date: '2026-11-29', signal: 'referrer', source: 'chatgpt.com', landingPage: '/a', count: 10 },
+      ],
+      breakdownCapped: false,
+    })
+    // 11 AI referrals from 10 page views: neither number is stored for that day.
+    expect(result.droppedDays).toEqual(['2026-11-28'])
+    expect(result.dailyTotals).toEqual([{ date: '2026-11-29', count: 10, aiComplete: false }])
+    expect(result.rows.map(row => [row.date, row.count])).toEqual([['2026-11-29', 10]])
   })
 
   it('refuses a report outside the shared contract', () => {

@@ -191,7 +191,7 @@ describe('web analytics sync', () => {
     })
     const run = db.select().from(runs).where(eq(runs.id, sync!.runId)).get()!
     expect(run).toMatchObject({ kind: RunKinds['web-analytics-sync'], status: RunStatuses.completed, sourceId: 'amplitude', trigger: 'manual' })
-    expect(run.syncSummary).toEqual({ type: 'web-analytics', provider: 'amplitude', days: 3, startDate: '2026-11-28', endDate: '2026-11-30', totalDays: 3, aiReferralRows: 12, aiReferralCount: 45, requests: 6, breakdownCapped: false })
+    expect(run.syncSummary).toEqual({ type: 'web-analytics', provider: 'amplitude', days: 3, startDate: '2026-11-28', endDate: '2026-11-30', totalDays: 3, incompleteDays: 0, droppedDays: 0, aiReferralRows: 12, aiReferralCount: 45, requests: 6, breakdownCapped: false })
     // Every request read aggregates; none carried the keys in its URL.
     for (const url of amplitude.urls.slice(1)) {
       expect(new URL(url).pathname).toBe('/api/2/events/segmentation')
@@ -290,11 +290,11 @@ describe('web analytics ai-referrals read', () => {
       { signal: 'referrer', source: 'www.perplexity.ai', engine: 'perplexity', count: 5 },
     ])
     expect(body.days).toEqual([
-      { date: '2026-11-27', measured: false, aiReferrals: null, siteTotal: null, byEngine: {} },
-      { date: '2026-11-28', measured: true, aiReferrals: 21, siteTotal: 1200, byEngine: { chatgpt: 18, perplexity: 3 } },
-      { date: '2026-11-29', measured: true, aiReferrals: 11, siteTotal: 1350, byEngine: { chatgpt: 11 } },
-      { date: '2026-11-30', measured: true, aiReferrals: 13, siteTotal: 980, byEngine: { chatgpt: 11, perplexity: 2 } },
-      { date: '2026-12-01', measured: false, aiReferrals: null, siteTotal: null, byEngine: {} },
+      { date: '2026-11-27', measured: false, complete: false, aiReferrals: null, siteTotal: null, byEngine: {} },
+      { date: '2026-11-28', measured: true, complete: true, aiReferrals: 21, siteTotal: 1200, byEngine: { chatgpt: 18, perplexity: 3 } },
+      { date: '2026-11-29', measured: true, complete: true, aiReferrals: 11, siteTotal: 1350, byEngine: { chatgpt: 11 } },
+      { date: '2026-11-30', measured: true, complete: true, aiReferrals: 13, siteTotal: 980, byEngine: { chatgpt: 11, perplexity: 2 } },
+      { date: '2026-12-01', measured: false, complete: false, aiReferrals: null, siteTotal: null, byEngine: {} },
     ])
     // /pricing 8+5+7 referrer + 3+2 utm = 25; / 13; /blog/guide 5; (other) 1; (not set) 1.
     expect(body.landingPages).toEqual([
@@ -305,6 +305,38 @@ describe('web analytics ai-referrals read', () => {
     // Days add up to the total, and engines to each day.
     expect(body.days.reduce((sum, day) => sum + (day.aiReferrals ?? 0), 0)).toBe(body.totals.aiReferrals)
     for (const day of body.days) expect(Object.values(day.byEngine).reduce((sum, count) => sum + count, 0)).toBe(day.aiReferrals ?? 0)
+  })
+
+  it('never reports a day as a measured zero or an impossible count when the provider answered it incompletely or inconsistently', async () => {
+    const provider = createFakeWebAnalyticsProvider({
+      report: () => ({
+        dailyTotals: [
+          { date: '2026-11-28', count: 10 },
+          { date: '2026-11-29', count: 50, aiComplete: false },
+          { date: '2026-11-30', count: 40 },
+        ],
+        rows: [
+          // 11 AI referrals from 10 page views: read at different moments.
+          { date: '2026-11-28', signal: 'source', source: 'chatgpt.com', landingPage: '/a', count: 11 },
+          // A cut source list: only a lower bound.
+          { date: '2026-11-29', signal: 'source', source: 'chatgpt.com', landingPage: '/a', count: 2 },
+          { date: '2026-11-30', signal: 'source', source: 'chatgpt.com', landingPage: '/a', count: 4 },
+        ],
+        breakdownCapped: true,
+      }),
+    })
+    const { app } = await buildApp({ providers: [provider.provider] })
+    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: FAKE_WEB_ANALYTICS_PROVIDER_ID, credentials: { token: 't' } } })
+    const sync = (await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } })).json<WebAnalyticsSyncResponse>()
+    expect(sync.syncs[0]).toMatchObject({ totalDays: 2, incompleteDays: 1, droppedDays: 1, aiReferralCount: 6 })
+    const read = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-11-28&endDate=2026-11-30' })).json<WebAnalyticsAiReferralsResponse>()
+    expect(read.days).toEqual([
+      { date: '2026-11-28', measured: false, complete: false, aiReferrals: null, siteTotal: null, byEngine: {} },
+      { date: '2026-11-29', measured: true, complete: false, aiReferrals: null, siteTotal: 50, byEngine: {} },
+      { date: '2026-11-30', measured: true, complete: true, aiReferrals: 4, siteTotal: 40, byEngine: { chatgpt: 4 } },
+    ])
+    expect(read).toMatchObject({ measuredDays: 1, incompleteDays: 1, totals: { aiReferrals: 4, siteTotal: 40, aiShare: 0.1 } })
+    expect(read.engines).toEqual([{ engine: 'chatgpt', label: 'ChatGPT', count: 4, share: 1 }])
   })
 
   it('reads a measured zero as zero and a range with no synced day as unmeasured', async () => {

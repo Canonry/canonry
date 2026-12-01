@@ -23,7 +23,8 @@ The shared layer classifies every reported source with the same rule the GA4 syn
 ## Reading the numbers
 
 - **Unit:** each provider counts one unit, named in every response as `countUnit` (Amplitude: `page_views`). Never compare counts across units.
-- **Measured days:** a day is measured when a sync stored its site total. A measured day with no AI row had none. A day no sync covered reads `null`, never zero.
+- **Measured days:** a day is measured when a sync stored its site total. A complete measured day with no AI row had none. A day no sync covered reads `null`, never zero.
+- **Complete days:** a day whose AI source list a provider limit cut short is incomplete: its AI count would only be a lower bound, so it reads `complete: false` with `aiReferrals: null` and is left out of every total. A day the provider reported with more AI referrals than total traffic is left unmeasured. Totals, engines, sources and pages cover complete days only.
 - **Signals:** `referrer` (the referring host), `utm` (a `utm_source` tag on a visit with no referrer, such as an assistant's app opening a tagged link) or `source` (a provider's own merged source dimension). Each count is attributed to one signal only.
 - **`(other)`** holds counts a provider could not break down by page (its group limit cut the page list short). It is counted in every total. **`(not set)`** is a visit whose page the provider did not record.
 - **AI share** is AI-referral counts over the site total for the measured days, in the same unit.

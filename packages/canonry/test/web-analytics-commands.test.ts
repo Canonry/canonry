@@ -104,7 +104,7 @@ describe('canonry web-analytics sync', () => {
   const syncs: WebAnalyticsSyncResponse = {
     syncs: [{
       provider: 'amplitude', runId: 'run_1', startDate: '2026-06-04', endDate: '2026-11-30', days: 180, requestedDays: 400, clamped: true,
-      totalDays: 180, aiReferralRows: 1200, aiReferralCount: 4321, requests: 9, breakdownCapped: false, syncedAt: '2026-11-30T12:00:00.000Z',
+      totalDays: 180, incompleteDays: 0, droppedDays: 0, aiReferralRows: 1200, aiReferralCount: 4321, requests: 9, breakdownCapped: false, syncedAt: '2026-11-30T12:00:00.000Z',
     }],
   }
 
@@ -131,6 +131,7 @@ describe('canonry web-analytics ai-referrals', () => {
     range: { startDate: '2026-11-29', endDate: '2026-11-30', window: '30d' },
     lastSyncedAt: '2026-11-30T12:00:00.000Z',
     measuredDays: 1,
+    incompleteDays: 0,
     totals: { aiReferrals: 13, siteTotal: 980, aiShare: 0.01326531 },
     engines: [
       { engine: 'chatgpt', label: 'ChatGPT', count: 11, share: 0.84615385 },
@@ -138,8 +139,8 @@ describe('canonry web-analytics ai-referrals', () => {
     ],
     sources: [{ signal: 'referrer', source: 'chatgpt.com', engine: 'chatgpt', count: 11 }],
     days: [
-      { date: '2026-11-29', measured: false, aiReferrals: null, siteTotal: null, byEngine: {} },
-      { date: '2026-11-30', measured: true, aiReferrals: 13, siteTotal: 980, byEngine: { chatgpt: 11, perplexity: 2 } },
+      { date: '2026-11-29', measured: false, complete: false, aiReferrals: null, siteTotal: null, byEngine: {} },
+      { date: '2026-11-30', measured: true, complete: true, aiReferrals: 13, siteTotal: 980, byEngine: { chatgpt: 11, perplexity: 2 } },
     ],
     landingPages: [{ landingPage: '/pricing', count: 7, share: 0.53846154, engines: [{ engine: 'chatgpt', count: 7 }] }],
     landingPagesTotal: 3,

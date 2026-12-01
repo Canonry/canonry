@@ -50,13 +50,16 @@ function landingPageOf(label: string): string {
  * The AI-referral plan, every request one Event Segmentation of the
  * configured page-view event with `m=totals`:
  *
- * 1. Daily totals of every page view (the site total).
- * 2. Referrer values containing an AI fragment, grouped by referrer.
- * 3. `utm_source` values containing an AI fragment on page views with no
+ * 1. Referrer values containing an AI fragment, grouped by referrer.
+ * 2. `utm_source` values containing an AI fragment on page views with no
  *    referrer, grouped by `utm_source`.
- * 4. For each value from 2 and 3 the shared classification calls AI, its page
+ * 3. For each value from 1 and 2 the shared classification calls AI, its page
  *    views grouped by page (an exact `is` filter, so a lookalike host matched
  *    by a fragment never reaches a page count).
+ * 4. Daily totals of every page view (the site total), read last.
+ *
+ * A day in a request whose source list Amplitude cut at its group limit is
+ * reported incomplete: its AI count is a lower bound, never a measured zero.
  *
  * Each query is split into consecutive date ranges sized so one request stays
  * within `AMPLITUDE_REQUEST_COST_BUDGET` by Amplitude's documented cost
@@ -84,17 +87,13 @@ async function fetchAiReferrals(connection: WebAnalyticsConnection, range: WebAn
     return merged
   }
 
-  const totals = await query(siteTotalEvent(connection))
-  const dailyTotals = totals.dates.map((date) => {
-    let count = 0
-    for (const byDate of totals.series.values()) count += byDate.get(date) ?? 0
-    return { date, count }
-  })
-
   let breakdownCapped = false
+  // Days whose AI source list Amplitude cut short: their AI count is only a lower bound.
+  const incompleteDates = new Set<string>()
   /** Each AI value of a grouped query with a count, by date. */
   const aiSources = (result: RangeSegmentation): Array<{ label: string; byDate: Map<string, number> }> => {
     if (result.cappedDates.size > 0) breakdownCapped = true
+    for (const date of result.cappedDates) incompleteDates.add(date)
     return [...result.series.entries()]
       .filter(([label, byDate]) => label !== AMPLITUDE_NONE && context.isAiSource(label) && total(byDate) > 0)
       .map(([label, byDate]) => ({ label, byDate }))
@@ -123,6 +122,15 @@ async function fetchAiReferrals(connection: WebAnalyticsConnection, range: WebAn
   // a shared hourly cost budget, which other tools on the same key also spend.
   for (const source of referrers) await addSource(WebAnalyticsSignals.referrer, source, referrerPagesEvent(connection, source.label))
   for (const source of utmSources) await addSource(WebAnalyticsSignals.utm, source, utmPagesEvent(connection, source.label))
+
+  // The totals come last: events keep arriving during a sync, so totals read
+  // after the AI counts include every event those counts saw.
+  const totals = await query(siteTotalEvent(connection))
+  const dailyTotals = totals.dates.map((date) => {
+    let count = 0
+    for (const byDate of totals.series.values()) count += byDate.get(date) ?? 0
+    return { date, count, aiComplete: !incompleteDates.has(date) }
+  })
 
   return { dailyTotals, rows, breakdownCapped }
 }

@@ -2,6 +2,7 @@ export type {
   WebAnalyticsAiReferralReport,
   WebAnalyticsAiReferralRow,
   WebAnalyticsConnection,
+  WebAnalyticsDailyTotal,
   WebAnalyticsDateRange,
   WebAnalyticsHttpRequest,
   WebAnalyticsProviderDefinition,

@@ -58,13 +58,25 @@ export interface WebAnalyticsReportRow {
   count: number
 }
 
+/** One day's site total, as an adapter reports it. */
+export interface WebAnalyticsDailyTotal {
+  date: string
+  count: number
+  /**
+   * False when a provider limit cut the day's AI source list short, so its
+   * AI-referral count is only a lower bound. Omitted means complete.
+   */
+  aiComplete?: boolean
+}
+
 /** What an adapter returns for one date range, in the provider's count unit. */
 export interface WebAnalyticsReport {
   /**
    * Every day the provider answered for, with the site's total. A day listed
-   * here is measured; every row's date must be listed.
+   * here is measured; every row's date must be listed. Read the totals after
+   * the AI-referral counts, so a day's total includes every event they saw.
    */
-  dailyTotals: Array<{ date: string; count: number }>
+  dailyTotals: WebAnalyticsDailyTotal[]
   /** AI-referral counts. A row whose source is not an AI engine is dropped by the shared layer. */
   rows: WebAnalyticsReportRow[]
   /** A provider limit cut a source or page breakdown short. */
@@ -100,13 +112,19 @@ export interface WebAnalyticsAiReferralRow extends WebAnalyticsReportRow {
 /** What the shared layer returns from one fetch, ready to store. */
 export interface WebAnalyticsAiReferralReport extends WebAnalyticsDateRange {
   provider: string
-  dailyTotals: Array<{ date: string; count: number }>
+  dailyTotals: Array<{ date: string; count: number; aiComplete: boolean }>
   rows: WebAnalyticsAiReferralRow[]
   breakdownCapped: boolean
   /** Requests made to the provider, retries excluded. */
   requests: number
   /** Rows dropped because their source named no AI engine. */
   droppedRows: number
+  /**
+   * Days left out, total and rows, because their AI-referral count exceeded
+   * the site total: the provider answered inconsistently, so the day stays
+   * unmeasured rather than reporting either number.
+   */
+  droppedDays: string[]
 }
 
 /** Transport knobs for one verify or fetch. */

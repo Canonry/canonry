@@ -174,6 +174,8 @@ export async function webAnalyticsSync(project: string, opts: { provider?: strin
     console.log(`Synced ${sync.provider} for ${project}: ${sync.startDate} to ${sync.endDate} (${sync.days} days, ${sync.requests} requests).`)
     console.log(`  ${formatNumber(sync.totalDays)} days with a site total, ${formatNumber(sync.aiReferralCount)} AI-referral counts in ${formatNumber(sync.aiReferralRows)} rows.`)
     if (sync.breakdownCapped) console.log('  A provider limit cut a source or page list short; page counts beyond it are kept as the (other) landing page.')
+    if (sync.incompleteDays > 0) console.log(`  ${sync.incompleteDays} days have an incomplete AI source list and are left out of every read.`)
+    if (sync.droppedDays > 0) console.log(`  ${sync.droppedDays} days reported more AI referrals than total traffic and were left unmeasured.`)
   }
 }
 
@@ -194,6 +196,7 @@ function printAiReferrals(project: string, result: WebAnalyticsAiReferralsRespon
   console.log(`  AI referrals:  ${formatNumber(result.totals.aiReferrals)} of ${formatNumber(result.totals.siteTotal ?? 0)} ${unit} (${formatPercent(result.totals.aiShare)})`)
   const unmeasured = result.days.filter(day => !day.measured).length
   if (unmeasured > 0) console.log(`  Not synced:    ${unmeasured} of ${result.days.length} days, left out (never counted as zero)`)
+  if (result.incompleteDays > 0) console.log(`  Incomplete:    ${result.incompleteDays} of ${result.days.length} days, left out (a provider limit cut their AI source list short)`)
   if (result.engines.length > 0) {
     console.log('\nEngines')
     for (const engine of result.engines) console.log(`  ${engine.label.padEnd(12)} ${formatNumber(engine.count).padStart(8)}  ${formatPercent(engine.share)}`)
