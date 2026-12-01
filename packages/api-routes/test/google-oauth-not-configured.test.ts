@@ -50,9 +50,19 @@ describe('Google routes without an OAuth client', () => {
     expect(response.statusCode).toBe(400)
     expect(response.json()).toEqual({ error: {
       code: 'VALIDATION_ERROR',
-      message: 'Google OAuth is not configured on this instance. Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`, then connect with `canonry google connect <project>`.',
-      details: { reason: 'google-oauth-not-configured', remediation: 'Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`, then connect with `canonry google connect <project>`.' },
+      message: 'Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Search Console from the project. From the CLI: `canonry settings google --client-id <id> --client-secret <secret>`, then `canonry google connect <project>`.',
+      details: { reason: 'google-oauth-not-configured', remediation: 'Set the Google OAuth client in Settings, then connect Search Console from the project. From the CLI: `canonry settings google --client-id <id> --client-secret <secret>`, then `canonry google connect <project>`.' },
     } })
+    await app.close()
+  })
+
+  it('points a GA4 connect at --type ga4, not at Search Console', async () => {
+    const app = buildApp()
+    const response = await app.inject({ method: 'POST', url: '/projects/demo/google/connect', payload: { type: 'ga4' } })
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error.message).toBe('Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Google Analytics from the project. From the CLI: `canonry settings google --client-id <id> --client-secret <secret>`, then `canonry google connect <project> --type ga4`.')
+    const gsc = await app.inject({ method: 'POST', url: '/projects/demo/google/connect', payload: { type: 'gsc' } })
+    expect(gsc.json().error.message).toMatch(/then `canonry google connect <project>`\.$/)
     await app.close()
   })
 
@@ -62,7 +72,7 @@ describe('Google routes without an OAuth client', () => {
     expect(response.statusCode).toBe(400)
     expect(response.json().error).toMatchObject({
       code: 'VALIDATION_ERROR',
-      message: 'Google OAuth is not configured on this instance. Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`, then connect with `canonry gbp connect <project>`.',
+      message: 'Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Business Profile from the project. From the CLI: `canonry settings google --client-id <id> --client-secret <secret>`, then `canonry gbp connect <project>`.',
       details: { reason: 'google-oauth-not-configured' },
     })
     await app.close()

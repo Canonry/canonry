@@ -65,7 +65,7 @@ describe('scheduled SEO refresh', () => {
     expect(outcome).toMatchObject({
       profileId: 'main',
       status: 'skipped',
-      reason: "This project's monthly SEO budget is used up. Refreshes still queued or awaiting reconciliation count against it. It resets at 2026-12-01T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.",
+      reason: "This refresh's estimated cost is more than is left of this project's monthly SEO budget. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-12-01T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
     })
     const [run] = seoRuns(h)
     expect(run).toMatchObject({ id: outcome!.runId, status: RunStatuses.failed, trigger: RunTriggers.scheduled, startedAt: null })

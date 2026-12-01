@@ -561,7 +561,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }, async (request, _reply, attempt) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured()
+      throw googleOAuthNotConfigured((request.body as { type?: unknown } | undefined)?.type === 'ga4' ? 'ga4' : 'gsc')
     }
 
     const { type, propertyId, publicUrl } = request.body ?? {}
@@ -2326,7 +2326,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }>('/projects/:name/gbp/locations/discover', async (request) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured('canonry gbp connect <project>')
+      throw googleOAuthNotConfigured('gbp')
     }
     const project = resolveProject(app.db, request.params.name)
     const store = requireConnectionStore()
@@ -2464,7 +2464,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured('canonry gbp connect <project>')
+      throw googleOAuthNotConfigured('gbp')
     }
     const project = resolveProject(app.db, request.params.name)
     const store = requireConnectionStore()

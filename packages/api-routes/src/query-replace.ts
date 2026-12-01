@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { measurementPlanDrafts, measurementPlans, measurementPlanVersions, queries, querySnapshots, runs } from '@canonry/canonry-db'
-import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion, trackedQueriesLockedByRun, validationError } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion, shellQuote, trackedQueriesLockedByRun, validationError } from '@canonry/canonry-contracts'
 import { parseStoredAuthoring } from './measurement-draft-repo.js'
 
 /**
@@ -176,7 +176,8 @@ function queriesHeldByMeasurement(
   const more = held.length - named.length
   const holders = new Set(held.flatMap(queryId => [...heldBy.get(queryId)!]))
   const where = holders.size === 2 ? 'the published measurement plan and its draft' : holders.has('plan') ? 'the published measurement plan' : 'the measurement draft'
-  const remediation = `Change ${held.length === 1 ? 'its' : 'their'} assignments first: in the dashboard's Queries tab, or with \`canonry measurement-plan advanced ${scope.projectName} query-preview\` and \`query-commit\`.`
+  const project = shellQuote(scope.projectName)
+  const remediation = `Change ${held.length === 1 ? 'its' : 'their'} assignments in Queries first. From the CLI: \`canonry measurement-plan advanced ${project} query-preview\`, then \`canonry measurement-plan advanced ${project} query-commit\`.`
   return validationError(
     `${held.length === 1 ? 'This query is' : `${held.length} of these queries are`} assigned to ${where}: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}. ${remediation}`,
     {

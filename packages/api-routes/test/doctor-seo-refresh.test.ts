@@ -140,7 +140,7 @@ describe('seo.data.recent-refresh', () => {
     const [skipped] = fire('2026-11-02T07:00:00.000Z', scheduleId)
 
     // The stored reason names the budget that refused; the alert line is its first sentence.
-    expect(skipped!.reason).toMatch(/^This project's monthly SEO budget is used up\. .*It resets at 2026-12-01T00:00:00\.000Z\. /)
+    expect(skipped!.reason).toMatch(/^This refresh's estimated cost is more than is left of this project's monthly SEO budget\. .*reset at 2026-12-01T00:00:00\.000Z, /)
     const reason = `Scheduled SEO refresh for profile "main" did not start: ${skipped!.reason}`
     const failed = await grade('2026-11-02T12:00:00.000Z')
     expect(failed).toEqual({
@@ -154,7 +154,7 @@ describe('seo.data.recent-refresh', () => {
       }),
       alert: {
         label: 'SEO refresh failed',
-        line: 'Scheduled SEO refresh for profile "main" did not start: This project\'s monthly SEO budget is used up.',
+        line: 'Scheduled SEO refresh for profile "main" did not start: This refresh\'s estimated cost is more than is left of this project\'s monthly SEO budget.',
         next: 'Fix the cause, then refresh by hand or wait for the next scheduled refresh on 2026-12-02.',
       },
     })

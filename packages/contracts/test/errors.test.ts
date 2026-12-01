@@ -226,40 +226,50 @@ describe('research errors', () => {
 })
 
 // An agent reads the message (CLI text output prints nothing else) and
-// branches on details: both carry the cause and the next step.
+// branches on details: both carry the cause and the next step. The dashboard
+// shows these messages too, so the plain step comes first and the CLI follows.
 describe('errors that name their cause and next step', () => {
-  it('runInProgress names the run and how to wait for it or cancel it, keeping the code', () => {
+  it('runInProgress names the run, says wait or cancel, then gives the CLI, keeping the code', () => {
     const error = runInProgress('demo', 'answer-visibility', 'run-7')
     expect(error.code).toBe('RUN_IN_PROGRESS')
     expect(error.statusCode).toBe(409)
-    expect(error.message).toBe("A 'answer-visibility' run (run-7) is already in progress for 'demo'. Wait for it to finish (`canonry run show run-7`) or cancel it (`canonry run cancel demo run-7`), then retry.")
-    expect(error.details).toEqual({ projectName: 'demo', kind: 'answer-visibility', activeRunId: 'run-7', reason: 'run-in-progress', remediation: 'Wait for it to finish (`canonry run show run-7`) or cancel it (`canonry run cancel demo run-7`), then retry.' })
+    const remediation = 'Wait for it to finish or cancel it, then retry. From the CLI: `canonry run show run-7`, or `canonry run cancel demo run-7`.'
+    expect(error.message).toBe(`A 'answer-visibility' run (run-7) is already in progress for 'demo'. ${remediation}`)
+    expect(error.details).toEqual({ projectName: 'demo', kind: 'answer-visibility', activeRunId: 'run-7', reason: 'run-in-progress', remediation })
+  })
+
+  it('shell-quotes a project name the CLI would split', () => {
+    expect(runInProgress('Acme UK', 'answer-visibility', 'run-7').message).toContain("`canonry run cancel 'Acme UK' run-7`")
+    expect(trackedQueriesLockedByRun("it's", 'run-7').message).toContain("`canonry run cancel 'it'\\''s' run-7`")
   })
 
   it('runInProgress without a run id still says what to do', () => {
-    expect(runInProgress('demo').message).toBe("A 'answer-visibility' run is already in progress for 'demo'. Wait for it to finish or cancel it (`canonry run cancel demo`), then retry.")
+    expect(runInProgress('demo').message).toBe("A 'answer-visibility' run is already in progress for 'demo'. Wait for it to finish or cancel it, then retry. From the CLI: `canonry run cancel demo`.")
   })
 
   it('a research run has no cancel command, so it is waited on, not cancelled', () => {
     const error = runInProgress('demo', 'research', 'research-1')
-    expect(error.message).toBe("A 'research' run (research-1) is already in progress for 'demo'. Wait for it to finish (`canonry research show demo research-1`), then retry.")
+    expect(error.message).toBe("A 'research' run (research-1) is already in progress for 'demo'. Wait for it to finish, then retry. From the CLI: `canonry research show demo research-1`.")
     expect(error.message).not.toContain('cancel')
   })
 
   it('trackedQueriesLockedByRun says the queries are locked by a sweep the caller never asked for', () => {
     const error = trackedQueriesLockedByRun('demo', 'run-7')
     expect(error.code).toBe('RUN_IN_PROGRESS')
-    expect(error.message).toBe("Tracked queries for 'demo' can't change while sweep run-7 is queued or running. Wait for it to finish (`canonry run show run-7`) or cancel it (`canonry run cancel demo run-7`), then retry.")
+    expect(error.message).toBe("Tracked queries for 'demo' can't change while sweep run-7 is queued or running. Wait for it to finish or cancel it, then retry. From the CLI: `canonry run show run-7`, or `canonry run cancel demo run-7`.")
     expect(error.details).toMatchObject({ activeRunId: 'run-7', reason: 'queries-locked-by-run' })
   })
 
-  it('googleOAuthNotConfigured gives the setup commands, with GBP and an in-progress connect getting their own last step', () => {
+  it('googleOAuthNotConfigured points at Settings first, then the CLI, with the right connect step for each source', () => {
+    const setClient = '`canonry settings google --client-id <id> --client-secret <secret>`'
     const error = googleOAuthNotConfigured()
     expect(error.code).toBe('VALIDATION_ERROR')
-    expect(error.message).toBe('Google OAuth is not configured on this instance. Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`, then connect with `canonry google connect <project>`.')
+    expect(error.message).toBe(`Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Search Console from the project. From the CLI: ${setClient}, then \`canonry google connect <project>\`.`)
     expect(error.details).toEqual({ reason: 'google-oauth-not-configured', remediation: googleOAuthSetupSteps() })
-    expect(googleOAuthNotConfigured('canonry gbp connect <project>').message).toMatch(/then connect with `canonry gbp connect <project>`\.$/)
-    expect(googleOAuthSetupSteps(null)).toBe('Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`, then retry.')
+    // GA4 connects with --type ga4; pointing it at Search Console's connect would set up the wrong source.
+    expect(googleOAuthNotConfigured('ga4').message).toBe(`Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Google Analytics from the project. From the CLI: ${setClient}, then \`canonry google connect <project> --type ga4\`.`)
+    expect(googleOAuthNotConfigured('gbp').message).toMatch(/then connect Business Profile from the project\. From the CLI: .*, then `canonry gbp connect <project>`\.$/)
+    expect(googleOAuthSetupSteps(null)).toBe(`Set the Google OAuth client in Settings, then retry. From the CLI: ${setClient}.`)
   })
 
   it('quotaExceeded keeps its generic message unless the caller knows the limit', () => {

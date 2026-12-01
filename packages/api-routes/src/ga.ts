@@ -521,7 +521,7 @@ async function refreshOAuthTokenIfNeeded(
   const fiveMinutes = 5 * 60 * 1000
   if (Date.now() > expiresAt - fiveMinutes) {
     if (!authConfig.clientId || !authConfig.clientSecret) {
-      throw googleOAuthNotConfigured()
+      throw googleOAuthNotConfigured('ga4')
     }
     const tokens = await refreshAccessToken(authConfig.clientId, authConfig.clientSecret, oauthConn.refreshToken)
     const newExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
@@ -901,7 +901,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const googleStore = opts.googleConnectionStore
     const authConfig = opts.getGoogleAuthConfig?.()
     if (!googleStore || !authConfig) {
-      throw googleOAuthNotConfigured()
+      throw googleOAuthNotConfigured('ga4')
     }
 
     const oauthConn = googleStore.getConnection(project.canonicalDomain, 'ga4')

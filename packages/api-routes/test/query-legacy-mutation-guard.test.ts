@@ -250,13 +250,13 @@ describe('legacy query catalog mutation guard', () => {
     // The refusal names the query, what holds it and where to change that.
     expect(response.json()).toEqual({ error: {
       code: 'VALIDATION_ERROR',
-      message: 'This query is assigned to the published measurement plan: "Frozen legacy wording". Change its assignments first: in the dashboard\'s Queries tab, or with `canonry measurement-plan advanced legacy query-preview` and `query-commit`.',
+      message: 'This query is assigned to the published measurement plan: "Frozen legacy wording". Change its assignments in Queries first. From the CLI: `canonry measurement-plan advanced legacy query-preview`, then `canonry measurement-plan advanced legacy query-commit`.',
       details: {
         displayToOperator: true,
         reason: 'query-assigned-to-measurement',
         queries: [{ queryId, query: 'Frozen legacy wording', heldBy: ['plan'] }],
         heldCount: 1,
-        remediation: 'Change its assignments first: in the dashboard\'s Queries tab, or with `canonry measurement-plan advanced legacy query-preview` and `query-commit`.',
+        remediation: 'Change its assignments in Queries first. From the CLI: `canonry measurement-plan advanced legacy query-preview`, then `canonry measurement-plan advanced legacy query-commit`.',
       },
     } })
     expect(db.select().from(queries).where(eq(queries.id, queryId)).get()).toMatchObject({ query: 'Frozen legacy wording' })
@@ -329,13 +329,13 @@ describe('legacy query catalog mutation guard', () => {
     // The caller never asked for a run: the refusal says the queries are locked by one, and how to get past it.
     expect(response.json()).toEqual({ error: {
       code: 'RUN_IN_PROGRESS',
-      message: `Tracked queries for 'late-plan' can't change while sweep ${runId} is queued or running. Wait for it to finish (\`canonry run show ${runId}\`) or cancel it (\`canonry run cancel late-plan ${runId}\`), then retry.`,
+      message: `Tracked queries for 'late-plan' can't change while sweep ${runId} is queued or running. Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run show ${runId}\`, or \`canonry run cancel late-plan ${runId}\`.`,
       details: {
         projectName: 'late-plan',
         kind: 'answer-visibility',
         activeRunId: runId,
         reason: 'queries-locked-by-run',
-        remediation: `Wait for it to finish (\`canonry run show ${runId}\`) or cancel it (\`canonry run cancel late-plan ${runId}\`), then retry.`,
+        remediation: `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run show ${runId}\`, or \`canonry run cancel late-plan ${runId}\`.`,
       },
     } })
     expect(db.select().from(queries).where(eq(queries.id, unassignedId)).get()).toBeDefined()
@@ -401,7 +401,7 @@ describe('legacy query catalog mutation guard', () => {
     })
     expect(protectedDelete.statusCode).toBe(400)
     expect(protectedDelete.json().error).toMatchObject({
-      message: expect.stringMatching(/^This query is assigned to the measurement draft: "Draft-managed wording"\. Change its assignments first/),
+      message: expect.stringMatching(/^This query is assigned to the measurement draft: "Draft-managed wording"\. Change its assignments in Queries first\. /),
       details: { reason: 'query-assigned-to-measurement', queries: [{ queryId: assignedId, query: 'Draft-managed wording', heldBy: ['draft'] }] },
     })
     expect(db.select().from(queries).where(eq(queries.id, assignedId)).get()).toBeDefined()

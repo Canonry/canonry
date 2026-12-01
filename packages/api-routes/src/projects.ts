@@ -95,7 +95,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
 
   // POST /projects — create only. The launchpad cannot race a CLI/API create
   // and overwrite the project the other caller already configured.
-  app.post<{ Body: ProjectCreateRequest }>('/projects', async (request, reply) => {
+  app.post<{ Body: ProjectCreateRequest }>('/projects', { config: { writeScope: PROJECTS_WRITE_SCOPE } }, async (request, reply) => {
     requireAdminSession(request)
     if (request.principal?.projectId) {
       throw forbidden('This API key is limited to one project, and cannot create projects for this install.')

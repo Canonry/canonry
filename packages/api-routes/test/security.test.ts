@@ -606,8 +606,17 @@ test.each([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE])(
     expect(unrelated.statusCode).toBe(403)
     expect(JSON.parse(unrelated.body).error).toMatchObject({
       code: 'FORBIDDEN',
-      message: expect.stringContaining(`This credential holds only "${adsScope}", and this operation needs general write access.`),
+      message: expect.stringContaining(`This credential holds only "${adsScope}", which does not cover this operation.`),
       details: { reason: 'scope-not-granted', grantedScopes: [adsScope], requiredScope: null },
+    })
+
+    // Project creation declares its scope, so the refusal names projects.write rather than suggesting a key that would still fail.
+    const create = await app.inject({ method: 'POST', url: '/api/v1/projects', headers, payload: { name: 'another', canonicalDomain: 'another.example', country: 'US', language: 'en' } })
+    expect(create.statusCode).toBe(403)
+    expect(JSON.parse(create.body).error).toMatchObject({
+      code: 'FORBIDDEN',
+      message: `This credential holds only "${adsScope}", and this operation needs the "projects.write" scope. Use a key that holds "projects.write" or "*": \`canonry key create --name <name> --scope projects.write\`.`,
+      details: { reason: 'scope-not-granted', grantedScopes: [adsScope], requiredScope: 'projects.write' },
     })
 
     const adsWrite = await app.inject({

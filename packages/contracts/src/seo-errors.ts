@@ -8,7 +8,9 @@ import { validationError, type AppError } from './errors.js'
  * from a spent budget, and a scheduled refresh stored a reason that named
  * nothing. Each refusal now names the limit and the next step, in the
  * message (CLI text output prints only the message) and in
- * `details.reason` / `details.remediation`.
+ * `details.reason` / `details.remediation`. The dashboard shows these
+ * messages too, so the next step leads with the dashboard action (Edit
+ * profile, Contact the host operator) and the CLI command follows.
  *
  * Amounts and config key names stay out: financial policy never appears in
  * customer API, CLI, MCP, browser or Aero responses (docs/seo-data.md), so a
@@ -42,31 +44,36 @@ function seoRefusal(message: string, remediation: string, details: Record<string
   return validationError(`${message} ${remediation}`, { ...details, remediation })
 }
 
+/** The CLI path to save an edited profile, the second way through for the dashboard's Edit profile. */
+const PROFILE_SET_COMMAND = '`canonry seo profile set <project> <profile-id> --file <profile.json>`'
+
 /** The profile's estimated cost is over the per-run cap: it can be neither saved nor refreshed as it is. */
 export function seoRunCostCapExceeded(taskCount: number): AppError {
   return seoRefusal(
     `This SEO profile's estimated cost (${taskCount} provider ${taskCount === 1 ? 'request' : 'requests'}) is over the host's per-run cost cap.`,
-    'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.',
+    `Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: ${PROFILE_SET_COMMAND}.`,
     { reason: 'seo-run-cost-cap', limit: 'run-cost-cap', taskCount },
   )
 }
 
 /**
- * A host budget has no room for this refresh. Refreshes still queued or
- * awaiting reconciliation hold their estimate against it, including holds
- * from earlier periods, so waiting for the reset frees only what was spent.
+ * A host budget has no room for this refresh. It may still have room for a
+ * smaller one, so the refusal says the refresh is too large for what is left,
+ * not that the budget is gone. Refreshes still queued or awaiting
+ * reconciliation hold their estimate against it, including holds from
+ * earlier periods, so waiting for the reset frees only what was spent.
  */
 export function seoBudgetExhausted(bucket: { scope: string; period: string }): AppError {
   const limit = seoBudgetLimitOfScope(bucket.scope)
   const resetsAt = seoBudgetResetsAt(bucket.period)
-  const what = limit === 'project-month'
-    ? "This project's monthly SEO budget is used up."
+  const budget = limit === 'project-month'
+    ? "this project's monthly SEO budget"
     : limit
-      ? `The SEO funding account's ${limit === 'account-day' ? 'daily' : 'monthly'} budget is used up. Every project on this funding account shares it.`
-      : 'An SEO budget this refresh reserves against is used up.'
+      ? `the SEO funding account's ${limit === 'account-day' ? 'daily' : 'monthly'} budget, which every project on this funding account shares`
+      : 'an SEO budget it reserves against'
   return seoRefusal(
-    `${what} Refreshes still queued or awaiting reconciliation count against it.`,
-    `${resetsAt ? `It resets at ${resetsAt}. Wait until then, ` : 'Wait for the budget to reset, '}cancel a queued refresh (\`canonry seo runs <project>\`, then \`canonry seo run cancel <project> <run-id>\`), or ask the host operator to raise this budget.`,
+    `This refresh's estimated cost is more than is left of ${budget}. Refreshes still queued or awaiting reconciliation count against it.`,
+    `Edit the profile to narrow it (a smaller refresh may still fit), ${resetsAt ? `wait for the budget to reset at ${resetsAt}` : 'wait for the budget to reset'}, cancel a queued refresh, or contact the host operator. From the CLI: \`canonry seo runs <project>\`, then \`canonry seo run cancel <project> <run-id>\`.`,
     { reason: 'seo-budget-exhausted', limit, period: bucket.period, ...(resetsAt ? { resetsAt } : {}) },
   )
 }
@@ -75,7 +82,7 @@ export function seoBudgetExhausted(bucket: { scope: string; period: string }): A
 export function seoNothingToFetch(): AppError {
   return seoRefusal(
     'This SEO profile plans no provider requests: it has no targets, keywords or market searches to fetch.',
-    'Add some and save it again with `canonry seo profile set`.',
+    `Edit the profile to add some. From the CLI: ${PROFILE_SET_COMMAND}.`,
     { reason: 'seo-nothing-to-fetch' },
   )
 }
@@ -84,7 +91,7 @@ export function seoNothingToFetch(): AppError {
 export function seoEstimateUnusable(): AppError {
   return seoRefusal(
     'The SEO provider gave no usable cost estimate for this profile, so it cannot be checked against the host limits.',
-    "Check the profile's inputs against the connection's capabilities (`canonry seo context <project>`), or ask the host operator to check the SEO connection.",
+    "Edit the profile to check its inputs against what the connection supports, or contact the host operator to check the SEO connection. From the CLI: `canonry seo context <project>` lists what each connection supports.",
     { reason: 'seo-estimate-unusable' },
   )
 }
@@ -95,28 +102,27 @@ export function seoPlanRevisionStale(pinned: number | null, active: number): App
     pinned === null
       ? `This SEO profile names no Advanced Measurement revision, but revision ${active} is active.`
       : `This SEO profile is pinned to Advanced Measurement revision ${pinned}, but revision ${active} is active.`,
-    `Set scope.expectedPlanRevision to ${active} and save it again with \`canonry seo profile set <project> <profile-id> --file <json>\`.`,
+    `Edit the profile and save it again to use revision ${active}. From the CLI: set scope.expectedPlanRevision to ${active} and run ${PROFILE_SET_COMMAND}.`,
     { reason: 'seo-plan-revision-stale', pinnedPlanRevision: pinned, activePlanRevision: active },
   )
 }
 
 /**
  * New refreshes on a funding account wait while one of its earlier requests
- * ended with no confirmed result. Only a host operator can settle it. Another
- * project's run and task ids are not the caller's to see, so they are named
- * only when the blocked refresh is this project's own.
+ * ended with no confirmed result, and only a host operator can settle it.
+ * The message says no more than that, whichever project the request was
+ * for. `details` and the operator command name the run and task only when
+ * the request was this project's own; another project's ids are not the
+ * caller's to see.
  */
 export function seoReconciliationRequired(blocking: { sameProject: boolean; runId?: string | null; taskId?: string | null }): AppError {
   // A deleted run leaves the refresh without a run id; it is still this project's.
   const runId = blocking.sameProject ? blocking.runId ?? null : null
   const taskId = blocking.sameProject ? blocking.taskId ?? null : null
-  const which = !blocking.sameProject
-    ? 'a refresh on another project that shares this SEO funding account'
-    : runId ? `refresh ${runId} on this project` : 'a refresh on this project'
   const task = taskId ?? '<task-id>'
   return seoRefusal(
-    `New SEO refreshes are blocked: ${which} ended without a confirmed result and needs reconciliation.`,
-    `A host operator must reconcile it: \`canonry seo operator task ${task}\`, then \`canonry seo operator reconcile ${task} --file <receipt>\`.`,
+    'New SEO refreshes are paused: a refresh on this funding account needs operator verification.',
+    `Contact the host operator. Host operators: \`canonry seo operator task ${task}\`, then \`canonry seo operator reconcile ${task} --file <receipt>\`.`,
     { reason: 'seo-reconciliation-required', sameProject: blocking.sameProject, ...(runId ? { runId } : {}), ...(taskId ? { taskId } : {}) },
   )
 }

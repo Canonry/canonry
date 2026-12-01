@@ -148,7 +148,7 @@ export async function executeGbpSync(
   try {
     const { clientId, clientSecret } = getGoogleAuthConfig(opts.config)
     if (!clientId || !clientSecret) {
-      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps('canonry gbp connect <project>')}`), OutcomeReasonCodes.NOT_CONNECTED)
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps('gbp')}`), OutcomeReasonCodes.NOT_CONNECTED)
     }
 
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()

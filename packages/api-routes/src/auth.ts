@@ -855,14 +855,21 @@ function applyScopedWriteGates(request: FastifyRequest): void {
   throw narrowCredentialRefused(restricted, required)
 }
 
-/** A credential holding only named grants reached a write those grants do not cover: name both sides and the way through. */
+/**
+ * A credential holding only named grants reached a write those grants do not
+ * cover. A route that declares its capability (`config.writeScope`) gets that
+ * scope named; for any other route the gate cannot know which scope the
+ * handler checks, so it names only what always works, an instance-wide key.
+ */
 function narrowCredentialRefused(granted: readonly string[], required: string | undefined) {
-  const needs = required ? `the "${required}" scope` : 'general write access'
-  const remediation = `Use a credential that holds ${required ? `"${required}"` : '"*" or "write"'}, for example an API key from \`canonry key create --name <name> --scope ${required ?? 'write'}\`.`
-  return forbidden(
-    `This credential holds only ${granted.map(scope => `"${scope}"`).join(', ')}, and this operation needs ${needs}. ${remediation}`,
-    { reason: 'scope-not-granted', grantedScopes: [...granted], requiredScope: required ?? null, remediation },
-  )
+  const holds = granted.map(scope => `"${scope}"`).join(', ')
+  const message = required
+    ? `This credential holds only ${holds}, and this operation needs the "${required}" scope.`
+    : `This credential holds only ${holds}, which does not cover this operation.`
+  const remediation = required
+    ? `Use a key that holds "${required}" or "*": \`canonry key create --name <name> --scope ${required}\`.`
+    : 'Use a key that holds "*" (`canonry key create --name <name>` makes one), or one that holds the scope this operation needs.'
+  return forbidden(`${message} ${remediation}`, { reason: 'scope-not-granted', grantedScopes: [...granted], requiredScope: required ?? null, remediation })
 }
 
 /**

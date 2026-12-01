@@ -230,7 +230,7 @@ describe('embedded dashboards: who may change questions', () => {
       payload: { preset: 'daily', providers: [] },
     })
     expect(schedule.statusCode).toBe(403)
-    expect(schedule.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This credential holds only "embed.queries.write", and this operation needs general write access. Use a credential that holds "*" or "write", for example an API key from `canonry key create --name <name> --scope write`.', details: { reason: 'scope-not-granted', grantedScopes: ['embed.queries.write'], requiredScope: null } })
+    expect(schedule.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This credential holds only "embed.queries.write", which does not cover this operation. Use a key that holds "*" (`canonry key create --name <name>` makes one), or one that holds the scope this operation needs.', details: { reason: 'scope-not-granted', grantedScopes: ['embed.queries.write'], requiredScope: null } })
 
     const replace = await app.inject({
       method: 'PUT',
@@ -239,7 +239,7 @@ describe('embedded dashboards: who may change questions', () => {
       payload: { queries: ['replaced everything'] },
     })
     expect(replace.statusCode).toBe(403)
-    expect(replace.json().error.message).toBe('This credential holds only "embed.queries.write", and this operation needs general write access. Use a credential that holds "*" or "write", for example an API key from `canonry key create --name <name> --scope write`.')
+    expect(replace.json().error.message).toBe('This credential holds only "embed.queries.write", which does not cover this operation. Use a key that holds "*" (`canonry key create --name <name>` makes one), or one that holds the scope this operation needs.')
     expect(trackedQuestions()).toEqual(['best solar installer in phoenix'])
   })
 

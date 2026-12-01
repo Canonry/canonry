@@ -36,12 +36,12 @@ describe('SEO durable API', () => {
     expect(response.statusCode).toBe(400)
     expect(response.json().error).toEqual({
       code: 'VALIDATION_ERROR',
-      message: "This SEO profile's estimated cost (1 provider request) is over the host's per-run cost cap. Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.",
+      message: "This SEO profile's estimated cost (1 provider request) is over the host's per-run cost cap. Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.",
       details: {
         reason: 'seo-run-cost-cap',
         limit: 'run-cost-cap',
         taskCount: 1,
-        remediation: 'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.',
+        remediation: 'Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
       },
     })
     // Neither the amounts nor the host config key reach the caller.
@@ -77,13 +77,13 @@ describe('SEO durable API', () => {
     // when it resets and what to do, and never the amounts.
     expect(refused.json().error).toEqual({
       code: 'VALIDATION_ERROR',
-      message: "The SEO funding account's daily budget is used up. Every project on this funding account shares it. Refreshes still queued or awaiting reconciliation count against it. It resets at 2026-10-23T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.",
+      message: "This refresh's estimated cost is more than is left of the SEO funding account's daily budget, which every project on this funding account shares. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
       details: {
         reason: 'seo-budget-exhausted',
         limit: 'account-day',
         period: '2026-10-22',
         resetsAt: '2026-10-23T00:00:00.000Z',
-        remediation: 'It resets at 2026-10-23T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.',
+        remediation: 'Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.',
       },
     })
     expect(refused.body).not.toMatch(/150|seo\.policy|Micros/)
@@ -241,12 +241,12 @@ describe('SEO durable API', () => {
     expect(stale.statusCode).toBe(400)
     expect(stale.json().error).toEqual({
       code: 'VALIDATION_ERROR',
-      message: 'This SEO profile is pinned to Advanced Measurement revision 0, but revision 1 is active. Set scope.expectedPlanRevision to 1 and save it again with `canonry seo profile set <project> <profile-id> --file <json>`.',
+      message: 'This SEO profile is pinned to Advanced Measurement revision 0, but revision 1 is active. Edit the profile and save it again to use revision 1. From the CLI: set scope.expectedPlanRevision to 1 and run `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
       details: {
         reason: 'seo-plan-revision-stale',
         pinnedPlanRevision: 0,
         activePlanRevision: 1,
-        remediation: 'Set scope.expectedPlanRevision to 1 and save it again with `canonry seo profile set <project> <profile-id> --file <json>`.',
+        remediation: 'Edit the profile and save it again to use revision 1. From the CLI: set scope.expectedPlanRevision to 1 and run `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
       },
     })
   })

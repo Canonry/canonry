@@ -45,85 +45,96 @@ describe('seoBudgetLimitOfScope', () => {
 })
 
 describe('SEO refusals', () => {
-  it('the per-run cap names the cap, the request count and the two ways through', () => {
+  const PROFILE_SET = '`canonry seo profile set <project> <profile-id> --file <profile.json>`'
+
+  it('the per-run cap names the cap and the request count, then Edit profile, then the CLI', () => {
     const error = seoRunCostCapExceeded(13)
     expect(error.code).toBe('VALIDATION_ERROR')
-    expect(error.message).toBe("This SEO profile's estimated cost (13 provider requests) is over the host's per-run cost cap. Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.")
-    expect(error.details).toEqual({
-      reason: 'seo-run-cost-cap',
-      limit: 'run-cost-cap',
-      taskCount: 13,
-      remediation: 'Narrow it (fewer targets, keywords or market searches, or a lower limit or depth) and save it again with `canonry seo profile set`, or ask the host operator to raise the cap.',
-    })
+    const remediation = `Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: ${PROFILE_SET}.`
+    expect(error.message).toBe(`This SEO profile's estimated cost (13 provider requests) is over the host's per-run cost cap. ${remediation}`)
+    expect(error.details).toEqual({ reason: 'seo-run-cost-cap', limit: 'run-cost-cap', taskCount: 13, remediation })
     expect(seoRunCostCapExceeded(1).message).toMatch(/^This SEO profile's estimated cost \(1 provider request\) /)
   })
 
-  it('each budget names itself, who shares it and when it resets', () => {
+  it('a budget refusal says this refresh is more than is left, since a smaller one may still fit', () => {
     const daily = seoBudgetExhausted({ scope: 'account-day:acct', period: '2026-11-02' })
-    expect(daily.message).toBe("The SEO funding account's daily budget is used up. Every project on this funding account shares it. Refreshes still queued or awaiting reconciliation count against it. It resets at 2026-11-03T00:00:00.000Z. Wait until then, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.")
-    expect(daily.details).toEqual({ reason: 'seo-budget-exhausted', limit: 'account-day', period: '2026-11-02', resetsAt: '2026-11-03T00:00:00.000Z', remediation: expect.stringMatching(/^It resets at 2026-11-03T00:00:00\.000Z\. /) })
+    const remediation = 'Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-11-03T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.'
+    expect(daily.message).toBe(`This refresh's estimated cost is more than is left of the SEO funding account's daily budget, which every project on this funding account shares. Refreshes still queued or awaiting reconciliation count against it. ${remediation}`)
+    expect(daily.details).toEqual({ reason: 'seo-budget-exhausted', limit: 'account-day', period: '2026-11-02', resetsAt: '2026-11-03T00:00:00.000Z', remediation })
+    expect(daily.message).not.toMatch(/used up/)
 
     const monthly = seoBudgetExhausted({ scope: 'account-month:acct', period: '2026-12' })
-    expect(monthly.message).toMatch(/^The SEO funding account's monthly budget is used up\. Every project on this funding account shares it\. .* It resets at 2027-01-01T00:00:00\.000Z\. .*raise this budget\.$/)
+    expect(monthly.message).toMatch(/^This refresh's estimated cost is more than is left of the SEO funding account's monthly budget, which every project on this funding account shares\. .*reset at 2027-01-01T00:00:00\.000Z, /)
 
     const project = seoBudgetExhausted({ scope: 'project-month:project-1', period: '2026-11' })
-    expect(project.message).toMatch(/^This project's monthly SEO budget is used up\. Refreshes still queued /)
-    expect(project.message).not.toContain('shares it')
+    expect(project.message).toMatch(/^This refresh's estimated cost is more than is left of this project's monthly SEO budget\. Refreshes still queued /)
+    expect(project.message).not.toContain('shares')
     expect(project.details).toMatchObject({ limit: 'project-month', resetsAt: '2026-12-01T00:00:00.000Z' })
   })
 
   it('a budget it cannot place still says what to do', () => {
     const error = seoBudgetExhausted({ scope: 'unknown:x', period: 'later' })
-    expect(error.message).toBe('An SEO budget this refresh reserves against is used up. Refreshes still queued or awaiting reconciliation count against it. Wait for the budget to reset, cancel a queued refresh (`canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`), or ask the host operator to raise this budget.')
+    expect(error.message).toBe("This refresh's estimated cost is more than is left of an SEO budget it reserves against. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.")
     expect(error.details).toMatchObject({ limit: null })
     expect(error.details).not.toHaveProperty('resetsAt')
   })
 
+  const everyRefusal = () => [
+    seoRunCostCapExceeded(2),
+    seoBudgetExhausted({ scope: 'account-day:acct', period: '2026-11-02' }),
+    seoBudgetExhausted({ scope: 'account-month:acct', period: '2026-11' }),
+    seoBudgetExhausted({ scope: 'project-month:p', period: '2026-11' }),
+    seoBudgetExhausted({ scope: 'unknown:x', period: 'later' }),
+    seoNothingToFetch(),
+    seoEstimateUnusable(),
+    seoPlanRevisionStale(1, 2),
+    seoReconciliationRequired({ sameProject: true, runId: 'run-1', taskId: 'task-1' }),
+    seoReconciliationRequired({ sameProject: false }),
+  ]
+
   it('no refusal carries an amount or a host config key', () => {
-    const errors = [
-      seoRunCostCapExceeded(2),
-      seoBudgetExhausted({ scope: 'account-day:acct', period: '2026-11-02' }),
-      seoBudgetExhausted({ scope: 'account-month:acct', period: '2026-11' }),
-      seoBudgetExhausted({ scope: 'project-month:p', period: '2026-11' }),
-      seoBudgetExhausted({ scope: 'unknown:x', period: 'later' }),
-      seoNothingToFetch(),
-      seoEstimateUnusable(),
-      seoPlanRevisionStale(1, 2),
-      seoReconciliationRequired({ sameProject: true, runId: 'run-1', taskId: 'task-1' }),
-      seoReconciliationRequired({ sameProject: false }),
-    ]
-    for (const error of errors) {
+    for (const error of everyRefusal()) {
       const body = JSON.stringify(error.toJSON())
       expect(body).not.toMatch(/\$|USD|micro ?(usd|dollars)|"(spent|reserved|limit)Micros"/i)
       expect(body).not.toMatch(/seo\.policy|Micros|policyKey|config\.yaml/)
     }
   })
 
-  it('names the profile problems that are not limits', () => {
-    expect(seoNothingToFetch()).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'seo-nothing-to-fetch' } })
-    expect(seoNothingToFetch().message).toBe('This SEO profile plans no provider requests: it has no targets, keywords or market searches to fetch. Add some and save it again with `canonry seo profile set`.')
-    expect(seoEstimateUnusable().message).toBe("The SEO provider gave no usable cost estimate for this profile, so it cannot be checked against the host limits. Check the profile's inputs against the connection's capabilities (`canonry seo context <project>`), or ask the host operator to check the SEO connection.")
+  it('every next step leads with what to do in the dashboard, and the CLI follows', () => {
+    for (const error of everyRefusal()) {
+      const remediation = (error.details as { remediation: string }).remediation
+      expect(remediation).toMatch(/^(Edit the profile|Contact the host operator)/)
+      expect(remediation.indexOf('canonry ')).toBeGreaterThan(remediation.search(/ From the CLI: | Host operators: /))
+      expect(error.message.endsWith(remediation)).toBe(true)
+    }
   })
 
-  it('a stale plan revision names both revisions and the value to set', () => {
-    expect(seoPlanRevisionStale(2, 5).message).toBe('This SEO profile is pinned to Advanced Measurement revision 2, but revision 5 is active. Set scope.expectedPlanRevision to 5 and save it again with `canonry seo profile set <project> <profile-id> --file <json>`.')
-    expect(seoPlanRevisionStale(null, 3).message).toMatch(/^This SEO profile names no Advanced Measurement revision, but revision 3 is active\. Set scope\.expectedPlanRevision to 3 /)
+  it('names the profile problems that are not limits', () => {
+    expect(seoNothingToFetch()).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'seo-nothing-to-fetch' } })
+    expect(seoNothingToFetch().message).toBe(`This SEO profile plans no provider requests: it has no targets, keywords or market searches to fetch. Edit the profile to add some. From the CLI: ${PROFILE_SET}.`)
+    expect(seoEstimateUnusable().message).toBe('The SEO provider gave no usable cost estimate for this profile, so it cannot be checked against the host limits. Edit the profile to check its inputs against what the connection supports, or contact the host operator to check the SEO connection. From the CLI: `canonry seo context <project>` lists what each connection supports.')
+  })
+
+  it('a stale plan revision names both revisions and the revision to save with', () => {
+    expect(seoPlanRevisionStale(2, 5).message).toBe(`This SEO profile is pinned to Advanced Measurement revision 2, but revision 5 is active. Edit the profile and save it again to use revision 5. From the CLI: set scope.expectedPlanRevision to 5 and run ${PROFILE_SET}.`)
+    expect(seoPlanRevisionStale(null, 3).message).toMatch(/^This SEO profile names no Advanced Measurement revision, but revision 3 is active\. Edit the profile and save it again to use revision 3\. /)
     expect(seoPlanRevisionStale(null, 3).details).toMatchObject({ reason: 'seo-plan-revision-stale', pinnedPlanRevision: null, activePlanRevision: 3 })
   })
 
-  it('a reconciliation block names its own run and task, and only says "another project" otherwise', () => {
+  it('a reconciliation block says only that the funding account needs operator verification; ids are this project\'s alone', () => {
     const own = seoReconciliationRequired({ sameProject: true, runId: 'run-1', taskId: 'task-1' })
-    expect(own.message).toBe('New SEO refreshes are blocked: refresh run-1 on this project ended without a confirmed result and needs reconciliation. A host operator must reconcile it: `canonry seo operator task task-1`, then `canonry seo operator reconcile task-1 --file <receipt>`.')
+    expect(own.message).toBe('New SEO refreshes are paused: a refresh on this funding account needs operator verification. Contact the host operator. Host operators: `canonry seo operator task task-1`, then `canonry seo operator reconcile task-1 --file <receipt>`.')
     expect(own.details).toMatchObject({ reason: 'seo-reconciliation-required', sameProject: true, runId: 'run-1', taskId: 'task-1' })
 
     // A run deleted from history leaves no run id, and the refresh is still this project's.
     const deleted = seoReconciliationRequired({ sameProject: true, runId: null, taskId: 'task-2' })
-    expect(deleted.message).toBe('New SEO refreshes are blocked: a refresh on this project ended without a confirmed result and needs reconciliation. A host operator must reconcile it: `canonry seo operator task task-2`, then `canonry seo operator reconcile task-2 --file <receipt>`.')
+    expect(deleted.message).toBe('New SEO refreshes are paused: a refresh on this funding account needs operator verification. Contact the host operator. Host operators: `canonry seo operator task task-2`, then `canonry seo operator reconcile task-2 --file <receipt>`.')
     expect(deleted.details).toMatchObject({ sameProject: true, taskId: 'task-2' })
     expect(deleted.details).not.toHaveProperty('runId')
 
+    // Another project's refresh reads the same, with no ids at all.
     const other = seoReconciliationRequired({ sameProject: false, runId: 'run-9', taskId: 'task-9' })
-    expect(other.message).not.toMatch(/run-9|task-9/)
-    expect(other.details).toEqual({ reason: 'seo-reconciliation-required', sameProject: false, remediation: 'A host operator must reconcile it: `canonry seo operator task <task-id>`, then `canonry seo operator reconcile <task-id> --file <receipt>`.' })
+    expect(other.message).not.toMatch(/run-9|task-9|another project/)
+    expect(other.details).toEqual({ reason: 'seo-reconciliation-required', sameProject: false, remediation: 'Contact the host operator. Host operators: `canonry seo operator task <task-id>`, then `canonry seo operator reconcile <task-id> --file <receipt>`.' })
   })
 })

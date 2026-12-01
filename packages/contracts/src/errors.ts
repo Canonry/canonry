@@ -1,3 +1,5 @@
+import { shellQuote } from './shell.js'
+
 export type ErrorCode =
   | 'NOT_FOUND'
   | 'ALREADY_EXISTS'
@@ -174,16 +176,22 @@ export function noQueries(projectName: string): AppError {
   )
 }
 
-/** How to get past a run that is still queued or running: wait for it, or cancel it where the CLI can. */
+/**
+ * How to get past a run that is still queued or running: wait for it, or
+ * cancel it where the CLI can. The plain step comes first, since the
+ * dashboard shows this message too; the CLI command follows, with the
+ * project name shell-quoted so it copies as one argument.
+ */
 function activeRunRemediation(projectName: string, kind: string, activeRunId?: string): string {
+  const project = shellQuote(projectName)
   if (kind === 'research') {
     return activeRunId
-      ? `Wait for it to finish (\`canonry research show ${projectName} ${activeRunId}\`), then retry.`
-      : `Wait for it to finish (\`canonry research list ${projectName}\`), then retry.`
+      ? `Wait for it to finish, then retry. From the CLI: \`canonry research show ${project} ${shellQuote(activeRunId)}\`.`
+      : `Wait for it to finish, then retry. From the CLI: \`canonry research list ${project}\`.`
   }
   return activeRunId
-    ? `Wait for it to finish (\`canonry run show ${activeRunId}\`) or cancel it (\`canonry run cancel ${projectName} ${activeRunId}\`), then retry.`
-    : `Wait for it to finish or cancel it (\`canonry run cancel ${projectName}\`), then retry.`
+    ? `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run show ${shellQuote(activeRunId)}\`, or \`canonry run cancel ${project} ${shellQuote(activeRunId)}\`.`
+    : `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run cancel ${project}\`.`
 }
 
 export function runInProgress(projectName: string, kind = 'answer-visibility', activeRunId?: string): AppError {
@@ -212,19 +220,31 @@ export function trackedQueriesLockedByRun(projectName: string, activeRunId: stri
   )
 }
 
+/** What a Google OAuth client is needed for: the source to connect next, or null when the caller is already connecting. */
+export type GoogleOAuthTarget = 'gsc' | 'ga4' | 'gbp' | null
+
+const GOOGLE_OAUTH_CONNECT: Record<Exclude<GoogleOAuthTarget, null>, { dashboard: string; cli: string }> = {
+  gsc: { dashboard: 'connect Search Console from the project', cli: 'canonry google connect <project>' },
+  ga4: { dashboard: 'connect Google Analytics from the project', cli: 'canonry google connect <project> --type ga4' },
+  gbp: { dashboard: 'connect Business Profile from the project', cli: 'canonry gbp connect <project>' },
+}
+
 /**
- * The setup steps for an instance with no Google OAuth client. GBP connects
- * with its own command; pass null where the caller is already connecting and
- * only needs to retry (Google Ads and Tag Manager fall back to this client).
+ * The setup steps for an instance with no Google OAuth client: set it in
+ * Settings, then connect the source the caller was after. Pass null where
+ * the caller is already connecting and only needs to retry (Google Ads and
+ * Tag Manager fall back to this client).
  */
-export function googleOAuthSetupSteps(connectCommand: string | null = 'canonry google connect <project>'): string {
-  const setClient = 'Set the OAuth client with `canonry settings google --client-id <id> --client-secret <secret>`'
-  return connectCommand ? `${setClient}, then connect with \`${connectCommand}\`.` : `${setClient}, then retry.`
+export function googleOAuthSetupSteps(target: GoogleOAuthTarget = 'gsc'): string {
+  const setClient = 'canonry settings google --client-id <id> --client-secret <secret>'
+  if (!target) return `Set the Google OAuth client in Settings, then retry. From the CLI: \`${setClient}\`.`
+  const connect = GOOGLE_OAUTH_CONNECT[target]
+  return `Set the Google OAuth client in Settings, then ${connect.dashboard}. From the CLI: \`${setClient}\`, then \`${connect.cli}\`.`
 }
 
 /** Google OAuth client credentials are missing from this instance's config. */
-export function googleOAuthNotConfigured(connectCommand?: string | null): AppError {
-  const remediation = googleOAuthSetupSteps(connectCommand)
+export function googleOAuthNotConfigured(target?: GoogleOAuthTarget): AppError {
+  const remediation = googleOAuthSetupSteps(target)
   return validationError(`Google OAuth is not configured on this instance. ${remediation}`, {
     reason: 'google-oauth-not-configured',
     remediation,
