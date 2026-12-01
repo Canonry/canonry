@@ -75,9 +75,9 @@ export const webAnalyticsFieldSchema = z.object({
   default: z.string().optional(),
   /**
    * Whether the value names the data the counts come from (a project key, a
-   * region, the event counted). Changing one on reconnect clears the
-   * provider's stored counts, which came from the old source; changing any
-   * other field (a rotated secret) keeps them.
+   * region, the event counted). Changing one on reconnect clears that
+   * connection's stored counts, which came from the old source; changing any
+   * other field (a rotated secret) keeps them. Other connections keep theirs.
    */
   identifiesSource: z.boolean(),
 })
@@ -177,7 +177,7 @@ export type WebAnalyticsVerification = z.infer<typeof webAnalyticsVerificationSc
 export const webAnalyticsConnectResponseSchema = z.object({
   connection: webAnalyticsConnectionDtoSchema,
   verification: webAnalyticsVerificationSchema,
-  /** True when this connect changed the data source and the provider's stored counts were cleared. */
+  /** True when this connect changed the data source and this connection's stored counts were cleared. */
   clearedStoredData: z.boolean(),
 })
 export type WebAnalyticsConnectResponse = z.infer<typeof webAnalyticsConnectResponseSchema>
