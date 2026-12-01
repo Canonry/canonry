@@ -14,7 +14,7 @@ import {
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { executeBacklinkExtract, type BacklinkExtractDeps } from '../src/backlink-extract.js'
+import { createBacklinkExtractQueue, executeBacklinkExtract, type BacklinkExtractDeps } from '../src/backlink-extract.js'
 
 const trackEvent = vi.hoisted(() => vi.fn())
 vi.mock('../src/telemetry.js', () => ({ trackEvent }))
@@ -319,5 +319,34 @@ describe('backlink extract outcome telemetry', () => {
       ['feature.completed', { ...failed, reasonCode: 'UNKNOWN', errorName: 'RangeError' }, { errorCode: 'UNKNOWN' }],
     ])
     expect(JSON.stringify(trackEvent.mock.calls)).not.toContain('/home/someone')
+  })
+})
+
+describe('createBacklinkExtractQueue', () => {
+  it('runs concurrent backlink extractions strictly one at a time in FIFO order and continues after a failure', async () => {
+    let active = 0
+    let maxActive = 0
+    const order: string[] = []
+    const queue = createBacklinkExtractQueue(async (runId) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      order.push(`start:${runId}`)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      order.push(`end:${runId}`)
+      active -= 1
+      if (runId === 'run-2') throw new Error('duckdb extract failed')
+    })
+
+    const results = await Promise.allSettled([
+      queue.enqueue('run-1', 'p1', 'cc-main-2026-jan'),
+      queue.enqueue('run-2', 'p2', 'cc-main-2026-jan'),
+      queue.enqueue('run-3', 'p3', 'cc-main-2026-jan'),
+    ])
+
+    expect(maxActive).toBe(1)
+    expect(order).toEqual(['start:run-1', 'end:run-1', 'start:run-2', 'end:run-2', 'start:run-3', 'end:run-3'])
+    expect(results[0]?.status).toBe('fulfilled')
+    expect(results[1]?.status).toBe('rejected')
+    expect(results[2]?.status).toBe('fulfilled')
   })
 })
