@@ -509,11 +509,15 @@ describe('canonry', () => {
       }
       expect(htmlRes.body).not.toContain(rawKey)
 
-      // Logout invalidates the session
+      // Logout invalidates the session (requires same-origin header for cookie writes)
       const logoutRes = await app.inject({
         method: 'DELETE',
         url: '/api/v1/session',
-        headers: { cookie: cookieHeader! },
+        headers: {
+          cookie: cookieHeader!,
+          host: 'localhost:4100',
+          origin: 'http://localhost:4100',
+        },
       })
       expect(logoutRes.statusCode).toBe(204)
 

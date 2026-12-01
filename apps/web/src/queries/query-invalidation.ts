@@ -45,8 +45,14 @@ export function invalidateProjectQueryDomain(
   return queryClient.invalidateQueries({
     predicate: (query) => {
       const head = query.queryKey[0] as SdkQueryKey | undefined
-      return typeof head?._id === 'string' && head._id.startsWith(prefix)
-        && (!selection || (head.path?.name === selection.projectName
+      // `'project'` (`getApiV1ProjectsByName`) is a prefix of every project
+      // sub-endpoint (`getApiV1ProjectsByNameGsc...`, `...Runs`, etc.), so it
+      // must match the project root read exactly rather than wiping all tabs.
+      const matchesDomain = typeof head?._id === 'string' && (
+        domain === 'project' ? head._id === prefix : head._id.startsWith(prefix)
+      )
+      return matchesDomain
+        && (!selection || (head?.path?.name === selection.projectName
           && (selection.profileId === undefined || head.query?.profileId === selection.profileId)))
     },
   })

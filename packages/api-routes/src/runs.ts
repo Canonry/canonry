@@ -46,7 +46,7 @@ import {
   type RunTrigger,
 } from '@canonry/canonry-contracts'
 import { z } from 'zod'
-import { notProbeRun, resolveProject, resolveSnapshotAnswerMentioned, resolveSnapshotMentionState, resolveSnapshotVisibilityState, resolveSnapshotMatchedTerms, writeAuditLog } from './helpers.js'
+import { compileSnapshotMentionResolver, notProbeRun, resolveProject, writeAuditLog } from './helpers.js'
 import { assertProjectScope, requireScope, requireAdminSession } from './auth.js'
 import { gte, lte } from 'drizzle-orm'
 import { activeRevisionProviders, assertMeasurementRunStampable, assertPublishedMeasurementPlanForSweep, hasActiveMeasurementPlan, providerAccountAdmission, providersARunWouldCall, providersFailingError, queueRunIfProjectIdle, resolveRunLocation, resolveRunnableProviderSelection, runAdmissionState, previewManualRun } from './run-queue.js'
@@ -1119,6 +1119,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     .where(eq(querySnapshots.runId, run.id))
     .all()
 
+  const mentionResolver = project ? compileSnapshotMentionResolver(project) : null
   const mappedSnapshots = snapshots.map(s => {
     const rawParsed = parseSnapshotRawResponse(s.rawResponse)
     const signalGroundingSources = rawParsed.groundingSources.filter(
@@ -1132,9 +1133,8 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       groundingSources: signalGroundingSources,
       answerText: s.answerText,
     })
-    const answerMentioned = project
-      ? resolveSnapshotAnswerMentioned(s, project)
-      : (s.answerMentioned ?? false)
+    const resolvedMention = mentionResolver ? mentionResolver.resolve(s) : null
+    const answerMentioned = resolvedMention ? resolvedMention.mentioned : (s.answerMentioned ?? false)
     return {
       id: s.id,
       runId: s.runId,
@@ -1144,12 +1144,12 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       citationState: readCitationState(s),
       answerMentioned,
       // Legacy alias of `mentionState`, retained for backwards compatibility.
-      visibilityState: project
-        ? resolveSnapshotVisibilityState(s, project)
+      visibilityState: resolvedMention
+        ? resolvedMention.visibilityState
         : (answerMentioned ? 'visible' : 'not-visible'),
       // Canonical vocabulary for answer-text presence; new consumers prefer this.
-      mentionState: project
-        ? resolveSnapshotMentionState(s, project)
+      mentionState: resolvedMention
+        ? resolvedMention.mentionState
         : (answerMentioned ? 'mentioned' : 'not-mentioned'),
       answerText: s.answerText,
       citedDomains: s.citedDomains,
@@ -1162,7 +1162,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       // Legacy mixed signal retained for backwards compatibility.
       competitorOverlap: s.competitorOverlap,
       recommendedCompetitors: s.recommendedCompetitors,
-      matchedTerms: project ? resolveSnapshotMatchedTerms(s, project) : [],
+      matchedTerms: resolvedMention ? resolvedMention.matchedTerms : [],
       mentionIdentity: s.mentionIdentity ?? null,
       model: s.model ?? rawParsed.model,
       // Column only. `model` may fall back to the stored envelope because both

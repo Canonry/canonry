@@ -1,9 +1,16 @@
+import { promisify } from 'node:util'
+import zlib from 'node:zlib'
 import { createGuardedFetch, EgressFailedError, EgressRefusedError } from '@canonry/canonry-api-routes'
 import { createLogger } from './logger.js'
 import { classifyOutcomeError, describeError, OutcomeReasonCodes } from '@canonry/canonry-contracts'
 import { withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('SitemapParser')
+
+const gunzipAsync = promisify(zlib.gunzip)
+const SITEMAP_FETCH_TIMEOUT_MS = 15_000
+const MAX_SITEMAP_BYTES = 10 * 1024 * 1024
+const MAX_SITEMAPS = 100
 
 const LOC_REGEX = /<loc>([^<]+)<\/loc>/gi
 const SITEMAP_TAG_REGEX = /<sitemap>[\s\S]*?<\/sitemap>/gi
@@ -26,7 +33,7 @@ const sitemapFetch = createGuardedFetch({ allowLoopback: true })
 
 async function fetchSitemap(url: string): Promise<Response> {
   try {
-    return await sitemapFetch(url)
+    return await sitemapFetch(url, { signal: AbortSignal.timeout(SITEMAP_FETCH_TIMEOUT_MS) })
   } catch (err) {
     // The refusal names the hop it refused, which a redirect makes different
     // from the sitemap that was asked for, so the message names both.
@@ -40,20 +47,58 @@ async function fetchSitemap(url: string): Promise<Response> {
   }
 }
 
+async function readResponseBytesWithLimit(res: Response, maxBytes: number): Promise<Buffer> {
+  const contentLength = res.headers.get('content-length')
+  if (contentLength !== null) {
+    const declared = Number.parseInt(contentLength, 10)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await res.body?.cancel()
+      throw new Error(`Sitemap exceeds maximum size limit of ${maxBytes} bytes`)
+    }
+  }
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.byteLength > maxBytes) {
+      throw new Error(`Sitemap exceeds maximum size limit of ${maxBytes} bytes`)
+    }
+    return buf
+  }
+  const reader = res.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        throw new Error(`Sitemap exceeds maximum size limit of ${maxBytes} bytes`)
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, total)
+}
+
 // Read a sitemap response body, transparently decompressing if the payload is
 // gzipped. Detects gzip via the magic header bytes (0x1f 0x8b) rather than
 // trusting the URL extension or Content-Encoding header — Node's fetch already
 // auto-decompresses transport-level gzip, but static `.xml.gz` files served
-// without `Content-Encoding: gzip` reach us as raw deflate bytes.
+// without `Content-Encoding: gzip` reach us as raw deflate bytes. Both the raw
+// transfer and decompressed payload are capped at MAX_SITEMAP_BYTES to prevent
+// gzip-bomb memory exhaustion.
 async function readSitemapBody(res: Response): Promise<string> {
-  const buf = await res.arrayBuffer()
-  const bytes = new Uint8Array(buf)
+  const bytes = await readResponseBytesWithLimit(res, MAX_SITEMAP_BYTES)
   const isGzipped = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b
   if (!isGzipped) {
-    return new TextDecoder().decode(bytes)
+    return bytes.toString('utf8')
   }
-  const decompressed = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))
-  return new Response(decompressed).text()
+  const decompressed = await gunzipAsync(bytes, { maxOutputLength: MAX_SITEMAP_BYTES })
+  return decompressed.toString('utf8')
 }
 
 export async function fetchAndParseSitemap(sitemapUrl: string): Promise<string[]> {
@@ -72,6 +117,7 @@ async function parseSitemapRecursive(
 ): Promise<void> {
   if (depth > 3) return // Prevent infinite recursion
   if (visited.has(url)) return // Skip sitemaps we've already fetched in this run
+  if (visited.size >= MAX_SITEMAPS) return // Bound total fetched sitemaps per index
   visited.add(url)
 
   let res: Response

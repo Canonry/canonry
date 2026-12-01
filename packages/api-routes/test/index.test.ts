@@ -856,6 +856,57 @@ describe('api-routes', () => {
     })
   })
 
+  it('GET /api/v1/projects/:name/snapshots paginates and filters location in SQL with exact total and deterministic order', async () => {
+    const projectId = crypto.randomUUID()
+    const queryId = crypto.randomUUID()
+    const realRunId = crypto.randomUUID()
+    const probeRunId = crypto.randomUUID()
+    const t1 = '2026-09-01T00:00:01.000Z'
+    const t2 = '2026-09-01T00:00:02.000Z'
+
+    db.insert(projects).values({
+      id: projectId, name: 'snapshot-paging-project', displayName: 'Paging Co',
+      canonicalDomain: 'paging.example', country: 'US', language: 'en',
+      providers: '[]', createdAt: t1, updatedAt: t1,
+    }).run()
+    db.insert(queries).values({ id: queryId, projectId, query: 'best paging', createdAt: t1 }).run()
+    db.insert(runs).values([
+      { id: realRunId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: t1, finishedAt: t1 },
+      { id: probeRunId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'probe', createdAt: t2, finishedAt: t2 },
+    ]).run()
+    db.insert(querySnapshots).values([
+      { id: 'snap-a', runId: realRunId, queryId, provider: 'openai', citationState: 'cited', answerMentioned: true, location: 'florida', answerText: 'Paging Co is great.', citedDomains: ['paging.example'], competitorOverlap: [], recommendedCompetitors: [], createdAt: t1 },
+      { id: 'snap-b', runId: realRunId, queryId, provider: 'gemini', citationState: 'not-cited', answerMentioned: false, location: 'florida', answerText: 'Other brands.', citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], createdAt: t2 },
+      { id: 'snap-c', runId: realRunId, queryId, provider: 'claude', citationState: 'cited', answerMentioned: true, location: 'florida', answerText: 'Paging Co leads.', citedDomains: ['paging.example'], competitorOverlap: [], recommendedCompetitors: [], createdAt: t2 },
+      { id: 'snap-null', runId: realRunId, queryId, provider: 'openai', citationState: 'not-cited', answerMentioned: false, location: null, answerText: 'No location.', citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], createdAt: t1 },
+      { id: 'snap-probe', runId: probeRunId, queryId, provider: 'openai', citationState: 'cited', answerMentioned: true, location: 'florida', answerText: 'Probe row.', citedDomains: ['paging.example'], competitorOverlap: [], recommendedCompetitors: [], createdAt: t2 },
+    ]).run()
+
+    const page1 = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?location=florida&limit=2&offset=0' })).json() as {
+      snapshots: Array<{ id: string }>; total: number
+    }
+    expect(page1.total).toBe(3)
+    expect(page1.snapshots.map(s => s.id)).toEqual(['snap-c', 'snap-b'])
+
+    const page2 = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?location=florida&limit=2&offset=2' })).json() as {
+      snapshots: Array<{ id: string }>; total: number
+    }
+    expect(page2.total).toBe(3)
+    expect(page2.snapshots.map(s => s.id)).toEqual(['snap-a'])
+
+    const nullLoc = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?location=' })).json() as {
+      snapshots: Array<{ id: string; location: string | null }>; total: number
+    }
+    expect(nullLoc.total).toBe(1)
+    expect(nullLoc.snapshots.map(s => s.id)).toEqual(['snap-null'])
+
+    const zeroLimit = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?limit=0' })).json() as {
+      snapshots: Array<{ id: string }>; total: number
+    }
+    expect(zeroLimit.total).toBe(4)
+    expect(zeroLimit.snapshots).toEqual([])
+  })
+
   it('project timeline exposes answer visibility states and transitions', async () => {
     const projectId = crypto.randomUUID()
     const queryId = crypto.randomUUID()

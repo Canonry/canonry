@@ -66,6 +66,8 @@ function validateConnection(connection: WordpressConnectionRecord, siteUrl: stri
 // Prevents the process from hanging indefinitely on a slow or unresponsive WordPress site.
 const WP_REQUEST_TIMEOUT_MS = 30_000
 const WP_FETCH_TEXT_TIMEOUT_MS = 15_000
+const WP_MAX_TEXT_BYTES = 5 * 1024 * 1024
+const WP_MAX_ERROR_BODY_CHARS = 500
 
 const PAGE_FIELDS = 'id,slug,status,link,modified,modified_gmt,title,content,meta'
 const PAGE_LIST_FIELDS = 'id,slug,status,link,modified,modified_gmt,title'
@@ -138,6 +140,9 @@ async function fetchJson<T>(
 
   const res = await (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
     ...init,
+    // Defense-in-depth for direct callers without createGuardedFetch: never
+    // auto-follow unvalidated redirects with Basic Auth credentials.
+    redirect: 'error',
     headers: {
       'Authorization': `Basic ${encodeBasicAuth(connection.username, connection.appPassword)}`,
       ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
@@ -147,7 +152,7 @@ async function fetchJson<T>(
   })
 
   if (res.status === 401 || res.status === 403) {
-    const text = await res.text().catch(() => '')
+    const text = await readBoundedText(res, 64 * 1024).catch(() => '')
     const errorMessage = buildAuthErrorMessage(res, text)
     // Redact basic auth header from logs if it somehow leaked into the error
     throw new WordpressApiError('AUTH_INVALID', errorMessage, res.status)
@@ -162,13 +167,16 @@ async function fetchJson<T>(
   }
 
   if (!res.ok) {
-    const text = await res.text().catch(() => '')
+    const text = await readBoundedText(res, 64 * 1024).catch(() => '')
     let detail = text || res.statusText
     if (connection.appPassword) {
       detail = detail.replace(new RegExp(escapeRegExp(connection.appPassword), 'g'), '***')
     }
     if (connection.username) {
       detail = detail.replace(new RegExp(escapeRegExp(connection.username), 'g'), '***')
+    }
+    if (detail.length > WP_MAX_ERROR_BODY_CHARS) {
+      detail = `${detail.slice(0, WP_MAX_ERROR_BODY_CHARS)}...`
     }
     throw new WordpressApiError('UPSTREAM_ERROR', `WordPress API error (${res.status}): ${detail}`, res.status)
   }
@@ -212,11 +220,47 @@ async function fetchPageCollectionSummary(
   return response
 }
 
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    const text = await res.text()
+    return Buffer.byteLength(text, 'utf8') > maxBytes ? text.slice(0, maxBytes) : text
+  }
+  const reader = res.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      const remaining = maxBytes - total
+      if (remaining <= 0) {
+        await reader.cancel()
+        break
+      }
+      if (value.byteLength > remaining) {
+        chunks.push(Buffer.from(value.buffer, value.byteOffset, remaining))
+        total += remaining
+        await reader.cancel()
+        break
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+      total += value.byteLength
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, total).toString('utf8')
+}
+
 async function fetchText(connection: WordpressClientConnection, url: string): Promise<string | null> {
   try {
-    const res = await (connection.fetchImpl ?? fetch)(url, { signal: AbortSignal.timeout(WP_FETCH_TEXT_TIMEOUT_MS) })
+    const res = await (connection.fetchImpl ?? fetch)(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(WP_FETCH_TEXT_TIMEOUT_MS),
+    })
     if (!res.ok) return null
-    return await res.text()
+    return await readBoundedText(res, WP_MAX_TEXT_BYTES)
   } catch {
     return null
   }
@@ -546,9 +590,43 @@ export async function getPageBySlug(
   return body[0]!
 }
 
-async function fetchRenderedPage(connection: WordpressClientConnection, link: string | undefined | null): Promise<string | null> {
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  return (
+    host === 'localhost'
+    || host.endsWith('.localhost')
+    || host === '::1'
+    || host === '0.0.0.0'
+    || host === '::'
+    || /^127\./.test(host)
+    || /^::ffff:127\./.test(host)
+  )
+}
+
+async function fetchRenderedPage(
+  connection: WordpressClientConnection,
+  siteUrl: string,
+  link: string | undefined | null,
+): Promise<string | null> {
   if (!link) return null
-  return fetchText(connection, link)
+  let parsedSite: URL
+  let parsedLink: URL
+  try {
+    parsedSite = new URL(siteUrl)
+    parsedLink = new URL(link)
+  } catch {
+    return null
+  }
+  if (parsedLink.protocol !== 'http:' && parsedLink.protocol !== 'https:') {
+    return null
+  }
+  // A remote WordPress site must never steer a local allowLoopback install into
+  // fetching a loopback address via a crafted `page.link`, while legitimate
+  // headless/CDN frontends remain supported through `connection.fetchImpl`.
+  if (isLoopbackHostname(parsedLink.hostname) && !isLoopbackHostname(parsedSite.hostname)) {
+    return null
+  }
+  return fetchText(connection, parsedLink.toString())
 }
 
 export async function getPageDetail(
@@ -562,7 +640,7 @@ export async function getPageDetail(
     ? await listActivePlugins(connection, site.env)
     : plugins
   const page = await getPageBySlug(connection, slug, site.env)
-  const html = await fetchRenderedPage(connection, page.link)
+  const html = await fetchRenderedPage(connection, site.siteUrl, page.link)
   const schemaBlocks = html ? extractSchemaBlocks(html) : []
   const seo = buildSeoState(page, html, resolvedPlugins)
 

@@ -3,13 +3,14 @@ import { eq, ne, sql, type SQL } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { projects, runs, auditLog, usageCounters, parseJsonColumn } from '@canonry/canonry-db'
 import {
+  compileAnswerMentionMatcher,
   countsAsMention,
-  extractAnswerMentions,
   effectiveBrandNames,
   effectiveDomains,
   mentionStateFromAnswerMentioned,
   notFound,
   RunTriggers,
+  type AnswerMentionMatcher,
   type MentionIdentity,
   type RunKind,
   type RunTrigger,
@@ -212,33 +213,76 @@ function mentionTerms(project: SnapshotVisibilityProject): MentionTerms {
   }
 }
 
+export interface ResolvedSnapshotMention {
+  mentioned: boolean
+  matchedTerms: string[]
+  visibilityState: VisibilityState
+  mentionState: MentionState
+}
+
+export interface SnapshotMentionResolver {
+  resolve(snapshot: SnapshotMentionInput): ResolvedSnapshotMention
+  mentioned(snapshot: SnapshotMentionInput): boolean
+  observe(snapshot: SnapshotMentionInput): boolean | null
+}
+
+/**
+ * Compile a project's brand names and owned domains once so loops reading many
+ * snapshots neither re-compile aliases nor scan the same answer text multiple
+ * times to derive `answerMentioned`, `visibilityState`, `mentionState`, and
+ * `matchedTerms`.
+ */
+export function compileSnapshotMentionResolver(project: SnapshotVisibilityProject): SnapshotMentionResolver {
+  let compiledMatcher: AnswerMentionMatcher | null = null
+  const resolveMatcher = () => {
+    if (compiledMatcher !== null) return compiledMatcher
+    const { brandNames, domains } = mentionTerms(project)
+    compiledMatcher = compileAnswerMentionMatcher(brandNames, domains)
+    return compiledMatcher
+  }
+
+  const evaluate = (snapshot: SnapshotMentionInput): { mentioned: boolean; matchedTerms: string[] } => {
+    // Prefer recomputing from answerText so mentioned and matchedTerms always
+    // derive from the same source of truth. The one exception is sentiment's
+    // `wrong-subject` verdict: the terms the answer wrote stay listed, and
+    // `mentionIdentity` on the DTO says why they do not count.
+    if (snapshot.answerText) {
+      const matched = resolveMatcher().match(snapshot.answerText)
+      return { mentioned: countsAsMention(matched.mentioned, snapshot.mentionIdentity), matchedTerms: matched.matchedTerms }
+    }
+    // Legacy fallback: answerText was not stored; use the persisted boolean if available.
+    // matchedTerms cannot be derived without text, so return [] — no contradiction.
+    if (typeof snapshot.answerMentioned === 'boolean') {
+      return { mentioned: snapshot.answerMentioned, matchedTerms: [] }
+    }
+    return { mentioned: false, matchedTerms: [] }
+  }
+
+  return {
+    resolve(snapshot) {
+      const result = evaluate(snapshot)
+      return {
+        mentioned: result.mentioned,
+        matchedTerms: result.matchedTerms,
+        visibilityState: visibilityStateFromAnswerMentioned(result.mentioned),
+        mentionState: mentionStateFromAnswerMentioned(result.mentioned),
+      }
+    },
+    mentioned(snapshot) {
+      return evaluate(snapshot).mentioned
+    },
+    observe(snapshot) {
+      if (!snapshot.answerText && typeof snapshot.answerMentioned !== 'boolean') return null
+      return evaluate(snapshot).mentioned
+    },
+  }
+}
+
 function resolveSnapshotMentionResult(
   snapshot: SnapshotMentionInput,
   project: SnapshotVisibilityProject,
 ): { mentioned: boolean; matchedTerms: string[] } {
-  return mentionResult(snapshot, () => mentionTerms(project))
-}
-
-/** `terms` is resolved only for an answer with text, so a legacy row costs nothing extra. */
-function mentionResult(
-  snapshot: SnapshotMentionInput,
-  terms: () => MentionTerms,
-): { mentioned: boolean; matchedTerms: string[] } {
-  // Prefer recomputing from answerText so mentioned and matchedTerms always
-  // derive from the same source of truth. The one exception is sentiment's
-  // `wrong-subject` verdict: the terms the answer wrote stay listed, and
-  // `mentionIdentity` on the DTO says why they do not count.
-  if (snapshot.answerText) {
-    const { brandNames, domains } = terms()
-    const matched = extractAnswerMentions(snapshot.answerText, brandNames, domains)
-    return { mentioned: countsAsMention(matched.mentioned, snapshot.mentionIdentity), matchedTerms: matched.matchedTerms }
-  }
-  // Legacy fallback: answerText was not stored; use the persisted boolean if available.
-  // matchedTerms cannot be derived without text, so return [] — no contradiction.
-  if (typeof snapshot.answerMentioned === 'boolean') {
-    return { mentioned: snapshot.answerMentioned, matchedTerms: [] }
-  }
-  return { mentioned: false, matchedTerms: [] }
+  return compileSnapshotMentionResolver(project).resolve(snapshot)
 }
 
 export function resolveSnapshotAnswerMentioned(
@@ -254,15 +298,11 @@ export function resolveSnapshotAnswerMentioned(
  * checked (no stored answer text and no stored verdict). A reader that
  * compares two answers (a change alert) needs that distinction, because an
  * unchecked answer read as "not mentioned" would report a lost mention that
- * was never observed. The project's names and domains are resolved once.
+ * was never observed. The project's names and domains are compiled once.
  */
 export function snapshotMentionObserver(project: SnapshotVisibilityProject): (snapshot: SnapshotMentionInput) => boolean | null {
-  let terms: MentionTerms | null = null
-  const resolveTerms = () => (terms ??= mentionTerms(project))
-  return snapshot => {
-    if (!snapshot.answerText && typeof snapshot.answerMentioned !== 'boolean') return null
-    return mentionResult(snapshot, resolveTerms).mentioned
-  }
+  const resolver = compileSnapshotMentionResolver(project)
+  return snapshot => resolver.observe(snapshot)
 }
 
 export function resolveSnapshotVisibilityState(
