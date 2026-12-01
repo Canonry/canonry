@@ -3,6 +3,7 @@ import {
   shareOfVoiceLabel,
   shareOfVoiceReason,
   type VisibilityStatsDto,
+  type VisibilityStatsByTopic,
   type VisibilityStatsCounts,
   type VisibilityCompareDto,
   isVisibilityCompareClassMetric,
@@ -20,9 +21,12 @@ export interface VisibilityStatsOptions {
   until?: string
   month?: string
   lastRuns?: number
-  byProvider?: boolean
+  /** `provider` (per-engine breakdown) or `topic` (one row per query topic). */
+  groupBy?: 'provider' | 'topic'
+  /** A topic name or id, or "Unassigned": narrows every figure to its current queries. */
+  topic?: string
   shareOfVoice?: boolean
-  /** Which query class share of voice covers. Defaults to `non-brand` server-side. */
+  /** Which query class share of voice and the by-topic rows cover. Defaults to `non-brand` server-side. */
   queryClass?: 'branded' | 'non-brand'
   format?: string
 }
@@ -35,15 +39,21 @@ export async function showVisibilityStats(project: string, opts: VisibilityStats
     until: opts.until,
     month: opts.month,
     lastRuns: opts.lastRuns,
-    groupBy: opts.byProvider ? 'provider' : undefined,
+    groupBy: opts.groupBy,
     shareOfVoice: opts.shareOfVoice,
     queryClass: opts.queryClass,
+    topic: opts.topic,
   })
 
   if (opts.format === 'jsonl') {
-    // Primary collection = per-query rows. Stamp the project + window context
-    // each row loses by leaving the envelope.
-    emitJsonl(data.queries.map((q) => ({ project: data.project, runCount: data.window.runCount, ...q })))
+    // Primary collection = per-query rows, or the topic rows when grouped by
+    // topic. Stamp the context each row loses by leaving the envelope.
+    if (data.byTopic) {
+      const { membership, queryClass } = data.byTopic
+      emitJsonl(data.byTopic.rows.map((row) => ({ project: data.project, runCount: data.window.runCount, membership, queryClass, ...row })))
+      return
+    }
+    emitJsonl(data.queries.map((q) => ({ project: data.project, runCount: data.window.runCount, ...(data.topic ? { topic: data.topic.name } : {}), ...q })))
     return
   }
   if (opts.format === 'json') {
@@ -194,6 +204,39 @@ function mentionedCell(c: VisibilityStatsCounts): string {
   return `${c.mentioned}/${c.checked}`
 }
 
+/** The class a by-topic table covers, printed with the numbers so it is never implied. */
+function topicScopeLabel(queryClass: VisibilityStatsByTopic['queryClass']): string {
+  return queryClass === 'pooled' ? 'pooled queries · classification unavailable' : `${queryClass} queries`
+}
+
+function printByTopic(byTopic: VisibilityStatsByTopic): void {
+  console.log(`By topic (${topicScopeLabel(byTopic.queryClass)} · current membership: each topic's history is how the queries in it now performed)`)
+  const otherClass = byTopic.rows.reduce((sum, row) => sum + row.otherClassQueryCount, 0)
+  if (byTopic.queryClass !== 'pooled' && otherClass > 0) {
+    const other = byTopic.queryClass === 'non-brand' ? 'branded' : 'non-brand'
+    console.log(`  ${otherClass} ${other} quer${otherClass === 1 ? 'y' : 'ies'} left out on purpose; re-run with --query-class ${other} for those`)
+  }
+  console.log('')
+  // An empty Unassigned row is noise in the table; JSON keeps it.
+  const rows = byTopic.rows.filter(row => row.topicId !== null || row.queryCount > 0 || row.otherClassQueryCount > 0)
+  const lines = rows.flatMap((row) => [
+    { label: row.name, queries: String(row.queryCount), answers: String(row.total), cited: citedCell(row), citedPct: formatPercent(row.citedRate), ment: mentionedCell(row), mentPct: formatPercent(row.mentionRate) },
+    ...row.providers.map((p) => ({ label: `  ${p.provider}`, queries: '', answers: String(p.total), cited: citedCell(p), citedPct: formatPercent(p.citedRate), ment: mentionedCell(p), mentPct: formatPercent(p.mentionRate) })),
+  ])
+  const width = (pick: (line: (typeof lines)[number]) => string, head: string) => Math.max(head.length, ...lines.map(line => pick(line).length))
+  const lw = width(l => l.label, 'Topic')
+  const qw = width(l => l.queries, 'Queries')
+  const aw = width(l => l.answers, 'Answers')
+  const cw = width(l => l.cited, 'Cited')
+  const mw = width(l => l.ment, 'Mentioned')
+  const header = ['Topic'.padEnd(lw), 'Queries'.padStart(qw), 'Answers'.padStart(aw), 'Cited'.padEnd(cw), 'Cited%'.padStart(7), 'Mentioned'.padEnd(mw), 'Ment%'.padStart(7)].join('  ')
+  console.log(header)
+  console.log('─'.repeat(header.length))
+  for (const l of lines) {
+    console.log([l.label.padEnd(lw), l.queries.padStart(qw), l.answers.padStart(aw), l.cited.padEnd(cw), l.citedPct.padStart(7), l.ment.padEnd(mw), l.mentPct.padStart(7)].join('  '))
+  }
+}
+
 function printVisibilityStats(data: VisibilityStatsDto): void {
   const w = data.window
   const windowParts: string[] = [`${w.runCount} run(s)`]
@@ -203,8 +246,15 @@ function printVisibilityStats(data: VisibilityStatsDto): void {
 
   console.log('Visibility stats (cited = source list, mentioned = answer text)')
   console.log(`Window: ${windowParts.join(' · ')}`)
+  if (data.topic) console.log(`Topic: ${data.topic.name} (its current queries only)`)
   console.log('Cited = cited/measured snapshots (n/m: the engine returns no sources) · Mentioned = mentioned/checked (checked excludes "not checked")')
   console.log('')
+
+  if (data.byTopic) {
+    printByTopic(data.byTopic)
+    printShareOfVoice(data.shareOfVoice)
+    return
+  }
 
   if (data.queries.length === 0) {
     console.log('No answer-visibility snapshots in this window — run a sweep first (canonry run <project>).')
@@ -288,7 +338,10 @@ function printVisibilityStats(data: VisibilityStatsDto): void {
     }
   }
 
-  const sov = data.shareOfVoice
+  printShareOfVoice(data.shareOfVoice)
+}
+
+function printShareOfVoice(sov: VisibilityStatsDto['shareOfVoice']): void {
   if (sov) {
     console.log('')
     const pctStr = sov.availability !== undefined ? shareOfVoiceLabel(sov.percent, sov) : sov.percent !== null

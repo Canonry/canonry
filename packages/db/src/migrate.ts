@@ -5719,6 +5719,36 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE projects ADD COLUMN social_platforms TEXT NOT NULL DEFAULT '[]'`,
     ],
   },
+  {
+    version: 227,
+    name: 'query-topics',
+    // Operator-chosen topics for a Simple project's tracked queries. Membership
+    // is keyed by normalized query text, not by the query row, so a query
+    // removed and added again keeps its topic and topic writes never touch
+    // `queries`. Existing projects start with no topics: every query reads as
+    // Unassigned.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS query_topics (
+        id          TEXT PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name        TEXT NOT NULL,
+        name_key    TEXT NOT NULL,
+        description TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_query_topics_project_name ON query_topics(project_id, name_key)`,
+      `CREATE TABLE IF NOT EXISTS query_topic_members (
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        query_key   TEXT NOT NULL,
+        topic_id    TEXT NOT NULL REFERENCES query_topics(id) ON DELETE CASCADE,
+        created_at  TEXT NOT NULL,
+        PRIMARY KEY (project_id, query_key)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_query_topic_members_topic ON query_topic_members(topic_id)`,
+    ],
+  },
 ]
 
 /** v222: the hourly tables holding a hosted browser agent's hours, counted or judged likely fake. */

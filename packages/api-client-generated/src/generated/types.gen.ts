@@ -3123,6 +3123,29 @@ export type ApplyPreviewDto = {
             markets?: Array<string>;
         }>;
     };
+    topics: {
+        managed: boolean;
+        added: Array<string>;
+        removed: Array<string>;
+        changed: Array<{
+            name: string;
+            before: {
+                name: string;
+                description: string | null;
+                sortOrder: number;
+            };
+            after: {
+                name: string;
+                description: string | null;
+                sortOrder: number;
+            };
+        }>;
+        assignments: Array<{
+            query: string;
+            from: string | null;
+            to: string | null;
+        }>;
+    };
     schedule: {
         managed: boolean;
         action: 'create' | 'update' | 'delete' | 'none';
@@ -14606,6 +14629,11 @@ export type ProjectConfig = {
         language: string;
         queries?: Array<string>;
         keywords?: Array<string>;
+        topics?: Array<{
+            name: string;
+            description?: string;
+            queries?: Array<string>;
+        }>;
         competitors?: Array<string | {
             domain: string;
             /**
@@ -14691,6 +14719,11 @@ export type ProjectConfigExport = {
         language: string;
         queries: Array<string>;
         keywords?: Array<string>;
+        topics?: Array<{
+            name: string;
+            description?: string;
+            queries: Array<string>;
+        }>;
         competitors: Array<string | {
             domain: string;
             /**
@@ -16318,6 +16351,71 @@ export type QueryDto = {
 export type QueryGenerateResponse = {
     queries: Array<string>;
     provider: string;
+};
+
+export type QueryTopicAssignmentsRequest = {
+    topic: string | null;
+    queries: Array<string>;
+};
+
+export type QueryTopicAssignmentsResultDto = {
+    project: string;
+    topic: {
+        id: string;
+        name: string;
+    } | null;
+    changed: Array<{
+        query: string;
+        from: {
+            id: string;
+            name: string;
+        } | null;
+    }>;
+    unchanged: Array<string>;
+};
+
+export type QueryTopicCreateRequest = {
+    name: string;
+    description?: string;
+};
+
+export type QueryTopicDeleteResultDto = {
+    project: string;
+    deleted: {
+        id: string;
+        name: string;
+    };
+    unassigned: Array<string>;
+};
+
+export type QueryTopicDto = {
+    id: string;
+    name: string;
+    description: string | null;
+    sortOrder: number;
+    queries: Array<string>;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type QueryTopicListDto = {
+    project: string;
+    topics: Array<{
+        id: string;
+        name: string;
+        description: string | null;
+        sortOrder: number;
+        queries: Array<string>;
+        createdAt: string;
+        updatedAt: string;
+    }>;
+    unassigned: Array<string>;
+};
+
+export type QueryTopicUpdateRequest = {
+    name?: string;
+    description?: string | null;
+    sortOrder?: number;
 };
 
 export type ReferralAssessment = {
@@ -20270,7 +20368,12 @@ export type VisibilityCompareDto = {
 
 export type VisibilityStatsDto = {
     project: string;
-    groupBy?: 'provider';
+    groupBy?: 'provider' | 'topic';
+    topic?: {
+        topicId: string | null;
+        name: string;
+        membership: 'current';
+    };
     window: {
         since: string | null;
         until: string | null;
@@ -20367,6 +20470,39 @@ export type VisibilityStatsDto = {
         perCompetitor: Array<{
             domain: string;
             mentions: number;
+        }>;
+    };
+    byTopic?: {
+        membership: 'current';
+        queryClass: 'branded' | 'non-brand' | 'pooled';
+        rows: Array<{
+            total: number;
+            citationNotMeasured: number;
+            checked: number;
+            mentioned: number;
+            cited: number;
+            mentionRate: number | null;
+            citedRate: number | null;
+            topicId: string | null;
+            name: string;
+            queryCount: number;
+            otherClassQueryCount: number;
+            citationMeasured: number;
+            firstObserved: string | null;
+            lastObserved: string | null;
+            providers: Array<{
+                total: number;
+                citationNotMeasured: number;
+                checked: number;
+                mentioned: number;
+                cited: number;
+                mentionRate: number | null;
+                citedRate: number | null;
+                provider: string;
+                firstObserved: string;
+                lastObserved: string;
+                citationMeasured: number;
+            }>;
         }>;
     };
 };
@@ -26607,6 +26743,184 @@ export type PostApiV1ProjectsByNameKeywordsGenerateResponses = {
 
 export type PostApiV1ProjectsByNameKeywordsGenerateResponse = PostApiV1ProjectsByNameKeywordsGenerateResponses[keyof PostApiV1ProjectsByNameKeywordsGenerateResponses];
 
+export type GetApiV1ProjectsByNameTopicsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/topics';
+};
+
+export type GetApiV1ProjectsByNameTopicsErrors = {
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameTopicsError = GetApiV1ProjectsByNameTopicsErrors[keyof GetApiV1ProjectsByNameTopicsErrors];
+
+export type GetApiV1ProjectsByNameTopicsResponses = {
+    /**
+     * Query topics returned.
+     */
+    200: QueryTopicListDto;
+};
+
+export type GetApiV1ProjectsByNameTopicsResponse = GetApiV1ProjectsByNameTopicsResponses[keyof GetApiV1ProjectsByNameTopicsResponses];
+
+export type PostApiV1ProjectsByNameTopicsData = {
+    body: QueryTopicCreateRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/topics';
+};
+
+export type PostApiV1ProjectsByNameTopicsErrors = {
+    /**
+     * Invalid topic, or an Advanced portfolio.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * A topic with that name already exists.
+     */
+    409: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameTopicsError = PostApiV1ProjectsByNameTopicsErrors[keyof PostApiV1ProjectsByNameTopicsErrors];
+
+export type PostApiV1ProjectsByNameTopicsResponses = {
+    /**
+     * Query topic created.
+     */
+    201: QueryTopicDto;
+};
+
+export type PostApiV1ProjectsByNameTopicsResponse = PostApiV1ProjectsByNameTopicsResponses[keyof PostApiV1ProjectsByNameTopicsResponses];
+
+export type DeleteApiV1ProjectsByNameTopicsByTopicData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Topic id, or its name (case and spacing ignored; URL-encode spaces).
+         */
+        topic: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/topics/{topic}';
+};
+
+export type DeleteApiV1ProjectsByNameTopicsByTopicErrors = {
+    /**
+     * Project or topic not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameTopicsByTopicError = DeleteApiV1ProjectsByNameTopicsByTopicErrors[keyof DeleteApiV1ProjectsByNameTopicsByTopicErrors];
+
+export type DeleteApiV1ProjectsByNameTopicsByTopicResponses = {
+    /**
+     * Query topic deleted.
+     */
+    200: QueryTopicDeleteResultDto;
+};
+
+export type DeleteApiV1ProjectsByNameTopicsByTopicResponse = DeleteApiV1ProjectsByNameTopicsByTopicResponses[keyof DeleteApiV1ProjectsByNameTopicsByTopicResponses];
+
+export type PatchApiV1ProjectsByNameTopicsByTopicData = {
+    body: QueryTopicUpdateRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Topic id, or its name (case and spacing ignored; URL-encode spaces).
+         */
+        topic: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/topics/{topic}';
+};
+
+export type PatchApiV1ProjectsByNameTopicsByTopicErrors = {
+    /**
+     * Invalid topic update, or an Advanced portfolio.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or topic not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * Another topic already has that name.
+     */
+    409: ErrorEnvelope;
+};
+
+export type PatchApiV1ProjectsByNameTopicsByTopicError = PatchApiV1ProjectsByNameTopicsByTopicErrors[keyof PatchApiV1ProjectsByNameTopicsByTopicErrors];
+
+export type PatchApiV1ProjectsByNameTopicsByTopicResponses = {
+    /**
+     * Query topic updated.
+     */
+    200: QueryTopicDto;
+};
+
+export type PatchApiV1ProjectsByNameTopicsByTopicResponse = PatchApiV1ProjectsByNameTopicsByTopicResponses[keyof PatchApiV1ProjectsByNameTopicsByTopicResponses];
+
+export type PutApiV1ProjectsByNameTopicAssignmentsData = {
+    body: QueryTopicAssignmentsRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/topic-assignments';
+};
+
+export type PutApiV1ProjectsByNameTopicAssignmentsErrors = {
+    /**
+     * Invalid request, an untracked query, or an Advanced portfolio.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or topic not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PutApiV1ProjectsByNameTopicAssignmentsError = PutApiV1ProjectsByNameTopicAssignmentsErrors[keyof PutApiV1ProjectsByNameTopicAssignmentsErrors];
+
+export type PutApiV1ProjectsByNameTopicAssignmentsResponses = {
+    /**
+     * Topic assignments set.
+     */
+    200: QueryTopicAssignmentsResultDto;
+};
+
+export type PutApiV1ProjectsByNameTopicAssignmentsResponse = PutApiV1ProjectsByNameTopicAssignmentsResponses[keyof PutApiV1ProjectsByNameTopicAssignmentsResponses];
+
 export type DeleteApiV1ProjectsByNameCompetitorsData = {
     body: {
         competitors: Array<string>;
@@ -27984,9 +28298,9 @@ export type GetApiV1ProjectsByNameVisibilityStatsData = {
          */
         lastRuns?: number;
         /**
-         * Set to "provider" to include a per-provider breakdown whose counts sum to the pooled counts.
+         * Set to "provider" to include a per-provider breakdown whose counts sum to the pooled counts, or to "topic" for `byTopic`: mention and citation counts per query topic (current membership), in one query class, with per-engine counts in each row. Topics are for Simple projects only.
          */
-        groupBy?: 'provider';
+        groupBy?: 'provider' | 'topic';
         /**
          * Aggregate a single calendar month (YYYY-MM), expanded to that month's inclusive UTC bounds. Mutually exclusive with "since"/"until"/"lastRuns".
          */
@@ -27996,20 +28310,24 @@ export type GetApiV1ProjectsByNameVisibilityStatsData = {
          */
         shareOfVoice?: '1';
         /**
-         * Which query class `shareOfVoice` covers. Defaults to `non-brand`: a branded query names the project, so it is mentioned on nearly all of them and a competitor structurally cannot be, and one shared denominator would report brand recall as category placement. Never pooled across classes.
+         * Which query class `shareOfVoice` and `byTopic` cover. Defaults to `non-brand`: a branded query names the project, so it is mentioned on nearly all of them and a competitor structurally cannot be, and one shared denominator would report brand recall as category placement. Never pooled across classes; a project with no usable brand name reports `pooled`.
          */
         queryClass?: 'branded' | 'non-brand';
+        /**
+         * Narrow every figure (totals, query rows, share of voice, byTopic) to one topic's current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. The response echoes it as `topic`. Simple projects only.
+         */
+        topic?: string;
     };
     url: '/api/v1/projects/{name}/visibility-stats';
 };
 
 export type GetApiV1ProjectsByNameVisibilityStatsErrors = {
     /**
-     * Invalid query parameters.
+     * Invalid query parameters, or a topic read on an Advanced portfolio.
      */
     400: ErrorEnvelope;
     /**
-     * Project not found.
+     * Project or topic not found.
      */
     404: ErrorEnvelope;
 };

@@ -1,4 +1,5 @@
 import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
+import { queryTopicDescriptionSchema, queryTopicNameSchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
@@ -987,6 +988,25 @@ const keywordGenerateInputSchema = z.object({
 const competitorsInputSchema = z.object({
   project: projectNameSchema,
   request: competitorBatchRequestSchema,
+})
+const topicRefSchema = z.string().min(1).describe('The topic\'s id, or its name (case and spacing ignored).')
+const topicsCreateInputSchema = z.object({
+  project: projectNameSchema,
+  name: queryTopicNameSchema.describe('Topic name, unique per project (case and spacing ignored). "Unassigned" is reserved.'),
+  description: queryTopicDescriptionSchema.optional().describe('Optional description.'),
+})
+const topicsUpdateInputSchema = z.object({
+  project: projectNameSchema,
+  topic: topicRefSchema,
+  name: queryTopicNameSchema.optional().describe('New name.'),
+  description: queryTopicDescriptionSchema.nullable().optional().describe('New description; null or blank clears it.'),
+  sortOrder: z.number().int().min(0).optional().describe('Position in topic lists (ascending).'),
+})
+const topicsDeleteInputSchema = z.object({ project: projectNameSchema, topic: topicRefSchema })
+const topicsAssignInputSchema = z.object({
+  project: projectNameSchema,
+  topic: topicRefSchema.nullable().describe('The topic to put the queries in (id or name), or null to return them to Unassigned.'),
+  queries: z.array(z.string().min(1)).min(1).describe('Tracked queries, matched by text (case and surrounding whitespace ignored).'),
 })
 const competitorsAddInputSchema = z.object({
   project: projectNameSchema,
@@ -2305,7 +2325,7 @@ const rawCanonryMcpTools = [
     name: 'canonry_visibility_stats',
     title: 'Get aggregated mention/citation stats',
     description:
-      'Per-query mention (answer-text) and citation (source-list) counts WITH a sample size, pooled across many answer-visibility runs (probe-excluded) — the data to compute a confidence-aware (Wilson) proportion or detect drift without fetching every run. Tri-state aware: `checked` (the n for the mention proportion) counts only snapshots where answerMentioned was recorded; `null` ("not checked") is excluded, never counted as not-mentioned. Returns per-query `total`/`checked`/`mentioned`/`cited` + derived `mentionRate` (mentioned/checked) and `citedRate` (cited over the answers whose sources were checked: `total` minus `citationNotMeasured`, the answers of an engine that returns no sources; null when none), `firstObserved`/`lastObserved`, and pooled `totals`. Window with `since`/`until` (ISO), `lastRuns`, or `month=YYYY-MM` (mutually exclusive); with none set, EVERY completed/partial run is pooled (`window.runCount` says how many) — pass `lastRuns` for a recent sample. Set `groupBy=provider` for a per-provider breakdown whose counts sum to the pooled counts (`groupBy` is omitted from the response otherwise). Set `shareOfVoice=true` for brand-mention share with explicit basis, availability, and reason. Tracked competitors are exclusive when configured; otherwise 3 stored direct competitors must each have 3 answer mentions. Raw names and platforms are excluded. Advanced portfolios use frozen assignments across all markets; Simple sites use the same attributed snapshot set — scoped to NON-BRAND queries by default, because a branded query names the project (it is mentioned on nearly all of them and a competitor cannot be), so a pooled figure reports brand recall as category placement. Pass `queryClass="branded"` for the recall figure; the response echoes which class it served.',
+      'Per-query mention (answer-text) and citation (source-list) counts WITH a sample size, pooled across many answer-visibility runs (probe-excluded) — the data to compute a confidence-aware (Wilson) proportion or detect drift without fetching every run. Tri-state aware: `checked` (the n for the mention proportion) counts only snapshots where answerMentioned was recorded; `null` ("not checked") is excluded, never counted as not-mentioned. Returns per-query `total`/`checked`/`mentioned`/`cited` + derived `mentionRate` (mentioned/checked) and `citedRate` (cited over the answers whose sources were checked: `total` minus `citationNotMeasured`, the answers of an engine that returns no sources; null when none), `firstObserved`/`lastObserved`, and pooled `totals`. Window with `since`/`until` (ISO), `lastRuns`, or `month=YYYY-MM` (mutually exclusive); with none set, EVERY completed/partial run is pooled (`window.runCount` says how many) — pass `lastRuns` for a recent sample. Set `groupBy=provider` for a per-provider breakdown whose counts sum to the pooled counts (`groupBy` is omitted from the response otherwise). Set `shareOfVoice=true` for brand-mention share with explicit basis, availability, and reason. Tracked competitors are exclusive when configured; otherwise 3 stored direct competitors must each have 3 answer mentions. Raw names and platforms are excluded. Advanced portfolios use frozen assignments across all markets; Simple sites use the same attributed snapshot set — scoped to NON-BRAND queries by default, because a branded query names the project (it is mentioned on nearly all of them and a competitor cannot be), so a pooled figure reports brand recall as category placement. Pass `queryClass="branded"` for the recall figure; the response echoes which class it served. Set `groupBy=topic` for `byTopic`: one row per query topic plus an Unassigned row, read through CURRENT membership (`membership: "current"`, so a topic\'s history is how the queries in it now performed), in ONE query class (`queryClass`, non-brand by default; `pooled` only when the project has no usable brand name), each row with `queryCount`, answers (`total`), mention (`mentioned` of `checked`) and citation (`cited` of `citationMeasured`) as separate signals, and per-engine `providers`; the rows sum to `byQueryClass` for that class. `topic` (a topic name or id, or "Unassigned") narrows every figure to that topic\'s current queries. Topics are for Simple projects only.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: z.object({
@@ -2314,9 +2334,10 @@ const rawCanonryMcpTools = [
       until: z.string().optional().describe('Inclusive upper bound on run createdAt (ISO 8601). A date-only value (YYYY-MM-DD) covers the whole UTC day (through 23:59:59.999). Mutually exclusive with lastRuns/month.'),
       lastRuns: z.number().int().positive().optional().describe('Aggregate only the most recent N answer-visibility runs. Mutually exclusive with since/until/month.'),
       month: z.string().optional().describe('Aggregate one calendar month (YYYY-MM), expanded to that month\'s inclusive UTC bounds. Mutually exclusive with since/until/lastRuns.'),
-      groupBy: z.enum(['provider']).optional().describe('Set to "provider" for a per-provider breakdown.'),
+      groupBy: z.enum(['provider', 'topic']).optional().describe('"provider" for a per-provider breakdown; "topic" for byTopic, one row per query topic with per-engine counts.'),
       shareOfVoice: z.boolean().optional().describe('Include brand-mention share with tracked/observed basis and availability across the same window (non-brand queries unless queryClass says otherwise).'),
-      queryClass: z.enum(['branded', 'non-brand']).optional().describe('Query class for shareOfVoice. Defaults to non-brand. There is no "all": branded and non-brand never share a denominator. It does not filter the counts: `totals` pools both classes, and `byQueryClass` (plus `queryClass` on each query) carries the split.'),
+      queryClass: z.enum(['branded', 'non-brand']).optional().describe('Query class for shareOfVoice and byTopic. Defaults to non-brand. There is no "all": branded and non-brand never share a denominator. It does not filter the per-query counts: `totals` pools both classes, and `byQueryClass` (plus `queryClass` on each query) carries the split.'),
+      topic: z.string().min(1).optional().describe('Narrow every figure to one topic\'s current queries: its name or id, or "Unassigned".'),
     }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/visibility-stats'],
@@ -2329,6 +2350,7 @@ const rawCanonryMcpTools = [
         month: input.month,
         shareOfVoice: input.shareOfVoice,
         queryClass: input.queryClass,
+        topic: input.topic,
       }),
   }),
   defineTool({
@@ -2471,6 +2493,17 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/keywords'],
     handler: (client, input) => client.listKeywords(input.project),
+  }),
+  defineTool({
+    name: 'canonry_topics_list',
+    title: 'List query topics',
+    description: 'List a project\'s query topics (operator-chosen groups of tracked queries) in display order, each with the tracked queries in it now, plus the tracked queries with no topic (`unassigned`). A query belongs to at most one topic, and topics are manual: nothing assigns one automatically. For mention and citation rates per topic, call canonry_visibility_stats with groupBy "topic". Simple projects only.',
+    access: 'read',
+    tier: 'setup',
+    inputSchema: projectInputSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/topics'],
+    handler: (client, input) => client.listQueryTopics(input.project),
   }),
   defineTool({
     name: 'canonry_competitors_list',
@@ -4365,6 +4398,54 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['DELETE /api/v1/projects/{name}/competitors'],
     handler: (client, input) => client.deleteCompetitors(input.project, uniqueStrings(input.request.competitors)),
+  }),
+  defineTool({
+    name: 'canonry_topics_create',
+    title: 'Create a query topic',
+    description: 'Create one query topic (an operator-chosen group of tracked queries), placed after the existing ones. It starts empty: put queries in it with canonry_topics_assign. Names are unique per project (case and spacing ignored); "Unassigned" is reserved. Simple projects only (refused on a published Advanced plan).',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsCreateInputSchema,
+    annotations: writeAnnotations({ idempotentHint: false, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/topics'],
+    handler: (client, input) => client.createQueryTopic(input.project, { name: input.name, ...(input.description !== undefined ? { description: input.description } : {}) }),
+  }),
+  defineTool({
+    name: 'canonry_topics_update',
+    title: 'Update a query topic',
+    description: 'Rename, describe or reorder one query topic. Its queries and their history are untouched; an unchanged topic writes nothing. Simple projects only.',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsUpdateInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['PATCH /api/v1/projects/{name}/topics/{topic}'],
+    handler: (client, input) => client.updateQueryTopic(input.project, input.topic, {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_topics_delete',
+    title: 'Delete a query topic',
+    description: 'Delete one query topic. Its queries return to Unassigned; no query, answer or history is deleted. Returns the queries it held.',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsDeleteInputSchema,
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/topics/{topic}'],
+    handler: (client, input) => client.deleteQueryTopic(input.project, input.topic),
+  }),
+  defineTool({
+    name: 'canonry_topics_assign',
+    title: 'Set the topic of tracked queries',
+    description: 'Put tracked queries into one topic, or back to Unassigned with topic null. A query already in another topic moves, since a query belongs to at most one. Queries are matched by text (case and surrounding whitespace ignored); an untracked query is refused, so add it first. Idempotent: queries already where the request puts them come back in `unchanged`. Never changes a query or its history. Simple projects only.',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsAssignInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['PUT /api/v1/projects/{name}/topic-assignments'],
+    handler: (client, input) => client.setQueryTopicAssignments(input.project, input.topic, uniqueStrings(input.queries)),
   }),
   defineTool({
     name: 'canonry_schedule_set',

@@ -34,6 +34,7 @@ import {
 import type { CompetitorAliasRejection, CompetitorAutoAliasDrop, CompetitorAutoAliasMode, ConfigNotification, LocationContext, MeasurementConfig, ProjectConfigExport, ProjectCreateRequest, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap, ProviderModels } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope, requireSecretExportScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
+import { exportConfigTopics } from './query-topics.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { competitorIdentityChanged, competitorIdentityColumns, competitorNames, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
@@ -837,6 +838,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
       project.qualifiedAliases,
       competitorNames(comps),
     ).value
+    const exportedTopics = exportConfigTopics(app.db, project.id)
 
     const config: ProjectConfigExport = {
       apiVersion: 'canonry/v1',
@@ -854,6 +856,8 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
         country: project.country,
         language: project.language,
         queries: qs.map(q => q.query),
+        // Only when the project has topics, so an export without them is unchanged.
+        ...(exportedTopics ? { topics: exportedTopics } : {}),
         // A competitor with curated aliases exports as `{ domain, aliases }`,
         // so export -> apply round-trips them; one without stays a bare
         // domain, so an alias-free export is unchanged.

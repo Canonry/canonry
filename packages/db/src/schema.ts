@@ -83,6 +83,42 @@ export const queries = sqliteTable('queries', {
   uniqueIndex('idx_queries_project_query').on(table.projectId, table.query),
 ])
 
+/**
+ * Operator-chosen topics that group a Simple project's tracked queries
+ * (`query_topic_members` holds which query is in which). Manual only: nothing
+ * assigns a topic automatically. `nameKey` is `normalizeIdentityText(name)`, so
+ * names are unique per project without regard to case or spacing.
+ */
+export const queryTopics = sqliteTable('query_topics', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  nameKey: text('name_key').notNull(),
+  description: text('description'),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_query_topics_project_name').on(table.projectId, table.nameKey),
+])
+
+/**
+ * Which topic each query belongs to: at most one per query. Keyed by
+ * `normalizeQueryText(query)`, the identity `query_basket_versions` uses, not
+ * by the query row, so a query removed and added again keeps its topic and no
+ * topic write ever touches a `queries` row. Deleting a topic deletes its rows
+ * here, which returns its queries to Unassigned; no answer is touched.
+ */
+export const queryTopicMembers = sqliteTable('query_topic_members', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  queryKey: text('query_key').notNull(),
+  topicId: text('topic_id').notNull().references(() => queryTopics.id, { onDelete: 'cascade' }),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.queryKey] }),
+  index('idx_query_topic_members_topic').on(table.topicId),
+])
+
 export const competitors = sqliteTable('competitors', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),

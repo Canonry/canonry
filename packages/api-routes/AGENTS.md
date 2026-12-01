@@ -24,6 +24,7 @@ Every API operation carries `x-canonry-access` metadata and responses expose the
 | `src/project-setup.ts` | `GET /projects/:name/setup`, the first-run setup tracker (see "Project setup read") |
 | `src/run-query-counts.ts` | `summarizeRunQueryCounts` / `readRunAnswerSignals`: a run's observed query counts, pooled and by class, shared by the run detail and the setup read |
 | `src/query-replace.ts` | `replaceProjectQueries`, the declarative tracked-query replace (see "Declarative query replacement") |
+| `src/query-topics.ts` | Query topics: list/create/update/delete routes, `PUT /topic-assignments`, `syncConfigTopics` for `spec.topics`, and `readQueryTopicMembership`, the current-membership read the by-topic visibility read uses (see "Query topics") |
 | `src/competitor-writes.ts` | The one path that adds competitors or changes their curated aliases: `planCompetitorSet` / `syncCompetitorSet` (see "Competitor aliases") |
 | `src/competitor-auto-aliases.ts` | Answer-derived competitor aliases over stored answers: the bounded scan, dry run and apply (see "Competitor aliases") |
 | `src/competitor-suggestions.ts` | Read-only candidate ranking from stored answer and source evidence; awaits the yielding intelligence builder and route-owned claimed alias set |
@@ -530,11 +531,21 @@ Locations are project-scoped via `spec.locations` and `spec.defaultLocation`. Ru
 
 `spec.queries` (and its legacy `keywords` alias) is declarative WHEN PRESENT: the tracked basket is replaced to match it, and an explicit empty list clears it. A spec that OMITS the field leaves the tracked basket untouched, so a config converge that only manages providers/locations/metadata cannot wipe live queries (that wipe hit a control plane's boot-time re-apply mid-sweep, 2026-08-29).
 
+`spec.topics` follows the same rule: present converges the project's topics (by name, case and spacing ignored, keeping ids) and every tracked query's topic to the list, `[]` clears them, and absent leaves them alone. It runs after the queries are replaced and checks every topic query against the resulting set (`findConfigTopicProblems`; the schema checks it against `spec.queries` when present). It never touches a query row. See "Query topics".
+
 `spec.siteAuditMaxPages` (the Agent Readiness page budget for scans that set none, 1 to 50,000) follows the same rule: present sets it, `null` resets it to the full site, absent keeps the stored value. `spec.siteAuditDomains` (owned domains every scan covers besides the main domain) too: present sets it exactly and must name only owned domains, at most 20 (`requireSiteAuditDomains` in contracts, a 400 naming each refused domain; the run route uses it for `sites`), absent keeps the stored list less any domain the write stops owning; `resolveSiteAuditDomains` stores bare hosts and drops the main domain. The same rules hold on project POST, PUT and PATCH, and the run route applies them to a request's `sites`. Project `PUT` keeps an omitted value too, because the dashboard and CLI resend the whole project. A new project (POST, PUT create, or apply) starts at the given value or `null`. Project reads and the apply response always carry it (`null` = full site); export emits it only when non-null.
 
 Notification entries in an exported config carry their stable `id` and a `redacted://host/id` URL. Apply matches those entries by ID and preserves the stored webhook secret, source, enabled state and creation time. An unmatched redacted ID fails before any write. Export includes real webhook URLs only with the explicit `includeSecrets=true` query and administrator or wildcard authority; MCP never exposes that query.
 
 Multiple projects can be defined in one file using `---` document separators. Apply with `canonry apply <file...>` (accepts multiple files) or `POST /api/v1/apply`. Applied project YAML is declarative input; runtime project/run data lives in the DB, while local authentication credentials live in `~/.canonry/config.yaml`.
+
+### Query topics
+
+`src/query-topics.ts`. Operator-chosen groups of a Simple project's tracked queries, manual only (`packages/contracts/src/query-topics.ts` holds the rules).
+
+- A query belongs to at most one topic. Membership (`query_topic_members`) is keyed by `normalizeQueryText`, not the query row, so a query removed and added again keeps its topic, and topic writes (routes and apply) never touch `queries`. A member whose query is not tracked is dormant: every read starts from the tracked queries.
+- Writes are Simple-only (`assertTopicsSupported`, keyed on `hasActiveMeasurementPlan`): create, update, assign, `spec.topics` and the by-topic read refuse a published Advanced plan with a 400. List and delete still work there, and export leaves `spec.topics` out so the export still applies. Advanced topics belong on plan query patterns.
+- `GET /visibility-stats?groupBy=topic` adds `byTopic`: one row per topic plus an `Unassigned` row, read through CURRENT membership (`membership: 'current'`), in ONE class: the requested `queryClass`, non-brand by default, or `pooled` only when `projectQueryClassifier(project)` is null. The rows partition that class, so they sum to `byQueryClass` (tested against a recomputation by hand from stored rows in `test/visibility-stats-topics.test.ts`). `topic=<name|id|Unassigned>` narrows the whole read, share of voice included, to that topic's current queries; it is identity for the response, and the read reuses no work.
 
 ### Schedules
 
@@ -571,6 +582,7 @@ One row per (project, kind), where kind ∈ {answer-visibility, traffic-sync, gb
   - Window via `since`/`until` (ISO), `lastRuns`, or `month=YYYY-MM` (mutually exclusive).
   - `shareOfVoice=1` adds pooled project-vs-tracked-competitor brand-mention share via `buildMentionShare` (opt-in — answer text is loaded only on that path).
   - Pure, testable `computeVisibilityStats` + the route.
+  - `groupBy=topic` and `topic=` read query topics through current membership, one class at a time (see "Query topics").
   - It also hosts `GET /projects/:name/visibility-compare?from=YYYY-MM&to=YYYY-MM` — statistically honest month-over-month AEO comparison (share-of-voice-led + drift-robust, per-snapshot K-invariant rates, common query+provider basket, Wilson intervals, CI-overlap `verdict`, `modelChanges` diff of the configured model id); the calc is the pure `computeVisibilityCompare` in `src/visibility-compare.ts`.
 - `src/visibility-compare.ts`: pure `computeVisibilityCompare` (no DB/clock; the `gbp-summary.ts` precedent) — the month-over-month engine behind `GET /visibility-compare`.
   - It restricts to the query+provider basket present in BOTH months, pools per-snapshot rates (K-invariant), and computes named + cited share of voice (SoV cancels engine drift so it carries the directional call).

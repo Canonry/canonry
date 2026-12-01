@@ -98,8 +98,77 @@ export const visibilityStatsWindowSchema = z.object({
 })
 export type VisibilityStatsWindow = z.infer<typeof visibilityStatsWindowSchema>
 
-export const visibilityStatsGroupBySchema = z.enum(['provider'])
+/** `provider`: per-engine breakdowns. `topic`: one row per query topic (`byTopic`). */
+export const visibilityStatsGroupBySchema = z.enum(['provider', 'topic'])
 export type VisibilityStatsGroupBy = z.infer<typeof visibilityStatsGroupBySchema>
+
+/**
+ * The class a by-topic figure covers: the requested `queryClass` (non-brand by
+ * default), or `pooled` when the project has no usable brand name to classify
+ * by. Branded and non-brand answers never share a denominator.
+ */
+export const visibilityStatsTopicQueryClassSchema = z.enum(['branded', 'non-brand', 'pooled'])
+export type VisibilityStatsTopicQueryClass = z.infer<typeof visibilityStatsTopicQueryClassSchema>
+
+/** One engine's counts inside a by-topic row. */
+export const visibilityStatsTopicProviderSchema = visibilityStatsProviderEntrySchema.extend({
+  /** `total - citationNotMeasured`: the denominator of `citedRate` (its numerator is `cited`). */
+  citationMeasured: z.number().int(),
+})
+export type VisibilityStatsTopicProvider = z.infer<typeof visibilityStatsTopicProviderSchema>
+
+/**
+ * One by-topic row: the answers to one topic's CURRENT tracked queries in the
+ * class scope, or the `Unassigned` row for tracked queries with no topic.
+ * Mention and citation are separate signals, each with its numerator and
+ * denominator: `mentionRate = mentioned / checked` (a not-checked answer is in
+ * neither), `citedRate = cited / citationMeasured` (an answer from an engine
+ * that returns no sources is in neither). The rows partition the scope, so
+ * they sum to `byQueryClass` for that class (`totals` when pooled).
+ */
+export const visibilityStatsTopicRowSchema = visibilityStatsCountsSchema.extend({
+  /** The topic's id; `null` on the `Unassigned` row. */
+  topicId: z.string().nullable(),
+  /** The topic's name, or `Unassigned`. */
+  name: z.string(),
+  /** Tracked queries in this row now that are in the class scope: the queries these counts cover. */
+  queryCount: z.number().int(),
+  /** Tracked queries in this row now that are in the other class, left out of these counts on purpose. */
+  otherClassQueryCount: z.number().int(),
+  /** `total - citationNotMeasured`: the denominator of `citedRate` (its numerator is `cited`). */
+  citationMeasured: z.number().int(),
+  /** Earliest answer counted here (ISO 8601); `null` when the window holds none. */
+  firstObserved: z.string().nullable(),
+  /** Latest answer counted here (ISO 8601); `null` when the window holds none. */
+  lastObserved: z.string().nullable(),
+  /** Per-engine counts, by provider name; they sum to this row. An engine with no answer here is absent. */
+  providers: z.array(visibilityStatsTopicProviderSchema),
+})
+export type VisibilityStatsTopicRow = z.infer<typeof visibilityStatsTopicRowSchema>
+
+export const visibilityStatsByTopicSchema = z.object({
+  /**
+   * Always `current`: every window is read through each topic's queries as
+   * they are NOW, so a topic's history is how today's members performed, and a
+   * query moved between topics carries its whole history with it.
+   */
+  membership: z.literal('current'),
+  /** The class every row covers. */
+  queryClass: visibilityStatsTopicQueryClassSchema,
+  /** Topics in their display order, then the `Unassigned` row. */
+  rows: z.array(visibilityStatsTopicRowSchema),
+})
+export type VisibilityStatsByTopic = z.infer<typeof visibilityStatsByTopicSchema>
+
+/** The topic a read was narrowed to (`topic=`). */
+export const visibilityStatsTopicFilterSchema = z.object({
+  /** The topic's id; `null` when the read covers the Unassigned queries. */
+  topicId: z.string().nullable(),
+  name: z.string(),
+  /** Always `current`: the filter selects the topic's queries as they are now. */
+  membership: z.literal('current'),
+})
+export type VisibilityStatsTopicFilter = z.infer<typeof visibilityStatsTopicFilterSchema>
 
 /** One competitor's pooled brand-mention count within the window. */
 export const visibilityStatsShareCompetitorSchema = z.object({
@@ -152,12 +221,16 @@ export type VisibilityStatsShareOfVoice = z.infer<typeof visibilityStatsShareOfV
 export const visibilityStatsDtoSchema = z.object({
   project: z.string(),
   /**
-   * `'provider'` when a per-provider breakdown was requested; OMITTED otherwise
-   * (absent = no breakdown). Optional rather than nullable so the generated SDK
-   * types it `groupBy?: 'provider'` — hey-api drops `null` on a single-value
-   * nullable enum, which would mistype the no-breakdown (common) case.
+   * The breakdown requested (`provider` or `topic`); OMITTED when none was
+   * (absent = no breakdown). Optional rather than nullable: hey-api drops
+   * `null` from a nullable enum, which would mistype the common case.
    */
   groupBy: visibilityStatsGroupBySchema.optional(),
+  /**
+   * Present when the read was narrowed to one topic (`topic=`): every count,
+   * row and share of voice below covers that topic's current queries only.
+   */
+  topic: visibilityStatsTopicFilterSchema.optional(),
   window: visibilityStatsWindowSchema,
   /** Pooled counts across every tracked query in the window, branded and non-brand together. */
   totals: visibilityStatsCountsSchema,
@@ -165,7 +238,7 @@ export const visibilityStatsDtoSchema = z.object({
    * `totals` split by each query's class. Branded and non-brand answers never
    * share a rate, so compare these, not `totals`. `unclassified` holds queries
    * with no single class. `queryClass` does not change it: that parameter
-   * scopes share of voice only.
+   * scopes share of voice and `byTopic` only.
    */
   byQueryClass: z.object({
     branded: visibilityStatsCountsSchema,
@@ -181,6 +254,12 @@ export const visibilityStatsDtoSchema = z.object({
   queries: z.array(visibilityStatsQueryEntrySchema),
   /** Share of voice vs tracked competitors, non-brand queries by default — present only when `shareOfVoice=1` was requested. */
   shareOfVoice: visibilityStatsShareOfVoiceSchema.optional(),
+  /**
+   * Mention and citation counts per query topic, in one query class
+   * (non-brand by default, `queryClass` to change it) — present only when
+   * `groupBy=topic`. Simple projects only.
+   */
+  byTopic: visibilityStatsByTopicSchema.optional(),
 })
 export type VisibilityStatsDto = z.infer<typeof visibilityStatsDtoSchema>
 

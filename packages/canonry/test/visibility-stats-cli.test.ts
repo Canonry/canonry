@@ -130,7 +130,7 @@ describe('showVisibilityStats', () => {
   })
 
   it('passes since/until/lastRuns/groupBy through to the client', async () => {
-    await showVisibilityStats('acme', { since: '2026-06-01', byProvider: true, format: 'json' })
+    await showVisibilityStats('acme', { since: '2026-06-01', groupBy: 'provider', format: 'json' })
     expect(mockGetVisibilityStats).toHaveBeenCalledWith('acme', {
       since: '2026-06-01',
       until: undefined,
