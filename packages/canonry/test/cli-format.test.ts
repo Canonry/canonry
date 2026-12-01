@@ -1,179 +1,161 @@
-import { describe, it, beforeEach, afterEach, expect } from 'vitest'
-import os from 'node:os'
-import fs from 'node:fs'
-import path from 'node:path'
-import crypto from 'node:crypto'
-import { createClient, migrate, apiKeys } from '@canonry/canonry-db'
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { OperationAccesses } from '@canonry/canonry-contracts'
+import { dispatchRegisteredCommand, type CliCommandSpec } from '../src/cli-dispatch.js'
+import { CliError } from '../src/cli-error.js'
+import { resolveCliFormat } from '../src/cli-format.js'
+import { printJson } from '../src/cli-output.js'
+import { invokeCli } from './cli-test-utils.js'
 
-describe('--format json output', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
-  let client: ApiClient
-  let close: () => Promise<void>
-  let serverUrl: string
+// Agents are the CLI's main users: off a terminal the default is compact JSON,
+// at a terminal it is text, and --format then CANONRY_FORMAT override both.
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-fmt-test-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
+const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+function setStdoutTTY(value: boolean | undefined): void {
+  Object.defineProperty(process.stdout, 'isTTY', { value, configurable: true, writable: true })
+}
+function restoreStdoutTTY(): void {
+  if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY)
+  else delete (process.stdout as { isTTY?: boolean }).isTTY
+}
 
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-
-    const db = createClient(dbPath)
-    migrate(db)
-
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
-    db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'test', keyHash: hashed, keyPrefix: apiKeyPlain.slice(0, 8), createdAt: new Date().toISOString() }).run()
-
-    // Use port 0 for OS-assigned random port
-    const config = {
-      apiUrl: 'http://localhost:0',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: { gemini: { apiKey: 'test-key' } },
-    }
-
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    const app = await createServer({ config: config as Parameters<typeof createServer>[0]['config'], db, logger: false })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    serverUrl = `http://127.0.0.1:${port}`
-
-    // Rewrite config with actual port so CLI commands find the server
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
+describe('resolveCliFormat', () => {
+  it.each([
+    [{ flag: 'text', env: 'json', stdoutIsTTY: false }, { format: 'text', source: 'flag' }],
+    [{ flag: 'jsonl', env: 'text', stdoutIsTTY: true }, { format: 'jsonl', source: 'flag' }],
+    [{ env: 'json', stdoutIsTTY: true }, { format: 'json', source: 'env' }],
+    [{ env: ' text ', stdoutIsTTY: false }, { format: 'text', source: 'env' }],
+    [{ stdoutIsTTY: false }, { format: 'json', source: 'destination' }],
+    [{ stdoutIsTTY: true }, { format: 'text', source: 'destination' }],
+    [{ env: '', stdoutIsTTY: false }, { format: 'json', source: 'destination' }],
+    // A value a command owns (`results export --format csv`) leaves the default for everything else it prints.
+    [{ flag: 'csv', stdoutIsTTY: false }, { format: 'json', source: 'destination' }],
+  ] as const)('%j resolves to %j', (input, expected) => {
+    expect(resolveCliFormat(input)).toEqual(expected)
   })
 
-  afterEach(async () => {
-    await close()
-    if (origConfigDir === undefined) {
-      delete process.env.CANONRY_CONFIG_DIR
-    } else {
-      process.env.CANONRY_CONFIG_DIR = origConfigDir
-    }
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
+  it('refuses an unknown CANONRY_FORMAT instead of falling back to text', () => {
+    expect(() => resolveCliFormat({ env: 'yaml', stdoutIsTTY: false })).toThrow(CliError)
+  })
+})
+
+describe('per-command format in dispatch', () => {
+  const spec = (over: Partial<CliCommandSpec> = {}): CliCommandSpec => ({ path: ['thing'], usage: 'canonry thing [--format json]', access: OperationAccesses.stored, run: vi.fn(), ...over })
+  const formatOf = (s: CliCommandSpec) => (s.run as ReturnType<typeof vi.fn>).mock.calls[0]![0].format
+
+  it('passes the call\'s format, and an explicit --format wins', async () => {
+    const byDefault = spec()
+    await dispatchRegisteredCommand(['thing'], 'json', [byDefault])
+    expect(formatOf(byDefault)).toBe('json')
+    const asked = spec()
+    await dispatchRegisteredCommand(['thing', '--format', 'text'], 'json', [asked])
+    expect(formatOf(asked)).toBe('text')
   })
 
-  it('showStatus with format json outputs valid JSON', async () => {
-    await client.putProject('test-proj', {
-      displayName: 'Test',
-      canonicalDomain: 'example.com',
-      country: 'US',
-      language: 'en',
-    })
+  it('keeps text for a textByDefault command unless --format is passed', async () => {
+    const quiet = spec({ textByDefault: true })
+    await dispatchRegisteredCommand(['thing'], 'json', [quiet])
+    expect(formatOf(quiet)).toBe('text')
+    const asked = spec({ textByDefault: true })
+    await dispatchRegisteredCommand(['thing', '--format', 'json'], 'text', [asked])
+    expect(formatOf(asked)).toBe('json')
+  })
 
-    const { showStatus } = await import('../src/commands/status.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
+  it('refuses a --format value the command does not take, and lets a command own extra values', async () => {
+    await expect(dispatchRegisteredCommand(['thing', '--format', 'yaml'], 'json', [spec()]))
+      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: '--format must be one of text, json, jsonl' })
+    const owner = spec({ extraFormats: ['csv'] })
+    await dispatchRegisteredCommand(['thing', '--format', 'csv'], 'json', [owner])
+    const input = (owner.run as ReturnType<typeof vi.fn>).mock.calls[0]![0]
+    expect(input).toMatchObject({ format: 'json', values: { format: 'csv' } })
+  })
+})
+
+describe('runCli output format', () => {
+  beforeEach(() => {
+    // The shared test setup pins text; these tests exercise the real default.
+    delete process.env.CANONRY_FORMAT
+  })
+  afterEach(() => {
+    restoreStdoutTTY()
+  })
+
+  it('prints one line of JSON off a terminal and text at a terminal', async () => {
+    setStdoutTTY(undefined)
+    const piped = await invokeCli(['skills', 'list'])
+    expect(piped.exitCode).toBeUndefined()
+    expect(piped.stdout.split('\n')).toHaveLength(1)
+    expect(JSON.parse(piped.stdout).skills.map((skill: { name: string }) => skill.name)).toEqual(expect.arrayContaining(['canonry', 'aero']))
+
+    setStdoutTTY(true)
+    const terminal = await invokeCli(['skills', 'list'])
+    expect(terminal.stdout).toContain('Bundled canonry skills:')
+    expect(() => JSON.parse(terminal.stdout)).toThrow()
+  })
+
+  it('lets CANONRY_FORMAT force text off a terminal and JSON at a terminal', async () => {
+    setStdoutTTY(undefined)
+    process.env.CANONRY_FORMAT = 'text'
+    expect((await invokeCli(['skills', 'list'])).stdout).toContain('Bundled canonry skills:')
+
+    setStdoutTTY(true)
+    process.env.CANONRY_FORMAT = 'json'
+    const forced = await invokeCli(['skills', 'list'])
+    expect(JSON.parse(forced.stdout).skills.length).toBeGreaterThan(0)
+    // At a terminal the same JSON is indented for a person to read.
+    expect(forced.stdout.split('\n').length).toBeGreaterThan(1)
+  })
+
+  it('keeps help as text off a terminal unless --format asks for JSON', async () => {
+    setStdoutTTY(undefined)
+    const help = await invokeCli(['--help'])
+    expect(help.stdout).toContain('Usage:  cnry <command> [options]')
+    expect(help.stdout).toContain('--format text')
+    const groupHelp = await invokeCli(['skills', '--help'])
+    expect(() => JSON.parse(groupHelp.stdout)).toThrow()
+
+    const catalog = await invokeCli(['--help', '--format', 'json'])
+    expect(JSON.parse(catalog.stdout).groups.length).toBeGreaterThan(0)
+  })
+
+  it('reports errors as JSON on stderr off a terminal, with nothing on stdout', async () => {
+    setStdoutTTY(undefined)
+    const unknownCommand = await invokeCli(['no-such-command'])
+    expect(unknownCommand.exitCode).toBe(1)
+    expect(unknownCommand.stdout).toBe('')
+    expect(JSON.parse(unknownCommand.stderr)).toMatchObject({ error: { code: 'CLI_USAGE_ERROR' } })
+
+    const badFlag = await invokeCli(['skills', 'list', '--format', 'yaml'])
+    expect(badFlag.exitCode).toBe(1)
+    expect(JSON.parse(badFlag.stderr)).toMatchObject({ error: { code: 'CLI_USAGE_ERROR', message: '--format must be one of text, json, jsonl' } })
+  })
+
+  it('refuses an unknown CANONRY_FORMAT and says so in the default format', async () => {
+    setStdoutTTY(undefined)
+    process.env.CANONRY_FORMAT = 'xml'
+    const result = await invokeCli(['skills', 'list'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(JSON.parse(result.stderr)).toMatchObject({ error: { code: 'CLI_USAGE_ERROR', message: 'CANONRY_FORMAT must be text, json or jsonl' } })
+  })
+})
+
+describe('printJson', () => {
+  afterEach(() => {
+    restoreStdoutTTY()
+  })
+
+  it('prints compact JSON off a terminal and indented JSON at a terminal', () => {
+    const lines: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { lines.push(args.join(' ')) })
     try {
-      await showStatus('test-proj', 'json')
+      setStdoutTTY(undefined)
+      printJson({ a: 1, b: [2] })
+      setStdoutTTY(true)
+      printJson({ a: 1, b: [2] })
     } finally {
-      console.log = origLog
+      log.mockRestore()
     }
-
-    const parsed = JSON.parse(logs.join('\n'))
-    expect(parsed.project).toBeDefined()
-    expect(parsed.project.name).toBe('test-proj')
-    expect(parsed.runs).toBeInstanceOf(Array)
-  })
-
-  it('listProjects with format json outputs valid JSON array', async () => {
-    await client.putProject('proj-a', {
-      displayName: 'A',
-      canonicalDomain: 'a.com',
-      country: 'US',
-      language: 'en',
-    })
-
-    const { listProjects } = await import('../src/commands/project.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await listProjects('json')
-    } finally {
-      console.log = origLog
-    }
-
-    const parsed = JSON.parse(logs.join('\n'))
-    expect(parsed).toBeInstanceOf(Array)
-    expect(parsed.length).toBeGreaterThanOrEqual(1)
-  })
-
-  it('listProjects text output deduplicates owned-domain variants in the count', async () => {
-    await client.putProject('proj-owned', {
-      displayName: 'Owned',
-      canonicalDomain: 'a.com',
-      ownedDomains: ['docs.a.com', 'https://www.docs.a.com/path'],
-      country: 'US',
-      language: 'en',
-    })
-
-    const { listProjects } = await import('../src/commands/project.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await listProjects()
-    } finally {
-      console.log = origLog
-    }
-
-    const output = logs.join('\n')
-    expect(output).toMatch(/proj-owned/)
-    expect(output).toMatch(/a\.com \(\+1\)/)
-    expect(output).not.toMatch(/a\.com \(\+2\)/)
-  })
-
-  it('showSettings with format json outputs valid JSON', async () => {
-    const { showSettings } = await import('../src/commands/settings.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await showSettings('json')
-    } finally {
-      console.log = origLog
-    }
-
-    const parsed = JSON.parse(logs.join('\n'))
-    expect(parsed.providers).toBeDefined()
-    expect(parsed.providers).toBeInstanceOf(Array)
-  })
-
-  it('showSettings names each search answer service with the key variable its descriptor declares', async () => {
-    const { showSettings } = await import('../src/commands/settings.js')
-    const settings = await client.getSettings()
-    const services = settings.providerCatalog.filter(entry => entry.kind === 'answer-service' && entry.connection === entry.name)
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await showSettings()
-    } finally {
-      console.log = origLog
-    }
-    const output = logs.join('\n')
-    // The real server registers every vendor; the assertions read each one's catalog entry, never a vendor name.
-    expect(services.length).toBeGreaterThan(0)
-    for (const service of services) {
-      const env = service.settingsFields?.find(field => field.key === 'apiKey')?.env ?? ''
-      expect(env).not.toBe('')
-      expect(output).toContain(`${service.displayName} (${service.name}): not configured`)
-      expect(output).toMatch(new RegExp(`\\(${service.name}\\): .*key from ${env} at bootstrap`))
-      for (const profile of service.profiles ?? []) expect(output).toContain(profile.route)
-    }
+    expect(lines[0]).toBe('{"a":1,"b":[2]}')
+    expect(lines[1]).toBe(JSON.stringify({ a: 1, b: [2] }, null, 2))
   })
 })

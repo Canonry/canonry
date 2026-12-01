@@ -1,6 +1,6 @@
 import { CitationStates, citationStateToCited, isCitationStateMeasured, type CitationState } from '@canonry/canonry-contracts'
 import { createApiClient, type TimelineDto } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 type EvidenceJsonEntry = TimelineDto & {
   /** The latest run's citation: null when no answer carried sources (not measured). */
@@ -32,7 +32,7 @@ export async function showEvidence(project: string, format?: string): Promise<vo
       ...entry,
       cited: latestCited(entry),
     }))
-    console.log(JSON.stringify(enriched, null, 2))
+    printJson(enriched)
     return
   } else if (format === 'jsonl') {
     // One self-contained record per tracked query. Each line carries `project`

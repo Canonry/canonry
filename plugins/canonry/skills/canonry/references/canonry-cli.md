@@ -2046,9 +2046,11 @@ cnry agent detach <project> --format json              # JSON output
 
 Every command takes `--format`:
 
-- **`text`** (default) — human-readable, decorated. Not a stable parse target.
-- **`json`** — one pretty-printed JSON document (the full envelope). Stable contract.
+- **`json`** — one JSON document (the full envelope). Stable contract. **The default when stdout is not a terminal** (an agent's shell tool, a pipe, a script), printed compact on one line; at a terminal it is indented.
 - **`jsonl`** — newline-delimited JSON: the command's **primary collection**, one self-contained record per line. The agent-friendly machine format — no envelope key to guess (`.checks` vs `.results` vs `.rows`), no `jq` flattening, greppable line by line.
+- **`text`** — human-readable, decorated. **The default at a terminal.** Not a stable parse target.
+
+`--format` always wins. Without it, `CANONRY_FORMAT=json|jsonl|text` sets the format (an unknown value is a usage error), for example to get JSON from an agent that runs commands inside a terminal. Errors follow the same format: in `json`/`jsonl` they go to stderr as `{"error":{"code","message","details"}}` and stdout stays empty. Exceptions that print text unless `--format` is passed: help (`--help --format json` prints the command catalog), `init` (it may read piped answers), `serve` and `demo` (startup banner with the one-time setup link), `export` (a YAML config) and `mcp config` (a paste-ready snippet). `results export` keeps `--format json|csv` for the file it writes; its receipt follows the output default.
 
 **Update notice.** When a newer canonry is published, the CLI writes one line to **stderr** before the command runs (stdout is never touched): `[canonry] UPDATE_AVAILABLE: ...` in text mode, or `{"notice":{"code":"UPDATE_AVAILABLE","current":"…","latest":"…","installMethod":"npm|homebrew|docker","upgradeCommand":"…","url":"…"}}` with `--format json|jsonl`. Tell the operator, or run the `upgradeCommand` (it already matches how canonry was installed) and restart `canonry serve`. `cnry doctor --check canonry.version.current` reports the same for the running server (`version.outdated` warns). Silence with `CANONRY_DISABLE_UPDATE_CHECK=1`. Over MCP the same notice arrives in the initialize instructions and as `updateAvailable` in `canonry_help`.
 

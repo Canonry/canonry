@@ -3,6 +3,7 @@ import { anyUsersExist } from '@canonry/canonry-api-routes'
 import { createClient } from '@canonry/canonry-db'
 import { clearDashboardPassword, loadConfigRaw } from '../config.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 /**
  * Whether this install signs in with named accounts, which replace the shared
@@ -50,13 +51,13 @@ export async function resetDashboardPassword(opts: { format?: string }): Promise
   const nextSteps = nextStepsFor(cleared, namedAccounts)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       reset: cleared,
       configPath,
       restartRequired: cleared && !namedAccounts,
       namedAccounts,
       nextSteps,
-    }, null, 2))
+    })
     return
   }
 

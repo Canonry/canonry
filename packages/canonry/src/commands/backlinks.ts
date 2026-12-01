@@ -12,7 +12,7 @@ import type {
 } from '@canonry/canonry-contracts'
 import { BacklinkSources, CcReleaseSyncStatuses, RunStatuses, backlinkSourceSchema, formatPercent, formatRunErrorOneLine } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 
 // Parses the `--source` flag into a typed BacklinkSource. Returns undefined
@@ -36,10 +36,6 @@ function getClient() {
 
 export interface FormatOptions {
   format?: string
-}
-
-function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2))
 }
 
 function formatInstallStatus(status: BacklinksInstallStatusDto): string {

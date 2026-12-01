@@ -204,7 +204,8 @@ describe('Agent Readiness full-crawl CLI', () => {
         format: 'json',
         dryRun: false,
       })
-      expect(log).toHaveBeenCalledWith(JSON.stringify(progress, null, 2))
+      expect(log).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual(progress)
     } finally {
       log.mockRestore()
     }

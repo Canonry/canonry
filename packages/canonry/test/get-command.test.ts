@@ -43,7 +43,10 @@ describe('walkPath', () => {
     const text = await invokeCliRead(['get', 'acme-iq', field, ...(from === 'overview' ? [] : ['--from', from])], payload, expected)
     expect(text.exitCode).toBeUndefined()
     expect(text.stderr).toBe('')
-    expect(text.stdout).toBe(typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : String(value))
+    // Text output of an object is the object as JSON; its layout follows the
+    // destination (printJson), so compare the parsed value.
+    if (typeof value === 'object' && value !== null) expect(JSON.parse(text.stdout)).toEqual(value)
+    else expect(text.stdout).toBe(String(value))
     return value
   }
 

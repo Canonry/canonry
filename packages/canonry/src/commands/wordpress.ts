@@ -11,6 +11,7 @@ import type {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -24,10 +25,6 @@ async function loadYamlModule(): Promise<YamlModule | null> {
   return (await import('yaml' as string).catch(() => null)) as YamlModule | null
 }
 
-
-function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2))
-}
 
 function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): void {
   if (!status) {
@@ -88,7 +85,7 @@ function printSchemaBlocks(blocks: WordpressSchemaBlockDto[]): void {
   console.log(`Detected ${blocks.length} JSON-LD block(s):\n`)
   for (const [index, block] of blocks.entries()) {
     console.log(`  [${index + 1}] ${block.type}`)
-    console.log(JSON.stringify(block.json, null, 2))
+    printJson(block.json)
     if (index < blocks.length - 1) {
       console.log()
     }

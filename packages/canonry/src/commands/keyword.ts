@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -12,11 +12,11 @@ export async function addKeywords(project: string, keywords: string[], format?: 
   await client.appendKeywords(project, keywords)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       keywords,
       addedCount: keywords.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -28,11 +28,11 @@ export async function replaceKeywords(project: string, keywords: string[], forma
   await client.putKeywords(project, keywords)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       keywords,
       replacedCount: keywords.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -47,12 +47,12 @@ export async function removeKeywords(project: string, keywords: string[], format
   await client.deleteKeywords(project, keywords)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       keywords,
       removedKeywords,
       removedCount: removedKeywords.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -68,7 +68,7 @@ export async function listKeywords(project: string, format?: string): Promise<vo
   }>
 
   if (format === 'json') {
-    console.log(JSON.stringify(kws, null, 2))
+    printJson(kws)
     return
   } else if (format === 'jsonl') {
     // One self-contained key phrase per line. Prepend `project` so a line
@@ -110,12 +110,12 @@ export async function importKeywords(project: string, filePath: string, format?:
 
   if (keywords.length === 0) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         project,
         filePath,
         keywords: [],
         importedCount: 0,
-      }, null, 2))
+      })
       return
     }
 
@@ -127,12 +127,12 @@ export async function importKeywords(project: string, filePath: string, format?:
   await client.appendKeywords(project, keywords)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       filePath,
       keywords,
       importedCount: keywords.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -167,13 +167,13 @@ export async function generateKeywords(
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       provider: result.provider,
       keywords: result.keywords,
       generatedCount: result.keywords.length,
       saved,
       savedCount: saved ? result.keywords.length : 0,
-    }, null, 2))
+    })
   }
 }

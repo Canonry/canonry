@@ -22,3 +22,12 @@ export function emitJsonl(records: Iterable<unknown>): void {
   }
   if (out) process.stdout.write(out)
 }
+
+/**
+ * Print one JSON document on stdout: indented at a terminal, compact (one
+ * line) everywhere else. Off a terminal the reader is an agent or a script,
+ * which pays for every byte of indentation and parses either form.
+ */
+export function printJson(value: unknown): void {
+  console.log(JSON.stringify(value, null, process.stdout.isTTY ? 2 : undefined))
+}

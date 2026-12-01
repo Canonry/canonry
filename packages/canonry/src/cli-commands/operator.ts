@@ -49,6 +49,7 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['results', 'export'],
+    extraFormats: ['csv'],
     usage: RESULTS_EXPORT_USAGE,
     options: {
       since: stringOption(),
@@ -61,6 +62,7 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const project = requireProject(input, 'results export', RESULTS_EXPORT_USAGE)
       await exportResults(project, {
         format: parseResultsExportFormat(getString(input.values, 'format')),
+        outputFormat: input.format,
         since: getString(input.values, 'since'),
         until: getString(input.values, 'until'),
         includeProbes: getBoolean(input.values, 'include-probes'),
@@ -142,6 +144,7 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['export'],
+    textByDefault: true,
     usage: 'canonry export <project> [--include-results] [--include-secrets] [--format json]',
     options: {
       'include-results': { type: 'boolean', default: false },

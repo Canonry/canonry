@@ -23,6 +23,7 @@ import { installSkills, type SkillsInstallSummary } from './skills.js'
 import { installMcp, type McpInstallResult } from './mcp.js'
 import { describeError } from '@canonry/canonry-contracts'
 import { installAttribution, recordInstallRef } from '../telemetry-environment.js'
+import { printJson } from '../cli-output.js'
 
 /**
  * Ask for a provider key, offering one the machine ALREADY HAS first.
@@ -124,11 +125,11 @@ export async function initCommand(opts?: InitOptions): Promise<ResolvedAgentLLM 
 
   if (configExists() && !opts?.force) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         initialized: false,
         reason: 'config_exists',
         configPath: getConfigPath(),
-      }, null, 2))
+      })
       return undefined
     }
 
@@ -371,7 +372,7 @@ export async function initCommand(opts?: InitOptions): Promise<ResolvedAgentLLM 
   const nextSteps = buildNextSteps()
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       initialized: true,
       configPath: getConfigPath(),
       databasePath,
@@ -385,7 +386,7 @@ export async function initCommand(opts?: InitOptions): Promise<ResolvedAgentLLM 
       mcpTip,
       primaryNextStep,
       nextSteps,
-    }, null, 2))
+    })
   } else {
     console.log(`\nConfig saved to ${getConfigPath()}`)
     console.log(`Database created at ${databasePath}`)

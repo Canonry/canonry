@@ -4,6 +4,7 @@ import { CliError, isMachineFormat } from '../cli-error.js'
 import { cdpChromeLaunchHint, describeError } from '@canonry/canonry-contracts'
 import { trackCliConnection } from '../cli-connection-telemetry.js'
 import { outcomeFailure } from '../outcome-telemetry.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -33,12 +34,12 @@ export async function cdpConnect(opts: { host?: string; port?: string; format?: 
   trackCliConnection({ integration: 'cdp', action: 'connect', status: 'succeeded' })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       host,
       port,
       endpoint: `ws://${host}:${port}`,
       restartRequired: true,
-    }, null, 2))
+    })
     return
   }
 
@@ -56,7 +57,7 @@ export async function cdpStatus(format?: string): Promise<void> {
     const status = await client.getCdpStatus()
 
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify(status, null, 2))
+      printJson(status)
       return
     }
 
@@ -79,11 +80,11 @@ export async function cdpStatus(format?: string): Promise<void> {
     const msg = describeError(err)
     if (msg.includes('501') || msg.includes('not configured')) {
       if (isMachineFormat(format)) {
-        console.log(JSON.stringify({
+        printJson({
           connected: false,
           endpoint: '',
           targets: [],
-        }, null, 2))
+        })
         return
       }
       console.log('CDP not configured. Run: canonry cdp connect --host <host> --port <port>')
@@ -133,7 +134,7 @@ export async function cdpScreenshot(query: string, opts?: { targets?: string; fo
     const response = await client.cdpScreenshot(query, body.targets as string[] | undefined)
 
     if (isMachineFormat(opts?.format)) {
-      console.log(JSON.stringify(response, null, 2))
+      printJson(response)
       return
     }
 

@@ -14,7 +14,7 @@ import {
 import type { z } from 'zod'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 export interface JourneyWindowOptions {
   since?: string
@@ -61,7 +61,7 @@ export async function journeysSummary(project: string, opts: JourneyWindowOption
   const query = parse(journeySummaryQuerySchema, compact({ since: opts.since, until: opts.until }))
   const result = await createApiClient().journeysSummary(project, query)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`AI visitor journeys for "${project}", first AI visit ${day(result.windowStart)} to ${day(result.windowEnd)}`)
@@ -97,7 +97,7 @@ export async function journeysList(project: string, opts: JourneyListOptions): P
   const result = await createApiClient().journeysList(project, query)
   if (isMachineFormat(opts.format)) {
     if (opts.format === 'jsonl') emitJsonl(result.visitors.map(visitor => ({ project, windowStart: result.windowStart, windowEnd: result.windowEnd, ...visitor })))
-    else console.log(JSON.stringify(result, null, 2))
+    else printJson(result)
     return
   }
   console.log(`AI visitors for "${project}": ${result.visitors.length} of ${result.totalVisitors}, first AI visit ${day(result.windowStart)} to ${day(result.windowEnd)}`)
@@ -117,7 +117,7 @@ export async function journeyShow(project: string, visitorKey: string, opts: { e
   const query = parse(journeyDetailQuerySchema, compact({ events: opts.events, limit: opts.limit, offset: opts.offset }))
   const result = await createApiClient().journeyGet(project, visitorKey, query)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   const { visitor } = result

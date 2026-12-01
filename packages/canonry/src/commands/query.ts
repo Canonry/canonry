@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { reportedQueryClasses, type QueryClass } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -36,12 +36,12 @@ export async function addQueries(project: string, queries: string[], format?: st
   const queryClasses = reportedQueryClasses(queries, await client.appendQueries(project, queries))
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
       addedCount: queries.length,
       queryClasses,
-    }, null, 2))
+    })
     return
   }
 
@@ -63,7 +63,7 @@ export async function replaceQueries(
   if (opts?.dryRun) {
     const preview = await client.previewReplaceQueries(project, queries)
     if (isJson) {
-      console.log(JSON.stringify({ dryRun: true, ...preview }, null, 2))
+      printJson({ dryRun: true, ...preview })
       return
     }
     const { diff, snapshotImpact } = preview
@@ -86,11 +86,11 @@ export async function replaceQueries(
   await client.putQueries(project, queries)
 
   if (isJson) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
       replacedCount: queries.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -105,12 +105,12 @@ export async function removeQueries(project: string, queries: string[], format?:
   await client.deleteQueries(project, queries)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
       removedQueries,
       removedCount: removedQueries.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -122,7 +122,7 @@ export async function listQueries(project: string, format?: string): Promise<voi
   const qs = await client.listQueries(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(qs, null, 2))
+    printJson(qs)
     return
   } else if (format === 'jsonl') {
     // One self-contained query per line. Each line carries `project` so a line
@@ -166,12 +166,12 @@ export async function importQueries(project: string, filePath: string, format?: 
 
   if (queries.length === 0) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         project,
         filePath,
         queries: [],
         importedCount: 0,
-      }, null, 2))
+      })
       return
     }
 
@@ -183,12 +183,12 @@ export async function importQueries(project: string, filePath: string, format?: 
   await client.appendQueries(project, queries)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       filePath,
       queries,
       importedCount: queries.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -223,13 +223,13 @@ export async function generateQueries(
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       provider: result.provider,
       queries: result.queries,
       generatedCount: result.queries.length,
       saved,
       savedCount: saved ? result.queries.length : 0,
-    }, null, 2))
+    })
   }
 }

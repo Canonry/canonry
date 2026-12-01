@@ -16,6 +16,7 @@ import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
 import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError } from './cli-error.js'
 import { accessFilterFromArgs, dispatchRegisteredCommand } from './cli-dispatch.js'
+import { CLI_FORMAT_ENV, destinationFormat, formatFlagValue, isCliOutputFormat, resolveCliFormat } from './cli-format.js'
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
 import { resolveCliAccess } from './cli-access.js'
@@ -30,14 +31,6 @@ import { createRequire } from 'node:module'
 const _require = createRequire(import.meta.url)
 const { version: VERSION } = _require('../package.json') as { version: string }
 
-/** Extract --format flag from args. Returns 'json', 'jsonl', or 'text' (default). */
-function extractFormat(cmdArgs: string[]): CliFormat {
-  const idx = cmdArgs.indexOf('--format')
-  const value = idx !== -1 ? cmdArgs[idx + 1] : cmdArgs.find(arg => arg.startsWith('--format='))?.slice('--format='.length)
-  if (value === 'json') return 'json'
-  if (value === 'jsonl') return 'jsonl'
-  return 'text'
-}
 
 /** Move global flags placed before the command to the position the dispatcher parses. */
 function normalizeLeadingGlobalOptions(args: readonly string[]): string[] {
@@ -152,10 +145,21 @@ function telemetryErrorCode(err: unknown): string {
 export async function runCli(args = process.argv.slice(2)): Promise<number> {
   args = normalizeLeadingGlobalOptions(args)
   const storedOnlyMode = storedOnlyRequested(args)
-  const format = extractFormat(args)
+  // JSON off a terminal, text at one; --format, then CANONRY_FORMAT, override
+  // it (cli-format.ts). Help stays text unless --format asks otherwise.
+  const formatFlag = formatFlagValue(args)
+  const stdoutIsTTY = Boolean(process.stdout.isTTY)
+  let format: CliFormat
+  try {
+    format = resolveCliFormat({ flag: formatFlag, env: process.env[CLI_FORMAT_ENV], stdoutIsTTY }).format
+  } catch (error) {
+    printCliError(error, destinationFormat(stdoutIsTTY).format)
+    return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+  }
+  const helpFormat: CliFormat = isCliOutputFormat(formatFlag) ? formatFlag : 'text'
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     try {
-      printCliCatalog(REGISTERED_CLI_COMMANDS, format, undefined, accessFilterFromArgs(args))
+      printCliCatalog(REGISTERED_CLI_COMMANDS, helpFormat, undefined, accessFilterFromArgs(args))
       return 0
     } catch (error) {
       printCliError(error, format)
@@ -178,7 +182,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   const isHelpRequest = command === 'help' || args.includes('--help') || args.includes('-h')
   if (isHelpRequest) {
     try {
-      if (!await dispatchRegisteredCommand(args, format, REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
+      if (!await dispatchRegisteredCommand(args, helpFormat, REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
       return 0
     } catch (error) {
       printCliError(error, format)
