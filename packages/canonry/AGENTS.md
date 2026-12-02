@@ -229,7 +229,7 @@ Hold the collector response when checking opt-out delivery; an immediate respons
 `src/commands/keys.ts` — API key commands:
 
 - `key list` (table NAME / PREFIX / SCOPES / REACH / CREATED / LAST USED / STATUS, where REACH is `full instance` or the scoped project's name; `--format json|jsonl`)
-- `key create --name <name> [--read-only | --scope <s> ...]` (prints the plaintext key ONCE with a "will not be shown again" warning; JSON mode includes the key; `--read-only` mints `scopes=['read']` and is mutually exclusive with `--scope`)
+- `key create --name <name> [--read-only | --embed | --scope <s> ...]` (prints the plaintext key ONCE with a "will not be shown again" warning; JSON mode includes the key; `--read-only` mints `scopes=['read']` and `--embed` mints a read-only dashboard key with `scopes=['embed']`; both are mutually exclusive with `--scope` and with each other)
 - `key revoke <id>` (confirms revocation)
 - `key whoami` (introspect the CURRENT key — name / scopes / readOnly / reach / status)
 
