@@ -337,6 +337,33 @@ export const runDtoSchema = z.object({
 export type RunDto = z.infer<typeof runDtoSchema>
 
 /**
+ * Dashboard-scoped projection of a run: exactly the fields the project page
+ * reads (`toRunListItem` / `buildProjectCommandCenter` / `latestRunIds` /
+ * `competitorEvidenceRevision`), and nothing else. The raw list stays on the
+ * full-read route: `queries` (the tracked-query texts), measurement
+ * provenance (`measurementPlanVersionId`, `measurementManifest`,
+ * `measurementScope`, `measurementExecutionIdentity`, `dispatchModes`),
+ * `skippedProviders` and `syncSummary` are all withheld here, so a
+ * dashboard-only credential can render the project page without reaching
+ * operator detail. The page filters probe runs client-side, exactly as it
+ * does on the raw list, so probes are included, not hidden server-side.
+ */
+export const runDashboardProjectionDtoSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  kind: runKindSchema,
+  status: runStatusSchema,
+  trigger: runTriggerSchema.default('manual'),
+  location: z.string().nullable().optional(),
+  createdAt: z.string(),
+  startedAt: z.string().nullable().optional(),
+  finishedAt: z.string().nullable().optional(),
+  error: runErrorSchema.nullable().optional(),
+})
+
+export type RunDashboardProjectionDto = z.infer<typeof runDashboardProjectionDtoSchema>
+
+/**
  * Whether the project's next full answer-visibility sweep would be admitted,
  * for a selected provider list. Scheduled sweeps use the schedule's providers
  * when it names some, while manual sweeps use the project's providers. Both
