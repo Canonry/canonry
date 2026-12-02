@@ -141,7 +141,7 @@ import {
   putApiV1AuthChatgptModel,
   postApiV1AuthChatgptDisconnect,
 } from '@canonry/canonry-api-client'
-import type { RunDto, RunDetailDto } from '@canonry/canonry-api-client'
+import type { RunDto, RunDetailDto, RunDashboardProjectionDto } from '@canonry/canonry-api-client'
 export type { ProjectOverviewDto }
 export type { BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto }
 export type { TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse }
@@ -738,6 +738,13 @@ export type ApiProject = ProjectDto
  */
 export type ApiRun = RunDto
 
+/**
+ * Re-export of the generated `RunDashboardProjectionDto`: the project page's
+ * read of a run — the ten fields `buildProjectCommandCenter` renders, and
+ * nothing else. The raw list stays `ApiRun`; the page never sees it.
+ */
+export type ApiRunDashboardProjection = RunDashboardProjectionDto
+
 export interface ApiDiscoveryRunStartResponse {
   runId: string
   sessionId: string
@@ -1108,6 +1115,18 @@ export function setupDashboardPassword(password: string, rootApiKey?: string): P
     method: 'POST',
     body: JSON.stringify({ password }),
     ...(rootApiKey ? { headers: { Authorization: `Bearer ${rootApiKey}` } } : {}),
+  })
+}
+
+/**
+ * First-run setup with the one-time token `canonry serve` prints on the
+ * setup URL (#1176). The token is single-use and only works from a direct
+ * local request; anything else answers 401, and the password form stays.
+ */
+export function setupWithToken(token: string): Promise<ApiSessionState> {
+  return apiFetch('/session/setup-token', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
   })
 }
 
