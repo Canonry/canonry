@@ -103,6 +103,32 @@ describe('operator routes', () => {
   })
 })
 
+// The global gate tells a narrow key what it lacks before the handler runs.
+// Only `config.operatorOnly` lets it say "contact the host operator" instead
+// of "create a key with this scope", so a route that calls requireOperator
+// without declaring it would send a narrow key to make a key that is refused
+// again. Every requireOperator call must sit in a route that declares it.
+describe('operator route declarations', () => {
+  it('declares operatorOnly on every route that calls requireOperator', () => {
+    const srcDir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src')
+    const files = (fs.readdirSync(srcDir, { recursive: true }) as string[]).filter(file => file.endsWith('.ts'))
+    const undeclared: string[] = []
+    let calls = 0
+    for (const file of files) {
+      const source = fs.readFileSync(path.join(srcDir, file), 'utf-8')
+      for (const match of source.matchAll(/\brequireOperator\(request\)/g)) {
+        calls += 1
+        const before = source.slice(0, match.index)
+        const registration = Math.max(...['get', 'post', 'put', 'patch', 'delete'].map(method => before.lastIndexOf(`app.${method}`)))
+        const route = registration < 0 ? '' : before.slice(registration)
+        if (!route.includes('operatorOnly: true')) undeclared.push(`${file}:${before.split('\n').length}`)
+      }
+    }
+    expect(calls).toBeGreaterThanOrEqual(5)
+    expect(undeclared).toEqual([])
+  })
+})
+
 describe('the query workspace carve-out', () => {
   it('names measurement-plan.write, the scope any caller other than an embedded dashboard needs', async () => {
     const { app, key } = buildApp()
