@@ -5,6 +5,7 @@ import path from 'node:path'
 import { describe, it, expect, onTestFinished } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createClient, migrate, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots } from '@canonry/canonry-db'
+import { CitationStates, RetrievalStatuses, RunKinds, RunStatuses, RunTriggers, type RetrievalStatus } from '@canonry/canonry-contracts'
 import { IntelligenceService } from '../src/intelligence-service.js'
 
 function createTempDb(prefix: string) {
@@ -69,7 +70,8 @@ function seedSnapshot(
     answerMentioned?: boolean | null
     answerText?: string | null
     groundingSources?: Array<{ uri: string; title?: string }>
-    retrievalStatus?: 'used' | 'not-applicable'
+    retrievalStatus?: RetrievalStatus
+    location?: string | null
   },
 ) {
   db.insert(querySnapshots).values({
@@ -80,6 +82,7 @@ function seedSnapshot(
     model: 'test-model',
     citationState: citationState as 'cited' | 'not-cited' | 'not-measured',
     retrievalStatus: opts?.retrievalStatus ?? null,
+    ...(opts?.location !== undefined ? { location: opts.location } : {}),
     // Tri-state mention signal. Default null ("not checked") when the caller
     // doesn't specify, mirroring legacy snapshots written before the signal.
     answerMentioned: opts?.answerMentioned ?? null,
@@ -1530,6 +1533,268 @@ describe('IntelligenceService', () => {
       } finally {
         spy.mockRestore()
       }
+    })
+  })
+
+  describe('skipped web searches preserve last eligible baseline (#1161)', () => {
+    function seedLocatedRun(
+      db: ReturnType<typeof createClient>,
+      projectId: string,
+      location: string,
+      finishedAt: string,
+    ): string {
+      const runId = crypto.randomUUID()
+      db.insert(runs).values({
+        id: runId,
+        projectId,
+        kind: RunKinds['answer-visibility'],
+        status: RunStatuses.completed,
+        trigger: RunTriggers.manual,
+        location,
+        createdAt: finishedAt,
+        finishedAt,
+      }).run()
+      return runId
+    }
+
+    it('compares across skipped searches per (query, provider, location), preserves earlier eligible runId, isolates locations, and keeps unmeasured distinct from measured misses', () => {
+      const { db } = createTempDb('intel-not-used-baseline-')
+      const now = new Date().toISOString()
+      const projectId = crypto.randomUUID()
+      db.insert(projects).values({
+        id: projectId,
+        name: 'multi-loc-project',
+        displayName: 'Multi Loc Project',
+        canonicalDomain: 'example.com',
+        country: 'US',
+        language: 'en',
+        providers: ['gemini', 'local'],
+        locations: [
+          { label: 'florida', city: 'Orlando', region: 'Florida', country: 'US' },
+          { label: 'michigan', city: 'Detroit', region: 'Michigan', country: 'US' },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      }).run()
+
+      const qLoss = seedQuery(db, projectId, 'roof repair')
+      const qGain = seedQuery(db, projectId, 'metal roofing')
+      const qUnmeasuredToCited = seedQuery(db, projectId, 'flat roofing')
+      const qCitedToUnmeasured = seedQuery(db, projectId, 'roof coating')
+      const qMichiganLoss = seedQuery(db, projectId, 'commercial roofing')
+
+      // Day 1 (measured baseline)
+      const fl1 = seedLocatedRun(db, projectId, 'florida', '2026-05-01T00:00:00Z')
+      seedSnapshot(db, fl1, qLoss, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'florida',
+      })
+      seedSnapshot(db, fl1, qGain, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses.used, location: 'florida',
+      })
+      // Unmeasured citations (not-measured / Local) must never act as measured misses
+      seedSnapshot(db, fl1, qUnmeasuredToCited, 'gemini', CitationStates['not-measured'], {
+        retrievalStatus: RetrievalStatuses['not-applicable'], location: 'florida',
+      })
+      seedSnapshot(db, fl1, qUnmeasuredToCited, 'local', CitationStates['not-measured'], {
+        retrievalStatus: RetrievalStatuses['not-applicable'], location: 'florida',
+      })
+      seedSnapshot(db, fl1, qCitedToUnmeasured, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'florida',
+      })
+
+      const mi1 = seedLocatedRun(db, projectId, 'michigan', '2026-05-01T01:00:00Z')
+      seedSnapshot(db, mi1, qLoss, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses.used, location: 'michigan',
+      })
+      seedSnapshot(db, mi1, qGain, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'michigan',
+      })
+      seedSnapshot(db, mi1, qMichiganLoss, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'michigan',
+      })
+
+      // Day 2 (skipped search on florida + michigan loss query; other michigan queries stay opposite to florida)
+      const fl2 = seedLocatedRun(db, projectId, 'florida', '2026-05-02T00:00:00Z')
+      seedSnapshot(db, fl2, qLoss, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses['not-used'], location: 'florida',
+      })
+      seedSnapshot(db, fl2, qGain, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses['not-used'], location: 'florida',
+      })
+      seedSnapshot(db, fl2, qUnmeasuredToCited, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses['not-used'], location: 'florida',
+      })
+      seedSnapshot(db, fl2, qCitedToUnmeasured, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses['not-used'], location: 'florida',
+      })
+
+      const mi2 = seedLocatedRun(db, projectId, 'michigan', '2026-05-02T01:00:00Z')
+      seedSnapshot(db, mi2, qLoss, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses['not-used'], location: 'michigan',
+      })
+      seedSnapshot(db, mi2, qGain, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'michigan',
+      })
+      seedSnapshot(db, mi2, qMichiganLoss, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses['not-used'], location: 'michigan',
+      })
+
+      // Day 3 (measured endpoints: florida loses qLoss and gains qGain; unmeasured stays distinct)
+      const fl3 = seedLocatedRun(db, projectId, 'florida', '2026-05-03T00:00:00Z')
+      seedSnapshot(db, fl3, qLoss, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses.used, location: 'florida',
+      })
+      seedSnapshot(db, fl3, qGain, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'florida',
+      })
+      seedSnapshot(db, fl3, qUnmeasuredToCited, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'florida',
+      })
+      seedSnapshot(db, fl3, qCitedToUnmeasured, 'gemini', CitationStates['not-measured'], {
+        retrievalStatus: RetrievalStatuses['not-applicable'], location: 'florida',
+      })
+      seedSnapshot(db, fl3, qCitedToUnmeasured, 'local', CitationStates['not-measured'], {
+        retrievalStatus: RetrievalStatuses['not-applicable'], location: 'florida',
+      })
+
+      const mi3 = seedLocatedRun(db, projectId, 'michigan', '2026-05-03T01:00:00Z')
+      seedSnapshot(db, mi3, qLoss, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses.used, location: 'michigan',
+      })
+      seedSnapshot(db, mi3, qGain, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used, location: 'michigan',
+      })
+      seedSnapshot(db, mi3, qMichiganLoss, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses.used, location: 'michigan',
+      })
+
+      const service = new IntelligenceService(db)
+
+      // Middle skipped-search runs emit no transition insights.
+      const flMiddle = service.analyzeAndPersist(fl2, projectId)
+      expect(flMiddle).not.toBeNull()
+      expect(flMiddle!.regressions).toEqual([])
+      expect(flMiddle!.gains).toEqual([])
+      expect(flMiddle!.firstCitations).toEqual([])
+      expect(flMiddle!.insights).toEqual([])
+      expect(db.select().from(insights).where(eq(insights.runId, fl2)).all()).toEqual([])
+
+      const miMiddle = service.analyzeAndPersist(mi2, projectId)
+      expect(miMiddle).not.toBeNull()
+      expect(miMiddle!.regressions).toEqual([])
+      expect(miMiddle!.gains).toEqual([])
+      expect(db.select().from(insights).where(eq(insights.runId, mi2)).all()).toEqual([])
+
+      // Final Florida run: exactly 1 regression (preserving fl1 as previousRunId)
+      // and exactly 1 gain (+ first-citation). Unmeasured queries emit neither.
+      const flFinal = service.analyzeAndPersist(fl3, projectId)
+      expect(flFinal).not.toBeNull()
+      expect(flFinal!.regressions).toEqual([
+        {
+          query: 'roof repair',
+          provider: 'gemini',
+          previousCitationUrl: 'example.com',
+          currentRunId: fl3,
+          previousRunId: fl1,
+        },
+      ])
+      expect(flFinal!.gains).toEqual([
+        {
+          query: 'metal roofing',
+          provider: 'gemini',
+          citationUrl: 'example.com',
+          snippet: undefined,
+          runId: fl3,
+        },
+      ])
+      expect(flFinal!.firstCitations).toEqual([
+        {
+          query: 'metal roofing',
+          provider: 'gemini',
+          citationUrl: 'example.com',
+          runId: fl3,
+        },
+      ])
+      expect(
+        db.select({ runId: insights.runId, query: insights.query, provider: insights.provider, type: insights.type })
+          .from(insights)
+          .where(eq(insights.runId, fl3))
+          .all(),
+      ).toEqual([
+        { runId: fl3, query: 'roof repair', provider: 'gemini', type: 'regression' },
+        { runId: fl3, query: 'metal roofing', provider: 'gemini', type: 'gain' },
+        { runId: fl3, query: 'metal roofing', provider: 'gemini', type: 'first-citation' },
+      ])
+
+      // Final Michigan run: Florida's changes stay isolated, and Michigan's own
+      // regression across its skipped search preserves mi1 (never fl1 or mi2).
+      const miFinal = service.analyzeAndPersist(mi3, projectId)
+      expect(miFinal).not.toBeNull()
+      expect(miFinal!.regressions).toEqual([
+        {
+          query: 'commercial roofing',
+          provider: 'gemini',
+          previousCitationUrl: 'example.com',
+          currentRunId: mi3,
+          previousRunId: mi1,
+        },
+      ])
+      expect(miFinal!.gains).toEqual([])
+      expect(
+        db.select({ runId: insights.runId, query: insights.query, provider: insights.provider, type: insights.type })
+          .from(insights)
+          .where(eq(insights.runId, mi3))
+          .all(),
+      ).toEqual([
+        { runId: mi3, query: 'commercial roofing', provider: 'gemini', type: 'regression' },
+      ])
+    })
+
+    it('finds the earlier eligible baseline across more than HISTORY_WINDOW_RUNS skipped sweeps in both analyzeAndPersist and backfill', () => {
+      const { db } = createTempDb('intel-not-used-overflow-')
+      const projectId = seedProject(db)
+      const q1 = seedQuery(db, projectId, 'roof repair')
+
+      const run1 = seedRun(db, projectId, RunStatuses.completed, '2026-06-01T00:00:00Z')
+      seedSnapshot(db, run1, q1, 'gemini', CitationStates.cited, {
+        citedDomains: ['example.com'], retrievalStatus: RetrievalStatuses.used,
+      })
+
+      for (let day = 2; day <= 7; day++) {
+        const skippedRun = seedRun(db, projectId, RunStatuses.completed, `2026-06-0${day}T00:00:00Z`)
+        seedSnapshot(db, skippedRun, q1, 'gemini', CitationStates['not-cited'], {
+          retrievalStatus: RetrievalStatuses['not-used'],
+        })
+      }
+
+      const run8 = seedRun(db, projectId, RunStatuses.completed, '2026-06-08T00:00:00Z')
+      seedSnapshot(db, run8, q1, 'gemini', CitationStates['not-cited'], {
+        retrievalStatus: RetrievalStatuses.used,
+      })
+
+      const service = new IntelligenceService(db)
+      const analyzed = service.analyzeAndPersist(run8, projectId)
+      expect(analyzed).not.toBeNull()
+      expect(analyzed!.regressions).toEqual([
+        {
+          query: 'roof repair',
+          provider: 'gemini',
+          previousCitationUrl: 'example.com',
+          currentRunId: run8,
+          previousRunId: run1,
+        },
+      ])
+
+      const backfilled = service.backfill('test-project')
+      expect(backfilled.processed).toBe(8)
+      expect(backfilled.skipped).toBe(0)
+      expect(
+        db.select({ runId: insights.runId, query: insights.query, provider: insights.provider, type: insights.type })
+          .from(insights)
+          .all(),
+      ).toEqual([
+        { runId: run8, query: 'roof repair', provider: 'gemini', type: 'regression' },
+      ])
     })
   })
 })

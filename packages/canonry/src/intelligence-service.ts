@@ -1,7 +1,7 @@
-import { eq, desc, asc, and, ne, or, inArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
+import { eq, desc, asc, and, ne, or, inArray, notInArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpDailyMetrics, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails, parseJsonColumn } from '@canonry/canonry-db'
-import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
+import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, isCitationObservationEligible, selectEligibleBaselineRun, snapshotKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import {
@@ -12,7 +12,7 @@ import {
   readGscQueryDailyRows,
   readLatestGscDataDate,
 } from '@canonry/canonry-api-routes'
-import { CitationStates, RunKinds, RunStatuses, RunTriggers, effectiveDomains, isCitationStateMeasured, readCitationState, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
+import { CitationStates, RetrievalStatuses, RunKinds, RunStatuses, RunTriggers, effectiveDomains, isCitationStateMeasured, readCitationState, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { createLogger } from './logger.js'
 import { pickProjectCitedDomain } from './citation-utils.js'
@@ -218,37 +218,28 @@ export class IntelligenceService {
       return null
     }
 
-    // 4. Build RunData for previous run + history window (oldest → newest,
-    //    ending at current). Kind, location, and measurement scoping all
-    //    happened in SQL above, so the LIMITed page already IS the window: the
-    //    N most recent measured sweeps at this location, current run included.
+    // 4. Build RunData for the history window (oldest → newest, ending at
+    //    current). Kind, location, and measurement scoping all happened in SQL
+    //    above, so the LIMITed page already IS the window: the N most recent
+    //    measured sweeps at this location, current run included.
     const orderedRecent = [...recentRuns].reverse()
     const currentIdx = orderedRecent.findIndex(r => r.id === runId)
-    const previousRunRecord = currentIdx > 0 ? orderedRecent[currentIdx - 1]! : null
-    const previousRun = previousRunRecord
-      ? this.buildRunData(
-        previousRunRecord.id,
-        projectId,
-        previousRunRecord.finishedAt ?? previousRunRecord.createdAt,
-        previousRunRecord.location ?? null,
-        trackedCompetitors,
-      )
-      : null
-
-    const history = orderedRecent
-      .slice(0, currentIdx + 1)
-      .map(r => r.id === runId
-        ? currentRun
-        : this.buildRunData(
+    const priorHistory = currentIdx > 0
+      ? orderedRecent
+        .slice(0, currentIdx)
+        .map(r => this.buildRunData(
           r.id,
           projectId,
           r.finishedAt ?? r.createdAt,
           r.location ?? null,
           trackedCompetitors,
         ))
+      : []
+
+    const history = currentIdx >= 0 ? [...priorHistory, currentRun] : []
 
     // 5. Run analysis — skip transition detection on first run (no baseline to compare)
-    if (!previousRun) {
+    if (priorHistory.length === 0) {
       const result = analyzeRuns(currentRun, currentRun, { trackedCompetitors: trackedCompetitorDomains, history })
       log.info('intelligence.analyzed', {
         runId,
@@ -262,7 +253,23 @@ export class IntelligenceService {
       return result
     }
 
-    const result = analyzeRuns(currentRun, previousRun, { trackedCompetitors: trackedCompetitorDomains, history })
+    // Select the last eligible citation observation per (query, provider,
+    // location) across prior runs so a skipped search (`not-used`) never hides
+    // a subsequent real citation loss or gain (#1161).
+    const baselineRun = this.buildEligibleBaselineRun(
+      currentRun,
+      priorHistory,
+      projectId,
+      trackedCompetitors,
+      orderedRecent.length === HISTORY_WINDOW_RUNS
+        ? {
+            beforeChronology: orderedRecent[0]!.finishedAt ?? orderedRecent[0]!.createdAt,
+            excludeRunIds: orderedRecent.map(r => r.id),
+          }
+        : undefined,
+    )
+
+    const result = analyzeRuns(currentRun, baselineRun, { trackedCompetitors: trackedCompetitorDomains, history })
 
     log.info('intelligence.analyzed', {
       runId,
@@ -543,7 +550,10 @@ export class IntelligenceService {
     runRecord: { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null },
     previousRunRecord: { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null } | null,
     historyRecords?: readonly { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null }[],
-    opts?: { dryRun?: boolean },
+    opts?: {
+      dryRun?: boolean
+      priorRecords?: readonly { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null }[]
+    },
   ): AnalysisResult | null {
     const trackedCompetitors = this.loadTrackedCompetitors(runRecord.projectId)
     const trackedCompetitorDomains = trackedCompetitors.map(competitor => competitor.domain)
@@ -559,16 +569,6 @@ export class IntelligenceService {
       return null
     }
 
-    const previousRun = previousRunRecord
-      ? this.buildRunData(
-        previousRunRecord.id,
-        previousRunRecord.projectId,
-        previousRunRecord.finishedAt ?? previousRunRecord.createdAt,
-        previousRunRecord.location ?? null,
-        trackedCompetitors,
-      )
-      : null
-
     const history = (historyRecords ?? [])
       .map(r => r.id === runRecord.id
         ? currentRun
@@ -581,14 +581,35 @@ export class IntelligenceService {
         ))
 
     // Skip transition detection on first run (no baseline to compare)
-    if (!previousRun) {
+    if (!previousRunRecord) {
       const result = analyzeRuns(currentRun, currentRun, { trackedCompetitors: trackedCompetitorDomains, history })
       const emptyResult = this.emptyAnalysisResult(result)
       if (!opts?.dryRun) this.persistResult(emptyResult, runRecord.id, runRecord.projectId)
       return result
     }
 
-    const result = analyzeRuns(currentRun, previousRun, { trackedCompetitors: trackedCompetitorDomains, history })
+    const priorHistory = history.filter(r => r.runId !== runRecord.id)
+    if (!priorHistory.some(r => r.runId === previousRunRecord.id)) {
+      priorHistory.push(
+        this.buildRunData(
+          previousRunRecord.id,
+          previousRunRecord.projectId,
+          previousRunRecord.finishedAt ?? previousRunRecord.createdAt,
+          previousRunRecord.location ?? null,
+          trackedCompetitors,
+        ),
+      )
+    }
+
+    const baselineRun = this.buildEligibleBaselineFromPriorRecords(
+      currentRun,
+      priorHistory,
+      runRecord.projectId,
+      trackedCompetitors,
+      opts?.priorRecords,
+    )
+
+    const result = analyzeRuns(currentRun, baselineRun, { trackedCompetitors: trackedCompetitorDomains, history })
 
     const tieredResult = this.tierResult(result, runRecord.id, runRecord.projectId)
     if (!opts?.dryRun) this.persistResult(tieredResult, runRecord.id, runRecord.projectId)
@@ -729,8 +750,12 @@ export class IntelligenceService {
       // at the same location up to and including this run.
       const historyStart = Math.max(0, sameLocIdx - (HISTORY_WINDOW_RUNS - 1))
       const historyRecords = sameLocationRuns.slice(historyStart, sameLocIdx + 1)
+      const olderPriorRecords = sameLocationRuns.slice(0, historyStart)
 
-      const result = this.analyzeRunWithPrevious(run, previousRun, historyRecords, { dryRun: isDryRun })
+      const result = this.analyzeRunWithPrevious(run, previousRun, historyRecords, {
+        dryRun: isDryRun,
+        priorRecords: olderPriorRecords,
+      })
 
       if (result) {
         processed++
@@ -762,6 +787,135 @@ export class IntelligenceService {
       }
     }
     return { processed, skipped, totalInsights }
+  }
+
+  /**
+   * Build the per-(query, provider, location) citation baseline for
+   * `currentRun` from `priorHistory`, scanning older analyzable same-location
+   * runs only when eligible keys in `currentRun` still lack a prior eligible
+   * observation within `HISTORY_WINDOW_RUNS`.
+   */
+  private buildEligibleBaselineRun(
+    currentRun: RunData,
+    priorHistory: readonly RunData[],
+    projectId: string,
+    trackedCompetitors: readonly CompetitorIdentityInput[],
+    overflow?: {
+      beforeChronology: string
+      excludeRunIds: readonly string[]
+    },
+  ): RunData {
+    const historyBaseline = selectEligibleBaselineRun(currentRun, priorHistory)
+    const fallbackBaseline = historyBaseline ?? priorHistory[priorHistory.length - 1]!
+
+    if (!overflow) return fallbackBaseline
+
+    const unresolvedKeys = this.unresolvedEligibleKeys(currentRun, fallbackBaseline)
+    if (unresolvedKeys.size === 0) return fallbackBaseline
+
+    const currentLocation = currentRun.location ?? null
+    const olderCandidates = this.db
+      .select({
+        id: runs.id,
+        projectId: runs.projectId,
+        finishedAt: runs.finishedAt,
+        createdAt: runs.createdAt,
+        location: runs.location,
+      })
+      .from(runs)
+      .where(
+        and(
+          ...analyzableRunPredicates(projectId),
+          currentLocation === null ? isNull(runs.location) : eq(runs.location, currentLocation),
+          lte(runChronologyKey, overflow.beforeChronology),
+          overflow.excludeRunIds.length > 0
+            ? notInArray(runs.id, [...overflow.excludeRunIds])
+            : undefined,
+          exists(
+            this.db
+              .select({ one: sql`1` })
+              .from(querySnapshots)
+              .where(
+                and(
+                  eq(querySnapshots.runId, runs.id),
+                  ne(querySnapshots.citationState, CitationStates['not-measured']),
+                  or(
+                    isNull(querySnapshots.retrievalStatus),
+                    ne(querySnapshots.retrievalStatus, RetrievalStatuses['not-used']),
+                  ),
+                ),
+              ),
+          ),
+        ),
+      )
+      .orderBy(desc(runs.finishedAt), desc(runs.createdAt))
+      .all()
+
+    if (olderCandidates.length === 0) return fallbackBaseline
+
+    // `olderCandidates` is newest → oldest; reverse so `buildEligibleBaselineFromPriorRecords`
+    // can walk newest → oldest from the tail consistently with `backfill`.
+    return this.buildEligibleBaselineFromPriorRecords(
+      currentRun,
+      priorHistory,
+      projectId,
+      trackedCompetitors,
+      [...olderCandidates].reverse(),
+    )
+  }
+
+  /**
+   * Like `buildEligibleBaselineRun`, given already-ordered older same-location
+   * run records (oldest → newest) preceding `priorHistory`.
+   */
+  private buildEligibleBaselineFromPriorRecords(
+    currentRun: RunData,
+    priorHistory: readonly RunData[],
+    projectId: string,
+    trackedCompetitors: readonly CompetitorIdentityInput[],
+    olderPriorRecords?: readonly { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null }[],
+  ): RunData {
+    const historyBaseline = selectEligibleBaselineRun(currentRun, priorHistory)
+    const fallbackBaseline = historyBaseline ?? priorHistory[priorHistory.length - 1]!
+
+    if (!olderPriorRecords || olderPriorRecords.length === 0) return fallbackBaseline
+
+    const unresolvedKeys = this.unresolvedEligibleKeys(currentRun, fallbackBaseline)
+    if (unresolvedKeys.size === 0) return fallbackBaseline
+
+    const olderRunsNewestFirst: RunData[] = []
+    for (let i = olderPriorRecords.length - 1; i >= 0 && unresolvedKeys.size > 0; i--) {
+      const candidate = olderPriorRecords[i]!
+      const runData = this.buildRunData(
+        candidate.id,
+        projectId,
+        candidate.finishedAt ?? candidate.createdAt,
+        candidate.location ?? null,
+        trackedCompetitors,
+      )
+      let matched = false
+      for (const snap of runData.snapshots) {
+        if (!isCitationObservationEligible(snap)) continue
+        const key = snapshotKey(snap)
+        if (unresolvedKeys.delete(key)) matched = true
+      }
+      if (matched) olderRunsNewestFirst.push(runData)
+    }
+
+    if (olderRunsNewestFirst.length === 0) return fallbackBaseline
+
+    return selectEligibleBaselineRun(currentRun, [...olderRunsNewestFirst.reverse(), ...priorHistory]) ?? fallbackBaseline
+  }
+
+  private unresolvedEligibleKeys(currentRun: RunData, baseline: RunData): Set<string> {
+    const resolvedKeys = new Set(baseline.snapshots.map(snapshotKey))
+    const unresolvedKeys = new Set<string>()
+    for (const snap of currentRun.snapshots) {
+      if (!isCitationObservationEligible(snap)) continue
+      const key = snapshotKey(snap)
+      if (!resolvedKeys.has(key)) unresolvedKeys.add(key)
+    }
+    return unresolvedKeys
   }
 
   /**
@@ -1167,6 +1321,7 @@ export class IntelligenceService {
         // sources). Cause analysis uses it to name the displacing source
         // when no tracked competitor appears in the response.
         citedDomains: domains,
+        retrievalStatus: r.retrievalStatus,
       })
     }
 

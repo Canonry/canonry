@@ -1,5 +1,5 @@
 import type { RunData, CompetitorChange } from './types.js'
-import { observedKeys } from './observation-coverage.js'
+import { isCitationObservationEligible, observedKeys } from './observation-coverage.js'
 
 interface BuildOptions {
   trackedCompetitors: readonly string[]
@@ -8,6 +8,7 @@ interface BuildOptions {
 function buildCompetitorQueryMap(run: RunData, tracked: Set<string>): Map<string, Set<string>> {
   const result = new Map<string, Set<string>>()
   for (const snap of run.snapshots) {
+    if (!isCitationObservationEligible(snap)) continue
     if (!snap.query || !snap.citedCompetitorDomains || snap.citedCompetitorDomains.length === 0) continue
     for (const domain of snap.citedCompetitorDomains) {
       if (!tracked.has(domain)) continue
@@ -28,6 +29,7 @@ export function detectCompetitorGains(
   previousRun: RunData,
   opts: BuildOptions,
 ): CompetitorChange[] {
+  if ((currentRun.location ?? null) !== (previousRun.location ?? null)) return []
   const tracked = new Set(opts.trackedCompetitors)
   if (tracked.size === 0) return []
 
@@ -59,6 +61,7 @@ export function detectCompetitorLosses(
   previousRun: RunData,
   opts: BuildOptions,
 ): CompetitorChange[] {
+  if ((currentRun.location ?? null) !== (previousRun.location ?? null)) return []
   const tracked = new Set(opts.trackedCompetitors)
   if (tracked.size === 0) return []
 

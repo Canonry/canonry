@@ -1,3 +1,5 @@
+import type { RetrievalStatus } from '@canonry/canonry-contracts'
+
 export interface Snapshot {
   query: string
   provider: string
@@ -43,6 +45,18 @@ export interface Snapshot {
    * "audit who's winning."
    */
   citedDomains?: readonly string[]
+  /**
+   * Whether this answer ran a retrieval step. An answer written without a web
+   * search (`not-used`) cites nothing by construction; it is not an observation
+   * of citation absence or presence (#1161). Null / absent for legacy rows.
+   */
+  retrievalStatus?: RetrievalStatus | null
+  /**
+   * Originating run ID for this snapshot when a baseline `RunData` combines
+   * last-eligible observations across earlier runs. When omitted, detectors
+   * fall back to the containing `RunData.runId`.
+   */
+  runId?: string
 }
 
 export interface RunData {

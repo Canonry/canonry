@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { RetrievalStatuses } from '@canonry/canonry-contracts'
 import { analyzeRuns } from '../src/analyzer.js'
 import type { RunData } from '../src/types.js'
 
@@ -285,5 +286,54 @@ describe('analyzeRuns', () => {
     expect(result.regressions).toEqual([])
     expect(result.gains).toHaveLength(2)
     expect(result.health.overallCitedRate).toBe(1.0)
+  })
+
+  it('compares across a skipped-search run in history and preserves the earlier eligible runId', () => {
+    const r1 = makeRun({
+      runId: 'run_001',
+      snapshots: [
+        { query: 'k_loss', provider: 'gemini', cited: true, citationUrl: 'https://a.com/loss', retrievalStatus: RetrievalStatuses.used },
+        { query: 'k_gain', provider: 'gemini', cited: false, retrievalStatus: RetrievalStatuses.used },
+      ],
+    })
+    const r2 = makeRun({
+      runId: 'run_002',
+      snapshots: [
+        { query: 'k_loss', provider: 'gemini', cited: false, retrievalStatus: RetrievalStatuses['not-used'] },
+        { query: 'k_gain', provider: 'gemini', cited: false, retrievalStatus: RetrievalStatuses['not-used'] },
+      ],
+    })
+    const r3 = makeRun({
+      runId: 'run_003',
+      snapshots: [
+        { query: 'k_loss', provider: 'gemini', cited: false, retrievalStatus: RetrievalStatuses.used },
+        { query: 'k_gain', provider: 'gemini', cited: true, citationUrl: 'https://a.com/gain', retrievalStatus: RetrievalStatuses.used },
+      ],
+    })
+
+    const middle = analyzeRuns(r2, r1, { history: [r1, r2] })
+    expect(middle.regressions).toEqual([])
+    expect(middle.gains).toEqual([])
+    expect(middle.insights).toEqual([])
+
+    const final = analyzeRuns(r3, r2, { history: [r1, r2, r3] })
+    expect(final.regressions).toEqual([
+      {
+        query: 'k_loss',
+        provider: 'gemini',
+        previousCitationUrl: 'https://a.com/loss',
+        currentRunId: 'run_003',
+        previousRunId: 'run_001',
+      },
+    ])
+    expect(final.gains).toEqual([
+      {
+        query: 'k_gain',
+        provider: 'gemini',
+        citationUrl: 'https://a.com/gain',
+        snippet: undefined,
+        runId: 'run_003',
+      },
+    ])
   })
 })

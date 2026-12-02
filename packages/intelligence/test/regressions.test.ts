@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { RetrievalStatuses } from '@canonry/canonry-contracts'
 import { detectRegressions } from '../src/regressions.js'
 import type { RunData } from '../src/types.js'
 
@@ -35,6 +36,48 @@ describe('detectRegressions', () => {
       currentRunId: 'run_002',
       previousRunId: 'run_001',
     })
+  })
+
+  it('does not flag a regression when the current answer was written without web search', () => {
+    const prev = makeRun({
+      runId: 'run_001',
+      snapshots: [
+        { query: 'roof repair', provider: 'chatgpt', cited: true, citationUrl: 'https://example.com/roof' },
+      ],
+    })
+    const curr = makeRun({
+      runId: 'run_002',
+      snapshots: [
+        { query: 'roof repair', provider: 'chatgpt', cited: false, retrievalStatus: RetrievalStatuses['not-used'] },
+      ],
+    })
+
+    expect(detectRegressions(curr, prev)).toEqual([])
+  })
+
+  it('preserves each baseline snapshot originating runId when set', () => {
+    const prev = makeRun({
+      runId: 'run_002',
+      snapshots: [
+        { query: 'roof repair', provider: 'chatgpt', cited: true, citationUrl: 'https://example.com/roof', runId: 'run_001' },
+      ],
+    })
+    const curr = makeRun({
+      runId: 'run_003',
+      snapshots: [
+        { query: 'roof repair', provider: 'chatgpt', cited: false, retrievalStatus: RetrievalStatuses.used },
+      ],
+    })
+
+    expect(detectRegressions(curr, prev)).toEqual([
+      {
+        query: 'roof repair',
+        provider: 'chatgpt',
+        previousCitationUrl: 'https://example.com/roof',
+        currentRunId: 'run_003',
+        previousRunId: 'run_001',
+      },
+    ])
   })
 
   it('returns empty when nothing changed', () => {

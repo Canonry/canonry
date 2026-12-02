@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { RetrievalStatuses } from '@canonry/canonry-contracts'
 import { detectGains } from '../src/gains.js'
 import type { RunData } from '../src/types.js'
 
@@ -35,6 +36,23 @@ describe('detectGains', () => {
       snippet: 'Great coating...',
       runId: 'run_002',
     })
+  })
+
+  it('does not flag a gain when the previous answer was written without web search', () => {
+    const prev = makeRun({
+      runId: 'run_001',
+      snapshots: [
+        { query: 'roof coating', provider: 'chatgpt', cited: false, retrievalStatus: RetrievalStatuses['not-used'] },
+      ],
+    })
+    const curr = makeRun({
+      runId: 'run_002',
+      snapshots: [
+        { query: 'roof coating', provider: 'chatgpt', cited: true, citationUrl: 'https://a.com/coating' },
+      ],
+    })
+
+    expect(detectGains(curr, prev)).toEqual([])
   })
 
   it('returns empty when no gains occurred', () => {

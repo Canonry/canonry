@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { RetrievalStatuses } from '@canonry/canonry-contracts'
 import { detectFirstCitations } from '../src/first-citations.js'
 import type { RunData } from '../src/types.js'
 
@@ -23,6 +24,17 @@ describe('detectFirstCitations', () => {
     expect(result[0]!.provider).toBe('gemini')
     expect(result[0]!.citationUrl).toBe('https://a.com')
     expect(result[0]!.runId).toBe('r2')
+  })
+
+  it('does NOT flag a query whose previous answer was written without web search', () => {
+    const prev = makeRun('r1', [
+      { query: 'k1', provider: 'gemini', cited: false, retrievalStatus: RetrievalStatuses['not-used'] },
+    ])
+    const curr = makeRun('r2', [
+      { query: 'k1', provider: 'gemini', cited: true, citationUrl: 'https://a.com' },
+    ])
+
+    expect(detectFirstCitations(curr, prev)).toEqual([])
   })
 
   it('emits one entry per cited provider when multiple providers light up at once', () => {
