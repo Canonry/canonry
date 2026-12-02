@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { CLIENT_INFO_META_KEY, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { isReadOnlyKey, restrictedWriteScopes, RESEARCH_RUN_SCOPE, OperationAccesses, upgradeCaveatFor } from '@canonry/canonry-contracts'
+import { isReadOnlyKey, readOnlyKeyMaySend, restrictedWriteScopes, RESEARCH_RUN_SCOPE, OperationAccesses, upgradeCaveatFor } from '@canonry/canonry-contracts'
 import { createApiClient, runWithUsageTags, type ApiClient, type ServerUpdateAvailable } from '../client.js'
 import { PACKAGE_VERSION } from '../package-version.js'
 import { canonryMcpTools, toolOperationAccess, type CanonryMcpTool } from './tool-registry.js'
@@ -237,7 +237,9 @@ export function getCanonryMcpTools(
   const byScope = scope === 'stored-only'
     ? authorized.filter(tool => toolOperationAccess(tool) === OperationAccesses.stored)
     : readOnly
-    ? authorized.filter(tool => tool.access === 'read')
+    // A read tool a read-only key cannot send (a POST preview that keeps
+    // write-scope authorization) would only 403, so it is not listed.
+    ? authorized.filter(tool => tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend))
     : authorized.filter(tool => {
       if (!restricted || tool.access === 'read') return true
       if (tool.requiredScope && restricted.includes(tool.requiredScope)) return true

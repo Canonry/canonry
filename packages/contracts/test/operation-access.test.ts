@@ -5,6 +5,7 @@ import {
   READ_SEMANTIC_OPERATIONS,
   maxOperationAccess,
   operationAccess,
+  readOnlyKeyMaySend,
 } from '../src/operation-access.js'
 
 describe('operation access classification', () => {
@@ -17,6 +18,22 @@ describe('operation access classification', () => {
     expect(operationAccess('post', '/api/v1/projects/{name}/competitor-changes/preview')).toBe('stored')
     expect(operationAccess('post', '/api/v1/projects/{name}/queries/replace-preview')).toBe('stored')
     expect(operationAccess('delete', '/api/v1/projects/{name}/agent/transcript')).toBe('write')
+  })
+
+  it('lets a read-only key send reads and the previews the server opens to it, nothing else', () => {
+    expect(readOnlyKeyMaySend('GET /api/v1/projects/{name}/competitors')).toBe(true)
+    expect(readOnlyKeyMaySend('HEAD /api/v1/projects/{name}/competitors')).toBe(true)
+    expect(readOnlyKeyMaySend('POST /api/v1/projects/{name}/schedule/preview')).toBe(true)
+    expect(readOnlyKeyMaySend('POST /api/v1/projects/{name}/seo/refresh-intents')).toBe(true)
+    // Stored previews that keep write-scope authorization: stored, but a POST the gate refuses.
+    expect(operationAccess('POST', '/api/v1/projects/{name}/queries/replace-preview')).toBe('stored')
+    expect(readOnlyKeyMaySend('POST /api/v1/projects/{name}/queries/replace-preview')).toBe(false)
+    expect(readOnlyKeyMaySend('POST /api/v1/projects/{name}/query-tracking/preview')).toBe(false)
+    expect(readOnlyKeyMaySend('POST /api/v1/apply/preview')).toBe(false)
+    expect(readOnlyKeyMaySend('PUT /api/v1/projects/{name}')).toBe(false)
+    expect(readOnlyKeyMaySend('PATCH /api/v1/projects/{name}')).toBe(false)
+    expect(readOnlyKeyMaySend('DELETE /api/v1/projects/{name}')).toBe(false)
+    for (const operation of READ_SEMANTIC_OPERATIONS) expect(readOnlyKeyMaySend(operation), operation).toBe(true)
   })
 
   it('uses the declared precedence for compound tool operations', () => {
