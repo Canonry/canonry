@@ -127,6 +127,8 @@ declare module 'fastify' {
     apiKey?: AuthedApiKey
     /** Whoever authenticated this request: an API key or a signed-in person. */
     principal?: AuthPrincipal
+    /** True whenever `authPlugin` is active on this request's Fastify scope. */
+    authEnforced?: boolean
     /**
      * Set when a viewer reached a route whose config declares `readSemantic`.
      * Only ever true for a signed-in viewer, so API-key behavior is untouched
@@ -238,6 +240,12 @@ function isMcpAuthorizationRoute(request: FastifyRequest): boolean {
       && matchOperationTemplate('GET', request.routeOptions.url ?? request.url) === 'GET /api/v1/mcp/profile')
 }
 
+function assertPrincipalWhenAuthEnforced(request: FastifyRequest): boolean {
+  if (request.principal || request.apiKey) return true
+  if (request.authEnforced) throw authRequired()
+  return false
+}
+
 /**
  * Read routes an API key reaches WITHOUT a read capability (#817).
  *
@@ -306,14 +314,9 @@ export function requireScope(request: FastifyRequest, scope: string): void {
   // `readSemantic` route config above.
   if (request.readSemanticGrant) return
 
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   const scopes = principalScopes(request)
-  // No principal on the request means the auth plugin didn't run — happens when
-  // `apiRoutes` is mounted with `skipAuth: true` (test harnesses, fixtures).
-  // The deployable code path always registers `authPlugin` before routes,
-  // so a real request without one would have been rejected upstream.
-  // Treat the absence as "auth not enforced" rather than as a deny — this
-  // keeps the test harness ergonomic without weakening the prod gate.
-  if (!scopes) return
+  if (!scopes) throw authRequired()
   if (scopes.includes('*') || scopes.includes(scope)) return
   if (request.principal?.kind === 'user') {
     throw forbidden(VIEWER_DENIED_MESSAGE)
@@ -364,6 +367,7 @@ export const ADMIN_ONLY_MESSAGE =
  * Internal MCP keys retain their originating account's role restrictions.
  */
 export function requireAdminSession(request: FastifyRequest): void {
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   const principal = request.principal
   const role = principal?.kind === 'user' ? principal.role : principal?.delegatedUser?.role
   if (!role || role === UserRoles.admin) return
@@ -409,7 +413,7 @@ export const NARROW_KEY_DENIED_MESSAGE =
  */
 export function isInstanceAdministrator(request: FastifyRequest): boolean {
   const principal = request.principal
-  if (!principal) return true
+  if (!principal) return !request.authEnforced
   const role = principal.kind === 'user' ? principal.role : principal.delegatedUser?.role
   if (role && role !== UserRoles.admin) return false
   return !principal.projectId && principal.scopes.includes(WILDCARD_SCOPE)
@@ -424,8 +428,9 @@ export function isInstanceAdministrator(request: FastifyRequest): boolean {
  * credential rather than a different account.
  */
 export function requireInstanceAdministrator(request: FastifyRequest): void {
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   const principal = request.principal
-  if (!principal) return
+  if (!principal) throw authRequired()
   const role = principal.kind === 'user' ? principal.role : principal.delegatedUser?.role
   if (role && role !== UserRoles.admin) throw forbidden(ADMIN_ONLY_MESSAGE)
   if (isInstanceAdministrator(request)) return
@@ -461,6 +466,7 @@ export function requireOperator(request: FastifyRequest): void {
  * licence to spend, and now neither is silence.
  */
 export function requirePaidReadScope(request: FastifyRequest, allowedScopes: readonly string[] = [ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE], denialMessage = 'This API key was not granted access to OpenAI Ads paid reads.'): void {
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   const principal = request.principal
   if (!principal || principal.kind !== 'api-key') return
   const grantsAdsAccess = principal.scopes.some(scope =>
@@ -482,7 +488,7 @@ export function requirePaidReadScope(request: FastifyRequest, allowedScopes: rea
  */
 export function canRunResearch(request: FastifyRequest, allowViewers: boolean): boolean {
   const principal = request.principal
-  if (!principal) return true
+  if (!principal) return !request.authEnforced
   if (principal.kind === 'user' && principal.role === UserRoles.viewer && !allowViewers) return false
   return principal.scopes.includes(WILDCARD_SCOPE) || principal.scopes.includes(RESEARCH_RUN_SCOPE)
 }
@@ -491,8 +497,9 @@ export function requireResearchGrant(
   request: FastifyRequest,
   allowViewers: boolean,
 ): void {
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   const principal = request.principal
-  if (!principal) return
+  if (!principal) throw authRequired()
 
   if (canRunResearch(request, allowViewers)) return
   if (principal.kind === 'user' && principal.role === UserRoles.viewer && !allowViewers) {
@@ -515,6 +522,7 @@ export function requireResearchGrant(
  * access list is not a single project's business.
  */
 export function requireBroadInstanceKey(request: FastifyRequest): void {
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   const principal = request.principal
   if (!principal || principal.kind !== 'api-key') return
   if (principal.projectId) {
@@ -536,6 +544,7 @@ export function requireBroadInstanceKey(request: FastifyRequest): void {
  * key (no `projectId`) or an unauthenticated request passes.
  */
 export function assertProjectScope(request: FastifyRequest, projectId: string): void {
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   const scoped = request.apiKey?.projectId
   if (scoped && scoped !== projectId) {
     throw forbidden('This API key is scoped to a different project.')
@@ -557,6 +566,7 @@ export function assertProjectScope(request: FastifyRequest, projectId: string): 
  * A full-instance key (no `projectId`) or a signed-in person passes.
  */
 export function assertNotProjectScoped(request: FastifyRequest, what: string): void {
+  if (!assertPrincipalWhenAuthEnforced(request)) return
   if (request.apiKey?.projectId) {
     throw forbidden(
       `This API key is scoped to a single project, and ${what} covers every account the connected Google principal can see. Use a full-instance key.`,
@@ -942,8 +952,31 @@ function applyScopedWriteGates(request: FastifyRequest): void {
   throw forbidden('This credential can only perform operations explicitly granted by its scopes.')
 }
 
+/**
+ * Throttle `api_keys.last_used_at` updates to at most once every 5 minutes per
+ * key per DB instance so authenticated GET requests do not serialize on a
+ * synchronous SQLite write lock on every single HTTP hit.
+ */
+const LAST_USED_THROTTLE_MS = 5 * 60_000
+const lastUsedWrittenByDb = new WeakMap<object, Map<string, number>>()
+
+function shouldWriteLastUsedAt(db: object, keyId: string, existingLastUsedAt: string | null | undefined, nowMs: number): boolean {
+  let perDb = lastUsedWrittenByDb.get(db)
+  if (!perDb) {
+    perDb = new Map<string, number>()
+    lastUsedWrittenByDb.set(db, perDb)
+  }
+  const lastWritten = perDb.get(keyId)
+  if (existingLastUsedAt && lastWritten !== undefined && nowMs - lastWritten < LAST_USED_THROTTLE_MS) {
+    return false
+  }
+  perDb.set(keyId, nowMs)
+  return true
+}
+
 export async function authPlugin(app: FastifyInstance, opts: AuthPluginOptions = {}) {
   app.addHook('onRequest', async (request, reply) => {
+    request.authEnforced = true
     if (request.routeOptions.config?.skipInstanceAuth === true) return
     const url = request.url.split('?')[0]!
 
@@ -1044,11 +1077,14 @@ export async function authPlugin(app: FastifyInstance, opts: AuthPluginOptions =
       throw authRequired()
     }
 
-    app.db
-      .update(apiKeys)
-      .set({ lastUsedAt: new Date().toISOString() })
-      .where(eq(apiKeys.id, key.id))
-      .run()
+    const nowMs = Date.now()
+    if (shouldWriteLastUsedAt(app.db, key.id, key.lastUsedAt, nowMs)) {
+      app.db
+        .update(apiKeys)
+        .set({ lastUsedAt: new Date(nowMs).toISOString() })
+        .where(eq(apiKeys.id, key.id))
+        .run()
+    }
 
     // Attach the resolved key to the request so scope-gated routes can
     // inspect it without re-querying. `key.scopes` is a string[] from the

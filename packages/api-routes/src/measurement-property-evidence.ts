@@ -42,7 +42,6 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   measurementPlanVersions,
-  querySnapshots,
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -54,12 +53,13 @@ import {
   type ActiveMeasurementPlan,
 } from './measurement-overview.js'
 import { buildMeasurementEvidence, normalizeMeasurementLocation, type MeasurementUsageEdgeInput } from './measurement-report.js'
-import { snapshotEvidenceFingerprint } from './snapshot-evidence-fingerprint.js'
+import { readRunSnapshotEvidenceFingerprint } from './snapshot-evidence-fingerprint.js'
 import {
   buildMeasurementPlanV2ReportInput,
   latestMeasurementRun,
   measurementRunExpectedSlots,
   runVersionServesActiveVersion,
+  selectMeasurementRunSnapshots,
 } from './measurement-report-adapter.js'
 
 interface EvidenceCursor {
@@ -217,7 +217,8 @@ function propertyEvidenceRows(
   otherQueries: MeasurementOtherQueryCitation[]
   evidenceFingerprint: string
 } {
-  const snapshots = db.select().from(querySnapshots).where(eq(querySnapshots.runId, run.id)).all()
+  const { evidenceFingerprint, snapshots: loadedSnapshots } = readRunSnapshotEvidenceFingerprint(db, run.id)
+  const snapshots = loadedSnapshots ?? selectMeasurementRunSnapshots(db, run.id)
   const manifest = measurementRunExpectedSlots(run, plan)
   const { input, edgeQueryClass } = buildMeasurementPlanV2ReportInput(active.version.revision, plan, manifest, snapshots)
 
@@ -247,7 +248,7 @@ function propertyEvidenceRows(
     answers: built.answers.filter(owned),
     otherQueries: otherQueryCitations(input.usageEdges, built.answers, query.targetKey, queryClass)
       .filter(narrowed),
-    evidenceFingerprint: snapshotEvidenceFingerprint(snapshots),
+    evidenceFingerprint,
   }
 }
 

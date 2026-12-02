@@ -1,4 +1,4 @@
-import { test, expect, onTestFinished } from 'vitest'
+import { test, expect, onTestFinished, vi } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -142,4 +142,30 @@ test('usage fields the runtime omits read as 0', () => {
     outputTokens: 7,
     searchCount: 0,
   })
+})
+
+test('retries are owned solely by withRetry (no SDK double-retry storm) and fail fast on long Retry-After', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  let calls = 0
+  let retryAfter = '0'
+  const server = http.createServer((_req, res) => {
+    calls += 1
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': retryAfter })
+    res.end(JSON.stringify({ error: { message: 'busy' } }))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  onTestFinished(() => new Promise<void>((resolve) => { server.close(() => resolve()) }))
+  const { port } = server.address() as AddressInfo
+  const baseUrl = `http://127.0.0.1:${port}/v1`
+  try {
+    await expect(localAdapter.executeTrackedQuery(QUERY, configFor(baseUrl))).rejects.toThrow(/429/)
+    expect(calls).toBe(4)
+
+    calls = 0
+    retryAfter = '120'
+    await expect(localAdapter.executeTrackedQuery(QUERY, configFor(baseUrl))).rejects.toThrow(/429/)
+    expect(calls).toBe(1)
+  } finally {
+    warn.mockRestore()
+  }
 })

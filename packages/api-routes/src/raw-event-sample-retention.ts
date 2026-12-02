@@ -8,6 +8,15 @@ export const RAW_EVENT_SAMPLE_RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60_000
 type RawEventSampleRetentionDb = Pick<DatabaseClient, 'delete'>
 
 const CANONICAL_UTC_TIMESTAMP_GLOB = '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
+const INGEST_PRUNE_THROTTLE_MS = 60_000
+
+const lastThrottledPruneByDb = new WeakMap<object, Map<string, number>>()
+const legacyScanCompletedByDb = new WeakMap<object, Set<string>>()
+
+function retentionCacheKey(db: RawEventSampleRetentionDb): object {
+  const candidate = db as { $client?: object; session?: { client?: object } }
+  return candidate.$client ?? candidate.session?.client ?? db
+}
 
 export function rawEventSampleRetentionCutoff(referenceAt: string): string {
   const referenceMs = Date.parse(referenceAt)
@@ -19,18 +28,13 @@ function deleteExpiredRawEventSamples(
   db: RawEventSampleRetentionDb,
   cutoff: string,
   sourceId?: string,
+  includeLegacyScan = true,
 ): void {
   const sourceScope = sourceId === undefined
     ? undefined
     : eq(rawEventSamples.sourceId, sourceId)
 
-  // New writes are canonical UTC, so the common expiry path can use the
-  // indexed TEXT comparison. Legacy offsets need instant-aware comparison;
-  // invalid legacy timestamps have no trustworthy retention age and expire.
-  db
-    .delete(rawEventSamples)
-    .where(and(sourceScope, sql`julianday(${rawEventSamples.ts}) IS NULL`))
-    .run()
+  // Fast path: indexed range delete on canonical UTC timestamps.
   db
     .delete(rawEventSamples)
     .where(and(
@@ -38,6 +42,15 @@ function deleteExpiredRawEventSamples(
       sql`${rawEventSamples.ts} GLOB ${CANONICAL_UTC_TIMESTAMP_GLOB}`,
       lt(rawEventSamples.ts, cutoff),
     ))
+    .run()
+
+  if (!includeLegacyScan) return
+
+  // Legacy offsets and malformed timestamps require expression scans; run
+  // eagerly on global sweeps and once per source on hot ingest paths.
+  db
+    .delete(rawEventSamples)
+    .where(and(sourceScope, sql`julianday(${rawEventSamples.ts}) IS NULL`))
     .run()
   db
     .delete(rawEventSamples)
@@ -49,14 +62,48 @@ function deleteExpiredRawEventSamples(
     .run()
 }
 
+export interface EnforceRawEventSampleRetentionOptions {
+  /**
+   * When true (hot per-push ingest paths), run the legacy full-table scan at
+   * most once per (db, sourceId) and throttle the indexed expiry delete to at
+   * most once per minute per source. Global startup/daily sweeps omit this.
+   */
+  throttle?: boolean
+}
+
 /** Delete expired evidence for one source and return the inclusive retention boundary. */
 export function enforceRawEventSampleRetention(
   db: RawEventSampleRetentionDb,
   sourceId: string,
   referenceAt: string,
+  opts: EnforceRawEventSampleRetentionOptions = {},
 ): string {
   const cutoff = rawEventSampleRetentionCutoff(referenceAt)
-  deleteExpiredRawEventSamples(db, cutoff, sourceId)
+  if (opts.throttle) {
+    const cacheKey = retentionCacheKey(db)
+    const nowMs = Date.parse(referenceAt)
+    let perDb = lastThrottledPruneByDb.get(cacheKey)
+    if (!perDb) {
+      perDb = new Map<string, number>()
+      lastThrottledPruneByDb.set(cacheKey, perDb)
+    }
+    const lastPruned = perDb.get(sourceId)
+    if (lastPruned !== undefined && Math.abs(nowMs - lastPruned) < INGEST_PRUNE_THROTTLE_MS) {
+      return cutoff
+    }
+
+    let scanned = legacyScanCompletedByDb.get(cacheKey)
+    if (!scanned) {
+      scanned = new Set<string>()
+      legacyScanCompletedByDb.set(cacheKey, scanned)
+    }
+    const includeLegacyScan = !scanned.has(sourceId)
+    deleteExpiredRawEventSamples(db, cutoff, sourceId, includeLegacyScan)
+    perDb.set(sourceId, nowMs)
+    scanned.add(sourceId)
+    return cutoff
+  }
+  deleteExpiredRawEventSamples(db, cutoff, sourceId, true)
   return cutoff
 }
 

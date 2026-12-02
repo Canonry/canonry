@@ -1,10 +1,20 @@
-import { withRetry as sharedWithRetry, isRetryableHttpError, describeError } from '@canonry/canonry-contracts'
+import { withRetry as sharedWithRetry, isRetryableHttpError, retryAfterDelayMs, describeError } from '@canonry/canonry-contracts'
+
+/** Longest `Retry-After` wait worth holding a sweep slot for. */
+const MAX_RETRY_AFTER_WAIT_MS = 65_000
+
+function isRetryableProviderError(err: unknown): boolean {
+  if (!isRetryableHttpError(err)) return false
+  const asked = retryAfterDelayMs(err)
+  return asked === null || asked <= MAX_RETRY_AFTER_WAIT_MS
+}
 
 /**
  * Provider-flavored `withRetry` — pre-binds the shared retry helper (in
  * `@canonry/canonry-contracts`) with the predicate every API provider uses:
  * retry 429s and 5xxs, plus network-level errors (`fetch failed`,
- * `ECONNRESET`, etc.). Logs each retry to stderr for debugging.
+ * `ECONNRESET`, etc.), honoring `Retry-After` headers when present.
+ * Logs each retry to stderr for debugging.
  *
  * The OpenAI SDK (which Perplexity and Local also use) throws error objects
  * with a `status` property; `isRetryableHttpError` keys on that.
@@ -12,7 +22,7 @@ import { withRetry as sharedWithRetry, isRetryableHttpError, describeError } fro
  */
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  options: { maxRetries?: number; initialDelay?: number; signal?: AbortSignal } = {},
+  options: { maxRetries?: number; initialDelay?: number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal } = {},
 ): Promise<T> {
   return sharedWithRetry(fn, {
     maxRetries: options.maxRetries ?? 3,
@@ -22,7 +32,9 @@ export async function withRetry<T>(
     // provider has shipped to date (1000, 2000, 4000ms). Enable per-caller
     // if you need it.
     jitter: false,
-    isRetryable: isRetryableHttpError,
+    isRetryable: isRetryableProviderError,
+    computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
+    ...(options.sleep ? { sleep: options.sleep } : {}),
     onRetry: ({ attempt, err, delayMs }) => {
       console.warn(
         `[provider] Attempt ${attempt + 1} failed, retrying in ${delayMs}ms...`,

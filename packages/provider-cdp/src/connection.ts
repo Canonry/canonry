@@ -90,6 +90,8 @@ export class CDPConnectionManager {
       this.tabs.delete(target.name)
     }
 
+    let createdTargetId: string | null = null
+    let client: CDP.Client | null = null
     try {
       // Create a new tab via the CDP Target API
       const newTarget = await CDP.New({
@@ -97,8 +99,9 @@ export class CDPConnectionManager {
         port: this.port,
         url: target.baseUrl,
       })
+      createdTargetId = newTarget.id
 
-      const client = await CDP({
+      client = await CDP({
         host: this.host,
         port: this.port,
         target: newTarget,
@@ -126,6 +129,16 @@ export class CDPConnectionManager {
       this.tabs.set(target.name, entry)
       return client
     } catch (err) {
+      // Clean up partially opened CDP client / Chrome tab so attach or domain
+      // enable errors never leak orphan browser tabs.
+      if (client) {
+        try { await client.close() } catch { /* ignore */ }
+      }
+      if (createdTargetId) {
+        try {
+          await CDP.Close({ host: this.host, port: this.port, id: createdTargetId })
+        } catch { /* ignore */ }
+      }
       throw new CDPProviderError(
         'CDP_CONNECTION_REFUSED',
         `Failed to connect to Chrome at ${this.host}:${this.port}: ${describeError(err)}`,
@@ -138,12 +151,26 @@ export class CDPConnectionManager {
    * new conversation URL. This gives a clean slate without losing
    * the login session.
    */
-  async prepareForQuery(target: CDPTarget): Promise<CDP.Client> {
+  async prepareForQuery(target: CDPTarget, navigationTimeoutMs = 30_000): Promise<CDP.Client> {
     const client = await this.ensureTab(target)
 
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
+      // Register loadEventFired BEFORE calling Page.navigate so a fast load
+      // cannot fire before the listener attaches, and bound wait time so a
+      // stalled page cannot wedge the CDP slot indefinitely.
+      const loadFired = client.Page.loadEventFired()
+      void loadFired.catch(() => {})
       await client.Page.navigate({ url: target.newConversationUrl })
-      await client.Page.loadEventFired()
+      await Promise.race([
+        loadFired,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Page load timed out after ${navigationTimeoutMs}ms`)),
+            navigationTimeoutMs,
+          )
+        }),
+      ])
       // Brief pause for page JS to initialize
       await sleep(1500)
     } catch (err) {
@@ -151,6 +178,8 @@ export class CDPConnectionManager {
         'CDP_TARGET_SELECTOR_FAILED',
         `Failed to navigate to ${target.newConversationUrl}: ${describeError(err)}`,
       )
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
 
     // Update last used

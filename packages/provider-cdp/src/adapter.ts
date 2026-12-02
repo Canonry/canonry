@@ -42,6 +42,13 @@ function getConnection(config: ProviderConfig): CDPConnectionManager {
   return conn
 }
 
+/** Close all pooled CDP connections and release their Chrome tabs on shutdown. */
+export async function closeAllCdpConnections(): Promise<void> {
+  const managers = [...connectionPool.values()]
+  connectionPool.clear()
+  await Promise.allSettled(managers.map(mgr => mgr.disconnect()))
+}
+
 function getScreenshotDir(): string {
   return path.join(os.homedir(), '.canonry', 'screenshots')
 }

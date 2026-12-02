@@ -49,7 +49,6 @@ import {
   measurementPlanDrafts,
   measurementPlans,
   measurementPlanVersions,
-  querySnapshots,
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -67,10 +66,11 @@ import {
   latestMeasurementRun,
   measurementRunExpectedSlots,
   runVersionServesActiveVersion,
+  selectMeasurementRunSnapshots,
   v2UsageEdgeId,
 } from './measurement-report-adapter.js'
 import { measurementRunCompleteness } from './measurement-run-completeness.js'
-import { snapshotEvidenceFingerprint } from './snapshot-evidence-fingerprint.js'
+import { readRunSnapshotEvidenceFingerprint, snapshotEvidenceFingerprint } from './snapshot-evidence-fingerprint.js'
 
 /** Every state a run can be in and still be the current one. Cancelled runs never are. */
 const CURRENT_RUN_STATUSES: readonly RunStatus[] = [
@@ -949,8 +949,7 @@ function planV2Overview(
     }
   }
 
-  const snapshots = db.select().from(querySnapshots).where(eq(querySnapshots.runId, displayed.id)).all()
-  const evidenceFingerprint = snapshotEvidenceFingerprint(snapshots)
+  const { evidenceFingerprint, snapshots: loadedSnapshots } = readRunSnapshotEvidenceFingerprint(db, displayed.id)
   const identities = namedIdentitiesFor(plan, scope, queryClass)
   const overview = cache.getOrBuild({
     planVersionId: active.version.id,
@@ -959,6 +958,7 @@ function planV2Overview(
     aggregateFingerprint: overviewAggregateFingerprint(query),
     evidenceFingerprint,
   }, () => {
+    const snapshots = loadedSnapshots ?? selectMeasurementRunSnapshots(db, displayed.id)
     const manifest = measurementRunExpectedSlots(displayed, plan)
     const { input, edgeQueryClass } = buildMeasurementPlanV2ReportInput(active.version.revision, plan, manifest, snapshots)
 

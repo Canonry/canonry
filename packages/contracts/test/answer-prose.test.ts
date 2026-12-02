@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { answerProseForMentions, stripCitationChips } from '../src/answer-prose.js'
-import { determineAnswerMentioned, extractAnswerMentions } from '../src/answer-visibility.js'
+import { compileAnswerMentionMatcher, determineAnswerMentioned, extractAnswerMentions } from '../src/answer-visibility.js'
 
 const BRAND = ['Harborview Living']
 const DOMAINS = ['harborview.com']
@@ -259,6 +259,28 @@ describe('extractAnswerMentions reads the prose, not the citations', () => {
     // Callers that share one parse across readers must pass prose domains; the
     // raw text's chip domains would reintroduce the citation.
     expect(determineAnswerMentioned(CHATGPT_CHIPS_ONLY, BRAND, DOMAINS, [])).toBe(false)
+  })
+
+  it('compileAnswerMentionMatcher matches extractAnswerMentions across repeated answers without state bleed', () => {
+    const matcher = compileAnswerMentionMatcher(['Harborview Living', 'Harborview'], ['https://www.harborview.com/'])
+    const samples = [
+      null,
+      '',
+      CHATGPT_CHIPS_ONLY,
+      GEMINI_PROSE,
+      'Visit harborview.com or ask Harborview about leases.',
+      'Harborview Living is top rated. ([harborview.com](https://harborview.com/pets))',
+    ]
+    for (const sample of samples) {
+      expect(matcher.match(sample)).toEqual(
+        extractAnswerMentions(sample, ['Harborview Living', 'Harborview'], ['https://www.harborview.com/']),
+      )
+    }
+    // Domain match subsumes its derived brand label ('harborview') while keeping distinct phrases.
+    expect(matcher.match('Visit harborview.com or ask Harborview about leases.')).toEqual({
+      mentioned: true,
+      matchedTerms: ['harborview.com'],
+    })
   })
 })
 
