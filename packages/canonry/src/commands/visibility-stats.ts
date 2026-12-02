@@ -219,7 +219,7 @@ function printByTopic(byTopic: VisibilityStatsByTopic): void {
   console.log('')
   // An empty Unassigned row is noise in the table; JSON keeps it.
   const rows = byTopic.rows.filter(row => row.topicId !== null || row.queryCount > 0 || row.otherClassQueryCount > 0)
-  // Brand-mention share, when the read asked for it: one per topic, none per engine.
+  // Mention share, when the read asked for it: one per topic, none per engine.
   const withShare = rows.some(row => row.shareOfVoice !== undefined)
   const shareCell = (sov: VisibilityStatsByTopic['rows'][number]['shareOfVoice']): string =>
     sov?.percent === null || sov?.percent === undefined ? '—' : formatPercent(sov.percent, 'percent')
@@ -233,13 +233,14 @@ function printByTopic(byTopic: VisibilityStatsByTopic): void {
   const aw = width(l => l.answers, 'Answers')
   const cw = width(l => l.cited, 'Cited')
   const mw = width(l => l.ment, 'Mentioned')
-  const header = ['Topic'.padEnd(lw), 'Queries'.padStart(qw), 'Answers'.padStart(aw), 'Cited'.padEnd(cw), 'Cited%'.padStart(7), 'Mentioned'.padEnd(mw), 'Ment%'.padStart(7), ...(withShare ? ['Share'.padStart(7)] : [])].join('  ')
+  const sw = width(l => l.share, 'Mention share')
+  const header = ['Topic'.padEnd(lw), 'Queries'.padStart(qw), 'Answers'.padStart(aw), 'Cited'.padEnd(cw), 'Cited%'.padStart(7), 'Mentioned'.padEnd(mw), 'Ment%'.padStart(7), ...(withShare ? ['Mention share'.padStart(sw)] : [])].join('  ')
   console.log(header)
   console.log('─'.repeat(header.length))
   for (const l of lines) {
-    console.log([l.label.padEnd(lw), l.queries.padStart(qw), l.answers.padStart(aw), l.cited.padEnd(cw), l.citedPct.padStart(7), l.ment.padEnd(mw), l.mentPct.padStart(7), ...(withShare ? [l.share.padStart(7)] : [])].join('  '))
+    console.log([l.label.padEnd(lw), l.queries.padStart(qw), l.answers.padStart(aw), l.cited.padEnd(cw), l.citedPct.padStart(7), l.ment.padEnd(mw), l.mentPct.padStart(7), ...(withShare ? [l.share.padStart(sw)] : [])].join('  '))
   }
-  if (withShare) console.log('\nShare = brand-mention share in that topic\'s answers, you against your tracked competitors')
+  if (withShare) console.log('\nMention share = your mentions out of all mentions of you and your tracked competitors in that topic\'s answers')
 }
 
 function printVisibilityStats(data: VisibilityStatsDto): void {

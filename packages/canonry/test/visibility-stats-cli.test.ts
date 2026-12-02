@@ -279,7 +279,7 @@ describe('showVisibilityStats', () => {
     expect(cap.text()).toContain('  harbor.example: 3\n')
   })
 
-  it('adds a Share column to the by-topic table when rows carry a share', async () => {
+  it('adds a Mention share column to the by-topic table when rows carry a share', async () => {
     const counts = { citationNotMeasured: 0, citationMeasured: 6, firstObserved: '2026-06-01T00:00:00.000Z', lastObserved: '2026-07-01T00:00:00.000Z', providers: [] }
     const rowShare = (percent: number | null) => ({
       basis: 'tracked', availability: 'measured', reason: null, queryClass: 'non-brand', percent, competitorCount: 2,
@@ -300,10 +300,10 @@ describe('showVisibilityStats', () => {
     const cap = captureOutput(() => showVisibilityStats('acme', { groupBy: 'topic', shareOfVoice: true }))
     await cap.run
     const lines = cap.lines()
-    expect(lines.find(line => line.startsWith('Topic'))).toMatch(/Ment%\s+Share$/)
+    expect(lines.find(line => line.startsWith('Topic'))).toMatch(/Ment%\s+Mention share$/)
     expect(lines.find(line => line.startsWith('Therapy'))).toMatch(/33\.3%$/)
     expect(lines.find(line => line.startsWith('Unassigned'))).toMatch(/—$/)
-    expect(cap.text()).toContain("Share = brand-mention share in that topic's answers, you against your tracked competitors")
+    expect(cap.text()).toContain("Mention share = your mentions out of all mentions of you and your tracked competitors in that topic's answers")
   })
 
   it('distinguishes a missing competitor frame from a configured frame with no mentions', async () => {
