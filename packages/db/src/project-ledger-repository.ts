@@ -1,6 +1,7 @@
 import {
   CostBases,
   ProjectLedgerCostCoverages,
+  ProjectLedgerFundingSources,
   projectLedgerCostSchema,
   type ProjectLedgerAttempt,
   type ProjectLedgerCost,
@@ -121,12 +122,19 @@ function toAttemptDto(row: LedgerRow): ProjectLedgerAttempt {
 }
 
 /**
- * Whether a stored row is the replay of this record input. Identity fields
- * and the record-time amounts are compared; coverage and the reservation may
- * evolve through settlement, so they are not part of the comparison. A row
- * recorded as an estimate and later settled still replays as the same
- * estimate; a row recorded as unknown replays as the settled row once it
- * settles, because the unknown record carries no amount to contradict.
+ * Whether a stored row is the replay of this record input. The comparison
+ * runs against the record as created — the original cost basis, coverage and
+ * reservation preserved at record time — never against the row as settled:
+ * settlement overwrites the basis/coverage and consumes the reservation, so
+ * a replay that differs from the original (a 100-micro hold replayed as 900,
+ * an unknown replay of a reported zero, a reported replay of an originally
+ * unknown attempt) must conflict even when the settled row happens to carry
+ * the same amount. An identical replay after settlement still returns the
+ * settled row unchanged, with the same revision, charge and reservation
+ * balance. The estimate and the creation-time receipt are already preserved
+ * (`estimatedCostMicros` is never overwritten; a creation-time receipt is
+ * never re-settled), so only the basis, coverage and reservation need their
+ * own original columns.
  */
 function isSameRecord(row: LedgerRow, input: RecordProjectLedgerAttemptInput, retryOf: string | null): boolean {
   if (row.projectId !== input.projectId
@@ -139,9 +147,12 @@ function isSameRecord(row: LedgerRow, input: RecordProjectLedgerAttemptInput, re
     || !isDeepStrictEqual(row.units, input.units)
     || row.priceSource !== input.priceSource
     || row.retryOf !== retryOf) return false
-  if (input.cost.basis === CostBases.unknown) return row.estimatedCostMicros === null
+  if (row.originalCostBasis !== input.cost.basis
+    || row.originalCostCoverage !== input.cost.coverage
+    || row.originalReservedMicros !== (input.reservedMicros ?? 0)) return false
+  if (input.cost.basis === CostBases.unknown) return true
   if (input.cost.basis === CostBases.estimated) return row.estimatedCostMicros === input.cost.amountMicros
-  return row.receiptCostMicros === input.cost.amountMicros && row.estimatedCostMicros === null
+  return row.receiptCostMicros === input.cost.amountMicros
 }
 
 /** Synchronous transactional storage; no provider or other asynchronous I/O belongs in these methods. */
@@ -181,11 +192,17 @@ export class ProjectLedgerRepository {
 
     // A replay is answered from the durable row before any project check, so
     // a recorded attempt still replays after its project is deleted; only a
-    // genuinely new attempt for a deleted project is refused below.
+    // genuinely new attempt for a deleted project is refused below. The same
+    // order applies to the funding check: a replay of a row recorded before
+    // this rule still returns the row; only a new unattributed charge is
+    // refused.
     const existing = tx.select().from(projectLedgerAttempts).where(eq(projectLedgerAttempts.id, input.id)).get()
     if (existing) {
       if (isSameRecord(existing, input, retryOf)) return toAttemptDto(existing)
       throw new ProjectLedgerAttemptConflict(input.id)
+    }
+    if (input.fundingSource === ProjectLedgerFundingSources['project-budget'] && input.projectId === null) {
+      throw new Error('Project ledger project-budget funding requires a project')
     }
     if (input.projectId !== null) requireProject(tx, input.projectId)
 
@@ -208,6 +225,11 @@ export class ProjectLedgerRepository {
       receiptKey: null,
       settledAt: cost.basis === CostBases.reported ? input.now : null,
       reservedMicros,
+      // The record as created, preserved independently of settlement: the
+      // replay comparison in isSameRecord reads these, never the settled row.
+      originalCostBasis: cost.basis,
+      originalCostCoverage: cost.coverage,
+      originalReservedMicros: reservedMicros,
       retryOf,
       revision: 1,
       createdAt: input.now,
@@ -283,11 +305,18 @@ export class ProjectLedgerRepository {
     return row ? toAttemptDto(row) : undefined
   }
 
-  /** Attempts in the order they were attempted. Reads by immutable project id, so a deleted project's rows stay readable. */
+  /**
+   * Attempts in the order they were attempted, by the instant each denotes.
+   * The stored timestamps are text, so a plain string sort would order a
+   * `09:00-05:00` attempt before a `13:00Z` one on the same date even though
+   * the first denotes the later moment (14:00Z); `datetime()` normalizes
+   * each timestamp to UTC before comparing. Reads by immutable project id,
+   * so a deleted project's rows stay readable.
+   */
   listProjectAttempts(projectId: string | null): ProjectLedgerAttempt[] {
     return this.db.select().from(projectLedgerAttempts)
       .where(projectId === null ? isNull(projectLedgerAttempts.projectId) : eq(projectLedgerAttempts.projectId, projectId))
-      .orderBy(asc(projectLedgerAttempts.attemptedAt), asc(projectLedgerAttempts.id))
+      .orderBy(sql`datetime(${projectLedgerAttempts.attemptedAt})`, asc(projectLedgerAttempts.id))
       .all().map(toAttemptDto)
   }
 

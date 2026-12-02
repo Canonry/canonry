@@ -4619,6 +4619,11 @@ export const socialConnections = sqliteTable('social_connections', {
  * `reported` after it. `reserved_micros` is the outstanding hold; settling
  * consumes it. `receipt_key` is the provider's receipt identity: the partial
  * unique index makes a replayed receipt a durable no-op across attempts.
+ *
+ * `original_cost_basis`, `original_cost_coverage` and
+ * `original_reserved_micros` are the record as created (v227): settlement
+ * overwrites the basis/coverage and consumes the reservation, so the replay
+ * comparison reads these originals instead of the settled row.
  */
 export const projectLedgerAttempts = sqliteTable('project_ledger_attempts', {
   id: text('id').primaryKey(),
@@ -4639,6 +4644,10 @@ export const projectLedgerAttempts = sqliteTable('project_ledger_attempts', {
   receiptKey: text('receipt_key'),
   settledAt: text('settled_at'),
   reservedMicros: integer('reserved_micros').notNull().default(0),
+  /** The record as created, preserved through settlement; replays compare against these, never against the settled row (v227). */
+  originalCostBasis: text('original_cost_basis').$type<CostBasis>().notNull(),
+  originalCostCoverage: text('original_cost_coverage').$type<ProjectLedgerCostCoverage>().notNull(),
+  originalReservedMicros: integer('original_reserved_micros').notNull().default(0),
   /** The first attempt this one retries; a retry is never retried. */
   retryOf: text('retry_of').references((): AnySQLiteColumn => projectLedgerAttempts.id),
   /** Optimistic-concurrency counter: 1 at record time, +1 on every mutation. */

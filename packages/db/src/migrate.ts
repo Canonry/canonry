@@ -5757,6 +5757,34 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_project_ledger_attempts_receipt_key ON project_ledger_attempts(receipt_key) WHERE receipt_key IS NOT NULL`,
     ],
   },
+  {
+    version: 227,
+    name: 'project-ledger-originals',
+    // #1583 follow-up (arberx 2 Dec): a replay must be compared against the
+    // record as created, not the row as settled. Settlement overwrites
+    // cost_basis/cost_coverage and consumes the reservation, so the original
+    // values are preserved in their own columns, set at record time and never
+    // mutated afterwards. The backfill derives them from the v226 row: a
+    // receipt key means the row settled after recording, so its creation
+    // basis was estimated (an estimate is present) or unknown; a receipt with
+    // no key was reported at creation. Coverage and the reservation of an
+    // already-settled row cannot be recovered — v226 never shipped, so no
+    // production row can be in that state; the backfill takes the current
+    // values, which are exact for every unsettled row.
+    statements: [
+      `ALTER TABLE project_ledger_attempts ADD COLUMN original_cost_basis TEXT NOT NULL DEFAULT 'unknown'`,
+      `ALTER TABLE project_ledger_attempts ADD COLUMN original_cost_coverage TEXT NOT NULL DEFAULT 'unknown'`,
+      `ALTER TABLE project_ledger_attempts ADD COLUMN original_reserved_micros INTEGER NOT NULL DEFAULT 0`,
+      `UPDATE project_ledger_attempts SET
+        original_cost_basis = CASE
+          WHEN receipt_key IS NOT NULL THEN CASE WHEN estimated_cost_micros IS NOT NULL THEN 'estimated' ELSE 'unknown' END
+          WHEN receipt_cost_micros IS NOT NULL THEN 'reported'
+          WHEN estimated_cost_micros IS NOT NULL THEN 'estimated'
+          ELSE 'unknown' END,
+        original_cost_coverage = cost_coverage,
+        original_reserved_micros = reserved_micros`,
+    ],
+  },
 ]
 
 /** v222: the hourly tables holding a hosted browser agent's hours, counted or judged likely fake. */
