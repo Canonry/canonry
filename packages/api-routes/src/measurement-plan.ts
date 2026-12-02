@@ -6,6 +6,7 @@ import {
   compileMeasurementPlan,
   compileMeasurementPlanPreview,
   effectiveBrandNames,
+  MEASUREMENT_PLAN_WRITE_SCOPE,
   MeasurementPlanValidationError,
   measurementPlanCounts,
   measurementPlanPublishRequestSchema,
@@ -34,7 +35,8 @@ import { beginMarketPinWrite, marketPinWriteAuditFields, notifyMarketPinWrite, t
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { storedPlanPinGroups } from './plan-competitors.js'
 
-export const MEASUREMENT_PLAN_WRITE_SCOPE = 'measurement-plan.write'
+// Defined in contracts beside the other scopes; re-exported for this package's routes.
+export { MEASUREMENT_PLAN_WRITE_SCOPE }
 
 export interface MeasurementPlanRoutesOptions extends MarketPinWriteHooks {
   getRunnableProviderNames?: () => readonly string[]

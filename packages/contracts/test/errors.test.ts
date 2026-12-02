@@ -261,7 +261,8 @@ describe('errors that name their cause and next step', () => {
   })
 
   it('googleOAuthNotConfigured points at Settings first, then the CLI, with the right connect step for each source', () => {
-    const setClient = '`canonry settings google --client-id <id> --client-secret <secret>`'
+    // `--target server` writes the client to the server the CLI talks to; the default writes only the local config file.
+    const setClient = '`canonry settings google --client-id <id> --client-secret <secret> --target server`'
     const error = googleOAuthNotConfigured()
     expect(error.code).toBe('VALIDATION_ERROR')
     expect(error.message).toBe(`Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Search Console from the project. From the CLI: ${setClient}, then \`canonry google connect <project>\`.`)

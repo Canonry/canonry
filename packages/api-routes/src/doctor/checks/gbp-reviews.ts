@@ -6,7 +6,7 @@ import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
 
 const REVIEW_EVENTS = new Set(['review.negative', 'review.rating-dropped'])
 
-const V4_ACCESS_REMEDIATION = 'Business Profile reviews use the legacy My Business API (mybusiness.googleapis.com), which Google enables per Cloud project only on request; the API Library and `gcloud services enable` cannot turn it on. Open the enable link in the API access approval email as the approved account, or reply to the access-request thread asking Google to enable mybusiness.googleapis.com for your project number, then run `canonry gbp sync`.'
+const V4_ACCESS_REMEDIATION = 'Business Profile reviews use the legacy My Business API (mybusiness.googleapis.com), which Google enables per Cloud project only on request; the API Library and `gcloud services enable` cannot turn it on. Open the enable link in the API access approval email as the approved account, or reply to the access-request thread asking Google to enable mybusiness.googleapis.com for your project number, then run `canonry gbp sync <project>`.'
 
 type Coverage = 'full' | 'partial' | 'none'
 

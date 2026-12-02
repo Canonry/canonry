@@ -4615,7 +4615,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       && sourceRow.sourceType !== TrafficSourceTypes.vercel
     ) {
       throw validationError(
-        `Backfill for source type "${sourceRow.sourceType}" is not implemented yet — generic replace backfill supports only cloud-run and vercel; a WordPress gap is recorded with \`canonry traffic declare-gap\`.`,
+        `Backfill for source type "${sourceRow.sourceType}" is not implemented yet — generic replace backfill supports only cloud-run and vercel; a WordPress gap is recorded with \`canonry traffic declare-gap <project> --source <id>\`.`,
       )
     }
     if (!isAuthoritativeTrafficSource(app.db, sourceRow)) {

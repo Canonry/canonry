@@ -187,7 +187,7 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
             status: CheckStatuses.fail,
             code: 'bing.auth.site-not-found',
             summary: `Configured site "${conn.siteUrl}" is not in the authorized account's site list.`,
-            remediation: `Add and verify "${conn.siteUrl}" in Bing Webmaster Tools, or pick an existing site using \`canonry bing set-site ${ctx.project.name}\`.`,
+            remediation: `Add and verify "${conn.siteUrl}" in Bing Webmaster Tools, or pick an existing site using \`canonry bing set-site ${ctx.project.name} <url>\`.`,
             details: {
               configuredSite: conn.siteUrl,
               availableSites: sites.map((s) => s.Url),

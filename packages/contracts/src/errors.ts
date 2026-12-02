@@ -224,10 +224,17 @@ export function trackedQueriesLockedByRun(projectName: string, activeRunId: stri
 export type GoogleOAuthTarget = 'gsc' | 'ga4' | 'gbp' | null
 
 const GOOGLE_OAUTH_CONNECT: Record<Exclude<GoogleOAuthTarget, null>, { dashboard: string; cli: string }> = {
-  gsc: { dashboard: 'connect Search Console from the project', cli: 'canonry google connect <project>' },
-  ga4: { dashboard: 'connect Google Analytics from the project', cli: 'canonry google connect <project> --type ga4' },
-  gbp: { dashboard: 'connect Business Profile from the project', cli: 'canonry gbp connect <project>' },
+  gsc: { dashboard: 'connect Search Console from the project', cli: '`canonry google connect <project>`' },
+  ga4: { dashboard: 'connect Google Analytics from the project', cli: '`canonry google connect <project> --type ga4`' },
+  gbp: { dashboard: 'connect Business Profile from the project', cli: '`canonry gbp connect <project>`' },
 }
+
+/**
+ * `--target server` sets the client on the server the CLI talks to, local or
+ * remote, and takes effect without a restart. The command's default writes
+ * only this machine's config file, which a remote server never reads.
+ */
+const SET_GOOGLE_CLIENT_COMMAND = '`canonry settings google --client-id <id> --client-secret <secret> --target server`'
 
 /**
  * The setup steps for an instance with no Google OAuth client: set it in
@@ -236,10 +243,9 @@ const GOOGLE_OAUTH_CONNECT: Record<Exclude<GoogleOAuthTarget, null>, { dashboard
  * Tag Manager fall back to this client).
  */
 export function googleOAuthSetupSteps(target: GoogleOAuthTarget = 'gsc'): string {
-  const setClient = 'canonry settings google --client-id <id> --client-secret <secret>'
-  if (!target) return `Set the Google OAuth client in Settings, then retry. From the CLI: \`${setClient}\`.`
+  if (!target) return `Set the Google OAuth client in Settings, then retry. From the CLI: ${SET_GOOGLE_CLIENT_COMMAND}.`
   const connect = GOOGLE_OAUTH_CONNECT[target]
-  return `Set the Google OAuth client in Settings, then ${connect.dashboard}. From the CLI: \`${setClient}\`, then \`${connect.cli}\`.`
+  return `Set the Google OAuth client in Settings, then ${connect.dashboard}. From the CLI: ${SET_GOOGLE_CLIENT_COMMAND}, then ${connect.cli}.`
 }
 
 /** Google OAuth client credentials are missing from this instance's config. */

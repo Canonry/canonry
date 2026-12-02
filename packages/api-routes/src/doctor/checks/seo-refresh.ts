@@ -260,7 +260,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
       status: CheckStatuses.warn,
       code: failed ? 'seo.data.refresh-failed' : 'seo.data.refresh-partial',
       summary: `${outcome}. Reason: ${reason} ${last ? `The last completed SEO refresh was on ${day(last.at)}.` : 'No SEO refresh has completed yet.'}`,
-      remediation: `Fix what the reason names, then refresh now with \`canonry seo refresh-intent ${name} <profile-id>\` and \`canonry seo sync\`, or wait for the next scheduled refresh${next}. A completed refresh of the same profile clears this warning.`,
+      remediation: `Fix what the reason names, then refresh now with \`canonry seo refresh-intent ${name} <profile-id>\` and \`canonry seo sync ${name} --intent-token <token> --idempotency-key <key>\` (the token the intent returns and a key you choose), or wait for the next scheduled refresh${next}. A completed refresh of the same profile clears this warning.`,
       details,
       alert: {
         label: failed ? 'SEO refresh failed' : 'SEO refresh incomplete',
@@ -290,7 +290,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
       summary: `${since} ${missed}${active ? ` A refresh started ${day(active.createdAt)} has not finished, and scheduled refreshes wait for it.` : ''}`,
       remediation: active
         ? `Check that refresh with \`canonry seo run show ${name} ${active.id}\`, and cancel it with \`canonry seo run cancel ${name} ${active.id}\` if it is stuck.`
-        : `Check that the server was running on ${day(dueAt)} and what \`canonry runs ${name} --kind seo-sync\` shows for that day. To refresh now, run \`canonry seo refresh-intent ${name} <profile-id>\`, then \`canonry seo sync\`.`,
+        : `Check that the server was running on ${day(dueAt)} and what \`canonry runs ${name} --kind seo-sync\` shows for that day. To refresh now, run \`canonry seo refresh-intent ${name} <profile-id>\`, then \`canonry seo sync ${name} --intent-token <token> --idempotency-key <key>\` with the token it returns and a key you choose.`,
       details: { ...details, activeRunId: active?.id ?? null },
       alert: {
         label: 'SEO refresh overdue',

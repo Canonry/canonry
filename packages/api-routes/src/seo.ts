@@ -450,13 +450,13 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     return { available, reason: available ? null : 'SEO execution is not configured on this host.', capabilities: [...new Set(runtime?.connections.flatMap(connection => [...connection.adapter.capabilities]) ?? [])], profileCount: profiles(projectId).length, latestRunId: latest?.id ?? null, latestRunStatus: latest?.status ?? null, lastCompletedAt: last?.finishedAt ?? null }
   }
   const planTasks = (projectId: string, input: SeoProfileInput) => planSeoTasks(opts, input, marketRankingPlan(app.db, projectId, input))
-  app.get<{ Params: { id: string } }>('/seo/operator/tasks/:id', async request => {
+  app.get<{ Params: { id: string } }>('/seo/operator/tasks/:id', { config: { operatorOnly: true } }, async request => {
     requireOperator(request)
     const task = app.db.select().from(seoTasks).where(eq(seoTasks.id, request.params.id)).get()
     if (!task) throw notFound('SEO task', request.params.id)
     return { id: task.id, runId: task.jobId, status: task.status, reservedCostMicros: task.reservedMicros, actualCostMicros: task.actualMicros, receipts: task.receipts } satisfies SeoOperatorTask
   })
-  app.post<{ Params: { id: string }; Body: unknown }>('/seo/operator/tasks/:id/reconcile', { config: { writeScope: SEO_RUN_SCOPE } }, async request => {
+  app.post<{ Params: { id: string }; Body: unknown }>('/seo/operator/tasks/:id/reconcile', { config: { writeScope: SEO_RUN_SCOPE, operatorOnly: true } }, async request => {
     requireOperator(request); requireScope(request, SEO_RUN_SCOPE)
     const parsed = seoReconcileInputSchema.safeParse(request.body)
     if (!parsed.success) throw validationError('Provide a verified upstream receipt and reconciliation note.')

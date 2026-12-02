@@ -561,7 +561,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }, async (request, _reply, attempt) => {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getAuthConfig()
     if (!googleClientId || !googleClientSecret) {
-      throw googleOAuthNotConfigured((request.body as { type?: unknown } | undefined)?.type === 'ga4' ? 'ga4' : 'gsc')
+      // Business Profile connects through this route too (`canonry gbp connect`),
+      // so the next step names the source the request was for. A type this
+      // route refuses below reads as Search Console, its default.
+      throw googleOAuthNotConfigured(googleIntegration((request.body as { type?: unknown } | undefined)?.type) ?? 'gsc')
     }
 
     const { type, propertyId, publicUrl } = request.body ?? {}

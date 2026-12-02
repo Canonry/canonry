@@ -67,11 +67,11 @@ function recentDataRemediation(sources: TrafficSourceProbe[], lastSyncedAt: stri
     return 'Confirm the Cloudflare Worker is deployed on the zone route and forwarding to canonry; reconnect Cloudflare to regenerate the Worker if needed.'
   }
   if (hasCloudflare && hasPullSource) {
-    return 'Run `canonry traffic sync <project>` for pull-based sources, and confirm the Cloudflare Worker is deployed on the zone route and forwarding to canonry.'
+    return 'Run `canonry traffic sync <project> --source <id>` for each pull-based source, and confirm the Cloudflare Worker is deployed on the zone route and forwarding to canonry.'
   }
   return lastSyncedAt
-    ? `Last sync: ${lastSyncedAt}. Run \`canonry traffic sync <project>\` to refresh, or check the source connection.`
-    : 'Run `canonry traffic sync <project>` to pull recent events.'
+    ? `Last sync: ${lastSyncedAt}. Run \`canonry traffic sync <project> --source <id>\` to refresh, or check the source connection.`
+    : 'Run `canonry traffic sync <project> --source <id>` to pull recent events.'
 }
 
 function skippedNoProject(): CheckOutput {

@@ -148,7 +148,7 @@ describe('seo.data.recent-refresh', () => {
       code: 'seo.data.refresh-failed',
       // The summary carries the reason up to its 300-character limit.
       summary: `The scheduled SEO refresh on 2026-11-02 failed. Reason: ${reason.slice(0, 300)}... No SEO refresh has completed yet.`,
-      remediation: 'Fix what the reason names, then refresh now with `canonry seo refresh-intent alpha <profile-id>` and `canonry seo sync`, or wait for the next scheduled refresh on 2026-12-02. A completed refresh of the same profile clears this warning.',
+      remediation: 'Fix what the reason names, then refresh now with `canonry seo refresh-intent alpha <profile-id>` and `canonry seo sync alpha --intent-token <token> --idempotency-key <key>` (the token the intent returns and a key you choose), or wait for the next scheduled refresh on 2026-12-02. A completed refresh of the same profile clears this warning.',
       details: expect.objectContaining({
         latestScheduledRuns: [{ id: skipped!.runId, profileId: 'main', status: 'failed', createdAt: '2026-11-02T07:00:00.000Z', reason }],
       }),
@@ -257,7 +257,7 @@ describe('seo.data.recent-refresh', () => {
       status: 'warn',
       code: 'seo.data.overdue',
       summary: 'No SEO refresh has completed since 2026-11-02. The scheduled refresh due 2026-12-02 did not complete within 2 days.',
-      remediation: 'Check that the server was running on 2026-12-02 and what `canonry runs alpha --kind seo-sync` shows for that day. To refresh now, run `canonry seo refresh-intent alpha <profile-id>`, then `canonry seo sync`.',
+      remediation: 'Check that the server was running on 2026-12-02 and what `canonry runs alpha --kind seo-sync` shows for that day. To refresh now, run `canonry seo refresh-intent alpha <profile-id>`, then `canonry seo sync alpha --intent-token <token> --idempotency-key <key>` with the token it returns and a key you choose.',
       details: expect.objectContaining({ lastCompletedRunId: november!.runId, dueAt: '2026-12-02T07:00:00.000Z', deadlineAt: '2026-12-04T07:00:00.000Z', activeRunId: null }),
       alert: { label: 'SEO refresh overdue', line: 'No SEO refresh has completed since 2026-11-02.', next: 'Check that the server was up on 2026-12-02, then refresh by hand.' },
     })

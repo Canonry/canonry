@@ -375,7 +375,7 @@ const scopesCheck: CheckDefinition = {
     return {
       status: CheckStatuses.warn,
       code: 'google.auth.indexing-scope-missing',
-      summary: 'Indexing API scope is not granted — `canonry google request-indexing` will fail.',
+      summary: `Indexing API scope is not granted — \`canonry google request-indexing ${ctx.project.name}\` will fail.`,
       remediation: `Reconnect to grant missing scopes: \`canonry google connect ${ctx.project.name} --type gsc\`.`,
       details: { granted: [...granted], missing: [INDEXING_SCOPE] },
     }
