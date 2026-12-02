@@ -21,18 +21,19 @@ export const KEYS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['key', 'create'],
-    usage: 'canonry key create --name <name> [--read-only | --scope <s> ...] [--project <name>] [--format json]',
+    usage: 'canonry key create --name <name> [--read-only | --embed | --scope <s> ...] [--project <name>] [--format json]',
     options: {
       name: stringOption(),
       scope: multiStringOption(),
       'read-only': { type: 'boolean' },
+      embed: { type: 'boolean' },
       project: stringOption(),
     },
     run: async (input) => {
       const { createApiKey } = await import('../commands/keys.js')
       const name = requireStringOption(input, 'name', {
         command: 'key.create',
-        usage: 'canonry key create --name <name> [--read-only | --scope <s> ...] [--project <name>] [--format json]',
+        usage: 'canonry key create --name <name> [--read-only | --embed | --scope <s> ...] [--project <name>] [--format json]',
         message: '--name is required',
       })
       // Accept repeated flags (--scope read --scope keys.write) and
@@ -43,6 +44,7 @@ export const KEYS_CLI_COMMANDS: readonly CliCommandSpec[] = [
         name,
         scopes: scopes.length > 0 ? scopes : undefined,
         readOnly: getBoolean(input.values, 'read-only'),
+        embed: getBoolean(input.values, 'embed'),
         project: getString(input.values, 'project'),
         format: input.format,
       })
