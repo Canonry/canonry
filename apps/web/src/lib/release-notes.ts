@@ -34,6 +34,24 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.129.0',
+    // A dashboard-only key can now open the project page, so the note shows
+    // to every reader — viewers most of all, since they are the ones who
+    // could not load the page before.
+    highlights: () => [{
+      title: 'Project pages open with a dashboard-only key',
+      text: 'A key that can only read the dashboard now loads the project page — its recent sweeps and visibility scores — instead of stopping on a forbidden runs list.',
+    }],
+  },
+  {
+    version: '7.128.0',
+    highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
+      title: 'Sign in with a one-time setup link',
+      text: 'When you first start Canonry on your computer, open the link printed in your terminal to sign in without creating a dashboard password.',
+      command: 'canonry serve',
+    }],
+  },
+  {
     version: '7.126.0',
     highlights: () => [{
       title: 'See why an Agent Readiness audit scan stopped',
