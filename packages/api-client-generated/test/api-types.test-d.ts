@@ -4,6 +4,8 @@ import type {
   AdsOperationReconcileResponse,
   AdsUnresolvedOperationListResponse,
   GetApiV1ProjectsByNameMeasurementReportData,
+  GetApiV1ProjectsByNameRunsDashboardData,
+  GetApiV1ProjectsByNameRunsDashboardResponse,
   GetApiV1ProjectsByNameTechnicalAeoGraphData,
   GetApiV1ProjectsByNameTechnicalAeoChangesData,
   GetApiV1ProjectsByNameTechnicalAeoPathData,
@@ -18,6 +20,7 @@ import type {
   PostApiV1ProjectsByNameQueriesGenerateData,
   PutApiV1SettingsProvidersByNameData,
   ResearchBatchCreate,
+  RunDashboardProjectionDto,
 } from '../src/index.js'
 
 // Retains nullable ads bidding and billing values in generated response types
@@ -91,3 +94,21 @@ expectTypeOf<GetApiV1ProjectsByNameTechnicalAeoChangesData['query']>()
 
 expectTypeOf<GetApiV1ProjectsByNameTechnicalAeoRunsByRunIdPageHealthPreviewData['path']>()
   .toEqualTypeOf<{ name: string; runId: string }>()
+
+// The dashboard runs projection (#1556): the page's run shape — exactly the
+// ten fields it renders — and the response is an array of it. The query
+// filters match the raw runs list, so the page keeps the same kind filter.
+expectTypeOf<GetApiV1ProjectsByNameRunsDashboardResponse>()
+  .toEqualTypeOf<Array<RunDashboardProjectionDto>>()
+expectTypeOf<keyof RunDashboardProjectionDto>()
+  .toEqualTypeOf<'id' | 'projectId' | 'kind' | 'status' | 'trigger' | 'location' | 'createdAt' | 'startedAt' | 'finishedAt' | 'error'>()
+expectTypeOf<GetApiV1ProjectsByNameRunsDashboardData['query']>()
+  .toEqualTypeOf<{
+    limit?: number
+    kind?: RunDashboardProjectionDto['kind']
+    excludeKind?: RunDashboardProjectionDto['kind']
+    excludeKinds?: Array<RunDashboardProjectionDto['kind']>
+    status?: RunDashboardProjectionDto['status']
+    since?: string
+    until?: string
+  } | undefined>()
