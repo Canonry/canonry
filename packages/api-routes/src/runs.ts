@@ -3,8 +3,9 @@ import { and, eq, ne, asc, desc, inArray, notInArray, or, sql } from 'drizzle-or
 import type { FastifyInstance } from 'fastify'
 import { runs, querySnapshots, queries, projects, competitors, parseJsonColumn } from '@canonry/canonry-db'
 import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
-import type { LocationContext, MeasurementExecutionIdentity, MeasurementRunScope, ProviderAccountStreak, ProviderDispatchMode, RunDispatchModes, RunListFilterQuery, RunSyncSummary } from '@canonry/canonry-contracts'
+import type { LocationContext, MeasurementExecutionIdentity, MeasurementRunScope, ProviderAccountStreak, ProviderDispatchMode, RunDashboardProjectionDto, RunDispatchModes, RunListFilterQuery, RunSyncSummary } from '@canonry/canonry-contracts'
 import {
+  DASHBOARD_READ_CAPABILITY,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ProviderRouteFamily,
@@ -37,6 +38,7 @@ import {
   serializeRunError,
   readCitationState,
   retrievedSourceSchema,
+  FULL_READ_CAPABILITY,
   type RetrievedSource,
   OVERVIEW_ACTIVITY_DEFAULT_DAYS,
   OVERVIEW_ACTIVITY_EXCLUDED_KINDS,
@@ -361,7 +363,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   app.get<{
     Params: { name: string }
     Querystring: { limit?: string; since?: string; until?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
-  }>('/projects/:name/runs', async (request, reply) => {
+  }>('/projects/:name/runs', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
     const parsedLimit = parseInt(request.query.limit ?? '', 10)
@@ -403,13 +405,63 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
     return reply.send(rows.map(formatRun))
   })
 
+  // GET /projects/:name/runs/dashboard — dashboard-scoped projection of the
+  // runs list (#1556): exactly the fields the project page reads, tagged
+  // dashboard.read so a dashboard-only credential can load the page. Same
+  // filters, validation errors and ordering as the raw list (the block is
+  // deliberately duplicated, as the global /runs list duplicates it too, so
+  // the three lists can never drift in filter semantics). Probes are
+  // included: the page filters trigger !== 'probe' client-side, exactly as
+  // it does on the raw list. Raw runs — tracked-query texts, measurement
+  // provenance, skipped providers, sync summaries — stay on the full.read
+  // list route.
+  app.get<{
+    Params: { name: string }
+    Querystring: { limit?: string; since?: string; until?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
+  }>('/projects/:name/runs/dashboard', { config: { readCapability: DASHBOARD_READ_CAPABILITY } }, async (request, reply) => {
+    const project = resolveProject(app.db, request.params.name)
+
+    const parsedLimit = parseInt(request.query.limit ?? '', 10)
+    const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? undefined : parsedLimit
+
+    const { kind, excludeKind, excludeKinds, status } = parseListFilters(request.query)
+    const filters = [eq(runs.projectId, project.id)]
+    const since = parseListTimestamp(request.query.since, 'since')
+    if (since) filters.push(gte(runs.createdAt, since))
+    const until = parseListTimestamp(request.query.until, 'until')
+    if (until) filters.push(lte(runs.createdAt, until))
+    if (kind) filters.push(eq(runs.kind, kind))
+    if (excludeKind) filters.push(ne(runs.kind, excludeKind))
+    if (excludeKinds?.length) filters.push(notInArray(runs.kind, excludeKinds))
+    if (status) filters.push(eq(runs.status, status))
+    const where = and(...filters)
+
+    const rows = limit == null
+      ? app.db
+        .select()
+        .from(runs)
+        .where(where)
+        .orderBy(asc(runs.createdAt))
+        .all()
+      : app.db
+        .select()
+        .from(runs)
+        .where(where)
+        .orderBy(desc(runs.createdAt))
+        .limit(limit)
+        .all()
+        .reverse()
+
+    return reply.send(rows.map(formatRunDashboardProjection))
+  })
+
   // GET /projects/:name/runs/latest — latest run plus total run count.
   // Excludes probe runs: this powers the dashboard headline, `canonry status`,
   // `canonry export`, and the MCP `canonry_project_overview` tool, so a probe
   // written after the most recent real sweep must not become the project's
   // public state. Per-run detail endpoints (`GET /runs/:id`) still include
   // probes for operator inspection.
-  app.get<{ Params: { name: string } }>('/projects/:name/runs/latest', async (request, reply) => {
+  app.get<{ Params: { name: string } }>('/projects/:name/runs/latest', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const countRow = app.db
       .select({ count: sql<number>`count(*)` })
@@ -452,7 +504,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   // GET /projects/:name/run-admission: the `admission` or `manualAdmission` of `/runs/latest`
   // without the latest run's answers, for the dashboard's notice on every
   // project page. Agents and the CLI read it on `/runs/latest` and the overview.
-  app.get<{ Params: { name: string }; Querystring: { selection?: string } }>('/projects/:name/run-admission', async (request, reply) => {
+  app.get<{ Params: { name: string }; Querystring: { selection?: string } }>('/projects/:name/run-admission', { config: { readCapability: DASHBOARD_READ_CAPABILITY } }, async (request, reply) => {
     const selection = request.query.selection ?? RunTriggers.scheduled
     if (selection !== RunTriggers.manual && selection !== RunTriggers.scheduled) {
       throw validationError('"selection" must be one of: manual, scheduled')
@@ -468,7 +520,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   })
 
   // Stored-only preview of exactly POST /projects/:name/runs with its default body.
-  app.get<{ Params: { name: string } }>('/projects/:name/run-preview', async (request, reply) => {
+  app.get<{ Params: { name: string } }>('/projects/:name/run-preview', { config: { readCapability: DASHBOARD_READ_CAPABILITY } }, async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     return reply.send(previewManualRun(app.db, {
       projectId: project.id,
@@ -508,7 +560,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   //   ?excludeKinds=K — exclude repeated or comma-separated run kinds.
   app.get<{
     Querystring: { limit?: string; since?: string; includeProbe?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
-  }>('/runs', async (request, reply) => {
+  }>('/runs', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request, reply) => {
     const limit = parseListLimit(request.query.limit, 500, 5000)
     const since = parseListTimestamp(request.query.since, 'since', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
     const includeProbe = request.query.includeProbe === '1' || request.query.includeProbe === 'true'
@@ -541,7 +593,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   // `overviewActivityRuns`, applied to every run of the window, so no
   // newer run elsewhere can push a job's failure out of view. The dashboard,
   // `canonry activity`, `canonry overview --all` and MCP read this response.
-  app.get<{ Querystring: { since?: string } }>('/runs/attention', async (request, reply) => {
+  app.get<{ Querystring: { since?: string } }>('/runs/attention', { config: { readCapability: DASHBOARD_READ_CAPABILITY } }, async (request, reply) => {
     const since = parseListTimestamp(request.query.since, 'since', new Date(Date.now() - OVERVIEW_ACTIVITY_DEFAULT_DAYS * 24 * 60 * 60 * 1000).toISOString())
     const filters = [gte(runs.createdAt, since), notProbeRun(), notInArray(runs.kind, [...OVERVIEW_ACTIVITY_EXCLUDED_KINDS])]
     // A project-scoped key sees only its own project's jobs.
@@ -858,7 +910,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   })
 
   // GET /runs/:id/completeness — answered vs missing slots, and whether a fill would be admitted
-  app.get<{ Params: { id: string } }>('/runs/:id/completeness', async (request, reply) => {
+  app.get<{ Params: { id: string } }>('/runs/:id/completeness', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request, reply) => {
     const run = app.db.select().from(runs).where(eq(runs.id, request.params.id)).get()
     if (!run) throw notFound('Run', request.params.id)
     assertProjectScope(request, run.projectId)
@@ -870,7 +922,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   })
 
   // GET /runs/:id — get single run with snapshots
-  app.get<{ Params: { id: string } }>('/runs/:id', async (request, reply) => {
+  app.get<{ Params: { id: string } }>('/runs/:id', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request, reply) => {
     const run = app.db.select().from(runs).where(eq(runs.id, request.params.id)).get()
     if (!run) throw notFound('Run', request.params.id)
     assertProjectScope(request, run.projectId)
@@ -1040,6 +1092,31 @@ export function formatRun(row: {
     // Only on a sync that recorded one, so other runs read as before.
     ...(row.syncSummary ? { syncSummary: row.syncSummary } : {}),
     createdAt: row.createdAt,
+  }
+}
+
+/**
+ * Dashboard-scoped projection of a run row: exactly the fields the project
+ * page reads, and nothing else. `error` is parsed exactly as `formatRun`
+ * parses it, so a failed run's status line reads the same on both surfaces.
+ * The three `as` casts are the same widening the web does (`run.kind as
+ * RunListItemVm['kind']`): DB rows carry strings, while the DTO carries the
+ * enums — enforced at write time (run creation validates kind/status/
+ * trigger against these schemas) and by this route's own zod-validated
+ * filters, so a stored value outside the enums cannot reach here.
+ */
+export function formatRunDashboardProjection(row: Parameters<typeof formatRun>[0]): RunDashboardProjectionDto {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    kind: row.kind as RunDashboardProjectionDto['kind'],
+    status: row.status as RunDashboardProjectionDto['status'],
+    trigger: row.trigger as RunDashboardProjectionDto['trigger'],
+    location: row.location,
+    createdAt: row.createdAt,
+    startedAt: row.startedAt,
+    finishedAt: row.finishedAt,
+    error: parseRunError(row.error),
   }
 }
 

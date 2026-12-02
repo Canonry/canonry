@@ -6,7 +6,7 @@ import type {
   ApiQuery,
   ApiProject,
   ApiGscCoverageSummary,
-  ApiRun,
+  ApiRunDashboardProjection,
   ApiRunDetail,
   ApiSettings,
   ApiTimelineEntry,
@@ -118,7 +118,7 @@ function triggerLabel(trigger: string): string {
   }
 }
 
-export function toRunListItem(run: ApiRun, projectName: string): RunListItemVm {
+export function toRunListItem(run: ApiRunDashboardProjection, projectName: string): RunListItemVm {
   return {
     id: run.id,
     projectId: run.projectId,
@@ -145,7 +145,7 @@ function formatRunError(error: RunErrorDto): string {
   return summary.length > 200 ? summary.slice(0, 200) + '…' : summary
 }
 
-function statusDetailFromRun(run: ApiRun): string {
+function statusDetailFromRun(run: ApiRunDashboardProjection): string {
   if (run.kind === RunKinds['seo-sync']) return 'View the saved scope and task results in SEO.'
   switch (run.status) {
     case RunStatuses.queued: return 'Waiting for execution slot.'
@@ -158,7 +158,7 @@ function statusDetailFromRun(run: ApiRun): string {
   }
 }
 
-function summaryFromRun(run: ApiRun): string {
+function summaryFromRun(run: ApiRunDashboardProjection): string {
   const label = kindLabel(run.kind)
   switch (run.status) {
     case RunStatuses.queued: return `${label} queued`
@@ -562,7 +562,7 @@ function visibilityEvidenceSummary(
 
 export interface ProjectData {
   project: ApiProject
-  runs: ApiRun[]
+  runs: ApiRunDashboardProjection[]
   queries: ApiQuery[]
   competitors: ApiCompetitor[]
   timeline: ApiTimelineEntry[]

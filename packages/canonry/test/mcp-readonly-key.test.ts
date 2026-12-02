@@ -56,6 +56,25 @@ describe('resolveEffectiveScope — MCP read-only auto-detection', () => {
     expect(await resolveEffectiveScope(client, 'all')).toBe('read-only')
   })
 
+  it('forces read-only for a bare embed key, from the flag and from scopes alike', async () => {
+    // #1556: `['embed']` is read-only now, so the adapter auto-restricts it
+    // exactly like a `['read']` key — the embedded dashboard's agent never
+    // gets write tools from a dashboard-only credential.
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    const client = { getApiKeySelf: vi.fn().mockResolvedValue(selfDto({ scopes: ['embed'], readOnly: true })) }
+    try {
+      expect(await resolveEffectiveScope(client, 'all')).toBe('read-only')
+      expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/read-only/i))
+    } finally {
+      stderr.mockRestore()
+    }
+    const legacyClient = {
+      // An older server predates the classifier fix and omits the flag.
+      getApiKeySelf: vi.fn().mockResolvedValue({ ...selfDto({ scopes: ['embed'] }), readOnly: undefined } as unknown as ApiKeyDto),
+    }
+    expect(await resolveEffectiveScope(legacyClient, 'all')).toBe('read-only')
+  })
+
   it('keeps the full catalog for a wildcard key', async () => {
     const client = { getApiKeySelf: vi.fn().mockResolvedValue(selfDto({ scopes: ['*'], readOnly: false })) }
     expect(await resolveEffectiveScope(client, 'all')).toBe('all')

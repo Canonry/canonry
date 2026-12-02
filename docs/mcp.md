@@ -733,6 +733,8 @@ and filters the catalog to matching capabilities, not general writes.
 
 A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method (`403 FORBIDDEN`). To avoid advertising tools that would 403 at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
 
+A bare `embed` key (scopes `['embed']`, minted with `canonry key create --embed`) is classified read-only the same way, so `canonry-mcp` auto-restricts its catalog to read tools too. The restriction only removes write tools — an MCP read tool that calls a full-read endpoint still 403s for a bare embed key, exactly as a dashboard-only credential cannot read the raw runs list. A key carrying both `read` and `embed` keeps full read and is not restricted.
+
 ## Safety Rules
 
 MCP uses stdio, so any normal stdout write breaks the protocol. Code under `packages/canonry/src/mcp/` must not use `console.log`, `process.stdout.write`, CLI dispatch, telemetry, logger imports, DB imports, route imports, or job-runner imports. Tool handlers call `createApiClient()` only.

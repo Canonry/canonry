@@ -166,6 +166,7 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/organic-evidence',
   'GET /api/v1/projects/{name}/runs',
   'GET /api/v1/projects/{name}/runs/latest',
+  'GET /api/v1/projects/{name}/runs/dashboard',
   'GET /api/v1/projects/{name}/run-admission',
   'GET /api/v1/projects/{name}/run-preview',
   'GET /api/v1/projects/{name}/setup',
@@ -360,7 +361,10 @@ function templateMatches(template: string, pathname: string): boolean {
 /** Return the registered operation key for a URL, or a concrete fallback key. */
 export function matchOperationTemplate(method: string, pathname: string): string {
   const path = apiPath(pathname)
-  const operationMethod = method.toUpperCase()
+  // HEAD is GET without a body: Fastify serves it from the GET handler, so
+  // it matches the GET operation. Otherwise an exempt read's HEAD spelling
+  // would miss its exemption and fall through to default-deny (#817).
+  const operationMethod = method.toUpperCase() === 'HEAD' ? 'GET' : method.toUpperCase()
   const known = [...WRITE_OPERATIONS, ...LIVE_READ_OPERATIONS, ...READ_SEMANTIC_OPERATIONS, ...STORED_READ_OPERATIONS]
     .find(operation => operation.startsWith(`${operationMethod} `) && templateMatches(operation.slice(operationMethod.length + 1), path))
   return known ?? `${operationMethod} ${path}`

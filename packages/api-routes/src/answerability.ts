@@ -5,6 +5,7 @@ import {
   AnswerabilitySignals,
   AnswerabilityStates,
   AnswerabilityUnits,
+  FULL_READ_CAPABILITY,
   IntegrationStates,
   RunKinds,
   RunStatuses,
@@ -816,7 +817,7 @@ function parseSignalsParam(value: string | string[] | undefined): string[] | und
 }
 
 export async function answerabilityRoutes(app: FastifyInstance, opts: AnswerabilityRoutesOptions) {
-  app.get<{ Params: { name: string }; Querystring: { from?: string; to?: string; signals?: string | string[] } }>('/projects/:name/answerability', async (request) => {
+  app.get<{ Params: { name: string }; Querystring: { from?: string; to?: string; signals?: string | string[] } }>('/projects/:name/answerability', { config: { readCapability: FULL_READ_CAPABILITY } }, async (request) => {
     const project = resolveProject(opts.db, request.params.name)
     const parsed = answerabilityQuerySchema.safeParse({
       ...(request.query.from !== undefined ? { from: request.query.from } : {}),

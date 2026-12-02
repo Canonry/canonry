@@ -141,7 +141,7 @@ import {
   putApiV1AuthChatgptModel,
   postApiV1AuthChatgptDisconnect,
 } from '@canonry/canonry-api-client'
-import type { RunDto, RunDetailDto } from '@canonry/canonry-api-client'
+import type { RunDto, RunDetailDto, RunDashboardProjectionDto } from '@canonry/canonry-api-client'
 export type { ProjectOverviewDto }
 export type { BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto }
 export type { TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse }
@@ -737,6 +737,13 @@ export type ApiProject = ProjectDto
  * already coalesce / nullable-check.
  */
 export type ApiRun = RunDto
+
+/**
+ * Re-export of the generated `RunDashboardProjectionDto`: the project page's
+ * read of a run — the ten fields `buildProjectCommandCenter` renders, and
+ * nothing else. The raw list stays `ApiRun`; the page never sees it.
+ */
+export type ApiRunDashboardProjection = RunDashboardProjectionDto
 
 export interface ApiDiscoveryRunStartResponse {
   runId: string

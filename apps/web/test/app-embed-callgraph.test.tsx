@@ -189,6 +189,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       if (path === '/api/v1/runs?kind=answer-visibility') return jsonResponse(overview ? [completedRun] : [])
       if (path === '/api/v1/projects/citypoint') return jsonResponse(project)
       if (path === '/api/v1/projects/citypoint/runs?kind=answer-visibility') return jsonResponse(overview ? [completedRun] : [])
+      if (path === '/api/v1/projects/citypoint/runs/dashboard?kind=answer-visibility') return jsonResponse(overview ? [{ ...completedRun, error: null, location: null }] : [])
       if (path === `/api/v1/runs/${completedRun.id}` && overview) return jsonResponse({ ...completedRun, snapshots: [completedAnswer] })
       if (path === '/api/v1/projects/citypoint/queries') return jsonResponse([])
       if (path === '/api/v1/projects/citypoint/competitors') return jsonResponse([])

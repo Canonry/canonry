@@ -376,7 +376,7 @@ test.each([false, true])('deleting a project updates the live portfolio before n
         state: 'simple', nextAction: 'start_setup', mode: 'simple', answerVisibilityProviderReady: true,
         activeRevision: null, activeSchemaVersion: null, draft: null,
       })
-      if (['runs', 'queries', 'schedules', 'notifications', 'google/connections'].includes(endpoint ?? '')) return jsonResponse([])
+      if (['runs', 'runs/dashboard', 'queries', 'schedules', 'notifications', 'google/connections'].includes(endpoint ?? '')) return jsonResponse([])
     }
     return jsonResponse({ error: { code: 'NOT_FOUND', message: `Unavailable ${path}` } }, 404)
   })

@@ -38,7 +38,7 @@ import {
   getApiV1ProjectsByNameSchedulesQueryKey,
   getApiV1ProjectsByNameScheduleQueryKey,
   getApiV1ProjectsByNameQueryKey,
-  getApiV1ProjectsByNameRunsQueryKey,
+  getApiV1ProjectsByNameRunsDashboardQueryKey,
   getApiV1ProjectsByNameRunAdmissionQueryKey,
   getApiV1ProjectsByNameVisibilityReportQueryKey,
 } from '@canonry/canonry-api-client/react-query'
@@ -1318,7 +1318,7 @@ test('an embed with no project-tab allowlist never mounts Portfolio data reads',
     const url = new URL(raw, window.location.origin)
     const path = `${decodeURIComponent(url.pathname)}${url.search}`
     observed.push(path)
-    if (path.endsWith('/runs?kind=answer-visibility')) return jsonResponse([])
+    if (path.endsWith('/runs/dashboard?kind=answer-visibility')) return jsonResponse([])
     if (url.pathname.endsWith('/visibility-report')) return jsonResponse(visibilityReportResponse())
     return jsonResponse({ code: 'NOT_FOUND', message: 'not found' }, 404)
   }) as typeof fetch
@@ -1337,7 +1337,7 @@ test('an embed with no project-tab allowlist never mounts Portfolio data reads',
   )
 
   expect(await screen.findByRole('heading', { name: 'AI answers over time' })).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => path.endsWith('/runs?kind=answer-visibility'))).toBe(true))
+  await waitFor(() => expect(observed.some(path => path.endsWith('/runs/dashboard?kind=answer-visibility'))).toBe(true))
   await new Promise(resolve => setTimeout(resolve, 50))
   expect(observed.filter(path =>
     path.endsWith('/queries')
@@ -2207,7 +2207,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes By engi
   const { page, queryClient, projectName } = await renderScopeRoute('/projects/project_citypoint', url => {
     if (url.pathname.endsWith('/measurement-plan')) return jsonResponse({ active: null })
     if (url.pathname.endsWith('/measurement-setup')) return jsonResponse(simpleMeasurementSetupResponse())
-    if (url.pathname.endsWith('/runs') && url.searchParams.get('kind') === 'answer-visibility') return jsonResponse([completedRuns[generation]])
+    if (url.pathname.endsWith('/runs/dashboard') && url.searchParams.get('kind') === 'answer-visibility') return jsonResponse([completedRuns[generation]])
     if (url.pathname.endsWith('/overview')) {
       const score = { label: 'Not measured', value: 'No data', delta: '', tone: 'neutral', description: '', trend: [] }
       const mentioned = generation === 0 ? 1 : 3
@@ -2256,7 +2256,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes By engi
   // The background run-list read discovers a sweep launched elsewhere. No
   // completion observer invalidates the report, and the route stays mounted.
   await act(async () => {
-    await queryClient.refetchQueries({ queryKey: getApiV1ProjectsByNameRunsQueryKey({
+    await queryClient.refetchQueries({ queryKey: getApiV1ProjectsByNameRunsDashboardQueryKey({
       client: heyClient, path: { name: projectName }, query: { kind: 'answer-visibility' },
     }) })
   })

@@ -9,7 +9,7 @@ import {
 } from '../api.js'
 import {
   getApiV1ProjectsByNameOptions,
-  getApiV1ProjectsByNameRunsOptions,
+  getApiV1ProjectsByNameRunsDashboardOptions,
 } from '@canonry/canonry-api-client/react-query'
 import { buildProjectCommandCenter } from '../build-dashboard.js'
 import type { ProjectData } from '../build-dashboard.js'
@@ -73,8 +73,14 @@ export function useProjectDashboard(
   // empty `latestRunIds`, and the per-query views render blank even though the
   // project has plenty of (older) runs. The per-project endpoint always returns
   // this project's own runs, so the latest sweep is found regardless of cadence.
+  //
+  // The dashboard projection (`/runs/dashboard`), not the raw list: it carries
+  // exactly the fields this page renders, so a dashboard-only credential can
+  // load the page — the raw list requires full.read and its 403 used to blank
+  // the whole page. The evidence drawer still reads run detail (`GET /runs/:id`,
+  // full.read) on demand; that stays a full-key surface.
   const runsQuery = useQuery({
-    ...getApiV1ProjectsByNameRunsOptions({ client: heyClient, path: { name: projectName ?? '' }, query: { kind: 'answer-visibility' } }),
+    ...getApiV1ProjectsByNameRunsDashboardOptions({ client: heyClient, path: { name: projectName ?? '' }, query: { kind: 'answer-visibility' } }),
     enabled: !!projectName,
     staleTime: RUNS_STALE_MS,
     refetchOnWindowFocus: 'always',

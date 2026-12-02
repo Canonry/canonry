@@ -71,6 +71,9 @@ export async function userInvitationRoutes(app: FastifyInstance) {
     }
   }
 
+  // Own gates (authorize: users.read + broad instance key) — exempt from
+  // the capability default-deny, like /users: a users.read credential must
+  // keep listing invitations without also holding full.read (#817).
   app.get('/users/invitations', async (request): Promise<UserInvitationListDto> => {
     authorize(request, USERS_READ_SCOPE)
     const rows = app.db.select().from(userInvitations).orderBy(desc(userInvitations.createdAt)).all()

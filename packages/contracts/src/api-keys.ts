@@ -26,10 +26,11 @@ export const apiKeyDtoSchema = z.object({
    */
   projectName: z.string().nullable(),
   /**
-   * Server-derived convenience flag: `true` when this key is read-only (carries
-   * the `read` scope and no write-granting scope), in which case the API rejects
-   * every write HTTP method for it. Derived from `scopes` via `isReadOnlyKey`
-   * — surfaces don't recompute it (see the UI/CLI parity rule). Additive field.
+   * Server-derived convenience flag: `true` when this key is read-only
+   * (carries the `read` or `embed` scope, or a named `*.read` scope, and no
+   * write-granting scope), in which case the API rejects every write HTTP
+   * method for it. Derived from `scopes` via `isReadOnlyKey` — surfaces
+   * don't recompute it (see the UI/CLI parity rule). Additive field.
    */
   readOnly: z.boolean(),
   /** Present on /keys/self: host-derived direct-bearer authority, never a mintable scope. */
