@@ -15,6 +15,7 @@ import {
   intersectScopes,
   normalizeEmbedProjectTabs,
   parseEmbedQueryLimit,
+  PROJECTS_WRITE_SCOPE,
   READ_ONLY_SCOPE,
   READ_SEMANTIC_OPERATIONS,
   matchOperationTemplate,
@@ -275,6 +276,18 @@ export function requireAdminSession(request: FastifyRequest): void {
   const role = principal?.kind === 'user' ? principal.role : principal?.delegatedUser?.role
   if (!role || role === UserRoles.admin) return
   throw forbidden(ADMIN_ONLY_MESSAGE)
+}
+
+/**
+ * Creating a project is an install-boundary action: an admin session (for a
+ * signed-in person) and the `projects.write` grant. Every route that can
+ * create one calls this before it writes, so `PUT /projects/:name` and
+ * `POST /apply` are not a way around `POST /projects`. Updating an existing
+ * project is not gated here.
+ */
+export function requireProjectCreation(request: FastifyRequest): void {
+  requireAdminSession(request)
+  requireScope(request, PROJECTS_WRITE_SCOPE)
 }
 
 /**

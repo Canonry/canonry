@@ -7,6 +7,7 @@ import { competitorAliasProjectIdentity, DEFAULT_COMPETITOR_AUTO_ALIAS_MODE, dif
 import { competitorSetChangeAuditFields, competitorAliasAuditFields, competitorIdentityChanged, competitorNames, competitorWritesFromEntries, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies, pruneProviderDispatchModes, pruneProviderModelsForProviders, validateProviderDispatchModes, validateProviderModels } from './provider-models.js'
+import { requireProjectCreation } from './auth.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
@@ -170,6 +171,9 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         throw forbidden('This API key is scoped to a single project and cannot apply this config.')
       }
     }
+    // A spec for a project that does not exist creates it, preview included:
+    // the same gate as POST /projects.
+    if (!target) requireProjectCreation(request)
 
     let notificationPlan: NotificationSetPlan | undefined
     if (hasNotifications) {

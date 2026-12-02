@@ -16,6 +16,7 @@ const PROJECT_WRITER_KEY = 'cnry_create_projects'
 const READ_KEY = 'cnry_create_read'
 const USERS_WRITER_KEY = 'cnry_create_users'
 const SCOPED_WRITER_KEY = 'cnry_create_scoped'
+const GENERAL_WRITER_KEY = 'cnry_create_general'
 const ORIGIN = 'http://localhost:4100'
 const HOST = 'localhost:4100'
 
@@ -109,6 +110,7 @@ beforeEach(async () => {
   seedKey('reader', READ_KEY, ['read'])
   seedKey('account-writer', USERS_WRITER_KEY, ['users.write'])
   seedKey('scoped-project-writer', SCOPED_WRITER_KEY, ['*'], existingProjectId)
+  seedKey('general-writer', GENERAL_WRITER_KEY, ['write'])
 
   callbackCalls = []
   createdCallbackCalls = []
@@ -248,5 +250,57 @@ describe('POST /projects', () => {
     })
     expect(viewerResponse.statusCode).toBe(403)
     expect(viewerResponse.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
+  })
+})
+
+// projects.write "grants creation of a project at the install boundary". The
+// upsert and config-as-code routes can create one too, so they ask for the
+// same grant; updating a project that exists is not gated by it.
+describe('every route that creates a project asks for projects.write', () => {
+  const spec = { displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en' }
+  const upsert = (headers: Record<string, string>, name: string, overrides: Record<string, unknown> = {}) =>
+    app.inject({ method: 'PUT', url: `/api/v1/projects/${name}`, headers, payload: { ...spec, ...overrides } })
+  const apply = (token: string, name: string, preview = false) => app.inject({
+    method: 'POST',
+    url: preview ? '/api/v1/apply/preview' : '/api/v1/apply',
+    headers: headersForKey(token),
+    payload: { apiVersion: 'canonry/v1', kind: 'Project', metadata: { name }, spec },
+  })
+  const stored = (name: string) => db.select().from(projects).where(eq(projects.name, name)).get()
+  const refusal = { error: { code: 'FORBIDDEN', message: 'This action requires the "projects.write" scope on your API key.' } }
+
+  it('PUT /projects/:name creates only with projects.write or *, and a general write key still updates', async () => {
+    const refused = await upsert(headersForKey(GENERAL_WRITER_KEY), 'general-new')
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toEqual(refusal)
+    expect(stored('general-new')).toBeUndefined()
+
+    expect((await upsert(headersForKey(PROJECT_WRITER_KEY), 'writer-new')).statusCode).toBe(201)
+    expect((await upsert(headersForKey(ROOT_KEY), 'root-new')).statusCode).toBe(201)
+
+    const update = await upsert(headersForKey(GENERAL_WRITER_KEY), 'existing', { displayName: 'Existing, renamed', canonicalDomain: 'existing.example' })
+    expect(update.statusCode).toBe(200)
+    expect(stored('existing')?.displayName).toBe('Existing, renamed')
+  })
+
+  it('POST /apply creates only with projects.write or *, preview included, and a general write key still applies to an existing project', async () => {
+    for (const preview of [false, true]) {
+      const refused = await apply(GENERAL_WRITER_KEY, 'general-apply', preview)
+      expect(refused.statusCode, preview ? 'preview' : 'commit').toBe(403)
+      expect(refused.json()).toEqual(refusal)
+    }
+    expect(stored('general-apply')).toBeUndefined()
+
+    expect((await apply(PROJECT_WRITER_KEY, 'writer-apply')).statusCode).toBe(200)
+    expect(stored('writer-apply')).toBeDefined()
+    expect((await apply(GENERAL_WRITER_KEY, 'existing')).statusCode).toBe(200)
+  })
+
+  it('PUT /projects/:name lets an administrator session create, as POST /projects does', async () => {
+    const password = 'an-admin-password-long-enough'
+    expect((await createAccount('owner', password, 'admin')).statusCode).toBe(201)
+    const session = await signIn('owner', password)
+    const created = await upsert({ cookie: `${USER_SESSION_COOKIE_NAME}=${session}`, origin: ORIGIN, host: HOST }, 'admin-new')
+    expect(created.statusCode).toBe(201)
   })
 })
