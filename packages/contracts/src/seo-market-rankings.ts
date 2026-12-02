@@ -37,17 +37,22 @@ function outcomeOf(row: SeoMarketRanking): SeoMarketRankingOutcome {
 }
 
 /**
- * A market-rankings row as the list read returns it: where it landed (`outcome`) and whether
- * a tracked competitor ranks above the site, or ranks while the site is not in the results
- * the search checked (`rivalAhead`).
+ * A market-rankings row as the list read returns it: where it landed (`outcome`), whether a
+ * tracked competitor is proven to rank above the site (`rivalAhead`) and by how much
+ * (`rankGap`). Only the results within the checked `depth` are proof. A rival within it ranks
+ * above the site when the site ranks lower or is not in it. A rival past it keeps its rank but is
+ * not ahead, because the site can rank in the results the search did not check. The gap is known
+ * only when both ranks are within the checked depth.
  */
 export function marketRankingRow(row: SeoMarketRanking): SeoMarketRankingRow {
   const hasResult = row.searchStatus === SeoMarketRankingSearchStatuses.completed || row.searchStatus === SeoMarketRankingSearchStatuses.partial
   const topCompetitor = hasResult ? [...row.competitors].sort((a, b) => a.rankOrganic - b.rankOrganic || compareText(a.domain, b.domain))[0] ?? null : null
   const best = topCompetitor?.rankOrganic ?? null
+  const rivalChecked = best !== null && best <= row.depth
+  const siteChecked = row.rankOrganic !== null && row.rankOrganic <= row.depth
   return {
-    ...row, outcome: outcomeOf(row), rivalAhead: best !== null && (row.rankOrganic === null || best < row.rankOrganic),
-    topCompetitor, rankGap: row.rankOrganic === null || best === null ? null : row.rankOrganic - best,
+    ...row, outcome: outcomeOf(row), rivalAhead: rivalChecked && (row.rankOrganic === null || best < row.rankOrganic),
+    topCompetitor, rankGap: rivalChecked && siteChecked ? row.rankOrganic! - best : null,
   }
 }
 
