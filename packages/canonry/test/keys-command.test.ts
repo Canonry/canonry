@@ -187,6 +187,34 @@ describe('key create', () => {
     ).rejects.toThrow(/read-only/i)
     expect(mockCreateApiKey).not.toHaveBeenCalled()
   })
+
+  it('--embed mints a key with exactly the embed scope', async () => {
+    // #1556: the supported way to issue a read-only dashboard embed
+    // credential — a bare `['embed']` key, dashboard bundle only.
+    mockCreateApiKey.mockResolvedValue({ ...created, scopes: ['embed'], readOnly: true })
+    const cap = captureLog()
+    try {
+      await createApiKey({ name: 'embed-dash', embed: true, format: undefined })
+    } finally {
+      cap.restore()
+    }
+    expect(mockCreateApiKey).toHaveBeenCalledWith({ name: 'embed-dash', scopes: ['embed'] })
+    expect(cap.logs.join('\n')).toContain('Read-only: yes')
+  })
+
+  it('--embed combined with explicit --scope is a usage error', async () => {
+    await expect(
+      createApiKey({ name: 'embed-dash', embed: true, scopes: ['read'], format: undefined }),
+    ).rejects.toThrow(/embed/i)
+    expect(mockCreateApiKey).not.toHaveBeenCalled()
+  })
+
+  it('--embed combined with --read-only is a usage error', async () => {
+    await expect(
+      createApiKey({ name: 'embed-dash', embed: true, readOnly: true, format: undefined }),
+    ).rejects.toThrow(/embed/i)
+    expect(mockCreateApiKey).not.toHaveBeenCalled()
+  })
 })
 
 describe('key whoami', () => {
