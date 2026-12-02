@@ -8,7 +8,6 @@ import {
   alreadyExists,
   describeError,
   competitorAliasProjectIdentity,
-  forbidden,
   hostOf,
   notFound,
   validationError,
@@ -95,9 +94,6 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
   // POST /projects — create only. The launchpad cannot race a CLI/API create
   // and overwrite the project the other caller already configured.
   app.post<{ Body: ProjectCreateRequest }>('/projects', async (request, reply) => {
-    if (request.principal?.projectId) {
-      throw forbidden('This API key is limited to one project, and cannot create projects for this install.')
-    }
     requireProjectCreation(request)
 
     const parsedBody = projectCreateRequestSchema.safeParse(request.body)

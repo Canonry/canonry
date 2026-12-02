@@ -7,7 +7,7 @@ import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { apiKeys, auditLog, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
-import { hashApiKey } from '../src/auth.js'
+import { PROJECT_BOUND_CREATE_MESSAGE, hashApiKey } from '../src/auth.js'
 import { buildOpenApiDocument } from '../src/openapi.js'
 import { USER_SESSION_COOKIE_NAME } from '../src/user-session.js'
 
@@ -294,6 +294,45 @@ describe('every route that creates a project asks for projects.write', () => {
     expect((await apply(PROJECT_WRITER_KEY, 'writer-apply')).statusCode).toBe(200)
     expect(stored('writer-apply')).toBeDefined()
     expect((await apply(GENERAL_WRITER_KEY, 'existing')).statusCode).toBe(200)
+  })
+
+  // The URL gate checks a project-bound key against a project that exists when
+  // the request arrives. If that project is deleted before the handler runs,
+  // the upsert sees no project and would create one with the key's wildcard.
+  it('refuses a project-bound key whose project is deleted after the auth gate, so no route creates it again', async () => {
+    const raced = Fastify()
+    // preHandler runs after the auth gate (onRequest) and before the handler: the race window.
+    raced.addHook('preHandler', async () => {
+      db.delete(projects).where(eq(projects.id, existingProjectId)).run()
+    })
+    raced.register(apiRoutes, { db })
+    await raced.ready()
+    // Deleting the project also deletes its key (ON DELETE CASCADE), so each
+    // request starts from a fresh project and key.
+    const restore = () => {
+      const now = new Date().toISOString()
+      db.insert(projects).values({ id: existingProjectId, name: 'existing', displayName: 'Existing', canonicalDomain: 'existing.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+      seedKey('scoped-project-writer', SCOPED_WRITER_KEY, ['*'], existingProjectId)
+    }
+    try {
+      const upserted = await raced.inject({ method: 'PUT', url: '/api/v1/projects/existing', headers: headersForKey(SCOPED_WRITER_KEY), payload: spec })
+      expect(upserted.statusCode).toBe(403)
+      expect(upserted.json()).toEqual({ error: { code: 'FORBIDDEN', message: PROJECT_BOUND_CREATE_MESSAGE } })
+      expect(stored('existing')).toBeUndefined()
+
+      restore()
+      const applied = await raced.inject({
+        method: 'POST',
+        url: '/api/v1/apply',
+        headers: headersForKey(SCOPED_WRITER_KEY),
+        payload: { apiVersion: 'canonry/v1', kind: 'Project', metadata: { name: 'existing' }, spec },
+      })
+      expect(applied.statusCode).toBe(403)
+      expect(applied.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
+      expect(stored('existing')).toBeUndefined()
+    } finally {
+      await raced.close()
+    }
   })
 
   it('PUT /projects/:name lets an administrator session create, as POST /projects does', async () => {
