@@ -2,6 +2,7 @@ import { shareOfVoiceContextFields } from './share-of-voice.js'
 import { queryClassSchema } from './query-class.js'
 import { z } from 'zod'
 import { fraction, percent } from './ratio-unit.js'
+import { queryTopicReadFilterSchema, type QueryTopicReadFilter } from './query-topics.js'
 import { competitorIdentityChangedAtSchema, competitorSetChangedAtSchema } from './analytics.js'
 
 /**
@@ -117,64 +118,25 @@ export const visibilityStatsTopicProviderSchema = visibilityStatsProviderEntrySc
 })
 export type VisibilityStatsTopicProvider = z.infer<typeof visibilityStatsTopicProviderSchema>
 
-/**
- * One by-topic row: the answers to one topic's CURRENT tracked queries in the
- * class scope, or the `Unassigned` row for tracked queries with no topic.
- * Mention and citation are separate signals, each with its numerator and
- * denominator: `mentionRate = mentioned / checked` (a not-checked answer is in
- * neither), `citedRate = cited / citationMeasured` (an answer from an engine
- * that returns no sources is in neither). The rows partition the scope, so
- * they sum to `byQueryClass` for that class (`totals` when pooled).
- */
-export const visibilityStatsTopicRowSchema = visibilityStatsCountsSchema.extend({
-  /** The topic's id; `null` on the `Unassigned` row. */
-  topicId: z.string().nullable(),
-  /** The topic's name, or `Unassigned`. */
-  name: z.string(),
-  /** Tracked queries in this row now that are in the class scope: the queries these counts cover. */
-  queryCount: z.number().int(),
-  /** Tracked queries in this row now that are in the other class, left out of these counts on purpose. */
-  otherClassQueryCount: z.number().int(),
-  /** `total - citationNotMeasured`: the denominator of `citedRate` (its numerator is `cited`). */
-  citationMeasured: z.number().int(),
-  /** Earliest answer counted here (ISO 8601); `null` when the window holds none. */
-  firstObserved: z.string().nullable(),
-  /** Latest answer counted here (ISO 8601); `null` when the window holds none. */
-  lastObserved: z.string().nullable(),
-  /** Per-engine counts, by provider name; they sum to this row. An engine with no answer here is absent. */
-  providers: z.array(visibilityStatsTopicProviderSchema),
-})
-export type VisibilityStatsTopicRow = z.infer<typeof visibilityStatsTopicRowSchema>
-
-export const visibilityStatsByTopicSchema = z.object({
-  /**
-   * Always `current`: every window is read through each topic's queries as
-   * they are NOW, so a topic's history is how today's members performed, and a
-   * query moved between topics carries its whole history with it.
-   */
-  membership: z.literal('current'),
-  /** The class every row covers. */
-  queryClass: visibilityStatsTopicQueryClassSchema,
-  /** Topics in their display order, then the `Unassigned` row. */
-  rows: z.array(visibilityStatsTopicRowSchema),
-})
-export type VisibilityStatsByTopic = z.infer<typeof visibilityStatsByTopicSchema>
-
-/** The topic a read was narrowed to (`topic=`). */
-export const visibilityStatsTopicFilterSchema = z.object({
-  /** The topic's id; `null` when the read covers the Unassigned queries. */
-  topicId: z.string().nullable(),
-  name: z.string(),
-  /** Always `current`: the filter selects the topic's queries as they are now. */
-  membership: z.literal('current'),
-})
-export type VisibilityStatsTopicFilter = z.infer<typeof visibilityStatsTopicFilterSchema>
-
 /** One competitor's pooled brand-mention count within the window. */
 export const visibilityStatsShareCompetitorSchema = z.object({
   domain: z.string(),
   /** Snapshots (with answer text) in the window where this competitor's brand appeared. */
   mentions: z.number().int(),
+  /**
+   * This competitor's part of every brand mention in the frame,
+   * `mentions / (projectMentions + competitorMentions)` as 0-100, so the
+   * project's `percent` and every competitor's `share` sum to 100 (up to
+   * rounding). `null` whenever `percent` is. Optional so a newer client reads
+   * an older API.
+   */
+  share: percent().nullable().optional(),
+  /**
+   * Rank by mentions among the project and every tracked competitor, 1 = most.
+   * Equal mentions share a rank and the next rank skips (1, 2, 2, 4).
+   * `null` whenever `percent` is. Optional, as `share`.
+   */
+  rank: z.number().int().positive().nullable().optional(),
 })
 export type VisibilityStatsShareCompetitor = z.infer<typeof visibilityStatsShareCompetitorSchema>
 
@@ -213,10 +175,72 @@ export const visibilityStatsShareOfVoiceSchema = z.object({
   competitorMentions: z.number().int(),
   /** Snapshots that carried answer text — the universe the mentions were counted over. */
   snapshotsWithAnswerText: z.number().int(),
+  /**
+   * The project's rank by mentions among itself and the `competitorCount`
+   * tracked competitors, by the same rule as each competitor's `rank`.
+   * `null` whenever `percent` is. Optional so a newer client reads an older API.
+   */
+  projectRank: z.number().int().positive().nullable().optional(),
   /** Per-competitor mention counts, descending; only competitors with ≥1 mention appear. */
   perCompetitor: z.array(visibilityStatsShareCompetitorSchema),
 })
 export type VisibilityStatsShareOfVoice = z.infer<typeof visibilityStatsShareOfVoiceSchema>
+
+/**
+ * One by-topic row: the answers to one topic's CURRENT tracked queries in the
+ * class scope, or the `Unassigned` row for tracked queries with no topic.
+ * Mention and citation are separate signals, each with its numerator and
+ * denominator: `mentionRate = mentioned / checked` (a not-checked answer is in
+ * neither), `citedRate = cited / citationMeasured` (an answer from an engine
+ * that returns no sources is in neither). The rows partition the scope, so
+ * they sum to `byQueryClass` for that class (`totals` when pooled).
+ */
+export const visibilityStatsTopicRowSchema = visibilityStatsCountsSchema.extend({
+  /** The topic's id; `null` on the `Unassigned` row. */
+  topicId: z.string().nullable(),
+  /** The topic's name, or `Unassigned`. */
+  name: z.string(),
+  /** Tracked queries in this row now that are in the class scope: the queries these counts cover. */
+  queryCount: z.number().int(),
+  /** Tracked queries in this row now that are in the other class, left out of these counts on purpose. */
+  otherClassQueryCount: z.number().int(),
+  /** `total - citationNotMeasured`: the denominator of `citedRate` (its numerator is `cited`). */
+  citationMeasured: z.number().int(),
+  /** Earliest answer counted here (ISO 8601); `null` when the window holds none. */
+  firstObserved: z.string().nullable(),
+  /** Latest answer counted here (ISO 8601); `null` when the window holds none. */
+  lastObserved: z.string().nullable(),
+  /** Per-engine counts, by provider name; they sum to this row. An engine with no answer here is absent. */
+  providers: z.array(visibilityStatsTopicProviderSchema),
+  /**
+   * Brand-mention share within this row's answers, in the row's class: present
+   * when the read asked for `shareOfVoice`. Counted by the same step as the
+   * read's own `shareOfVoice`, so with no topic filter the rows' mention
+   * counts sum to it.
+   */
+  shareOfVoice: visibilityStatsShareOfVoiceSchema.optional(),
+})
+export type VisibilityStatsTopicRow = z.infer<typeof visibilityStatsTopicRowSchema>
+
+export const visibilityStatsByTopicSchema = z.object({
+  /**
+   * Always `current`: every window is read through each topic's queries as
+   * they are NOW, so a topic's history is how today's members performed, and a
+   * query moved between topics carries its whole history with it.
+   */
+  membership: z.literal('current'),
+  /** The class every row covers. */
+  queryClass: visibilityStatsTopicQueryClassSchema,
+  /** Topics in their display order, then the `Unassigned` row. */
+  rows: z.array(visibilityStatsTopicRowSchema),
+})
+export type VisibilityStatsByTopic = z.infer<typeof visibilityStatsByTopicSchema>
+
+/** The topic a read was narrowed to (`topic=`). */
+export const visibilityStatsTopicFilterSchema = queryTopicReadFilterSchema
+export type VisibilityStatsTopicFilter = QueryTopicReadFilter
+
+
 
 export const visibilityStatsDtoSchema = z.object({
   project: z.string(),

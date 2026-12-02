@@ -447,13 +447,18 @@ export function pooledRunIds(pooled: ReadonlyArray<Pick<typeof runs.$inferSelect
 }
 
 /** Internal readers may pin a run/answer population without changing scope rules. */
-export function readCompetitorLandscape(
+/**
+ * Everything a landscape read does before it counts: the filters, the stored
+ * population, the answers in scope, and the counting step itself. One read
+ * builds it once and may count several slices of its answers with it.
+ */
+function landscapeContext(
   app: Pick<FastifyInstance, 'db'>,
   projectName: string,
   query: RawQuery,
   selection?: { runIds: readonly string[]; snapshotIds?: readonly string[]; autoAdvanced?: boolean },
   identity?: { projectCompetitors?: readonly CompetitorIdentityInput[]; marketNames?: ReadonlyMap<string, string[]> },
-): CompetitorLandscapeResponse {
+) {
     const project = resolveProject(app.db, projectName)
     const parsed = competitorLandscapeQuerySchema.safeParse({ ...query, ...(query.window !== undefined ? { window: parseWindow(query.window) } : {}) })
     if (!parsed.success) {
@@ -471,17 +476,7 @@ export function readCompetitorLandscape(
       && activeMeasurementPlan(app.db, project.id)?.plan.schemaVersion === 2) filters.scope = 'all-markets'
     const window = parseWindow(filters.window)
     const population = selectLandscapePopulation(app, projectName, filters, selection)
-    const {
-      candidateRuns,
-      advanced,
-      queryTextById,
-      runById,
-      inScope,
-      eligibleRuns,
-      eligibleSnapshots,
-      excludedProbeResults,
-      excludedNonCompletedResults,
-    } = population
+    const { advanced, queryTextById, eligibleSnapshots } = population
     let unknownMentionAnswers = 0
     const simpleMentionInputs = !advanced && filters.answers === 'not-mentioned'
       ? buildMentionShareInputs({ project, competitors: [], snapshots: eligibleSnapshots, queryTextById })
@@ -493,11 +488,6 @@ export function readCompetitorLandscape(
       if (mentioned === null) unknownMentionAnswers++
       return mentioned === false
     })
-    // The runs whose answers are counted, not every run the window touched: a
-    // run with no answer in scope pools nothing.
-    const countedRunIds = new Set(snapshots.map(snapshot => snapshot.runId))
-    const countedRuns = candidateRuns.filter(run => countedRunIds.has(run.id))
-
     const classificationRows = app.db.select({
       domain: domainClassifications.domain,
       competitorType: domainClassifications.competitorType,
@@ -570,6 +560,40 @@ export function readCompetitorLandscape(
         }),
       }
     }
+    return { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory }
+}
+
+/** The scope a landscape read answered for, from its Advanced selection if any. */
+function landscapeScope(advanced: ReturnType<typeof selectLandscapePopulation>['advanced']): CompetitorLandscapeResponse['scope'] {
+  return advanced?.kind === 'group'
+    ? { kind: 'group', groupKey: advanced.groupKey! }
+    : advanced?.kind === 'all-markets'
+      ? { kind: 'all-markets' }
+      : { kind: 'project' }
+}
+
+export function readCompetitorLandscape(
+  app: Pick<FastifyInstance, 'db'>,
+  projectName: string,
+  query: RawQuery,
+  selection?: { runIds: readonly string[]; snapshotIds?: readonly string[]; autoAdvanced?: boolean },
+  identity?: { projectCompetitors?: readonly CompetitorIdentityInput[]; marketNames?: ReadonlyMap<string, string[]> },
+): CompetitorLandscapeResponse {
+    const { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory } = landscapeContext(app, projectName, query, selection, identity)
+    const {
+      candidateRuns,
+      advanced,
+      runById,
+      inScope,
+      eligibleRuns,
+      eligibleSnapshots,
+      excludedProbeResults,
+      excludedNonCompletedResults,
+    } = population
+    // The runs whose answers are counted, not every run the window touched: a
+    // run with no answer in scope pools nothing.
+    const countedRunIds = new Set(snapshots.map(snapshot => snapshot.runId))
+    const countedRuns = candidateRuns.filter(run => countedRunIds.has(run.id))
     const history = buildHistory(snapshots)
     const countIncompleteSources = (selectedSnapshots: typeof snapshots) => selectedSnapshots.filter(snapshot => (
       (snapshot.citedDomains.length > 0 || (snapshot.citedUrls?.length ?? 0) > 0)
@@ -655,11 +679,7 @@ export function readCompetitorLandscape(
 
     const response: CompetitorLandscapeResponse = {
       window,
-      scope: advanced?.kind === 'group'
-        ? { kind: 'group', groupKey: advanced.groupKey! }
-        : advanced?.kind === 'all-markets'
-          ? { kind: 'all-markets' }
-          : { kind: 'project' },
+      scope: landscapeScope(advanced),
       ...history,
       observed,
       otherSources,
@@ -696,6 +716,49 @@ export function readCompetitorLandscape(
       ...(modelComparison ? { modelComparison } : {}),
     }
     return response
+}
+
+/** What a share of voice is computed from: one count of the landscape, and the scope it answered for. */
+export type LandscapeShareSource = Pick<CompetitorLandscapeResponse, 'basis' | 'availability' | 'reason' | 'scope'> & {
+  project: Pick<CompetitorLandscapeResponse['project'], 'shareOfVoice' | 'mentionCount'>
+  evidence: Pick<CompetitorLandscapeResponse['evidence'], 'mentionCredits' | 'answeredResults'>
+  comparison?: ReadonlyArray<{ domain: string; mentions: number }>
+}
+
+/**
+ * Brand-mention share for disjoint slices of one population, such as each
+ * topic's answers, from ONE read of the stored answers. Each slice is counted
+ * by the landscape's own step, so the slices' counts sum to the whole's.
+ * A slice with no answers still carries the frame (competitors, basis), with
+ * zero counts.
+ */
+export function readCompetitorShareSlices(
+  app: Pick<FastifyInstance, 'db'>,
+  projectName: string,
+  query: RawQuery,
+  selection: { runIds: readonly string[]; autoAdvanced?: boolean; slices: ReadonlyMap<string, readonly string[]> },
+): Map<string, LandscapeShareSource> {
+  const { population, snapshots, buildHistory } = landscapeContext(app, projectName, query, {
+    runIds: selection.runIds,
+    snapshotIds: [...selection.slices.values()].flat(),
+    ...(selection.autoAdvanced ? { autoAdvanced: true } : {}),
+  })
+  const scope = landscapeScope(population.advanced)
+  const shares = new Map<string, LandscapeShareSource>()
+  for (const [key, ids] of selection.slices) {
+    const inSlice = new Set(ids)
+    const history = buildHistory(snapshots.filter(snapshot => inSlice.has(snapshot.id)))
+    shares.set(key, {
+      basis: history.basis,
+      availability: history.availability,
+      reason: history.reason,
+      scope,
+      project: history.project,
+      evidence: history.evidence,
+      comparison: history.comparison,
+    })
+  }
+  return shares
 }
 
 export function resolveAdvancedScope(

@@ -1,4 +1,4 @@
-import { readCompetitorIdentityChangedAt, readCompetitorLandscape, readCompetitorSetChangedAt } from './competitor-landscape.js'
+import { readCompetitorIdentityChangedAt, readCompetitorLandscape, readCompetitorSetChangedAt, readCompetitorShareSlices } from './competitor-landscape.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -33,7 +33,6 @@ import {
   type VisibilityStatsTopicProvider,
   type VisibilityStatsTopicQueryClass,
   type VisibilityStatsTopicRow,
-  isReservedQueryTopicName,
   UNASSIGNED_TOPIC_NAME,
   normalizeIdentityText as normalizeText,
 } from '@canonry/canonry-contracts'
@@ -44,7 +43,7 @@ import { computeVisibilityCompare, type VisibilityCompareSnapshotInput } from '.
 import { readVisibilityComparisonRuns } from './visibility-report.js'
 import { visibilityComparisonPopulation, VisibilityReportScopeError, type VisibilityReportReaderSelection } from './visibility-report-reader.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
-import { assertTopicsSupported, readQueryTopicMembership, resolveQueryTopic } from './query-topics.js'
+import { assertTopicsSupported, readQueryTopicMembership, readQueryTopicScope } from './query-topics.js'
 import { buildQueryAttribution, resolveCurrentQuery } from './visibility-attribution.js'
 
 /** Snapshot fields the aggregation reads. Tri-state `answerMentioned` is read RAW. */
@@ -163,6 +162,8 @@ function topicProviderEntries(byProvider: Map<string, Agg>): VisibilityStatsTopi
 
 /** The `byTopic` row key for queries with no topic. Topic ids are UUIDs, so it cannot collide. */
 const UNASSIGNED_ROW = '\u0000unassigned'
+/** The share-slice key for every answer a read attributes, beside its topic rows. */
+const WHOLE_READ = '\u0000whole'
 
 /**
  * Pure aggregation: attribute snapshots to currently-tracked queries (by
@@ -412,15 +413,9 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
       membership = readQueryTopicMembership(app.db, project.id, trackedQueries)
     }
     if (hasTopicFilter && membership) {
-      const topicIds = membership.topicIdByQueryId
-      if (isReservedQueryTopicName(topicRaw as string)) {
-        topicFilter = { topicId: null, name: UNASSIGNED_TOPIC_NAME, membership: 'current' }
-      } else {
-        const topic = resolveQueryTopic(app.db, project.id, topicRaw as string)
-        topicFilter = { topicId: topic.id, name: topic.name, membership: 'current' }
-      }
-      const filterId = topicFilter.topicId
-      projectQueries = trackedQueries.filter(query => (topicIds.get(query.id) ?? null) === filterId)
+      const scope = readQueryTopicScope(app.db, project.id, topicRaw as string, trackedQueries, membership)
+      topicFilter = scope.filter
+      projectQueries = trackedQueries.filter(query => scope.queryIds.has(query.id))
     }
 
     // Answer-visibility runs only (the only kind that writes query_snapshots),
@@ -488,9 +483,11 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
     // caller asks otherwise); branded and non-brand never share a denominator.
     // Loads answerText only on this path so the default endpoint stays lean.
     let shareOfVoice: VisibilityStatsShareOfVoice | undefined
+    let byTopic = stats.byTopic
     if (wantShareOfVoice) {
       const advanced = activeMeasurementPlan(app.db, project.id)?.plan.schemaVersion === 2
-      const attributedSnapshotIds = !advanced && runIds.length > 0
+      // Each answer this read attributes to a tracked query, with that query.
+      const attributed = !advanced && runIds.length > 0
         ? app.db
             .select({
               id: querySnapshots.id,
@@ -500,17 +497,36 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
             .from(querySnapshots)
             .where(inArray(querySnapshots.runId, runIds))
             .all()
-            .filter((s) => resolveCurrentQuery(queryAttribution, s) !== undefined)
-            .map((snapshot) => snapshot.id)
+            .flatMap((snapshot) => {
+              const query = resolveCurrentQuery(queryAttribution, snapshot)
+              return query ? [{ id: snapshot.id, queryId: query.id }] : []
+            })
         : []
       const queryClass = advanced || projectQueryClassifier(project) ? requestedQueryClass : 'all'
-      const landscape = readCompetitorLandscape(app, project.name, { window: 'all', queryClass }, {
-        runIds,
-        // Advanced assignment edges own attribution; Simple keeps the stats basket.
-        ...(advanced ? {} : { snapshotIds: attributedSnapshotIds }),
-        autoAdvanced: true,
-      })
-      shareOfVoice = shareOfVoiceFromLandscape(landscape, queryClass === 'all' ? 'pooled' : queryClass)
+      const shareClass = queryClass === 'all' ? 'pooled' : queryClass
+      if (byTopic && membership) {
+        // Every row's share, and the whole read's, from ONE read of the stored
+        // answers, counted by the same step: the rows' counts sum to the whole.
+        // Topics are Simple-only, so attribution is always the stats basket.
+        const rowKey = (topicId: string | null): string => topicId ?? UNASSIGNED_ROW
+        const slices = new Map<string, string[]>(byTopic.rows.map(row => [rowKey(row.topicId), []]))
+        for (const entry of attributed) slices.get(rowKey(membership.topicIdByQueryId.get(entry.queryId) ?? null))?.push(entry.id)
+        slices.set(WHOLE_READ, attributed.map(entry => entry.id))
+        const shares = readCompetitorShareSlices(app, project.name, { window: 'all', queryClass }, { runIds, slices, autoAdvanced: true })
+        shareOfVoice = shareOfVoiceFromLandscape(shares.get(WHOLE_READ)!, shareClass)
+        byTopic = {
+          ...byTopic,
+          rows: byTopic.rows.map(row => ({ ...row, shareOfVoice: shareOfVoiceFromLandscape(shares.get(rowKey(row.topicId))!, shareClass) })),
+        }
+      } else {
+        const landscape = readCompetitorLandscape(app, project.name, { window: 'all', queryClass }, {
+          runIds,
+          // Advanced assignment edges own attribution; Simple keeps the stats basket.
+          ...(advanced ? {} : { snapshotIds: attributed.map(entry => entry.id) }),
+          autoAdvanced: true,
+        })
+        shareOfVoice = shareOfVoiceFromLandscape(landscape, shareClass)
+      }
     }
 
     const response: VisibilityStatsDto = {
@@ -531,7 +547,7 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
       // `byTopic`); all are OMITTED otherwise (absent = no breakdown), so the
       // SDK types `groupBy` as optional rather than an always-present literal.
       ...(groupBy === 'provider' ? { groupBy, byProvider: stats.byProvider ?? [] } : {}),
-      ...(groupBy === 'topic' && stats.byTopic ? { groupBy, byTopic: stats.byTopic } : {}),
+      ...(groupBy === 'topic' && byTopic ? { groupBy, byTopic } : {}),
       ...(shareOfVoice ? { shareOfVoice } : {}),
     }
     return reply.send(response)

@@ -24,6 +24,19 @@ import { normalizeIdentityText, normalizeQueryText } from './query-normalize.js'
 
 /** The row every by-topic read gives to tracked queries with no topic. */
 export const UNASSIGNED_TOPIC_NAME = 'Unassigned'
+
+/**
+ * The topic a stored-evidence read was narrowed to (`topic=`): every figure in
+ * that read covers the topic's current queries only.
+ */
+export const queryTopicReadFilterSchema = z.object({
+  /** The topic's id; `null` when the read covers the Unassigned queries. */
+  topicId: z.string().nullable(),
+  name: z.string(),
+  /** Always `current`: the filter selects the topic's queries as they are now. */
+  membership: z.literal('current'),
+})
+export type QueryTopicReadFilter = z.infer<typeof queryTopicReadFilterSchema>
 /** Longest topic name, in characters after trimming. */
 export const QUERY_TOPIC_NAME_MAX_LENGTH = 100
 /** Longest topic description, in characters after trimming. */

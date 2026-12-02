@@ -160,19 +160,30 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['analytics'],
     windows: WINDOW_SETS.metrics,
-    usage: 'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--format json]',
+    usage: 'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--topic <name>] [--format json]',
     options: {
       feature: stringOption(),
       window: stringOption(),
       'query-class': stringOption(),
+      topic: stringOption(),
     },
     run: async (input) => {
       const { ANALYTICS_USAGE, parseAnalyticsQueryClass, showAnalytics } = await import('../commands/analytics.js')
       const project = requireProject(input, 'analytics', ANALYTICS_USAGE)
+      const feature = getString(input.values, 'feature')
+      const topic = getString(input.values, 'topic')
+      // Only the trend reads by topic; gaps and sources would silently ignore it.
+      if (topic !== undefined && feature !== 'metrics') {
+        throw usageError(`Error: --topic narrows the metrics trend only; add --feature metrics\nUsage: ${ANALYTICS_USAGE}`, {
+          message: '--topic needs --feature metrics',
+          details: { command: 'analytics', usage: ANALYTICS_USAGE, option: 'topic' },
+        })
+      }
       await showAnalytics(project, {
-        feature: getString(input.values, 'feature'),
+        feature,
         window: getString(input.values, 'window'),
         queryClass: parseAnalyticsQueryClass(getString(input.values, 'query-class')),
+        topic,
         format: input.format,
       })
     },

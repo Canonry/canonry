@@ -14,8 +14,11 @@ import {
   queryTopicNameKey,
   queryTopicUpdateRequestSchema,
   validationError,
+  isReservedQueryTopicName,
+  UNASSIGNED_TOPIC_NAME,
   type ConfigTopic,
   type ProjectConfigState,
+  type QueryTopicReadFilter,
   type QueryTopicAssignmentsResultDto,
   type QueryTopicDeleteResultDto,
   type QueryTopicDto,
@@ -159,6 +162,39 @@ export function assertTopicsSupported(db: Reader, project: { id: string; name: s
       `Query topics are available for Simple projects only. "${project.name}" measures a published Advanced plan, whose queries come from the plan; topics for Advanced portfolios are not supported yet.`,
       { project: project.name },
     )
+  }
+}
+
+/**
+ * The queries `topic=` narrows a stored-evidence read to: one topic's current
+ * queries, or the Unassigned ones. `queryIds` places an answer whose query row
+ * still exists; `keys` (normalized text) places one whose row was replaced,
+ * the way each read already matches such answers.
+ */
+export interface QueryTopicScope {
+  filter: QueryTopicReadFilter
+  queryIds: Set<string>
+  keys: Set<string>
+}
+
+export function readQueryTopicScope(
+  db: Reader,
+  projectId: string,
+  ref: string,
+  tracked: ReadonlyArray<{ id: string; query: string }>,
+  membership: QueryTopicMembership,
+): QueryTopicScope {
+  const filter: QueryTopicReadFilter = isReservedQueryTopicName(ref)
+    ? { topicId: null, name: UNASSIGNED_TOPIC_NAME, membership: 'current' }
+    : (() => {
+        const topic = resolveQueryTopic(db, projectId, ref)
+        return { topicId: topic.id, name: topic.name, membership: 'current' }
+      })()
+  const members = tracked.filter(query => (membership.topicIdByQueryId.get(query.id) ?? null) === filter.topicId)
+  return {
+    filter,
+    queryIds: new Set(members.map(query => query.id)),
+    keys: new Set(members.map(query => normalizeQueryText(query.query))),
   }
 }
 

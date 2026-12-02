@@ -219,9 +219,13 @@ function printByTopic(byTopic: VisibilityStatsByTopic): void {
   console.log('')
   // An empty Unassigned row is noise in the table; JSON keeps it.
   const rows = byTopic.rows.filter(row => row.topicId !== null || row.queryCount > 0 || row.otherClassQueryCount > 0)
+  // Brand-mention share, when the read asked for it: one per topic, none per engine.
+  const withShare = rows.some(row => row.shareOfVoice !== undefined)
+  const shareCell = (sov: VisibilityStatsByTopic['rows'][number]['shareOfVoice']): string =>
+    sov?.percent === null || sov?.percent === undefined ? '—' : formatPercent(sov.percent, 'percent')
   const lines = rows.flatMap((row) => [
-    { label: row.name, queries: String(row.queryCount), answers: String(row.total), cited: citedCell(row), citedPct: formatPercent(row.citedRate), ment: mentionedCell(row), mentPct: formatPercent(row.mentionRate) },
-    ...row.providers.map((p) => ({ label: `  ${p.provider}`, queries: '', answers: String(p.total), cited: citedCell(p), citedPct: formatPercent(p.citedRate), ment: mentionedCell(p), mentPct: formatPercent(p.mentionRate) })),
+    { label: row.name, queries: String(row.queryCount), answers: String(row.total), cited: citedCell(row), citedPct: formatPercent(row.citedRate), ment: mentionedCell(row), mentPct: formatPercent(row.mentionRate), share: shareCell(row.shareOfVoice) },
+    ...row.providers.map((p) => ({ label: `  ${p.provider}`, queries: '', answers: String(p.total), cited: citedCell(p), citedPct: formatPercent(p.citedRate), ment: mentionedCell(p), mentPct: formatPercent(p.mentionRate), share: '' })),
   ])
   const width = (pick: (line: (typeof lines)[number]) => string, head: string) => Math.max(head.length, ...lines.map(line => pick(line).length))
   const lw = width(l => l.label, 'Topic')
@@ -229,12 +233,13 @@ function printByTopic(byTopic: VisibilityStatsByTopic): void {
   const aw = width(l => l.answers, 'Answers')
   const cw = width(l => l.cited, 'Cited')
   const mw = width(l => l.ment, 'Mentioned')
-  const header = ['Topic'.padEnd(lw), 'Queries'.padStart(qw), 'Answers'.padStart(aw), 'Cited'.padEnd(cw), 'Cited%'.padStart(7), 'Mentioned'.padEnd(mw), 'Ment%'.padStart(7)].join('  ')
+  const header = ['Topic'.padEnd(lw), 'Queries'.padStart(qw), 'Answers'.padStart(aw), 'Cited'.padEnd(cw), 'Cited%'.padStart(7), 'Mentioned'.padEnd(mw), 'Ment%'.padStart(7), ...(withShare ? ['Share'.padStart(7)] : [])].join('  ')
   console.log(header)
   console.log('─'.repeat(header.length))
   for (const l of lines) {
-    console.log([l.label.padEnd(lw), l.queries.padStart(qw), l.answers.padStart(aw), l.cited.padEnd(cw), l.citedPct.padStart(7), l.ment.padEnd(mw), l.mentPct.padStart(7)].join('  '))
+    console.log([l.label.padEnd(lw), l.queries.padStart(qw), l.answers.padStart(aw), l.cited.padEnd(cw), l.citedPct.padStart(7), l.ment.padEnd(mw), l.mentPct.padStart(7), ...(withShare ? [l.share.padStart(7)] : [])].join('  '))
   }
+  if (withShare) console.log('\nShare = brand-mention share in that topic\'s answers, you against your tracked competitors')
 }
 
 function printVisibilityStats(data: VisibilityStatsDto): void {
@@ -364,8 +369,13 @@ function printShareOfVoice(sov: VisibilityStatsDto['shareOfVoice']): void {
     if (sov.queryClass === 'non-brand') {
       console.log('  branded queries excluded on purpose — re-run with --query-class branded for brand recall')
     }
+    if (sov.projectRank !== null && sov.projectRank !== undefined) {
+      console.log(`  You rank ${sov.projectRank} of ${sov.competitorCount + 1} by brand mentions`)
+    }
     for (const c of sov.perCompetitor.slice(0, 8)) {
-      console.log(`  ${c.domain}: ${c.mentions}`)
+      const rank = c.rank === null || c.rank === undefined ? '' : `${c.rank}. `
+      const share = c.share === null || c.share === undefined ? '' : `  (${formatPercent(c.share, 'percent')})`
+      console.log(`  ${rank}${c.domain}: ${c.mentions}${share}`)
     }
   }
 }

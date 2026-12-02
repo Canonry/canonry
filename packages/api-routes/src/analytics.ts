@@ -21,6 +21,7 @@ import type {
 import { buildMentionShare, type MentionShareCompetitor } from '@canonry/canonry-intelligence'
 import { mentionShareCompetitors as mentionShareCompetitorsFor, projectQueryClassifier } from './mention-share-inputs.js'
 import { latestSweepRuns, planQueryClassesByRun, pooledRunIds, readCompetitorIdentityChangedAt, readCompetitorSetChangedAt } from './competitor-landscape.js'
+import { assertTopicsSupported, readQueryTopicMembership, readQueryTopicScope, type QueryTopicScope } from './query-topics.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, resolveProject } from './helpers.js'
 import { buildModelAttribution, buildServedModelAttribution } from './analytics-model-attribution.js'
@@ -50,9 +51,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
   // GET /projects/:name/analytics/metrics — citation rate trends.
   // `?queryClass=branded|non-brand` reads one class's answers only, classified
   // from the query text like mention share; omitted (`all`) pools both.
+  // `?topic=` narrows every rate, bucket and change to one topic's queries.
   app.get<{
     Params: { name: string }
-    Querystring: { window?: string; queryClass?: string }
+    Querystring: { window?: string; queryClass?: string; topic?: string }
   }>('/projects/:name/analytics/metrics', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const classifyQuery = projectQueryClassifier(project)
@@ -80,6 +82,23 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const inQueryClass = (text: string | null | undefined): boolean =>
       queryClass === 'all' || classifyQuery!(text) === queryClass
 
+    // One topic's current queries (Simple projects only), placed the way
+    // visibility-stats places them: by query row, or by text for an answer
+    // whose row was replaced. It narrows like the class filter, beside it.
+    const topicRef = request.query.topic
+    let topicScope: QueryTopicScope | undefined
+    if (topicRef !== undefined && topicRef !== '') {
+      assertTopicsSupported(app.db, project)
+      const tracked = app.db
+        .select({ id: queries.id, query: queries.query })
+        .from(queries)
+        .where(eq(queries.projectId, project.id))
+        .all()
+      topicScope = readQueryTopicScope(app.db, project.id, topicRef, tracked, readQueryTopicMembership(app.db, project.id, tracked))
+    }
+    const inTopicKey = (key: string): boolean => !topicScope || topicScope.keys.has(key)
+    const topic = topicScope ? { topic: topicScope.filter } : {}
+
     const window = parseWindow(request.query.window)
     const cutoff = windowCutoff(window)
 
@@ -103,6 +122,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
         window,
         mentionShareScope,
         queryClass,
+        ...topic,
         buckets: [],
         overall: { citationRate: 0, cited: 0, total: 0, citationNotMeasured: 0, citedTotal: 0, mentionRate: 0, mentionedCount: 0 },
         byProvider: {},
@@ -210,6 +230,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       runBasketRevision: runBasketRevision.get(s.runId) ?? null,
     }))
       .filter(s => queryClass === 'all' || s.queryClass === queryClass)
+      .filter(s => !topicScope || (s.queryId !== null ? topicScope.queryIds.has(s.queryId) : topicScope.keys.has(s.basketKey)))
     const mentionShareCompetitors = mentionShareCompetitorsFor(
       app.db
         .select(competitorIdentityColumns)
@@ -486,7 +507,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const windowChange = computeWindowChange(buckets)
 
     // Query change annotations
-    const queryChanges = computeQueryChanges(projectQueries.filter(q => inQueryClass(q.query)), cutoff)
+    const queryChanges = computeQueryChanges(
+      projectQueries.filter(q => inQueryClass(q.query) && (!topicScope || topicScope.queryIds.has(q.id))),
+      cutoff,
+    )
     // A real change event, diffed between consecutive recorded revisions rather
     // than inferred from row timestamps. Revision 1 is not a change — it is the
     // first observation of a set that already existed — so the diff starts at 2.
@@ -498,13 +522,13 @@ export async function analyticsRoutes(app: FastifyInstance) {
         return {
           revision: rev.revision,
           at: rev.createdAt,
-          added: rev.members.filter(m => !previous.has(m) && inQueryClass(m)),
-          removed: basketRevisions[i]!.members.filter(m => !current.has(m) && inQueryClass(m)),
+          added: rev.members.filter(m => !previous.has(m) && inQueryClass(m) && inTopicKey(m)),
+          removed: basketRevisions[i]!.members.filter(m => !current.has(m) && inQueryClass(m) && inTopicKey(m)),
         }
       })
-      // A change that moved only the other class's queries left this class's
-      // set as it was, so under a class filter it is no change at all.
-      .filter(change => queryClass === 'all' || change.added.length + change.removed.length > 0)
+      // A change that moved only the other class's (or another topic's)
+      // queries left this set as it was, so under a filter it is no change.
+      .filter(change => (queryClass === 'all' && !topicScope) || change.added.length + change.removed.length > 0)
       // A null cutoff is the all-time window, where every recorded change is in scope.
       .filter(change => !cutoff || change.at >= cutoff)
 
@@ -527,7 +551,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       previousExecutionChecksum = identity.checksum
     }
 
-    return reply.send({ window, mentionShareScope, queryClass, buckets, overall, byProvider, trend, mentionTrend, windowChange, queryChanges, basketChanges, executionIdentityChanges, referenceBasketRevision: latestBasket?.revision ?? null, modelAttribution, servedModelAttribution, modelServiceMismatch, modelPointerChanges, competitorIdentityChangedAt: readCompetitorIdentityChangedAt(app.db, project.id), competitorSetChangedAt: readCompetitorSetChangedAt(app.db, project.id) } satisfies BrandMetricsDto)
+    return reply.send({ window, mentionShareScope, queryClass, ...topic, buckets, overall, byProvider, trend, mentionTrend, windowChange, queryChanges, basketChanges, executionIdentityChanges, referenceBasketRevision: latestBasket?.revision ?? null, modelAttribution, servedModelAttribution, modelServiceMismatch, modelPointerChanges, competitorIdentityChangedAt: readCompetitorIdentityChangedAt(app.db, project.id), competitorSetChangedAt: readCompetitorSetChangedAt(app.db, project.id) } satisfies BrandMetricsDto)
   })
 
   // GET /projects/:name/analytics/gaps — brand gap analysis

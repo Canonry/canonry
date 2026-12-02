@@ -4905,6 +4905,11 @@ export type BrandMetricsDto = {
     window: '7d' | '30d' | '90d' | 'all';
     mentionShareScope: 'non-brand' | 'pooled';
     queryClass: 'all' | 'branded' | 'non-brand';
+    topic?: {
+        topicId: string | null;
+        name: string;
+        membership: 'current';
+    };
     buckets: Array<{
         startDate: string;
         endDate: string;
@@ -5411,9 +5416,12 @@ export type CompetitorAutoAliasDetectionDto = {
             projectMentions: number;
             competitorMentions: number;
             snapshotsWithAnswerText: number;
+            projectRank?: number | null;
             perCompetitor: Array<{
                 domain: string;
                 mentions: number;
+                share?: number | null;
+                rank?: number | null;
             }>;
         };
         after: {
@@ -5427,9 +5435,12 @@ export type CompetitorAutoAliasDetectionDto = {
             projectMentions: number;
             competitorMentions: number;
             snapshotsWithAnswerText: number;
+            projectRank?: number | null;
             perCompetitor: Array<{
                 domain: string;
                 mentions: number;
+                share?: number | null;
+                rank?: number | null;
             }>;
         };
         deltaPercent: number | null;
@@ -5827,9 +5838,12 @@ export type CompetitorChangePreviewResponse = {
             projectMentions: number;
             competitorMentions: number;
             snapshotsWithAnswerText: number;
+            projectRank?: number | null;
             perCompetitor: Array<{
                 domain: string;
                 mentions: number;
+                share?: number | null;
+                rank?: number | null;
             }>;
         };
         after: {
@@ -5843,9 +5857,12 @@ export type CompetitorChangePreviewResponse = {
             projectMentions: number;
             competitorMentions: number;
             snapshotsWithAnswerText: number;
+            projectRank?: number | null;
             perCompetitor: Array<{
                 domain: string;
                 mentions: number;
+                share?: number | null;
+                rank?: number | null;
             }>;
         };
         deltaPercent: number | null;
@@ -20350,10 +20367,14 @@ export type VisibilityCompareDto = {
         from: Array<{
             domain: string;
             mentions: number;
+            share?: number | null;
+            rank?: number | null;
         }>;
         to: Array<{
             domain: string;
             mentions: number;
+            share?: number | null;
+            rank?: number | null;
         }>;
     };
     /**
@@ -20467,9 +20488,12 @@ export type VisibilityStatsDto = {
         projectMentions: number;
         competitorMentions: number;
         snapshotsWithAnswerText: number;
+        projectRank?: number | null;
         perCompetitor: Array<{
             domain: string;
             mentions: number;
+            share?: number | null;
+            rank?: number | null;
         }>;
     };
     byTopic?: {
@@ -20503,6 +20527,25 @@ export type VisibilityStatsDto = {
                 lastObserved: string;
                 citationMeasured: number;
             }>;
+            shareOfVoice?: {
+                basis?: 'tracked' | 'observed' | null;
+                availability?: 'measured' | 'not-measured' | 'unavailable';
+                reason?: 'select-query-class' | 'answer-selection' | 'no-competitors' | 'insufficient-observed' | 'no-answers' | 'no-mentions' | 'unavailable' | null;
+                measurementScope?: 'project' | 'all-markets';
+                queryClass: 'branded' | 'non-brand' | 'pooled';
+                percent: number | null;
+                competitorCount: number;
+                projectMentions: number;
+                competitorMentions: number;
+                snapshotsWithAnswerText: number;
+                projectRank?: number | null;
+                perCompetitor: Array<{
+                    domain: string;
+                    mentions: number;
+                    share?: number | null;
+                    rank?: number | null;
+                }>;
+            };
         }>;
     };
 };
@@ -28158,6 +28201,10 @@ export type GetApiV1ProjectsByNameAnalyticsMetricsData = {
          * Restrict every rate, bucket, change and query-set event to branded or non-brand answers, classified from the query text by the project's brand names (the same split mention share uses). Mention share stays non-brand, so it is empty under branded. Bucket boundaries do not move with the class, so the two classes plot on the same dates. 400 when the project has no brand name or alias to classify with, or has a published v2 measurement plan (its classes live on the plan assignments; read the split from the visibility report). Defaults to all, which pools both classes.
          */
         queryClass?: 'all' | 'branded' | 'non-brand';
+        /**
+         * Narrow every rate, bucket, query change and query-set change to one topic's current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. Combines with `queryClass`, which still decides whether a topic holding both classes is split or pooled. The response echoes it as `topic`. Simple projects only.
+         */
+        topic?: string;
     };
     url: '/api/v1/projects/{name}/analytics/metrics';
 };
@@ -28306,7 +28353,7 @@ export type GetApiV1ProjectsByNameVisibilityStatsData = {
          */
         month?: string;
         /**
-         * Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window. Scoped by `queryClass`, which defaults to non-brand.
+         * Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window, with each competitor's `share` and `rank` and the project's `projectRank`. Scoped by `queryClass`, which defaults to non-brand. With `groupBy=topic`, every `byTopic` row carries its own `shareOfVoice` too, counted from the same read, so the rows' mention counts sum to the whole.
          */
         shareOfVoice?: '1';
         /**

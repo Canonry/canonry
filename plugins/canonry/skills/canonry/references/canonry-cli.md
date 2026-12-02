@@ -457,6 +457,7 @@ cnry analytics <project> --feature metrics     # mention + citation rate trends 
 cnry analytics <project> --feature gaps        # brand gap analysis — mention buckets (mentionedQueries[]/mentionGap[]/notMentioned[]) primary, cited buckets (cited[]/gap[]/uncited[], plus citationNotMeasured[] for queries whose engines return no sources) secondary
 cnry analytics <project> --feature sources     # source breakdown by category
 cnry analytics <project> --window 7d           # time window: 7d, 30d, 90d, all
+cnry analytics <project> --feature metrics --topic "Mental health"   # the trend for one topic's current queries (Simple projects)
 cnry analytics <project> --feature metrics --query-class non-brand  # branded|non-brand answers only (metrics and sources); omitted = all, which pools both
 cnry organic-evidence <project> --period 90 --format json  # reconcile stored Search Console, GA4, and server traffic evidence
 ```
@@ -528,6 +529,7 @@ cnry visibility-stats <project> --by topic                        # one row per 
 cnry visibility-stats <project> --by topic --query-class branded  # the same rows over branded queries
 cnry visibility-stats <project> --by topic --month 2026-06 --format json   # one month of a topic trend (current membership)
 cnry visibility-stats <project> --topic "Mental health"           # every figure narrowed to one topic's current queries ("Unassigned" too)
+cnry visibility-stats <project> --by topic --share-of-voice       # adds each topic's brand-mention share, plus your rank among your tracked competitors
 
 # Month-over-month comparison (the statistically honest m/m primitive — use this, not two --month calls diffed by hand):
 cnry visibility-compare <project> --from 2026-05 --to 2026-06     # SoV-led, Wilson intervals, within-noise/moved verdict, model-continuity gated
@@ -544,6 +546,7 @@ cnry visibility-compare <project> --from 2026-05 --to 2026-06 --scope property -
 - **Unbounded by default:** with no `--since`/`--until`/`--last-runs`, every completed/partial run is pooled (`window.runCount` reports how many). For a recent sample, bound it with `--last-runs N`.
 - **`groupBy` in the payload:** present (`"provider"` or `"topic"`) only with `--by-provider` / `--by provider|topic`; omitted otherwise (absent = no breakdown).
 - **By topic (`--by topic`, JSON `byTopic`):** one row per query topic in its order, then an `Unassigned` row (`topicId: null`) for tracked queries with no topic. Every row covers ONE query class: `byTopic.queryClass` is `non-brand` by default, `branded` with `--query-class branded`, and `pooled` only when the project has no usable brand name. Each row has `queryCount` (the topic's queries in that class), `otherClassQueryCount` (its queries in the other class, left out on purpose), answers (`total`), mention as `mentioned` of `checked` (`mentionRate`), citation as `cited` of `citationMeasured` (`citedRate`), `citationNotMeasured`, and per-engine `providers` with the same fields. The rows partition the class, so they add up to `byQueryClass` for it. **Membership is current** (`byTopic.membership: "current"`): every window is read through each topic's queries as they are now, so a topic's history is how today's queries performed, and a query moved between topics takes its history with it. For a trend, read one `--month` at a time. Topics are for Simple projects, legacy v1 portfolios included; an Advanced portfolio (an active v2 plan) refuses `--by topic` and `--topic` (exit 1).
+- **Topic mention share and rank:** add `--share-of-voice` to `--by topic` and every row carries its own `shareOfVoice`, that topic's brand-mention share in the row's class, counted from the same read as the read's own share, so the rows' mention counts sum to it; the text table adds a Share column. Every share of voice carries `projectRank` and, per competitor, `share` (of all brand mentions in the frame, so it and `percent` sum to 100) and `rank` (by mentions; equal mentions share a rank: 1, 2, 2, 4), all `null` when `percent` is.
 - **mention vs cited stay independent** — a model can do either, both, or neither. Don't read one from the other.
 
 <a id="site-health-technical-aeo-compatibility"></a>
