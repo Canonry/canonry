@@ -183,6 +183,7 @@ export function writeTrafficEventBatch(
       tx,
       opts.sourceId,
       opts.receivedAt,
+      { throttle: true },
     )
 
     // Opportunistic, source-local sweep. The expiry index keeps this bounded,

@@ -212,3 +212,32 @@ test('an API error on the sync path keeps its provider prefix', async () => {
   )
   await expect(claudeAdapter.executeTrackedQuery(QUERY, CONFIG)).rejects.toThrow(/^\[provider-claude\] 400 .*bad tool/)
 })
+
+test('retries are owned solely by withRetry (no SDK double-retry storm) and fail fast on long Retry-After', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    let calls = 0
+    vi.stubGlobal('fetch', async () => {
+      calls += 1
+      return new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': '0' },
+      })
+    })
+    await expect(claudeAdapter.executeTrackedQuery(QUERY, CONFIG)).rejects.toThrow(/^\[provider-claude\] 429/)
+    expect(calls).toBe(4)
+
+    calls = 0
+    vi.stubGlobal('fetch', async () => {
+      calls += 1
+      return new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'hourly cap' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': '120' },
+      })
+    })
+    await expect(claudeAdapter.executeTrackedQuery(QUERY, CONFIG)).rejects.toThrow(/^\[provider-claude\] 429/)
+    expect(calls).toBe(1)
+  } finally {
+    warn.mockRestore()
+  }
+})

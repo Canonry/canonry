@@ -1275,7 +1275,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
   for (const path of agentReadinessRoutes('/graph')) app.get<{
     Params: { name: string }
     Querystring: { runId?: string; maxNodes?: string; maxEdges?: string; linkKind?: string }
-  }>(path, async (request): Promise<SiteCrawlGraphResponseDto> => {
+  }>(path, async (request, reply): Promise<SiteCrawlGraphResponseDto | void> => {
     const project = resolveProject(app.db, request.params.name)
     const linkKind = parseLinkKind(request.query.linkKind)
     const target = resolveCrawl(project.id, request.query.runId)
@@ -1345,6 +1345,25 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
 
     const maxNodes = parseBoundedLimit(request.query.maxNodes, SITE_CRAWL_GRAPH_DEFAULT_MAX_NODES, SITE_CRAWL_GRAPH_MAX_NODES)
     const maxEdges = parseBoundedLimit(request.query.maxEdges, SITE_CRAWL_GRAPH_DEFAULT_MAX_EDGES, SITE_CRAWL_GRAPH_MAX_EDGES)
+
+    // Published crawl snapshots and their ForceAtlas2 layouts are immutable.
+    // Validate ETag before reading up to 20k nodes + 50k edges from SQLite so
+    // repeat dashboard tab opens return 304 Not Modified in O(1).
+    const etag = `W/"site-graph:${snapshot.runId}:${snapshot.attemptId}:${persistedLayout.layoutVersion}:${maxNodes}:${maxEdges}:${linkKind}"`
+    reply.header('ETag', etag)
+    reply.header('Cache-Control', 'private, max-age=300')
+    const ifNoneMatch = request.headers['if-none-match']
+    if (typeof ifNoneMatch === 'string') {
+      const normalizedTarget = etag.replace(/^W\//, '')
+      const matches = ifNoneMatch.split(',').some((tag) => {
+        const trimmed = tag.trim()
+        return trimmed === '*' || trimmed.replace(/^W\//, '') === normalizedTarget
+      })
+      if (matches) {
+        reply.status(304).send()
+        return
+      }
+    }
     const graphScope = [
       eq(siteCrawlGraphNodes.projectId, project.id),
       eq(siteCrawlGraphNodes.runId, snapshot.runId),

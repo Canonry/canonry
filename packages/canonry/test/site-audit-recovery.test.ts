@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { createClient, migrate, projects, runs, siteCrawlAttempts } from '@canonry/canonry-db'
-import { createServer } from '../src/server.js'
+import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
 const cleanup: string[] = []
 
@@ -72,6 +72,8 @@ describe('site-audit crash recovery', () => {
       logger: false,
     })
     try {
+      await app.listen({ host: '127.0.0.1', port: 0 })
+      await waitForServerRuntimeStartup(app)
       const staleRun = db.select().from(runs).where(eq(runs.id, 'stale-run')).get()
       const staleAttempt = db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.id, 'stale-attempt')).get()
       expect(staleRun).toMatchObject({

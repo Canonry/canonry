@@ -227,6 +227,9 @@ export async function listWordpressTrafficEvents(
 
     const response = await fetchImpl(url, {
       method: 'GET',
+      // Defense-in-depth for direct callers without createGuardedFetch: never
+      // auto-follow unvalidated redirects with Basic Auth credentials.
+      redirect: 'error',
       headers: {
         Authorization: authHeader,
         Accept: 'application/json',
