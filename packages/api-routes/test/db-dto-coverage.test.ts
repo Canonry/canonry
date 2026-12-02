@@ -85,6 +85,7 @@ import {
   userDtoSchema, userInvitationDtoSchema,
   measurementQuerySetSchema,
   measurementQueryTemplateSchema,
+  projectLedgerAttemptSchema,
 } from '@canonry/canonry-contracts'
 
 /**
@@ -188,6 +189,17 @@ const COVERAGE: Record<string, CoverageEntry> = {
   seoBudgets: {
     kind: 'internal-only',
     reason: 'Private atomic account/project reservation and settlement counters; no customer or operator budget DTO exposes raw rows.',
+  },
+  projectLedgerAttempts: {
+    kind: 'dto',
+    dto: projectLedgerAttemptSchema,
+    internal: {
+      costBasis: 'Not projected as its own field: the DTO derives cost basis from receipt/estimate presence in rowCost (packages/db/src/project-ledger-repository.ts).',
+      costCoverage: 'Folded into the computed cost.coverage in rowCost; not a standalone DTO field.',
+      originalCostBasis: 'Record-time basis for replay comparison; the DTO reports the current basis in cost.basis.',
+      originalCostCoverage: 'Record-time coverage for replay comparison; the DTO reports the current coverage in cost.coverage.',
+      originalReservedMicros: 'Record-time reservation for replay comparison; the DTO reports only the outstanding hold in reservedMicros.',
+    },
   },
   reviewWebhookDeliveries: {kind:'internal-only',reason:'Immutable per-destination review-event payload and delivery debt; internal acknowledgement/retry records, never a public review DTO.'},
   sentimentDefinitions: {

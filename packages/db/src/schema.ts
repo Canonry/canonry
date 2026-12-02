@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { AgentProviderBackgroundPause } from '@canonry/canonry-contracts'
-import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, VerificationStatus } from '@canonry/canonry-contracts'
+import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, CostBasis, ProjectLedgerCostCoverage, ProjectLedgerFeature, ProjectLedgerFundingSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, ProviderUsage, RunProviderFailure, RunSyncSummary, RunTrigger, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
 export const projects = sqliteTable('projects', {
@@ -4602,6 +4603,61 @@ export const socialConnections = sqliteTable('social_connections', {
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
+])
+
+/**
+ * Durable ledger of billable provider attempts (#1568, epic #1567). One row
+ * per provider attempt: the unit of cost accounting. `project_id` is
+ * deliberately NOT a foreign key: ledger rows survive project deletion keyed
+ * by the immutable old id, so a project's charges and liabilities never move
+ * to a different project recreated under the same name. Clearing a project's
+ * results deletes its runs only, so its ledger rows survive that too.
+ *
+ * `estimated_cost_micros` is the original estimate, preserved when a receipt
+ * supersedes it; `receipt_cost_micros` is the final receipt. `cost_basis`
+ * tracks the current state: `estimated` or `unknown` before settlement,
+ * `reported` after it. `reserved_micros` is the outstanding hold; settling
+ * consumes it. `receipt_key` is the provider's receipt identity: the partial
+ * unique index makes a replayed receipt a durable no-op across attempts.
+ *
+ * `original_cost_basis`, `original_cost_coverage` and
+ * `original_reserved_micros` are the record as created (v227): settlement
+ * overwrites the basis/coverage and consumes the reservation, so the replay
+ * comparison reads these originals instead of the settled row.
+ */
+export const projectLedgerAttempts = sqliteTable('project_ledger_attempts', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id'),
+  fundingSource: text('funding_source').$type<ProjectLedgerFundingSource>().notNull(),
+  feature: text('feature').$type<ProjectLedgerFeature>().notNull(),
+  trigger: text('trigger').$type<RunTrigger>().notNull(),
+  provider: text('provider').notNull(),
+  model: text('model').notNull(),
+  attemptedAt: text('attempted_at').notNull(),
+  units: text('units', { mode: 'json' }).$type<ProviderUsage>().notNull(),
+  currency: text('currency').$type<'USD'>().notNull().default('USD'),
+  priceSource: text('price_source').$type<'default' | 'override'>(),
+  costBasis: text('cost_basis').$type<CostBasis>().notNull(),
+  costCoverage: text('cost_coverage').$type<ProjectLedgerCostCoverage>().notNull(),
+  estimatedCostMicros: integer('estimated_cost_micros'),
+  receiptCostMicros: integer('receipt_cost_micros'),
+  receiptKey: text('receipt_key'),
+  settledAt: text('settled_at'),
+  reservedMicros: integer('reserved_micros').notNull().default(0),
+  /** The record as created, preserved through settlement; replays compare against these, never against the settled row (v227). */
+  originalCostBasis: text('original_cost_basis').$type<CostBasis>().notNull(),
+  originalCostCoverage: text('original_cost_coverage').$type<ProjectLedgerCostCoverage>().notNull(),
+  originalReservedMicros: integer('original_reserved_micros').notNull().default(0),
+  /** The first attempt this one retries; a retry is never retried. */
+  retryOf: text('retry_of').references((): AnySQLiteColumn => projectLedgerAttempts.id),
+  /** Optimistic-concurrency counter: 1 at record time, +1 on every mutation. */
+  revision: integer('revision').notNull().default(1),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  index('idx_project_ledger_attempts_project').on(table.projectId),
+  index('idx_project_ledger_attempts_retry').on(table.retryOf),
+  uniqueIndex('idx_project_ledger_attempts_receipt_key').on(table.receiptKey).where(sql`receipt_key IS NOT NULL`),
 ])
 
 export { seoProfiles, seoJobs, seoTasks, seoBudgets } from './seo-schema.js'

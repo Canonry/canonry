@@ -5719,6 +5719,72 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE projects ADD COLUMN social_platforms TEXT NOT NULL DEFAULT '[]'`,
     ],
   },
+  {
+    version: 226,
+    name: 'project-ledger-attempts',
+    // Project budgets (#1568): one durable row per billable provider attempt.
+    // `project_id` is deliberately NOT a foreign key, so ledger rows survive
+    // project deletion keyed by the immutable old id and a project recreated
+    // under the same name starts with an empty ledger. The partial unique
+    // index makes a replayed receipt key a durable no-op across attempts.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS project_ledger_attempts (
+        id                     TEXT PRIMARY KEY,
+        project_id             TEXT,
+        funding_source         TEXT NOT NULL,
+        feature                TEXT NOT NULL,
+        trigger                TEXT NOT NULL,
+        provider               TEXT NOT NULL,
+        model                  TEXT NOT NULL,
+        attempted_at           TEXT NOT NULL,
+        units                  TEXT NOT NULL,
+        currency               TEXT NOT NULL DEFAULT 'USD',
+        price_source           TEXT,
+        cost_basis             TEXT NOT NULL,
+        cost_coverage          TEXT NOT NULL,
+        estimated_cost_micros  INTEGER,
+        receipt_cost_micros    INTEGER,
+        receipt_key            TEXT,
+        settled_at             TEXT,
+        reserved_micros        INTEGER NOT NULL DEFAULT 0,
+        retry_of               TEXT REFERENCES project_ledger_attempts(id),
+        revision               INTEGER NOT NULL DEFAULT 1,
+        created_at             TEXT NOT NULL,
+        updated_at             TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_project_ledger_attempts_project ON project_ledger_attempts(project_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_project_ledger_attempts_retry ON project_ledger_attempts(retry_of)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_project_ledger_attempts_receipt_key ON project_ledger_attempts(receipt_key) WHERE receipt_key IS NOT NULL`,
+    ],
+  },
+  {
+    version: 227,
+    name: 'project-ledger-originals',
+    // #1583 follow-up (arberx 2 Dec): a replay must be compared against the
+    // record as created, not the row as settled. Settlement overwrites
+    // cost_basis/cost_coverage and consumes the reservation, so the original
+    // values are preserved in their own columns, set at record time and never
+    // mutated afterwards. The backfill derives them from the v226 row: a
+    // receipt key means the row settled after recording, so its creation
+    // basis was estimated (an estimate is present) or unknown; a receipt with
+    // no key was reported at creation. Coverage and the reservation of an
+    // already-settled row cannot be recovered — v226 never shipped, so no
+    // production row can be in that state; the backfill takes the current
+    // values, which are exact for every unsettled row.
+    statements: [
+      `ALTER TABLE project_ledger_attempts ADD COLUMN original_cost_basis TEXT NOT NULL DEFAULT 'unknown'`,
+      `ALTER TABLE project_ledger_attempts ADD COLUMN original_cost_coverage TEXT NOT NULL DEFAULT 'unknown'`,
+      `ALTER TABLE project_ledger_attempts ADD COLUMN original_reserved_micros INTEGER NOT NULL DEFAULT 0`,
+      `UPDATE project_ledger_attempts SET
+        original_cost_basis = CASE
+          WHEN receipt_key IS NOT NULL THEN CASE WHEN estimated_cost_micros IS NOT NULL THEN 'estimated' ELSE 'unknown' END
+          WHEN receipt_cost_micros IS NOT NULL THEN 'reported'
+          WHEN estimated_cost_micros IS NOT NULL THEN 'estimated'
+          ELSE 'unknown' END,
+        original_cost_coverage = cost_coverage,
+        original_reserved_micros = reserved_micros`,
+    ],
+  },
 ]
 
 /** v222: the hourly tables holding a hosted browser agent's hours, counted or judged likely fake. */
