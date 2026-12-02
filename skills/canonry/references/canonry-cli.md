@@ -1153,7 +1153,7 @@ Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bi
 ## WordPress Integration
 
 ```bash
-cnry wordpress connect <project> --url <url> --user <user>   # connect (prompts for app password)
+cnry wordpress connect <project> --url <url> --user <user> --app-password <password>   # connect
 cnry wordpress disconnect <project>                          # disconnect
 cnry wordpress status <project>                              # connection status
 cnry wordpress pages <project> [--live|--staging]            # list pages
@@ -1172,7 +1172,7 @@ cnry wordpress staging status <project>                      # staging config st
 cnry wordpress staging push <project>                        # manual staging push handoff
 cnry wordpress llms-txt <project>                            # read /llms.txt
 cnry wordpress set-llms-txt <project>                        # manual llms.txt handoff
-cnry wordpress onboard <project> --url <url> --user <user>  # full onboarding workflow
+cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # full onboarding workflow
 ```
 
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
