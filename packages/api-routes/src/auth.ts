@@ -714,7 +714,10 @@ function isGlobalAnswerVisibilityRunsList(request: FastifyRequest, url: string):
 }
 
 function isAnswerVisibilityRunsList(request: FastifyRequest, rest: string): boolean {
-  if (rest !== 'runs') return false
+  // The dashboard projection (`runs/dashboard`) replaces the raw list as the
+  // project page's runs read (#1556): it carries exactly the fields the page
+  // renders, so it is the same shell read under the same kind gate.
+  if (rest !== 'runs' && rest !== 'runs/dashboard') return false
   const kind = queryValue(request, 'kind')
   return kind === RunKinds['answer-visibility']
 }
