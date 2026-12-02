@@ -121,6 +121,7 @@ export async function executeBacklinkExtract(
       ).run()
 
       if (rows.length > 0) {
+        const INSERT_CHUNK_SIZE = 500
         const values = rows.map((r) => ({
           id: crypto.randomUUID(),
           projectId,
@@ -132,7 +133,9 @@ export async function executeBacklinkExtract(
           numHosts: r.numHosts,
           createdAt: queriedAt,
         }))
-        tx.insert(backlinkDomains).values(values).run()
+        for (let i = 0; i < values.length; i += INSERT_CHUNK_SIZE) {
+          tx.insert(backlinkDomains).values(values.slice(i, i + INSERT_CHUNK_SIZE)).run()
+        }
       }
 
       const summary = computeSummary(rows)
@@ -176,6 +179,29 @@ export async function executeBacklinkExtract(
     log.error('extract.failed', { runId, projectId, error: errorMsg })
     reportOutcome({ status: OutcomeStatuses.failed, ...outcomeFailure(err, refusal) })
     throw err
+  }
+}
+
+export interface BacklinkExtractQueue {
+  enqueue(runId: string, projectId: string, release?: string): Promise<void>
+}
+
+/**
+ * Serialize DuckDB backlink extractions one at a time in FIFO order so a
+ * Common Crawl release sync with many auto-extract projects never launches
+ * concurrent ~16 GB graph scans that contend on RAM and disk I/O. Each job's
+ * rejection is forwarded to its caller without stalling subsequent queued jobs.
+ */
+export function createBacklinkExtractQueue(
+  runExtract: (runId: string, projectId: string, release?: string) => Promise<void>,
+): BacklinkExtractQueue {
+  let tail: Promise<void> = Promise.resolve()
+  return {
+    enqueue(runId: string, projectId: string, release?: string): Promise<void> {
+      const result = tail.then(() => runExtract(runId, projectId, release))
+      tail = result.then(() => undefined, () => undefined)
+      return result
+    },
   }
 }
 

@@ -57,6 +57,8 @@ function createClient(config: OpenAIConfig): OpenAI {
   return new OpenAI({
     apiKey: config.apiKey,
     ...(config.baseUrl ? { baseURL: config.baseUrl } : {}),
+    // Retries are canonry's (`withRetry`), not the SDK's.
+    maxRetries: 0,
   })
 }
 

@@ -207,13 +207,23 @@ export function classifySiteCrawlTemplateLinks(
   }
 
   const now = new Date().toISOString()
+  const CHUNKS_PER_TX = 10
+  const pendingUpdates: Array<{ isTemplate: boolean; templateRatio: number | null; edgeKeys: string[] }> = []
   for (const group of edgeKeysByValue.values()) {
     for (const chunk of chunked(group.edgeKeys)) {
-      db.update(siteCrawlEdges)
-        .set({ isTemplate: group.isTemplate, templateRatio: group.templateRatio, updatedAt: now })
-        .where(and(scopeFilter, inArray(siteCrawlEdges.edgeKey, chunk)))
-        .run()
+      pendingUpdates.push({ isTemplate: group.isTemplate, templateRatio: group.templateRatio, edgeKeys: chunk })
     }
+  }
+  for (let i = 0; i < pendingUpdates.length; i += CHUNKS_PER_TX) {
+    const slice = pendingUpdates.slice(i, i + CHUNKS_PER_TX)
+    db.transaction((tx) => {
+      for (const update of slice) {
+        tx.update(siteCrawlEdges)
+          .set({ isTemplate: update.isTemplate, templateRatio: update.templateRatio, updatedAt: now })
+          .where(and(scopeFilter, inArray(siteCrawlEdges.edgeKey, update.edgeKeys)))
+          .run()
+      }
+    })
   }
   return {
     detection: templateLinkDetection({ placementAvailable, ubiquityAvailable, tally }),

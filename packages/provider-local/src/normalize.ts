@@ -13,6 +13,15 @@ import type {
 
 const DEFAULT_MODEL = 'llama3'
 
+function createClient(config: LocalConfig): OpenAI {
+  return new OpenAI({
+    baseURL: config.baseUrl,
+    apiKey: config.apiKey || 'not-needed',
+    // Retries are canonry's (`withRetry`), not the SDK's.
+    maxRetries: 0,
+  })
+}
+
 export function validateConfig(config: LocalConfig): LocalHealthcheckResult {
   if (!config.baseUrl || config.baseUrl.length === 0) {
     return { ok: false, provider: 'local', message: 'missing base URL' }
@@ -31,10 +40,7 @@ export async function healthcheck(config: LocalConfig, signal?: AbortSignal): Pr
   if (!validation.ok) return validation
 
   try {
-    const client = new OpenAI({
-      baseURL: config.baseUrl,
-      apiKey: config.apiKey || 'not-needed',
-    })
+    const client = createClient(config)
     const models = await withRetry(async () => {
       const list = await client.models.list({ signal })
       const items = []
@@ -85,10 +91,7 @@ export function buildTrackedQueryRequest(input: LocalTrackedQueryInput): Tracked
 export async function executeTrackedQuery(input: LocalTrackedQueryInput): Promise<LocalRawResult> {
   const model = input.config.model ?? DEFAULT_MODEL
   const params = buildTrackedQueryRequest(input).body as unknown as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
-  const client = new OpenAI({
-    baseURL: input.config.baseUrl,
-    apiKey: input.config.apiKey || 'not-needed',
-  })
+  const client = createClient(input.config)
 
   let response: OpenAI.Chat.Completions.ChatCompletion
   try {
@@ -160,10 +163,7 @@ function extractAnswerText(rawResponse: Record<string, unknown>): string {
 
 export async function generateText(prompt: string, config: LocalConfig): Promise<string> {
   const model = config.model ?? DEFAULT_MODEL
-  const client = new OpenAI({
-    baseURL: config.baseUrl,
-    apiKey: config.apiKey || 'not-needed',
-  })
+  const client = createClient(config)
   const response = await withRetry(() =>
     client.chat.completions.create({
       model,

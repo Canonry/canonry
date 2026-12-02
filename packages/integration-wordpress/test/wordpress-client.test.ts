@@ -693,4 +693,38 @@ describe('wordpress client', () => {
       'WordPress API error (500): Internal Server Error containing *** and *** username',
     )
   })
+
+  it('sets redirect: error, truncates oversized error bodies, and blocks remote-to-loopback page.link SSRF', async () => {
+    const seenRedirects: Array<RequestRedirect | undefined> = []
+    const requestedUrls: string[] = []
+    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      seenRedirects.push(init?.redirect)
+      requestedUrls.push(url)
+      if (url.includes('/wp-json/wp/v2/users/me')) {
+        return new Response('X'.repeat(2000), { status: 500 })
+      }
+      if (url.includes('/wp-json/wp/v2/pages?slug=evil')) {
+        return jsonResponse([
+          {
+            id: 42,
+            slug: 'evil',
+            status: 'publish',
+            link: 'http://127.0.0.1:4100/internal-admin',
+            modified: '2026-03-27T12:00:00Z',
+            title: { rendered: 'Evil' },
+            content: { rendered: '<p>Hi</p>' },
+          },
+        ])
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`)
+    }
+
+    await expect(() => verifyWordpressConnection(createConnection())).rejects.toThrow(/\.\.\.$/)
+    expect(seenRedirects[0]).toBe('error')
+
+    const detail = await getPageDetail(createConnection(), 'evil', 'live', [])
+    expect(detail.slug).toBe('evil')
+    expect(requestedUrls.some(u => u.includes('127.0.0.1'))).toBe(false)
+  })
 })

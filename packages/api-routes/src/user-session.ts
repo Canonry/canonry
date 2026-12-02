@@ -302,7 +302,7 @@ export function resolveUserSession(
  * take years instead of minutes, and what keeps a public route from being a
  * lever on the whole server.
  */
-class LoginAttemptLimiter {
+export class LoginAttemptLimiter {
   private readonly failures = new Map<string, number[]>()
 
   constructor(

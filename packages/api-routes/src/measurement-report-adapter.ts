@@ -6,7 +6,7 @@
  * project identity, call providers, or repair missing evidence.
  */
 
-import { and, desc, eq, gte, inArray, isNull, lt, lte, ne } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, gte, inArray, isNull, lt, lte, ne, sql } from 'drizzle-orm'
 import {
   brandLabelFromDomain,
   brandKeyFromText,
@@ -609,6 +609,29 @@ export function measurementRunExpectedSlots(
   return parseManifest(run.measurementManifest, frozenExecutionNodes(plan), run.measurementScope === null)
 }
 
+const { rawResponse: _rawResponseColumn, ...measurementSnapshotBaseColumns } = getTableColumns(querySnapshots)
+
+/**
+ * Load one run's snapshots for measurement report assembly, transferring the
+ * multi-KB `rawResponse` blob only for pre-capture legacy rows where neither
+ * `citedUrls` nor `captureStatus` was recorded. Modern rows read structured
+ * columns exclusively, so skipping `rawResponse` avoids unneeded SQLite I/O
+ * and JS string allocation while preserving exact legacy recovery.
+ */
+export function selectMeasurementRunSnapshots(
+  db: DatabaseClient,
+  runId: string,
+): Array<typeof querySnapshots.$inferSelect> {
+  return db
+    .select({
+      ...measurementSnapshotBaseColumns,
+      rawResponse: sql<string | null>`case when ${querySnapshots.citedUrls} is null and ${querySnapshots.captureStatus} is null then ${querySnapshots.rawResponse} else null end`,
+    })
+    .from(querySnapshots)
+    .where(eq(querySnapshots.runId, runId))
+    .all()
+}
+
 function storedMeasurementPlanV2Report(
   db: DatabaseClient,
   projectId: string,
@@ -629,7 +652,7 @@ function storedMeasurementPlanV2Report(
     }
   }
   const manifest = measurementRunExpectedSlots(run, plan)
-  const snapshots = db.select().from(querySnapshots).where(eq(querySnapshots.runId, run.id)).all()
+  const snapshots = selectMeasurementRunSnapshots(db, run.id)
   const materialized = buildMeasurementPlanV2ReportInput(version.revision, plan, manifest, snapshots)
   return {
     kind: 'report',
@@ -698,6 +721,7 @@ export function buildStoredMeasurementReport(
   let selectedRun = run
   let manifest: MeasurementRunManifestV1
   let legacy = false
+  let preloadedSnapshots: Array<typeof querySnapshots.$inferSelect> | null = null
   if (selectedRun) {
     if (selectedRun.measurementManifest === null) manifestFailure(`missing for run ${selectedRun.id}`)
     manifest = parseManifest(selectedRun.measurementManifest, frozenExecutionNodes(plan))
@@ -717,8 +741,8 @@ export function buildStoredMeasurementReport(
       const report = buildMeasurementReport(reportInput(version.revision, plan, { schemaVersion: 1, expectedSlots: [] }, [], false))
       return { kind: 'no-population', reason: 'no-run', report: responseFromReport(version.revision, report, null, null) }
     }
-    const legacySnapshots = db.select().from(querySnapshots).where(eq(querySnapshots.runId, selectedRun.id)).all()
-    const providers = [...new Set(legacySnapshots.map(snapshot => snapshot.provider.trim().toLocaleLowerCase('en')).filter(Boolean))]
+    preloadedSnapshots = selectMeasurementRunSnapshots(db, selectedRun.id)
+    const providers = [...new Set(preloadedSnapshots.map(snapshot => snapshot.provider.trim().toLocaleLowerCase('en')).filter(Boolean))]
     try {
       manifest = buildMeasurementRunManifest(plan, providers)
     } catch {
@@ -730,7 +754,7 @@ export function buildStoredMeasurementReport(
     const report = buildMeasurementReport(reportInput(version.revision, plan, { schemaVersion: 1, expectedSlots: [] }, [], false))
     return { kind: 'no-population', reason: 'no-run', report: responseFromReport(version.revision, report, null, null) }
   }
-  const snapshots = db.select().from(querySnapshots).where(eq(querySnapshots.runId, selectedRun.id)).all()
+  const snapshots = preloadedSnapshots ?? selectMeasurementRunSnapshots(db, selectedRun.id)
   const report = buildMeasurementReport(reportInput(version.revision, plan, manifest, snapshots, legacy))
   return {
     kind: 'report',

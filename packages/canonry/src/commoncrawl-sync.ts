@@ -50,7 +50,9 @@ export interface ExecuteReleaseSyncOptions {
   deps?: Partial<ReleaseSyncDeps>
 }
 
-const INSERT_CHUNK_SIZE = 10_000
+// Keep each multi-row INSERT well below SQLite's SQLITE_MAX_VARIABLE_NUMBER
+// limit (32,766; 500 rows × 8 columns = 4,000 bind parameters).
+const INSERT_CHUNK_SIZE = 500
 
 function defaultDeps(): ReleaseSyncDeps {
   return {

@@ -799,11 +799,11 @@ export class SessionRegistry {
     try {
       let agent: Agent
       try {
-        // Preserve the session's current scope — a proactive drain must not
-        // escalate a read-only dashboard session to the full write surface.
-        // Default to 'read-only' when no scope has been set yet, since drains
-        // are system-triggered and should fail closed.
-        const scope = this.scopes.get(projectName) ?? AeroToolScopes.readOnly
+        // Proactive drains are unattended system wakes that may process
+        // untrusted external text (search results, page content, answers).
+        // Always force read-only tool scope — never inherit 'all' from a
+        // prior interactive CLI/admin turn.
+        const scope = AeroToolScopes.readOnly
         const profile = this.profiles.get(projectName) ?? AeroToolProfiles.default
         // acquireForTurn does the busy check in the registry — if the agent
         // is mid-stream we leave pending alone and let `agent_end` drain
