@@ -173,6 +173,10 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/organic-evidence': 'included',
   'GET /api/v1/projects/{name}/runs': 'included',
   'GET /api/v1/projects/{name}/runs/latest': 'included',
+  // The project page's dashboard-scoped runs projection (#1556). Web-only:
+  // agents already read the same rows through canonry_runs_list, so a second
+  // runs tool would only repeat that list in a narrower shape.
+  'GET /api/v1/projects/{name}/runs/dashboard': 'deferred',
   // The dashboard's run-admission notice, without the latest run's answers.
   // Agents read scheduled `admission` and default full-sweep
   // `manualAdmission` from canonry_runs_latest and canonry_project_overview,
