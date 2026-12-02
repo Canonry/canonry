@@ -87,8 +87,8 @@ export function validationError(message: string, details?: Record<string, unknow
  * a scheduled refresh can tell "nothing to sync" apart from a real failure
  * without matching on message text.
  */
-export function integrationNotConnected(message: string): AppError {
-  return new AppError('INTEGRATION_NOT_CONNECTED', message, 400)
+export function integrationNotConnected(message: string, details?: Record<string, unknown>): AppError {
+  return new AppError('INTEGRATION_NOT_CONNECTED', message, 400, details)
 }
 
 export function authRequired(message = 'Authentication required'): AppError {
@@ -255,6 +255,81 @@ export function googleOAuthNotConfigured(target?: GoogleOAuthTarget): AppError {
     reason: 'google-oauth-not-configured',
     remediation,
   })
+}
+
+/** A source a refusal can send the caller to connect. */
+export type ConnectableIntegration =
+  | 'gsc'
+  | 'ga4'
+  | 'gbp'
+  | 'bing'
+  | 'openai-ads'
+  | 'wordpress'
+  | 'traffic-cloud-run'
+  | 'traffic-wordpress'
+  | 'traffic-vercel'
+  | 'traffic-cloudflare'
+
+const SERVER_TRAFFIC_TAB = "the project's Server traffic tab"
+
+/**
+ * How each source is connected: the dashboard action, or null where only the
+ * CLI connects it (OpenAI Ads, WordPress publishing), and the CLI command with
+ * every required option, for a project argument that is already shell-quoted.
+ */
+const CONNECT_STEPS: Record<ConnectableIntegration, { dashboard: string | null; cli: (project: string) => string }> = {
+  gsc: { dashboard: 'Connect Google Search Console from the project', cli: project => `\`canonry google connect ${project}\`` },
+  ga4: {
+    dashboard: 'Connect Google Analytics 4 from the project',
+    cli: project => `\`canonry ga connect ${project} --property-id <id> --key-file <path>\` with a service account key, or \`canonry google connect ${project} --type ga4\`, then \`canonry ga connect ${project} --property-id <id>\``,
+  },
+  gbp: { dashboard: 'Connect Google Business Profile from the project', cli: project => `\`canonry gbp connect ${project}\`` },
+  bing: { dashboard: 'Connect Bing Webmaster Tools from the project', cli: project => `\`canonry bing connect ${project} --api-key <key>\`` },
+  'openai-ads': { dashboard: null, cli: project => `\`canonry ads connect ${project} --api-key <sdk-key>\`` },
+  wordpress: { dashboard: null, cli: project => `\`canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>\`` },
+  'traffic-cloud-run': { dashboard: `Connect Cloud Run from ${SERVER_TRAFFIC_TAB}`, cli: project => `\`canonry traffic connect cloud-run ${project} --gcp-project <id>\`` },
+  'traffic-wordpress': {
+    dashboard: `Connect WordPress from ${SERVER_TRAFFIC_TAB}`,
+    cli: project => `\`canonry traffic connect wordpress ${project} --url <wp-site-url> --username <wp-user> --app-password-file <path>\``,
+  },
+  'traffic-vercel': {
+    dashboard: `Connect Vercel from ${SERVER_TRAFFIC_TAB}`,
+    cli: project => `\`canonry traffic connect vercel ${project} --project-id <prj> --team-id <team> --token-file <path>\``,
+  },
+  'traffic-cloudflare': {
+    dashboard: `Follow the Cloudflare steps in ${SERVER_TRAFFIC_TAB}`,
+    cli: project => `\`canonry traffic connect cloudflare ${project} --zone-id <id> --account-id <id>\``,
+  },
+}
+
+/**
+ * The next step for a source that is not connected: the dashboard action
+ * where one exists, then the CLI command with the project filled in
+ * (shell-quoted), or `<project>` where the refusing code does not know it.
+ * `reconnect` words it for a connection that exists but must be made again
+ * (a revoked grant, a missing scope).
+ */
+export function connectSteps(integration: ConnectableIntegration, projectName?: string, options: { reconnect?: boolean } = {}): string {
+  const step = CONNECT_STEPS[integration]
+  const command = step.cli(projectName === undefined ? '<project>' : shellQuote(projectName))
+  if (!step.dashboard) return `${options.reconnect ? 'Reconnect' : 'Connect'} it from the CLI: ${command}.`
+  const dashboard = options.reconnect ? step.dashboard.replace(/^Connect /, 'Reconnect ') : step.dashboard
+  return `${dashboard}. From the CLI: ${command}.`
+}
+
+/**
+ * A refusal whose cause is a source that is not connected. The caller keeps
+ * its own error factory, so the code it answered with before stays the same;
+ * the message ends with how to connect it, and `details` says the same.
+ */
+export function notConnectedRefusal(
+  factory: (message: string, details: Record<string, unknown>) => AppError,
+  cause: string,
+  integration: ConnectableIntegration,
+  projectName?: string,
+): AppError {
+  const remediation = connectSteps(integration, projectName)
+  return factory(`${cause} ${remediation}`, { reason: 'integration-not-connected', integration, remediation })
 }
 
 export function operationInProgress(

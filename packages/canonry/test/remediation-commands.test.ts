@@ -28,9 +28,10 @@ type CliCommandSpec = (typeof REGISTERED_CLI_COMMANDS)[number]
  * is present, and every option is one the command accepts. Placeholders such
  * as `<project>` stand for a value and pass.
  *
- * A command is found two ways: inside backticks anywhere in a string
- * (`From the CLI: \`canonry gbp connect <project>\``), or as a whole string
- * that is a command (a constant the message wraps in backticks later).
+ * A command is found three ways: inside backticks anywhere in a string
+ * (`From the CLI: \`canonry gbp connect <project>\``), inside double quotes
+ * (`Run "canonry gbp connect <project>" first.`), or as a whole string that
+ * is a command (a constant the message wraps in backticks later).
  * Comments are not read, and OpenAPI descriptions are left out: they
  * document an endpoint rather than tell a reader what to run next.
  */
@@ -74,7 +75,11 @@ function literalText(node: ts.Node): string | null {
 }
 
 function commandsInText(text: string): string[] {
-  const commands = [...text.matchAll(/`(canonry [^`]+)`/g)].map(match => match[1]!)
+  const commands = [
+    ...[...text.matchAll(/`(canonry [^`]+)`/g)].map(match => match[1]!),
+    // Older messages quote the command instead: `Run "canonry gbp connect" first.`
+    ...[...text.matchAll(/"(canonry [^"]+)"/g)].map(match => match[1]!),
+  ]
   if (commands.length === 0 && /^canonry [a-z]/.test(text)) commands.push(text)
   // `canonry stop && canonry start` names two commands.
   return commands.flatMap(command => command.split(/\s*(?:&&|;|\|\|)\s*/)).map(command => command.trim()).filter(Boolean)
@@ -295,6 +300,13 @@ describe('commands named in refusals and remediations', () => {
       if (problem) problems.push(`${entry.file}:${entry.line} \`${entry.command}\`: ${problem}`)
     }
     expect(problems).toEqual([])
+  })
+
+  it('reads commands in double quotes as well as backticks', () => {
+    expect(commandsInText('No GBP connection. Run "canonry gbp connect" first, or `canonry gbp accounts <project>`.'))
+      .toEqual(['canonry gbp accounts <project>', 'canonry gbp connect'])
+    // The quoted form is checked like any other: this one names no project.
+    expect(commandProblem('canonry gbp connect')).toMatch(/needs 1 positional/)
   })
 
   it('knows which Advanced operations need an input file', () => {

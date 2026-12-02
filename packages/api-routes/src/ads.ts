@@ -41,6 +41,7 @@ import {
   alreadyExists,
   formatIsoDateInTimeZone,
   integrationNotConnected,
+  notConnectedRefusal,
   notFound,
   operationInProgress,
   providerError,
@@ -1095,7 +1096,7 @@ async function resolveAdsOperator(
 }> {
   const connection = opts.adsCredentialStore?.getConnection(project.name)
   if (!connection?.apiKey) {
-    throw integrationNotConnected('No ads connection for this project. Run "canonry ads connect" first.')
+    throw notConnectedRefusal(integrationNotConnected, 'No ads connection for this project.', 'openai-ads', project.name)
   }
   if (!connection.adAccountId) {
     throw validationError('Reconnect this project to bind its verified OpenAI ad account before mutating ads')
@@ -3016,7 +3017,7 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const row = app.db.select().from(adsConnections)
       .where(eq(adsConnections.projectId, project.id)).get()
     if (!row) {
-      throw integrationNotConnected('No ads connection for this project. Run "canonry ads connect" first.')
+      throw notConnectedRefusal(integrationNotConnected, 'No ads connection for this project.', 'openai-ads', project.name)
     }
 
     // Idempotent trigger: a sync paginates the whole account and runs for
@@ -3345,7 +3346,7 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const connection = app.db.select().from(adsConnections)
       .where(eq(adsConnections.projectId, project.id)).get()
     if (!connection) {
-      throw integrationNotConnected('No ads connection for this project. Run "canonry ads connect" first.')
+      throw notConnectedRefusal(integrationNotConnected, 'No ads connection for this project.', 'openai-ads', project.name)
     }
     const { apiKey, reader } = resolveAdsLiveDeliveryReader(opts, project.name)
     const verifyAdsAccount = opts.verifyAdsAccount

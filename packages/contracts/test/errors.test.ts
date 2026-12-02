@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, isFetchTransportError, isTransientNetworkError, notFound, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
+import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isTransientNetworkError, notConnectedRefusal, notFound, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
 
 describe('describeError', () => {
   it('returns the message of an Error', () => {
@@ -271,6 +271,37 @@ describe('errors that name their cause and next step', () => {
     expect(googleOAuthNotConfigured('ga4').message).toBe(`Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Google Analytics from the project. From the CLI: ${setClient}, then \`canonry google connect <project> --type ga4\`.`)
     expect(googleOAuthNotConfigured('gbp').message).toMatch(/then connect Business Profile from the project\. From the CLI: .*, then `canonry gbp connect <project>`\.$/)
     expect(googleOAuthSetupSteps(null)).toBe(`Set the Google OAuth client in Settings, then retry. From the CLI: ${setClient}.`)
+  })
+
+  it('connectSteps leads with the dashboard action, then the CLI command with every required input', () => {
+    expect(connectSteps('gsc', 'demo')).toBe('Connect Google Search Console from the project. From the CLI: `canonry google connect demo`.')
+    expect(connectSteps('bing', 'demo')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect demo --api-key <key>`.')
+    expect(connectSteps('traffic-vercel', 'demo')).toBe("Connect Vercel from the project's Server traffic tab. From the CLI: `canonry traffic connect vercel demo --project-id <prj> --team-id <team> --token-file <path>`.")
+    // GA4 connects with a service account key, or through Google sign-in and then a property.
+    expect(connectSteps('ga4', 'demo')).toBe('Connect Google Analytics 4 from the project. From the CLI: `canonry ga connect demo --property-id <id> --key-file <path>` with a service account key, or `canonry google connect demo --type ga4`, then `canonry ga connect demo --property-id <id>`.')
+  })
+
+  it('connectSteps gives only the CLI where no dashboard connects the source', () => {
+    expect(connectSteps('openai-ads', 'demo')).toBe('Connect it from the CLI: `canonry ads connect demo --api-key <sdk-key>`.')
+    expect(connectSteps('wordpress', 'demo')).toBe('Connect it from the CLI: `canonry wordpress connect demo --url <url> --user <user> --app-password <password>`.')
+  })
+
+  it('connectSteps shell-quotes a real name, keeps <project> when the name is unknown, and says Reconnect for a broken connection', () => {
+    expect(connectSteps('gbp', "Acme's site")).toBe("Connect Google Business Profile from the project. From the CLI: `canonry gbp connect 'Acme'\\''s site'`.")
+    expect(connectSteps('bing')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --api-key <key>`.')
+    expect(connectSteps('gbp', 'demo', { reconnect: true })).toBe('Reconnect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.')
+    expect(connectSteps('openai-ads', 'demo', { reconnect: true })).toBe('Reconnect it from the CLI: `canonry ads connect demo --api-key <sdk-key>`.')
+  })
+
+  it('notConnectedRefusal keeps the caller\'s error code and carries the step in details', () => {
+    const notConnected = notConnectedRefusal(integrationNotConnected, 'No GBP connection found for this project.', 'gbp', 'demo')
+    expect(notConnected).toMatchObject({
+      code: 'INTEGRATION_NOT_CONNECTED',
+      statusCode: 400,
+      message: 'No GBP connection found for this project. Connect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.',
+      details: { reason: 'integration-not-connected', integration: 'gbp', remediation: 'Connect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.' },
+    })
+    expect(notConnectedRefusal(validationError, 'No GA4 connection found.', 'ga4', 'demo').code).toBe('VALIDATION_ERROR')
   })
 
   it('quotaExceeded keeps its generic message unless the caller knows the limit', () => {

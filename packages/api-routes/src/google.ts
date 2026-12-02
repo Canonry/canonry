@@ -4,7 +4,7 @@ import { eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
-  validationError, googleOAuthNotConfigured, integrationNotConnected, notFound, normalizeProjectDomain, parseWindow,
+  validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, escapeLikePattern, AppError,
   isSitemapOwnedByProperty,
   effectiveDomains,
@@ -66,6 +66,23 @@ import {
 } from './connection-telemetry.js'
 
 const GOOGLE_INTEGRATIONS = { gsc: 'gsc', ga4: 'ga4', gbp: 'gbp' } as const
+
+/** The Search Console connection has no property chosen, so nothing can be read or submitted for it. */
+function gscPropertyNotSet(projectName: string) {
+  const project = shellQuote(projectName)
+  const remediation = "Pick one in the project's Search Console section and choose Save property. "
+    + `From the CLI: \`canonry google properties ${project}\` lists them, then \`canonry google set-property ${project} <url>\`.`
+  return validationError(`No GSC property configured for this connection. ${remediation}`, { reason: 'gsc-property-not-set', remediation })
+}
+
+/** A read-only Search Console grant cannot submit sitemaps; reconnecting asks for the full scope. */
+function gscReadOnlyScope(projectName: string) {
+  const remediation = connectSteps('gsc', projectName, { reconnect: true })
+  return validationError(
+    `This GSC connection has the read-only webmasters scope, which cannot submit sitemaps; a new connection asks for the full scope. ${remediation}`,
+    { reason: 'gsc-scope-read-only', remediation },
+  )
+}
 
 /** The outcome integration a Google connection type names, or undefined for anything else. */
 function googleIntegration(type: unknown): (typeof GOOGLE_INTEGRATIONS)[keyof typeof GOOGLE_INTEGRATIONS] | undefined {
@@ -912,7 +929,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn) {
-      throw integrationNotConnected('No GSC connection found for this domain. Run "canonry google connect" first.')
+      throw notConnectedRefusal(integrationNotConnected, 'No GSC connection found for this domain.', 'gsc', project.name)
     }
 
     const now = new Date().toISOString()
@@ -1801,7 +1818,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn?.propertyId) {
-      throw validationError('No GSC property configured for this connection. Set one with "canonry google set-property".')
+      throw gscPropertyNotSet(project.name)
     }
     const sitemapIndex = request.query.sitemapIndex
     if (sitemapIndex && !isSitemapOwnedByProperty(sitemapIndex, conn.propertyId, project.canonicalDomain)) {
@@ -1810,7 +1827,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     try {
       const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
       if (!propertyId) {
-        throw validationError('No GSC property configured for this connection. Set one with "canonry google set-property".')
+        throw gscPropertyNotSet(project.name)
       }
 
       const entries = await listSitemaps(accessToken, propertyId, sitemapIndex)
@@ -1845,12 +1862,12 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const outcome = startRouteOutcome(app, FeatureNames.search_console, 'sitemap_submit')
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn) {
-      throw outcome.refuse(OutcomeReasonCodes.NOT_CONNECTED, validationError('No GSC connection found for this domain. Run "canonry google connect" first.'))
+      throw outcome.refuse(OutcomeReasonCodes.NOT_CONNECTED, notConnectedRefusal(validationError, 'No GSC connection found for this domain.', 'gsc', project.name))
     }
     if (!conn.propertyId) {
       throw outcome.refuse(
         OutcomeReasonCodes.PROPERTY_NOT_FOUND,
-        validationError('No GSC property configured for this connection. Set one with "canonry google set-property".'),
+        gscPropertyNotSet(project.name),
       )
     }
     const invalidUrls = sitemapUrls.filter((url) => !isSitemapOwnedByProperty(url, conn.propertyId!, project.canonicalDomain))
@@ -1863,7 +1880,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     if (!(conn.scopes ?? []).includes(GSC_SCOPE)) {
       throw outcome.refuse(
         OutcomeReasonCodes.PERMISSION_MISSING,
-        validationError('This GSC connection has the read-only webmasters scope and cannot submit sitemaps. Reconnect with "canonry google connect" to grant the full webmasters scope.'),
+        gscReadOnlyScope(project.name),
       )
     }
 
@@ -1919,7 +1936,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn) {
-      throw validationError('No GSC connection found for this domain. Run "canonry google connect" first.')
+      throw notConnectedRefusal(validationError, 'No GSC connection found for this domain.', 'gsc', project.name)
     }
 
     if (!conn.propertyId) {
@@ -1935,10 +1952,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     if (sitemaps.length === 0) {
-      throw validationError(
-        `No sitemaps found for this GSC property. Submit one with ` +
-        `"canonry google submit-sitemap ${request.params.name} <url>" first.`,
-      )
+      const remediation = `Submit one from the project's Search Console section, then retry. From the CLI: \`canonry google submit-sitemap ${shellQuote(project.name)} <url>\`.`
+      throw validationError(`No sitemaps found for this GSC property. ${remediation}`, { reason: 'gsc-no-sitemaps', remediation })
     }
 
     // A sitemap index gives inspection the complete site surface; use it first.
@@ -1981,7 +1996,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const conn = store.getConnection(project.canonicalDomain, 'gsc')
     if (!conn) {
-      throw validationError('No GSC connection found for this domain. Run "canonry google connect" first.')
+      throw notConnectedRefusal(validationError, 'No GSC connection found for this domain.', 'gsc', project.name)
     }
 
     if (!conn.propertyId) {
@@ -2119,10 +2134,12 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       }
 
       if (unindexedUrls.length === 0) {
+        const remediation = `If the sitemap has not been inspected recently, inspect it from the project's Search Console section first. From the CLI: \`canonry google inspect-sitemap ${shellQuote(project.name)}\`.`
         throw validationError(
           skippedOtherHost > 0
-            ? `No unindexed URLs found on "${project.canonicalDomain}" (skipped ${skippedOtherHost} on other hosts). Run "canonry google inspect-sitemap" first.`
-            : 'No unindexed URLs found. Run "canonry google inspect-sitemap" first.',
+            ? `No unindexed URLs found on "${project.canonicalDomain}" (skipped ${skippedOtherHost} on other hosts). ${remediation}`
+            : `No unindexed URLs found. ${remediation}`,
+          { reason: 'no-unindexed-urls', remediation },
         )
       }
 
@@ -2198,8 +2215,11 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
    */
   function gbpErrorToAppError(err: GbpApiError, context: string) {
     if (err.reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT') {
+      // The project name is not known here, so the command keeps `<project>`.
+      const remediation = connectSteps('gbp', undefined, { reconnect: true })
       return validationError(
-        `${context}: OAuth token is missing the business.manage scope. Reconnect with "canonry gbp connect".`,
+        `${context}: OAuth token is missing the business.manage scope. ${remediation}`,
+        { reason: 'gbp-scope-missing', remediation },
       )
     }
     if (err.reason === 'RATE_LIMIT_EXCEEDED' || /quota/i.test(err.message)) {
@@ -2365,7 +2385,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       // otherwise gbpListLocations would 403/404 with a less helpful message.
       const accounts = await fetchAccounts()
       if (!accounts.some((a) => a.name === requestedAccount)) {
-        throw validationError(`GBP account "${requestedAccount}" is not accessible to this connection. Run "canonry gbp accounts <project>" to list available accounts.`)
+        const remediation = `List the accounts it can see from the CLI: \`canonry gbp accounts ${shellQuote(project.name)}\`.`
+        throw validationError(`GBP account "${requestedAccount}" is not accessible to this connection. ${remediation}`, { reason: 'gbp-account-not-accessible', remediation })
       }
       accountName = requestedAccount
     } else {
@@ -2385,7 +2406,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     // old account's locations + synced data. Require explicit opt-in.
     const switching = current !== null && current !== accountName
     if (switching && !switchAccount) {
-      throw validationError(`This project currently tracks GBP account "${current}". Re-pointing it at "${accountName}" would replace its locations and all synced data. Pass switchAccount=true (CLI: --switch-account) to confirm, or run "canonry gbp disconnect <project>" first.`)
+      const remediation = `Send switchAccount=true to confirm (from the CLI: \`canonry gbp locations discover ${shellQuote(project.name)} --account ${shellQuote(accountName)} --switch-account\`), or disconnect Google Business Profile from the project first (from the CLI: \`canonry gbp disconnect ${shellQuote(project.name)}\`).`
+      throw validationError(`This project currently tracks GBP account "${current}". Re-pointing it at "${accountName}" would replace its locations and all synced data. ${remediation}`, { reason: 'gbp-account-switch-unconfirmed', remediation })
     }
 
     let remoteLocations
@@ -2473,7 +2495,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const store = requireConnectionStore()
     const conn = store.getConnection(project.canonicalDomain, 'gbp')
     if (!conn) {
-      throw integrationNotConnected('No GBP connection found for this project. Run "canonry gbp connect" first.')
+      throw notConnectedRefusal(integrationNotConnected, 'No GBP connection found for this project.', 'gbp', project.name)
     }
     const { accessToken } = await getValidToken(
       store, project.canonicalDomain, 'gbp', googleClientId, googleClientSecret,
@@ -2597,7 +2619,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const store = requireConnectionStore()
     const conn = store.getConnection(project.canonicalDomain, 'gbp')
     if (!conn) {
-      throw integrationNotConnected('No GBP connection found for this project. Run "canonry gbp connect" first.')
+      throw notConnectedRefusal(integrationNotConnected, 'No GBP connection found for this project.', 'gbp', project.name)
     }
 
     const parsed = gbpSyncRequestSchema.safeParse(request.body ?? {})

@@ -73,6 +73,9 @@ import {
   bucketDuration,
   OutcomeReasonCodes,
   OutcomeStatuses,
+  connectSteps,
+  notConnectedRefusal,
+  type ConnectableIntegration,
 } from '@canonry/canonry-contracts'
 import type {
   CloudflareWorkerIngestResponse,
@@ -214,6 +217,23 @@ export interface CloudRunCredentialStore {
   getConnection: (projectName: string) => CloudRunCredentialRecord | undefined
   upsertConnection: (record: CloudRunCredentialRecord) => CloudRunCredentialRecord
   deleteConnection: (projectName: string) => boolean
+}
+
+/** The connect step for each traffic source type that has one; a generic log source is not connected through Canonry. */
+const TRAFFIC_CONNECT_INTEGRATIONS: Readonly<Record<string, ConnectableIntegration>> = {
+  [TrafficSourceTypes['cloud-run']]: 'traffic-cloud-run',
+  [TrafficSourceTypes.wordpress]: 'traffic-wordpress',
+  [TrafficSourceTypes.vercel]: 'traffic-vercel',
+  [TrafficSourceTypes.cloudflare]: 'traffic-cloudflare',
+}
+
+/** An archived source never syncs again; tracking the site again means connecting it anew. */
+function trafficSourceArchived(sourceId: string, sourceType: string, projectName: string) {
+  const integration = TRAFFIC_CONNECT_INTEGRATIONS[sourceType]
+  const remediation = integration
+    ? connectSteps(integration, projectName)
+    : "Connect a new source from the project's Server traffic tab."
+  return validationError(`Traffic source "${sourceId}" is archived and no longer syncs. ${remediation}`, { reason: 'traffic-source-archived', sourceType, remediation })
 }
 
 function sameCloudRunTarget(
@@ -3777,9 +3797,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           .delete(runs)
           .where(eq(runs.id, runId))
           .run()
-        throw validationError(
-          `No WordPress credential found for project "${project.name}". Run "canonry traffic connect wordpress" first.`,
-        )
+        throw notConnectedRefusal(validationError, `No WordPress credential found for project "${project.name}".`, 'traffic-wordpress', project.name)
       }
 
       // A cursor written by the old unbounded sync has no recorded upper
@@ -3950,9 +3968,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         // validationError envelope is the right surface. Drop the run row so
         // it doesn't linger as 'running'.
         app.db.delete(runs).where(eq(runs.id, runId)).run()
-        throw validationError(
-          `No Vercel credential found for project "${project.name}". Run "canonry traffic connect vercel" first.`,
-        )
+        throw notConnectedRefusal(validationError, `No Vercel credential found for project "${project.name}".`, 'traffic-vercel', project.name)
       }
 
       const config = parseSourceConfig(sourceRow)
@@ -4691,9 +4707,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       }
       const credential = credentialStore.getConnection(project.name)
       if (!credential) {
-        throw validationError(
-          `No Vercel credential found for project "${project.name}". Run "canonry traffic connect vercel" first.`,
-        )
+        throw notConnectedRefusal(validationError, `No Vercel credential found for project "${project.name}".`, 'traffic-vercel', project.name)
       }
 
       const config = parseSourceConfig(sourceRow)
@@ -4986,9 +5000,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       // Keep every lifecycle check in this transaction so activation cannot
       // race a stale pre-read and leave two connected sources.
       if (sourceRow.status === TrafficSourceStatuses.archived) {
-        throw validationError(
-          `Traffic source "${sourceRow.id}" is archived. Re-connect via "canonry traffic connect ..." to start tracking it again.`,
-        )
+        throw trafficSourceArchived(sourceRow.id, sourceRow.sourceType, project.name)
       }
       if (sourceRow.status === TrafficSourceStatuses.paused) {
         throw validationError(

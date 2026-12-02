@@ -3,7 +3,7 @@ import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notFound, forbidden, quotaExceeded, providerError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, quotaExceeded, providerError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -554,10 +554,11 @@ function ga4ErrorToAppError(err: unknown, context: string): AppError {
       // Deliberately NOT authRequired(): that is a 401 and logs the dashboard
       // caller out. The Canonry request authenticated fine; the stored Google
       // grant is what failed.
+      // The project name is not known here, so the command keeps `<project>`.
+      const remediation = connectSteps('ga4', undefined, { reconnect: true })
       return forbidden(
-        `${context}: the connected Google account was rejected by Google (${err.status}). ` +
-        'Reconnect with "canonry google connect <project> --type ga4".',
-        { reason: 'ga4-upstream-auth', upstreamStatus: err.status },
+        `${context}: the connected Google account was rejected by Google (${err.status}). ${remediation}`,
+        { reason: 'ga4-upstream-auth', upstreamStatus: err.status, remediation },
       )
     }
     return providerError(`${context}: ${err.message}`)
@@ -665,7 +666,7 @@ function requireGa4Connection(opts: GA4RoutesOptions, projectName: string, canon
   const saConn = opts.ga4CredentialStore?.getConnection(projectName)
   const oauthConn = opts.googleConnectionStore?.getConnection(canonicalDomain, 'ga4')
   if (!saConn && !(oauthConn?.accessToken && oauthConn?.propertyId)) {
-    throw validationError('No GA4 connection found. Run "canonry ga connect <project>" first.')
+    throw notConnectedRefusal(validationError, 'No GA4 connection found.', 'ga4', projectName)
   }
 }
 
@@ -699,7 +700,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
   // POST /projects/:name/ga/connect
   // Accepts an optional service account key. When omitted, checks for an existing
-  // OAuth token from "canonry google connect --type ga4" and registers the property ID.
+  // OAuth token from `canonry google connect <project> --type ga4` and registers the property ID.
   app.post<{
     Params: { name: string }
     Body: { propertyId: string; keyJson?: string }
@@ -989,7 +990,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     if (!serviceAccount && !oauth) {
       const auth = opts.ga4CredentialStore ? undefined : opts.getGoogleAuthConfig?.()
       if (opts.ga4CredentialStore || (opts.googleConnectionStore && auth?.clientId && auth.clientSecret)) {
-        const error = integrationNotConnected('No GA4 connection found. Run "canonry ga connect <project>" first.')
+        const error = notConnectedRefusal(integrationNotConnected, 'No GA4 connection found.', 'ga4', project.name)
         outcome.report({ status: OutcomeStatuses.failed, ...classifyOutcomeError(error) })
         throw error
       }
