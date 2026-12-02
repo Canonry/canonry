@@ -229,6 +229,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Integrations",
     "summary": "Read and manage Google Analytics evidence"
   },
+  "web-analytics": {
+    "section": "Integrations",
+    "summary": "Connect Amplitude and other analytics tools; read their AI-referral counts"
+  },
   "gbp": {
     "section": "Integrations",
     "summary": "Manage business profiles and stored evidence"

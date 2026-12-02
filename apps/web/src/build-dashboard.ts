@@ -99,6 +99,7 @@ function kindLabel(kind: RunKind): string {
     case RunKinds['gtm-sync']: return 'Tag Manager sync'
     case RunKinds['seo-sync']: return 'SEO data refresh'
     case RunKinds['social-monitor']: return 'Social monitoring'
+    case RunKinds['web-analytics-sync']: return 'Web analytics sync'
     default: {
       const _exhaustive: never = kind
       void _exhaustive

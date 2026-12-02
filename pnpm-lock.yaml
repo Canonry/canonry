@@ -466,6 +466,9 @@ importers:
       '@canonry/canonry-integration-vercel':
         specifier: workspace:*
         version: link:../integration-vercel
+      '@canonry/canonry-integration-web-analytics':
+        specifier: workspace:*
+        version: link:../integration-web-analytics
       '@canonry/canonry-integration-wordpress':
         specifier: workspace:*
         version: link:../integration-wordpress
@@ -834,6 +837,12 @@ importers:
         version: link:../contracts
 
   packages/integration-vercel:
+    dependencies:
+      '@canonry/canonry-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/integration-web-analytics:
     dependencies:
       '@canonry/canonry-contracts':
         specifier: workspace:*

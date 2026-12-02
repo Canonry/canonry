@@ -38,6 +38,7 @@
     "@canonry/canonry-integration-google-places": "workspace:*",
     "@canonry/canonry-integration-traffic": "workspace:*",
     "@canonry/canonry-integration-vercel": "workspace:*",
+    "@canonry/canonry-integration-web-analytics": "workspace:*",
     "@canonry/canonry-integration-wordpress": "workspace:*",
     "@canonry/canonry-integration-wordpress-traffic": "workspace:*",
     "@canonry/canonry-intelligence": "workspace:*",

@@ -5719,6 +5719,49 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE projects ADD COLUMN social_platforms TEXT NOT NULL DEFAULT '[]'`,
     ],
   },
+  {
+    version: 226,
+    name: 'web-analytics-tables',
+    // Web analytics providers (Amplitude first): aggregate AI-referral counts
+    // per connection, day, signal, source and page (host and path), and each
+    // synced day's site total. A connection is a provider, optionally bound to
+    // one Property of an Advanced portfolio (target_key, '' for the
+    // project-wide connection). Credentials stay in config.yaml. New tables
+    // only, so an existing install starts with no rows and nothing to backfill.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS web_analytics_ai_referrals (
+        id                      TEXT PRIMARY KEY,
+        project_id              TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        provider                TEXT NOT NULL,
+        target_key              TEXT NOT NULL DEFAULT '',
+        date                    TEXT NOT NULL,
+        signal                  TEXT NOT NULL,
+        source                  TEXT NOT NULL,
+        engine                  TEXT NOT NULL,
+        host                    TEXT NOT NULL DEFAULT '',
+        landing_page            TEXT NOT NULL,
+        landing_page_normalized TEXT,
+        count                   INTEGER NOT NULL,
+        synced_at               TEXT NOT NULL,
+        sync_run_id             TEXT REFERENCES runs(id) ON DELETE CASCADE
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_web_analytics_ai_ref_unique ON web_analytics_ai_referrals(project_id, provider, target_key, date, signal, source, host, landing_page)`,
+      `CREATE INDEX IF NOT EXISTS idx_web_analytics_ai_ref_run ON web_analytics_ai_referrals(sync_run_id)`,
+      `CREATE TABLE IF NOT EXISTS web_analytics_daily_totals (
+        id          TEXT PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        provider    TEXT NOT NULL,
+        target_key  TEXT NOT NULL DEFAULT '',
+        date        TEXT NOT NULL,
+        count       INTEGER NOT NULL,
+        ai_complete INTEGER NOT NULL DEFAULT 1,
+        synced_at   TEXT NOT NULL,
+        sync_run_id TEXT REFERENCES runs(id) ON DELETE CASCADE
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_web_analytics_daily_totals_unique ON web_analytics_daily_totals(project_id, provider, target_key, date)`,
+      `CREATE INDEX IF NOT EXISTS idx_web_analytics_daily_totals_run ON web_analytics_daily_totals(sync_run_id)`,
+    ],
+  },
 ]
 
 /** v222: the hourly tables holding a hosted browser agent's hours, counted or judged likely fake. */

@@ -42,6 +42,7 @@ import { TRENDS_CLI_COMMANDS } from './cli-commands/trends.js'
 import { SITEMAPS_CLI_COMMANDS } from './cli-commands/sitemaps.js'
 import { VISIBILITY_STATS_CLI_COMMANDS } from './cli-commands/visibility-stats.js'
 import { WORDPRESS_CLI_COMMANDS } from './cli-commands/wordpress.js'
+import { WEB_ANALYTICS_CLI_COMMANDS } from './cli-commands/web-analytics.js'
 import { AGENT_CLI_COMMANDS } from './cli-commands/agent.js'
 import { MEASUREMENT_PLAN_CLI_COMMANDS } from './cli-commands/measurement-plan.js'
 import { resolveCliAccess } from './cli-access.js'
@@ -74,6 +75,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...CDP_CLI_COMMANDS,
   ...ADS_CLI_COMMANDS,
   ...GA_CLI_COMMANDS,
+  ...WEB_ANALYTICS_CLI_COMMANDS,
   ...GBP_CLI_COMMANDS,
   ...createGoogleMarketingCliCommands(createApiClient),
   ...TRAFFIC_CLI_COMMANDS,

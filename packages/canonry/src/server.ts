@@ -144,6 +144,10 @@ import {
   removeGa4Connection,
 } from "./ga4-config.js";
 import {
+  createWebAnalyticsCredentialStore,
+  removeWebAnalyticsConnections,
+} from "./web-analytics-config.js";
+import {
   getCloudRunConnection,
   upsertCloudRunConnection,
   removeCloudRunConnection,
@@ -2303,6 +2307,12 @@ export async function createServer(opts: {
     },
   } as const;
 
+  // Web analytics credential store — stores provider secrets (Amplitude key
+  // pairs and later providers' keys) in ~/.canonry/config.yaml, keyed by the
+  // immutable project id, never in the database. Each write is saved before
+  // the running config sees it.
+  const webAnalyticsCredentialStore = createWebAnalyticsCredentialStore(opts.config, patch => persistConfigPatch(patch));
+
   // Cloud Run credential store — stores SA keys / OAuth tokens in ~/.canonry/config.yaml
   const cloudRunCredentialStore = {
     getConnection: (projectName: string) => {
@@ -3874,6 +3884,7 @@ export async function createServer(opts: {
     },
     wordpressConnectionStore,
     ga4CredentialStore,
+    webAnalyticsCredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,
     vercelTrafficCredentialStore,
@@ -4022,10 +4033,13 @@ export async function createServer(opts: {
       scheduler.removeAllForProject(projectId);
       const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
       const removedGtm = removeGtmConnection(opts.config, projectId);
-      if (removedGoogleAds || removedGtm) {
+      // The project's web analytics secrets go with it; its rows cascade.
+      const removedWebAnalytics = removeWebAnalyticsConnections(opts.config, projectId);
+      if (removedGoogleAds || removedGtm || removedWebAnalytics) {
         persistConfigPatch({
           googleAds: opts.config.googleAds,
           gtm: opts.config.gtm,
+          webAnalytics: opts.config.webAnalytics,
         });
       }
     },
