@@ -912,6 +912,11 @@ describe('MCP tool registry', () => {
     for (const name of ['canonry_schedule_preview', 'canonry_seo_refresh_intent']) {
       expect(names('read-only'), name).toContain(name)
     }
+    // A read-only credential cannot send the stored POST previews in any scope, stored-only included.
+    const storedForReader = getCanonryMcpTools('stored-only', undefined, ['read']).map(tool => tool.name)
+    for (const name of storedPreviews) expect(storedForReader, name).not.toContain(name)
+    expect(storedForReader).toContain('canonry_schedule_preview')
+    expect(getCanonryMcpTools('stored-only', undefined, ['*']).map(tool => tool.name)).toEqual(expect.arrayContaining(storedPreviews))
   })
 
   it('tags every tool with a tier from the published list', () => {

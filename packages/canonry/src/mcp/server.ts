@@ -230,16 +230,19 @@ export function getCanonryMcpTools(
   operator = false,
   connectionProfile = false,
 ) {
-  const readOnly = scope === 'read-only' || (credentialScopes !== undefined && isReadOnlyKey(credentialScopes))
+  const readOnlyCredential = credentialScopes !== undefined && isReadOnlyKey(credentialScopes)
+  const readOnly = scope === 'read-only' || readOnlyCredential
   const restricted = credentialScopes && restrictedWriteScopes(credentialScopes)
   const authorized = canonryMcpTools.filter(tool => (!tool.requiresOperator || operator)
     && (!tool.requiresConnectionProfile || connectionProfile))
+  // A tool the server's read-only gate refuses (a POST preview that keeps
+  // write-scope authorization) would only 403 for a read-only credential, so
+  // no catalog built for one lists it, stored-only included.
+  const sendable = (tool: CanonryMcpTool) => tool.openApiOperations.every(readOnlyKeyMaySend)
   const byScope = scope === 'stored-only'
-    ? authorized.filter(tool => toolOperationAccess(tool) === OperationAccesses.stored)
+    ? authorized.filter(tool => toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyCredential || sendable(tool)))
     : readOnly
-    // A read tool a read-only key cannot send (a POST preview that keeps
-    // write-scope authorization) would only 403, so it is not listed.
-    ? authorized.filter(tool => tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend))
+    ? authorized.filter(tool => tool.access === 'read' && sendable(tool))
     : authorized.filter(tool => {
       if (!restricted || tool.access === 'read') return true
       if (tool.requiredScope && restricted.includes(tool.requiredScope)) return true
