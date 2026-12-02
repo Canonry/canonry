@@ -125,8 +125,10 @@ export const applyPreviewDtoSchema = z.object({
     removed: z.array(z.string()),
     /**
      * Stored queries that differ from a kept query only in case or spaces:
-     * apply merges each into that query, snapshots included. Optional so a
-     * newer client reads an older API.
+     * apply merges each into that query, snapshots included. `into` names the
+     * kept query by its stored spelling, the same text `respelled.from` uses
+     * when apply also changes it, so an entry never names one spelling twice.
+     * Optional so a newer client reads an older API.
      */
     merged: z.array(z.object({ query: z.string(), into: z.string() })).optional(),
     /** Kept queries whose stored spelling apply changes to the one the spec lists. Optional, as `merged`. */
@@ -176,12 +178,16 @@ function queryDiff(before: ProjectConfigState | null, after: ProjectConfigState)
   // Rows, not texts: two stored spellings of one query are two rows, and a
   // text-keyed map would fold them into one and hide the merge apply makes.
   const beforeRows = before?.queries ?? []
-  const beforeIds = new Set(beforeRows.map(row => row.id))
   const beforeKeys = new Set(beforeRows.map(row => normalizeQueryText(row.text)))
   const afterIds = new Map(after.queries.map(row => [row.id, row.text]))
   const afterKeys = new Set(after.queries.map(row => normalizeQueryText(row.text)))
-  // The text of each query apply keeps, by key: a dropped row of that key merged into it.
-  const keptByKey = new Map(after.queries.filter(row => beforeIds.has(row.id)).map(row => [normalizeQueryText(row.text), row.text]))
+  // Each query apply keeps, by key, named by its stored spelling: a dropped row
+  // of that key merges into it. Its new spelling, if any, is in `respelled`.
+  const beforeText = new Map(beforeRows.map(row => [row.id, row.text]))
+  const keptByKey = new Map(after.queries.flatMap(row => {
+    const stored = beforeText.get(row.id)
+    return stored === undefined ? [] : [[normalizeQueryText(stored), stored] as const]
+  }))
   const dropped = beforeRows.filter(row => !afterIds.has(row.id))
   const merged = dropped.flatMap(row => {
     const into = keptByKey.get(normalizeQueryText(row.text))

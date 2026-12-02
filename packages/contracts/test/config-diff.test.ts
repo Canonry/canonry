@@ -67,7 +67,8 @@ describe('diffProjectConfigState', () => {
       managed: true,
       added: [],
       removed: [],
-      merged: [{ query: 'root canal', into: 'root canal' }],
+      // The kept row is named by its stored spelling, never by the spelling it takes.
+      merged: [{ query: 'root canal', into: 'Root canal' }],
       respelled: [{ from: 'Root canal', to: 'root canal' }, { from: 'Crowns', to: 'crowns' }],
       unchangedCount: 2,
       snapshotsDetached: 0,

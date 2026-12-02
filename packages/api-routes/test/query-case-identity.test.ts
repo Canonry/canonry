@@ -146,6 +146,35 @@ describe('previews of a replace or an apply', () => {
     // A preview writes nothing.
     expect(storedQueries(db)).toHaveLength(3)
   })
+
+  // Sent in the dropped row's spelling, the kept row takes that spelling. The
+  // merge still names the kept row by its stored spelling, so the entry never
+  // reads "root canal" merges into "root canal".
+  it('name the kept query by its stored spelling when it takes the dropped one', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    seedQuery(db, 'q-root', 'Root canal', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-root-lower', 'root canal', '2026-11-02T00:00:00.000Z')
+
+    const replace = await app.inject({ method: 'POST', url: '/api/v1/projects/case/queries/replace-preview', headers, payload: { queries: ['root canal'] } })
+    expect(replace.statusCode, replace.body).toBe(200)
+    expect(replace.json().diff).toMatchObject({
+      merged: [{ query: 'root canal', into: 'Root canal' }],
+      respelled: [{ from: 'Root canal', to: 'root canal' }],
+    })
+
+    const apply = await app.inject({
+      method: 'POST',
+      url: '/api/v1/apply/preview',
+      headers,
+      payload: { apiVersion: 'canonry/v1', kind: 'Project', metadata: { name: 'case' }, spec: { displayName: 'Case', canonicalDomain: 'case.example', country: 'US', language: 'en', queries: ['root canal'] } },
+    })
+    expect(apply.statusCode, apply.body).toBe(200)
+    expect(apply.json().queries).toMatchObject({
+      merged: [{ query: 'root canal', into: 'Root canal' }],
+      respelled: [{ from: 'Root canal', to: 'root canal' }],
+    })
+  })
 })
 
 describe('merging stored case-variant pairs', () => {

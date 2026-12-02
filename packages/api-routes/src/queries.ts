@@ -165,8 +165,9 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     const added = diff.insertedTexts
     const unchanged = diff.kept.map(k => k.currentText)
     // Rows that differ from a kept row only in case or spaces merge into it,
-    // with their snapshots; a kept row sent in another spelling takes it.
-    const keptText = new Map(diff.kept.map(k => [k.id, k.incomingText]))
+    // with their snapshots; a kept row sent in another spelling takes it. The
+    // kept row is named by its stored spelling, as `respelled.from` names it.
+    const keptText = new Map(diff.kept.map(k => [k.id, k.currentText]))
     const merged = diff.duplicates.map(d => ({ query: d.text, into: keptText.get(d.keptId) ?? d.text }))
     const respelled = diff.kept.filter(k => k.currentText !== k.incomingText).map(k => ({ from: k.currentText, to: k.incomingText }))
 

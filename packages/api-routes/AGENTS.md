@@ -232,7 +232,7 @@ Never infer a market from a group label or reuse the browser's global run drawer
 A tracked query is one row per `normalizeQueryText` key (trim + lowercase); the `queries` table's unique index is on exact text, so the rule lives in code (`src/query-identity.ts`).
 
 - Every path that adds queries finds a tracked query under any spelling and stores nothing again: `appendProjectQueries` (`POST /queries`, `POST /keywords`; the audit entry lists `alreadyTracked`), `replaceProjectQueries`, the Queries workspace, template apply, and discovery promote. A new creation path must do the same.
-- Previews show what a write does to existing rows: `replace-preview` and the apply preview report `merged` (a stored case variant folded into the kept row, snapshots included) and `respelled` (a kept row stored in the spelling sent).
+- Previews show what a write does to existing rows: `replace-preview` and the apply preview report `merged` (a stored case variant folded into the kept row, snapshots included) and `respelled` (a kept row stored in the spelling sent). `merged.into` names the kept row by its stored spelling, as `respelled.from` does, so an entry never names one spelling twice.
 - Pairs stored before the rule merge on their own, at startup and hourly (`queryRoutes` onReady): the kept row is the one the active plan or draft holds when exactly one spelling is held (so no plan document changes), else the earliest. The others' snapshots, query-set items and batch requests move to it and the rows are deleted, with a `queries.merged` audit entry. A group the measurement holds twice, and every group while a sweep is queued or running, is left alone; the `queries.identity.case-variants` doctor check names them.
 
 ### Portfolio summary aggregation
