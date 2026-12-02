@@ -17023,6 +17023,29 @@ export type RunDto = {
     createdAt: string;
 };
 
+export type RunDashboardProjectionDto = {
+    id: string;
+    projectId: string;
+    kind: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
+    status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+    trigger: 'manual' | 'scheduled' | 'config-apply' | 'backfill' | 'probe';
+    location?: string | null;
+    createdAt: string;
+    startedAt?: string | null;
+    finishedAt?: string | null;
+    error?: {
+        message?: string;
+        providers?: {
+            [key: string]: {
+                message: string;
+                raw?: unknown;
+                code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                skipped?: boolean;
+            };
+        };
+    } | null;
+};
+
 export type RunsAttentionDto = {
     since: string;
     items: Array<{
@@ -27203,6 +27226,56 @@ export type PostApiV1ProjectsByNameRunsResponses = {
 };
 
 export type PostApiV1ProjectsByNameRunsResponse = PostApiV1ProjectsByNameRunsResponses[keyof PostApiV1ProjectsByNameRunsResponses];
+
+export type GetApiV1ProjectsByNameRunsDashboardData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Maximum number of records to return.
+         */
+        limit?: number;
+        /**
+         * Restrict results to a single run kind. Without this filter, integration syncs (bing-inspect, gsc-sync, ga-sync) can fill the default 500-row cap within minutes on busy projects and push answer-visibility runs out of the response. Unknown values are rejected with 400.
+         */
+        kind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
+        /**
+         * Exclude one run kind before applying the row limit. Combines with kind and status filters. Unknown values are rejected with 400.
+         */
+        excludeKind?: 'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor';
+        /**
+         * Exclude multiple run kinds before applying the row limit. Accepts repeated or comma-separated values. Combines with excludeKind, kind, and status; unknown values are rejected with 400.
+         */
+        excludeKinds?: Array<'answer-visibility' | 'site-audit' | 'gsc-sync' | 'inspect-sitemap' | 'ga-sync' | 'bing-inspect' | 'bing-inspect-sitemap' | 'bing-sync' | 'backlink-extract' | 'traffic-sync' | 'aeo-discover-seed' | 'aeo-discover-probe' | 'gbp-sync' | 'ads-sync' | 'google-ads-sync' | 'gtm-sync' | 'seo-sync' | 'social-monitor'>;
+        /**
+         * Restrict results to a single run status, e.g. "running" to find in-flight work or "failed" to triage. Unknown values are rejected with 400 rather than returning an empty list.
+         */
+        status?: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        /**
+         * Only return runs created at or after this ISO 8601 timestamp. Omitted means no lower bound.
+         */
+        since?: string;
+        /**
+         * Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.
+         */
+        until?: string;
+    };
+    url: '/api/v1/projects/{name}/runs/dashboard';
+};
+
+export type GetApiV1ProjectsByNameRunsDashboardResponses = {
+    /**
+     * Dashboard run projection returned.
+     */
+    200: Array<RunDashboardProjectionDto>;
+};
+
+export type GetApiV1ProjectsByNameRunsDashboardResponse = GetApiV1ProjectsByNameRunsDashboardResponses[keyof GetApiV1ProjectsByNameRunsDashboardResponses];
 
 export type GetApiV1ProjectsByNameRunsLatestData = {
     body?: never;
