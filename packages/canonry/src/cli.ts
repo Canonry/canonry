@@ -16,7 +16,7 @@ import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
 import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError } from './cli-error.js'
 import { accessFilterFromArgs, dispatchRegisteredCommand } from './cli-dispatch.js'
-import { CLI_FORMAT_ENV, destinationFormat, formatFlagValue, isCliOutputFormat, resolveCliFormat } from './cli-format.js'
+import { CLI_FORMAT_ENV, CLI_OUTPUT_FORMATS, destinationFormat, formatFlagValue, isCliOutputFormat, resolveCliFormat } from './cli-format.js'
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
 import { resolveCliAccess } from './cli-access.js'
@@ -142,6 +142,19 @@ function telemetryErrorCode(err: unknown): string {
   return typeof err.details?.httpStatus === 'number' ? 'API_ERROR' : 'CLI_ERROR'
 }
 
+/**
+ * The format help prints in: text unless --format names text, json or jsonl.
+ * Help and --version run no command, so no command's format check sees the
+ * value; a value neither can print (yaml, csv) is refused here, as a command
+ * refuses one, instead of printing text and exiting 0.
+ */
+function helpFormatOf(formatFlag: string | undefined): CliFormat {
+  if (formatFlag === undefined) return 'text'
+  if (isCliOutputFormat(formatFlag)) return formatFlag
+  const message = `--format must be one of ${CLI_OUTPUT_FORMATS.join(', ')}`
+  throw usageError(`Error: ${message} (got "${formatFlag}")`, { message, details: { format: formatFlag } })
+}
+
 export async function runCli(args = process.argv.slice(2)): Promise<number> {
   args = normalizeLeadingGlobalOptions(args)
   const storedOnlyMode = storedOnlyRequested(args)
@@ -156,10 +169,9 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
     printCliError(error, destinationFormat(stdoutIsTTY).format)
     return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
   }
-  const helpFormat: CliFormat = isCliOutputFormat(formatFlag) ? formatFlag : 'text'
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     try {
-      printCliCatalog(REGISTERED_CLI_COMMANDS, helpFormat, undefined, accessFilterFromArgs(args))
+      printCliCatalog(REGISTERED_CLI_COMMANDS, helpFormatOf(formatFlag), undefined, accessFilterFromArgs(args))
       return 0
     } catch (error) {
       printCliError(error, format)
@@ -168,6 +180,13 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   }
 
   if (args.includes('--version') || args.includes('-v')) {
+    try {
+      // The version prints bare whatever the format; a --format value it could not print is still refused.
+      helpFormatOf(formatFlag)
+    } catch (error) {
+      printCliError(error, format)
+      return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+    }
     console.log(VERSION)
     return 0
   }
@@ -182,7 +201,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   const isHelpRequest = command === 'help' || args.includes('--help') || args.includes('-h')
   if (isHelpRequest) {
     try {
-      if (!await dispatchRegisteredCommand(args, helpFormat, REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
+      if (!await dispatchRegisteredCommand(args, helpFormatOf(formatFlag), REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
       return 0
     } catch (error) {
       printCliError(error, format)
@@ -295,7 +314,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       // Init's dashboard handoff, honored only after init's own lifecycle
       // event is on the wire so serve's unbounded runtime cannot pollute
       // init's duration bucket.
-      await runPendingServeHandoff(format as CliFormat)
+      await runPendingServeHandoff()
       return 0
     }
     throw usageError(`Error: unknown command: ${command}\nRun "cnry --help" for usage.`, {

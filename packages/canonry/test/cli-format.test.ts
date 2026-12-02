@@ -135,6 +135,21 @@ describe('runCli output format', () => {
     expect(JSON.parse(catalog.stdout).groups.length).toBeGreaterThan(0)
   })
 
+  it('refuses a --format value that help and --version cannot print, instead of printing text and exiting 0', async () => {
+    setStdoutTTY(undefined)
+    for (const args of [['--help', '--format', 'yaml'], ['skills', '--help', '--format=yaml'], ['--version', '--format', 'yaml']]) {
+      const result = await invokeCli(args)
+      expect(result.exitCode, args.join(' ')).toBe(1)
+      expect(result.stdout, args.join(' ')).toBe('')
+      expect(JSON.parse(result.stderr), args.join(' ')).toMatchObject({
+        error: { code: 'CLI_USAGE_ERROR', message: '--format must be one of text, json, jsonl', details: { format: 'yaml' } },
+      })
+    }
+    // A format either can print still works; the version stays bare.
+    expect((await invokeCli(['--version', '--format', 'json'])).stdout).toMatch(/^\d+\.\d+\.\d+/)
+    expect(JSON.parse((await invokeCli(['skills', '--help', '--format', 'json'])).stdout)).toBeTruthy()
+  })
+
   it('reports errors as JSON on stderr off a terminal, with nothing on stdout', async () => {
     setStdoutTTY(undefined)
     const unknownCommand = await invokeCli(['no-such-command'])

@@ -490,7 +490,7 @@ export async function initCommand(opts?: InitOptions): Promise<ResolvedAgentLLM 
   if (!isMachineFormat(format) && process.stdin.isTTY && process.stdout.isTTY) {
     const answer = await prompt('\nStart the dashboard now? [Y/n]: ')
     if (!/^n/i.test(answer.trim())) {
-      queueServeHandoff()
+      queueServeHandoff(format)
       console.log('Handing off to the dashboard. Map your site at /setup once it is up.')
     }
   }
