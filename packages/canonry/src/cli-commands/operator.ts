@@ -57,6 +57,8 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
       'include-probes': { type: 'boolean', default: false },
       output: { type: 'string', short: 'o' },
     },
+    // `--output -` prints the export instead of writing it.
+    writesLocalFile: ({ values }) => getString(values, 'output') !== '-',
     run: async (input) => {
       const { exportResults } = await import('../commands/results-export.js')
       const project = requireProject(input, 'results export', RESULTS_EXPORT_USAGE)

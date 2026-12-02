@@ -161,27 +161,61 @@ function buildTree(paths: readonly FieldPath[]): FieldTree {
   return root
 }
 
-function pickTree(value: unknown, tree: FieldTree): unknown {
-  if (Array.isArray(value)) return value.map(element => pickTree(element, tree))
+/** The keys that point at the next page; an object of scalars holding one describes a page. */
+const NEXT_PAGE_KEYS: readonly string[] = ['nextCursor', 'nextOffset', 'nextPageToken']
+
+/**
+ * A page record beside the list it pages, such as `eventRows: { total,
+ * returned, truncated, nextCursor }` next to `events`: scalar values only,
+ * one of them a next-page key.
+ */
+function isPageRecord(value: unknown): boolean {
+  return isRecord(value)
+    && NEXT_PAGE_KEYS.some(key => hasKey(value, key))
+    && Object.values(value).every(entry => entry === null || typeof entry !== 'object')
+}
+
+/**
+ * Pick `tree` out of `value`. With `keep`, page context survives at every
+ * level: the top-level object keeps its `keep` keys, and any object that
+ * holds a selected list (`evidence: { items, nextCursor }`) keeps its
+ * completeness keys. Both also keep page records beside the list. A trimmed
+ * page then never reads as the whole list, however deep the list sits.
+ */
+function pickTree(value: unknown, tree: FieldTree, keep: readonly string[] | undefined, top: boolean): unknown {
+  if (Array.isArray(value)) return value.map(element => pickTree(element, tree, keep, false))
   if (!isRecord(value)) return value
   const entries: Array<[string, unknown]> = []
+  let holdsSelectedList = false
   for (const [key, child] of tree) {
-    if (hasKey(value, key)) entries.push([key, child === true ? value[key] : pickTree(value[key], child)])
+    if (!hasKey(value, key)) continue
+    if (Array.isArray(value[key])) holdsSelectedList = true
+    entries.push([key, child === true ? value[key] : pickTree(value[key], child, keep, false)])
+  }
+  if (keep && (top || holdsSelectedList)) {
+    const picked = new Set(entries.map(([key]) => key))
+    const pageKeys = top ? keep : LIST_COMPLETENESS_KEYS
+    for (const key of pageKeys) {
+      if (hasKey(value, key) && !picked.has(key)) {
+        entries.push([key, value[key]])
+        picked.add(key)
+      }
+    }
+    for (const [key, entry] of Object.entries(value)) {
+      if (!picked.has(key) && isPageRecord(entry)) entries.push([key, entry])
+    }
   }
   // fromEntries defines own properties, so a key such as `__proto__` stays data.
   return Object.fromEntries(entries)
 }
 
 /**
- * Keep only `paths` of `value`. A top-level object also keeps whichever
- * `keep` keys it has, selected or not. Unknown paths are skipped here; call
- * `assertFieldPaths` first to refuse them.
+ * Keep only `paths` of `value`. With `keep`, page context is kept too: the
+ * top-level object keeps whichever `keep` keys it has, and every list on a
+ * selected path keeps the completeness keys and page records beside it,
+ * selected or not. Unknown paths are skipped here; call `assertFieldPaths`
+ * first to refuse them.
  */
 export function pickFields(value: unknown, paths: readonly FieldPath[], options: { keep?: readonly string[] } = {}): unknown {
-  const picked = pickTree(value, buildTree(paths))
-  if (!isRecord(value) || !isRecord(picked) || !options.keep?.length) return picked
-  const kept = options.keep
-    .filter(key => hasKey(value, key) && !hasKey(picked, key))
-    .map((key): [string, unknown] => [key, value[key]])
-  return kept.length ? Object.fromEntries([...Object.entries(picked), ...kept]) : picked
+  return pickTree(value, buildTree(paths), options.keep, true)
 }

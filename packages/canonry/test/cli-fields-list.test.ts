@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // --fields through runCli on real list commands, with the API client mocked:
@@ -8,6 +11,10 @@ const mockListRuns = vi.fn()
 const mockCrawlPages = vi.fn()
 const mockCreateApiKey = vi.fn()
 const mockDoctor = vi.fn()
+const mockPropertyEvidence = vi.fn()
+const mockOverview = vi.fn()
+const mockCommitQueryTracking = vi.fn()
+const mockResultsExport = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
@@ -16,6 +23,10 @@ vi.mock('../src/client.js', () => ({
     createApiKey: mockCreateApiKey,
     getDoctor: mockDoctor,
     getProjectDoctor: mockDoctor,
+    getMeasurementPropertyEvidence: mockPropertyEvidence,
+    getMeasurementOverview: mockOverview,
+    commitQueryTracking: mockCommitQueryTracking,
+    downloadResultsExport: mockResultsExport,
   }),
 }))
 
@@ -38,6 +49,22 @@ const crawlPage = {
     { url: 'https://example.com/', nodeKey: 'page:root', depth: 0, indexable: true },
     { url: 'https://example.com/pricing', nodeKey: 'page:pricing', depth: 1, indexable: false },
   ],
+}
+
+// Advanced property evidence nests its page: the cursor sits beside the
+// evidence rows, not at the top of the document.
+const propertyEvidence = {
+  property: { targetKey: 'harbor-view', label: 'Harbor View' },
+  queryClass: 'non-brand',
+  measurement: { state: 'measured', displayedRunId: 'run-9' },
+  evidence: {
+    items: [
+      { url: 'https://example.com/a', cited: true, queryText: 'emergency dentist' },
+      { url: 'https://example.com/b', cited: false, queryText: 'teeth whitening' },
+    ],
+    nextCursor: 'evidence-2',
+    totalEstimate: 140,
+  },
 }
 
 /** Run the CLI off a terminal and capture stdout from console.log (json) and stdout.write (jsonl). */
@@ -144,6 +171,57 @@ describe('--fields on list commands', () => {
     expect(result.exitCode).toBe(1)
     expect(mockDoctor).not.toHaveBeenCalled()
     expect(JSON.parse(result.stderr).error).toMatchObject({ code: 'CLI_USAGE_ERROR', details: { option: 'fields', command: 'doctor', access: 'live' } })
+  })
+
+  it('keeps the cursor of a page nested in the document, as Advanced property evidence nests it', async () => {
+    mockPropertyEvidence.mockResolvedValue(propertyEvidence)
+    const result = await cli(['measurement-plan', 'property-evidence', 'demo', '--target-key', 'harbor-view', '--fields', 'evidence.items.url'])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout.map(line => JSON.parse(line))).toEqual([{
+      evidence: {
+        items: [{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }],
+        nextCursor: 'evidence-2',
+        totalEstimate: 140,
+      },
+    }])
+  })
+
+  it('trims the stored Advanced overview, and still refuses an Advanced write before it is sent', async () => {
+    mockOverview.mockResolvedValue({ properties: [{ targetKey: 'harbor-view', label: 'Harbor View', mentionRate: 0.5 }], nextCursor: null })
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-fields-overview-'))
+    const input = path.join(dir, 'overview.json')
+    fs.writeFileSync(input, JSON.stringify({ scope: 'all' }))
+    const overview = await cli(['measurement-plan', 'advanced', 'demo', 'overview', input, '--fields', 'properties.targetKey'])
+    fs.rmSync(dir, { recursive: true, force: true })
+    expect(overview.stderr).toBe('')
+    expect(overview.exitCode).toBe(0)
+    expect(overview.stdout.map(line => JSON.parse(line))).toEqual([{ properties: [{ targetKey: 'harbor-view' }], nextCursor: null }])
+
+    const commit = await cli(['measurement-plan', 'advanced', 'demo', 'query-commit', '--fields', 'typo'])
+    expect(commit.exitCode).toBe(1)
+    expect(mockCommitQueryTracking).not.toHaveBeenCalled()
+    expect(JSON.parse(commit.stderr).error).toMatchObject({ code: 'CLI_USAGE_ERROR', details: { option: 'fields', command: 'measurement-plan.advanced', access: 'write' } })
+  })
+
+  it('refuses --fields before an export writes its file, so a typo never replaces a file', async () => {
+    mockResultsExport.mockResolvedValue({ filename: 'results.json', content: '{"observations":[]}' })
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-fields-export-'))
+    const target = path.join(dir, 'results.json')
+    fs.writeFileSync(target, '{"kept":true}')
+    try {
+      const result = await cli(['results', 'export', 'demo', '--output', target, '--fields', 'typo'])
+      expect(result.exitCode).toBe(1)
+      expect(result.stdout).toEqual([])
+      expect(mockResultsExport).not.toHaveBeenCalled()
+      expect(fs.readFileSync(target, 'utf-8')).toBe('{"kept":true}')
+      expect(JSON.parse(result.stderr).error).toEqual({
+        code: 'CLI_USAGE_ERROR',
+        message: '--fields works only on output a command prints; "results export" writes a file first, so a field typo would be found after the file was written. Drop --fields.',
+        details: { option: 'fields', command: 'results.export', writesLocalFile: true },
+      })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('refuses a field no run has, lists the fields that exist, and prints nothing', async () => {

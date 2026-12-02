@@ -48,6 +48,14 @@ export type CliCommandSpec = {
   /** Resolve access for flags that change a command from a write to a stored preview. */
   accessFor?: (input: CliAccessContext) => OperationAccess
   /**
+   * True when this call writes a local file (an export to `--output`).
+   * `--fields` is checked when JSON prints, which is after the file is
+   * written, so such a call refuses `--fields` before it runs: a typo must
+   * never cost a file. `test/cli-fields-file-writes.test.ts` keeps every
+   * stored command that writes files declaring it.
+   */
+  writesLocalFile?: (input: CliAccessContext) => boolean
+  /**
    * Path of the canonical command this spec is a deprecated name for. A
    * deprecated alias runs the canonical implementation with the same flags,
    * output and exit codes; help names the canonical command instead.
@@ -343,6 +351,15 @@ export async function dispatchRegisteredCommand(
     throw usageError(`Error: ${message}`, {
       message,
       details: { option: 'fields', command: commandId(spec), access },
+    })
+  }
+  // A local file is a side effect too: the receipt printed after it is the
+  // only JSON there is to trim, and a typo found then would follow a write.
+  if (values.fields !== undefined && spec.writesLocalFile?.({ positionals, values, dryRun: dryRunRequested })) {
+    const message = `--fields works only on output a command prints; "${spec.path.join(' ')}" writes a file first, so a field typo would be found after the file was written. Drop --fields.`
+    throw usageError(`Error: ${message}`, {
+      message,
+      details: { option: 'fields', command: commandId(spec), writesLocalFile: true },
     })
   }
 

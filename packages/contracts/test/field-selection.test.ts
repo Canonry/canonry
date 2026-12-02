@@ -77,7 +77,7 @@ describe('pickFields', () => {
     expect(select(value, 'owner.name,rows.meta.by')).toEqual({ owner: null, rows: [{ meta: null }, { meta: { by: 'api' } }] })
   })
 
-  it('keeps the list-completeness keys of a top-level envelope, never of nested objects', () => {
+  it('keeps the list-completeness keys of the top level and of every object that holds a selected list', () => {
     const nested = { summary: { total: 9, rows: [] }, total: 120, nextCursor: null }
     expect(select(page, 'rows.query', LIST_COMPLETENESS_KEYS)).toEqual({
       rows: [{ query: 'emergency dentist near me' }, { query: 'teeth whitening cost' }],
@@ -86,7 +86,53 @@ describe('pickFields', () => {
       nextCursor: 'opaque-next',
     })
     // A null cursor is a fact (no next page) and survives; a key the envelope lacks is not invented.
-    expect(select(nested, 'summary.rows', LIST_COMPLETENESS_KEYS)).toEqual({ summary: { rows: [] }, total: 120, nextCursor: null })
+    expect(select(nested, 'summary.rows', LIST_COMPLETENESS_KEYS)).toEqual({ summary: { rows: [], total: 9 }, total: 120, nextCursor: null })
+  })
+
+  it('keeps the cursor of a page nested inside the document, as Advanced property evidence nests it', () => {
+    const evidence = {
+      property: { key: 'harbor-view', label: 'Harbor View' },
+      evidence: {
+        items: [{ url: 'https://example.com/a', cited: true }, { url: 'https://example.com/b', cited: false }],
+        nextCursor: 'page-2',
+        totalEstimate: 140,
+      },
+    }
+    expect(select(evidence, 'evidence.items.url', LIST_COMPLETENESS_KEYS)).toEqual({
+      evidence: { items: [{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }], nextCursor: 'page-2', totalEstimate: 140 },
+    })
+    // A page nested in every row of a list keeps its own cursor too.
+    const rows = { properties: [{ key: 'a', evidence: { items: [{ url: 'u1' }], nextCursor: 'a-2' } }, { key: 'b', evidence: { items: [], nextCursor: null } }] }
+    expect(select(rows, 'properties.evidence.items.url', LIST_COMPLETENESS_KEYS)).toEqual({
+      properties: [{ evidence: { items: [{ url: 'u1' }], nextCursor: 'a-2' } }, { evidence: { items: [], nextCursor: null } }],
+    })
+  })
+
+  it('keeps a page record that sits beside the list it pages', () => {
+    const events = {
+      eventRows: { total: 812, returned: 2, truncated: true, nextCursor: 'hour-9' },
+      events: [{ path: '/a', hits: 3 }, { path: '/b', hits: 1 }],
+      totals: { hits: 4, bots: 2 },
+    }
+    expect(select(events, 'events.path', LIST_COMPLETENESS_KEYS)).toEqual({
+      events: [{ path: '/a' }, { path: '/b' }],
+      eventRows: { total: 812, returned: 2, truncated: true, nextCursor: 'hour-9' },
+    })
+    // An object that holds a list or a nested object is data, not a page record.
+    const notRecords = { rows: [{ id: 1 }], other: { nextCursor: 'x', rows: [] }, deep: { nextCursor: 'x', meta: { a: 1 } } }
+    expect(select(notRecords, 'rows.id', LIST_COMPLETENESS_KEYS)).toEqual({ rows: [{ id: 1 }] })
+  })
+
+  it('adds no page context to an object that holds no selected list, or when nothing asks for it', () => {
+    const summary = { summary: { total: 9, label: 'nine' }, rows: [{ id: 1, total: 4 }] }
+    expect(select(summary, 'summary.label', LIST_COMPLETENESS_KEYS)).toEqual({ summary: { label: 'nine' } })
+    // Rows themselves hold no selected list, so a row's own total is data and stays out.
+    expect(select(summary, 'rows.id', LIST_COMPLETENESS_KEYS)).toEqual({ rows: [{ id: 1 }] })
+    // Without keep (JSONL rows), only the selected fields come back, at every level.
+    expect(select({ evidence: { items: [{ url: 'u' }], nextCursor: 'n' } }, 'evidence.items.url')).toEqual({ evidence: { items: [{ url: 'u' }] } })
+    // A top-level-only keep key such as a JSONL header's kind is not kept on nested objects.
+    expect(select({ kind: 'header', group: { kind: 'data', items: [{ id: 1 }], total: 1 } }, 'group.items.id', ['kind', ...LIST_COMPLETENESS_KEYS]))
+      .toEqual({ group: { items: [{ id: 1 }], total: 1 }, kind: 'header' })
   })
 
   it('never changes a selected value', () => {
