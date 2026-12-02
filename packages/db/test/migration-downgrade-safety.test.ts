@@ -68,6 +68,13 @@ const REVIEWED_DATA_STATEMENTS: ReadonlyMap<number, readonly RegExp[]> = new Map
     /^DROP TABLE ga_search_landing_(windows|pages)$/i,
     /^ALTER TABLE ga_search_landing_(windows|pages)_v213 RENAME TO ga_search_landing_\1$/i,
   ]],
+  // v227 only fills its own three new columns (original_cost_basis,
+  // original_cost_coverage, original_reserved_micros), derived from the v226
+  // row, on the project ledger. Older binaries never read those columns, so a
+  // rollback ignores them.
+  [227, [
+    /^UPDATE project_ledger_attempts SET original_cost_basis = CASE WHEN receipt_key IS NOT NULL THEN CASE WHEN estimated_cost_micros IS NOT NULL THEN 'estimated' ELSE 'unknown' END WHEN receipt_cost_micros IS NOT NULL THEN 'reported' WHEN estimated_cost_micros IS NOT NULL THEN 'estimated' ELSE 'unknown' END, original_cost_coverage = cost_coverage, original_reserved_micros = reserved_micros$/i,
+  ]],
 ])
 
 test(`every migration after v${DOWNGRADE_BASELINE} has additive schema or reviewed data changes (downgrade-safe)`, () => {
