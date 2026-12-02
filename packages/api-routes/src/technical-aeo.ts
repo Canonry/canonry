@@ -1021,9 +1021,7 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
   for (const path of agentReadinessRoutes()) app.get<{
     Params: { name: string }
     Querystring: { runId?: string }
-  }>(path, { config: { 
-    
-    : ANALYTICS_READ_CAPABILITY } }, async (request): Promise<SiteAuditScoreDto> => {
+  }>(path, { config: { readCapability: ANALYTICS_READ_CAPABILITY } }, async (request): Promise<SiteAuditScoreDto> => {
     const project = resolveProject(app.db, request.params.name)
     const latest = resolveAudit(project.id, request.query.runId)
 
