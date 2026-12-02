@@ -72,7 +72,7 @@ function attemptInput(overrides: Partial<RecordProjectLedgerAttemptInput> & { pr
 }
 
 describe('project ledger storage (v226)', () => {
-  it('is the newest migration version', () => {
+  it('registers the v226 ledger migration', () => {
     expect(MIGRATION_VERSIONS.find(mv => mv.version === LEDGER_VERSION)?.name).toBe('project-ledger-attempts')
   })
 
@@ -83,7 +83,7 @@ describe('project ledger storage (v226)', () => {
       'id', 'project_id', 'funding_source', 'feature', 'trigger', 'provider', 'model', 'attempted_at',
       'units', 'currency', 'price_source', 'cost_basis', 'cost_coverage', 'estimated_cost_micros',
       'receipt_cost_micros', 'receipt_key', 'settled_at', 'reserved_micros', 'retry_of', 'revision',
-      'created_at', 'updated_at',
+      'created_at', 'updated_at', 'original_cost_basis', 'original_cost_coverage', 'original_reserved_micros',
     ])
     expect(ledgerColumns.find(column => column.name === 'id')).toMatchObject({ pk: 1, notnull: 0 })
     expect(ledgerColumns.find(column => column.name === 'project_id')).toMatchObject({ notnull: 0 })
@@ -92,6 +92,9 @@ describe('project ledger storage (v226)', () => {
     expect(ledgerColumns.find(column => column.name === 'revision')).toMatchObject({ notnull: 1, dflt_value: '1' })
     expect(ledgerColumns.find(column => column.name === 'receipt_key')).toMatchObject({ notnull: 0 })
     expect(ledgerColumns.find(column => column.name === 'retry_of')).toMatchObject({ notnull: 0 })
+    expect(ledgerColumns.find(column => column.name === 'original_cost_basis')).toMatchObject({ notnull: 1, dflt_value: "'unknown'" })
+    expect(ledgerColumns.find(column => column.name === 'original_cost_coverage')).toMatchObject({ notnull: 1, dflt_value: "'unknown'" })
+    expect(ledgerColumns.find(column => column.name === 'original_reserved_micros')).toMatchObject({ notnull: 1, dflt_value: '0' })
   })
 
   it('upgrades a v225 database without touching existing rows', () => {
@@ -207,7 +210,7 @@ describe('project ledger storage (v226)', () => {
   it('stores install work with no project', () => {
     const { db } = tempDb()
     const repo = new ProjectLedgerRepository(db)
-    repo.recordAttempt(attemptInput({ projectId: null }))
+    repo.recordAttempt(attemptInput({ projectId: null, fundingSource: 'install' }))
     expect(repo.listProjectAttempts(null)).toHaveLength(1)
     expect(repo.summarizeProject(null)).toMatchObject({ attempts: 1, totalMicros: 1500 })
   })
@@ -399,5 +402,151 @@ describe('project ledger storage (v226)', () => {
     expect(indexColumns('idx_project_ledger_attempts_project')).toEqual(['project_id'])
     expect(indexColumns('idx_project_ledger_attempts_retry')).toEqual(['retry_of'])
     expect(indexColumns('idx_project_ledger_attempts_receipt_key')).toEqual(['receipt_key'])
+  })
+})
+
+// v227 preserves the record as created (arberx 2 Dec follow-up): a replay is
+// compared against the original cost basis, coverage and reservation, never
+// against the row as settled — settlement overwrites the basis/coverage and
+// consumes the reservation. `project-budget` funding requires a project, and
+// attempt history orders by the instant each timestamp denotes.
+
+const ORIGINALS_VERSION = 227
+
+describe('project ledger originals (v227)', () => {
+  it('is the newest migration version', () => {
+    expect(MIGRATION_VERSIONS.find(mv => mv.version === ORIGINALS_VERSION)?.name).toBe('project-ledger-originals')
+  })
+
+  it('upgrades a v226 database, backfilling the original record', () => {
+    const { db } = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < ORIGINALS_VERSION))
+    const projectId = 'upgrade-project'
+    // v226-shaped rows, seeded raw: the v227 repository cannot write them,
+    // because its insert names columns the v226 table does not have yet.
+    insertLegacyRow(db, 'project_ledger_attempts', {
+      id: 'upgrade-estimated', project_id: projectId, funding_source: 'project-budget', feature: 'sweep',
+      trigger: 'manual', provider: 'claude', model: 'claude-sonnet-4-6', attempted_at: NOW, units: UNITS,
+      currency: 'USD', price_source: 'default', cost_basis: 'estimated', cost_coverage: 'partial',
+      estimated_cost_micros: 1500, receipt_cost_micros: null, receipt_key: null, settled_at: null,
+      reserved_micros: 500, retry_of: null, revision: 1, created_at: NOW, updated_at: NOW,
+    })
+    insertLegacyRow(db, 'project_ledger_attempts', {
+      id: 'upgrade-unknown-settled', project_id: projectId, funding_source: 'project-budget', feature: 'sweep',
+      trigger: 'manual', provider: 'claude', model: 'claude-sonnet-4-6', attempted_at: NOW, units: UNITS,
+      currency: 'USD', price_source: 'default', cost_basis: 'reported', cost_coverage: 'full',
+      estimated_cost_micros: null, receipt_cost_micros: 700, receipt_key: 'rcpt-7', settled_at: LATER,
+      reserved_micros: 0, retry_of: null, revision: 2, created_at: NOW, updated_at: LATER,
+    })
+    insertLegacyRow(db, 'project_ledger_attempts', {
+      id: 'upgrade-reported-zero', project_id: projectId, funding_source: 'project-budget', feature: 'sweep',
+      trigger: 'manual', provider: 'claude', model: 'claude-sonnet-4-6', attempted_at: NOW, units: UNITS,
+      currency: 'USD', price_source: 'default', cost_basis: 'reported', cost_coverage: 'full',
+      estimated_cost_micros: null, receipt_cost_micros: 0, receipt_key: null, settled_at: NOW,
+      reserved_micros: 0, retry_of: null, revision: 1, created_at: NOW, updated_at: NOW,
+    })
+
+    migrate(db)
+
+    const rows = db.select().from(projectLedgerAttempts).all()
+    const byId = new Map(rows.map(row => [row.id, row]))
+    // The creation basis is recovered exactly: a receipt key means the row
+    // settled after recording, a receipt with no key was reported at creation.
+    expect(byId.get('upgrade-estimated')).toMatchObject({
+      originalCostBasis: 'estimated', originalCostCoverage: 'partial', originalReservedMicros: 500,
+    })
+    // Coverage of an already-settled row cannot be recovered (settlement
+    // overwrote it to full), so the backfill takes the current value; the
+    // basis and reservation are exact.
+    expect(byId.get('upgrade-unknown-settled')).toMatchObject({
+      originalCostBasis: 'unknown', originalCostCoverage: 'full', originalReservedMicros: 0,
+    })
+    expect(byId.get('upgrade-reported-zero')).toMatchObject({
+      originalCostBasis: 'reported', originalCostCoverage: 'full', originalReservedMicros: 0,
+    })
+  })
+
+  it('replay 4: a hold replayed with a different reservation conflicts, and an identical replay after settlement still succeeds', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const input = attemptInput({ projectId, reservedMicros: 100 })
+    const recorded = repo.recordAttempt(input)
+    expect(recorded.reservedMicros).toBe(100)
+
+    const totalsBefore = repo.summarizeProject(projectId)
+    expect(() => repo.recordAttempt({ ...input, reservedMicros: 900 })).toThrow(ProjectLedgerAttemptConflict)
+    expect(repo.readAttempt(recorded.id)).toMatchObject({ reservedMicros: 100, revision: 1 })
+    expect(repo.summarizeProject(projectId)).toEqual(totalsBefore)
+
+    const settled = repo.settleAttempt({
+      attemptId: recorded.id, receiptKey: 'rcpt-4', receiptCostMicros: 80, settledAt: LATER, now: LATER,
+    })
+    expect(settled).toMatchObject({ reservedMicros: 0, revision: 2 })
+    // The identical replay still succeeds after settlement: the comparison
+    // reads the preserved original reservation, not the consumed one.
+    expect(repo.recordAttempt(input)).toEqual(settled)
+    expect(repo.summarizeProject(projectId)).toMatchObject({ reservedMicros: 0, reportedMicros: 80 })
+  })
+
+  it('replay 5: a reported zero replayed as unknown conflicts', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const recorded = repo.recordAttempt(attemptInput({
+      projectId, cost: { basis: 'reported', amountMicros: 0, coverage: 'full' },
+    }))
+    expect(recorded.cost).toEqual({ basis: 'reported', amountMicros: 0, coverage: 'full' })
+
+    const totalsBefore = repo.summarizeProject(projectId)
+    expect(() => repo.recordAttempt(attemptInput({
+      projectId, id: recorded.id, cost: { basis: 'unknown', amountMicros: null, coverage: 'unknown' },
+    }))).toThrow(ProjectLedgerAttemptConflict)
+    expect(repo.readAttempt(recorded.id)).toMatchObject({ receiptCostMicros: 0, revision: 1 })
+    expect(repo.summarizeProject(projectId)).toEqual(totalsBefore)
+  })
+
+  it('replay 6: an unknown attempt settled at 1,200 rejects a replay claiming 1,200 was reported at creation', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    const input = attemptInput({
+      projectId, cost: { basis: 'unknown', amountMicros: null, coverage: 'unknown' },
+    })
+    const recorded = repo.recordAttempt(input)
+
+    const settled = repo.settleAttempt({
+      attemptId: recorded.id, receiptKey: 'rcpt-6', receiptCostMicros: 1200, settledAt: LATER, now: LATER,
+    })
+    expect(settled.cost).toEqual({ basis: 'reported', amountMicros: 1200, coverage: 'full' })
+
+    const totalsBefore = repo.summarizeProject(projectId)
+    expect(() => repo.recordAttempt(attemptInput({
+      projectId, id: recorded.id, cost: { basis: 'reported', amountMicros: 1200, coverage: 'full' },
+    }))).toThrow(ProjectLedgerAttemptConflict)
+    expect(repo.readAttempt(recorded.id)).toMatchObject({ receiptCostMicros: 1200, revision: 2 })
+    expect(repo.summarizeProject(projectId)).toEqual(totalsBefore)
+
+    // The identical unknown replay still returns the settled row.
+    expect(repo.recordAttempt(input)).toEqual(settled)
+  })
+
+  it('refuses project-budget charges with no project', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    expect(() => repo.recordAttempt(attemptInput({ projectId: null, fundingSource: 'project-budget' })))
+      .toThrow(/project-budget.*requires a project/i)
+    expect(repo.listProjectAttempts(null)).toEqual([])
+  })
+
+  it('orders attempt history by instant, not by timestamp spelling', () => {
+    const { db } = tempDb()
+    const repo = new ProjectLedgerRepository(db)
+    const { projectId } = seedProject(db)
+    // Same date: 13:00Z is the earlier instant, but its spelling sorts after
+    // 09:00-05:00 (14:00Z). Recorded in the wrong order on purpose: the list
+    // must still come back by instant.
+    const later = repo.recordAttempt(attemptInput({ projectId, attemptedAt: '2026-11-29T09:00:00.000-05:00' }))
+    const earlier = repo.recordAttempt(attemptInput({ projectId, attemptedAt: '2026-11-29T13:00:00.000Z' }))
+    expect(repo.listProjectAttempts(projectId).map(attempt => attempt.id)).toEqual([earlier.id, later.id])
   })
 })
