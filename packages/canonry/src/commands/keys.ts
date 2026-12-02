@@ -1,7 +1,7 @@
 import { createApiClient } from '../client.js'
 import { emitJsonl } from '../cli-output.js'
 import { isMachineFormat, CliError } from '../cli-error.js'
-import { READ_ONLY_SCOPE, formatIsoDate, type ApiKeyDto, type CreateApiKeyRequest } from '@canonry/canonry-contracts'
+import { EMBED_SCOPE, READ_ONLY_SCOPE, formatIsoDate, type ApiKeyDto, type CreateApiKeyRequest } from '@canonry/canonry-contracts'
 
 function getClient() {
   return createApiClient()
@@ -73,13 +73,15 @@ export async function createApiKey(opts: {
   name: string
   scopes?: string[]
   readOnly?: boolean
+  embed?: boolean
   project?: string
   format?: string
 }): Promise<void> {
   const explicitScopes = opts.scopes && opts.scopes.length > 0 ? opts.scopes : undefined
 
-  // `--read-only` is sugar for `--scope read`; combining it with explicit
-  // scopes is contradictory, so reject rather than silently picking one.
+  // `--read-only` is sugar for `--scope read` and `--embed` is sugar for
+  // `--scope embed`; combining either with explicit scopes — or with each
+  // other — is contradictory, so reject rather than silently picking one.
   if (opts.readOnly && explicitScopes) {
     throw new CliError({
       code: 'CLI_USAGE_ERROR',
@@ -87,10 +89,24 @@ export async function createApiKey(opts: {
       displayMessage: 'Error: --read-only cannot be combined with --scope (it already implies the "read" scope).',
     })
   }
+  if (opts.embed && explicitScopes) {
+    throw new CliError({
+      code: 'CLI_USAGE_ERROR',
+      message: '--embed cannot be combined with --scope',
+      displayMessage: 'Error: --embed cannot be combined with --scope (it already implies the "embed" scope).',
+    })
+  }
+  if (opts.embed && opts.readOnly) {
+    throw new CliError({
+      code: 'CLI_USAGE_ERROR',
+      message: '--embed cannot be combined with --read-only',
+      displayMessage: 'Error: --embed cannot be combined with --read-only (pick one: a dashboard-only embed key, or a legacy full-read key).',
+    })
+  }
 
   const client = getClient()
   const body: CreateApiKeyRequest = { name: opts.name }
-  const scopes = opts.readOnly ? [READ_ONLY_SCOPE] : explicitScopes
+  const scopes = opts.embed ? [EMBED_SCOPE] : opts.readOnly ? [READ_ONLY_SCOPE] : explicitScopes
   if (scopes) body.scopes = scopes
 
   // `--project <name>` scopes the key to a single project. The API binds by
