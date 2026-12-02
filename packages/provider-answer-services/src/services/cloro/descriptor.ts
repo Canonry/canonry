@@ -22,6 +22,17 @@ import { sourcesRelationship } from './parse.js'
 /** cloro requires `country`. It is sent when no usable location is offered and recorded as the service default. */
 export const CLORO_DEFAULT_COUNTRY = 'US'
 
+/**
+ * Logged out, Meta AI ends some "best X" product prompts without an answer.
+ * cloro then returns HTTP 500 (`Maximum retries exceeded`), the same unbilled
+ * error it returns when Meta AI is down, and a retry of the same prompt does
+ * not help. On the Meta AI profile a 500 is therefore not proof of an outage:
+ * the query stays unmeasured and the sweep goes on. After this many 500s in a
+ * row, the sweep stops calling Meta AI, so an outage cannot use up a large
+ * basket. A Meta AI answer resets the count.
+ */
+export const CLORO_META_AI_MAX_500_IN_A_ROW = 5
+
 function capabilities(id: string, disclosedModelKind: DisclosedModelKind, maxQueryChars: number): AnswerServiceProfileCapabilities {
   return {
     groundedAnswer: true,
@@ -107,8 +118,7 @@ export const cloroDescriptor: AnswerServiceDescriptor = {
     // cloro measures the 3,500 limit after URL encoding, so a query in a
     // non-Latin script can get a 400 with fewer characters.
     profile({ id: 'bing-aimode', displayName: 'Bing AI Mode', description: 'The Bing AI Mode answer a logged-out visitor sees.', endpoint: 'monitor/bing/aimode', maxQueryChars: 3_500 }),
-    // Logged out, Meta AI ends some "best X" product prompts without an answer.
-    // cloro then returns an error status, and a retry of the same prompt does not help.
+    // A 500 from this profile is ambiguous: see CLORO_META_AI_MAX_500_IN_A_ROW.
     profile({ id: 'meta-ai', displayName: 'Meta AI', description: 'The Meta AI answer a logged-out visitor sees.' }),
   ],
 }
