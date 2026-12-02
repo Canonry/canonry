@@ -2895,6 +2895,17 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/runs/dashboard',
+    summary: 'List project runs (dashboard projection)',
+    description: 'The project page\'s read of the runs list: the same rows, filters and ordering as `GET /projects/{name}/runs`, but each row carries only the fields the page renders (id, project, kind, status, trigger, location, timestamps, error). Tracked-query texts, measurement provenance, skipped providers and sync summaries are withheld — a dashboard-only credential can load the page without reaching operator detail. Raw runs stay on the full-read list route.',
+    tags: ['runs'],
+    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter],
+    responses: {
+      200: jsonArrayResponse('Dashboard run projection returned.', 'RunDashboardProjectionDto'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/runs/latest',
     summary: 'Get the latest project run',
     description: 'The newest non-probe run, the run count, and `admission`: whether the next full sweep would be refused '

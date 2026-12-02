@@ -3,7 +3,7 @@ import { and, eq, ne, asc, desc, inArray, notInArray, or, sql } from 'drizzle-or
 import type { FastifyInstance } from 'fastify'
 import { runs, querySnapshots, queries, projects, competitors, parseJsonColumn } from '@canonry/canonry-db'
 import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
-import type { LocationContext, MeasurementExecutionIdentity, MeasurementRunScope, ProviderAccountStreak, ProviderDispatchMode, RunDispatchModes, RunListFilterQuery, RunSyncSummary } from '@canonry/canonry-contracts'
+import type { LocationContext, MeasurementExecutionIdentity, MeasurementRunScope, ProviderAccountStreak, ProviderDispatchMode, RunDashboardProjectionDto, RunDispatchModes, RunListFilterQuery, RunSyncSummary } from '@canonry/canonry-contracts'
 import {
   DASHBOARD_READ_CAPABILITY,
   ProviderWorkflows,
@@ -48,7 +48,7 @@ import {
   type RunTrigger,
 } from '@canonry/canonry-contracts'
 import { z } from 'zod'
-import { notProbeRun, resolveProject, resolveSnapshotAnswerMentioned, resolveSnapshotMentionState, resolveSnapshotVisibilityState, resolveSnapshotMatchedTerms, writeAuditLog } from './helpers.js'
+import { compileSnapshotMentionResolver, notProbeRun, resolveProject, writeAuditLog } from './helpers.js'
 import { assertProjectScope, requireScope, requireAdminSession } from './auth.js'
 import { gte, lte } from 'drizzle-orm'
 import { activeRevisionProviders, assertMeasurementRunStampable, assertPublishedMeasurementPlanForSweep, hasActiveMeasurementPlan, providerAccountAdmission, providersARunWouldCall, providersFailingError, queueRunIfProjectIdle, resolveRunLocation, resolveRunnableProviderSelection, runAdmissionState, previewManualRun } from './run-queue.js'
@@ -403,6 +403,56 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
         .reverse()
 
     return reply.send(rows.map(formatRun))
+  })
+
+  // GET /projects/:name/runs/dashboard — dashboard-scoped projection of the
+  // runs list (#1556): exactly the fields the project page reads, tagged
+  // dashboard.read so a dashboard-only credential can load the page. Same
+  // filters, validation errors and ordering as the raw list (the block is
+  // deliberately duplicated, as the global /runs list duplicates it too, so
+  // the three lists can never drift in filter semantics). Probes are
+  // included: the page filters trigger !== 'probe' client-side, exactly as
+  // it does on the raw list. Raw runs — tracked-query texts, measurement
+  // provenance, skipped providers, sync summaries — stay on the full.read
+  // list route.
+  app.get<{
+    Params: { name: string }
+    Querystring: { limit?: string; since?: string; until?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
+  }>('/projects/:name/runs/dashboard', { config: { readCapability: DASHBOARD_READ_CAPABILITY } }, async (request, reply) => {
+    const project = resolveProject(app.db, request.params.name)
+
+    const parsedLimit = parseInt(request.query.limit ?? '', 10)
+    const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? undefined : parsedLimit
+
+    const { kind, excludeKind, excludeKinds, status } = parseListFilters(request.query)
+    const filters = [eq(runs.projectId, project.id)]
+    const since = parseListTimestamp(request.query.since, 'since')
+    if (since) filters.push(gte(runs.createdAt, since))
+    const until = parseListTimestamp(request.query.until, 'until')
+    if (until) filters.push(lte(runs.createdAt, until))
+    if (kind) filters.push(eq(runs.kind, kind))
+    if (excludeKind) filters.push(ne(runs.kind, excludeKind))
+    if (excludeKinds?.length) filters.push(notInArray(runs.kind, excludeKinds))
+    if (status) filters.push(eq(runs.status, status))
+    const where = and(...filters)
+
+    const rows = limit == null
+      ? app.db
+        .select()
+        .from(runs)
+        .where(where)
+        .orderBy(asc(runs.createdAt))
+        .all()
+      : app.db
+        .select()
+        .from(runs)
+        .where(where)
+        .orderBy(desc(runs.createdAt))
+        .limit(limit)
+        .all()
+        .reverse()
+
+    return reply.send(rows.map(formatRunDashboardProjection))
   })
 
   // GET /projects/:name/runs/latest — latest run plus total run count.
@@ -1045,6 +1095,31 @@ export function formatRun(row: {
   }
 }
 
+/**
+ * Dashboard-scoped projection of a run row: exactly the fields the project
+ * page reads, and nothing else. `error` is parsed exactly as `formatRun`
+ * parses it, so a failed run's status line reads the same on both surfaces.
+ * The three `as` casts are the same widening the web does (`run.kind as
+ * RunListItemVm['kind']`): DB rows carry strings, while the DTO carries the
+ * enums — enforced at write time (run creation validates kind/status/
+ * trigger against these schemas) and by this route's own zod-validated
+ * filters, so a stored value outside the enums cannot reach here.
+ */
+export function formatRunDashboardProjection(row: Parameters<typeof formatRun>[0]): RunDashboardProjectionDto {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    kind: row.kind as RunDashboardProjectionDto['kind'],
+    status: row.status as RunDashboardProjectionDto['status'],
+    trigger: row.trigger as RunDashboardProjectionDto['trigger'],
+    location: row.location,
+    createdAt: row.createdAt,
+    startedAt: row.startedAt,
+    finishedAt: row.finishedAt,
+    error: parseRunError(row.error),
+  }
+}
+
 function parseSnapshotRawResponse(raw: string | null): {
   groundingSources: unknown[]
   searchQueries: string[]
@@ -1121,6 +1196,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     .where(eq(querySnapshots.runId, run.id))
     .all()
 
+  const mentionResolver = project ? compileSnapshotMentionResolver(project) : null
   const mappedSnapshots = snapshots.map(s => {
     const rawParsed = parseSnapshotRawResponse(s.rawResponse)
     const signalGroundingSources = rawParsed.groundingSources.filter(
@@ -1134,9 +1210,8 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       groundingSources: signalGroundingSources,
       answerText: s.answerText,
     })
-    const answerMentioned = project
-      ? resolveSnapshotAnswerMentioned(s, project)
-      : (s.answerMentioned ?? false)
+    const resolvedMention = mentionResolver ? mentionResolver.resolve(s) : null
+    const answerMentioned = resolvedMention ? resolvedMention.mentioned : (s.answerMentioned ?? false)
     return {
       id: s.id,
       runId: s.runId,
@@ -1146,12 +1221,12 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       citationState: readCitationState(s),
       answerMentioned,
       // Legacy alias of `mentionState`, retained for backwards compatibility.
-      visibilityState: project
-        ? resolveSnapshotVisibilityState(s, project)
+      visibilityState: resolvedMention
+        ? resolvedMention.visibilityState
         : (answerMentioned ? 'visible' : 'not-visible'),
       // Canonical vocabulary for answer-text presence; new consumers prefer this.
-      mentionState: project
-        ? resolveSnapshotMentionState(s, project)
+      mentionState: resolvedMention
+        ? resolvedMention.mentionState
         : (answerMentioned ? 'mentioned' : 'not-mentioned'),
       answerText: s.answerText,
       citedDomains: s.citedDomains,
@@ -1164,7 +1239,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       // Legacy mixed signal retained for backwards compatibility.
       competitorOverlap: s.competitorOverlap,
       recommendedCompetitors: s.recommendedCompetitors,
-      matchedTerms: project ? resolveSnapshotMatchedTerms(s, project) : [],
+      matchedTerms: resolvedMention ? resolvedMention.matchedTerms : [],
       mentionIdentity: s.mentionIdentity ?? null,
       model: s.model ?? rawParsed.model,
       // Column only. `model` may fall back to the stored envelope because both
