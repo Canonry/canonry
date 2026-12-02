@@ -33,7 +33,7 @@ const GATES = [
   {
     name: 'public-fetch gate',
     resolve: (url: string, resolveAddresses?: Resolver) => resolveMeasurementSitemapTarget(url, { resolveAddresses }),
-    refusal: (hostname: string) => ({ ok: false, message: expect.stringContaining(`${hostname} resolves to `) as string }),
+    refusal: (hostname: string) => ({ ok: false, message: expect.stringContaining(`${hostname} resolves to `) as string, blocked: true }),
   },
 ] as const
 
@@ -85,12 +85,18 @@ test('the webhook gate never names the refused address', async () => {
   })).toEqual({ ok: false, message: WEBHOOK_REFUSAL, blocked: true })
 })
 
+test('the public-fetch gate distinguishes an unresolved name from a refused address', async () => {
+  expect(await resolveMeasurementSitemapTarget('https://example.test', { resolveAddresses: async () => [] }))
+    .toMatchObject({ ok: false, unresolved: true })
+})
+
 test('the public-fetch gate names the IPv4 address a NAT64 address carries', async () => {
   expect(await resolveMeasurementSitemapTarget('https://rebind.example.test/sitemap.xml', {
     resolveAddresses: async () => [{ address: '64:ff9b::a9fe:a9fe', family: 6 }],
   })).toEqual({
     ok: false,
     message: 'rebind.example.test resolves to 64:ff9b::a9fe:a9fe, which is the NAT64 form of 169.254.169.254',
+    blocked: true,
   })
 })
 

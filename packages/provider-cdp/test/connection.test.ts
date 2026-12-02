@@ -37,6 +37,39 @@ describe('CDPConnectionManager.getTabStatus', () => {
   })
 })
 
+describe('CDPConnectionManager.prepareForQuery', () => {
+  it('registers Page.loadEventFired before Page.navigate and times out cleanly when load stalls', async () => {
+    const mgr = new CDPConnectionManager('localhost', 9222)
+    const callOrder: string[] = []
+    const mockClient = {
+      Page: {
+        loadEventFired: vi.fn(() => {
+          callOrder.push('loadEventFired')
+          return new Promise<void>(() => {})
+        }),
+        navigate: vi.fn(async () => {
+          callOrder.push('navigate')
+          return { frameId: 'f1' }
+        }),
+      },
+    } as unknown as CDP.Client
+
+    vi.spyOn(mgr, 'ensureTab').mockResolvedValue(mockClient)
+
+    const target = {
+      name: 'chatgpt',
+      url: 'https://chatgpt.com',
+      newConversationUrl: 'https://chatgpt.com/',
+    } as unknown as Parameters<CDPConnectionManager['prepareForQuery']>[0]
+
+    await expect(mgr.prepareForQuery(target, 25)).rejects.toMatchObject({
+      code: 'CDP_TARGET_SELECTOR_FAILED',
+      message: expect.stringContaining('timed out after 25ms'),
+    })
+    expect(callOrder).toEqual(['loadEventFired', 'navigate'])
+  })
+})
+
 // ─── waitForStabilization ────────────────────────────────────────────────────
 
 describe('waitForStabilization', () => {

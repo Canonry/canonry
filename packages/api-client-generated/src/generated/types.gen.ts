@@ -4180,6 +4180,7 @@ export type ApiKeyDto = {
     projectName: string | null;
     readOnly: boolean;
     operator?: boolean;
+    namedAccount?: boolean;
     createdAt: string;
     lastUsedAt: string | null;
     revokedAt: string | null;
@@ -4195,6 +4196,7 @@ export type ApiKeyListDto = {
         projectName: string | null;
         readOnly: boolean;
         operator?: boolean;
+        namedAccount?: boolean;
         createdAt: string;
         lastUsedAt: string | null;
         revokedAt: string | null;
@@ -6065,6 +6067,7 @@ export type CreatedApiKeyDto = {
     projectName: string | null;
     readOnly: boolean;
     operator?: boolean;
+    namedAccount?: boolean;
     createdAt: string;
     lastUsedAt: string | null;
     revokedAt: string | null;
@@ -6926,6 +6929,46 @@ export type DoctorReportDto = {
          */
         durationMs: number;
     }>;
+};
+
+export type AnswerabilityDto = {
+    project: string;
+    generatedAt: string;
+    period: {
+        from: string;
+        to: string;
+    } | null;
+    summary: {
+        ready: number;
+        stale: number;
+        failing: number;
+        empty: number;
+        notSetUp: number;
+    };
+    signals: Array<{
+        signal: 'ai-answers' | 'sentiment' | 'search-console' | 'google-analytics' | 'bing' | 'server-traffic' | 'business-profile' | 'agent-readiness' | 'seo-estimates' | 'backlinks' | 'chatgpt-ads' | 'google-ads' | 'tag-manager';
+        label: string;
+        answers: string;
+        state: 'ready' | 'stale' | 'failing' | 'empty' | 'not-set-up';
+        reason: string | null;
+        scope: string | null;
+        stored: {
+            unit: 'day' | 'check';
+            from: string | null;
+            to: string | null;
+            checks: number | null;
+        };
+        lastUpdatedAt: string | null;
+        period: {
+            coverage: 'full' | 'partial' | 'none';
+            checks: number | null;
+            note: string;
+        } | null;
+        nextStep: string | null;
+        readWith: Array<string>;
+        caveats: Array<string>;
+    }>;
+    notCovered: string;
 };
 
 export type InstanceStatusDto = {
@@ -9880,6 +9923,16 @@ export type LatestProjectRunDto = {
             backlogAtFirstPull: number | null;
             backlogAtLastPull: number | null;
             elapsedMs: number;
+        } | {
+            type: 'gsc';
+            days: number;
+            startDate: string;
+            endDate: string;
+            searchRows: number;
+            dailyTotals: number;
+            queryTotals: number;
+            sitemaps: number | null;
+            dataThroughDate: string | null;
         };
         createdAt: string;
         snapshots?: Array<{
@@ -13936,7 +13989,7 @@ export type OnboardingTelemetryEvent = {
     event: 'onboarding.blocked';
     step: 'system' | 'project' | 'queries' | 'competitors' | 'run' | 'finish';
     action: 'continue' | 'configure_provider' | 'generate_queries' | 'save' | 'launch_run' | 'retry_run';
-    reasonCode: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'unknown';
+    reasonCode: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'provider_unavailable' | 'internal_error' | 'unknown';
 } | {
     eventId: string;
     flowVersion: 1;
@@ -13948,7 +14001,7 @@ export type OnboardingTelemetryEvent = {
     kind?: 'answer_visibility' | 'site_health';
     providerCountBucket: '0' | '1' | '2-3' | '4-5' | '6-10' | '11+';
     queryCountBucket: '0' | '1' | '2-3' | '4-5' | '6-10' | '11+';
-    reasonCode?: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'unknown';
+    reasonCode?: 'api_unavailable' | 'database_unavailable' | 'worker_unavailable' | 'no_provider' | 'no_queries' | 'provider_save_failed' | 'project_create_failed' | 'query_save_failed' | 'run_rejected' | 'run_failed' | 'run_cancelled' | 'rate_limited' | 'provider_auth' | 'network' | 'provider_unavailable' | 'internal_error' | 'unknown';
 };
 
 export type UiTelemetryEvent = {
@@ -15182,6 +15235,16 @@ export type ProjectOverviewDto = {
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
+            } | {
+                type: 'gsc';
+                days: number;
+                startDate: string;
+                endDate: string;
+                searchRows: number;
+                dailyTotals: number;
+                queryTotals: number;
+                sitemaps: number | null;
+                dataThroughDate: string | null;
             };
             createdAt: string;
             snapshots?: Array<{
@@ -15856,6 +15919,7 @@ export type ProjectSetupDto = {
                 score: number | null;
                 pagesScored: number;
             } | null;
+            termination?: string;
             error: string | null;
         };
         aiVisibility: {
@@ -16594,6 +16658,16 @@ export type RunDetailDto = {
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
+    } | {
+        type: 'gsc';
+        days: number;
+        startDate: string;
+        endDate: string;
+        searchRows: number;
+        dailyTotals: number;
+        queryTotals: number;
+        sitemaps: number | null;
+        dataThroughDate: string | null;
     };
     createdAt: string;
     snapshots?: Array<{
@@ -16935,6 +17009,16 @@ export type RunDto = {
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
+    } | {
+        type: 'gsc';
+        days: number;
+        startDate: string;
+        endDate: string;
+        searchRows: number;
+        dailyTotals: number;
+        queryTotals: number;
+        sitemaps: number | null;
+        dataThroughDate: string | null;
     };
     createdAt: string;
 };
@@ -17015,6 +17099,16 @@ export type RunsAttentionDto = {
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
+            } | {
+                type: 'gsc';
+                days: number;
+                startDate: string;
+                endDate: string;
+                searchRows: number;
+                dailyTotals: number;
+                queryTotals: number;
+                sitemaps: number | null;
+                dataThroughDate: string | null;
             };
             createdAt: string;
         };
@@ -17456,6 +17550,7 @@ export type SiteAuditRunProgressDto = {
         failureCode: string | null;
         updatedAt: string | null;
     };
+    termination?: string | null;
     error: string | null;
 };
 
@@ -19751,6 +19846,16 @@ export type TrafficSourceDetailDto = {
             backlogAtFirstPull: number | null;
             backlogAtLastPull: number | null;
             elapsedMs: number;
+        } | {
+            type: 'gsc';
+            days: number;
+            startDate: string;
+            endDate: string;
+            searchRows: number;
+            dailyTotals: number;
+            queryTotals: number;
+            sitemaps: number | null;
+            dataThroughDate: string | null;
         };
     } | null;
 };
@@ -19869,6 +19974,16 @@ export type TrafficStatusResponse = {
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
+            } | {
+                type: 'gsc';
+                days: number;
+                startDate: string;
+                endDate: string;
+                searchRows: number;
+                dailyTotals: number;
+                queryTotals: number;
+                sitemaps: number | null;
+                dataThroughDate: string | null;
             };
         } | null;
     }>;
@@ -27007,6 +27122,10 @@ export type GetApiV1ProjectsByNameRunsData = {
          * Only return runs created at or after this ISO 8601 timestamp. Omitted means no lower bound.
          */
         since?: string;
+        /**
+         * Only return runs created at or before this ISO 8601 timestamp, applied before the limit. Omitted means no upper bound.
+         */
+        until?: string;
     };
     url: '/api/v1/projects/{name}/runs';
 };
@@ -37841,6 +37960,53 @@ export type GetApiV1StatusResponses = {
 };
 
 export type GetApiV1StatusResponse = GetApiV1StatusResponses[keyof GetApiV1StatusResponses];
+
+export type GetApiV1ProjectsByNameAnswerabilityData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * First day of the period, YYYY-MM-DD, inclusive. Requires `to`.
+         */
+        from?: string;
+        /**
+         * Last day of the period, YYYY-MM-DD, inclusive. Requires `from`.
+         */
+        to?: string;
+        /**
+         * Comma-separated signal ids to return; every signal when omitted.
+         */
+        signals?: string;
+    };
+    url: '/api/v1/projects/{name}/answerability';
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityErrors = {
+    /**
+     * Invalid period or unknown signal.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityError = GetApiV1ProjectsByNameAnswerabilityErrors[keyof GetApiV1ProjectsByNameAnswerabilityErrors];
+
+export type GetApiV1ProjectsByNameAnswerabilityResponses = {
+    /**
+     * Answerability returned.
+     */
+    200: AnswerabilityDto;
+};
+
+export type GetApiV1ProjectsByNameAnswerabilityResponse = GetApiV1ProjectsByNameAnswerabilityResponses[keyof GetApiV1ProjectsByNameAnswerabilityResponses];
 
 export type GetApiV1ProjectsByNameDoctorData = {
     body?: never;

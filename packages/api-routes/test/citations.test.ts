@@ -453,3 +453,32 @@ test('competitor matching normalizes www. and protocol on both sides', async () 
   expect(body.competitorGaps).toHaveLength(1)
   expect(body.competitorGaps[0]!.citingCompetitors).toEqual(['other.com', 'rival.com'])
 })
+
+test('selects only the latest non-probe snapshot per (query, provider) across historical runs and ignores orphans', async () => {
+  const projectId = insertProject(ctx.db, 'latest-pair', ['gemini', 'openai'])
+  const q1 = insertQuery(ctx.db, projectId, 'query 1')
+  const oldRun = insertRun(ctx.db, projectId, '2026-04-20T00:00:00Z')
+  const newRun = insertRun(ctx.db, projectId, '2026-04-28T00:00:00Z')
+
+  // Older run had gemini cited, openai not-cited.
+  insertSnapshot(ctx.db, { runId: oldRun, queryId: q1, provider: 'gemini', citationState: 'cited', answerMentioned: true, createdAt: '2026-04-20T00:00:01Z' })
+  insertSnapshot(ctx.db, { runId: oldRun, queryId: q1, provider: 'openai', citationState: 'not-cited', answerMentioned: false, createdAt: '2026-04-20T00:00:01Z' })
+  // Newer run flipped gemini to not-cited, left openai untouched, and wrote an orphan row.
+  insertSnapshot(ctx.db, { runId: newRun, queryId: q1, provider: 'gemini', citationState: 'not-cited', answerMentioned: false, createdAt: '2026-04-28T00:00:01Z' })
+  ctx.db.insert(querySnapshots).values({
+    id: crypto.randomUUID(), runId: newRun, queryId: null, provider: 'openai',
+    citationState: 'cited', answerMentioned: true, citedDomains: ['latest-pair.com'],
+    competitorOverlap: [], recommendedCompetitors: [], createdAt: '2026-04-28T00:00:02Z',
+  }).run()
+
+  await ctx.app.ready()
+  const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/latest-pair/citations/visibility' })
+  const body = JSON.parse(res.body) as CitationVisibilityResponse
+
+  expect(body.summary.queriesInvisible).toBe(1)
+  expect(body.summary.queriesCitedOnly).toBe(0)
+  expect(body.byQuery[0]!.providers).toEqual([
+    expect.objectContaining({ provider: 'gemini', runId: newRun, cited: false, mentioned: false }),
+    expect.objectContaining({ provider: 'openai', runId: oldRun, cited: false, mentioned: false }),
+  ])
+})

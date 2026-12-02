@@ -9,7 +9,7 @@ import {
   type ObservedQueryCounts,
   type RunQueryCountsByClass,
 } from '@canonry/canonry-contracts'
-import { resolveSnapshotAnswerMentioned, type SnapshotVisibilityProject } from './helpers.js'
+import { compileSnapshotMentionResolver, type SnapshotVisibilityProject } from './helpers.js'
 import { readQueryClasses } from './query-class-read.js'
 
 /** One stored answer of a run, read the way the run detail reads it. */
@@ -38,6 +38,7 @@ export function readRunAnswerSignals(
   runId: string,
   project: SnapshotVisibilityProject | null,
 ): RunAnswerSignal[] {
+  const mentionResolver = project ? compileSnapshotMentionResolver(project) : null
   return db.select({
     queryId: querySnapshots.queryId,
     query: queries.query,
@@ -57,7 +58,7 @@ export function readRunAnswerSignals(
       query: row.query,
       provider: row.provider,
       citationState: readCitationState(row),
-      answerMentioned: project ? resolveSnapshotAnswerMentioned(row, project) : (row.answerMentioned ?? false),
+      answerMentioned: mentionResolver ? mentionResolver.mentioned(row) : (row.answerMentioned ?? false),
     }))
 }
 

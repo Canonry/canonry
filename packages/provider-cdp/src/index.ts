@@ -1,4 +1,4 @@
-export { cdpChatgptAdapter } from './adapter.js'
+export { cdpChatgptAdapter, closeAllCdpConnections } from './adapter.js'
 export { CDPConnectionManager, waitForStabilization } from './connection.js'
 export { captureElementScreenshot } from './screenshot.js'
 export { extractCitedDomains, normalizeResult } from './normalize.js'

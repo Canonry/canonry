@@ -1,3 +1,4 @@
+import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
@@ -12,6 +13,7 @@ import { metricsWindowSchema, trendSurfaceSchema } from '@canonry/canonry-contra
 import { PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, WINDOW_SETS } from '@canonry/canonry-contracts'
 import { insightSeveritySchema } from '@canonry/canonry-contracts'
 import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
+import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
 import { bingConnectResponseDtoSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
 import type { ToolAnnotations } from '@modelcontextprotocol/server'
 import {
@@ -404,6 +406,7 @@ const measurementDraftActionOpenApiOperations = [
 
 const runsListInputSchema = z.object({
   since: z.string().optional().describe('Inclusive ISO 8601 lower bound on creation time. Omit to read all dates.'),
+  until: z.string().optional().describe('Inclusive ISO 8601 upper bound on creation time. Omit to read through the latest run.'),
   project: projectNameSchema,
   limit: z.number().int().positive().max(500).optional(),
   kind: runListFilterQuerySchema.shape.kind.describe('Restrict to a single run kind (e.g. "answer-visibility"). Unknown values are rejected.'),
@@ -620,6 +623,89 @@ async function submitGscSitemapsFromMcp(
     throw new Error('No GSC sitemaps found. Submit an explicit sitemap URL first.')
   }
   return submitGscSitemapBatches(client, input.project, sitemapUrls)
+}
+
+const gscSyncInputSchema = z.object({
+  project: projectNameSchema,
+  days: z.number().int().positive().max(180).optional()
+    .describe('Days of history to refresh, 1 to 180. Defaults to 30. For more, use full.'),
+  full: z.boolean().optional()
+    .describe('Re-read the 16 months Search Console keeps (480 days), the backfill after connecting a site. Do not combine with days.'),
+})
+
+type GscSyncInput = z.infer<typeof gscSyncInputSchema>
+
+/** How long canonry_gsc_sync waits for its run: as long as `canonry google sync --wait`. */
+const GSC_SYNC_WAIT_MS = 10 * 60 * 1000
+/** The pause before each read of the run. The first reads come sooner: a 30-day sync usually takes seconds. */
+const GSC_SYNC_POLL_DELAYS_MS = [250, 1000, 2000] as const
+const FINISHED_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([RunStatuses.completed, RunStatuses.partial, RunStatuses.failed, RunStatuses.cancelled])
+
+/**
+ * Start a Search Console sync through the route `canonry google sync` uses and
+ * wait for its run, as `--wait` does. The route only queues the run, so what
+ * the sync stored comes from the finished run's `syncSummary`.
+ */
+async function syncGscFromMcp(client: ApiClient, input: GscSyncInput) {
+  const { project, days, full } = input
+  // Built-in Aero checks arguments against the JSON schema alone, so the pair
+  // is refused here, not in the schema. The route would let full win silently.
+  if (full === true && days !== undefined) {
+    throw new CliError({
+      code: 'VALIDATION_ERROR',
+      message: 'Pass days or full, not both: full re-reads all 16 months and ignores days.',
+      details: { project, days, full },
+    })
+  }
+  let run: RunDto | RunDetailDto
+  try {
+    run = await client.gscSync(project, { days, full })
+  } catch (error) {
+    // The route's message names a CLI command; an MCP caller connects with a tool.
+    if (error instanceof CliError && error.code === 'INTEGRATION_NOT_CONNECTED') {
+      throw new CliError({
+        code: error.code,
+        message: `Search Console is not connected for project "${project}". Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.`,
+        details: { ...error.details, project },
+      })
+    }
+    throw error
+  }
+  const runId = run.id
+  const deadline = Date.now() + GSC_SYNC_WAIT_MS
+  for (let poll = 0; !FINISHED_RUN_STATUSES.has(run.status); poll += 1) {
+    if (Date.now() >= deadline) {
+      throw new CliError({
+        code: 'GOOGLE_SYNC_TIMEOUT',
+        message: `Search Console sync ${runId} is still ${run.status} after ${GSC_SYNC_WAIT_MS / 60_000} minutes. It keeps running on the server: read it with canonry_run_get rather than starting another sync.`,
+        details: { project, runId, status: run.status },
+      })
+    }
+    const delay = GSC_SYNC_POLL_DELAYS_MS[Math.min(poll, GSC_SYNC_POLL_DELAYS_MS.length - 1)]
+    await new Promise(resolve => setTimeout(resolve, delay))
+    run = await client.getRun(runId)
+  }
+  if (run.status !== RunStatuses.completed) {
+    throw new CliError({
+      code: 'GOOGLE_SYNC_FAILED',
+      message: `Search Console sync ${run.status}: ${run.error?.message ?? 'no reason was recorded.'}`,
+      details: { project, runId, status: run.status },
+    })
+  }
+  // The run as the sync route returns it, without the answer-run detail
+  // (snapshots, usage, provider batches) a sync never has. A server that
+  // records no summary answers null rather than an empty one.
+  return {
+    id: run.id,
+    projectId: run.projectId,
+    kind: run.kind,
+    status: run.status,
+    trigger: run.trigger,
+    createdAt: run.createdAt,
+    startedAt: run.startedAt ?? null,
+    finishedAt: run.finishedAt ?? null,
+    syncSummary: run.syncSummary ?? null,
+  }
 }
 
 // `window` is rolling from now and cannot name a calendar month, so every
@@ -1944,6 +2030,21 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.getStatus({ project: input.project, problems: input.problems }),
   }),
   defineTool({
+    name: 'canonry_answerability',
+    title: 'Check which data can answer a question',
+    description: 'Read this before answering a question that may need data Canonry does not have. Lists each evidence signal for the project (AI answers, sentiment, Search Console, GA4, Bing, server-side traffic, Business Profile, Agent Readiness, SEO estimates, backlinks, ChatGPT ads, Google Ads, Tag Manager) with what it answers, its state (ready, stale, failing, empty, not-set-up), the dates it holds, the tools that read it and the next step when it is not ready. Pass from and to (YYYY-MM-DD) to see how much of a period each signal covers. Answer only from signals that are ready and cover the period; when none covers the question, say what is missing instead of estimating. Stored data only: no provider call.',
+    access: 'read',
+    tier: 'core',
+    inputSchema: answerabilityQuerySchema.safeExtend({ project: projectNameSchema }),
+    outputSchema: answerabilityDtoSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/answerability'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getAnswerability(project, query)
+    },
+  }),
+  defineTool({
     name: 'canonry_project_export',
     title: 'Export project config',
     description: 'Export a Canonry project in config-as-code format. Notification webhook URLs are always redacted for MCP.',
@@ -2001,13 +2102,13 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_runs_list',
     title: 'List project runs',
-    description: "List runs for a Canonry project. Includes both real runs (trigger='manual'/'scheduled'/'config-apply'/'backfill') AND probe runs (trigger='probe'). Probe runs are operator/agent test runs that don't influence dashboard, analytics, intelligence, or notifications; filter by `trigger !== 'probe'` if you only want runs that feed project metrics. Narrow with `kind` and/or `status` (e.g. status='running' lists only in-flight work). Use `excludeKind` or `excludeKinds` to remove kinds before applying the limit. `since` bounds creation time; omitting limit returns every matching run.",
+    description: "List runs for a Canonry project. Includes both real runs (trigger='manual'/'scheduled'/'config-apply'/'backfill') AND probe runs (trigger='probe'). Probe runs are operator/agent test runs that don't influence dashboard, analytics, intelligence, or notifications; filter by `trigger !== 'probe'` if you only want runs that feed project metrics. Narrow with `kind` and/or `status` (e.g. status='running' lists only in-flight work). Use `excludeKind` or `excludeKinds` to remove kinds before applying the limit. `since` and `until` inclusively bound creation time; omitting limit returns every matching run.",
     access: 'read',
     tier: 'monitoring',
     inputSchema: runsListInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/runs'],
-    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since),
+    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since, input.until),
   }),
   defineTool({
     name: 'canonry_activity',
@@ -2047,7 +2148,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_run_get',
     title: 'Get run',
-    description: 'Get a Canonry run with its snapshots. skippedProviders records the providers this run did not call because they kept failing on their accounts; error.providers marks their entries skipped. This is a stored run, not the next sweep\'s admission: read canonry_runs_latest for scheduled admission and default full-sweep manualAdmission, which can differ when a schedule names fewer providers. `citationState: not-measured` means the engine returns no sources (a local model), so whether it cites the project was never observed; it is never a miss. queryCounts.citationNotMeasuredQueries counts queries no answer measured. queryCountsByClass splits queryCounts into nonBrand and branded, each its own denominator: lead with nonBrand, and never add the two together. While a run is queued or running, providerFailures lists each engine failing so far (first reason, failed queries, and whether the run stopped calling it).',
+    description: 'Get a Canonry run with its snapshots. For an Agent Readiness audit, relay error.message whenever present, including a completed scan that scored no pages. For completed or partial scans, pass this runId to canonry_agent_readiness_overview and canonry_agent_readiness_issues. Report any skipped sites and their sites[].error, issue coverage, and the stop reason for a partial scan. skippedProviders records the providers this run did not call because they kept failing on their accounts; error.providers marks their entries skipped. This is a stored run, not the next sweep\'s admission: read canonry_runs_latest for scheduled admission and default full-sweep manualAdmission, which can differ when a schedule names fewer providers. `citationState: not-measured` means the engine returns no sources (a local model), so whether it cites the project was never observed; it is never a miss. queryCounts.citationNotMeasuredQueries counts queries no answer measured. queryCountsByClass splits queryCounts into nonBrand and branded, each its own denominator: lead with nonBrand, and never add the two together. While a run is queued or running, providerFailures lists each engine failing so far (first reason, failed queries, and whether the run stopped calling it).',
     access: 'read',
     tier: 'monitoring',
     inputSchema: runGetInputSchema,
@@ -2674,6 +2775,17 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
     openApiOperations: ['PUT /api/v1/projects/{name}/google/connections/{type}/property'],
     handler: (client, input) => client.googleSetProperty(input.project, 'gsc', input.siteUrl),
+  }),
+  defineTool({
+    name: 'canonry_gsc_sync',
+    title: 'Sync Search Console data',
+    description: 'Run a Search Console sync for a project now and wait for it to finish (up to 10 minutes): search rows by query, page, country and device, property daily totals, per-query daily totals and the sitemap list, stored for every GSC read. Calls Google for three reports and the sitemap list; usually seconds, longer with full. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_answerability search-console, or canonry_doctor gsc.data.recent-data). days refreshes 1 to 180 days (default 30); full re-reads the 16 months Google keeps, the backfill after connecting. A completed sync also queues the index-coverage refresh (URL Inspection over the sitemap, its own run) unless one is running or just ran. Returns the finished run with syncSummary, what it stored: days, startDate, endDate, searchRows, dailyTotals, queryTotals, sitemaps (null when the list could not be read) and dataThroughDate. syncSummary is null from a server too old to record it, which is not a sync that stored nothing. GOOGLE_SYNC_FAILED carries the run\'s reason; GOOGLE_SYNC_TIMEOUT means the run is still going, so read it with canonry_run_get instead of starting another. Without a Search Console connection it returns INTEGRATION_NOT_CONNECTED: connect with canonry_gsc_connect.',
+    access: 'write',
+    tier: 'gsc',
+    inputSchema: gscSyncInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/google/gsc/sync', 'GET /api/v1/runs/{id}'],
+    handler: syncGscFromMcp,
   }),
   defineTool({
     name: 'canonry_gsc_performance',
@@ -4812,7 +4924,7 @@ const rawCanonryMcpTools = [
     name: 'canonry_agent_readiness_run',
     title: 'Run Agent Readiness audit scan',
     description:
-      'Start an Agent Readiness audit scan (a site-audit run). The scan discovers root, sitemap, and linked pages, on the main domain and on each owned domain it includes (sites, else the project\'s saved siteAuditDomains), with links between them counted as internal. Without maxPages it uses the project\'s saved page budget (siteAuditMaxPages), else the full site (up to 50,000 pages), and the engine derives the link-observation budget from that page count with a 100,000 floor, so raising maxPages raises it too. An explicit maxEdges is a ceiling that replaces the derivation and can sit below it. It returns {runId, status} and continues in the background. If an active run has identical effective options, this tool returns it; different options are refused. Poll canonry_run_get, then read canonry_agent_readiness_overview and canonry_agent_readiness_score.',
+      'Start an Agent Readiness audit scan (a site-audit run). The scan discovers root, sitemap, and linked pages, on the main domain and on each owned domain it includes (sites, else the project\'s saved siteAuditDomains), with links between them counted as internal. Without maxPages it uses the project\'s saved page budget (siteAuditMaxPages), else the full site (up to 50,000 pages), and the engine derives the link-observation budget from that page count with a 100,000 floor, so raising maxPages raises it too. An explicit maxEdges is a ceiling that replaces the derivation and can sit below it. It returns {runId, status} and continues in the background. If an active run has identical effective options, this tool returns it; different options are refused. Poll canonry_run_get with this runId and relay its stored error.message and recovery steps if present. For completed or partial runs, pass that same runId to canonry_agent_readiness_overview, canonry_agent_readiness_score and canonry_agent_readiness_issues. Report any skipped sites and their sites[].error even when the scan completed. Relay the recorded termination for a partial crawl and describe issue coverage alongside the findings.',
     access: 'write',
     tier: 'monitoring',
     inputSchema: technicalAeoRunInputSchema,

@@ -1100,6 +1100,7 @@ The retired `/projects/$projectName/technical-aeo` route redirects there with
 `replace: true`, keeping its search (`siteHealthRunId`, `runId`, scope,
 onboarding markers) and hash, so bookmarks, shared links and an embed's
 remembered tab still open the right scan. Link to the canonical route only.
+Keep failed scan reasons visible when showing a previous score. Setup links to the exact finished scan and shows any recorded partial-scan warning.
 First-party code calls the canonical `…AgentReadiness…` SDK operations and
 query keys, never the deprecated `…TechnicalAeo…` twins; scan launches POST
 `agent-readiness/runs`, which `refreshQueriesAfterWrite` treats as a run

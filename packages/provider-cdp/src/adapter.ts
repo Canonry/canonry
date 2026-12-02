@@ -13,7 +13,7 @@ import { chatgptTarget } from './targets/chatgpt.js'
 import { captureElementScreenshot } from './screenshot.js'
 import { normalizeResult as cdpNormalizeResult } from './normalize.js'
 import { CDPProviderError } from './targets/types.js'
-import { describeError } from '@canonry/canonry-contracts'
+import { cdpChromeLaunchHint, describeError } from '@canonry/canonry-contracts'
 
 // Connection pool keyed by "host:port" — one manager per distinct CDP endpoint.
 // Using a map (instead of a single shared singleton) prevents concurrent calls
@@ -40,6 +40,13 @@ function getConnection(config: ProviderConfig): CDPConnectionManager {
     connectionPool.set(key, conn)
   }
   return conn
+}
+
+/** Close all pooled CDP connections and release their Chrome tabs on shutdown. */
+export async function closeAllCdpConnections(): Promise<void> {
+  const managers = [...connectionPool.values()]
+  connectionPool.clear()
+  await Promise.allSettled(managers.map(mgr => mgr.disconnect()))
 }
 
 function getScreenshotDir(): string {
@@ -86,7 +93,7 @@ export const cdpChatgptAdapter: ProviderAdapter = {
         return {
           ok: false,
           provider: 'cdp:chatgpt',
-          message: `Chrome not reachable at ${config.cdpEndpoint}. Ensure Chrome is running with --remote-debugging-port=${port}`,
+          message: `Chrome not reachable at ${config.cdpEndpoint}. ${cdpChromeLaunchHint(port)}`,
         }
       }
       return {

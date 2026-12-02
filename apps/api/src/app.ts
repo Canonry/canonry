@@ -5,7 +5,7 @@ import type { PlatformEnv } from '@canonry/canonry-config'
 import { resolveOperatorApiKeyIds } from '@canonry/canonry-config'
 import { OPENROUTER_MODEL_PATTERN } from '@canonry/canonry-contracts'
 import { createClient, migrate, OperationalLogStore } from '@canonry/canonry-db'
-import { apiRoutes, backfillProjectAnswerMentions, resolveTrustProxy } from '@canonry/canonry-api-routes'
+import { apiRoutes, backfillProjectAnswerMentions, registerResponseCompression, resolveTrustProxy } from '@canonry/canonry-api-routes'
 import { addLogListener, createFastifyLogger } from '@canonry/canonry-api-routes/runtime-logger'
 
 import { registerHealthRoutes } from './routes/health.js'
@@ -41,6 +41,7 @@ export function buildApp(env: PlatformEnv) {
     genReqId: () => randomUUID(),
     trustProxy,
   })
+  registerResponseCompression(app)
 
   // Connect to database and register shared API routes
   const db = createClient(env.databaseUrl)

@@ -10,7 +10,7 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { saveConfigPatch } from './config.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -195,43 +195,47 @@ export async function executeGscSync(
 
     log.info('fetch.complete', { runId, projectId, rowCount: rows.length })
 
-    // Delete existing rows for this project in the same date range to avoid duplicates on re-sync
-    db.delete(gscSearchData)
-      .where(
-        and(
-          eq(gscSearchData.projectId, projectId),
-          sql`${gscSearchData.date} >= ${startDate}`,
-          sql`${gscSearchData.date} <= ${endDate}`,
+    // Atomically replace rows for this project in the same date range using
+    // batched multi-row inserts inside a single transaction (keeps each batch
+    // well below SQLITE_MAX_VARIABLE_NUMBER: 400 rows × 13 cols = 5,200 vars).
+    const insertNow = new Date().toISOString()
+    const batchSize = 400
+    db.transaction((tx) => {
+      tx.delete(gscSearchData)
+        .where(
+          and(
+            eq(gscSearchData.projectId, projectId),
+            sql`${gscSearchData.date} >= ${startDate}`,
+            sql`${gscSearchData.date} <= ${endDate}`,
+          ),
         )
-      )
-      .run()
+        .run()
 
-    // Store rows in batches
-    const batchSize = 500
-    for (let i = 0; i < rows.length; i += batchSize) {
-      const batch = rows.slice(i, i + batchSize)
-      const insertNow = new Date().toISOString()
-
-      for (const row of batch) {
-        // keys order matches dimensions: query, page, country, device, date
-        const [query, page, country, device, date] = row.keys
-        db.insert(gscSearchData).values({
-          id: crypto.randomUUID(),
-          projectId,
-          syncRunId: runId,
-          date: date ?? '',
-          query: query ?? '',
-          page: page ?? '',
-          country: country ?? null,
-          device: device ?? null,
-          clicks: row.clicks,
-          impressions: row.impressions,
-          ctr: String(row.ctr),
-          position: String(row.position),
-          createdAt: insertNow,
-        }).run()
+      for (let i = 0; i < rows.length; i += batchSize) {
+        const batch = rows.slice(i, i + batchSize).map((row) => {
+          // keys order matches dimensions: query, page, country, device, date
+          const [query, page, country, device, date] = row.keys
+          return {
+            id: crypto.randomUUID(),
+            projectId,
+            syncRunId: runId,
+            date: date ?? '',
+            query: query ?? '',
+            page: page ?? '',
+            country: country ?? null,
+            device: device ?? null,
+            clicks: row.clicks,
+            impressions: row.impressions,
+            ctr: String(row.ctr),
+            position: String(row.position),
+            createdAt: insertNow,
+          }
+        })
+        if (batch.length > 0) {
+          tx.insert(gscSearchData).values(batch).run()
+        }
       }
-    }
+    })
 
     // Property-level daily totals (no query/page dimensions). Summing the
     // dimensioned rows above does NOT equal Google's property total: the `page`
@@ -246,29 +250,36 @@ export async function executeGscSync(
       dimensions: ['date'],
     })
 
-    db.delete(gscDailyTotals)
-      .where(
-        and(
-          eq(gscDailyTotals.projectId, projectId),
-          sql`${gscDailyTotals.date} >= ${startDate}`,
-          sql`${gscDailyTotals.date} <= ${endDate}`,
-        )
-      )
-      .run()
-
     const dailyTotalsNow = new Date().toISOString()
-    for (const row of totalRows) {
-      const [date] = row.keys
-      db.insert(gscDailyTotals).values({
-        id: crypto.randomUUID(),
-        projectId,
-        date: date ?? '',
-        clicks: row.clicks,
-        impressions: row.impressions,
-        position: String(row.position),
-        createdAt: dailyTotalsNow,
-      }).run()
-    }
+    db.transaction((tx) => {
+      tx.delete(gscDailyTotals)
+        .where(
+          and(
+            eq(gscDailyTotals.projectId, projectId),
+            sql`${gscDailyTotals.date} >= ${startDate}`,
+            sql`${gscDailyTotals.date} <= ${endDate}`,
+          ),
+        )
+        .run()
+
+      for (let i = 0; i < totalRows.length; i += batchSize) {
+        const batch = totalRows.slice(i, i + batchSize).map((row) => {
+          const [date] = row.keys
+          return {
+            id: crypto.randomUUID(),
+            projectId,
+            date: date ?? '',
+            clicks: row.clicks,
+            impressions: row.impressions,
+            position: String(row.position),
+            createdAt: dailyTotalsNow,
+          }
+        })
+        if (batch.length > 0) {
+          tx.insert(gscDailyTotals).values(batch).run()
+        }
+      }
+    })
 
     // Advance the monotonic data watermark.
     //
@@ -284,12 +295,14 @@ export async function executeGscSync(
       .map((row) => row.keys[0] ?? '')
       .filter((date) => date !== '')
       .reduce<string | null>((max, date) => (max === null || date > max ? date : max), null)
+    let dataThroughDate: string | null = null
     if (observedThrough !== null || endDate) {
       const existing = db.select().from(gscDataWatermarks)
         .where(eq(gscDataWatermarks.projectId, projectId)).get()
       const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
         .filter((d): d is string => d !== null)
         .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
+      dataThroughDate = nextThrough
       if (nextThrough !== null) {
         db.insert(gscDataWatermarks).values({
           projectId,
@@ -320,42 +333,53 @@ export async function executeGscSync(
       dimensions: ['date', 'query'],
     })
 
-    db.delete(gscQueryDailyTotals)
-      .where(
-        and(
-          eq(gscQueryDailyTotals.projectId, projectId),
-          sql`${gscQueryDailyTotals.date} >= ${startDate}`,
-          sql`${gscQueryDailyTotals.date} <= ${endDate}`,
-        )
-      )
-      .run()
-
     const queryTotalsNow = new Date().toISOString()
-    for (const row of queryTotalRows) {
-      // keys order matches dimensions: date, query
-      const [date, query] = row.keys
-      if (!date || !query) continue
-      db.insert(gscQueryDailyTotals).values({
-        id: crypto.randomUUID(),
-        projectId,
-        date,
-        query,
-        clicks: row.clicks,
-        impressions: row.impressions,
-        position: String(row.position),
-        syncedAt: queryTotalsNow,
-        syncRunId: runId,
-        createdAt: queryTotalsNow,
-      }).run()
-    }
+    const validQueryTotals = queryTotalRows
+      .map((row) => {
+        // keys order matches dimensions: date, query
+        const [date, query] = row.keys
+        if (!date || !query) return null
+        return {
+          id: crypto.randomUUID(),
+          projectId,
+          date,
+          query,
+          clicks: row.clicks,
+          impressions: row.impressions,
+          position: String(row.position),
+          syncedAt: queryTotalsNow,
+          syncRunId: runId,
+          createdAt: queryTotalsNow,
+        }
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null)
+    const queryTotalsStored = validQueryTotals.length
+
+    db.transaction((tx) => {
+      tx.delete(gscQueryDailyTotals)
+        .where(
+          and(
+            eq(gscQueryDailyTotals.projectId, projectId),
+            sql`${gscQueryDailyTotals.date} >= ${startDate}`,
+            sql`${gscQueryDailyTotals.date} <= ${endDate}`,
+          ),
+        )
+        .run()
+
+      for (let i = 0; i < validQueryTotals.length; i += batchSize) {
+        tx.insert(gscQueryDailyTotals).values(validQueryTotals.slice(i, i + batchSize)).run()
+      }
+    })
 
     log.info('query-totals.complete', { runId, projectId, rowCount: queryTotalRows.length })
 
     // The sitemap list rides along with the sync so nothing has to ask Google
     // live to show it. A failure here keeps the last stored list and does not
     // fail the sync: the search data above is already saved.
+    let sitemapsStored: number | null = null
     try {
       const stored = await syncGscSitemaps(db, projectId, runId, accessToken, propertyId)
+      sitemapsStored = stored.sitemaps
       log.info('sitemaps.complete', { runId, projectId, ...stored })
     } catch (err) {
       log.warn('sitemaps.failed', { runId, projectId, error: describeError(err) })
@@ -384,9 +408,21 @@ export async function executeGscSync(
     // way or the chained run silently overwrites what this one derived.
     const coverage = writeCoverageSnapshot(db, projectId, runId)
 
-    // Mark run as completed
+    // Mark run as completed, with what it stored: the run is the only place a
+    // caller (`GET /runs/:id`, `canonry_gsc_sync`) can read that from.
+    const syncSummary: GscSyncSummary = {
+      type: 'gsc',
+      days,
+      startDate,
+      endDate,
+      searchRows: rows.length,
+      dailyTotals: totalRows.length,
+      queryTotals: queryTotalsStored,
+      sitemaps: sitemapsStored,
+      dataThroughDate,
+    }
     db.update(runs)
-      .set({ status: 'completed', finishedAt: new Date().toISOString() })
+      .set({ status: 'completed', finishedAt: new Date().toISOString(), syncSummary })
       .where(eq(runs.id, runId))
       .run()
 

@@ -22,7 +22,7 @@ const { version: PKG_VERSION } = _require("../package.json") as {
 };
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { anyUsersExist, apiRoutes, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, previewCompetitorAutoAliases, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions } from "@canonry/canonry-api-routes";
+import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions } from "@canonry/canonry-api-routes";
 import {
   apiKeys,
   auditLog,
@@ -49,7 +49,7 @@ import { openrouterAdapter } from "@canonry/canonry-provider-openrouter";
 import { answerServiceAdapters, answerServiceDescriptors } from "@canonry/canonry-provider-answer-services";
 import { claudeAdapter } from "@canonry/canonry-provider-claude";
 import { localAdapter } from "@canonry/canonry-provider-local";
-import { cdpChatgptAdapter } from "@canonry/canonry-provider-cdp";
+import { cdpChatgptAdapter, closeAllCdpConnections } from "@canonry/canonry-provider-cdp";
 import { perplexityAdapter } from "@canonry/canonry-provider-perplexity";
 import { museAdapter } from "@canonry/canonry-provider-muse";
 import {
@@ -251,7 +251,7 @@ import { executeBingSync } from "./bing-sync.js";
 import { runBingJob } from "./bing-job-lane.js";
 import { maybeRefreshGscCoverage, runWasUserInitiated, type CoverageRefreshDeps } from "./coverage-refresh.js";
 import { executeReleaseSync, syncLatestReleaseOnSchedule } from "./commoncrawl-sync.js";
-import { executeBacklinkExtract } from "./backlink-extract.js";
+import { createBacklinkExtractQueue, executeBacklinkExtract } from "./backlink-extract.js";
 import { executeDiscoveryRun } from "./discovery-run.js";
 import { executeSiteAudit, type SiteAuditOptions } from "./execute-site-audit.js";
 import { createAnswerFieldRecomputeQueue, type AnswerFieldRecomputeRequest } from "./answer-field-recompute.js";
@@ -345,6 +345,22 @@ const keylessFirstRunSetupByServer = new WeakMap<FastifyInstance, boolean>();
  */
 export function allowsKeylessFirstRunSetup(app: FastifyInstance): boolean {
   return keylessFirstRunSetupByServer.get(app) ?? false;
+}
+
+const firstRunSetupTokenByServer = new WeakMap<FastifyInstance, {
+  token: string
+  tokenHash: string
+  consumed: boolean
+}>();
+
+/**
+ * The one-time first-run setup token for this server, if one was minted (see
+ * `/session/setup-token`). `canonry serve` prints it on the setup URL. Null
+ * when no token exists: a password is already configured, named accounts are
+ * in use, the password is disabled, or setup needs the root key.
+ */
+export function getFirstRunSetupToken(app: FastifyInstance): string | null {
+  return firstRunSetupTokenByServer.get(app)?.token ?? null;
 }
 
 const DEFAULT_QUOTA = DEFAULT_PROVIDER_QUOTA;
@@ -597,9 +613,23 @@ const DASHBOARD_SCRYPT_COST = 1 << 15; // N=32768 — ~80ms on a modern laptop
 // headroom and keep the derivation comfortably within the limit.
 const DASHBOARD_SCRYPT_MAXMEM = 64 * 1024 * 1024;
 
-function hashDashboardPassword(password: string): string {
+function scryptAsync(
+  password: string,
+  salt: Buffer,
+  keylen: number,
+  options: crypto.ScryptOptions,
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, options, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+async function hashDashboardPassword(password: string): Promise<string> {
   const salt = crypto.randomBytes(16);
-  const derived = crypto.scryptSync(password, salt, DASHBOARD_SCRYPT_KEYLEN, {
+  const derived = await scryptAsync(password, salt, DASHBOARD_SCRYPT_KEYLEN, {
     N: DASHBOARD_SCRYPT_COST,
     maxmem: DASHBOARD_SCRYPT_MAXMEM,
   });
@@ -611,10 +641,10 @@ interface DashboardPasswordVerifyResult {
   needsRehash: boolean;
 }
 
-function verifyDashboardPassword(
+async function verifyDashboardPassword(
   password: string,
   storedHash: string,
-): DashboardPasswordVerifyResult {
+): Promise<DashboardPasswordVerifyResult> {
   // New format: scrypt with salt.
   if (storedHash.startsWith("scrypt$1$")) {
     const parts = storedHash.split("$");
@@ -630,7 +660,7 @@ function verifyDashboardPassword(
     } catch {
       return { ok: false, needsRehash: false };
     }
-    const derived = crypto.scryptSync(password, salt, expected.length, {
+    const derived = await scryptAsync(password, salt, expected.length, {
       N: DASHBOARD_SCRYPT_COST,
       maxmem: DASHBOARD_SCRYPT_MAXMEM,
     });
@@ -1130,6 +1160,7 @@ export async function createServer(opts: {
     genReqId: () => crypto.randomUUID(),
     trustProxy,
   });
+  registerResponseCompression(app);
   // Telemetry saves the install ID in the default config.yaml when it first
   // sends an event; a server built from any other config must not.
   if (!ownsDefaultConfig) {
@@ -1238,7 +1269,9 @@ export async function createServer(opts: {
     // the default config.yaml, so only the server running from it asks.
     ...(ownsDefaultConfig ? { onFirstActivation: () => maybeShowActivationNotice() } : {}),
   });
-  jobRunner.recoverStaleRuns();
+  // Stale-run recovery is deferred to the `onListen` hook below so a second
+  // instance that fails to bind with EADDRINUSE cannot corrupt runs belonging
+  // to the already-listening server.
   const seoRuntime = new SeoRuntime(opts.db, () => loadConfig(runtimeConfigPath).seo, () => {
     const stat = fs.statSync(runtimeConfigPath, { bigint: true });
     return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
@@ -2686,7 +2719,7 @@ export async function createServer(opts: {
   // so a caller must prove it already holds it by presenting that exact key.
   // Any other key, however valid, is narrower or a different credential, and
   // a password planted with it would outlive that key's revocation.
-  // `/session/setup` is in the auth skip-list, so this parses the bearer by
+  // `/session/setup` verifies its own credentials, so this parses the bearer by
   // authPlugin's rule and compares SHA-256 digests in constant time.
   const requestPresentsKey = (
     request: FastifyRequest,
@@ -2714,12 +2747,35 @@ export async function createServer(opts: {
   const serverApiKeyMissing = () =>
     new AppError("AUTH_INVALID", "Server API key not found — run canonry bootstrap", 401);
 
+  // First-run setup token (#1176): a one-time token, minted once per server
+  // start and printed by `canonry serve` on the setup URL. It exists only
+  // while a keyless local setup is possible and no password is configured
+  // yet: once a password exists the token is void, and a server that needs
+  // the root key never mints one. The token lives only in this process — it
+  // is never written to disk or config — and dies with the server. Only its
+  // SHA-256 digest is kept for comparison, like a session token.
+  const firstRunSetupToken = keylessLocalSetup
+    && dashboardRequirePassword
+    && !opts.config.dashboardPasswordHash
+    && !namedAccountsInUse()
+    ? crypto.randomBytes(32).toString("hex")
+    : null;
+  if (firstRunSetupToken !== null) {
+    firstRunSetupTokenByServer.set(app, {
+      token: firstRunSetupToken,
+      tokenHash: hashSessionToken(firstRunSetupToken),
+      consumed: false,
+    });
+  }
+
   const rejectLegacySessionStoredOnly = async (request: FastifyRequest, reply: FastifyReply) => {
     const header = request.headers[STORED_ONLY_HEADER];
     if (header !== '1' && header !== 'true') return;
     const route = request.routeOptions.url ?? request.url;
     const operation = route.endsWith('/session/setup')
       ? 'POST /api/v1/session/setup'
+      : route.endsWith('/session/setup-token')
+        ? 'POST /api/v1/session/setup-token'
       : `${request.method.toUpperCase()} /api/v1/session`;
     const error = storedOnlyRefused('Stored-only mode refuses this operation', { operation, access: OperationAccesses.write });
     return reply.status(error.statusCode).send(error.toJSON());
@@ -2801,7 +2857,11 @@ export async function createServer(opts: {
 
     // The session binds a digest of the configured password hash, so set it
     // first, and take it back if any write below fails.
-    const passwordHash = hashDashboardPassword(password);
+    const passwordHash = await hashDashboardPassword(password);
+    if (opts.config.dashboardPasswordHash) {
+      const err = validationError("Dashboard password is already configured");
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
     opts.config.dashboardPasswordHash = passwordHash;
     let sessionId: string;
     try {
@@ -2833,6 +2893,85 @@ export async function createServer(opts: {
     return reply.send({ authenticated: true });
   });
 
+  // First-run setup with the one-time token `canonry serve` prints on the
+  // setup URL (#1176). Clicking the link mints the session without a password
+  // to invent or store: the trust is "you can read this terminal", the same
+  // trust the config file already assumes. The token is single-use, lives
+  // only in this process, and is void once a password is configured — it can
+  // never bypass a password that exists. The request must also be direct and
+  // local, so a token that leaks to a remote caller still cannot mint.
+  app.post<{
+    Body: { token?: string };
+  }>(apiPrefix + "/session/setup-token", { ...legacySessionRouteOptions, config: { skipInstanceAuth: true } }, async (request, reply) => {
+    if (namedAccountsInUse()) {
+      const err = forbidden(NAMED_ACCOUNTS_MESSAGE);
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    if (!dashboardRequirePassword) {
+      return reply.send({ authenticated: true, setupRequired: false });
+    }
+    if (!(keylessLocalSetup && isDirectLocalRequest(request))) {
+      const err = authRequired(
+        "Setting up with the first-run token requires a request made directly from this machine to a loopback-bound server that has no external URL, base path, or trusted proxy configured.",
+      );
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    if (opts.config.dashboardPasswordHash) {
+      const err = validationError("Dashboard password is already configured");
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    const stored = firstRunSetupTokenByServer.get(app);
+    if (stored === undefined || stored.consumed) {
+      return reply.status(401).send({
+        error: { code: "AUTH_INVALID", message: "Invalid or expired setup token" },
+      });
+    }
+    const presented = request.body?.token?.trim() ?? "";
+    const presentedHash = presented ? hashSessionToken(presented) : "";
+    // Compare digests in constant time; a wrong-length digest can never match.
+    if (presentedHash.length !== stored.tokenHash.length
+      || !crypto.timingSafeEqual(Buffer.from(presentedHash, "hex"), Buffer.from(stored.tokenHash, "hex"))) {
+      return reply.status(401).send({
+        error: { code: "AUTH_INVALID", message: "Invalid or expired setup token" },
+      });
+    }
+    const defaultKey = getDefaultApiKey();
+    if (!defaultKey || defaultKey.revokedAt) {
+      const err = serverApiKeyMissing();
+      return reply.status(err.statusCode).send(err.toJSON());
+    }
+    const sessionId = opts.db.transaction((tx) => {
+      writeAuditLog(tx, auditFromRequest(request, {
+        actor: `api-key:${defaultKey.id}`,
+        credentialId: null,
+        requestId: request.id,
+        action: "dashboard-session.created",
+        entityType: "dashboard-session",
+        diff: { authorizedBy: "setup-token" },
+      }));
+      return createSession(defaultKey, true, tx);
+    });
+    // The token is spent only after the session and audit transaction
+    // commits: a failed persistence leaves the link usable, so the operator
+    // can retry it, and a successful retry leaves exactly one session and
+    // one audit event. This stays single-use — nothing awaits between the
+    // check above and the spend here, so no second request can interleave.
+    stored.consumed = true;
+    setSessionCookie(reply, sessionId);
+    return reply.send({ authenticated: true });
+  });
+
+  // Rate-limit and concurrency-cap legacy dashboard login attempts so an
+  // unauthenticated caller cannot brute-force the password or saturate the
+  // libuv scrypt threadpool.
+  const LEGACY_LOGIN_MAX_FAILURES = 10;
+  const LEGACY_LOGIN_WINDOW_MS = 15 * 60_000;
+  const LEGACY_LOGIN_MAX_GLOBAL_INFLIGHT = 8;
+  const LEGACY_LOGIN_MAX_CALLER_INFLIGHT = 2;
+  const legacyLoginLimiter = new LoginAttemptLimiter(LEGACY_LOGIN_MAX_FAILURES, LEGACY_LOGIN_WINDOW_MS);
+  const legacyLoginInflightByCaller = new Map<string, number>();
+  let legacyLoginGlobalInflight = 0;
+
   // Login with dashboard password or API key.
   app.post<{
     Body: { password?: string; apiKey?: string };
@@ -2854,18 +2993,44 @@ export async function createServer(opts: {
         );
         return reply.status(err.statusCode).send(err.toJSON());
       }
-      const verification = verifyDashboardPassword(
-        password,
-        opts.config.dashboardPasswordHash,
-      );
+      const callerKey = resolveCallerKey(request, trustProxy !== false) ?? "unidentified";
+      const nowMs = Date.now();
+      if (legacyLoginLimiter.isBlocked(callerKey, nowMs)) {
+        return reply.status(429).send({
+          error: { code: "RATE_LIMITED", message: "Too many failed sign-in attempts. Wait before trying again." },
+        });
+      }
+      const callerInflight = legacyLoginInflightByCaller.get(callerKey) ?? 0;
+      if (legacyLoginGlobalInflight >= LEGACY_LOGIN_MAX_GLOBAL_INFLIGHT || callerInflight >= LEGACY_LOGIN_MAX_CALLER_INFLIGHT) {
+        return reply.status(429).send({
+          error: { code: "RATE_LIMITED", message: "Too many concurrent sign-in requests. Try again shortly." },
+        });
+      }
+      legacyLoginGlobalInflight += 1;
+      legacyLoginInflightByCaller.set(callerKey, callerInflight + 1);
+      const storedHash = opts.config.dashboardPasswordHash;
+      let verification: DashboardPasswordVerifyResult;
+      try {
+        verification = await verifyDashboardPassword(
+          password,
+          storedHash,
+        );
+      } finally {
+        legacyLoginGlobalInflight -= 1;
+        const remaining = (legacyLoginInflightByCaller.get(callerKey) ?? 1) - 1;
+        if (remaining <= 0) legacyLoginInflightByCaller.delete(callerKey);
+        else legacyLoginInflightByCaller.set(callerKey, remaining);
+      }
       const onDisk = verification.ok && verification.needsRehash && persistedConfigPath !== undefined
         ? loadConfigRaw(persistedConfigPath)
         : null;
-      if (!verification.ok || (onDisk && onDisk.dashboardPasswordHash !== opts.config.dashboardPasswordHash)) {
+      if (!verification.ok || (onDisk && onDisk.dashboardPasswordHash !== storedHash)) {
+        legacyLoginLimiter.recordFailure(callerKey, Date.now());
         return reply.status(401).send({
           error: { code: "AUTH_INVALID", message: "Incorrect password" },
         });
       }
+      legacyLoginLimiter.clear(callerKey);
       // Transparent migration: a successful login against the legacy
       // unsalted SHA-256 hash rewrites the config with a fresh scrypt hash
       // so the next login no longer needs the legacy fallback path. A config
@@ -2877,7 +3042,7 @@ export async function createServer(opts: {
         )) {
           throw new Error("Cannot migrate dashboard password: config.yaml is unreadable or invalid");
         }
-        const migratedHash = hashDashboardPassword(password);
+        const migratedHash = await hashDashboardPassword(password);
         if (persistedConfigPath !== undefined) {
           saveConfig({ ...(onDisk ?? opts.config), dashboardPasswordHash: migratedHash }, persistedConfigPath);
         }
@@ -2891,6 +3056,12 @@ export async function createServer(opts: {
     }
 
     if (apiKey) {
+      const callerKey = resolveCallerKey(request, trustProxy !== false) ?? "unidentified";
+      if (legacyLoginLimiter.isBlocked(callerKey, Date.now())) {
+        return reply.status(429).send({
+          error: { code: "RATE_LIMITED", message: "Too many failed sign-in attempts. Wait before trying again." },
+        });
+      }
       const key = opts.db
         .select()
         .from(apiKeys)
@@ -2898,9 +3069,11 @@ export async function createServer(opts: {
         .get();
 
       if (!key || key.revokedAt) {
+        legacyLoginLimiter.recordFailure(callerKey, Date.now());
         const err = authInvalid();
         return reply.status(err.statusCode).send(err.toJSON());
       }
+      legacyLoginLimiter.clear(callerKey);
 
       opts.db
         .update(apiKeys)
@@ -2917,6 +3090,14 @@ export async function createServer(opts: {
   });
 
   app.delete(apiPrefix + "/session", legacySessionRouteOptions, async (request, reply) => {
+    try {
+      assertCookieWriteOrigin(request);
+    } catch (err) {
+      if (err instanceof AppError) {
+        return reply.status(err.statusCode).send(err.toJSON());
+      }
+      throw err;
+    }
     const sessionId = parseCookieHeader(request.headers.cookie)[SESSION_COOKIE_NAME];
     clearSession(sessionId);
     reply.header(
@@ -3221,6 +3402,9 @@ export async function createServer(opts: {
     refreshSummary: () => { providerSummary.splice(0, providerSummary.length, ...providerSummaries(registry, opts.config)); },
     connectionTests,
   });
+  const backlinkExtractQueue = createBacklinkExtractQueue((runId, projectId, release) =>
+    executeBacklinkExtract(opts.db, runId, projectId, { release }),
+  );
   await app.register(apiRoutes, {
     // Outcome telemetry reported from route code (`app.emitOutcome`).
     onOutcome: handleRouteOutcome,
@@ -3516,9 +3700,7 @@ export async function createServer(opts: {
                 createdAt: now,
               })
               .run();
-            executeBacklinkExtract(opts.db, runId, projectId, {
-              release: r,
-            }).catch((err: unknown) => {
+            backlinkExtractQueue.enqueue(runId, projectId, r).catch((err: unknown) => {
               app.log.error(
                 { runId, projectId, err },
                 "Auto backlink extract failed",
@@ -3535,7 +3717,7 @@ export async function createServer(opts: {
       projectId: string,
       release?: string,
     ) => {
-      executeBacklinkExtract(opts.db, runId, projectId, { release }).catch(
+      backlinkExtractQueue.enqueue(runId, projectId, release).catch(
         (err: unknown) => {
           app.log.error({ runId, err }, "Backlink extract failed");
         },
@@ -4350,6 +4532,7 @@ export async function createServer(opts: {
   app.addHook("onListen", () => {
     if (runtimeStartupSettled) return;
     try {
+      jobRunner.recoverStaleRuns();
       seoRuntime.start();
       scheduler.start();
       stopSiteLiveness = startSiteLivenessLoop({
@@ -4427,6 +4610,7 @@ export async function createServer(opts: {
     stopInstallState?.();
     stopInstallState = null;
     scheduler.stop();
+    await closeAllCdpConnections();
   });
 
   return app;

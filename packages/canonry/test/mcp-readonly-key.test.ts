@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiKeyDto } from '@canonry/canonry-contracts'
-import { resolveEffectiveScope, resolveEffectiveAuthorization } from '../src/mcp/cli.js'
+import { probeConnectionProfile, resolveEffectiveScope, resolveEffectiveAuthorization } from '../src/mcp/cli.js'
 import { getCanonryMcpTools } from '../src/mcp/server.js'
 
 function selfDto(overrides: Partial<ApiKeyDto>): ApiKeyDto {
@@ -70,5 +70,20 @@ describe('resolveEffectiveScope — MCP read-only auto-detection', () => {
   it('falls back to the requested scope when the probe fails (offline / old server)', async () => {
     const client = { getApiKeySelf: vi.fn().mockRejectedValue(new Error('ECONNREFUSED')) }
     expect(await resolveEffectiveScope(client, 'all')).toBe('all')
+  })
+})
+
+describe('probeConnectionProfile — connection-only tool at startup', () => {
+  it.each([
+    // A plain or project key would answer 403 on every start: never probe it.
+    { name: 'plain key', self: selfDto({ namedAccount: false }), probed: false },
+    { name: 'project key of a named account', self: selfDto({ namedAccount: true, projectId: 'p1' }), probed: false },
+    { name: 'named account key', self: selfDto({ namedAccount: true }), probed: true },
+    { name: 'key on a server that predates the field', self: selfDto({}), probed: true },
+  ])('probes the profile only when the key can have one ($name)', async ({ self, probed }) => {
+    const authorization = await resolveEffectiveAuthorization({ getApiKeySelf: vi.fn().mockResolvedValue(self) }, 'all')
+    const getMcpProfile = vi.fn().mockResolvedValue({})
+    expect(await probeConnectionProfile({ getMcpProfile }, authorization)).toBe(probed)
+    expect(getMcpProfile).toHaveBeenCalledTimes(probed ? 1 : 0)
   })
 })

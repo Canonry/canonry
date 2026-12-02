@@ -76,12 +76,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   const updateNotice = options.scope === 'stored-only'
     ? { refresh: async () => undefined, get: () => null }
     : createUpdateNoticeSource(client)
-  const [authorization, connectionProfile] = await Promise.all([
+  const [authorization] = await Promise.all([
     resolveEffectiveAuthorization(client, options.scope),
-    // Probe the public read: unbound keys and unconfigured hosts have no profile.
-    client.getMcpProfile().then(() => true, () => false),
     updateNotice.refresh(),
   ])
+  const connectionProfile = await probeConnectionProfile(client, authorization)
   serveStdio(() => createCanonryMcpServer({
     ...authorization,
     connectionProfile,
@@ -111,25 +110,51 @@ export async function resolveEffectiveScope(
   return (await resolveEffectiveAuthorization(client, flagScope)).scope
 }
 
+export interface EffectiveAuthorization {
+  scope: CanonryMcpScope
+  credentialScopes?: readonly string[]
+  operator: boolean
+  /** False when `/keys/self` proved the key can have no connection profile; absent when unknown. */
+  profileEligible?: boolean
+}
+
 export async function resolveEffectiveAuthorization(
   client: Pick<ApiClient, 'getApiKeySelf'>,
   flagScope: CanonryMcpScope,
-): Promise<{ scope: CanonryMcpScope; credentialScopes?: readonly string[]; operator: boolean }> {
+): Promise<EffectiveAuthorization> {
   try {
     const self = await client.getApiKeySelf()
+    // A profile needs a named account on an instance-wide key. An older
+    // server omits `namedAccount`, so eligibility stays unknown there.
+    const profileEligible = self.namedAccount === undefined ? undefined : self.namedAccount && self.projectId === null
+    const known = profileEligible === undefined ? {} : { profileEligible }
     // Compute from `scopes` (the source of truth the server itself derives
     // `readOnly` from) so detection works even if a response omits the flag.
     if (isReadOnlyKey(self.scopes)) {
       process.stderr.write(
         'canonry-mcp: configured API key is read-only — restricting to read tools.\n',
       )
-      return { scope: flagScope === 'stored-only' ? 'stored-only' : 'read-only', credentialScopes: self.scopes, operator: self.operator === true }
+      return { scope: flagScope === 'stored-only' ? 'stored-only' : 'read-only', credentialScopes: self.scopes, operator: self.operator === true, ...known }
     }
-    return { scope: flagScope, credentialScopes: self.scopes, operator: self.operator === true }
+    return { scope: flagScope, credentialScopes: self.scopes, operator: self.operator === true, ...known }
   } catch {
     // Best-effort detection — fall back to the requested scope.
   }
   return { scope: flagScope, operator: false }
+}
+
+/**
+ * Whether to advertise the connection profile tool. Only a key that acts for a
+ * named account can read a profile, so a key `/keys/self` proved ineligible is
+ * not probed: the probe would earn a 403 on every start. Unknown eligibility
+ * (an older server) keeps the probe.
+ */
+export async function probeConnectionProfile(
+  client: Pick<ApiClient, 'getMcpProfile'>,
+  authorization: Pick<EffectiveAuthorization, 'profileEligible'>,
+): Promise<boolean> {
+  if (authorization.profileEligible === false) return false
+  return client.getMcpProfile().then(() => true, () => false)
 }
 
 export function parseCliOptions(

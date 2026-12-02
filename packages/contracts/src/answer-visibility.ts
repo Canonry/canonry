@@ -1,5 +1,5 @@
 import { answerProseForMentions } from './answer-prose.js'
-import { brandKeyFromText, compileBrandAliases, matchedAliasKeys } from './brand-matching.js'
+import { brandKeyFromText, compileBrandAliases, matchedAliasKeys, type BrandAliasMatcher } from './brand-matching.js'
 import type { MentionState, VisibilityState } from './run.js'
 import {
   brandLabelFromDomain,
@@ -40,6 +40,104 @@ export interface AnswerMentionResult {
 }
 
 /**
+ * Approved project/brand identities compiled once so many answers can be
+ * matched without re-segmenting the same aliases and domains on every row.
+ */
+export interface AnswerMentionMatcher {
+  match(answerText: string | null | undefined, answerDomains?: readonly string[]): AnswerMentionResult
+}
+
+/**
+ * Compile brand names and owned domains into a reusable prose matcher.
+ * Preserves the exact semantics of `extractAnswerMentions` while compiling
+ * `hostOf`, `brandLabelFromDomain`, `brandKeyFromText`, and `compileBrandAliases`
+ * once per identity set instead of once per answer.
+ */
+export function compileAnswerMentionMatcher(
+  brandNames: readonly string[],
+  domains: readonly string[],
+): AnswerMentionMatcher {
+  const normalizedDomains: Array<{ domain: string; lower: string; brandKey: string }> = []
+  for (const domain of domains) {
+    const normalizedDomain = hostOf(domain)
+    if (!normalizedDomain || !normalizedDomain.includes('.')) continue
+    normalizedDomains.push({
+      domain: normalizedDomain,
+      lower: normalizedDomain.toLowerCase(),
+      brandKey: brandKeyFromText(brandLabelFromDomain(normalizedDomain)),
+    })
+  }
+
+  // ONE segmentation for every approved identity, names and domain labels
+  // together. Asking per term re-walked the whole answer each time, and this
+  // runs over every stored answer of every property.
+  const candidates: Array<{ term: string; lower: string; key: string }> = []
+  for (const brandName of brandNames) {
+    if (!brandName || !brandName.trim()) continue
+    const key = brandKeyFromText(brandName)
+    if (key) candidates.push({ term: brandName, lower: brandName.toLowerCase(), key })
+  }
+  // A domain is operator-approved project identity too. Its registrable brand
+  // label is useful when no display name exists, but only as an exact
+  // presentation-normalized match.
+  for (const domain of domains) {
+    const brand = brandLabelFromDomain(domain)
+    const key = brandKeyFromText(brand)
+    if (key.length >= MIN_DOMAIN_BRAND_KEY_LENGTH) {
+      candidates.push({ term: brand, lower: brand.toLowerCase(), key })
+    }
+  }
+  const aliasMatcher: BrandAliasMatcher | null = candidates.length > 0
+    ? compileBrandAliases(candidates.map(c => c.term))
+    : null
+
+  return {
+    match(answerText, answerDomains) {
+      if (!answerText) return { mentioned: false, matchedTerms: [] }
+      const prose = answerProseForMentions(answerText)
+      const extractedAnswerDomains = answerDomains ?? extractDomainsFromText(prose)
+
+      const matchedDomainTerms = new Set<string>()
+      const domainBrandKeys = new Set<string>()
+      const seenTerms = new Set<string>()
+      const unique: Array<{ term: string; isDomain: boolean; key: string }> = []
+
+      for (const entry of normalizedDomains) {
+        if (!extractedAnswerDomains.some(candidate => hostMatchesDomain(candidate, entry.domain))) continue
+        matchedDomainTerms.add(entry.domain)
+        if (entry.brandKey) domainBrandKeys.add(entry.brandKey)
+        if (!seenTerms.has(entry.lower)) {
+          seenTerms.add(entry.lower)
+          unique.push({ term: entry.domain, isDomain: true, key: entry.brandKey })
+        }
+      }
+
+      if (aliasMatcher !== null) {
+        const hits = matchedAliasKeys(aliasMatcher, prose)
+        // Push in the original order: names before domain labels, which the
+        // dedup below depends on.
+        for (const candidate of candidates) {
+          if (!hits.has(candidate.key)) continue
+          if (seenTerms.has(candidate.lower)) continue
+          seenTerms.add(candidate.lower)
+          unique.push({ term: candidate.term, isDomain: false, key: candidate.key })
+        }
+      }
+
+      // Remove tokens already subsumed by a domain match — e.g. if 'ainyc.ai'
+      // is in matchedTerms, don't also show 'ainyc'.
+      const dedupedFinal: string[] = []
+      for (const entry of unique) {
+        if (entry.isDomain || matchedDomainTerms.has(entry.term) || !domainBrandKeys.has(entry.key)) {
+          dedupedFinal.push(entry.term)
+        }
+      }
+      return { mentioned: dedupedFinal.length > 0, matchedTerms: dedupedFinal }
+    },
+  }
+}
+
+/**
  * Which approved identities the answer's PROSE names.
  *
  * Both halves (owned domains written out, and brand names or domain labels)
@@ -57,73 +155,7 @@ export function extractAnswerMentions(
   answerDomains?: readonly string[],
 ): AnswerMentionResult {
   if (!answerText) return { mentioned: false, matchedTerms: [] }
-  const prose = answerProseForMentions(answerText)
-
-  const matchedTerms: string[] = []
-  const matchedDomainTerms = new Set<string>()
-  const extractedAnswerDomains = answerDomains ?? extractDomainsFromText(prose)
-
-  for (const domain of domains) {
-    const normalizedDomain = hostOf(domain)
-    if (!normalizedDomain || !normalizedDomain.includes('.')) continue
-    if (extractedAnswerDomains.some(candidate => hostMatchesDomain(candidate, normalizedDomain))) {
-      matchedTerms.push(normalizedDomain)
-      matchedDomainTerms.add(normalizedDomain)
-    }
-  }
-
-  // ONE segmentation for every approved identity, names and domain labels
-  // together. Asking per term re-walked the whole answer each time, and this
-  // runs over every stored answer of every property.
-  const candidates: { term: string; key: string }[] = []
-  for (const brandName of brandNames) {
-    if (!brandName || !brandName.trim()) continue
-    const key = brandKeyFromText(brandName)
-    if (key) candidates.push({ term: brandName, key })
-  }
-  // A domain is operator-approved project identity too. Its registrable brand
-  // label is useful when no display name exists, but only as an exact
-  // presentation-normalized match.
-  for (const domain of domains) {
-    const brand = brandLabelFromDomain(domain)
-    const key = brandKeyFromText(brand)
-    if (key.length >= MIN_DOMAIN_BRAND_KEY_LENGTH) candidates.push({ term: brand, key })
-  }
-  if (candidates.length > 0) {
-    const hits = matchedAliasKeys(
-      compileBrandAliases(candidates.map(c => c.term)),
-      prose,
-    )
-    // Push in the original order: names before domain labels, which the
-    // dedup below depends on.
-    for (const candidate of candidates) {
-      if (hits.has(candidate.key)) matchedTerms.push(candidate.term)
-    }
-  }
-
-  // Deduplicate terms that differ only in case, keeping the first spelling (a
-  // display name 'Acme' before its own domain label 'acme'), then remove
-  // tokens already subsumed by a domain match
-  // e.g. if 'ainyc.ai' is in matchedTerms, don't also show 'ainyc'
-  const seenTerms = new Set<string>()
-  const unique = matchedTerms.filter(term => {
-    const folded = term.toLowerCase()
-    if (seenTerms.has(folded)) return false
-    seenTerms.add(folded)
-    return true
-  })
-  const domainBrandKeys = new Set(
-    [...matchedDomainTerms]
-      .map(domain => brandKeyFromText(brandLabelFromDomain(domain)))
-      .filter(Boolean),
-  )
-  const dedupedFinal = unique.filter(term => {
-    if (matchedDomainTerms.has(term)) return true
-    // Drop a matching brand label when the full written domain is already
-    // stronger evidence.
-    return !domainBrandKeys.has(brandKeyFromText(term))
-  })
-  return { mentioned: dedupedFinal.length > 0, matchedTerms: dedupedFinal }
+  return compileAnswerMentionMatcher(brandNames, domains).match(answerText, answerDomains)
 }
 
 export function determineAnswerMentioned(

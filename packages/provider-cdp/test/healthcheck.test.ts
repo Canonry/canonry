@@ -46,7 +46,7 @@ describe('cdpChatgptAdapter.healthcheck', () => {
     expect(result).toEqual({
       ok: false,
       provider: 'cdp:chatgpt',
-      message: 'Chrome not reachable at 127.0.0.1:9333. Ensure Chrome is running with --remote-debugging-port=9333',
+      message: 'Chrome not reachable at 127.0.0.1:9333. Start Chrome with --remote-debugging-port=9333 and --user-data-dir set to a separate profile folder (Chrome 136 and later ignore the port on your everyday profile), then sign in to ChatGPT in that window.',
     })
   })
 })

@@ -1,5 +1,7 @@
 import http, { type IncomingHttpHeaders } from 'node:http'
 import https from 'node:https'
+import { isLocationRedirectStatus, SiteAuditSetupFailureReasons as Reason } from '@canonry/canonry-contracts'
+import { SiteAuditSetupError } from './site-audit-setup-error.js'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_REDIRECTS = 5
@@ -13,7 +15,7 @@ export interface SiteAuditRootTarget {
 
 export type SiteAuditRootResolveTargetResult =
   | { ok: true; target: SiteAuditRootTarget }
-  | { ok: false; message: string }
+  | { ok: false; message: string; unresolved?: true; blocked?: true }
 
 /** Inject the shared SSRF/DNS gate; it must return the address the transport may dial. */
 export type SiteAuditRootResolveTarget = (url: string) => Promise<SiteAuditRootResolveTargetResult>
@@ -76,11 +78,14 @@ export async function resolveSiteAuditRootUrl(
       timeoutMs,
       options.signal,
     )
-    if (!checked.ok) throw new Error(`Site audit root URL rejected: ${checked.message}`)
+    if (!checked.ok) {
+      const reason = checked.unresolved ? Reason.dns : checked.blocked ? Reason.target_rejected : Reason.unknown
+      throw new SiteAuditSetupError(reason, `Site audit root URL rejected: ${checked.message}`)
+    }
 
     const checkedUrl = parseHttpUrl(checked.target.url.href)
     if (checkedUrl.href !== current.href) {
-      throw new Error('Site audit root target resolver returned a different URL than it validated')
+      throw new SiteAuditSetupError(Reason.target_rejected, 'Site audit root target resolver returned a different URL than it validated')
     }
 
     const response = await beforeDeadline(
@@ -89,21 +94,23 @@ export async function resolveSiteAuditRootUrl(
       timeoutMs,
       options.signal,
     )
-    if (!isRedirect(response.status)) {
+    const location = firstHeader(response.headers.location)
+    // A 300 or 304 can be terminal without a Location. The crawl engine
+    // still follows any 3xx WITH a Location, so validate those hops here.
+    if (!isRedirect(response.status) || (!location && !isLocationRedirectStatus(response.status))) {
       return { requestedUrl: requested.href, effectiveUrl: current.href, redirects }
     }
     if (redirects.length >= MAX_REDIRECTS) {
-      throw new Error(`Site audit root has more than ${MAX_REDIRECTS} redirects`)
+      throw new SiteAuditSetupError(Reason.redirect, `Site audit root has more than ${MAX_REDIRECTS} redirects`)
     }
 
-    const location = firstHeader(response.headers.location)
-    if (!location) throw new Error('Site audit root redirect response has no Location header')
+    if (!location) throw new SiteAuditSetupError(Reason.redirect, 'Site audit root redirect response has no Location header')
 
     let next: URL
     try {
       next = parseHttpUrl(new URL(location, current).href)
     } catch {
-      throw new Error('Site audit root redirect has an invalid Location header')
+      throw new SiteAuditSetupError(Reason.redirect, 'Site audit root redirect has an invalid Location header')
     }
     assertAllowedRedirect(current, next)
     redirects.push({ status: response.status, from: current.href, to: next.href })
@@ -116,12 +123,12 @@ function parseHttpUrl(rawUrl: string): URL {
   try {
     url = new URL(rawUrl)
   } catch {
-    throw new Error('Site audit root must be a valid URL')
+    throw new SiteAuditSetupError(Reason.invalid_root, 'Site audit root must be a valid URL')
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('Site audit root must use HTTP or HTTPS')
+    throw new SiteAuditSetupError(Reason.invalid_root, 'Site audit root must use HTTP or HTTPS')
   }
-  if (url.username || url.password) throw new Error('Site audit root must not include credentials')
+  if (url.username || url.password) throw new SiteAuditSetupError(Reason.invalid_root, 'Site audit root must not include credentials')
   url.hash = ''
   return url
 }
@@ -132,11 +139,11 @@ function canonicalHostAlias(hostname: string): string {
 
 function assertAllowedRedirect(current: URL, next: URL): void {
   if (current.protocol === 'https:' && next.protocol === 'http:') {
-    throw new Error('Site audit root redirect would downgrade HTTPS to HTTP')
+    throw new SiteAuditSetupError(Reason.redirect, 'Site audit root redirect would downgrade HTTPS to HTTP')
   }
-  if (current.port !== next.port) throw new Error('Site audit root redirect changes port')
+  if (current.port !== next.port) throw new SiteAuditSetupError(Reason.redirect, 'Site audit root redirect changes port')
   if (canonicalHostAlias(current.hostname) !== canonicalHostAlias(next.hostname)) {
-    throw new Error('Site audit root redirect points outside the approved site')
+    throw new SiteAuditSetupError(Reason.redirect, 'Site audit root redirect points outside the approved site')
   }
 }
 
@@ -150,7 +157,7 @@ function firstHeader(value: string | string[] | undefined): string | undefined {
 
 function remainingTime(deadlineAt: number, timeoutMs: number): number {
   const remaining = deadlineAt - Date.now()
-  if (remaining <= 0) throw new Error(`Site audit root resolution exceeded its ${timeoutMs}ms deadline`)
+  if (remaining <= 0) throw new SiteAuditSetupError(Reason.timeout, `Site audit root resolution exceeded its ${timeoutMs}ms deadline`)
   return remaining
 }
 
@@ -169,7 +176,7 @@ async function beforeDeadline<T>(
       operation(),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(
-          () => reject(new Error(`Site audit root resolution exceeded its ${timeoutMs}ms deadline`)),
+          () => reject(new SiteAuditSetupError(Reason.timeout, `Site audit root resolution exceeded its ${timeoutMs}ms deadline`)),
           remaining,
         )
       }),
@@ -254,7 +261,7 @@ export async function requestPinnedSiteAuditRoot(
       succeed({ status: response.statusCode ?? 0, headers: response.headers })
     })
     const timer = setTimeout(
-      () => request.destroy(new Error(`Site audit root request timed out after ${options.timeoutMs}ms`)),
+      () => request.destroy(new SiteAuditSetupError(Reason.timeout, `Site audit root request timed out after ${options.timeoutMs}ms`)),
       options.timeoutMs,
     )
     if (options.signal) {

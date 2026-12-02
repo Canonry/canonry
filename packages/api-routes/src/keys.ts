@@ -110,7 +110,11 @@ export async function keysRoutes(app: FastifyInstance) {
     if (!row) {
       throw notFound('API key', id)
     }
-    return { ...toApiKeyDto({ ...row, scopes: request.apiKey?.scopes ?? row.scopes }, projectNameById(app.db)), operator: request.operatorAccess === true }
+    return {
+      ...toApiKeyDto({ ...row, scopes: request.apiKey?.scopes ?? row.scopes }, projectNameById(app.db)),
+      operator: request.operatorAccess === true,
+      namedAccount: row.delegatedUserId !== null,
+    }
   })
 
   // Create a key — requires the keys.write scope. Mints a `cnry_…` token,
@@ -147,7 +151,22 @@ export async function keysRoutes(app: FastifyInstance) {
     const keyPrefix = raw.slice(0, 9)
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
+
+    // Scope attenuation: a non-wildcard caller cannot escalate privilege by
+    // minting a wildcard key or granting scopes it does not itself hold.
+    const callerScopes = request.principal?.scopes ?? request.apiKey?.scopes
+    const callerHasWildcard = !callerScopes || callerScopes.includes('*')
+    if (!callerHasWildcard && (!scopes || scopes.length === 0)) {
+      throw forbidden('A narrow API key must specify explicit scopes within its own permissions.')
+    }
     const effectiveScopes = scopes ?? ['*']
+    if (!callerHasWildcard) {
+      const held = new Set(callerScopes)
+      const disallowed = effectiveScopes.filter(scope => scope === '*' || !held.has(scope))
+      if (disallowed.length > 0) {
+        throw forbidden('Cannot create an API key with scopes broader than the authenticating key.')
+      }
+    }
 
     app.db.transaction((tx) => {
       tx.insert(apiKeys).values({
@@ -212,6 +231,17 @@ export async function keysRoutes(app: FastifyInstance) {
     const requesterProjectId = request.apiKey?.projectId
     if (requesterProjectId && row.projectId !== requesterProjectId) {
       throw forbidden('A project-scoped key can only revoke keys scoped to its own project.')
+    }
+
+    // Scope attenuation on revoke: a narrow delegate key cannot revoke a key
+    // that holds broader scopes (such as the install's root `['*']` key).
+    const callerScopes = request.principal?.scopes ?? request.apiKey?.scopes
+    if (callerScopes && !callerScopes.includes('*')) {
+      const held = new Set(callerScopes)
+      const targetScopes = Array.isArray(row.scopes) ? row.scopes : []
+      if (targetScopes.some(scope => scope === '*' || !held.has(scope))) {
+        throw forbidden('Cannot revoke an API key with scopes broader than the authenticating key.')
+      }
     }
 
     // Idempotent: already revoked → return as-is, no second audit entry.

@@ -382,7 +382,16 @@ export function buildOrganicEvidence(
     notProbeRun(),
   )).orderBy(desc(runs.createdAt)).get()
   const snapshots = latest
-    ? db.select().from(querySnapshots).where(eq(querySnapshots.runId, latest.id)).all()
+    ? db
+      .select({
+        provider: querySnapshots.provider,
+        citationState: querySnapshots.citationState,
+        retrievalStatus: querySnapshots.retrievalStatus,
+        answerMentioned: querySnapshots.answerMentioned,
+      })
+      .from(querySnapshots)
+      .where(eq(querySnapshots.runId, latest.id))
+      .all()
     : []
   const completedAt = latest ? latest.finishedAt ?? latest.createdAt : null
   // Mention and citation keep separate bases: an engine that returns no

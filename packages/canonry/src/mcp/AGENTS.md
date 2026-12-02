@@ -74,7 +74,7 @@ re-initialization.
 Research history uses the model catalog's cached-only read; live discovery stays
 out of stored-evidence workflows, including on cold or expired caches.
 
-`canonry_mcp_profile` mirrors `mcp profile` and `GET /mcp/profile`. Its immutable user ID is local to the discovered instance issuer; never identify a person by display name. The endpoint also accepts MCP-audience OAuth tokens without granting general REST access. Advertise the tool only for a verified named connection with instance-wide read access and configured OAuth identity; stdio probes the public profile, and native Aero excludes this connection-only tool.
+`canonry_mcp_profile` mirrors `mcp profile` and `GET /mcp/profile`. Its immutable user ID is local to the discovered instance issuer; never identify a person by display name. The endpoint also accepts MCP-audience OAuth tokens without granting general REST access. Advertise the tool only for a verified named connection with instance-wide read access and configured OAuth identity; stdio probes the public profile only when `/keys/self` leaves it possible (it skips a key with `namedAccount: false` or a project scope, which would answer 403 on every start), and native Aero excludes this connection-only tool.
 
 Reject invalid MCP opening messages before minting internal OAuth keys. A failed initialization must revoke its temporary key and close its transport even if no session ID was registered.
 
@@ -107,6 +107,8 @@ The `connections` help workflow discovers project setup in the `gsc`, `ga`,
 uses the saved Settings key. Cloud Run reuses a credential bound to the exact
 target or returns the dashboard form for private setup. Keep help filtered
 to the caller's catalog and keep account credentials out of agent prompts.
+
+`canonry_gsc_sync` mirrors `google sync --wait`: `POST /google/gsc/sync` only queues the run, so the tool polls `GET /runs/{id}` for up to 10 minutes and returns the finished run, whose `syncSummary` (type `gsc`, written by `executeGscSync` on completion) says what was stored. A failed or unfinished run is the CLI's `GOOGLE_SYNC_FAILED` / `GOOGLE_SYNC_TIMEOUT`. Like the GA4 and Bing syncs, it is a write that built-in Aero keeps.
 
 `canonry dashboard reset-password` has no MCP tool and no API route to classify. It edits the local `config.yaml` and exists for an operator who cannot sign in; reopening first-run setup is a root action on the host. Do not add a tool or a route for it: agents tell the operator to run the CLI.
 

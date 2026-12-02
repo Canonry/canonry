@@ -6,7 +6,7 @@ import { providerDispatchModeSchema, type ProviderDispatchMode } from '@canonry/
 const RUN_TRIGGER_USAGE = 'canonry run trigger <project> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
 const RUN_USAGE = 'canonry run <project|--all> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
 const RUN_FILL_USAGE = 'canonry run fill <run-id> [--provider <name>[,<name>]] [--dry-run] [--wait] [--format json]'
-const RUNS_USAGE = 'canonry runs <project> [--limit <n>] [--kind <kind>] [--exclude-kind <kind>] [--exclude-kinds <kind>[,<kind>]]... [--status <status>] [--since <ISO>] [--format json|jsonl]'
+const RUNS_USAGE = 'canonry runs <project> [--limit <n>] [--kind <kind>] [--exclude-kind <kind>] [--exclude-kinds <kind>[,<kind>]]... [--status <status>] [--since <ISO>] [--until <ISO>] [--format json|jsonl]'
 
 const RUN_LIST_USAGE = RUNS_USAGE.replace('canonry runs', 'canonry run list')
 const RUN_LIST_OPTIONS = {
@@ -16,6 +16,7 @@ const RUN_LIST_OPTIONS = {
   'exclude-kinds': multiStringOption(),
   status: stringOption(),
   since: stringOption(),
+  until: stringOption(),
 }
 
 async function listRunsCommand(input: CliCommandInput): Promise<void> {
@@ -29,6 +30,7 @@ async function listRunsCommand(input: CliCommandInput): Promise<void> {
     excludeKinds: getStringArray(input.values, 'exclude-kinds'),
     status: getString(input.values, 'status'),
     since: getString(input.values, 'since'),
+    until: getString(input.values, 'until'),
   })
 }
 

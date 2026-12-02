@@ -44,3 +44,39 @@ test("createClient preserves the baseUrl path prefix when building request URLs"
     })
   }
 })
+
+test('retries are owned solely by withRetry (no SDK double-retry storm) and fail fast on long Retry-After', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    let calls = 0
+    vi.stubGlobal('fetch', async () => {
+      calls += 1
+      return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': '0' },
+      })
+    })
+    await expect(openaiAdapter.executeTrackedQuery(
+      { query: 'ping', canonicalDomains: [], competitorDomains: [] },
+      { provider: 'openai', apiKey: 'test-key', quotaPolicy },
+    )).rejects.toThrow(/429/)
+    // 1 initial attempt + 3 canonry retries = 4 total (never 3 x 4 = 12).
+    expect(calls).toBe(4)
+
+    calls = 0
+    vi.stubGlobal('fetch', async () => {
+      calls += 1
+      return new Response(JSON.stringify({ error: { message: 'long window' } }), {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'retry-after': '120' },
+      })
+    })
+    await expect(openaiAdapter.executeTrackedQuery(
+      { query: 'ping', canonicalDomains: [], competitorDomains: [] },
+      { provider: 'openai', apiKey: 'test-key', quotaPolicy },
+    )).rejects.toThrow(/429/)
+    expect(calls).toBe(1)
+  } finally {
+    warn.mockRestore()
+  }
+})

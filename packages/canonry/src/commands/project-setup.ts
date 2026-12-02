@@ -4,6 +4,7 @@ import {
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   SetupTrackStates,
   defaultProviderDisplayName,
+  agentReadinessDiagnosticLines,
   providerConnectionName,
   providerFailureRemedy,
   shellQuote,
@@ -72,10 +73,12 @@ function agentReadinessLines(track: AgentReadinessSetupTrack): string[] {
       return [`Finding pages${progress?.pagesFound == null ? '' : ` · ${progress.pagesFound} found`}`]
     }
     case SetupTrackStates.completed:
-    case SetupTrackStates.partial:
-      return [track.result?.score == null
+    case SetupTrackStates.partial: {
+      const score = track.result?.score == null
         ? 'No page was scored.'
-        : `Score ${track.result.score}/100 · ${track.result.pagesScored} ${track.result.pagesScored === 1 ? 'page' : 'pages'} scored`]
+        : `Score ${track.result.score}/100 · ${track.result.pagesScored} ${track.result.pagesScored === 1 ? 'page' : 'pages'} scored`
+      return [score, ...agentReadinessDiagnosticLines(track)]
+    }
     case SetupTrackStates.failed:
       return [`The scan did not finish.${track.error ? ` ${track.error}` : ''}`]
     case SetupTrackStates.cancelled:
