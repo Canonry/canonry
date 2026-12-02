@@ -19,9 +19,12 @@ const request: SeoAdapterRequest = {
   ] },
 }
 const redirect = 'https://www.google.com/goto?url=CAES&gsessionid=x'
+// Position 1 shows no address at all: only its redirect names the site.
+const forumRedirect = 'https://www.google.com/goto?url=CAEF&gsessionid=x'
+const forumPage = 'https://forum.dallas-renters.org/thread/1'
 const organic = [
-  { position: 1, page: 1, link: null, displayedLink: '', redirectLink: redirect, title: 'Forum thread' },
-  { position: 2, page: 1, link: null, displayedLink: 'https://www.rival.com', redirectLink: redirect },
+  { position: 1, page: 1, link: null, displayedLink: '', redirectLink: forumRedirect, title: 'Forum thread' },
+  { position: 2, page: 1, link: null, displayedLink: 'https://www.rival.com', redirectLink: 'https://www.google.com/goto?url=CAER&gsessionid=x' },
   { position: 3, page: 1, link: 'https://www.downtown-rival.com/dallas', displayedLink: 'https://www.downtown-rival.com' },
   { position: 5, page: 1, link: redirect, displayedLink: 'https://www.example.com › dallas' },
   { position: 12, page: 2, link: 'https://blog.example.com/best-dallas', displayedLink: 'https://blog.example.com' },
@@ -36,10 +39,17 @@ function resolvedTo(url: string, status = 200): Response {
     ? Response.json({ url }, { headers: { 'X-Credits-Charged': '0', 'X-Request-ID': 'goto-1' } })
     : new Response('{}', { status })
 }
-/** Answers the search with `search` and each `/goto` lookup with `goto`. */
-function cloro(search: () => Response, goto: () => Response | Promise<Response> = () => resolvedTo(page)) {
-  return vi.fn().mockImplementation((url: string) => Promise.resolve(url.endsWith('/goto') ? goto() : search()))
+/** The forum result resolves to the forum, the site's redirect to `site`. */
+const lookUp = (site: () => Response | Promise<Response> = () => resolvedTo(page)) =>
+  (target: string) => target === forumRedirect ? resolvedTo(forumPage) : site()
+/** Answers the search with `search` and each `/goto` lookup with `goto`, given the redirect it resolves. */
+function cloro(search: () => Response, goto: (redirect: string) => Response | Promise<Response> = lookUp()) {
+  return vi.fn().mockImplementation((url: string, init: RequestInit) =>
+    Promise.resolve(url.endsWith('/goto') ? goto((JSON.parse(init.body as string) as { url: string }).url) : search()))
 }
+/** The redirect each `/goto` lookup resolved, in call order. */
+const lookups = (fetchMock: ReturnType<typeof vi.fn>) => (fetchMock.mock.calls as [string, RequestInit][])
+  .filter(([url]) => url.endsWith('/goto')).map(([url, init]) => [url, (JSON.parse(init.body as string) as { url: string }).url])
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('cloro market rankings', () => {
@@ -47,10 +57,10 @@ describe('cloro market rankings', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createCloroSeoAdapter(credentials)
-    // 3 credits for page 1, 2 for each further page, 2 for sync, 1 for a redirect lookup: 6, 8 and 24 credits.
-    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 10 } })).toEqual({ maxCostMicros: 4_800, catalogRevision: 'cloro-google-sync-2026-11-18' })
-    expect(adapter.estimate(request).maxCostMicros).toBe(6_400)
-    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 100 } }).maxCostMicros).toBe(19_200)
+    // 3 credits for page 1, 2 for each further page, 2 for sync, and 1 for each result's possible redirect lookup: 15, 27 and 123 credits.
+    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 10 } })).toEqual({ maxCostMicros: 12_000, catalogRevision: 'cloro-google-sync-2026-11-18' })
+    expect(adapter.estimate(request).maxCostMicros).toBe(21_600)
+    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 100 } }).maxCostMicros).toBe(98_400)
     expect(adapter.capabilities).toEqual([SeoCapabilities['market-rankings']])
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -86,12 +96,14 @@ describe('cloro market rankings', () => {
     expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, error: null, tasks: [
       { remoteTaskId: 'request-1', statusCode: 200, costMicros: 5_600 },
       { remoteTaskId: 'goto-1', statusCode: 200, costMicros: 0 },
+      { remoteTaskId: 'goto-1', statusCode: 200, costMicros: 0 },
     ] })
-    // Only the site's own redirect is resolved; rivals keep their domain only.
-    const lookups = (fetchMock.mock.calls as [string, RequestInit][]).filter(([url]) => url.endsWith('/goto'))
-    expect(lookups).toHaveLength(1)
-    expect(lookups[0]![0]).toBe('https://api.cloro.dev/v1/monitor/google/goto')
-    expect(JSON.parse(lookups[0]![1].body as string)).toEqual({ url: redirect })
+    // The result with no address is looked up to name its site, and the site's own redirect for its page.
+    // Results that display their site keep it without a lookup, so rivals keep their domain only.
+    expect(lookups(fetchMock)).toEqual([
+      ['https://api.cloro.dev/v1/monitor/google/goto', forumRedirect],
+      ['https://api.cloro.dev/v1/monitor/google/goto', redirect],
+    ])
     const expected = {
       searchText: 'best apartments in Dallas', locationLabel: 'Dallas, Texas, United States', target: domain, searchStatus: 'completed',
       // Position 5 hides its address behind a redirect: the site comes from the displayed link, the page from /goto.
@@ -106,10 +118,10 @@ describe('cloro market rankings', () => {
   })
 
   it('keeps a direct link as the ranking page and reads an absent site as not ranked within the depth', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(organic.filter(item => item.position !== 5))))
+    vi.stubGlobal('fetch', cloro(() => answer(organic.filter(item => item.position !== 5))))
     const ranked = await createCloroSeoAdapter(credentials).execute(request)
     expect(ranked.results.marketRankings[0]).toMatchObject({ rankOrganic: 12, url: 'https://blog.example.com/best-dallas' })
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(organic.filter(item => !item.displayedLink.includes('example.com')))))
+    vi.stubGlobal('fetch', cloro(() => answer(organic.filter(item => !item.displayedLink.includes('example.com')))))
     const absent = await createCloroSeoAdapter(credentials).execute(request)
     expect(absent.outcome).toBe(SeoAdapterOutcomes.completed)
     expect(absent.results.marketRankings[0]).toMatchObject({ searchStatus: 'completed', rankOrganic: null, rankAbsolute: null, url: null, depth: 20 })
@@ -120,10 +132,10 @@ describe('cloro market rankings', () => {
     const firstPage = organic.filter(item => item.page === 1)
     vi.stubGlobal('fetch', cloro(() => answer(firstPage)))
     const found = await createCloroSeoAdapter(credentials).execute(request)
-    expect(found).toMatchObject({ outcome: SeoAdapterOutcomes.partial, error: 'Some SEO provider results could not be collected.', tasks: [{ costMicros: 5_600 }, { costMicros: 0 }] })
+    expect(found).toMatchObject({ outcome: SeoAdapterOutcomes.partial, error: 'Some SEO provider results could not be collected.', tasks: [{ costMicros: 5_600 }, { costMicros: 0 }, { costMicros: 0 }] })
     expect(found.results.marketRankings.map(row => [row.searchStatus, row.rankOrganic, row.depth])).toEqual([['partial', 5, 5], ['partial', 5, 5]])
     // Without the site on page 1, the row is not a top-20 miss: it checked 3 results only.
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(firstPage.filter(item => item.position !== 5))))
+    vi.stubGlobal('fetch', cloro(() => answer(firstPage.filter(item => item.position !== 5))))
     const missing = await createCloroSeoAdapter(credentials).execute(request)
     expect(missing.outcome).toBe(SeoAdapterOutcomes.partial)
     expect(missing.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 3 })
@@ -136,10 +148,10 @@ describe('cloro market rankings', () => {
       ...organic.filter(item => item.page === 1 && item.position !== 5),
       { position: 24, page: 3, link: 'https://www.rival.com/third', displayedLink: 'https://www.rival.com' },
     ]
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(gapped)))
+    vi.stubGlobal('fetch', cloro(() => answer(gapped)))
     const result = await createCloroSeoAdapter(credentials).execute(depth30)
     // Results 4 to 30 are not all proven: page 2 is missing, so the row is partial at depth 3, and cloro's charge stays on the receipt.
-    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.partial, tasks: [{ remoteTaskId: 'request-1', costMicros: 5_600 }] })
+    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.partial, tasks: [{ remoteTaskId: 'request-1', costMicros: 5_600 }, { remoteTaskId: 'goto-1', costMicros: 0 }] })
     expect(result.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 3 })
   })
 
@@ -147,7 +159,7 @@ describe('cloro market rankings', () => {
     // Depth 30: page 1 without the site or a rival, no page 2, and rival.com 24th on page 3.
     const depth30 = { ...request, search: { ...request.search!, depth: 30 } }
     const gapped = [organic[0], { position: 24, page: 3, link: 'https://www.rival.com/third', displayedLink: 'https://www.rival.com' }]
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(gapped)))
+    vi.stubGlobal('fetch', cloro(() => answer(gapped)))
     const { marketRankings } = (await createCloroSeoAdapter(credentials).execute(depth30)).results
     const rows = marketRankings.map(marketRankingRow)
     // The site can rank on page 2, so the rival's rank stays but the order is not known.
@@ -156,6 +168,57 @@ describe('cloro market rankings', () => {
       ['downtown', 1, 'partly-checked', { domain: 'rival.com', rankOrganic: 24 }, false],
     ])
     expect(countMarketRankings(rows)).toMatchObject({ queries: 2, partlyChecked: 2, rivalAhead: 0 })
+  })
+
+  it('stops the checked depth before a result whose site stays unknown', async () => {
+    // Depth 10, page 1 complete: an unreadable #1, then rival.com at #2. The site can own #1.
+    const depth10 = { ...request, search: { ...request.search!, depth: 10 } }
+    const rivalSecond = { position: 2, page: 1, link: 'https://www.rival.com/best', displayedLink: 'https://www.rival.com' }
+    for (const [first, goto] of [
+      // A redirect that does not resolve.
+      [{ position: 1, page: 1, link: null, displayedLink: '', redirectLink: 'https://www.google.com/goto?url=CAEX&gsessionid=x' }, () => resolvedTo('', 502)],
+      // No address and no redirect: nothing to look up.
+      [{ position: 1, page: 1, link: null, displayedLink: '' }, () => resolvedTo(page)],
+    ] as const) {
+      vi.stubGlobal('fetch', cloro(() => answer([first, rivalSecond]), goto))
+      const result = await createCloroSeoAdapter(credentials).execute(depth10)
+      expect(result.outcome).toBe(SeoAdapterOutcomes.partial)
+      const rows = result.results.marketRankings.map(marketRankingRow)
+      expect(rows.map(row => [row.depth, row.outcome, row.topCompetitor, row.rivalAhead, row.rankGap])).toEqual([
+        [0, 'partly-checked', { domain: 'rival.com', rankOrganic: 2 }, false, null],
+        [0, 'partly-checked', { domain: 'rival.com', rankOrganic: 2 }, false, null],
+      ])
+      expect(countMarketRankings(rows)).toMatchObject({ queries: 2, partlyChecked: 2, rivalAhead: 0 })
+    }
+  })
+
+  it('names a hidden result\'s site through its redirect, and reports a proven rival lead from a complete search', async () => {
+    // The unreadable #1 resolves to the site itself: the site ranks first, with that page.
+    const fetchMock = cloro(() => answer(organic), target => resolvedTo(target === forumRedirect ? 'https://www.example.com/dallas/top' : page))
+    vi.stubGlobal('fetch', fetchMock)
+    const first = await createCloroSeoAdapter(credentials).execute(request)
+    expect(first.results.marketRankings[0]).toMatchObject({ searchStatus: 'completed', rankOrganic: 1, url: 'https://www.example.com/dallas/top', depth: 20 })
+    // The lookups run in one round, so the redirect of the site's displayed #5 is looked up beside #1's.
+    expect(lookups(fetchMock).map(([, target]) => target)).toEqual([forumRedirect, redirect])
+    // With #1 a forum, the complete depth-20 search proves rival.com (2nd) ahead of the site (5th) by 3.
+    vi.stubGlobal('fetch', cloro(() => answer(organic)))
+    const rows = (await createCloroSeoAdapter(credentials).execute(request)).results.marketRankings.map(marketRankingRow)
+    expect(rows.map(row => [row.depth, row.rankOrganic, row.rivalAhead, row.rankGap])).toEqual([[20, 5, true, 3], [20, 5, true, 3]])
+    expect(countMarketRankings(rows)).toMatchObject({ queries: 2, page1: 2, rivalAhead: 2 })
+  })
+
+  it('keeps both ranks past a missing page, but no rival lead or gap', async () => {
+    // Depth 30 with page 2 missing: rival.com 24th and the site 27th on page 3. The site can rank on page 2.
+    const depth30 = { ...request, search: { ...request.search!, depth: 30 } }
+    const gapped = [organic[0], organic[2], { position: 24, page: 3, link: 'https://www.rival.com/third', displayedLink: 'https://www.rival.com' },
+      { position: 27, page: 3, link: 'https://www.example.com/third', displayedLink: 'https://www.example.com' }]
+    vi.stubGlobal('fetch', cloro(() => answer(gapped)))
+    const rows = (await createCloroSeoAdapter(credentials).execute(depth30)).results.marketRankings.map(marketRankingRow)
+    expect(rows.map(row => [row.depth, row.rankOrganic, row.topCompetitor, row.rivalAhead, row.rankGap])).toEqual([
+      [3, 27, { domain: 'rival.com', rankOrganic: 24 }, false, null],
+      [3, 27, { domain: 'downtown-rival.com', rankOrganic: 3 }, true, null],
+    ])
+    expect(countMarketRankings(rows)).toMatchObject({ queries: 2, ranks21Plus: 2, rivalAhead: 1 })
   })
 
   it('gives the runner a deadline that covers a whole cloro search', () => {
@@ -169,9 +232,9 @@ describe('cloro market rankings', () => {
       [() => Promise.reject(new TypeError('socket hang up')), { statusCode: null, costMicros: null }],
       [() => resolvedTo(redirect), { statusCode: 200, costMicros: 0 }],
     ] as const) {
-      vi.stubGlobal('fetch', cloro(() => answer(organic), goto))
+      vi.stubGlobal('fetch', cloro(() => answer(organic), lookUp(goto)))
       const result = await createCloroSeoAdapter(credentials).execute(request)
-      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ costMicros: 5_600 }, receipt] })
+      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ costMicros: 5_600 }, { costMicros: 0 }, receipt] })
       expect(result.results.marketRankings[0]).toMatchObject({ rankOrganic: 5, url: null })
     }
   })
@@ -186,13 +249,12 @@ describe('cloro market rankings', () => {
   })
 
   it('records a refusal as free and retries only a throttle', async () => {
-    const fetchMock = vi.fn()
+    const fetchMock = cloro(() => answer(organic))
       .mockResolvedValueOnce(new Response('{}', { status: 429, headers: { 'Retry-After': '0' } }))
-      .mockResolvedValueOnce(answer(organic))
-      .mockResolvedValueOnce(resolvedTo(page))
     vi.stubGlobal('fetch', fetchMock)
     expect((await createCloroSeoAdapter(credentials).execute(request)).outcome).toBe(SeoAdapterOutcomes.completed)
-    expect(fetchMock).toHaveBeenCalledTimes(3)
+    // The throttled search, its retry, and two lookups.
+    expect(fetchMock).toHaveBeenCalledTimes(4)
     for (const status of [400, 401, 403, 500]) {
       const refused = vi.fn().mockResolvedValue(new Response('{"error":"private upstream text"}', { status }))
       vi.stubGlobal('fetch', refused)
@@ -208,7 +270,7 @@ describe('cloro market rankings', () => {
     expect(lost).toMatchObject({ outcome: SeoAdapterOutcomes.unknown, tasks: [{ remoteTaskId: null, statusCode: null, costMicros: null }] })
     vi.stubGlobal('fetch', cloro(() => answer(organic, { 'X-Request-ID': 'request-2' })))
     const unpriced = await createCloroSeoAdapter(credentials).execute(request)
-    expect(unpriced).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ remoteTaskId: 'request-2', costMicros: null }, { remoteTaskId: 'goto-1', costMicros: 0 }] })
+    expect(unpriced).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ remoteTaskId: 'request-2', costMicros: null }, { remoteTaskId: 'goto-1', costMicros: 0 }, { remoteTaskId: 'goto-1', costMicros: 0 }] })
   })
 
   it('sends nothing when the refresh is cancelled first', async () => {

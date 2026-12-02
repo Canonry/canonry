@@ -22,10 +22,12 @@ function searchCredits(depth: number): number {
 }
 
 /**
- * At most one `/v1/monitor/google/goto` call per search, to resolve the target's page address.
- * cloro charges it 0 credits on a paid account; the estimate keeps 1 credit for an unpaid one.
+ * A `/v1/monitor/google/goto` call names the site of a result that has only a Google redirect, or
+ * resolves the target's page address. Each result needs at most one, so a search makes at most
+ * `depth` of them. cloro charges 0 credits for one on a paid account and 1 credit on an unpaid
+ * one, so the estimate keeps 1 credit for each result.
  */
-const REDIRECT_CREDITS = 1
+const LOOKUP_CREDITS_PER_RESULT = 1
 
 /**
  * Where cloro searches from. A Google Ads country criterion (2840 is the United States) is sent
@@ -130,9 +132,29 @@ function organicSites(body: unknown): OrganicSite[] {
   })
   if (organic.length === 0) throw new Error('SEO provider returned no organic results.')
   // A result without a page number is placed on the page its position falls on.
-  const sites = organic.map(item => ({ rank: item.position, page: item.page ?? Math.ceil(item.position / RESULTS_PER_PAGE), ...resultSite(item) }))
-  if (!sites.some(site => site.host)) throw new Error('SEO provider returned no organic result with a known site.')
-  return sites
+  return organic.map(item => ({ rank: item.position, page: item.page ?? Math.ceil(item.position / RESULTS_PER_PAGE), ...resultSite(item) }))
+}
+
+/**
+ * Looks up, through `/goto`, each result within the depth that has only a Google redirect, so
+ * that a hidden link does not hide its site, and the page address of the target's best result
+ * when that is a redirect. The lookups run together, so a search waits for one round of them.
+ * A result whose lookup fails stays without a site, and the checked depth stops before it; a
+ * target page that does not resolve stays without an address. Each lookup is on the receipts.
+ */
+async function lookUpRedirects(auth: CloroCredentials, sites: OrganicSite[], request: SeoAdapterRequest, signal?: AbortSignal): Promise<{ sites: OrganicSite[]; tasks: SeoAdapterReceipt[] }> {
+  const depth = request.search!.depth
+  const best = targetResult(sites, request)
+  const pending = sites.filter(site => site.redirect && !site.url && site.rank <= depth && (!site.host || site === best))
+  const lookups = await Promise.all(pending.map(site => resolveRedirect(auth, site.redirect!, signal)))
+  const found = new Map(pending.map((site, index) => [site, lookups[index]!.url]))
+  return {
+    sites: sites.map(site => {
+      const url = found.get(site)
+      return url ? { ...site, host: site.host ?? normalizeHostname(new URL(url).hostname), url } : site
+    }),
+    tasks: lookups.map(lookup => lookup.task),
+  }
 }
 
 /** The target's best result within the depth, or null when the target does not rank. */
@@ -149,10 +171,12 @@ function hostBelongsTo(host: string, target: SeoTarget): boolean {
 }
 
 /**
- * How deep the results reach. A search that returned results from every requested page checked
- * the requested depth. When any requested page is missing, the search is partial: it checked
- * only as deep as its deepest organic result before the first missing page, so a site that is
- * not in them is not a top-N miss. A later page does not prove the missing one was checked.
+ * How deep the results reach. A search that returned results from every requested page, each
+ * with a known site, checked the requested depth. When any requested page is missing, the search
+ * is partial: it checked only as deep as its deepest organic result before the first missing
+ * page, so a site that is not in them is not a top-N miss. A later page does not prove the
+ * missing one was checked. A result that names no site is a gap too: the site can own it, so the
+ * search checked only the results before it.
  */
 function checkedDepth(sites: OrganicSite[], request: SeoAdapterRequest): { depth: number; partial: boolean } {
   const depth = request.search!.depth
@@ -160,9 +184,11 @@ function checkedDepth(sites: OrganicSite[], request: SeoAdapterRequest): { depth
   const requestedPages = Math.ceil(depth / RESULTS_PER_PAGE)
   let firstMissing = 1
   while (firstMissing <= requestedPages && pages.has(firstMissing)) firstMissing++
-  if (firstMissing > requestedPages) return { depth, partial: false }
-  const covered = sites.filter(site => site.page < firstMissing).map(site => site.rank)
-  return { depth: Math.min(depth, Math.max(0, ...covered)), partial: true }
+  const covered = sites.filter(site => site.page < firstMissing && site.rank <= depth)
+  const firstUnknown = covered.filter(site => !site.host).reduce((first, site) => Math.min(first, site.rank), Number.POSITIVE_INFINITY)
+  if (firstMissing > requestedPages && firstUnknown === Number.POSITIVE_INFINITY) return { depth, partial: false }
+  const known = covered.filter(site => site.rank < firstUnknown).map(site => site.rank)
+  return { depth: Math.min(depth, Math.max(0, ...known)), partial: true }
 }
 
 /**
@@ -170,13 +196,12 @@ function checkedDepth(sites: OrganicSite[], request: SeoAdapterRequest): { depth
  * results across all pages. A set with no organic result, or none that names its site, checked
  * nothing, so it is a failed search and never reads as "not in the top N".
  */
-function marketRankings(sites: OrganicSite[], request: SeoAdapterRequest, collectedAt: string, resolvedUrl: string | null): SeoMarketRanking[] {
+function marketRankings(sites: OrganicSite[], request: SeoAdapterRequest, collectedAt: string): SeoMarketRanking[] {
   const search = request.search!
   const target = request.target!
   const searchText = request.keywords[0]!
   const { depth, partial } = checkedDepth(sites, request)
   const best = targetResult(sites, request)
-  const bestUrl = best?.url ?? resolvedUrl
   const competitorRanks = new Map<string, number>()
   const competitors = new Set(search.markets.flatMap(market => market.competitors))
   for (const { rank, host } of sites) {
@@ -198,7 +223,7 @@ function marketRankings(sites: OrganicSite[], request: SeoAdapterRequest, collec
       ...market.context, searchText, locationLabel: search.locationLabel, target,
       searchStatus: partial ? SeoMarketRankingSearchStatuses.partial : SeoMarketRankingSearchStatuses.completed,
       // cloro gives the organic position only, not a position among all the page's results.
-      rankOrganic: best?.rank ?? null, rankAbsolute: null, url: bestUrl,
+      rankOrganic: best?.rank ?? null, rankAbsolute: null, url: best?.url ?? null,
       depth, competitors: ranked.filter(competitor => tracked.has(competitor.domain)), provenance,
     }
   })
@@ -237,7 +262,7 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
     requestTimeoutMs: REQUEST_DEADLINE_MS,
     estimate(request): SeoAdapterEstimate {
       searchPayload(request)
-      return { maxCostMicros: (searchCredits(request.search!.depth) + REDIRECT_CREDITS) * auth.creditMicros, catalogRevision: 'cloro-google-sync-2026-11-18' }
+      return { maxCostMicros: (searchCredits(request.search!.depth) + LOOKUP_CREDITS_PER_RESULT * request.search!.depth) * auth.creditMicros, catalogRevision: 'cloro-google-sync-2026-11-18' }
     },
     async execute(request, options): Promise<SeoAdapterResult> {
       const payload = searchPayload(request)
@@ -254,10 +279,13 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
           // Keep the charge: cloro billed the search even when it found nothing usable.
           return { outcome: SeoAdapterOutcomes.failed, tasks, results, fetchedAt, error: 'Some SEO provider results could not be collected.' }
         }
-        const best = targetResult(sites, request)
-        const resolved = best && !best.url && best.redirect ? await resolveRedirect(auth, best.redirect, options?.signal) : null
-        if (resolved) tasks.push(resolved.task)
-        results.marketRankings.push(...marketRankings(sites, request, fetchedAt, resolved?.url ?? null))
+        const looked = await lookUpRedirects(auth, sites, request, options?.signal)
+        sites = looked.sites
+        tasks.push(...looked.tasks)
+        if (!sites.some(site => site.host)) {
+          return { outcome: SeoAdapterOutcomes.failed, tasks, results, fetchedAt, error: 'Some SEO provider results could not be collected.' }
+        }
+        results.marketRankings.push(...marketRankings(sites, request, fetchedAt))
         if (checkedDepth(sites, request).partial) {
           return { outcome: SeoAdapterOutcomes.partial, tasks, results, fetchedAt, error: 'Some SEO provider results could not be collected.' }
         }

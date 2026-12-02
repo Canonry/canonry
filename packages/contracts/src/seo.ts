@@ -296,10 +296,10 @@ export type SeoMarketRankingOutcome = z.infer<typeof seoMarketRankingOutcomeSche
 /** One market-rankings row as the list read returns it: the stored row, where it landed, and whether a tracked rival ranks ahead. */
 export const seoMarketRankingRowSchema = seoMarketRankingSchema.extend({
   outcome: seoMarketRankingOutcomeSchema,
-  /** A tracked competitor ranks above the target in these results, or ranks within the checked `depth` while the target is not in it. */
+  /** A tracked competitor ranks within the checked `depth`, and the target ranks lower or is not in it. A rival past the checked depth is never ahead: the target can rank in the results the search did not check. */
   rivalAhead: z.boolean(),
   topCompetitor: seoMarketRankingCompetitorSchema.nullable(),
-  /** Target position minus the best tracked competitor's position; null if either position is unavailable. */
+  /** Target position minus the best tracked competitor's position; null if either position is unavailable or past the checked `depth`. */
   rankGap: z.number().int().nullable(),
 }).strict()
 export type SeoMarketRankingRow = z.infer<typeof seoMarketRankingRowSchema>

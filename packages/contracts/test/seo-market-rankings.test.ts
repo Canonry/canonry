@@ -46,6 +46,19 @@ describe('market-ranking rows', () => {
     expect(row('at the checked depth', null, { ...partial(20), competitors: [{ domain: 'rival.com', rankOrganic: 20 }] }).rivalAhead).toBe(true)
   })
 
+  it('keeps both ranks past the checked depth, but proves no rival lead and no gap from them', () => {
+    // Page 2 did not come back (depth 10): a rival 24th and the site 27th on page 3. The site can rank on page 2.
+    const rival = (rankOrganic: number) => [{ domain: 'rival.com', rankOrganic }]
+    expect(row('both past', 27, { ...partial(10), competitors: rival(24) }))
+      .toMatchObject({ rankOrganic: 27, topCompetitor: { domain: 'rival.com', rankOrganic: 24 }, rivalAhead: false, rankGap: null })
+    // A rival within the checked depth is ahead of a site past it, but the site's real rank, so the gap, is unknown.
+    expect(row('rival within', 27, { ...partial(10), competitors: rival(5) })).toMatchObject({ rivalAhead: true, rankGap: null })
+    // A site within the checked depth and a rival past it: the rival can rank higher on the missing page.
+    expect(row('site within', 3, { ...partial(10), competitors: rival(24) })).toMatchObject({ rivalAhead: false, rankGap: null })
+    // The same ranks from a complete search are a proven lead with its gap.
+    expect(row('complete', 27, { depth: 30, competitors: rival(24) })).toMatchObject({ rivalAhead: true, rankGap: 3 })
+  })
+
   it('reads a partial search without the site as partly checked, and a rank it did return as that rank', () => {
     expect(row('whole', null)).toMatchObject({ searchStatus: 'completed', depth: 50, outcome: 'not-ranked' })
     // Ranks 31-50 were never checked, so the site is partly checked, never "not in the top 50".
@@ -90,6 +103,16 @@ describe('countMarketRankings', () => {
     const rival = (rankOrganic: number) => [{ domain: 'rival.com', rankOrganic }]
     const counts = countMarketRankings([row('past', null, { ...partial(1), competitors: rival(24) }), row('within', null, { ...partial(20), competitors: rival(5) })])
     expect(counts).toMatchObject({ queries: 2, partlyChecked: 2, needsWork: 2, rivalAhead: 1 })
+  })
+
+  it('counts a rival lead only when the checked depth proves the order', () => {
+    const rival = (rankOrganic: number) => [{ domain: 'rival.com', rankOrganic }]
+    const counts = countMarketRankings([
+      row('both past', 27, { ...partial(10), competitors: rival(24) }),
+      row('rival within', 27, { ...partial(10), competitors: rival(5) }),
+      row('complete', 27, { depth: 30, competitors: rival(24) }),
+    ])
+    expect(counts).toMatchObject({ queries: 3, ranks21Plus: 3, rivalAhead: 2 })
   })
 
   it('counts nothing for no rows', () => {

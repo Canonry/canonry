@@ -37,7 +37,7 @@ const MAX_RETRIES = 2
 
 /**
  * How long one search can take from start to end: the search request, the waits before its
- * retries, and one redirect lookup. The runner must not abort it sooner, because cloro can
+ * retries, and one round of redirect lookups, which run together. The runner must not abort it sooner, because cloro can
  * still finish the search and charge it. A longer `Retry-After` wait is cut short, which is safe:
  * the wait follows a refusal, and a refusal costs nothing.
  */
