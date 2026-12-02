@@ -97,6 +97,21 @@ describe('isReadOnlyKey', () => {
     expect(isReadOnlyKey([])).toBe(false)
     expect(isReadOnlyKey(['analytics'])).toBe(false)
   })
+
+  it('is true for a bare embed key: it only ever reads the dashboard bundle', () => {
+    // #1556: `embed` maps to dashboard.read and nothing else, so a key
+    // minted with exactly `['embed']` is read-only — the write gate, the
+    // keys DTO `readOnly` field, and MCP auto-detection all read this.
+    expect(isReadOnlyKey(['embed'])).toBe(true)
+    expect(isReadOnlyKey(['embed', 'users.read'])).toBe(true)
+  })
+
+  it('is false for an embed key carrying a write grant', () => {
+    // `embed.queries.write` lets the key mutate tracked queries, so the
+    // write side still wins — same as any other `*.write` scope.
+    expect(isReadOnlyKey(['embed', 'embed.queries.write'])).toBe(false)
+    expect(isReadOnlyKey(['embed', '*'])).toBe(false)
+  })
 })
 
 describe('capabilitiesForScopes (#817)', () => {
@@ -114,6 +129,15 @@ describe('capabilitiesForScopes (#817)', () => {
 
   it('maps embed to the dashboard bundle only', () => {
     expect([...capabilitiesForScopes(['embed'])]).toEqual(['dashboard.read'])
+  })
+
+  it('keeps a legacy read+embed key on full read (rollout: no forced migration)', () => {
+    // #1556: an existing `['read', 'embed']` key resolves to full read, as
+    // it does today — the bare-`embed` narrowing applies only to keys
+    // minted with exactly `['embed']`, so nothing already issued changes
+    // behavior on rollout.
+    expect([...capabilitiesForScopes(['read', 'embed'])].sort()).toEqual(['analytics.read', 'dashboard.read', 'full.read'])
+    expect(isReadOnlyKey(['read', 'embed'])).toBe(true)
   })
 
   it('nests explicit bundles: a broader bundle includes the narrower ones', () => {
