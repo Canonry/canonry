@@ -6,7 +6,7 @@
  * beside this file; no request reaches cloro.
  */
 import { describe, expect, it } from 'vitest'
-import { deriveCitedDomains, resolveProviderRoute, routeFamiliesOf, type ProviderAdapter } from '@canonry/canonry-contracts'
+import { AmbiguousQueryFailureError, deriveCitedDomains, resolveProviderRoute, routeFamiliesOf, type ProviderAdapter } from '@canonry/canonry-contracts'
 import { AnswerServiceHttpError, createAnswerServiceAdapter } from '../../../src/index.js'
 import { cloroMonitorService } from '../../../src/services/cloro/index.js'
 import type { ConformanceResponse } from '../../conformance.js'
@@ -21,6 +21,7 @@ import {
   cloroError,
   cloroSuccessHeaders,
   geminiBody,
+  metaAiBody,
   REVIEWS_URL,
   SUMMIT_URL,
 } from './fixtures.js'
@@ -50,6 +51,7 @@ describe('cloro monitor request', () => {
     ['gemini', 'monitor/gemini', geminiBody()],
     ['aimode', 'monitor/aimode', aimodeBody()],
     ['bing-aimode', 'monitor/bing/aimode', bingAimodeBody()],
+    ['meta-ai', 'monitor/meta-ai', metaAiBody()],
   ])('sends the unmodified query for %s to /v1/%s with the default country and nothing else', async (profile, product, body) => {
     const { stub, run } = setup([{ headers: cloroSuccessHeaders(), json: body }])
     const raw = await run(profile)
@@ -118,6 +120,19 @@ describe('cloro monitor response', () => {
     expect(raw.evidence?.identity.disclosedModel).toBeNull()
   })
 
+  it('keeps Meta AI pills as explicit citations and its sources as answer support, with no model', async () => {
+    const { run } = setup([{ headers: cloroSuccessHeaders(), json: metaAiBody() }])
+    const raw = await run('meta-ai')
+    expect(raw.evidence?.sources).toEqual([
+      { url: REVIEWS_URL, title: 'Best roofers in Springfield', relationship: 'explicit-citation', rank: null, publishedAt: null, upstreamId: null },
+      { url: ACME_URL, title: 'Roof repair and replacement services', relationship: 'explicit-citation', rank: null, publishedAt: null, upstreamId: null },
+      { url: ACME_URL, title: 'Roof repair and replacement services', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+      { url: REVIEWS_URL, title: 'Best roofers in Springfield', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+      { url: SUMMIT_URL, title: 'Summit Roof Co. projects', relationship: 'answer-support', rank: null, publishedAt: null, upstreamId: null },
+    ])
+    expect(raw.evidence?.identity.disclosedModel).toBeNull()
+  })
+
   // The docs say empty on the mobile-web format; a live response sent `null`.
   it.each([[''], [null]])('records no model when ChatGPT sends %j', async (model) => {
     const { run } = setup([{ headers: cloroSuccessHeaders(), json: chatgptBody({ model }) }])
@@ -150,6 +165,32 @@ describe('cloro monitor errors and retries', () => {
     const error = await run('gemini').catch((caught: unknown) => caught)
     expect((error as AnswerServiceHttpError).status).toBe(500)
     expect(stub.calls).toHaveLength(1)
+  })
+
+  it('reports a Meta AI 500 as ambiguous, with its status, cloro\'s code and the bound of 5 in a row', async () => {
+    const { stub, run } = setup([cloroError(500, 'INTERNAL_SERVER_ERROR', 'Maximum retries exceeded'), { json: metaAiBody() }])
+    const error = await run('meta-ai').catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(AmbiguousQueryFailureError)
+    expect(error).toMatchObject({ upstreamStatus: 500, maxInARow: 5 })
+    expect((error as Error).message).toBe('cloro request failed (HTTP 500): Maximum retries exceeded (INTERNAL_SERVER_ERROR)')
+    expect((error as Error).cause).toBeInstanceOf(AnswerServiceHttpError)
+    expect(stub.calls).toHaveLength(1)
+  })
+
+  it('keeps the usual errors for a Meta AI 503 or 403 and for a 500 on another route', async () => {
+    const meta503 = setup([cloroError(503, 'SERVICE_UNAVAILABLE', 'Busy'), cloroError(503, 'SERVICE_UNAVAILABLE', 'Busy'), cloroError(503, 'SERVICE_UNAVAILABLE', 'Busy'), cloroError(503, 'SERVICE_UNAVAILABLE', 'Busy')])
+    const busy = await meta503.run('meta-ai').catch((caught: unknown) => caught)
+    expect(busy).toBeInstanceOf(AnswerServiceHttpError)
+    expect(busy).not.toBeInstanceOf(AmbiguousQueryFailureError)
+    expect(meta503.stub.calls.length).toBeGreaterThan(1)
+    const meta403 = setup([cloroError(403, 'INSUFFICIENT_CREDITS', 'Insufficient credits')])
+    expect(await meta403.run('meta-ai').catch((caught: unknown) => caught)).not.toBeInstanceOf(AmbiguousQueryFailureError)
+    for (const profile of ['chatgpt', 'gemini', 'aimode', 'bing-aimode']) {
+      const other = setup([cloroError(500, 'INTERNAL_SERVER_ERROR', 'Maximum retries exceeded')])
+      const failure = await other.run(profile).catch((caught: unknown) => caught)
+      expect(failure).toBeInstanceOf(AnswerServiceHttpError)
+      expect(failure).not.toBeInstanceOf(AmbiguousQueryFailureError)
+    }
   })
 })
 
