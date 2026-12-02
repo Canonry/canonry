@@ -164,8 +164,12 @@ export interface ConfigTopicProblem {
 /**
  * The rules a `spec.topics` list must meet on its own and against a query set:
  * names unique (case and spacing ignored), no query under two topics, and,
- * when `trackedQueries` is given, every topic query one of them. Pure, so apply
- * and export check the same rules.
+ * when `trackedQueries` is given, every topic query one of them. Queries match
+ * by `normalizeQueryText`, as `spec.queries` reconciles them, so a query
+ * repeated under one topic, in any case, is one query, as a repeat in
+ * `spec.queries` is: a project tracking "Root canal" and "root canal" exports
+ * both under their topic, and that export applies. Pure, so apply and export
+ * check the same rules.
  */
 export function findConfigTopicProblems(
   topics: ReadonlyArray<{ name: string; queries?: readonly string[] }>,
@@ -174,7 +178,7 @@ export function findConfigTopicProblems(
   const problems: ConfigTopicProblem[] = []
   const tracked = trackedQueries ? new Set(trackedQueries.map(normalizeQueryText)) : null
   const topicByName = new Map<string, string>()
-  const topicByQuery = new Map<string, string>()
+  const topicByQuery = new Map<string, { index: number; name: string }>()
   topics.forEach((topic, topicIndex) => {
     const nameKey = queryTopicNameKey(topic.name)
     const sameName = topicByName.get(nameKey)
@@ -192,11 +196,9 @@ export function findConfigTopicProblems(
       }
       const owner = topicByQuery.get(key)
       if (owner === undefined) {
-        topicByQuery.set(key, topic.name)
-      } else if (queryTopicNameKey(owner) === nameKey) {
-        problems.push({ path, message: `Topic "${topic.name}" lists "${query}" twice` })
-      } else {
-        problems.push({ path, message: `"${query}" is listed under two topics ("${owner}" and "${topic.name}"); a query belongs to at most one` })
+        topicByQuery.set(key, { index: topicIndex, name: topic.name })
+      } else if (owner.index !== topicIndex) {
+        problems.push({ path, message: `"${query}" is listed under two topics ("${owner.name}" and "${topic.name}"); a query belongs to at most one` })
       }
     })
   })

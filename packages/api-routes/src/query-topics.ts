@@ -188,6 +188,13 @@ function invalidBody(error: ZodError, message: string): never {
   })
 }
 
+/** One tracked query whose topic an apply changed; topic names, `null` = Unassigned. */
+export interface ConfigTopicAssignment {
+  query: string
+  from: string | null
+  to: string | null
+}
+
 /**
  * Converge a project's topics on a `spec.topics` list inside the apply
  * transaction, after its queries are in place. Topics match by name (case and
@@ -195,13 +202,22 @@ function invalidBody(error: ZodError, message: string): never {
  * tracked query takes the topic the spec lists it under, or none. A member
  * whose query is not tracked keeps its topic (so it rejoins if the query comes
  * back) unless that topic was deleted. Never touches a `queries` row.
+ *
+ * The list's order is the topics' display order. When the spec lists only
+ * existing topics, in the order they display now, each keeps its stored
+ * `sortOrder` (gaps and ties included), so applying an unchanged export
+ * changes nothing; otherwise every topic takes its position in the list.
+ *
+ * `assignments` lists every tracked query whose topic changed, one per
+ * membership key (the first tracked spelling), counted against membership as
+ * it stood before the apply: a query whose topic the spec deletes counts.
  */
 export function syncConfigTopics(
   tx: Writer,
   project: { id: string; name: string },
   specTopics: readonly ConfigTopic[],
   now: string,
-): { added: string[]; removed: string[]; moved: number } {
+): { added: string[]; removed: string[]; assignments: ConfigTopicAssignment[] } {
   const tracked = readTrackedQueries(tx, project.id)
   const problems = findConfigTopicProblems(specTopics, tracked.map(query => query.query))
   if (problems.length > 0) {
@@ -210,53 +226,76 @@ export function syncConfigTopics(
     })
   }
 
-  const existing = new Map(readTopicRows(tx, project.id).map(row => [row.nameKey, row]))
+  const existingRows = readTopicRows(tx, project.id)
+  const existing = new Map(existingRows.map(row => [row.nameKey, row]))
+  const membershipBefore = readMemberTopicIds(tx, project.id)
+  const topicNameBefore = new Map(existingRows.map(row => [row.id, row.name]))
+
+  const specKeys = specTopics.map(spec => queryTopicNameKey(normalizeQueryTopicName(spec.name)))
+  const listedNow = existingRows.filter(row => specKeys.includes(row.nameKey)).map(row => row.nameKey)
+  const keepSortOrder = listedNow.length === specKeys.length && listedNow.every((key, index) => key === specKeys[index])
+
   const desiredTopicIdByQueryKey = new Map<string, string>()
-  const keptIds = new Set<string>()
+  const topicNameAfter = new Map<string, string>()
   const added: string[] = []
   specTopics.forEach((spec, index) => {
     const name = normalizeQueryTopicName(spec.name)
-    const nameKey = queryTopicNameKey(name)
+    const nameKey = specKeys[index]!
     const description = normalizeQueryTopicDescription(spec.description)
     let id: string
     const row = existing.get(nameKey)
     if (row) {
       id = row.id
-      if (row.name !== name || row.description !== description || row.sortOrder !== index) {
-        tx.update(queryTopics).set({ name, description, sortOrder: index, updatedAt: now }).where(eq(queryTopics.id, row.id)).run()
+      const sortOrder = keepSortOrder ? row.sortOrder : index
+      if (row.name !== name || row.description !== description || row.sortOrder !== sortOrder) {
+        tx.update(queryTopics).set({ name, description, sortOrder, updatedAt: now }).where(eq(queryTopics.id, row.id)).run()
       }
     } else {
       id = crypto.randomUUID()
       tx.insert(queryTopics).values({ id, projectId: project.id, name, nameKey, description, sortOrder: index, createdAt: now, updatedAt: now }).run()
       added.push(name)
     }
-    keptIds.add(id)
+    topicNameAfter.set(id, name)
+    // A query listed twice under one topic, in any case, is one membership.
     for (const query of spec.queries) desiredTopicIdByQueryKey.set(normalizeQueryText(query), id)
   })
 
-  const removedRows = [...existing.values()].filter(row => !keptIds.has(row.id))
+  const removedRows = existingRows.filter(row => !topicNameAfter.has(row.id))
   if (removedRows.length > 0) {
     const removedIds = removedRows.map(row => row.id)
     tx.delete(queryTopicMembers).where(and(eq(queryTopicMembers.projectId, project.id), inArray(queryTopicMembers.topicId, removedIds))).run()
     tx.delete(queryTopics).where(and(eq(queryTopics.projectId, project.id), inArray(queryTopics.id, removedIds))).run()
   }
 
-  const current = readMemberTopicIds(tx, project.id)
-  let moved = 0
-  for (const key of new Set(tracked.map(query => normalizeQueryText(query.query)))) {
+  // Deleting a topic above already returned its members to Unassigned, so
+  // the writes compare against membership now and the count against before.
+  const membershipNow = readMemberTopicIds(tx, project.id)
+  const assignments: ConfigTopicAssignment[] = []
+  const seen = new Set<string>()
+  for (const query of tracked) {
+    const key = normalizeQueryText(query.query)
+    if (seen.has(key)) continue
+    seen.add(key)
     const desired = desiredTopicIdByQueryKey.get(key)
-    const actual = current.get(key)
-    if (desired === actual) continue
-    moved += 1
-    if (desired === undefined) {
-      tx.delete(queryTopicMembers).where(and(eq(queryTopicMembers.projectId, project.id), eq(queryTopicMembers.queryKey, key))).run()
-    } else {
-      tx.insert(queryTopicMembers).values({ projectId: project.id, queryKey: key, topicId: desired, createdAt: now })
-        .onConflictDoUpdate({ target: [queryTopicMembers.projectId, queryTopicMembers.queryKey], set: { topicId: desired, createdAt: now } })
-        .run()
+    if (desired !== membershipNow.get(key)) {
+      if (desired === undefined) {
+        tx.delete(queryTopicMembers).where(and(eq(queryTopicMembers.projectId, project.id), eq(queryTopicMembers.queryKey, key))).run()
+      } else {
+        tx.insert(queryTopicMembers).values({ projectId: project.id, queryKey: key, topicId: desired, createdAt: now })
+          .onConflictDoUpdate({ target: [queryTopicMembers.projectId, queryTopicMembers.queryKey], set: { topicId: desired, createdAt: now } })
+          .run()
+      }
+    }
+    const before = membershipBefore.get(key)
+    if (desired !== before) {
+      assignments.push({
+        query: query.query,
+        from: before === undefined ? null : topicNameBefore.get(before) ?? null,
+        to: desired === undefined ? null : topicNameAfter.get(desired) ?? null,
+      })
     }
   }
-  return { added, removed: removedRows.map(row => row.name), moved }
+  return { added, removed: removedRows.map(row => row.name), assignments }
 }
 
 export async function queryTopicRoutes(app: FastifyInstance) {

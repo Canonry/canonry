@@ -370,7 +370,13 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           actor: 'api',
           action: 'query-topics.replaced',
           entityType: 'query-topic',
-          diff: { topics: specTopics.map(topic => topic.name), added: topicSync.added, removed: topicSync.removed, queriesMoved: topicSync.moved },
+          diff: {
+            topics: specTopics.map(topic => topic.name),
+            added: topicSync.added,
+            removed: topicSync.removed,
+            queriesMoved: topicSync.assignments.length,
+            assignments: topicSync.assignments,
+          },
         })
       }
 

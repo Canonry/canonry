@@ -682,7 +682,7 @@ cnry competitor suggest <project> --window 30d --min-answers 3 --query-class non
 
 ### Query topics
 
-Group tracked queries into topics you choose ("Mental health", "Primary care") and read mention and citation rates per topic with `cnry visibility-stats --by topic`. Topics are manual: nothing assigns one automatically. A query belongs to at most one topic; the rest read as Unassigned. Simple projects only, legacy v1 portfolios included: an Advanced portfolio (an active v2 plan) refuses topic writes and by-topic reads (it can still list and delete topics). A query removed and added back in another case keeps its topic and its history.
+Group tracked queries into topics you choose ("Mental health", "Primary care") and read mention and citation rates per topic with `cnry visibility-stats --by topic`. Topics are manual: nothing assigns one automatically. A query belongs to at most one topic; the rest read as Unassigned. Simple projects only, legacy v1 portfolios included: an Advanced portfolio (an active v2 plan) refuses topic writes and by-topic reads (it can still list and delete topics). A query removed and added back in another case keeps its topic and its history; two tracked queries that differ only in case each keep their own history.
 
 ```bash
 cnry topics create <project> "Mental health" --description "Therapy and anxiety queries"
@@ -697,7 +697,7 @@ cnry topics delete <project> "Behavioral health"               # its queries ret
 - A topic argument is the topic's name (case and spacing ignored) or its id. "Unassigned" is reserved.
 - Membership follows the query's text (`normalizeQueryText`), so a query you remove and add back keeps its topic. Topic changes never touch a query row or its history.
 - An untracked query is refused: add it with `cnry query add` first.
-- In `canonry.yaml`, `spec.topics: [{ name, description?, queries: [...] }]` is declarative when present (topics not listed are deleted, tracked queries not listed are Unassigned) and leaves topics alone when absent. A query listed under two topics, or a topic query that is not in the project's queries, fails the apply. `cnry apply --dry-run` lists topic changes. `cnry export` writes `spec.topics` when the project has topics.
+- In `canonry.yaml`, `spec.topics: [{ name, description?, queries: [...] }]` is declarative when present (topics not listed are deleted, tracked queries not listed are Unassigned) and leaves topics alone when absent. Topic queries match tracked queries with case ignored, so a query repeated under one topic counts once. A query listed under two topics, or a topic query that is not in the project's queries, fails the apply. The list order is the topics' order: an unchanged `cnry export` applies with no change, and reordering the list reorders the topics. `cnry apply --dry-run` lists topic changes. `cnry export` writes `spec.topics` when the project has topics.
 
 MCP: `canonry_topics_list` (read); `canonry_topics_create`, `canonry_topics_update`, `canonry_topics_delete`, `canonry_topics_assign` (writes, `topic: null` unassigns); by-topic rates through `canonry_visibility_stats` with `groupBy: "topic"`.
 

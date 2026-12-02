@@ -69,16 +69,32 @@ describe('findConfigTopicProblems', () => {
     ], tracked)).toEqual([])
   })
 
-  it('reports a query that is not tracked, a query under two topics, a repeated query and a repeated name, each with its path', () => {
+  it('reports a query that is not tracked, a query under two topics and a repeated name, each with its path', () => {
     expect(findConfigTopicProblems([
       { name: 'Mental health', queries: ['best therapist near me', 'root canal', 'Best therapist near me'] },
       { name: 'MENTAL  HEALTH', queries: [] },
       { name: 'Urgent', queries: ['best therapist near me'] },
     ], tracked)).toEqual([
       { path: ['topics', 0, 'queries', 1], message: 'Topic "Mental health" lists "root canal", which is not one of the project\'s queries' },
-      { path: ['topics', 0, 'queries', 2], message: 'Topic "Mental health" lists "Best therapist near me" twice' },
       { path: ['topics', 1, 'name'], message: 'Topic "MENTAL  HEALTH" is listed twice (as "Mental health" too)' },
       { path: ['topics', 2, 'queries', 0], message: '"best therapist near me" is listed under two topics ("Mental health" and "Urgent"); a query belongs to at most one' },
+    ])
+  })
+
+  it('reads a query repeated under one topic, in any case, as one query, as spec.queries does', () => {
+    // A project can track "Root canal" and "root canal" at once (the queries
+    // table is unique on the exact text); its export lists both under their
+    // topic, and that list must apply.
+    const caseVariants = ['Root canal', 'root canal', 'emergency dentist']
+    expect(findConfigTopicProblems([
+      { name: 'Restorative', queries: ['Root canal', 'root canal', 'ROOT CANAL ', 'root canal'] },
+      { name: 'Urgent', queries: ['emergency dentist'] },
+    ], caseVariants)).toEqual([])
+    expect(findConfigTopicProblems([
+      { name: 'Restorative', queries: ['Root canal'] },
+      { name: 'Urgent', queries: ['root canal'] },
+    ], caseVariants)).toEqual([
+      { path: ['topics', 1, 'queries', 0], message: '"root canal" is listed under two topics ("Restorative" and "Urgent"); a query belongs to at most one' },
     ])
   })
 

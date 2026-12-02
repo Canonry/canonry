@@ -9,11 +9,15 @@ import { apiRoutes } from '../src/index.js'
 import { buildQueryAttribution, resolveCurrentQuery } from '../src/visibility-attribution.js'
 
 /**
- * A query removed and added back in another case is the same query: the
- * catalog dedups by `normalizeQueryText`, and topic membership is keyed on
- * it. The answers asked before the removal lost their `query_id` with the old
- * row and keep the old spelling; every history read must still attribute
- * them to the current query.
+ * A query removed and added back in another case is the same query: topic
+ * membership is keyed by `normalizeQueryText`. The answers asked before the
+ * removal lost their `query_id` with the old row and keep the old spelling;
+ * every history read must still attribute them to the current query.
+ *
+ * A project can also track two spellings at once ("Root canal" and "root
+ * canal": the queries table is unique on the exact text). An answer stored
+ * under either keeps to the query with exactly its text, and an answer whose
+ * text matches both only with case ignored is attributed to neither.
  */
 
 describe('resolveCurrentQuery', () => {
@@ -29,6 +33,18 @@ describe('resolveCurrentQuery', () => {
     expect(resolveCurrentQuery(attribution, { queryId: 'q-other', queryText: 'Annual Physical Cost' })?.id).toBe('q-other')
     expect(resolveCurrentQuery(attribution, { queryId: null, queryText: 'annual physical costs' })).toBeUndefined()
     expect(resolveCurrentQuery(attribution, { queryId: null, queryText: null })).toBeUndefined()
+  })
+
+  it('keeps an answer with the query of exactly its text when two tracked queries differ only in case', () => {
+    const twoSpellings = buildQueryAttribution([{ id: 'q-upper', query: 'Root canal' }, { id: 'q-lower', query: 'root canal' }])
+    expect(resolveCurrentQuery(twoSpellings, { queryId: null, queryText: 'Root canal' })?.id).toBe('q-upper')
+    expect(resolveCurrentQuery(twoSpellings, { queryId: null, queryText: 'root canal' })?.id).toBe('q-lower')
+    // Matches both with case ignored: neither query takes it.
+    expect(resolveCurrentQuery(twoSpellings, { queryId: null, queryText: 'ROOT CANAL' })).toBeUndefined()
+    expect(resolveCurrentQuery(twoSpellings, { queryId: null, queryText: ' root canal' })).toBeUndefined()
+    // A query_id that is no longer tracked falls back to the text like a missing one.
+    expect(resolveCurrentQuery(twoSpellings, { queryId: 'q-gone', queryText: 'root canal' })?.id).toBe('q-lower')
+    expect(resolveCurrentQuery(twoSpellings, { queryId: 'q-upper', queryText: 'root canal' })?.id).toBe('q-upper')
   })
 })
 
@@ -70,6 +86,26 @@ describe('GET /projects/:name/timeline after a case-only re-add', () => {
     expect(body).toHaveLength(1)
     expect(body[0]!.query).toBe('annual physical cost')
     expect(body[0]!.runs.map(entry => entry.runId).sort()).toEqual([before, after].sort())
+
+    // Track a second spelling of another query: each spelling keeps its own
+    // detached answers, and one that matches both only by case is in neither.
+    const upperId = crypto.randomUUID()
+    const lowerId = crypto.randomUUID()
+    db.insert(queriesTable).values({ id: upperId, projectId, query: 'Root canal', createdAt: '2026-06-05T00:00:00.000Z' }).run()
+    db.insert(queriesTable).values({ id: lowerId, projectId, query: 'root canal', createdAt: '2026-06-05T00:00:00.000Z' }).run()
+    const upperRun = run('2026-06-02T10:00:00.000Z')
+    snapshot(upperRun, '2026-06-02T10:05:00.000Z', null, 'Root canal')
+    const lowerRun = run('2026-06-03T10:00:00.000Z')
+    snapshot(lowerRun, '2026-06-03T10:05:00.000Z', null, 'root canal')
+    const ambiguousRun = run('2026-06-04T10:00:00.000Z')
+    snapshot(ambiguousRun, '2026-06-04T10:05:00.000Z', null, 'ROOT CANAL')
+
+    const both = (await app.inject({ method: 'GET', url: '/api/v1/projects/case-readd/timeline' })).json() as Array<{ query: string; runs: Array<{ runId: string }> }>
+    const runsOf = (query: string) => both.find(entry => entry.query === query)!.runs.map(entry => entry.runId)
+    expect(both.map(entry => entry.query).sort()).toEqual(['Root canal', 'annual physical cost', 'root canal'].sort())
+    expect(runsOf('Root canal')).toEqual([upperRun])
+    expect(runsOf('root canal')).toEqual([lowerRun])
+    expect(both.flatMap(entry => entry.runs.map(r => r.runId))).not.toContain(ambiguousRun)
     await app.close()
   })
 })

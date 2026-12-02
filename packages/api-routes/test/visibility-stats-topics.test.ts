@@ -18,8 +18,11 @@ import { apiRoutes } from '../src/index.js'
  * query row was replaced (`query_id` NULL, text still tracked), a row whose
  * query was removed and added back in another case (`query_id` NULL, the old
  * spelling), a row of a retired query, three locations, a probe run, a failed
- * run and a run of another kind. The recomputation reads those rows with plain SQL and applies
- * the rules by hand; it shares no code with the route.
+ * run and a run of another kind. Two tracked queries differ only in case
+ * ("Root canal" and "root canal"), with detached answers under each spelling
+ * and one under a third spelling that matches both. The recomputation reads
+ * those rows with plain SQL and applies the rules by hand; it shares no code
+ * with the route.
  */
 
 const BRAND = 'Northwind Clinic'
@@ -30,6 +33,9 @@ const Q = {
   physical: 'annual physical cost',
   urgent: 'urgent care open now',
   brandedHours: 'Northwind Clinic hours',
+  // Tracked at once: the queries table is unique on the exact text.
+  rootCanalUpper: 'Root canal',
+  rootCanalLower: 'root canal',
 } as const
 type QueryKey = keyof typeof Q
 
@@ -41,6 +47,8 @@ const CLASS: Record<QueryKey, 'branded' | 'non-brand'> = {
   physical: 'non-brand',
   urgent: 'non-brand',
   brandedHours: 'branded',
+  rootCanalUpper: 'non-brand',
+  rootCanalLower: 'non-brand',
 }
 
 interface Ctx {
@@ -120,6 +128,10 @@ function seedHistory(): void {
     { query: 'physical', provider: 'gemini', citation: 'not-cited', mentioned: null, retrievalStatus: null },
     { query: 'urgent', provider: 'openai', citation: 'cited', mentioned: 0 },
     { query: 'brandedHours', provider: 'gemini', citation: 'cited', mentioned: 1 },
+    // Detached answers under each of two tracked spellings: each stays with
+    // the query of exactly its text, never with the other spelling.
+    { query: 'rootCanalUpper', detached: true, provider: 'openai', citation: 'cited', mentioned: 1 },
+    { query: 'rootCanalLower', detached: true, provider: 'gemini', citation: 'not-cited', mentioned: 0 },
     // Asked before the query was removed and added back in lower case: no
     // query_id and the old spelling. It is the same query, so it stays in the
     // query's topic, which is keyed by normalized text too.
@@ -135,6 +147,11 @@ function seedHistory(): void {
     { query: 'physical', provider: 'openai', citation: 'cited', mentioned: 1 },
     { query: 'urgent', provider: 'gemini', citation: 'not-cited', mentioned: null },
     { query: 'brandedHours', provider: 'openai', citation: 'not-cited', mentioned: 0 },
+    { query: 'rootCanalUpper', detached: true, provider: 'local', citation: 'not-measured', retrievalStatus: 'not-applicable', mentioned: 1 },
+    { query: 'rootCanalLower', provider: 'openai', citation: 'cited', mentioned: null },
+    // A third spelling matches both tracked spellings with case ignored and
+    // exactly neither: attributed to no query, so in no read.
+    { query: { text: 'ROOT CANAL' }, provider: 'openai', citation: 'cited', mentioned: 1 },
     // A query no longer tracked: in no read.
     { query: { text: 'retired query' }, provider: 'openai', citation: 'cited', mentioned: 1 },
   ] satisfies StoredAnswer[]) insertAnswer(r2, '2026-06-08T10:05:00.000Z', answer)
@@ -160,7 +177,8 @@ async function setUpTopics(): Promise<void> {
     expect((await call('POST', '/topics', { name })).status).toBe(201)
   }
   expect((await call('PUT', '/topic-assignments', { topic: 'Mental health', queries: [Q.therapist, Q.anxiety.toUpperCase(), Q.brandedTherapy] })).status).toBe(200)
-  expect((await call('PUT', '/topic-assignments', { topic: 'primary care', queries: [Q.physical] })).status).toBe(200)
+  // One membership holds both spellings: it is keyed by normalized text.
+  expect((await call('PUT', '/topic-assignments', { topic: 'primary care', queries: [Q.physical, 'ROOT CANAL'] })).status).toBe(200)
 }
 
 // ── the recomputation by hand ───────────────────────────────────────────────
@@ -173,8 +191,9 @@ const emptyTally = (): Tally => ({ total: 0, checked: 0, mentioned: 0, cited: 0,
 /**
  * Every stored answer the per-query read counts, with the query it belongs to:
  * answer-visibility runs that completed (fully or partly) and are not probes;
- * attributed by `query_id`, else by the text of a tracked query, trimmed and
- * lowercased (the catalog's identity for one query).
+ * attributed by `query_id`, else to the tracked query with exactly its text,
+ * else to the one tracked query whose text matches it trimmed and lowercased.
+ * An answer two tracked queries match that way belongs to neither.
  */
 function storedAnswersByQuery(): Array<{ key: QueryKey; row: RawRow }> {
   const rows = ctx.db.all(sql`SELECT s.run_id, s.query_id, s.query_text, s.provider, s.citation_state, s.retrieval_status, s.answer_mentioned
@@ -185,8 +204,9 @@ function storedAnswersByQuery(): Array<{ key: QueryKey; row: RawRow }> {
   return rows.flatMap((row) => {
     const byId = tracked.find(query => query.id === row.query_id)
     const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
-    const byText = row.query_text === null ? undefined : tracked.find(query => same(query.query, row.query_text!))
-    const owner = byId ?? byText
+    const exact = row.query_text === null ? undefined : tracked.find(query => query.query === row.query_text)
+    const caseIgnored = row.query_text === null ? [] : tracked.filter(query => same(query.query, row.query_text!))
+    const owner = byId ?? exact ?? (caseIgnored.length === 1 ? caseIgnored[0] : undefined)
     return owner ? [{ key: keyOf(owner.query), row }] : []
   })
 }
@@ -255,6 +275,7 @@ describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
   const TOPIC_OF: Record<QueryKey, string> = {
     therapist: 'Mental health', anxiety: 'Mental health', brandedTherapy: 'Mental health',
     physical: 'Primary care', urgent: 'Unassigned', brandedHours: 'Unassigned',
+    rootCanalUpper: 'Primary care', rootCanalLower: 'Primary care',
   }
 
   it('matches a recomputation by hand from the stored rows, overall and per engine (non-brand by default)', async () => {
@@ -284,9 +305,29 @@ describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
       mentionRate: roundRatio(5 / 7, RatioUnits.fraction), citedRate: roundRatio(3 / 7, RatioUnits.fraction),
       firstObserved: '2026-06-01T10:05:00.000Z', lastObserved: '2026-06-08T10:05:00.000Z',
     })
-    // Primary care counts the answer stored under the query's old spelling: 4 answers, not 3.
-    expect(stats.byTopic!.rows[1]).toMatchObject({ queryCount: 1, otherClassQueryCount: 0, total: 4, checked: 3, mentioned: 2, cited: 2, citationMeasured: 4, mentionRate: roundRatio(2 / 3, RatioUnits.fraction), citedRate: 0.5 })
+    // Primary care: the physical query's 4 answers (one stored under its old
+    // spelling) and 2 under each root canal spelling; the answer under a third
+    // spelling, which matches both, is not counted.
+    expect(stats.byTopic!.rows[1]).toMatchObject({ queryCount: 3, otherClassQueryCount: 0, total: 8, checked: 6, mentioned: 4, cited: 4, citationMeasured: 7, citationNotMeasured: 1, mentionRate: roundRatio(4 / 6, RatioUnits.fraction), citedRate: roundRatio(4 / 7, RatioUnits.fraction) })
     expect(stats.byTopic!.rows[2]).toMatchObject({ topicId: null, queryCount: 1, otherClassQueryCount: 1, total: 2, checked: 1, mentioned: 0, cited: 1, citationMeasured: 2, mentionRate: 0, citedRate: 0.5 })
+  })
+
+  it('keeps each detached answer with the query of exactly its text when two tracked queries differ only in case', async () => {
+    await setUpTopics()
+    const stats = (await call('GET', '/visibility-stats?groupBy=topic')).body as VisibilityStatsDto
+    const row = (query: string) => {
+      const found = stats.queries.find(entry => entry.query === query)!
+      return { total: found.total, checked: found.checked, mentioned: found.mentioned, cited: found.cited, citationNotMeasured: found.citationNotMeasured, mentionRate: found.mentionRate, citedRate: found.citedRate }
+    }
+    expect(row('Root canal')).toEqual({ total: 2, checked: 2, mentioned: 2, cited: 1, citationNotMeasured: 1, mentionRate: 1, citedRate: 1 })
+    expect(row('root canal')).toEqual({ total: 2, checked: 1, mentioned: 0, cited: 1, citationNotMeasured: 0, mentionRate: 0, citedRate: 0.5 })
+    // Both stored rows under the shared key are in one topic, as listed.
+    const list = (await call('GET', '/topics')).body as { topics: QueryTopicDto[] }
+    expect(list.topics[1]).toMatchObject({ name: 'Primary care', queries: [Q.physical, 'root canal', 'Root canal'] })
+    // The ROOT CANAL answer is in no read: the totals hold every attributed answer and nothing else.
+    const attributed = storedAnswersByQuery()
+    expect(attributed.some(({ row: stored }) => stored.query_text === 'ROOT CANAL')).toBe(false)
+    expect(stats.totals.total).toBe(attributed.length)
   })
 
   it('partitions the class: the rows add up to byQueryClass, and each row to its queries\' own rows', async () => {
@@ -319,7 +360,7 @@ describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
     expect(countsOf(unassigned!)).toEqual(expectedRow(expected.get('Unassigned')!.tally))
     expect(mental).toMatchObject({ queryCount: 1, otherClassQueryCount: 2, total: 2, mentioned: 2, checked: 2, mentionRate: 1 })
     // A topic with no query in the class reads as no data, never as 0%.
-    expect(primary).toMatchObject({ queryCount: 0, otherClassQueryCount: 1, total: 0, mentionRate: null, citedRate: null, firstObserved: null, lastObserved: null, providers: [] })
+    expect(primary).toMatchObject({ queryCount: 0, otherClassQueryCount: 3, total: 0, mentionRate: null, citedRate: null, firstObserved: null, lastObserved: null, providers: [] })
     // The non-brand figures are unchanged by asking for branded.
     const nonBrand = (await call('GET', '/visibility-stats?groupBy=topic')).body as VisibilityStatsDto
     expect(nonBrand.byTopic!.rows[0]!.mentionRate).toBe(roundRatio(5 / 7, RatioUnits.fraction))
@@ -333,7 +374,9 @@ describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
     const expected = recompute(moved, 'non-brand')
     expect(countsOf(stats.byTopic!.rows[0]!)).toEqual(expectedRow(expected.get('Mental health')!.tally))
     expect(stats.byTopic!.rows[0]!.queryCount).toBe(3)
-    expect(stats.byTopic!.rows[1]).toMatchObject({ name: 'Primary care', queryCount: 0, total: 0, mentionRate: null })
+    // Primary care keeps only the root canal spellings and their answers.
+    expect(stats.byTopic!.rows[1]).toMatchObject({ name: 'Primary care', queryCount: 2, total: 4 })
+    expect(countsOf(stats.byTopic!.rows[1]!)).toEqual(expectedRow(expected.get('Primary care')!.tally))
   })
 
   it('narrows every figure to one topic with topic=, and echoes it', async () => {
@@ -384,7 +427,7 @@ describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
       expect(countsOf(row)).toEqual(expectedRow(tallies.get(row.name)!))
       expect(row.otherClassQueryCount).toBe(0)
     }
-    expect(stats.byTopic!.rows.map(row => row.queryCount)).toEqual([3, 1, 2])
+    expect(stats.byTopic!.rows.map(row => row.queryCount)).toEqual([3, 3, 2])
     // Nothing is classed, so the rows partition every answer.
     expect(stats.byTopic!.rows.reduce((sum, row) => sum + row.total, 0)).toBe(stats.totals.total)
     expect(plain(stats.byQueryClass!.unclassified)).toEqual(plain(stats.totals))
@@ -405,7 +448,7 @@ describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
     const list = (await call('GET', '/topics')).body as { topics: QueryTopicDto[]; unassigned: string[] }
     expect(list.topics.map(topic => [topic.name, topic.queries])).toEqual([
       ['Mental health', [Q.anxiety, Q.therapist, Q.brandedTherapy]],
-      ['Primary care', [Q.physical]],
+      ['Primary care', [Q.physical, 'root canal', 'Root canal']],
     ])
     expect(list.unassigned).toEqual([Q.brandedHours, Q.urgent])
   })

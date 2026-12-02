@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   auditLog,
@@ -283,6 +283,146 @@ describe('topics through apply and export', () => {
     expect(queryRows(db, projectId)).toEqual(rowsBefore)
     expect(db.select({ id: queryTopics.id }).from(queryTopics).all()).toEqual(topicIdsBefore)
     expect(db.select({ enabled: schedules.enabled }).from(schedules).where(eq(schedules.projectId, projectId)).get()).toEqual({ enabled: false })
+  })
+
+  it('applies an unchanged export as a no-op: positions with a gap and a tie, an empty topic, a dormant member', async () => {
+    const { app, db } = buildApp()
+    // Build the state through the routes, as an operator would.
+    expect((await call(app, 'POST', '/apply', config({ queries: TEXTS }))).status).toBe(200)
+    const projectId = db.select({ id: projects.id }).from(projects).get()!.id
+    for (const body of [{ name: 'Cosmetic', description: 'Smiles' }, { name: 'Urgent' }, { name: 'Pediatric' }]) {
+      expect((await call(app, 'POST', '/projects/clinic/topics', body)).status).toBe(201)
+    }
+    // Cosmetic and the empty Pediatric tie at 5 (shown by name), after Urgent at 1.
+    expect((await call(app, 'PATCH', '/projects/clinic/topics/Cosmetic', { sortOrder: 5 })).status).toBe(200)
+    expect((await call(app, 'PATCH', '/projects/clinic/topics/Pediatric', { sortOrder: 5 })).status).toBe(200)
+    await call(app, 'PUT', '/projects/clinic/topic-assignments', { topic: 'Cosmetic', queries: ['teeth whitening cost', 'Invisalign vs braces'] })
+    await call(app, 'PUT', '/projects/clinic/topic-assignments', { topic: 'Urgent', queries: ['emergency dentist', 'dental implants price'] })
+    // A member whose query is no longer tracked stays dormant in its topic.
+    expect((await call(app, 'DELETE', '/projects/clinic/queries', { queries: ['dental implants price'] })).status).toBe(200)
+
+    const topicState = () => db.select({ id: queryTopics.id, name: queryTopics.name, description: queryTopics.description, sortOrder: queryTopics.sortOrder, updatedAt: queryTopics.updatedAt })
+      .from(queryTopics).where(eq(queryTopics.projectId, projectId)).all().sort((a, b) => a.name.localeCompare(b.name))
+    const memberState = () => db.select({ queryKey: queryTopicMembers.queryKey, topicId: queryTopicMembers.topicId, createdAt: queryTopicMembers.createdAt })
+      .from(queryTopicMembers).where(eq(queryTopicMembers.projectId, projectId)).all().sort((a, b) => a.queryKey.localeCompare(b.queryKey))
+    expect(topicState().map(topic => [topic.name, topic.sortOrder])).toEqual([['Cosmetic', 5], ['Pediatric', 5], ['Urgent', 1]])
+
+    const exported = (await call(app, 'GET', '/projects/clinic/export')).body as ProjectConfigExport
+    expect(exported.spec.topics).toEqual([
+      { name: 'Urgent', queries: ['emergency dentist'] },
+      { name: 'Cosmetic', description: 'Smiles', queries: ['Invisalign vs braces', 'teeth whitening cost'] },
+      { name: 'Pediatric', queries: [] },
+    ])
+
+    const rowsBefore = queryRows(db, projectId)
+    const topicsBefore = topicState()
+    const membersBefore = memberState()
+    expect(membersBefore).toHaveLength(4)
+    const preview = (await call(app, 'POST', '/apply/preview', exported)).body as ApplyPreviewDto
+    expect(preview.changed).toBe(false)
+    expect(preview.topics).toEqual({ managed: true, added: [], removed: [], changed: [], assignments: [] })
+    expect((await call(app, 'POST', '/apply', exported)).status).toBe(200)
+
+    expect(queryRows(db, projectId)).toEqual(rowsBefore)
+    expect(topicState()).toEqual(topicsBefore)
+    expect(memberState()).toEqual(membersBefore)
+    const audits = db.select({ diff: auditLog.diff }).from(auditLog)
+      .where(and(eq(auditLog.projectId, projectId), eq(auditLog.action, 'query-topics.replaced'))).all()
+    expect(audits.map(row => JSON.parse(row.diff!))).toEqual([{ topics: ['Urgent', 'Cosmetic', 'Pediatric'], added: [], removed: [], queriesMoved: 0, assignments: [] }])
+    expect((await call(app, 'GET', '/projects/clinic/export')).body).toEqual(exported)
+
+    // Reordering the list is a change: the topics take their positions in it.
+    const reordered = { ...exported, spec: { ...exported.spec, topics: [exported.spec.topics![2]!, exported.spec.topics![0]!, exported.spec.topics![1]!] } }
+    const reorderPreview = (await call(app, 'POST', '/apply/preview', reordered)).body as ApplyPreviewDto
+    expect(reorderPreview.topics.changed.map(change => [change.name, change.before.sortOrder, change.after.sortOrder])).toEqual([
+      ['Pediatric', 5, 0],
+      ['Cosmetic', 5, 2],
+    ])
+    expect((await call(app, 'POST', '/apply', reordered)).status).toBe(200)
+    expect((await topicList(app, 'clinic')).topics.map(topic => [topic.name, topic.sortOrder])).toEqual([['Pediatric', 0], ['Urgent', 1], ['Cosmetic', 2]])
+  })
+
+  it('applies an export that lists two case spellings of one query under their topic', async () => {
+    const { app, db } = buildApp()
+    expect((await call(app, 'POST', '/apply', config({ queries: TEXTS }))).status).toBe(200)
+    const projectId = db.select({ id: projects.id }).from(projects).get()!.id
+    // The queries table is unique on the exact text, so both spellings can be tracked at once.
+    await call(app, 'POST', '/projects/clinic/queries', { queries: ['Root canal', 'root canal'] })
+    await call(app, 'POST', '/projects/clinic/topics', { name: 'Restorative' })
+    // One membership key holds both rows.
+    await call(app, 'PUT', '/projects/clinic/topic-assignments', { topic: 'Restorative', queries: ['root canal'] })
+    const topicId = db.select({ id: queryTopics.id }).from(queryTopics).get()!.id
+
+    const exported = (await call(app, 'GET', '/projects/clinic/export')).body as ProjectConfigExport
+    expect([...exported.spec.queries].sort()).toEqual([...TEXTS, 'Root canal', 'root canal'].sort())
+    expect(exported.spec.topics).toEqual([{ name: 'Restorative', queries: ['root canal', 'Root canal'] }])
+
+    const preview = await call(app, 'POST', '/apply/preview', exported)
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200)
+    expect((preview.body as ApplyPreviewDto).topics).toEqual({ managed: true, added: [], removed: [], changed: [], assignments: [] })
+    const spellingIds = queryRows(db, projectId).filter(row => row.query.toLowerCase() === 'root canal').map(row => row.id)
+    expect(spellingIds).toHaveLength(2)
+    expect((await call(app, 'POST', '/apply', exported)).status).toBe(200)
+
+    // spec.queries reconciles by normalized text, as it does with no topics:
+    // the two spellings become one row, which keeps one of their ids. The
+    // topic keeps its id, and the remaining row stays in it.
+    const kept = queryRows(db, projectId).filter(row => row.query.toLowerCase() === 'root canal')
+    expect(kept).toHaveLength(1)
+    expect(spellingIds).toContain(kept[0]!.id)
+    expect((await topicList(app, 'clinic')).topics.map(topic => [topic.id, topic.name, topic.queries])).toEqual([[topicId, 'Restorative', [kept[0]!.query]]])
+    const second = (await call(app, 'GET', '/projects/clinic/export')).body as ProjectConfigExport
+    expect(second.spec.topics).toEqual([{ name: 'Restorative', queries: [kept[0]!.query] }])
+
+    // From there an unchanged export is a fixed point.
+    const rowsBefore = queryRows(db, projectId)
+    const again = (await call(app, 'POST', '/apply/preview', second)).body as ApplyPreviewDto
+    expect(again.changed).toBe(false)
+    expect((await call(app, 'POST', '/apply', second)).status).toBe(200)
+    expect(queryRows(db, projectId)).toEqual(rowsBefore)
+    expect((await call(app, 'GET', '/projects/clinic/export')).body).toEqual(second)
+  })
+
+  it('audits the queries each apply moved, against membership before it: deleting a populated topic counts its queries', async () => {
+    const { app, db } = buildApp()
+    const audits = () => db.select({ diff: auditLog.diff }).from(auditLog).where(eq(auditLog.action, 'query-topics.replaced')).orderBy(sql`rowid`).all()
+      .map(row => JSON.parse(row.diff!) as { queriesMoved: number; removed: string[]; assignments: Array<{ query: string; from: string | null; to: string | null }> })
+
+    await call(app, 'POST', '/apply', config({
+      queries: TEXTS,
+      topics: [{ name: 'Cosmetic', queries: ['teeth whitening cost', 'Invisalign vs braces'] }, { name: 'Urgent', queries: ['emergency dentist'] }],
+    }))
+    expect(audits()[0]).toMatchObject({ queriesMoved: 3, removed: [] })
+    expect(audits()[0]!.assignments).toEqual([
+      { query: 'emergency dentist', from: null, to: 'Urgent' },
+      { query: 'Invisalign vs braces', from: null, to: 'Cosmetic' },
+      { query: 'teeth whitening cost', from: null, to: 'Cosmetic' },
+    ])
+
+    // Cosmetic is deleted with two queries in it: one returns to Unassigned, one moves to Urgent.
+    await call(app, 'POST', '/apply', config({ queries: TEXTS, topics: [{ name: 'Urgent', queries: ['emergency dentist', 'Invisalign vs braces'] }] }))
+    expect(audits()[1]).toEqual({
+      topics: ['Urgent'], added: [], removed: ['Cosmetic'], queriesMoved: 2,
+      assignments: [
+        { query: 'Invisalign vs braces', from: 'Cosmetic', to: 'Urgent' },
+        { query: 'teeth whitening cost', from: 'Cosmetic', to: null },
+      ],
+    })
+
+    // topics: [] clears the populated Urgent: both of its queries count.
+    await call(app, 'POST', '/apply', config({ queries: TEXTS, topics: [] }))
+    expect(audits()[2]).toEqual({
+      topics: [], added: [], removed: ['Urgent'], queriesMoved: 2,
+      assignments: [
+        { query: 'emergency dentist', from: 'Urgent', to: null },
+        { query: 'Invisalign vs braces', from: 'Urgent', to: null },
+      ],
+    })
+
+    // Nothing left to move.
+    await call(app, 'POST', '/apply', config({ queries: TEXTS, topics: [] }))
+    expect(audits()[3]).toEqual({ topics: [], added: [], removed: [], queriesMoved: 0, assignments: [] })
+    expect(audits()).toHaveLength(4)
   })
 
   it('previews and applies topic changes: added, removed, renamed in place, and moved queries', async () => {
