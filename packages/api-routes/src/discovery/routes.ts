@@ -24,6 +24,7 @@ import {
   buildHarvestAnchorTerms,
   citationStateSchema,
   competitorAliasProjectIdentity,
+  normalizeQueryText,
   competitorDomainProjectClaim,
   describeCompetitorAliasRejection,
   discoveryBucketSchema,
@@ -626,25 +627,26 @@ export async function discoveryRoutes(app: FastifyInstance, opts: DiscoveryRoute
       if (bucket.success && bucketSet.has(bucket.data)) candidateQueries.add(probe.query)
     }
 
-    // Promotion is add-only and idempotent. Dedupe case-insensitively against
-    // the existing basket so re-running a promote — or promoting a query that
-    // only differs in casing from a tracked one — never creates near-dupes.
+    // Promotion is add-only and idempotent. Dedupe by `normalizeQueryText`,
+    // the catalog's identity, so re-running a promote, or promoting a query
+    // that differs from a tracked one only in case or surrounding spaces,
+    // never creates a second row for it.
     const existingQueries = new Set(
       app.db
         .select({ query: queries.query })
         .from(queries)
         .where(eq(queries.projectId, project.id))
         .all()
-        .map(r => r.query.toLowerCase()),
+        .map(r => normalizeQueryText(r.query)),
     )
     const promotedQueries: string[] = []
     const skippedQueries: string[] = []
     for (const query of Array.from(candidateQueries).sort()) {
-      if (existingQueries.has(query.toLowerCase())) {
+      if (existingQueries.has(normalizeQueryText(query))) {
         skippedQueries.push(query)
       } else {
-        promotedQueries.push(query)
-        existingQueries.add(query.toLowerCase())
+        promotedQueries.push(query.trim())
+        existingQueries.add(normalizeQueryText(query))
       }
     }
 

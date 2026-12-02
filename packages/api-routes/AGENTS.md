@@ -24,6 +24,7 @@ Every API operation carries `x-canonry-access` metadata and responses expose the
 | `src/project-setup.ts` | `GET /projects/:name/setup`, the first-run setup tracker (see "Project setup read") |
 | `src/run-query-counts.ts` | `summarizeRunQueryCounts` / `readRunAnswerSignals`: a run's observed query counts, pooled and by class, shared by the run detail and the setup read |
 | `src/query-replace.ts` | `replaceProjectQueries`, the declarative tracked-query replace (see "Declarative query replacement") |
+| `src/query-identity.ts` | One tracked query per `normalizeQueryText` key: `appendProjectQueries`, and the startup/hourly merge of stored case-variant pairs (see "Query identity") |
 | `src/competitor-writes.ts` | The one path that adds competitors or changes their curated aliases: `planCompetitorSet` / `syncCompetitorSet` (see "Competitor aliases") |
 | `src/competitor-auto-aliases.ts` | Answer-derived competitor aliases over stored answers: the bounded scan, dry run and apply (see "Competitor aliases") |
 | `src/competitor-suggestions.ts` | Read-only candidate ranking from stored answer and source evidence; awaits the yielding intelligence builder and route-owned claimed alias set |
@@ -225,6 +226,14 @@ Never infer a market from a group label or reuse the browser's global run drawer
 - It diffs by `normalizeQueryText`: unchanged texts KEEP their existing rows (ids anchor every historical snapshot's `query_id` FK — delete-all + reinsert orphans the project's whole sweep history).
 - Casing-only changes update text in place, incoming duplicates collapse, and only removed rows are deleted (after `preserveSnapshotQueryText`, also exported here, stamps their text onto referencing snapshots).
 - Migration v98 relinks snapshots already orphaned by the pre-fix behavior.
+
+### Query identity (one tracked query per text)
+
+A tracked query is one row per `normalizeQueryText` key (trim + lowercase); the `queries` table's unique index is on exact text, so the rule lives in code (`src/query-identity.ts`).
+
+- Every path that adds queries finds a tracked query under any spelling and stores nothing again: `appendProjectQueries` (`POST /queries`, `POST /keywords`; the audit entry lists `alreadyTracked`), `replaceProjectQueries`, the Queries workspace, template apply, and discovery promote. A new creation path must do the same.
+- Previews show what a write does to existing rows: `replace-preview` and the apply preview report `merged` (a stored case variant folded into the kept row, snapshots included) and `respelled` (a kept row stored in the spelling sent).
+- Pairs stored before the rule merge on their own, at startup and hourly (`queryRoutes` onReady): the kept row is the one the active plan or draft holds when exactly one spelling is held (so no plan document changes), else the earliest. The others' snapshots, query-set items and batch requests move to it and the rows are deleted, with a `queries.merged` audit entry. A group the measurement holds twice, and every group while a sweep is queued or running, is left alone; the `queries.identity.case-variants` doctor check names them.
 
 ### Portfolio summary aggregation
 

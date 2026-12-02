@@ -48,7 +48,33 @@ describe('diffProjectConfigState', () => {
   it('deduplicates query identity while retaining exact additions and removals', () => {
     const before = state({ queries: [{ id: 'a', text: 'Unchanged' }, { id: 'b', text: 'Removed' }] })
     const after = state({ queries: [{ id: 'c', text: ' unchanged ' }, { id: 'd', text: 'UNCHANGED' }, { id: 'e', text: 'Added' }], detachedSnapshotCount: 2 })
-    expect(diffProjectConfigState(before, after).queries).toEqual({ managed: true, added: ['Added'], removed: ['Removed'], unchangedCount: 1, snapshotsDetached: 2 })
+    expect(diffProjectConfigState(before, after).queries).toEqual({ managed: true, added: ['Added'], removed: ['Removed'], merged: [], respelled: [], unchangedCount: 1, snapshotsDetached: 2 })
+  })
+
+  // Two stored spellings of one query are two rows; apply keeps the earliest
+  // and merges the other into it, so the preview must say so instead of
+  // reporting no change.
+  it('shows a stored case variant that apply merges, and a kept query it respells', () => {
+    const before = state({ queries: [{ id: 'q1', text: 'Root canal' }, { id: 'q2', text: 'root canal' }, { id: 'q3', text: 'Crowns' }] })
+    const keepsSpelling = diffProjectConfigState(before, state({ queries: [{ id: 'q1', text: 'Root canal' }, { id: 'q3', text: 'Crowns' }] }))
+    expect(keepsSpelling.queries).toEqual({
+      managed: true, added: [], removed: [], merged: [{ query: 'root canal', into: 'Root canal' }], respelled: [], unchangedCount: 2, snapshotsDetached: 0,
+    })
+    expect(keepsSpelling).toMatchObject({ action: 'update', changed: true })
+
+    const respells = diffProjectConfigState(before, state({ queries: [{ id: 'q1', text: 'root canal' }, { id: 'q3', text: 'crowns' }] }))
+    expect(respells.queries).toEqual({
+      managed: true,
+      added: [],
+      removed: [],
+      merged: [{ query: 'root canal', into: 'root canal' }],
+      respelled: [{ from: 'Root canal', to: 'root canal' }, { from: 'Crowns', to: 'crowns' }],
+      unchangedCount: 2,
+      snapshotsDetached: 0,
+    })
+    // A dropped spelling whose query is gone entirely is a removal, not a merge.
+    const removes = diffProjectConfigState(before, state({ queries: [{ id: 'q3', text: 'Crowns' }] }))
+    expect(removes.queries).toMatchObject({ removed: ['Root canal', 'root canal'], merged: [], respelled: [] })
   })
 
   it('keeps field and schedule values contract typed and accepts lifecycle effects and dropped aliases', () => {

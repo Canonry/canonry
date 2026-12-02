@@ -2418,7 +2418,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/queries/replace-preview',
     summary: 'Preview the impact of replacing tracked queries',
-    description: 'Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, and the count of snapshots that would detach (queryId → NULL; queryText preserved).',
+    description: 'Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, the stored queries that differ from a kept one only in case or spaces and merge into it with their snapshots (`merged`), the kept queries stored in the spelling sent (`respelled`), and the count of snapshots that would detach (queryId → NULL; queryText preserved).',
     tags: ['queries'],
     parameters: [nameParameter],
     requestBody: {

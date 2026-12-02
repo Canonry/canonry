@@ -35,19 +35,23 @@ export async function addQueries(project: string, queries: string[], format?: st
   // The API answers an append with the project's query list, already classed.
   const queryClasses = reportedQueryClasses(queries, await client.appendQueries(project, queries))
 
+  // A query tracked under another spelling is that query, not a new one.
+  const addedCount = queryClasses.filter(entry => entry.trackedAs === undefined).length
+
   if (isMachineFormat(format)) {
     console.log(JSON.stringify({
       project,
       queries,
-      addedCount: queries.length,
+      addedCount,
       queryClasses,
     }, null, 2))
     return
   }
 
-  console.log(`Added ${queries.length} ${queries.length === 1 ? 'query' : 'queries'} to "${project}".`)
+  console.log(`Added ${addedCount} ${addedCount === 1 ? 'query' : 'queries'} to "${project}".`)
   for (const entry of queryClasses) {
-    console.log(`  ${classCell(entry.queryClass)}  ${entry.query}`)
+    const tracked = entry.trackedAs === undefined ? '' : `  (already tracked as "${entry.trackedAs}")`
+    console.log(`  ${classCell(entry.queryClass)}  ${entry.query}${tracked}`)
   }
   for (const note of dashNotes(queryClasses)) console.log(`  ${note}`)
 }
@@ -74,10 +78,14 @@ export async function replaceQueries(
     console.log(`    + added:     ${diff.added.length}${diff.added.length ? `  (${diff.added.join(', ')})` : ''}`)
     console.log(`    - removed:   ${diff.removed.length}${diff.removed.length ? `  (${diff.removed.join(', ')})` : ''}`)
     console.log(`    = unchanged: ${diff.unchanged.length}${diff.unchanged.length ? `  (${diff.unchanged.join(', ')})` : ''}`)
+    const merged = diff.merged ?? []
+    const respelled = diff.respelled ?? []
+    if (merged.length) console.log(`    ~ merged:    ${merged.length}  (${merged.map(entry => `"${entry.query}" into "${entry.into}"`).join(', ')})`)
+    if (respelled.length) console.log(`    ~ respelled: ${respelled.length}  (${respelled.map(entry => `"${entry.from}" as "${entry.to}"`).join(', ')})`)
     console.log(`  Snapshot impact:`)
-    console.log(`    Replace wipes every queries row and re-inserts with new IDs, so ALL`)
-    console.log(`    existing snapshots get detached (queryId → NULL; queryText preserved).`)
-    console.log(`    Snapshots affected: ${snapshotImpact.snapshotsDetached} across ${snapshotImpact.affectedQueries} ${snapshotImpact.affectedQueries === 1 ? 'query' : 'queries'}`)
+    console.log(`    Kept and merged queries keep their snapshots; a removed query's snapshots`)
+    console.log(`    are detached (queryId → NULL; queryText preserved).`)
+    console.log(`    Snapshots detached: ${snapshotImpact.snapshotsDetached} across ${snapshotImpact.affectedQueries} ${snapshotImpact.affectedQueries === 1 ? 'query' : 'queries'}`)
     console.log(``)
     console.log(`No DB writes performed. Re-run without --dry-run to apply.`)
     return

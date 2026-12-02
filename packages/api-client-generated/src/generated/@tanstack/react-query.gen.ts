@@ -2861,7 +2861,7 @@ export const deleteApiV1ProjectsByNameQueriesByIdMutation = (options?: Partial<O
 /**
  * Preview the impact of replacing tracked queries
  *
- * Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, and the count of snapshots that would detach (queryId → NULL; queryText preserved).
+ * Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, the stored queries that differ from a kept one only in case or spaces and merge into it with their snapshots (`merged`), the kept queries stored in the spelling sent (`respelled`), and the count of snapshots that would detach (queryId → NULL; queryText preserved).
  */
 export const postApiV1ProjectsByNameQueriesReplacePreviewMutation = (options?: Partial<Options<PostApiV1ProjectsByNameQueriesReplacePreviewData>>): UseMutationOptions<PostApiV1ProjectsByNameQueriesReplacePreviewResponse, PostApiV1ProjectsByNameQueriesReplacePreviewError, Options<PostApiV1ProjectsByNameQueriesReplacePreviewData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameQueriesReplacePreviewResponse, PostApiV1ProjectsByNameQueriesReplacePreviewError, Options<PostApiV1ProjectsByNameQueriesReplacePreviewData>> = {

@@ -840,7 +840,19 @@ export interface QueriesReplacePreviewDto {
   project: { id: string; name: string }
   current: string[]
   proposed: string[]
-  diff: { added: string[]; removed: string[]; unchanged: string[] }
+  /**
+   * `merged`: stored queries that differ from a kept one only in case or
+   * spaces, which the replace folds into it with their snapshots.
+   * `respelled`: kept queries stored in the spelling sent. Both absent from
+   * an older server.
+   */
+  diff: {
+    added: string[]
+    removed: string[]
+    unchanged: string[]
+    merged?: Array<{ query: string; into: string }>
+    respelled?: Array<{ from: string; to: string }>
+  }
   snapshotImpact: { affectedQueries: number; snapshotsDetached: number }
 }
 

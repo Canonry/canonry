@@ -5,6 +5,7 @@ import { reportDailyDataCheck } from './checks/report-daily-data.js'
 import { REFERRAL_ASSESSMENT_CHECKS } from './checks/referral-assessment.js'
 import { AGENT_CHECKS } from './checks/agent.js'
 import { BACKLINKS_CHECKS } from './checks/backlinks.js'
+import { QUERY_IDENTITY_CHECKS } from './checks/query-identity.js'
 import { BING_AUTH_CHECKS } from './checks/bing-auth.js'
 import { CONTENT_CHECKS } from './checks/content.js'
 import { ADS_CHECKS } from './checks/ads.js'
@@ -52,6 +53,7 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...PROVIDER_ACCOUNT_CHECKS,
   ...TRAFFIC_SOURCE_CHECKS,
   ...BACKLINKS_CHECKS,
+  ...QUERY_IDENTITY_CHECKS,
   ...CONTENT_CHECKS,
   ...AGENT_CHECKS,
   ...API_HOST_CHECKS,

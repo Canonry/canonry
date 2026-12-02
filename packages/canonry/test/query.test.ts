@@ -158,6 +158,30 @@ describe('query commands', () => {
     ])
   })
 
+  // A query that differs from a tracked one only in case or surrounding
+  // spaces is that query: the add stores nothing and says what it matched.
+  it('query add names the tracked spelling of a case variant and does not count it as added', async () => {
+    await client.appendQueries('test-proj', ['Root canal'])
+    const json = await invokeCli(['query', 'add', 'test-proj', 'root canal', 'crowns', '--format', 'json'])
+    expect(json.exitCode).toBeUndefined()
+    expect(parseJsonOutput(json.stdout)).toEqual({
+      project: 'test-proj',
+      queries: ['root canal', 'crowns'],
+      addedCount: 1,
+      queryClasses: [
+        { query: 'root canal', queryClass: 'non-brand', trackedAs: 'Root canal' },
+        { query: 'crowns', queryClass: 'non-brand' },
+      ],
+    })
+    const text = await invokeCli(['query', 'add', 'test-proj', ' ROOT CANAL '])
+    expect(text.stdout).toBe('Added 0 queries to "test-proj".\n  non-brand  ROOT CANAL  (already tracked as "Root canal")')
+    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(['Root canal', 'crowns'])
+
+    const preview = await invokeCli(['query', 'replace', 'test-proj', 'root canal', 'Crowns', '--dry-run'])
+    expect(preview.stdout).toContain('~ respelled: 2  ("Root canal" as "root canal", "crowns" as "Crowns")')
+    expect(preview.stdout).toContain('Snapshots detached: 0 across 0 queries')
+  })
+
   it('legacy keyword CLI aliases the canonical query store', async () => {
     const addResult = await invokeCli([
       'keyword',

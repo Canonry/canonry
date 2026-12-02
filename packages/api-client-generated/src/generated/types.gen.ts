@@ -3102,6 +3102,14 @@ export type ApplyPreviewDto = {
         managed: boolean;
         added: Array<string>;
         removed: Array<string>;
+        merged?: Array<{
+            query: string;
+            into: string;
+        }>;
+        respelled?: Array<{
+            from: string;
+            to: string;
+        }>;
         unchangedCount: number;
         snapshotsDetached: number;
     };
