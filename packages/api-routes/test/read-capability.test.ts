@@ -34,6 +34,8 @@ const ANALYTICS_KEY = 'cnry_anatoken' // analytics bundle (includes dashboard)
 const FULL_KEY = 'cnry_fulltoken' // full read (includes both bundles)
 const NARROW_KEY = 'cnry_narrowtoken' // unrelated read scope: no capability
 const EMBED_KEY = 'cnry_embedtoken' // embed: dashboard bundle only
+const READ_EMBED_KEY = 'cnry_readembedtoken' // legacy read + embed: full read (rollout: no forced migration)
+const EMBED_WRITE_KEY = 'cnry_embedwritetoken' // embed + embed.queries.write: NOT read-only
 const SCOPED_KEY = 'cnry_scopedtoken' // dashboard bundle, project-a only
 let projectAId: string
 
@@ -64,6 +66,17 @@ beforeEach(async () => {
   db.insert(runs).values({
     id: runId, projectId: projectAId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW, finishedAt: NOW,
   }).run()
+  // A running sweep and a probe, for the dashboard projection's filters:
+  // the projection must carry status/trigger variety, and probes must stay
+  // visible (the page filters them client-side, as on the raw list).
+  db.insert(runs).values({
+    id: crypto.randomUUID(), projectId: projectAId, kind: 'answer-visibility', status: 'completed', trigger: 'probe',
+    createdAt: new Date(Date.now() + 60_000).toISOString(), finishedAt: new Date(Date.now() + 60_000).toISOString(),
+  }).run()
+  db.insert(runs).values({
+    id: crypto.randomUUID(), projectId: projectAId, kind: 'answer-visibility', status: 'running', trigger: 'scheduled',
+    createdAt: new Date(Date.now() + 120_000).toISOString(), startedAt: new Date(Date.now() + 120_000).toISOString(),
+  }).run()
   const queryId = crypto.randomUUID()
   db.insert(queries).values({
     id: queryId, projectId: projectAId, query: 'best project a', createdAt: NOW,
@@ -86,6 +99,8 @@ beforeEach(async () => {
   seedKey('full', FULL_KEY, ['full.read'])
   seedKey('narrow', NARROW_KEY, ['users.read'])
   seedKey('embed', EMBED_KEY, ['embed'])
+  seedKey('read-embed', READ_EMBED_KEY, ['read', 'embed'])
+  seedKey('embed-write', EMBED_WRITE_KEY, ['embed', 'embed.queries.write'])
   // A second Simple project, for the cross-project boundary.
   seedProject('project-b')
   // A dashboard key bound to project-a only.
@@ -159,6 +174,73 @@ describe('capability-based read scoping', () => {
   it('an embed key reads the dashboard bundle but not full read', async () => {
     expect((await authed('GET', '/api/v1/projects/project-a/visibility-report', EMBED_KEY)).statusCode).toBe(200)
     expect((await authed('GET', '/api/v1/projects/project-a/results/export', EMBED_KEY)).statusCode).toBe(403)
+  })
+
+  it('a dashboard key reads the runs projection but not the raw runs list (#1556)', async () => {
+    // Item 1: the project page's read. The projection carries exactly the
+    // fields the page renders — no tracked-query texts, no measurement
+    // provenance — while the raw list stays full-read.
+    const res = await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', DASHBOARD_KEY)
+    expect(res.statusCode).toBe(200)
+    const rows = res.json() as Record<string, unknown>[]
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expect(Object.keys(row).sort()).toEqual([
+        'createdAt', 'error', 'finishedAt', 'id', 'kind', 'location', 'projectId', 'startedAt', 'status', 'trigger',
+      ])
+    }
+    expect(rows.map(row => row['status'] as string).sort()).toEqual(['completed', 'completed', 'running'])
+    expect(rows.map(row => row['trigger'] as string).sort()).toEqual(['manual', 'probe', 'scheduled'])
+    // Probes stay visible: the page filters them client-side, as on the raw list.
+    expect(rows.some(row => row['trigger'] === 'probe')).toBe(true)
+    // The status filter works on the projection, like on the raw list.
+    const running = await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility&status=running', DASHBOARD_KEY)
+    expect(running.statusCode).toBe(200)
+    expect((running.json() as Record<string, unknown>[])).toHaveLength(1)
+    // An unknown filter value is a 400 naming the param, not a silent [].
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?status=bogus', DASHBOARD_KEY)).statusCode).toBe(400)
+    // The raw list is still denied to the same key.
+    expect((await authed('GET', '/api/v1/projects/project-a/runs?kind=answer-visibility', DASHBOARD_KEY)).statusCode).toBe(403)
+    // Every other key shape keeps its bundle on the projection.
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', EMBED_KEY)).statusCode).toBe(200)
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', ANALYTICS_KEY)).statusCode).toBe(200)
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', FULL_KEY)).statusCode).toBe(200)
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', READ_KEY)).statusCode).toBe(200)
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', ROOT_KEY)).statusCode).toBe(200)
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', NARROW_KEY)).statusCode).toBe(403)
+  })
+
+  it('a dashboard key reads the runs projection on an Advanced project too (#1556)', async () => {
+    // Same projection, same field shape, on the Advanced portfolio (active
+    // schema-v2 plan + completed sweep seeded in beforeEach).
+    const res = await authed('GET', '/api/v1/projects/project-adv/runs/dashboard?kind=answer-visibility', DASHBOARD_KEY)
+    expect(res.statusCode).toBe(200)
+    const rows = res.json() as Record<string, unknown>[]
+    expect(rows.length).toBeGreaterThanOrEqual(1)
+    for (const row of rows) {
+      expect(Object.keys(row).sort()).toEqual([
+        'createdAt', 'error', 'finishedAt', 'id', 'kind', 'location', 'projectId', 'startedAt', 'status', 'trigger',
+      ])
+    }
+    expect((await authed('GET', '/api/v1/projects/project-adv/runs?kind=answer-visibility', DASHBOARD_KEY)).statusCode).toBe(403)
+  })
+
+  it('a bare embed key is read-only; a legacy read+embed key keeps full read; an embed key with a write grant is not (#1556)', async () => {
+    // Item 2: the classifier. `/keys/self` derives `readOnly` from
+    // `isReadOnlyKey`, so these three stored shapes must read back exactly.
+    const embedSelf = (await authed('GET', '/api/v1/keys/self', EMBED_KEY)).json() as { readOnly: boolean; scopes: string[] }
+    expect(embedSelf.scopes).toEqual(['embed'])
+    expect(embedSelf.readOnly).toBe(true)
+    const readEmbedSelf = (await authed('GET', '/api/v1/keys/self', READ_EMBED_KEY)).json() as { readOnly: boolean; scopes: string[] }
+    expect(readEmbedSelf.scopes).toEqual(['read', 'embed'])
+    expect(readEmbedSelf.readOnly).toBe(true)
+    const embedWriteSelf = (await authed('GET', '/api/v1/keys/self', EMBED_WRITE_KEY)).json() as { readOnly: boolean; scopes: string[] }
+    expect(embedWriteSelf.scopes).toEqual(['embed', 'embed.queries.write'])
+    expect(embedWriteSelf.readOnly).toBe(false)
+    // The write gate follows the classifier: a write attempt with the bare
+    // embed key is refused, while the legacy read+embed key keeps full read.
+    expect((await authed('POST', '/api/v1/projects/project-a/runs', EMBED_KEY, { kind: 'answer-visibility' })).statusCode).toBe(403)
+    expect((await authed('GET', '/api/v1/projects/project-a/runs?kind=answer-visibility', READ_EMBED_KEY)).statusCode).toBe(200)
   })
 
   it('a dashboard key reads dashboard surfaces but is denied query lists and analytics', async () => {
@@ -249,5 +331,8 @@ describe('capability-based read scoping', () => {
     expect((await authed('GET', '/api/v1/projects/project-a/overview', SCOPED_KEY)).statusCode).toBe(200)
     expect((await authed('GET', '/api/v1/projects/project-b/overview', SCOPED_KEY)).statusCode).toBe(403)
     expect((await authed('GET', '/api/v1/projects/project-b/queries', SCOPED_KEY)).statusCode).toBe(403)
+    // The projection inherits the same project boundary.
+    expect((await authed('GET', '/api/v1/projects/project-a/runs/dashboard?kind=answer-visibility', SCOPED_KEY)).statusCode).toBe(200)
+    expect((await authed('GET', '/api/v1/projects/project-b/runs/dashboard?kind=answer-visibility', SCOPED_KEY)).statusCode).toBe(403)
   })
 })
