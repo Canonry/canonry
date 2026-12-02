@@ -86,6 +86,29 @@ describe('useProjectDashboard', () => {
     expect(paths.some(path => /\/(?:competitors|insights)(?:\?|$)|\/google\/gsc\/coverage|\/bing\/coverage/.test(path))).toBe(false)
   })
 
+  test('reads runs through the dashboard projection, never the raw list (#1556)', async () => {
+    const paths: string[] = []
+    const restoreFetch = installFetch(path => {
+      paths.push(path)
+      return standardResponse(path)
+    })
+    onTestFinished(restoreFetch)
+    const { Wrapper, client } = makeWrapper()
+    onTestFinished(() => client.clear())
+
+    const { result } = renderHook(() => useProjectDashboard('alpha'), { wrapper: Wrapper })
+
+    await waitFor(() => expect(result.current.project?.name).toBe('alpha'))
+    // The runs read goes to the dashboard projection with the same kind
+    // filter the page used on the raw list — and the projection rows drive
+    // the page model (recent runs render from them).
+    expect(paths.some(path => /^\/api\/v1\/projects\/alpha\/runs\/dashboard\?kind=answer-visibility$/.test(path))).toBe(true)
+    expect(result.current.commandCenter?.recentRuns).toHaveLength(1)
+    // ...and the raw list is never requested: its 403 used to blank the
+    // whole page for a dashboard-only credential.
+    expect(paths.some(path => /^\/api\/v1\/projects\/alpha\/runs(?:\?|$)/.test(path))).toBe(false)
+  })
+
   test('keeps core metadata and overview usable while evidence is stalled', async () => {
     let releaseEvidence: (() => void) | undefined
     const stalledEvidence = new Promise<Response>(resolve => { releaseEvidence = () => resolve(jsonResponse([])) })

@@ -25,6 +25,14 @@ const overview = {
   }],
 }
 
+const dashboardKey = {
+  version: '7.129.0',
+  highlights: [{
+    title: 'Project pages open with a dashboard-only key',
+    text: 'A key that can only read the dashboard now loads the project page — its recent sweeps and visibility scores — instead of stopping on a forbidden runs list.',
+  }],
+}
+
 it('features the Discord welcome invitation from its stable release through later builds', () => {
   for (const build of ['7.117.0', '7.117.0+custom-build', '7.117.1+custom-build', '7.121.1']) {
     expect(availableReleaseNotes(build)).toEqual([discord])
@@ -50,7 +58,19 @@ const hostedFeedback = {
   }],
 }
 
+it('features the dashboard-key project page note from 7.129.0, newest first, for operators and viewers alike', () => {
+  expect(availableReleaseNotes('7.129.0', operator)[0]).toEqual(dashboardKey)
+  // Viewers are the readers who could not load the page before, so the note
+  // shows to them too — unlike the operator-only setup note.
+  expect(availableReleaseNotes('7.129.0', { ...operator, canWrite: false })[0]).toEqual(dashboardKey)
+})
+
 it('shows each note only to readers who can act on it', () => {
+  const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
+  expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.128.0', reader)).not.toContainEqual(setup)
+  }
   // Hosted customers have no CLI, so their note names only the agent.
   expect(availableReleaseNotes('7.122.0', { ...operator, whatsNewOnly: true })).toEqual([hostedFeedback, discord])
   // Sending feedback needs write authority.
@@ -68,12 +88,18 @@ it('shows the Overview note to every reader, hosted and read-only included', () 
 it('shows the scan diagnostics note to hosted read-only viewers starting with its stable release', () => {
   const viewer = { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: false }
   expect(availableReleaseNotes('7.126.0-rc.1', viewer)).toEqual([overview])
-  for (const build of ['7.126.0', '8.0.0-rc.1']) {
-    expect(availableReleaseNotes(build, viewer)).toEqual([
-      { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
-      overview,
-    ])
-  }
+  expect(availableReleaseNotes('7.126.0', viewer)).toEqual([
+    { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+    overview,
+  ])
+  // A later build also carries the 7.129.0 dashboard-key note first: it is
+  // shown to viewers too (see the dashboard-key test above), so it precedes
+  // the scan note for a hosted read-only viewer.
+  expect(availableReleaseNotes('8.0.0-rc.1', viewer)).toEqual([
+    dashboardKey,
+    { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+    overview,
+  ])
 })
 
 it('excludes future, malformed or inapplicable release highlights', () => {
