@@ -979,6 +979,7 @@ cnry key list                                  # table: NAME / PREFIX / SCOPES /
 cnry key list --format json|jsonl              # jsonl streams one key per line
 cnry key create --name ci-bot                  # mint a full-access key (scopes default to *)
 cnry key create --name reader --read-only      # read-only key: scopes=['read'], denied every write HTTP method
+cnry key create --name embed-dash --embed        # dashboard-only embed key: scopes=['embed'], read-only, dashboard reads only
 cnry key create --name reader --scope read     # narrower key; repeat --scope or comma-separate (--scope a,b)
 cnry key create --name ci-bot --format json    # JSON output includes the plaintext key
 cnry key revoke <id>                           # revoke (does not delete); effective on the next request
@@ -986,6 +987,8 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 ```
 
 - **`--read-only` keys can read everything but write nothing.** The server denies every mutating method (POST/PUT/PATCH/DELETE) for a read-only key (`403 FORBIDDEN`); GET/HEAD pass. `--read-only` is sugar for `--scope read` and cannot be combined with `--scope`. The key DTO carries a derived `readOnly: boolean`. Point `canonry-mcp` at a read-only key and it auto-restricts to read tools.
+
+- **`--embed` mints a read-only dashboard embed key.** Scopes `['embed']`: the key can read the dashboard surface (project, overview, runs projection, run admission/preview) and is denied every write and every full-read endpoint (raw runs list, queries, timeline, run detail, measurement plan). It is classified read-only (`readOnly: true` on the key DTO), so `canonry-mcp` auto-restricts to read tools. Existing `['read','embed']` keys keep full read — nothing already issued changes behavior. Keys are immutable: to migrate a `read,embed` key to dashboard-only, revoke it and mint a fresh one with `--embed` (or `--scope embed`, which already worked at the API). `--embed` cannot be combined with `--scope` or `--read-only`.
 
 - **Create returns the plaintext key exactly once.** It is shown with a "Save this now — it will not be shown again." warning (and is included in the JSON under `key`). It cannot be recovered later, so persist it on receipt.
 - **List never exposes the hash or plaintext** — only safe metadata (id, name, prefix, scopes, created / last-used / revoked timestamps).
