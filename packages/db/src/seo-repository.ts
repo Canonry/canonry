@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoRunStatuses, seoBudgetExhausted, seoEstimateUnusable, seoReconciliationRequired, validationError, type RunTrigger, type SeoAdapterResult, type SeoProfileInput, emptySeoResults } from '@canonry/canonry-contracts'
 import type { DatabaseClient } from './client.js'
 import { measurementPlans, runs } from './schema.js'
@@ -72,7 +72,12 @@ export class SeoRepository {
       if (!profile || profile.revision !== input.profileRevision) throw validationError('The SEO profile changed. Create a new refresh intent.')
       const activePlan = tx.select().from(measurementPlans).where(eq(measurementPlans.projectId, input.projectId)).get()
       if ((activePlan?.activeVersionId ?? null) !== (input.scopeSnapshot.planVersionId ?? null)) throw validationError('The measurement plan changed. Create a new refresh intent.')
-      const blocking = tx.select({ id: seoJobs.id, projectId: seoJobs.projectId, runId: seoJobs.runId }).from(seoJobs).where(and(eq(seoJobs.accountKey, input.accountKey), eq(seoJobs.status, SeoRunStatuses['reconciliation-required']))).get()
+      // Several refreshes can await reconciliation at once. The refusal names the caller's own newest
+      // one when there is one, since only that one's ids may be shown to the caller.
+      const blocking = tx.select({ id: seoJobs.id, projectId: seoJobs.projectId, runId: seoJobs.runId }).from(seoJobs)
+        .where(and(eq(seoJobs.accountKey, input.accountKey), eq(seoJobs.status, SeoRunStatuses['reconciliation-required'])))
+        .orderBy(sql`CASE WHEN ${seoJobs.projectId} = ${input.projectId} THEN 0 ELSE 1 END`, desc(seoJobs.createdAt), desc(seoJobs.id))
+        .get()
       if (blocking) {
         const sameProject = blocking.projectId === input.projectId
         const task = sameProject ? tx.select({ id: seoTasks.id }).from(seoTasks).where(and(eq(seoTasks.jobId, blocking.id), eq(seoTasks.status, SeoRunStatuses['reconciliation-required']))).orderBy(asc(seoTasks.id)).get() : undefined

@@ -205,6 +205,25 @@ test('an estimate that is not a positive whole amount is refused as unusable, no
   expect(zero.message).toMatch(/^The SEO provider gave no usable cost estimate for this profile, so it cannot be checked against the host limits\. /)
 })
 
+test('a paused funding account names this project\'s own newest blocked refresh, whichever was stored first', () => {
+  const { db, repo, admission } = setup()
+  const now = new Date().toISOString()
+  db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+  db.insert(seoProfiles).values({ projectId: 'other', id: 'profile', revision: 1, input: admission.profile, createdAt: now, updatedAt: now }).run()
+  // Stored in this order: another project's refresh, then two of this project's, oldest first.
+  repo.admit({ ...second(admission, 'other-run'), projectId: 'other', now: '2026-10-01T00:00:00.000Z', buckets: admission.buckets.map(bucket => bucket.scope.startsWith('project-month:') ? { ...bucket, scope: 'project-month:other' } : bucket) })
+  repo.admit({ ...second(admission, 'older'), now: '2026-10-02T00:00:00.000Z' })
+  repo.admit({ ...second(admission, 'newer'), now: '2026-10-03T00:00:00.000Z' })
+  for (const id of ['other-run', 'older', 'newer']) {
+    db.update(seoJobs).set({ status: SeoRunStatuses['reconciliation-required'] }).where(eq(seoJobs.id, id)).run()
+    db.update(seoTasks).set({ status: SeoRunStatuses['reconciliation-required'] }).where(eq(seoTasks.id, `${id}-task`)).run()
+  }
+  expect(refusal(() => repo.admit(second(admission, 'next'))).details).toEqual({
+    reason: 'seo-reconciliation-required', sameProject: true, runId: 'newer', taskId: 'newer-task',
+    remediation: 'Contact the host operator. Host operators: `canonry seo operator task newer-task`, then `canonry seo operator reconcile newer-task --file <receipt>`.',
+  })
+})
+
 test('a refresh awaiting reconciliation pauses the funding account; only this project\'s own run and task are named', () => {
   const { db, repo, admission } = setup()
   repo.admit(admission)
