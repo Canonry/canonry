@@ -6,7 +6,7 @@ import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { createClient, migrate, projects, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
-import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
+import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, gscSubmitSitemapsResponseDtoSchema, indexingRequestResponseDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
 import { googleOAuthSuccessHtml, googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 
 // Independently sign callback fixtures to exercise the production OAuth verifier.
@@ -1298,11 +1298,44 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
       payload: { sitemapUrls: ['https://example.com/one.xml', 'https://example.com/two.xml', 'https://example.com/three.xml'] },
     })
     expect(res.statusCode).toBe(200)
-    const body = res.json() as { summary: { total: number; accepted: number; failed: number }; results: Array<{ status: string; error?: string }> }
+    const body = res.json() as { summary: { total: number; accepted: number; failed: number }; results: Array<{ status: string; error?: string; code?: string }> }
     expect(requested).toHaveLength(3)
     expect(body.summary).toEqual({ total: 3, accepted: 2, failed: 1 })
     expect(body.results.map((result) => result.status)).toEqual(['accepted', 'error', 'accepted'])
     expect(body.results[1]!.error).toMatch(/Google rejected sitemap/)
+    // A failed sitemap carries its code; an accepted one carries none.
+    expect(body.results.map((result) => result.code)).toEqual([undefined, 'VALIDATION_ERROR', undefined])
+    expect(gscSubmitSitemapsResponseDtoSchema.parse(body)).toEqual(body)
+  })
+
+  it('codes each failed sitemap by what Google answered: throttled, refused, missing, or down', async () => {
+    gscScopes = ['https://www.googleapis.com/auth/webmasters']
+    const answers: Record<string, () => Response | Promise<Response>> = {
+      'one.xml': () => new Response('{"error":{"code":403,"errors":[{"reason":"rateLimitExceeded"}]}}', { status: 403 }),
+      'two.xml': () => new Response('{"error":{"code":403,"message":"User does not have sufficient permission for site"}}', { status: 403 }),
+      'three.xml': () => new Response('Requested entity was not found.', { status: 404 }),
+      'four.xml': () => new Response('Backend Error', { status: 503 }),
+      'five.xml': () => { throw new TypeError('fetch failed') },
+      'six.xml': () => new Response(null, { status: 204 }),
+    }
+    globalThis.fetch = async (url: string | URL | Request) => {
+      const name = decodeURIComponent(String(url)).split('/').pop()!
+      return answers[name]!()
+    }
+    const sitemapUrls = Object.keys(answers).map((name) => `https://example.com/${name}`)
+    const res = await app.inject({ method: 'POST', url: '/projects/testproj/google/gsc/sitemaps/submit', payload: { sitemapUrls } })
+
+    expect(res.statusCode).toBe(200)
+    const body = gscSubmitSitemapsResponseDtoSchema.parse(res.json())
+    expect(body.summary).toEqual({ total: 6, accepted: 1, failed: 5 })
+    expect(body.results.map((result) => [result.sitemapUrl.split('/').pop(), result.status, result.code])).toEqual([
+      ['one.xml', 'error', 'PROVIDER_ERROR'],
+      ['two.xml', 'error', 'FORBIDDEN'],
+      ['three.xml', 'error', 'NOT_FOUND'],
+      ['four.xml', 'error', 'PROVIDER_ERROR'],
+      ['five.xml', 'error', 'PROVIDER_ERROR'],
+      ['six.xml', 'accepted', undefined],
+    ])
   })
 
   it('rejects sitemap URLs outside the configured property before making a network request', async () => {
@@ -1393,9 +1426,32 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
     })
 
     expect(res.statusCode).toBe(200)
-    const body = res.json() as { summary: { succeeded: number; failed: number }; results: Array<{ status: string }> }
+    const body = res.json() as { summary: { succeeded: number; failed: number }; results: Array<{ status: string; code?: string }> }
     expect(body.summary.succeeded).toBe(1)
     expect(body.summary.failed).toBe(1)
+    // Google's 429 is a rate limit: worth retrying, coded as the provider's.
+    expect(body.results.map((result) => [result.status, result.code])).toEqual([['success', undefined], ['error', 'PROVIDER_ERROR']])
+    expect(indexingRequestResponseDtoSchema.parse(body)).toEqual(body)
+  })
+
+  it('codes a URL Google refused for access as FORBIDDEN and a malformed one as VALIDATION_ERROR', async () => {
+    globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+      const { url } = JSON.parse(String(init?.body ?? '{}')) as { url: string }
+      if (url.endsWith('/denied')) return new Response('{"error":{"code":403,"message":"Permission denied. Failed to verify the URL ownership."}}', { status: 403 })
+      if (url.endsWith('/expired')) return new Response('Unauthorized', { status: 401 })
+      return new Response('{"error":{"code":400,"message":"Invalid attribute. \'url\' is not in standard URL format"}}', { status: 400 })
+    }
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/projects/testproj/google/indexing/request',
+      payload: { urls: ['https://example.com/denied', 'https://example.com/expired', 'https://example.com/bad'] },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = indexingRequestResponseDtoSchema.parse(res.json())
+    expect(body.summary).toEqual({ total: 3, succeeded: 0, failed: 3 })
+    expect(body.results.map((result) => result.code)).toEqual(['FORBIDDEN', 'FORBIDDEN', 'VALIDATION_ERROR'])
   })
 
   it('rejects URLs that do not belong to the project domain', async () => {

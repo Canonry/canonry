@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { batchItemErrorCodeSchema } from './batch-item-errors.js'
 
 export const wordpressEnvSchema = z.enum(['live', 'staging'])
 export type WordpressEnv = z.infer<typeof wordpressEnvSchema>
@@ -153,6 +154,9 @@ export const wordpressSchemaDeployEntryResultDtoSchema = z.object({
   schemasInjected: z.array(z.string()).optional(),
   manualAssist: wordpressManualAssistDtoSchema.optional(),
   error: z.string().optional(),
+  code: batchItemErrorCodeSchema.optional().describe(
+    'Set on every page not deployed: FORBIDDEN when WordPress stripped the schema (the user lacks unfiltered_html) or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write (the CLI exits 1); PROVIDER_ERROR when WordPress was rate limited, failed (5xx) or did not answer (the CLI exits 2).',
+  ),
 })
 export type WordpressSchemaDeployEntryResultDto = z.infer<typeof wordpressSchemaDeployEntryResultDtoSchema>
 

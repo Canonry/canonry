@@ -25,6 +25,8 @@ import {
   linearTrend,
   calendarDateRange,
   describeError,
+  batchItemErrorCode,
+  type BatchItemErrorCode,
   inclusiveDayCount,
   percentOf,
   shiftIsoCalendarDate,
@@ -1896,7 +1898,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw gscErrorToAppError(err, 'Failed to authorize Search Console sitemap submission')
     }
 
-    const results: Array<{ sitemapUrl: string; status: 'accepted' | 'error'; submittedAt?: string; error?: string }> = []
+    const results: Array<{ sitemapUrl: string; status: 'accepted' | 'error'; submittedAt?: string; error?: string; code?: BatchItemErrorCode }> = []
     let lastSubmitError: unknown
     for (const sitemapUrl of sitemapUrls) {
       try {
@@ -1912,7 +1914,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         results.push({ sitemapUrl, status: 'accepted', submittedAt })
       } catch (err) {
         lastSubmitError = err
-        results.push({ sitemapUrl, status: 'error', error: describeError(err) })
+        results.push({ sitemapUrl, status: 'error', error: describeError(err), code: batchItemErrorCode(err) })
       }
     }
     const accepted = results.filter((result) => result.status === 'accepted').length
@@ -2171,6 +2173,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       notifiedAt: string
       status: 'success' | 'error'
       error?: string
+      code?: BatchItemErrorCode
     }> = []
 
     for (const url of urlsToNotify) {
@@ -2191,6 +2194,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           notifiedAt: new Date().toISOString(),
           status: 'error',
           error: msg,
+          code: batchItemErrorCode(err),
         })
       }
     }

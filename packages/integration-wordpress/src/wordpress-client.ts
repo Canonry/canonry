@@ -20,7 +20,7 @@ import type {
   WordpressSeoStateDto,
   WordpressSiteStatusDto,
 } from '@canonry/canonry-contracts'
-import { wordpressEnvSchema, describeError, escapeRegExp } from '@canonry/canonry-contracts'
+import { wordpressEnvSchema, describeError, escapeRegExp, batchItemErrorCode, BatchItemErrorCodes } from '@canonry/canonry-contracts'
 import type { WordpressClientConnection, WordpressConnectionRecord, WordpressRestPage, WordpressSiteContext } from './types.js'
 import { WordpressApiError } from './types.js'
 import type { SchemaPageEntry, SchemaProfileFile } from './schema-templates.js'
@@ -958,6 +958,9 @@ export async function deploySchema(
       return {
         slug,
         status: 'stripped',
+        // The write was accepted but the user's role cannot keep <script>
+        // tags: a permission to grant, not a call to retry.
+        code: BatchItemErrorCodes.FORBIDDEN,
         schemasInjected: schemas.map((s) => typeof s['@type'] === 'string' ? s['@type'] : 'Unknown'),
         manualAssist: {
           manualRequired: true,
@@ -980,12 +983,13 @@ export async function deploySchema(
     }
   } catch (error) {
     if (error instanceof WordpressApiError && error.code === 'NOT_FOUND') {
-      return { slug, status: 'skipped', error: `Page "${slug}" not found` }
+      return { slug, status: 'skipped', error: `Page "${slug}" not found`, code: BatchItemErrorCodes.NOT_FOUND }
     }
     return {
       slug,
       status: 'failed',
       error: describeError(error),
+      code: (connection.itemErrorCode ?? batchItemErrorCode)(error),
     }
   }
 }
@@ -1012,6 +1016,7 @@ export async function deploySchemaFromProfile(
           slug,
           status: 'failed',
           error: `Unsupported schema type(s): ${unsupported.map((u) => u.type).join(', ')}`,
+          code: BatchItemErrorCodes.VALIDATION_ERROR,
         }
       }
 

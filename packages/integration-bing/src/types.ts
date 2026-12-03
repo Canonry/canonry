@@ -243,14 +243,52 @@ export interface BingSubmitUrlBatchResponse {
 }
 
 /**
+ * Bing Webmaster Tools' own error codes (`ApiErrorCode`), as Microsoft
+ * publishes them:
+ * https://learn.microsoft.com/en-us/dotnet/api/microsoft.bing.webmaster.api.interfaces.apierrorcode?view=bing-webmaster-dotnet
+ *
+ * Bing puts one in the body of a failed call, e.g.
+ * `{"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}`, and answers most of them
+ * with HTTP 400 whatever the condition, so the code, not the status, says
+ * whose problem it is.
+ */
+export const BingErrorCodes = {
+  None: 0,
+  InternalError: 1,
+  UnknownError: 2,
+  InvalidApiKey: 3,
+  ThrottleUser: 4,
+  ThrottleHost: 5,
+  UserBlocked: 6,
+  InvalidUrl: 7,
+  InvalidParameter: 8,
+  TooManySites: 9,
+  UserNotFound: 10,
+  NotFound: 11,
+  AlreadyExists: 12,
+  NotAllowed: 13,
+  NotAuthorized: 14,
+  UnexpectedState: 15,
+  Deprecated: 16,
+} as const
+
+/**
  * Bing Webmaster Tools error codes that mean "you are going too fast".
  *
  * Bing does not use HTTP 429 for this. A throttled request comes back as a
  * `400` whose body carries the real condition, e.g.
- * `{"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}` — 5 is a per-host limit
- * (every project on this instance shares it) and 4 is per-API-key.
+ * `{"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}`. ThrottleHost is a
+ * per-host limit (every project on this instance shares it) and ThrottleUser
+ * is per-API-key.
  */
-export const BING_THROTTLE_ERROR_CODES = new Set([4, 5])
+export const BING_THROTTLE_ERROR_CODES = new Set<number>([BingErrorCodes.ThrottleUser, BingErrorCodes.ThrottleHost])
+
+/**
+ * Bing Webmaster Tools error codes that report a failure on Bing's own side.
+ * They arrive as a `400` like a bad request, but nothing in the request caused
+ * them, so a later attempt may succeed.
+ */
+export const BING_SERVER_FAULT_ERROR_CODES = new Set<number>([BingErrorCodes.InternalError, BingErrorCodes.UnknownError])
 
 export class BingApiError extends Error {
   public status: number
@@ -262,6 +300,14 @@ export class BingApiError extends Error {
    * callers do not have to parse prose.
    */
   public isThrottle: boolean
+  /**
+   * True when Bing failed on its own side: any 5xx, or InternalError /
+   * UnknownError, which Bing reports with a 400. A caller that read only the
+   * status would blame the request for those two; a later attempt may succeed.
+   * This does not make the client retry them: retries stay as `bingFetch`
+   * decides them.
+   */
+  public isServerFault: boolean
   /** Only the retry header is retained; never retain response credentials. */
   public readonly headers: { 'retry-after': string } | undefined
   /** Retries actually made by the HTTP client; zero when refused locally. */
@@ -275,5 +321,6 @@ export class BingApiError extends Error {
     this.headers = retryAfter == null ? undefined : { 'retry-after': retryAfter }
     // 429 is rate limiting by definition; Bing's own codes cover the 400 form.
     this.isThrottle = status === 429 || (bingErrorCode != null && BING_THROTTLE_ERROR_CODES.has(bingErrorCode))
+    this.isServerFault = status >= 500 || (bingErrorCode != null && BING_SERVER_FAULT_ERROR_CODES.has(bingErrorCode))
   }
 }

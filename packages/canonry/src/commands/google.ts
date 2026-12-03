@@ -6,6 +6,7 @@ import type {
   IndexingRequestResultDto,
 } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
+import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
 import { formatPercent, shellQuote } from '@canonry/canonry-contracts'
@@ -13,6 +14,7 @@ import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
   resolveDiscoveredGscSitemapUrls,
+  sitemapSubmissionIncomplete,
   submitGscSitemapBatches,
 } from '../gsc-sitemap-submission.js'
 
@@ -873,12 +875,16 @@ export async function googleSubmitSitemaps(project: string, opts: GscSitemapSubm
       ? (completedBatches, totalBatches) => process.stderr.write(`Submitted sitemap batch ${completedBatches}/${totalBatches}\n`)
       : undefined,
   })
+  // Printed first, so the accepted sitemaps are on record either way.
+  const incomplete = sitemapSubmissionIncomplete(project, result)
   if (opts.format === 'json') {
     console.log(JSON.stringify(result, null, 2))
+    if (incomplete) throw incomplete
     return
   }
   if (opts.format === 'jsonl') {
     emitJsonl(result.results.map((entry) => ({ project, ...entry })))
+    if (incomplete) throw incomplete
     return
   }
 
@@ -888,11 +894,13 @@ export async function googleSubmitSitemaps(project: string, opts: GscSitemapSubm
       if (entry.submittedAt) console.log(`  Submitted at: ${entry.submittedAt}`)
     } else {
       console.error(`Failed to submit sitemap: ${entry.sitemapUrl}`)
+      console.error(`  Code: ${failedItemOutcome(entry.code, entry.error ?? '').code}`)
       if (entry.error) console.error(`  Error: ${entry.error}`)
     }
   }
   console.log(`Summary: ${result.summary.accepted} accepted, ${result.summary.failed} failed (${result.summary.total} total)`)
   console.log('Google accepting a sitemap for refetch does not guarantee indexing.')
+  if (incomplete) throw incomplete
 }
 
 export async function googleInspectSitemap(project: string, opts: {
@@ -1041,6 +1049,23 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
   }
 }
 
+type FailedIndexingRequest = FailedBatchItem & { url: string }
+
+/** Every URL Google did not take an indexing request for, with the code and exit code it counts as. */
+function failedIndexingRequests(results: readonly IndexingRequestResultDto[]): FailedIndexingRequest[] {
+  return results.filter((r) => r.status === 'error').map((r) => {
+    const error = r.error ?? 'Google did not accept the indexing request'
+    return { url: r.url, ...failedItemOutcome(r.code, error), error }
+  })
+}
+
+/**
+ * Requests indexing for each URL and prints what Google answered. When some
+ * requests failed it then exits with the most severe failed URL's code
+ * (`GOOGLE_REQUEST_INDEXING_INCOMPLETE`): 2 if any may pass on a retry,
+ * otherwise 1. With `--wait`, a confirmation timeout still reports
+ * `GOOGLE_INDEXING_CONFIRMATION_TIMEOUT`, carrying the failed URLs too.
+ */
 export async function googleRequestIndexing(project: string, opts: {
   url?: string
   allUnindexed?: boolean
@@ -1072,10 +1097,18 @@ export async function googleRequestIndexing(project: string, opts: {
     console.error()
   }
 
-  const result = await client.googleRequestIndexing(project, body) as {
-    summary: { total: number; succeeded: number; failed: number }
-    results: IndexingRequestResultDto[]
-  }
+  const result = await client.googleRequestIndexing(project, body)
+  const failed = failedIndexingRequests(result.results)
+  const incomplete = failed.length > 0
+    ? batchIncompleteError({
+      code: 'GOOGLE_REQUEST_INDEXING_INCOMPLETE',
+      project,
+      total: result.summary.total,
+      failed,
+      labelOf: (item) => item.url,
+      noun: ['indexing request', 'indexing requests'],
+    })
+    : undefined
 
   let indexingConfirmed = false
   const lastInspection = new Map<string, GscUrlInspectionDto>()
@@ -1124,13 +1157,19 @@ export async function googleRequestIndexing(project: string, opts: {
       throw new CliError({
         code: 'GOOGLE_INDEXING_CONFIRMATION_TIMEOUT',
         message:
-          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs, so this is expected and does not mean the submission failed. Re-check later with `canonry google gsc inspect <url>`.",
+          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs, so this is expected and does not mean the submission failed. Re-check later with `canonry google gsc inspect <url>`."
+          + (incomplete ? ` Separately, ${incomplete.message}.` : ''),
         displayMessage:
-          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs — this is not a failure. Re-check later with `canonry google gsc inspect <url>`.",
+          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs — this is not a failure. Re-check later with `canonry google gsc inspect <url>`."
+          + (incomplete ? `\nError: ${incomplete.message}` : ''),
+        // The wait running out alone exits 1; a URL whose request failed
+        // outright counts too, so one worth retrying makes it 2.
+        exitCode: incomplete?.exitCode,
         details: {
           project,
           urls: successUrls,
           lastObserved: observed,
+          ...(incomplete ? { failed } : {}),
         },
       })
     }
@@ -1138,6 +1177,7 @@ export async function googleRequestIndexing(project: string, opts: {
 
   if (isMachineFormat(opts.format)) {
     console.log(JSON.stringify({ ...result, ...(opts.wait ? { indexingConfirmed } : {}) }, null, 2))
+    if (incomplete) throw incomplete
     return
   }
 
@@ -1149,6 +1189,7 @@ export async function googleRequestIndexing(project: string, opts: {
       console.log()
     } else {
       console.error(`Failed: ${r.url}`)
+      console.error(`  Code: ${failedItemOutcome(r.code, r.error ?? '').code}`)
       console.error(`  Error: ${r.error}`)
       console.log()
     }
@@ -1161,6 +1202,7 @@ export async function googleRequestIndexing(project: string, opts: {
   if (indexingConfirmed) {
     console.log('URL Inspection now reports verdict=PASS for the requested URLs (indexed in Google Search).')
   }
+  if (incomplete) throw incomplete
 }
 
 export async function googleRefresh(project: string, format?: string): Promise<void> {

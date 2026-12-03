@@ -275,7 +275,7 @@ export const getApiV1OpenapiJson = <ThrowOnError extends boolean = false>(option
 /**
  * Submit GSC sitemaps
  *
- * Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing.
+ * Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing. Answers 200 when some sitemaps fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.
  */
 export const postApiV1ProjectsByNameGoogleGscSitemapsSubmit = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameGoogleGscSitemapsSubmitData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameGoogleGscSitemapsSubmitResponses, PostApiV1ProjectsByNameGoogleGscSitemapsSubmitErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameGoogleGscSitemapsSubmitResponses, PostApiV1ProjectsByNameGoogleGscSitemapsSubmitErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -3099,6 +3099,8 @@ export const postApiV1ProjectsByNameGoogleGscInspectSitemap = <ThrowOnError exte
 
 /**
  * Request Google indexing notifications
+ *
+ * Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.
  */
 export const postApiV1ProjectsByNameGoogleIndexingRequest = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameGoogleIndexingRequestData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameGoogleIndexingRequestResponses, PostApiV1ProjectsByNameGoogleIndexingRequestErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameGoogleIndexingRequestResponses, PostApiV1ProjectsByNameGoogleIndexingRequestErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -3814,6 +3816,8 @@ export const postApiV1ProjectsByNameBingInspectSitemap = <ThrowOnError extends b
 
 /**
  * Submit URLs to Bing for indexing
+ *
+ * Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR.
  */
 export const postApiV1ProjectsByNameBingRequestIndexing = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameBingRequestIndexingData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameBingRequestIndexingResponses, PostApiV1ProjectsByNameBingRequestIndexingErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameBingRequestIndexingResponses, PostApiV1ProjectsByNameBingRequestIndexingErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -4129,6 +4133,8 @@ export const postApiV1ProjectsByNameWordpressSchemaManual = <ThrowOnError extend
 
 /**
  * Deploy JSON-LD schema to WordPress pages
+ *
+ * Answers 200 when some pages are not deployed. Every page that is not deployed carries `code`: FORBIDDEN when WordPress stripped the schema or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write; PROVIDER_ERROR (rate limited, a WordPress 5xx, or no answer) is worth retrying later.
  */
 export const postApiV1ProjectsByNameWordpressSchemaDeploy = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameWordpressSchemaDeployData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameWordpressSchemaDeployResponses, PostApiV1ProjectsByNameWordpressSchemaDeployErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameWordpressSchemaDeployResponses, PostApiV1ProjectsByNameWordpressSchemaDeployErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

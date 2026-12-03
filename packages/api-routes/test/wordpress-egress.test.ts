@@ -170,6 +170,51 @@ describe('WordPress publishing routes', () => {
     expect(servedPaths()).toEqual([])
   })
 
+  it('codes a schema deploy page the guard refused with the code the whole request gets', async () => {
+    const { app } = await buildApp()
+    const deploy = async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/test-project/wordpress/schema/deploy',
+        payload: { profile: { business: { name: 'Example Co' }, pages: { about: ['Organization'], contact: ['Organization'] } } },
+      })
+      expect(res.statusCode).toBe(200)
+      return (res.json() as { results: Array<{ slug: string; status: string; code?: string; error?: string }> }).results
+        .map(({ slug, status, code, error }) => [slug, status, code, error])
+    }
+
+    // The stored URL now resolves to a refused address: the caller's to fix,
+    // a 400 VALIDATION_ERROR on a whole request, so exit 1 on a page too.
+    siteAddress = '10.0.0.5'
+    const refusedMessage = `Refused to connect to ${SITE_HOST}:${site.port}: must not resolve to a private or loopback address`
+    const whole = await app.inject({ method: 'GET', url: '/api/v1/projects/test-project/wordpress/pages' })
+    expect([whole.statusCode, whole.json().error.code]).toEqual([400, 'VALIDATION_ERROR'])
+    expect(await deploy()).toEqual([
+      ['about', 'failed', 'VALIDATION_ERROR', refusedMessage],
+      ['contact', 'failed', 'VALIDATION_ERROR', refusedMessage],
+    ])
+
+    // The name stopped resolving: the network failed, a 502 on a whole request.
+    siteAddress = null
+    expect(await deploy()).toEqual([
+      ['about', 'failed', 'PROVIDER_ERROR', `Could not resolve ${SITE_HOST}`],
+      ['contact', 'failed', 'PROVIDER_ERROR', `Could not resolve ${SITE_HOST}`],
+    ])
+
+    // The site redirected to a refused address: the site failed, a 502 too.
+    siteAddress = '127.0.0.1'
+    respond = (request, response, port) => {
+      if (request.path.startsWith('/wp-json/wp/v2/pages')) return redirectInternal(response, port)
+      response.writeHead(200).end('internal')
+    }
+    const redirectedMessage = `Refused to connect to 0.0.0.0:${site.port}: must not resolve to a private or loopback address`
+    expect(await deploy()).toEqual([
+      ['about', 'failed', 'PROVIDER_ERROR', redirectedMessage],
+      ['contact', 'failed', 'PROVIDER_ERROR', redirectedMessage],
+    ])
+    expect(servedPaths()).not.toContain(INTERNAL_PATH)
+  })
+
   it('never fetches a rendered page link that points at an internal address', async () => {
     const { app } = await buildApp()
     respond = (request, response, port) => {

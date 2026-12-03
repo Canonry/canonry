@@ -4830,6 +4830,10 @@ export type BingIndexingRequestResponseDto = {
         status: 'success' | 'error';
         submittedAt: string;
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
     quota?: {
         dailyQuota: number;
@@ -8916,6 +8920,10 @@ export type GscSubmitSitemapsResponseDto = {
         status: 'accepted' | 'error';
         submittedAt?: string;
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
 };
 
@@ -9835,6 +9843,10 @@ export type IndexingRequestResponseDto = {
         notifiedAt: string;
         status: 'success' | 'error';
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
 };
 
@@ -20563,6 +20575,10 @@ export type WordpressSchemaDeployResultDto = {
             nextSteps: Array<string>;
         };
         error?: string;
+        /**
+         * Set on every page not deployed: FORBIDDEN when WordPress stripped the schema (the user lacks unfiltered_html) or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write (the CLI exits 1); PROVIDER_ERROR when WordPress was rate limited, failed (5xx) or did not answer (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
 };
 
@@ -34496,6 +34512,10 @@ export type PostApiV1ProjectsByNameBingInspectUrlErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * Bing throttled the inspection or failed on its own side; it may pass on a retry.
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameBingInspectUrlError = PostApiV1ProjectsByNameBingInspectUrlErrors[keyof PostApiV1ProjectsByNameBingInspectUrlErrors];

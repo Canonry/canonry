@@ -1,4 +1,4 @@
-import type { WordpressEnv } from '@canonry/canonry-contracts'
+import type { BatchItemErrorCode, WordpressEnv } from '@canonry/canonry-contracts'
 
 export interface WordpressConnectionRecord {
   projectName: string
@@ -20,11 +20,19 @@ export interface WordpressConnectionRecord {
 export type WordpressFetch = (url: string, init: RequestInit) => Promise<Response>
 
 /**
- * A stored connection plus how to reach it. `fetchImpl` is a runtime value:
- * hand the client this shape, and the store only the record without it.
+ * A stored connection plus how to reach it. `fetchImpl` and `itemErrorCode`
+ * are runtime values: hand the client this shape, and the store only the
+ * record without them.
  */
 export interface WordpressClientConnection extends WordpressConnectionRecord {
   fetchImpl?: WordpressFetch
+  /**
+   * The code for one item of a batch (a page of a schema deploy) that failed
+   * with `error`. Defaults to `batchItemErrorCode`. A host whose `fetchImpl`
+   * throws errors of its own (an egress refusal) passes the mapping it gives
+   * those errors on a whole request, so an item is coded the same way.
+   */
+  itemErrorCode?: (error: unknown) => BatchItemErrorCode
 }
 
 export interface WordpressSiteContext {

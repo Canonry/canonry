@@ -66,6 +66,7 @@ import {
   getUrlTrafficInfo,
   parseBingDate,
   submitFeed,
+  BingErrorCodes,
   type BingQueryStats,
 } from '@canonry/canonry-integration-bing'
 import { assertForwardRange } from './google.js'
@@ -196,8 +197,8 @@ function bingReadError(err: unknown, what: string, verb = 'read'): unknown {
   if (err.isThrottle || err.status === 429) {
     return quotaExceeded('Bing Webmaster API', { reason: 'bing-throttled', detail: err.message })
   }
-  if (err.bingErrorCode === 14) {
-    return providerError(`Bing refused to ${verb} ${what}: this API key is not allowed to (owner-only).`, { bingErrorCode: 14 })
+  if (err.bingErrorCode === BingErrorCodes.NotAuthorized) {
+    return providerError(`Bing refused to ${verb} ${what}: this API key is not allowed to (owner-only).`, { bingErrorCode: BingErrorCodes.NotAuthorized })
   }
   if (err.status === 400 && err.bingErrorCode === null) {
     // Our own pre-flight validation (empty query, bad URL) also raises BingApiError 400.

@@ -1070,6 +1070,14 @@ OVER-counts impressions. Measured on one real property-month: 792 summed clicks 
 `top-pages` labels its total `totalsSource: "property-daily"` and returns `null` when no
 property-level figure covers the window: a missing total, not a wrong one.
 
+`cnry google request-indexing` and `cnry google submit-sitemap` print every URL's result, then exit `0` only when Google took every one. Each failed URL carries a `code` (in JSON and JSONL; text prints a `Code:` line), and the command exits with the most severe:
+
+- `PROVIDER_ERROR` → exit `2`: Google rate-limited the request, failed with a 5xx, or did not answer. Retry later.
+- `FORBIDDEN`, `NOT_FOUND` or `VALIDATION_ERROR` → exit `1`: Google refused the connection's access, the URL or property does not exist, or Google rejected the request. Fix it before retrying.
+- stderr carries `{ "error": { "code": "GOOGLE_REQUEST_INDEXING_INCOMPLETE", "message", "details": { "project", "total", "failed": [{ "url", "code", "exitCode", "error" }] } } }`, or `GOOGLE_SUBMIT_SITEMAP_INCOMPLETE` with `sitemapUrl` in place of `url`. A server older than the CLI sends no `code`; such a URL reads `CLI_ERROR`, exit `2`.
+- `request-indexing --wait` that runs out of time still fails with `GOOGLE_INDEXING_CONFIRMATION_TIMEOUT` before printing results. `details.failed` then lists any URL whose request failed, and one `PROVIDER_ERROR` among them makes the exit `2`.
+- `submit-sitemap` with more than 50 sitemaps that stops at a later batch keeps `GOOGLE_SITEMAP_SUBMISSION_PARTIAL`. Its exit also counts the sitemaps earlier batches reported failed, whose codes are in `details.partialResult.results`.
+
 ## Discovery (Tracked-Basket Expansion)
 
 ```bash
@@ -1148,7 +1156,9 @@ cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any 
 
 `cnry bing sync` runs as part of every `data-refresh` (with `inspect-sitemap`). It reads daily traffic, weekly query and page stats, daily crawl stats, sitemaps (expanding up to 20 sitemap indexes), 12 site settings and weekly search demand for tracked queries (refreshed once a week per query, at most 30 queries per sync, in the project's country and language). Every call goes through the same per-account pacing as the URL inspection sweep (one request start every 2 seconds per Bing key), and a throttle that outlasts the client's retries ends the run as `partial` instead of hammering the account. Bing jobs on one key run one at a time across projects, data syncs before `inspect-sitemap` sweeps, and a job that finds the key in a throttle cooldown waits it out before starting (the run stays `queued`). `inspect-sitemap` checks 20 pages per run, never-checked first and then the oldest, and is `completed` when it checks that batch; the rest of the sitemap rotates in on later runs. Sections fail independently: one failure marks the run `partial` and the rest still land. Owner-only settings (`connected-pages`, `site-roles`) are stored as `unauthorized` when the key is not the site owner's; that is not a failure. Bing AI Performance and Topics Portfolio (Copilot citations, grounding queries) are not in Bing's API, so Canonry cannot read them.
 
-`cnry bing request-indexing` reads the site's remaining submission quota first (often 100 a day, not the documented 10,000) and submits only what Bing will accept; the rest come back as per-URL errors with the reason, and the response carries `quota`.
+`cnry bing request-indexing` reads the site's remaining submission quota first (often 100 a day, not the documented 10,000) and submits only what Bing will accept; the rest come back as per-URL errors with the reason, and the response carries `quota`. After printing, it exits `0` only when Bing took every URL. Each failed URL carries a `code`: `PROVIDER_ERROR` (exit `2`) for a URL past the quota, a throttle (including Bing's `400` `ThrottleHost` and `ThrottleUser` answers), a failure on Bing's side (a 5xx, or its `400` `InternalError` and `UnknownError` answers) or no answer, all worth retrying later; `FORBIDDEN`, `NOT_FOUND` or `VALIDATION_ERROR` (exit `1`) when it needs a fix first. The command exits with the most severe, and stderr carries `BING_REQUEST_INDEXING_INCOMPLETE` with `details.failed` (`url`, `code`, `exitCode`, `error`).
+
+`cnry bing refresh` re-inspects every URL Bing inspected before and prints coverage, then exits `0` only when every URL was re-inspected. A URL that was not counts as `cnry bing inspect` does for it: `PROVIDER_ERROR` (exit `2`) when Bing throttled the inspection or failed on its own side, the same answers as above; exit `1` when it needs a fix first, such as Bing's `InvalidUrl` answer or a refused Bing key. The command exits with the most severe, and stderr carries `BING_REFRESH_INCOMPLETE` with `details.total` and `details.failed` (`url`, `code`, `exitCode`, `error`).
 
 Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bing.auth.connection` as **skipped** (`bing.auth.not-connected`) for a project that never connected Bing, or whose domain's connection was removed with `cnry bing disconnect` (projects on one domain share the connection). It **fails** (`bing.auth.no-connection`) only when the connection is gone while the project still holds Bing data from an earlier connection. `bing.sync.recent-failures` fails after three `bing-sync` runs in a row fail, and `cnry status` shows a separate "Bing search data" row with the newest stored traffic day.
 
@@ -1178,6 +1188,8 @@ cnry wordpress onboard <project> --url <url> --user <user> --app-password <passw
 ```
 
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
+
+`cnry wordpress schema deploy` prints every page's result, then exits `0` only when every page's schema is live. A page that is not carries a `code` (text prints it beside the status): `FORBIDDEN` when WordPress stripped the `<script>` tags (the connected user likely lacks `unfiltered_html`) or refused the user's credentials or permissions, `NOT_FOUND` when the page does not exist, `VALIDATION_ERROR` for a schema type Canonry does not support or a write WordPress rejected, and `PROVIDER_ERROR` when WordPress rate-limited the write, failed with a 5xx or did not answer. The command exits `2` when any page is `PROVIDER_ERROR`, otherwise `1`, and stderr carries `WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE` with `details.failed` (`slug`, `status`, `code`, `exitCode`, `error`).
 
 ## Server-Side Traffic
 
