@@ -8,6 +8,7 @@ import {
   formatMicros,
   formatRunErrorOneLine,
   resolveProviderInput,
+  shellQuote,
   type ProviderAccountStreak,
   type ProviderBatchSummaryDto,
   type ProviderDispatchMode,
@@ -57,11 +58,6 @@ export async function previewRun(project: string, format?: string): Promise<void
 
 const TERMINAL_STATUSES = new Set(['completed', 'partial', 'failed', 'cancelled'])
 
-/** A project name as a shell argument the operator can paste, quoted when it has a space. */
-function shellArg(value: string): string {
-  return /^[\w.-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-}
-
 /** One provider held back because it keeps failing on its account, as the CLI prints it. */
 export function providerAccountStreakLine(provider: string, streak: ProviderAccountStreak): string {
   return `${provider} (${streak.code}): failed on its account in each of its last ${streak.consecutiveRuns} runs; `
@@ -78,7 +74,7 @@ function providersThatKeepFailing(count: number): string {
 function providerAccountFixLine(project: string): string {
   return 'Fix the key, access or billing in the provider\'s console. Saving a new key, model or endpoint '
     + '(`canonry settings provider <name> --api-key <key>`, or `--model <model>` or `--base-url <url>` in place of the key) retries at once; '
-    + `\`canonry run ${shellArg(project)} --force\` calls every provider now.`
+    + `\`canonry run ${shellQuote(project)} --force\` calls every provider now.`
 }
 
 /**

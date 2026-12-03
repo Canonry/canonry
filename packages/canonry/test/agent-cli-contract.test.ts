@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
-import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError, type CliFormat } from '../src/cli-error.js'
+import { exitCodeFor, printCliError, usageError, type CliFormat } from '../src/cli-error.js'
 
 vi.mock('../src/commands/agent.js', () => ({
   agentAttach: vi.fn(),
@@ -68,7 +68,8 @@ async function invokeAgentCli(args: string[]): Promise<{ stdout: string; stderr:
       }
     } catch (err) {
       printCliError(err, format)
-      exitCode = err instanceof CliError ? err.exitCode : EXIT_SYSTEM_ERROR
+      // The CLI's own mapping, so an AppError's 4xx exits 1 here as it does in runCli.
+      exitCode = exitCodeFor(err)
     }
   } finally {
     console.log = origLog
