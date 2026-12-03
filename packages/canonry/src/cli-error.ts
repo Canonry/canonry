@@ -140,11 +140,27 @@ export function exitCodeFor(err: unknown): CliExitCode {
   return EXIT_SYSTEM_ERROR
 }
 
+/** The code an error a command threw reports: its own when it has one, else `CLI_ERROR`. */
+export function errorCodeFor(err: unknown): string {
+  return err instanceof CliError || err instanceof AppError ? err.code : 'CLI_ERROR'
+}
+
+/**
+ * The exit code of a command that did several things and failed at some of
+ * them: the most severe of the failed items' codes. A system failure (2, worth
+ * retrying) outranks a refusal (1). A command none of whose items failed exits
+ * 0 and does not ask.
+ */
+export function mostSevereExitCode(codes: Iterable<CliExitCode>): CliExitCode {
+  for (const code of codes) if (code === EXIT_SYSTEM_ERROR) return EXIT_SYSTEM_ERROR
+  return EXIT_USER_ERROR
+}
+
 export function printCliError(err: unknown, format: CliFormat): void {
   if (isMachineFormat(format)) {
     const envelope = err instanceof CliError || err instanceof AppError
-      ? { error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) } }
-      : { error: { code: 'CLI_ERROR', message: err instanceof Error ? err.message : 'An unexpected error occurred' } }
+      ? { error: { code: errorCodeFor(err), message: err.message, ...(err.details ? { details: err.details } : {}) } }
+      : { error: { code: errorCodeFor(err), message: err instanceof Error ? err.message : 'An unexpected error occurred' } }
     // jsonl keeps everything to a single line so an agent reading the error
     // stream line-by-line never has to reassemble a multi-line blob; json
     // stays pretty-printed for the document view.

@@ -1,7 +1,7 @@
 import type { BingSearchComparisonDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
 import { describeError, formatPercent, formatRunErrorOneLine, shellQuote } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
-import { CliError, isMachineFormat, usageError } from '../cli-error.js'
+import { type CliExitCode, CliError, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, usageError } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
 
 function getClient() {
@@ -326,6 +326,24 @@ export async function bingInspections(project: string, opts: { url?: string; for
   }
 }
 
+/** A URL `bing refresh` could not re-inspect, with what `bing inspect` would have exited with. */
+type FailedReinspection = { url: string; code: string; exitCode: CliExitCode; error: string }
+
+/** One clause per distinct reason, so a reason every URL shares is said once. */
+function failedReinspectionsSentence(failed: readonly FailedReinspection[], total: number): string {
+  const urlsByError = new Map<string, string[]>()
+  for (const f of failed) urlsByError.set(f.error, [...(urlsByError.get(f.error) ?? []), f.url])
+  const reasons = [...urlsByError].map(([error, urls]) => (urls.length === 1 ? `${urls[0]}: ${error}` : `${urls.length} URLs: ${error}`))
+  return `${failed.length} of ${total} URL${total === 1 ? '' : 's'} failed to re-inspect: ${reasons.join('; ')}`
+}
+
+/**
+ * Re-inspects every URL Bing has inspected before, then prints coverage. A URL
+ * that fails counts as `bing inspect <project> <url>` would exit for it, and
+ * once coverage is printed the command exits with the most severe of those
+ * codes (`BING_REFRESH_INCOMPLETE`): 2 if any failure may pass on a retry,
+ * otherwise 1. Exit 0 means every URL was re-inspected.
+ */
 export async function bingRefresh(project: string, format?: string): Promise<void> {
   const client = getClient()
 
@@ -348,18 +366,18 @@ export async function bingRefresh(project: string, format?: string): Promise<voi
 
   // Re-inspect each URL with concurrency limit (same as UI refresh)
   const CONCURRENCY = 10
-  const errors: string[] = []
+  const failed: FailedReinspection[] = []
 
   for (let i = 0; i < uniqueUrls.length; i += CONCURRENCY) {
     const batch = uniqueUrls.slice(i, i + CONCURRENCY)
     const results = await Promise.allSettled(
       batch.map((url) => client.bingInspectUrl(project, url)),
     )
-    for (const r of results) {
+    results.forEach((r, j) => {
       if (r.status === 'rejected') {
-        errors.push(describeError(r.reason))
+        failed.push({ url: batch[j]!, code: errorCodeFor(r.reason), exitCode: exitCodeFor(r.reason), error: describeError(r.reason) })
       }
-    }
+    })
     if (!isMachineFormat(format)) {
       process.stderr.write('.')
     }
@@ -368,12 +386,18 @@ export async function bingRefresh(project: string, format?: string): Promise<voi
   if (!isMachineFormat(format)) {
     process.stderr.write('\n')
   }
-  if (errors.length > 0) {
-    process.stderr.write(`${errors.length} URL(s) failed to re-inspect.\n`)
-  }
 
   // Display updated coverage (same as `canonry bing coverage`)
   await bingCoverage(project, format)
+
+  if (failed.length > 0) {
+    throw new CliError({
+      code: 'BING_REFRESH_INCOMPLETE',
+      message: failedReinspectionsSentence(failed, uniqueUrls.length),
+      exitCode: mostSevereExitCode(failed.map(f => f.exitCode)),
+      details: { project, total: uniqueUrls.length, failed },
+    })
+  }
 }
 
 export async function bingRequestIndexing(project: string, opts: {

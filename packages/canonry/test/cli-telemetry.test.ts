@@ -157,6 +157,17 @@ describe('CLI command lifecycle telemetry', () => {
     }
   })
 
+  it('names a batch command that failed for some of its items instead of filing it as CLI_ERROR', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const [command, code, exitCode] of [['run', 'RUNS_NOT_STARTED', 1], ['run', 'RUNS_NOT_STARTED', 2], ['bing', 'BING_REFRESH_INCOMPLETE', 2]] as const) {
+      mocks.trackFinished.mockReset()
+      mocks.dispatch.mockRejectedValueOnce(new CliError({ code, message: 'x', exitCode }))
+      mocks.buildSetupState.mockReturnValue(beforeState)
+      await expect(runCli([command])).resolves.toBe(exitCode)
+      expect(mocks.trackFinished).toHaveBeenCalledWith(expect.objectContaining({ command, success: false, errorCode: code }))
+    }
+  })
+
   it('reports the code of a contracts AppError a command threw, and its exit code', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     for (const [error, code] of [[validationError('bad input'), 'VALIDATION_ERROR'], [notFound('Project', 'demo'), 'NOT_FOUND']] as const) {
