@@ -53,7 +53,8 @@ export function usageShape(spec: CliCommandSpec): UsageShape {
       continue
     }
     if (previous === 'option-with-value') { previous = 'other'; continue }
-    if (word === '...' || word.endsWith('...')) {
+    // `<domain>...` and `<domain...>` both repeat.
+    if (word === '...' || word.endsWith('...') || word.endsWith('...>')) {
       if (previous === 'positional' || word !== '...') shape.variadic = true
       if (word === '...') continue
     }

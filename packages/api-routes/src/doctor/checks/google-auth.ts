@@ -5,6 +5,7 @@ import {
   describeError,
   describeFetchError,
   isFetchTransportError,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import {
   GOOGLE_TOKEN_URL,
@@ -59,7 +60,7 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
         status: CheckStatuses.fail,
         code: 'google.auth.no-connection',
         summary: `No GSC connection for ${ctx.project.canonicalDomain}.`,
-        remediation: `Run \`canonry google connect ${ctx.project.name} --type gsc\` to authorize.`,
+        remediation: `Run \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\` to authorize.`,
       },
     }
   }
@@ -70,7 +71,7 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
         status: CheckStatuses.fail,
         code: 'google.auth.no-refresh-token',
         summary: 'GSC connection exists but has no refresh token stored.',
-        remediation: `Run \`canonry google connect ${ctx.project.name} --type gsc\` to re-authorize and capture a refresh token.`,
+        remediation: `Run \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\` to re-authorize and capture a refresh token.`,
         details: { domain: conn.domain },
       },
     }
@@ -106,7 +107,7 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
         status: CheckStatuses.fail,
         code: 'google.auth.refresh-failed',
         summary: 'Refresh token rejected by Google.',
-        remediation: `Run \`canonry google connect ${ctx.project.name} --type gsc\` to re-authorize. Refresh tokens are revoked if the user changes their password or the OAuth client is rotated.`,
+        remediation: `Run \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\` to re-authorize. Refresh tokens are revoked if the user changes their password or the OAuth client is rotated.`,
         details: { domain: conn.domain, error: message },
       },
     }
@@ -169,7 +170,7 @@ const propertyAccessCheck: CheckDefinition = {
         status: CheckStatuses.fail,
         code: 'google.auth.no-property-selected',
         summary: 'GSC connection has no property selected.',
-        remediation: `Run \`canonry google properties ${ctx.project.name}\` to list available properties, then \`canonry google set-property ${ctx.project.name} <siteUrl>\`.`,
+        remediation: `Run \`canonry google properties ${shellQuote(ctx.project.name)}\` to list available properties, then \`canonry google set-property ${shellQuote(ctx.project.name)} <siteUrl>\`.`,
       }
     }
     const resolved = await resolveAccessToken(ctx)
@@ -190,7 +191,7 @@ const propertyAccessCheck: CheckDefinition = {
           status: CheckStatuses.fail,
           code: 'google.auth.principal-forbidden',
           summary: 'The authorized Google account is forbidden from listing GSC sites.',
-          remediation: `Reconnect with a Google account that has access in Search Console: \`canonry google connect ${ctx.project.name} --type gsc\`.`,
+          remediation: `Reconnect with a Google account that has access in Search Console: \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\`.`,
           details: { error: err.message },
         }
       }
@@ -221,7 +222,7 @@ const propertyAccessCheck: CheckDefinition = {
         summary: `Selected property "${conn.propertyId}" is not in the authorized account's accessible sites list.`,
         remediation:
           `Either grant the authorizing Google account access to "${conn.propertyId}" in Search Console, ` +
-          `or run \`canonry google set-property ${ctx.project.name} <siteUrl>\` to pick an accessible site.`,
+          `or run \`canonry google set-property ${shellQuote(ctx.project.name)} <siteUrl>\` to pick an accessible site.`,
         details: {
           selectedProperty: conn.propertyId,
           accessibleSites: sites.map((s) => s.siteUrl),
@@ -236,7 +237,7 @@ const propertyAccessCheck: CheckDefinition = {
         remediation:
           `Re-verify the property in Search Console for the authorizing account ` +
           `(for a sc-domain property this is a google-site-verification DNS TXT record), ` +
-          `then re-run \`canonry google sync ${ctx.project.name}\`.`,
+          `then re-run \`canonry google sync ${shellQuote(ctx.project.name)}\`.`,
         details: {
           selectedProperty: conn.propertyId,
           permissionLevel: match.permissionLevel,
@@ -347,7 +348,7 @@ const scopesCheck: CheckDefinition = {
         status: CheckStatuses.fail,
         code: 'google.auth.required-scope-missing',
         summary: 'Neither the full nor read-only Search Console scope is granted, so GSC reads will fail.',
-        remediation: `Reconnect to grant a Search Console scope: \`canonry google connect ${ctx.project.name} --type gsc\`.`,
+        remediation: `Reconnect to grant a Search Console scope: \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\`.`,
         details: { granted: [...granted], missing: [GSC_SCOPE, GSC_READONLY_SCOPE] },
       }
     }
@@ -368,15 +369,15 @@ const scopesCheck: CheckDefinition = {
         summary: hasIndexingScope
           ? 'The read-only Search Console scope supports existing GSC reads, but sitemap submission is unavailable.'
           : 'The read-only Search Console scope supports existing GSC reads, but sitemap submission and the Indexing API are unavailable.',
-        remediation: `Reconnect to grant the full Search Console webmasters scope: \`canonry google connect ${ctx.project.name} --type gsc\`.`,
+        remediation: `Reconnect to grant the full Search Console webmasters scope: \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\`.`,
         details: { granted: [...granted], missing },
       }
     }
     return {
       status: CheckStatuses.warn,
       code: 'google.auth.indexing-scope-missing',
-      summary: `Indexing API scope is not granted — \`canonry google request-indexing ${ctx.project.name}\` will fail.`,
-      remediation: `Reconnect to grant missing scopes: \`canonry google connect ${ctx.project.name} --type gsc\`.`,
+      summary: `Indexing API scope is not granted — \`canonry google request-indexing ${shellQuote(ctx.project.name)}\` will fail.`,
+      remediation: `Reconnect to grant missing scopes: \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\`.`,
       details: { granted: [...granted], missing: [INDEXING_SCOPE] },
     }
   },

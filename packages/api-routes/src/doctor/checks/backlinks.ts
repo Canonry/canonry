@@ -4,6 +4,7 @@ import {
   CheckScopes,
   CheckStatuses,
   type BacklinkSource,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import { readCommonCrawlSourceState } from '../../backlinks-source-state.js'
 import type { CheckDefinition, CheckOutput } from '../types.js'
@@ -57,7 +58,7 @@ export const BACKLINKS_CHECKS: readonly CheckDefinition[] = [
             ? `A Common Crawl release is synced, but no backlinks have been extracted for ${ctx.project.name} yet.`
             : `No backlinks have been extracted for ${ctx.project.name} yet, and no Common Crawl release is currently ready.`,
           remediation: state.hasCurrentReadyRelease
-            ? `Run \`canonry backlinks extract ${ctx.project.name}\` to extract this project's backlinks from the synced release.`
+            ? `Run \`canonry backlinks extract ${shellQuote(ctx.project.name)}\` to extract this project's backlinks from the synced release.`
             : 'Run `canonry backlinks sync` to make a Common Crawl release ready and extract the workspace projects.',
           details,
         }

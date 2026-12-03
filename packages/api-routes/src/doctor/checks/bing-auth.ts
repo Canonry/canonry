@@ -4,6 +4,7 @@ import {
   CheckScopes,
   CheckStatuses,
   describeError,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import { auditLog, bingCoverageSnapshots, bingKeywordStats, bingTrafficDaily, bingUrlInspections } from '@canonry/canonry-db'
 import { getSites } from '@canonry/canonry-integration-bing'
@@ -94,14 +95,14 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
             status: CheckStatuses.skipped,
             code: 'bing.auth.not-connected',
             summary: `${ctx.project.name} has not connected Bing Webmaster Tools.`,
-            remediation: `Optional: run \`canonry bing connect ${ctx.project.name} --api-key <key>\` to track Bing indexing.`,
+            remediation: `Optional: run \`canonry bing connect ${shellQuote(ctx.project.name)} --api-key <key>\` to track Bing indexing.`,
           }
         }
         return {
           status: CheckStatuses.fail,
           code: 'bing.auth.no-connection',
           summary: `No Bing connection for ${ctx.project.canonicalDomain}, but ${ctx.project.name} has stored Bing data from an earlier connection.`,
-          remediation: `Run \`canonry bing connect ${ctx.project.name} --api-key <key>\` to authorize.`,
+          remediation: `Run \`canonry bing connect ${shellQuote(ctx.project.name)} --api-key <key>\` to authorize.`,
         }
       }
 
@@ -110,7 +111,7 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
           status: CheckStatuses.fail,
           code: 'bing.auth.no-api-key',
           summary: 'Bing connection exists but has no API key stored.',
-          remediation: `Run \`canonry bing connect ${ctx.project.name} --api-key <key>\` to re-authorize.`,
+          remediation: `Run \`canonry bing connect ${shellQuote(ctx.project.name)} --api-key <key>\` to re-authorize.`,
         }
       }
 
@@ -174,7 +175,7 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
           status: CheckStatuses.fail,
           code: 'bing.auth.no-site-selected',
           summary: 'Bing connection has no site URL selected.',
-          remediation: `Run \`canonry bing sites ${ctx.project.name}\` to see available sites, then \`canonry bing set-site ${ctx.project.name} <url>\`.`,
+          remediation: `Run \`canonry bing sites ${shellQuote(ctx.project.name)}\` to see available sites, then \`canonry bing set-site ${shellQuote(ctx.project.name)} <url>\`.`,
         }
       }
 
@@ -187,7 +188,7 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
             status: CheckStatuses.fail,
             code: 'bing.auth.site-not-found',
             summary: `Configured site "${conn.siteUrl}" is not in the authorized account's site list.`,
-            remediation: `Add and verify "${conn.siteUrl}" in Bing Webmaster Tools, or pick an existing site using \`canonry bing set-site ${ctx.project.name} <url>\`.`,
+            remediation: `Add and verify "${conn.siteUrl}" in Bing Webmaster Tools, or pick an existing site using \`canonry bing set-site ${shellQuote(ctx.project.name)} <url>\`.`,
             details: {
               configuredSite: conn.siteUrl,
               availableSites: sites.map((s) => s.Url),

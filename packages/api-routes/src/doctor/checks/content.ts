@@ -7,6 +7,7 @@ import {
   CheckStatuses,
   classifyCitedSurface,
   formatPercent,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import { loadOrchestratorInput } from '../../content-data.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
@@ -68,7 +69,7 @@ const winnabilityCoverageCheck: CheckDefinition = {
         status: CheckStatuses.skipped,
         code: 'content.winnability.no-cited-surface',
         summary: 'No non-owned cited-surface domains in recent content evidence, so the winnability gate has nothing to classify yet.',
-        remediation: `Run \`canonry run ${ctx.project.name}\` to capture fresh answer-engine citations before checking discovery coverage.`,
+        remediation: `Run \`canonry run ${shellQuote(ctx.project.name)}\` to capture fresh answer-engine citations before checking discovery coverage.`,
         details: {
           citedSurfaceDomainCount: 0,
           classifiedDomainCount: input.domainClasses.size,
@@ -102,8 +103,8 @@ const winnabilityCoverageCheck: CheckDefinition = {
     // follow the "run discovery" remediation straight into an ICP error.
     const hasIcp = Boolean(project.icpDescription && project.icpDescription.trim().length > 0)
     const discoverRemediation = hasIcp
-      ? `Run \`canonry discover run ${ctx.project.name} --wait\` to classify the unrecognized domains before relying on ownable/ceded content targets.`
-      : `This project has no ICP, which discovery requires. Run \`canonry discover run ${ctx.project.name} --icp "<who the project sells to>" --wait\` (or set \`spec.icpDescription\`) to classify the unrecognized domains.`
+      ? `Run \`canonry discover run ${shellQuote(ctx.project.name)} --wait\` to classify the unrecognized domains before relying on ownable/ceded content targets.`
+      : `This project has no ICP, which discovery requires. Run \`canonry discover run ${shellQuote(ctx.project.name)} --icp "<who the project sells to>" --wait\` (or set \`spec.icpDescription\`) to classify the unrecognized domains.`
 
     if (coveredDomains.length === 0) {
       return {

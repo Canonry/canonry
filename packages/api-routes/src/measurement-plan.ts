@@ -400,7 +400,7 @@ export async function measurementPlanRoutes(app: FastifyInstance, opts: Measurem
         throw validationError(
           `The active measurement plan is schema v${activeVersion.schemaVersion}; this legacy endpoint publishes only schema v1 and would downgrade it. `
           + 'Publish through the draft flow instead: POST /projects/:name/measurement-plan/draft/actions/publish '
-          + '(CLI: canonry measurement-plan advanced <project> draft-action; MCP: canonry_measurement_draft_action).',
+          + '(CLI: canonry measurement-plan advanced <project> draft-action <action.json>; MCP: canonry_measurement_draft_action).',
         )
       }
       // A lost-response retry is safe even when it carries the predecessor

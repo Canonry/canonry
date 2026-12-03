@@ -75,6 +75,7 @@ import {
   OutcomeStatuses,
   connectSteps,
   notConnectedRefusal,
+  shellQuote,
   type ConnectableIntegration,
 } from '@canonry/canonry-contracts'
 import type {
@@ -1487,7 +1488,7 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
   // newer retained tail. A dedicated repair workflow must establish coverage
   // and record any unrecoverable span before it can replace WordPress data.
   if (sourceRow.sourceType === TrafficSourceTypes.wordpress) {
-    markFailed(`Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${project.name} --source ${sourceRow.id}\`.`)
+    markFailed(`Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${shellQuote(project.name)} --source ${sourceRow.id}\`.`)
     reportBackfill({ status: OutcomeStatuses.failed, reasonCode: OutcomeReasonCodes.UNSUPPORTED })
     return
   }
@@ -2981,7 +2982,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       ...cloudflarePageViewInstructions(forwardPageViews, CloudflareTrafficDeliveryModes['direct-push']),
       '',
       `Source id: ${sourceRow.id}`,
-      'After deploy, check `canonry doctor --project ' + project.name + '` to confirm events are arriving.',
+      'After deploy, check `canonry doctor --project ' + shellQuote(project.name) + '` to confirm events are arriving.',
     ].join('\n')
 
     return {
@@ -4639,7 +4640,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
     if (sourceRow.sourceType === TrafficSourceTypes.wordpress) {
       throw validationError(
-        `Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${project.name} --source ${sourceRow.id}\`.`,
+        `Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${shellQuote(project.name)} --source ${sourceRow.id}\`.`,
       )
     }
 

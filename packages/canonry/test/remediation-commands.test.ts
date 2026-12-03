@@ -28,11 +28,19 @@ const { ADVANCED_MEASUREMENT_OPERATIONS, runAdvancedMeasurementOperation } = awa
  * is present, and every option is one the command accepts. Placeholders such
  * as `<project>` stand for a value and pass.
  *
- * A command is found three ways: inside backticks anywhere in a string
- * (`From the CLI: \`canonry gbp connect <project>\``), inside double quotes
- * (`Run "canonry gbp connect <project>" first.`), or as a whole string that
- * is a command (a constant the message wraps in backticks later).
- * Comments are not read, and OpenAPI descriptions are left out: they
+ * A command is found wherever a string names the binary, as `canonry` or as
+ * its short alias `cnry`: inside backticks (`From the CLI: \`canonry gbp
+ * connect <project>\``), inside double quotes (`Run "canonry gbp connect
+ * <project>" first.`), or bare in the text, in parentheses (`(canonry run
+ * <project>)`) or in a sentence (`Set it again with canonry schedule set …`).
+ * A bare command ends where prose resumes: a comma, semicolon, dash or full
+ * stop, the parenthesis around it, or the next command. A reader cannot tell
+ * where one ends either when prose follows with no break, so the guard reads
+ * the words that follow as the command's and a message must set the command
+ * apart, in backticks. Mid-sentence, only a real command root (`canonry
+ * schedule …`, not `canonry image`) starts one; a string that begins with the
+ * binary is read as a command (a constant the message wraps in backticks
+ * later). Comments are not read, and OpenAPI descriptions are left out: they
  * document an endpoint rather than tell a reader what to run next.
  */
 
@@ -74,13 +82,84 @@ function literalText(node: ts.Node): string | null {
   return null
 }
 
+/** The CLI's binary, by its full name or its short alias: the package installs both. */
+const BINARY = '(?:canonry|cnry)'
+/** A command in backticks, and one in double quotes: each read whole by its own rule. */
+const IN_BACKTICKS = new RegExp('`(' + BINARY + ' [^`]+)`', 'g')
+const IN_QUOTES = new RegExp('"(' + BINARY + ' [^"]+)"', 'g')
+/** Where a bare command starts: the binary as a word of its own, not `canonry-mcp`, `~/.canonry` or `@canonry/…`. */
+// A command after an unclosed backtick or quote goes on in another string joined to this one, so this literal cannot show it whole.
+const BARE_START = new RegExp('(?<![\\w./@$`"-])' + BINARY + ' (?=[a-z])', 'g')
+/** A command starting at this space, alone or after a conjunction: `… <project> or canonry …`. */
+const NEXT_COMMAND = new RegExp(String.raw`^\s+(?:(?:or|and|then)\s+)?${BINARY} [a-z<]`)
+/** The first words of every registered command, so mid-sentence `canonry image` or `canonry is` is not read as one. */
+const COMMAND_ROOTS = new Set(REGISTERED_CLI_COMMANDS.map(spec => spec.path[0]!))
+
+/**
+ * Where a bare command that starts at `start` ends: where prose resumes. A
+ * quoted word (`'my project'`, `"<prompt>"`) is part of the command, and so
+ * is usage syntax (`[--limit <n>]`, `(--a <x> | --b <y>)`); a parenthesis
+ * that opens prose (` (the token it returns)`) or closes one opened before
+ * the command ends it.
+ */
+function bareCommandEnd(text: string, start: number): number {
+  let depth = 0
+  let quote: string | null = null
+  for (let index = start; index < text.length; index++) {
+    const char = text[index]!
+    const next = text[index + 1] ?? ''
+    if (quote) {
+      if (char === quote) quote = null
+      continue
+    }
+    // A quote opens a quoted word only where a word starts; `project's` is prose.
+    if ((char === '\'' || char === '"') && /[\s=]/.test(text[index - 1] ?? ' ')) {
+      quote = char
+      continue
+    }
+    if (char === '\n' || char === '`') return index
+    if (char === '(') {
+      if (/\s/.test(text[index - 1] ?? '') && !/[-<]/.test(next)) return index
+      depth++
+      continue
+    }
+    if (char === ')') {
+      if (depth === 0) return index
+      depth--
+      continue
+    }
+    if ((char === ',' || char === ';') && /\s/.test(next)) return index
+    if (char === '.' && (next === '' || /\s/.test(next))) return index
+    if (char === ' ' && text.startsWith(' — ', index)) return index
+    // `… <project> or canonry …`: the next command starts, and so does the one after a conjunction.
+    if (/\s/.test(char) && NEXT_COMMAND.test(text.slice(index))) return index
+  }
+  return text.length
+}
+
+/** Commands written bare in the text, outside backticks and double quotes. */
+function bareCommands(text: string): string[] {
+  // A delimited command is read whole by its own rule; blank it so no part of it is read again.
+  const rest = text.replace(IN_BACKTICKS, match => ' '.repeat(match.length)).replace(IN_QUOTES, match => ' '.repeat(match.length))
+  const commands: string[] = []
+  for (const match of rest.matchAll(BARE_START)) {
+    const start = match.index!
+    const root = /^\S+ ([^\s,;.)]+)/.exec(rest.slice(start))?.[1] ?? ''
+    // A string that begins with the binary is a command; mid-sentence, only a real root starts one.
+    if (start > 0 && !COMMAND_ROOTS.has(root)) continue
+    const command = rest.slice(start, bareCommandEnd(rest, start)).trim()
+    if (command.includes(' ')) commands.push(command)
+  }
+  return commands
+}
+
 function commandsInText(text: string): string[] {
   const commands = [
-    ...[...text.matchAll(/`(canonry [^`]+)`/g)].map(match => match[1]!),
+    ...[...text.matchAll(IN_BACKTICKS)].map(match => match[1]!),
     // Older messages quote the command instead: `Run "canonry gbp connect" first.`
-    ...[...text.matchAll(/"(canonry [^"]+)"/g)].map(match => match[1]!),
+    ...[...text.matchAll(IN_QUOTES)].map(match => match[1]!),
+    ...bareCommands(text),
   ]
-  if (commands.length === 0 && /^canonry [a-z]/.test(text)) commands.push(text)
   // `canonry stop && canonry start` names two commands.
   return commands.flatMap(command => command.split(/\s*(?:&&|;|\|\|)\s*/)).map(command => command.trim()).filter(Boolean)
 }
@@ -172,7 +251,7 @@ let ADVANCED_INPUT_REQUIRED = new Set<string>()
 /** Why a command would not run as written, or null when it would. */
 function commandProblem(command: string): string | null {
   const words = shellWords(command)
-  if (words[0] !== 'canonry') return 'does not start with canonry'
+  if (words[0] !== 'canonry' && words[0] !== 'cnry') return 'does not start with canonry'
   const args = words.slice(1)
   const spec = SPECS.find(candidate => candidate.path.every((segment, index) => args[index] === segment))
   if (!spec) return `no command "${args.filter(arg => !arg.startsWith('-')).slice(0, 3).join(' ')}"`
@@ -246,6 +325,25 @@ describe('commands named in refusals and remediations', () => {
       .toEqual(['canonry gbp accounts <project>', 'canonry gbp connect'])
     // The quoted form is checked like any other: this one names no project.
     expect(commandProblem('canonry gbp connect')).toMatch(/needs 1 positional/)
+  })
+
+  it('reads bare commands, in parentheses or in a sentence, and the cnry alias', () => {
+    // In parentheses, the closing parenthesis ends the command; in a sentence, a comma or full stop does.
+    expect(commandsInText('Save a new key (canonry settings provider openai --api-key <key>) to retry.')).toEqual(['canonry settings provider openai --api-key <key>'])
+    expect(commandsInText('Run canonry gbp sync demo, then wait.')).toEqual(['canonry gbp sync demo'])
+    expect(commandsInText('Set it again with canonry schedule set demo --kind seo-sync.')).toEqual(['canonry schedule set demo --kind seo-sync'])
+    expect(commandProblem('canonry schedule set demo --kind seo-sync')).toMatch(/needs one of --preset/)
+    // A conjunction before the binary starts the next command.
+    expect(commandsInText('Run canonry stop or canonry start.')).toEqual(['canonry stop', 'canonry start'])
+    // The short alias is the same binary, and is checked the same way.
+    expect(commandsInText('Record each WordPress gap with `cnry traffic declare-gap`.')).toEqual(['cnry traffic declare-gap'])
+    expect(commandProblem('cnry traffic declare-gap')).toMatch(/needs 1 positional/)
+    // Mid-sentence, prose that names the product is not a command.
+    expect(commandsInText('The canonry image ships with Chrome.')).toEqual([])
+    // A string that begins with the binary is a command another string wraps.
+    expect(commandsInText('canonry doctor --project demo')).toEqual(['canonry doctor --project demo'])
+    // Half of a command joined to another string is not read: the rest of it is in the other string.
+    expect(commandsInText('After deploy, check `canonry doctor --project ')).toEqual([])
   })
 
   it('knows which Advanced operations need an input file', () => {

@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { gbpLocations } from '@canonry/canonry-db'
-import { CheckCategories, CheckScopes, CheckStatuses } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, shellQuote } from '@canonry/canonry-contracts'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
 
 /**
@@ -46,7 +46,7 @@ const apiKeyCheck: CheckDefinition = {
         status: CheckStatuses.skipped,
         code: 'gbp.places.no-gbp-connection',
         summary: 'No Google Business Profile connection; Places enrichment does not apply.',
-        remediation: `Connect GBP first: \`canonry gbp connect ${ctx.project.name}\`.`,
+        remediation: `Connect GBP first: \`canonry gbp connect ${shellQuote(ctx.project.name)}\`.`,
       }
     }
 
@@ -81,7 +81,7 @@ const apiKeyCheck: CheckDefinition = {
         status: CheckStatuses.warn,
         code: 'gbp.places.no-place-ids',
         summary: `None of the ${selected.length} selected location(s) have a Maps place id, so Places enrichment can't run.`,
-        remediation: `Run \`canonry gbp locations discover ${ctx.project.name}\` to capture place ids from location metadata.`,
+        remediation: `Run \`canonry gbp locations discover ${shellQuote(ctx.project.name)}\` to capture place ids from location metadata.`,
         details,
       }
     }
