@@ -7,7 +7,7 @@ import Fastify from 'fastify'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClient, migrate, projects } from '@canonry/canonry-db'
 import { WordpressApiError } from '@canonry/canonry-integration-wordpress'
-import { wordpressPageListDtoSchema } from '@canonry/canonry-contracts'
+import { wordpressPageListDtoSchema, wordpressSchemaDeployResultDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import type { WordpressConnectionStore } from '../src/wordpress.js'
 
@@ -589,14 +589,14 @@ describe('WordPress routes', () => {
       env: 'live',
       results: [
         { slug: 'home', status: 'deployed', schemasInjected: ['Organization', 'LocalBusiness'] },
-        { slug: 'faq', status: 'stripped', manualAssist: {
+        { slug: 'faq', status: 'stripped', code: 'FORBIDDEN', manualAssist: {
           manualRequired: true,
           targetUrl: 'https://example.com/faq',
           adminUrl: 'https://example.com/wp-admin/',
           content: '{"@type":"FAQPage"}',
           nextSteps: ['Add schema manually.'],
         } },
-        { slug: 'nonexistent', status: 'skipped', error: 'Page "nonexistent" not found' },
+        { slug: 'nonexistent', status: 'skipped', error: 'Page "nonexistent" not found', code: 'NOT_FOUND' },
       ],
     })
 
@@ -622,6 +622,8 @@ describe('WordPress routes', () => {
     expect(body.results[1]).toMatchObject({ slug: 'faq', status: 'stripped' })
     expect(body.results[1].manualAssist).toBeDefined()
     expect(body.results[2]).toMatchObject({ slug: 'nonexistent', status: 'skipped' })
+    // Every page not deployed carries its code through the route; a deployed page carries none.
+    expect(wordpressSchemaDeployResultDtoSchema.parse(body).results.map((entry) => entry.code)).toEqual([undefined, 'FORBIDDEN', 'NOT_FOUND'])
   })
 
   it('schema deploy rejects profiles without business.name', async () => {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { batchItemErrorCodeSchema } from './batch-item-errors.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
 
@@ -472,6 +473,7 @@ export const indexingRequestResultDtoSchema = z.object({
   notifiedAt: z.string(),
   status: z.enum(['success', 'error']),
   error: z.string().optional(),
+  code: batchItemErrorCodeSchema.optional().describe('Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller\'s to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).'),
 })
 export type IndexingRequestResultDto = z.infer<typeof indexingRequestResultDtoSchema>
 
@@ -593,6 +595,7 @@ export const gscSubmitSitemapResultDtoSchema = z.object({
   status: z.enum(['accepted', 'error']),
   submittedAt: z.string().optional(),
   error: z.string().optional(),
+  code: batchItemErrorCodeSchema.optional().describe('Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller\'s to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).'),
 })
 export type GscSubmitSitemapResultDto = z.infer<typeof gscSubmitSitemapResultDtoSchema>
 
