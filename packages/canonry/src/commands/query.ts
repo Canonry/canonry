@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { reportedQueryClasses, type QueryClass } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
+import { readInputText } from '../cli-input.js'
 import { emitJsonl } from '../cli-output.js'
 
 function getClient() {
@@ -158,7 +159,7 @@ export async function importQueries(project: string, filePath: string, format?: 
     })
   }
 
-  const content = fs.readFileSync(filePath, 'utf-8')
+  const content = readInputText(filePath, `The query import file ${filePath}`)
   const queries = content
     .split('\n')
     .map(line => line.trim())

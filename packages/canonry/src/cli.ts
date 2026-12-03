@@ -143,6 +143,8 @@ const TELEMETRY_ERROR_CODES = new Set([
   'CONFIG_REQUIRED',
   // `agent ask` streamed a turn that did not finish.
   'AGENT_TURN_FAILED',
+  // A file or stdin the caller named could not be read (`cli-input.ts`).
+  'FILE_READ_ERROR',
 ])
 
 /**

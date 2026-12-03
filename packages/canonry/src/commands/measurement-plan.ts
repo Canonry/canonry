@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import { parse } from 'yaml'
 import {
   MeasurementEvidenceShapes,
   MentionIdentities,
-  describeError,
   formatPercent,
   measurementChangesQuerySchema,
   measurementDataQualityQuerySchema,
@@ -43,37 +40,10 @@ import {
 } from '@canonry/canonry-contracts'
 import { z } from 'zod'
 import { CliError, isMachineFormat, parseCliInput, systemError } from '../cli-error.js'
+import { readInputDocument, readInputText } from '../cli-input.js'
 import { emitJsonl } from '../cli-output.js'
 import { createApiClient } from '../client.js'
 import { measurementDraftOperationSchema, runMeasurementDraftAction } from '../measurement-draft-actions.js'
-
-/**
- * Read a document the caller named: a file, or stdin for `-`. Each way it can
- * fail is the caller's to fix (a path that cannot be read, JSON or YAML that
- * does not parse, and in `parseCliInput` a document its schema refuses), so
- * each refuses with exit 1, never as a failure an agent might retry.
- */
-function readInputDocument(source: string, what: string, syntax: 'json' | 'yaml'): unknown {
-  let content: string
-  try {
-    content = fs.readFileSync(source === '-' ? 0 : source, 'utf8')
-  } catch (error) {
-    throw new CliError({
-      code: 'FILE_READ_ERROR',
-      message: `${what} could not be read: ${describeError(error)}`,
-      details: { source },
-    })
-  }
-  try {
-    return syntax === 'json' ? JSON.parse(content) as unknown : parse(content) as unknown
-  } catch (error) {
-    throw new CliError({
-      code: 'VALIDATION_ERROR',
-      message: `${what} is not valid ${syntax === 'json' ? 'JSON' : 'YAML'}: ${describeError(error)}`,
-      details: { source },
-    })
-  }
-}
 
 function readPlan(source: string): MeasurementPlanInput {
   const what = 'The measurement plan'
@@ -402,7 +372,7 @@ export async function replaceMeasurementPlanAssignments(
 }
 
 function readGroupMembershipCsv(source: string): string {
-  return source === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(source, 'utf8')
+  return readInputText(source, 'The group membership CSV')
 }
 
 export async function previewMeasurementPlanGroups(project: string, source: string): Promise<void> {

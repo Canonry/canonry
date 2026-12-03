@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
+import { readInputText } from '../cli-input.js'
 import { emitJsonl } from '../cli-output.js'
 
 function getClient() {
@@ -102,7 +103,7 @@ export async function importKeywords(project: string, filePath: string, format?:
     })
   }
 
-  const content = fs.readFileSync(filePath, 'utf-8')
+  const content = readInputText(filePath, `The keyword import file ${filePath}`)
   const keywords = content
     .split('\n')
     .map(line => line.trim())
