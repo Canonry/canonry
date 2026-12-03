@@ -888,8 +888,8 @@ describe('MCP tool registry', () => {
     expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(242)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
-    // The read-only catalog lists the read tools a read-only key can send: the
-    // server refuses it every POST except READ_SEMANTIC_OPERATIONS previews.
+    // The read-only catalog lists the read tools that pass the read-only gate,
+    // which refuses a read-only key every POST except READ_SEMANTIC_OPERATIONS previews.
     const reads = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile)
     const sendable = reads.filter(tool => tool.openApiOperations.every(readOnlyKeyMaySend))
     expect(getCanonryMcpTools('read-only').map(tool => tool.name)).toEqual(sendable.map(tool => tool.name))

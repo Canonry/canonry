@@ -808,7 +808,7 @@ describe('MCP over Streamable HTTP', () => {
     const readOnly = readOnlyKey || url.endsWith('/readonly')
     const expected = canonryMcpTools.filter(tool => !tool.requiresOperator && !tool.requiresConnectionProfile && (url.endsWith('/readonly')
       ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || tool.openApiOperations.every(readOnlyKeyMaySend))
-      // A read-only catalog lists the read tools a read-only key can send.
+      // A read-only catalog lists the read tools that pass the read-only gate.
       : !readOnly || (tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend)))).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
     expect(tools).toEqual(expect.arrayContaining([

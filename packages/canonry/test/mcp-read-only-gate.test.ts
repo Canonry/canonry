@@ -2,11 +2,16 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { readOnlyKeyMaySend } from '@canonry/canonry-contracts'
+import { EMBED_QUERIES_WRITE_SCOPE, readOnlyKeyMaySend } from '@canonry/canonry-contracts'
 import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
+import { registerAgentRoutes } from '../src/agent/agent-routes.js'
+import { SessionRegistry } from '../src/agent/session-registry.js'
+import type { ApiClient } from '../src/client.js'
+import type { CanonryConfig } from '../src/config.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 import { getCanonryMcpTools } from '../src/mcp/server.js'
 
@@ -15,10 +20,34 @@ import { getCanonryMcpTools } from '../src/mcp/server.js'
 // operation an MCP tool sends goes to a real server with a `['read']` key:
 // the gate must refuse it exactly when the rule says a read-only key may not
 // send it. A tool listed for a read-only key then never meets that refusal.
+//
+// Gates a route applies on its own (administrator surfaces, paid and live
+// reads that need a named grant) are outside that rule, so docs/mcp.md names
+// the tools a read-only catalog keeps that such a gate refuses. The last two
+// tests hold that list, and the narrow-key note beside it, to the server.
 
 const READ_ONLY_REFUSAL = 'This API key is read-only and cannot perform write operations.'
 const TOKEN = 'cnry_mcp_read_only_gate'
+const NARROW_TOKEN = 'cnry_mcp_narrow_write_gate'
+const NARROW_SCOPES = ['read', 'research.run']
+const EMBED_TOKEN = 'cnry_mcp_embed_query_gate'
+const EMBED_SCOPES = ['read', EMBED_QUERIES_WRITE_SCOPE]
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)), '..', '..')
+
+/** The tools docs/mcp.md names as listed for a read-only key yet refused by their own route. */
+function documentedRouteRefusals(): { listed: string[]; storedOnly: string[] } {
+  const docs = fs.readFileSync(path.join(repoRoot, 'docs', 'mcp.md'), 'utf8')
+  const start = docs.indexOf('The catalog does not model the gates a route applies on its own.')
+  const storedStart = docs.indexOf('The `stored-only` catalog for such a key lists', start)
+  expect(start, 'route-gate paragraph in docs/mcp.md').toBeGreaterThan(-1)
+  expect(storedStart, 'stored-only sentence in docs/mcp.md').toBeGreaterThan(start)
+  const names = (text: string) => [...new Set([...text.matchAll(/`(canonry_[a-z0-9_]+)`/g)].map(match => match[1]!))].sort()
+  return {
+    listed: names(docs.slice(start, storedStart)),
+    storedOnly: names(docs.slice(storedStart, docs.indexOf('\n', storedStart))),
+  }
+}
 
 describe('read-only MCP catalog and the server read-only gate', () => {
   let app: ReturnType<typeof Fastify>
@@ -30,9 +59,21 @@ describe('read-only MCP catalog and the server read-only gate', () => {
     migrate(db)
     const now = new Date().toISOString()
     db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'reader', keyHash: hashApiKey(TOKEN), keyPrefix: TOKEN.slice(0, 9), scopes: ['read'], createdAt: now }).run()
-    db.insert(projects).values({ id: crypto.randomUUID(), name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+    db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'narrow', keyHash: hashApiKey(NARROW_TOKEN), keyPrefix: NARROW_TOKEN.slice(0, 9), scopes: NARROW_SCOPES, createdAt: now }).run()
+    const projectId = crypto.randomUUID()
+    db.insert(projects).values({ id: projectId, name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+    // An embedded dashboard's query key, bound to its one project as the server requires.
+    db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'embed', keyHash: hashApiKey(EMBED_TOKEN), keyPrefix: EMBED_TOKEN.slice(0, 9), scopes: EMBED_SCOPES, projectId, createdAt: now }).run()
     app = Fastify()
-    await app.register(apiRoutes, { db, googleStateSecret: 'test-only-google-state-secret-32b' })
+    // The built-in agent's routes, mounted where the canonry server mounts
+    // them: inside the authenticated scope, behind the same gates.
+    const config = { apiUrl: 'http://localhost:4100', database: ':memory:', apiKey: 'cnry_test', providers: {} } as unknown as CanonryConfig
+    const sessionRegistry = new SessionRegistry({ db, client: {} as unknown as ApiClient, config })
+    await app.register(apiRoutes, {
+      db,
+      googleStateSecret: 'test-only-google-state-secret-32b',
+      registerAuthenticatedRoutes: scope => registerAgentRoutes(scope, { db, sessionRegistry }),
+    })
     await app.ready()
   })
 
@@ -41,47 +82,80 @@ describe('read-only MCP catalog and the server read-only gate', () => {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
+  function send(operation: string, token: string) {
+    const separator = operation.indexOf(' ')
+    const method = operation.slice(0, separator) as 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+    const template = operation.slice(separator + 1)
+    expect(app.hasRoute({ method, url: template.replace(/\{([^}]+)\}/g, ':$1') }), operation).toBe(true)
+    return app.inject({
+      method,
+      url: template.replace(/\{name\}/g, 'demo').replace(/\{[^}]+\}/g, 'x'),
+      headers: { authorization: `Bearer ${token}` },
+      ...(method === 'GET' ? {} : { payload: {} }),
+    })
+  }
+
   it('refuses a read-only key exactly the write-method operations the catalog rule refuses', async () => {
     const operations = [...new Set(canonryMcpTools.flatMap(tool => tool.openApiOperations))]
       .filter(operation => WRITE_METHODS.has(operation.slice(0, operation.indexOf(' '))))
       .sort()
     const mismatches: string[] = []
-    const unregistered: string[] = []
     for (const operation of operations) {
-      const separator = operation.indexOf(' ')
-      const method = operation.slice(0, separator)
-      const template = operation.slice(separator + 1)
-      if (!app.hasRoute({ method: method as 'POST', url: template.replace(/\{([^}]+)\}/g, ':$1') })) {
-        unregistered.push(operation)
-        continue
-      }
-      const url = template.replace(/\{name\}/g, 'demo').replace(/\{[^}]+\}/g, 'x')
-      const response = await app.inject({
-        method: method as 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-        url,
-        headers: { authorization: `Bearer ${TOKEN}` },
-        payload: {},
-      })
+      const response = await send(operation, TOKEN)
       const refusedByGate = response.statusCode === 403 && response.body.includes(READ_ONLY_REFUSAL)
       if (refusedByGate === readOnlyKeyMaySend(operation)) mismatches.push(`${operation}: ${response.statusCode}`)
     }
     expect(operations.length).toBeGreaterThan(50)
     expect(mismatches).toEqual([])
-    // The built-in agent's routes are mounted by the canonry server, not by
-    // apiRoutes, so this app cannot reach them. Every other operation is checked.
-    expect(unregistered).toEqual([
-      'DELETE /api/v1/projects/{name}/agent/conversations/{id}',
-      'DELETE /api/v1/projects/{name}/agent/memory',
-      'DELETE /api/v1/projects/{name}/agent/transcript',
-      'POST /api/v1/projects/{name}/agent/conversations',
-      'POST /api/v1/projects/{name}/agent/conversations/{id}/resume',
-      'PUT /api/v1/projects/{name}/agent/memory',
-    ])
   })
 
   it('lists for a read-only key only tools whose every operation passes the gate', () => {
     for (const tool of getCanonryMcpTools('read-only')) {
       expect(tool.openApiOperations.filter(operation => !readOnlyKeyMaySend(operation)), tool.name).toEqual([])
+    }
+  })
+
+  it('names in docs/mcp.md exactly the listed tools whose own route refuses a read key', async () => {
+    const refused: string[] = []
+    for (const tool of getCanonryMcpTools('read-only', undefined, ['read'])) {
+      for (const operation of tool.openApiOperations) {
+        const response = await send(operation, TOKEN)
+        expect(response.body, `${tool.name}: ${operation}`).not.toContain(READ_ONLY_REFUSAL)
+        if (response.statusCode === 403) {
+          refused.push(tool.name)
+          break
+        }
+      }
+    }
+    const storedOnly = new Set(getCanonryMcpTools('stored-only', undefined, ['read']).map(tool => tool.name))
+    const documented = documentedRouteRefusals()
+    const sorted = [...refused].sort()
+    expect(sorted).toEqual(documented.listed)
+    expect(sorted.filter(name => storedOnly.has(name))).toEqual(documented.storedOnly)
+  })
+
+  it('lists every read tool for a narrow write key, so it keeps the four previews the server refuses it', async () => {
+    const previews = ['canonry_apply_config_preview', 'canonry_competitors_change_preview', 'canonry_queries_replace_preview', 'canonry_query_tracking_preview']
+    for (const [token, scopes] of [[NARROW_TOKEN, NARROW_SCOPES], [EMBED_TOKEN, EMBED_SCOPES]] as const) {
+      const listed = new Map(getCanonryMcpTools('all', undefined, scopes).map(tool => [tool.name, tool]))
+      for (const name of previews) {
+        const tool = listed.get(name)
+        expect(tool?.access, `${scopes.join(',')}: ${name}`).toBe('read')
+        for (const operation of tool!.openApiOperations) {
+          const response = await send(operation, token)
+          expect(response.statusCode, `${scopes.join(',')}: ${operation}`).toBe(403)
+          const message = response.json().error.message
+          if (token === EMBED_TOKEN && name === 'canonry_query_tracking_preview') {
+            // This route declares the embed grant, so that key passes the
+            // narrow-credential gate and meets the route's own check, which
+            // admits it only from an embedded dashboard.
+            expect(message, operation).toMatch(/dashboard query limit/)
+          } else {
+            // The narrow-credential gate, not the read-only one or a handler's own check.
+            expect(message, `${scopes.join(',')}: ${operation}`).toMatch(/^This credential /)
+          }
+        }
+      }
     }
   })
 })
