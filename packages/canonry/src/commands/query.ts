@@ -11,7 +11,7 @@ function getClient() {
 /** Shown where the server reports no class. The CLI never fills one in. */
 const NO_CLASS = '-'
 const CLASS_COLUMN_WIDTH = 'non-brand'.length
-const NO_CLASS_NOTE = `${NO_CLASS} = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (canonry query workspace shows the class per Property).`
+const NO_CLASS_NOTE = `${NO_CLASS} = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (\`canonry query workspace <project>\` shows the class per Property).`
 const CLASS_NOT_REPORTED_NOTE = `${NO_CLASS} = class not reported: this server version does not send a query class. Upgrade the server to see it.`
 
 function classCell(queryClass: QueryClass | null | undefined): string {

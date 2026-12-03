@@ -70,7 +70,7 @@ export async function disconnectProvider(name: string, opts: { confirm?: boolean
     else {
       printConnection(preview)
       console.log('\nDisconnect removes the saved connection. Project selections and history are retained; the vendor key is not revoked.')
-      console.log(`Run canonry settings disconnect-provider ${name} --confirm --if-impact-revision ${preview.impactRevision} to disconnect.`)
+      console.log(`Run \`canonry settings disconnect-provider ${name} --confirm --if-impact-revision ${preview.impactRevision}\` to disconnect.`)
     }
     return
   }

@@ -44,7 +44,8 @@ export function usageShape(spec: CliCommandSpec): UsageShape {
     }
     let end = index
     while (end < rest.length && !/[\s[\]()]/.test(rest[end]!)) end++
-    const word = rest.slice(index, end)
+    // A quoted placeholder, such as `"<prompt>"`, is one positional like `<prompt>`.
+    const word = rest.slice(index, end).replace(/^(["'])(.+)\1$/, '$2')
     index = end
     if (word.startsWith('--')) {
       const flag = word.slice(2).split('=')[0]!

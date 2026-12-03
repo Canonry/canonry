@@ -14,7 +14,7 @@ import { autoSyncSkills, formatAutoSyncNotice } from './skills-autosync.js'
 import { buildSetupState } from './setup-state.js'
 import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
-import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError } from './cli-error.js'
+import { CliError, exitCodeFor, printCliError, usageError } from './cli-error.js'
 import { accessFilterFromArgs, dispatchRegisteredCommand } from './cli-dispatch.js'
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
@@ -159,7 +159,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       return 0
     } catch (error) {
       printCliError(error, format)
-      return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+      return exitCodeFor(error)
     }
   }
 
@@ -182,7 +182,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       return 0
     } catch (error) {
       printCliError(error, format)
-      return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+      return exitCodeFor(error)
     }
   }
 
@@ -194,7 +194,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       return 0
     } catch (error) {
       printCliError(error, format)
-      return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+      return exitCodeFor(error)
     }
   }
 
@@ -314,7 +314,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       })
     }
     printCliError(err, format)
-    return err instanceof CliError ? err.exitCode : EXIT_SYSTEM_ERROR
+    return exitCodeFor(err)
   }
 }
 

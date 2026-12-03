@@ -3,6 +3,7 @@ import type { AgentEvent, AgentMessage } from '@earendil-works/pi-agent-core'
 import {
   CliError,
   EXIT_SYSTEM_ERROR,
+  exitCodeFor,
   isMachineFormat,
   printCliError,
   type CliFormat,
@@ -106,8 +107,7 @@ export async function agentAsk(opts: AgentAskOptions): Promise<void> {
     if (sawStreamError) process.exitCode = EXIT_SYSTEM_ERROR
   } catch (err) {
     printCliError(err, format)
-    process.exitCode =
-      err instanceof CliError ? err.exitCode : EXIT_SYSTEM_ERROR
+    process.exitCode = exitCodeFor(err)
   } finally {
     process.off('SIGINT', onSigint)
   }

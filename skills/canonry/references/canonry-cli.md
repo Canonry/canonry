@@ -771,7 +771,7 @@ cnry measurement-plan show <project> --revision 2       # one historical revisio
 cnry measurement-plan versions <project>
 cnry measurement-plan visibility <project> --format json # stored AI Visibility for Simple or Advanced
 cnry measurement-plan visibility <project> selection.json --format json # filter the report
-cnry measurement-plan publish <project> plan.yaml       # legacy schema v1 only; refuses over an active v2 plan (use: measurement-plan advanced <project> draft-action)
+cnry measurement-plan publish <project> plan.yaml       # legacy schema v1 only; refuses over an active v2 plan (use: measurement-plan advanced <project> draft-action <action.json>)
 cnry measurement-plan report <project> --revision 2     # stored evidence only; never starts provider work; a schema v2 revision reads non-brand unless --query-class branded|all; a schema v1 revision reads every answer and refuses --query-class non-brand or branded
 cnry measurement-plan retire <project> <stable-key>
 ```

@@ -1,5 +1,5 @@
 import type { BingSearchComparisonDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
-import { describeError, formatPercent, formatRunErrorOneLine } from '@canonry/canonry-contracts'
+import { describeError, formatPercent, formatRunErrorOneLine, shellQuote } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -116,7 +116,7 @@ export async function bingStatus(project: string, format?: string): Promise<void
 
   if (!result.connected) {
     console.log(`No Bing connection for project "${project}".`)
-    console.log('Run "canonry bing connect <project>" to connect.')
+    console.log(`Run "canonry bing connect ${shellQuote(project)} --api-key <key>" to connect.`)
     return
   }
 
@@ -239,7 +239,7 @@ export async function bingCoverageHistory(project: string, opts: { limit?: numbe
   }
 
   if (rows.length === 0) {
-    console.log('No coverage history found. Run "canonry bing coverage" or "canonry bing refresh" first to capture a snapshot.')
+    console.log(`No coverage history found. Run "canonry bing coverage ${shellQuote(project)}" or "canonry bing refresh ${shellQuote(project)}" first to capture a snapshot.`)
     return
   }
 
@@ -553,7 +553,7 @@ export async function bingSync(project: string, opts: { wait?: boolean; format?:
       console.log(JSON.stringify(run, null, 2))
       return
     }
-    console.log(`Bing data sync started (run ${run.id}). Check it with "canonry runs get ${run.id}".`)
+    console.log(`Bing data sync started (run ${run.id}). Check it with "canonry run show ${run.id}".`)
     return
   }
   const current = await waitForRunStatus(client, run.id, {
@@ -759,7 +759,7 @@ export async function bingKeywordDemand(project: string, opts: { query?: string;
   if (printJson(opts.format, result, (opts.query ? result.history : result.rows).map((row) => ({ project, ...row })))) return
   if (opts.query) {
     if (result.history.length === 0) {
-      console.log(`No stored Bing demand for "${opts.query}". It is read during "canonry bing sync" for tracked queries.`)
+      console.log(`No stored Bing demand for "${opts.query}". It is read during "canonry bing sync ${shellQuote(project)}" for tracked queries.`)
       return
     }
     console.log(`Weekly Bing searches for "${opts.query}" (${result.market.country}, ${result.market.language}):\n`)
@@ -848,7 +848,7 @@ export async function bingLinks(project: string, opts: { url?: string; page?: nu
   const result = await client.bingLinks(project, { url: opts.url, page: opts.page === undefined ? undefined : String(opts.page) })
   if (printJson(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
   if (result.rows.length === 0) {
-    console.log('Bing reported no inbound links. Bing often returns none for smaller sites; Common Crawl backlinks ("canonry backlinks") cover more.')
+    console.log(`Bing reported no inbound links. Bing often returns none for smaller sites; Common Crawl backlinks ("canonry backlinks list ${shellQuote(project)}") cover more.`)
     return
   }
   console.log(opts.url ? `External pages linking to ${opts.url} (page ${result.page + 1} of ${result.totalPages}):\n` : `Pages with inbound links (page ${result.page + 1} of ${result.totalPages}):\n`)

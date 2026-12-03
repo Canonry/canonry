@@ -41,7 +41,7 @@ import {
   queryTrackingCommitRequestSchema,
 } from '@canonry/canonry-contracts'
 import { z } from 'zod'
-import { isMachineFormat, systemError } from '../cli-error.js'
+import { CliError, isMachineFormat, systemError } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
 import { createApiClient } from '../client.js'
 import { measurementDraftOperationSchema, runMeasurementDraftAction } from '../measurement-draft-actions.js'
@@ -309,7 +309,11 @@ async function measurementAssignmentRequest(project: string, opts: MeasurementAs
   const client = createApiClient()
   const current = await client.getMeasurementPlanDraft(project)
   if (!current.draft || !current.etag) {
-    throw new Error(`Project "${project}" has no Advanced Measurement draft. Start setup in the dashboard or create a draft first.`)
+    throw new CliError({
+      code: 'MEASUREMENT_DRAFT_REQUIRED',
+      message: `Project "${project}" has no Advanced Measurement draft. Start setup in the dashboard or create a draft first.`,
+      details: { project },
+    })
   }
   const targetKeys = opts.allProperties
     ? current.draft.authoring.targets
@@ -393,15 +397,19 @@ export async function applyMeasurementPlanGroups(
   const csv = readGroupMembershipCsv(source)
   const preview = await client.previewMeasurementDraftGroupMembership(project, { csv })
   if (preview.counts.needsAttention > 0 && !opts.acknowledgeSkipped) {
-    throw new Error(
-      `${preview.counts.needsAttention} CSV rows need attention. Correct them or add --acknowledge-skipped `
-      + 'to apply only the selected matched rows.',
-    )
+    throw new CliError({
+      code: 'MEASUREMENT_CSV_ROWS_NEED_ATTENTION',
+      message: `${preview.counts.needsAttention} CSV rows need attention. Correct them or add --acknowledge-skipped `
+        + 'to apply only the selected matched rows.',
+      details: { project, needsAttention: preview.counts.needsAttention },
+    })
   }
   const acceptedRows = opts.acceptAllMatched
     ? preview.rows.filter(row => row.status === 'matched').map(row => row.dataRow)
     : opts.acceptedRows ?? []
-  if (acceptedRows.length === 0) throw new Error('No matched CSV rows were selected for apply.')
+  if (acceptedRows.length === 0) {
+    throw new CliError({ code: 'MEASUREMENT_CSV_NO_ROWS_SELECTED', message: 'No matched CSV rows were selected for apply.', details: { project } })
+  }
   const result = await client.applyMeasurementDraftGroupMembership(project, {
     csv,
     sourceChecksum: preview.sourceChecksum,

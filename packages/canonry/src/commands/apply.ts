@@ -53,7 +53,7 @@ function describeApplyError(error: unknown): string {
 
 export async function applyConfigFile(filePath: string, options: { dryRun?: boolean } = {}): Promise<ApplyFileResult | ApplyPreviewFileResult> {
   if (!fs.existsSync(filePath)) {
-    throw new Error(`File not found: ${filePath}`)
+    throw new CliError({ code: 'APPLY_FILE_NOT_FOUND', message: `File not found: ${filePath}`, details: { filePath } })
   }
 
   const content = fs.readFileSync(filePath, 'utf-8')

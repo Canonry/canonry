@@ -15,7 +15,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
 } from '@canonry/canonry-contracts'
-import { AgentTrustLevels, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter } from '@canonry/canonry-contracts'
+import { AgentTrustLevels, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import { getCloudflareTrafficConnectionBySourceId } from '../cloudflare-traffic-config.js'
 import {
@@ -46,6 +46,18 @@ function configString(value: unknown, fallback = '(unset)'): string {
 
 function errorMessage(error: unknown): string {
   return describeError(error)
+}
+
+/** Every traffic command that acts on one connected source refuses the same way without `--source`. */
+function requireTrafficSource(project: string, source: string | undefined): asserts source is string {
+  if (!source) {
+    throw new CliError({
+      code: 'TRAFFIC_SOURCE_REQUIRED',
+      message: '--source <id> is required',
+      displayMessage: `Error: --source <id> is required. List this project's sources with \`canonry traffic sources ${shellQuote(project)}\`.`,
+      details: { project },
+    })
+  }
 }
 
 function requireCloudflareQueueOption(
@@ -400,13 +412,14 @@ export async function trafficConnectCloudflare(project: string, opts: {
 }
 
 export async function trafficActivate(project: string, opts: {
-  sourceId: string
+  sourceId?: string
   format?: string
 }, deps: {
   client?: {
     trafficActivate: (project: string, sourceId: string) => Promise<TrafficSourceDto>
   }
 } = {}): Promise<void> {
+  requireTrafficSource(project, opts.sourceId)
   const client = deps.client ?? getClient() as {
     trafficActivate: (project: string, sourceId: string) => Promise<TrafficSourceDto>
   }
@@ -431,8 +444,8 @@ export async function trafficActivate(project: string, opts: {
 }
 
 export async function trafficConnectWordpress(project: string, opts: {
-  url: string
-  username: string
+  url?: string
+  username?: string
   /** Inline Application Password value. Mutually exclusive with `appPasswordFile`. */
   appPassword?: string
   /** Path to a file containing the Application Password. Preferred — keeps the secret out of shell history. */
@@ -521,7 +534,7 @@ export async function trafficConnectWordpress(project: string, opts: {
 }
 
 export async function trafficConnectCloudRun(project: string, opts: {
-  gcpProject: string
+  gcpProject?: string
   service?: string
   location?: string
   serviceAccountKey?: string
@@ -580,8 +593,8 @@ export async function trafficConnectCloudRun(project: string, opts: {
 }
 
 export async function trafficConnectVercel(project: string, opts: {
-  projectId: string
-  teamId: string
+  projectId?: string
+  teamId?: string
   /** Inline Vercel personal access token value. Mutually exclusive with `tokenFile`. */
   token?: string
   /** Path to a file containing the Vercel personal access token. Preferred: keeps the secret out of shell history. */
@@ -675,20 +688,13 @@ export async function trafficConnectVercel(project: string, opts: {
 }
 
 export async function trafficBackfill(project: string, opts: {
-  source: string
+  source?: string
   days?: number
   wait?: boolean
   pollIntervalMs?: number
   format?: string
 }): Promise<void> {
-  if (!opts.source) {
-    throw new CliError({
-      code: 'TRAFFIC_SOURCE_REQUIRED',
-      message: '--source <id> is required',
-      displayMessage: 'Error: --source <id> is required (run `canonry traffic sources` to list connected sources)',
-      details: { project },
-    })
-  }
+  requireTrafficSource(project, opts.source)
 
   const client = getClient()
   const submitted: TrafficBackfillResponse = await client.trafficBackfill(project, opts.source, {
@@ -706,7 +712,7 @@ export async function trafficBackfill(project: string, opts: {
     console.log(`  Days applied:  ${submitted.daysApplied} (requested ${submitted.daysRequested})`)
     console.log(`  Status:        ${submitted.status}`)
     console.log('')
-    console.log(`Poll: canonry runs get ${submitted.runId}`)
+    console.log(`Poll: canonry run show ${submitted.runId}`)
     return
   }
 
@@ -728,7 +734,7 @@ export async function trafficBackfill(project: string, opts: {
     throw new CliError({
       code: 'TRAFFIC_BACKFILL_TIMEOUT',
       message: `Backfill did not complete within 5 minutes (run ${submitted.runId} still running)`,
-      displayMessage: `Error: backfill run ${submitted.runId} did not finish within 5 minutes — check status with "canonry runs get ${submitted.runId}"`,
+      displayMessage: `Error: backfill run ${submitted.runId} did not finish within 5 minutes — check status with "canonry run show ${submitted.runId}"`,
       details: { project, runId: submitted.runId },
     })
   }
@@ -760,18 +766,11 @@ export async function trafficBackfill(project: string, opts: {
 }
 
 export async function trafficSync(project: string, opts: {
-  source: string
+  source?: string
   sinceMinutes?: number
   format?: string
 }): Promise<void> {
-  if (!opts.source) {
-    throw new CliError({
-      code: 'TRAFFIC_SOURCE_REQUIRED',
-      message: '--source <id> is required',
-      displayMessage: 'Error: --source <id> is required (run `canonry traffic connect cloud-run` first if you have not connected a source)',
-      details: { project },
-    })
-  }
+  requireTrafficSource(project, opts.source)
 
   const client = getClient()
   const result: TrafficSyncResponse = await client.trafficSync(project, opts.source, {
@@ -845,9 +844,10 @@ export function describeQueueDrain(drain: CloudflareQueueDrainSummary): string {
  * recorded in between. For WordPress, this is the only way to clear one.
  */
 export async function trafficDeclareGap(project: string, opts: {
-  source: string
+  source?: string
   format?: string
 }): Promise<void> {
+  requireTrafficSource(project, opts.source)
   const client = getClient()
   const { sources } = await client.trafficListSources(project)
   const source = sources.find(entry => entry.id === opts.source)
@@ -880,18 +880,11 @@ export async function trafficDeclareGap(project: string, opts: {
 }
 
 export async function trafficReset(project: string, opts: {
-  source: string
+  source?: string
   advanceToNow?: boolean
   format?: string
 }): Promise<void> {
-  if (!opts.source) {
-    throw new CliError({
-      code: 'TRAFFIC_SOURCE_REQUIRED',
-      message: '--source <id> is required',
-      displayMessage: 'Error: --source <id> is required (run `canonry traffic sources` to list connected sources)',
-      details: { project },
-    })
-  }
+  requireTrafficSource(project, opts.source)
   if (!opts.advanceToNow) {
     throw new CliError({
       code: 'TRAFFIC_RESET_REQUIRES_FLAG',

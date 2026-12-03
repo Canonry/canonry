@@ -12,6 +12,7 @@ import {
   FeatureNames,
   OutcomeReasonCodes,
   OutcomeStatuses,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import {
   getAdAccount,
@@ -294,12 +295,12 @@ export async function executeAdsSync(
 
     const connRow = db.select().from(adsConnections).where(eq(adsConnections.projectId, projectId)).get()
     if (!connRow) {
-      throw withOutcomeReason(new Error('No ads connection found for this project. Run "canonry ads connect" first.'), OutcomeReasonCodes.NOT_CONNECTED)
+      throw withOutcomeReason(new Error(`No ads connection found for this project. Run "canonry ads connect ${shellQuote(project.name)} --api-key <sdk-key>" first.`), OutcomeReasonCodes.NOT_CONNECTED)
     }
     const cfgConn = getOpenAiAdsConnection(opts.config, project.name)
     if (!cfgConn?.apiKey) {
       throw withOutcomeReason(
-        new Error('No OpenAI Ads API key in the local Canonry config. Run "canonry ads connect" first.'),
+        new Error(`No OpenAI Ads API key in the local Canonry config. Run "canonry ads connect ${shellQuote(project.name)} --api-key <sdk-key>" first.`),
         OutcomeReasonCodes.NOT_CONNECTED,
       )
     }

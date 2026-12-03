@@ -188,6 +188,17 @@ Conventions when adding `jsonl` to a command:
 
 The stable, machine-readable formats are `json` and `jsonl`; `text` is decorated and not a parse target. `isMachineFormat(format)` distinguishes them.
 
+### Whose mistake an error is
+
+The exit code tells an agent whether to retry: 1 for the caller's mistake, 2 for a failure worth retrying. `exitCodeFor` in `src/cli-error.ts` decides it for everything a command throws, and `printCliError` prints the error's own code:
+
+- `usageError` and a `CliError` with its own code exit 1 (or the `exitCode` they set). `systemError` exits 2.
+- An `AppError` from contracts (`validationError`, `notFound`, …) exits 1 when its status is below 500, as on the API, and keeps its code.
+- A plain `Error` prints `CLI_ERROR` and exits 2, so a missing option would read like an outage. Command code (`src/commands/`, `src/cli-commands/`) never lets one reach the reader: `test/command-error-classes.test.ts` allows it only inside a `try` whose `catch` throws a classified error.
+- A missing option is refused with the command module's own code where it has one (`TRAFFIC_SOURCE_REQUIRED`, `GA_PROPERTY_ID_REQUIRED`); the run function passes the raw value through rather than refusing first with a weaker error. `test/cli-option-refusals.test.ts` pins each.
+
+A next step in CLI output names a command that runs as written: `test/remediation-commands.test.ts` reads the CLI package too. It finds `canonry` and `cnry` commands in backticks, in double quotes, and bare (in parentheses, after a label such as `Poll: canonry run show <id>`, or in a sentence), in templates and in strings joined with `+`. A bare command ends at a comma, semicolon, dash, full stop or closing parenthesis, so a command that prose follows with no break goes in backticks. A refusal's usage line is the command's full one, the same as `--help`.
+
 ### Run `--wait` exit code
 
 `src/commands/run.ts` → `throwIfWaitedRunFailed` decides the exit code of `run <project> --wait`, `--all-locations --wait`, and `run --all --wait`. It runs only after the full output is printed, so stdout is the same for every final status.

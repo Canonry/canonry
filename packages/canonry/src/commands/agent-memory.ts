@@ -1,4 +1,4 @@
-import { CliError, isMachineFormat, printCliError, type CliFormat } from '../cli-error.js'
+import { exitCodeFor, isMachineFormat, printCliError, type CliFormat } from '../cli-error.js'
 import { createApiClient } from '../client.js'
 import { emitJsonl } from '../cli-output.js'
 
@@ -44,7 +44,7 @@ export async function agentMemoryList(opts: AgentMemoryListOptions): Promise<voi
     }
   } catch (err) {
     printCliError(err, format)
-    process.exitCode = err instanceof CliError ? err.exitCode : 2
+    process.exitCode = exitCodeFor(err)
   }
 }
 
@@ -74,7 +74,7 @@ export async function agentMemorySet(opts: AgentMemorySetOptions): Promise<void>
     console.log(`Stored note "${result.entry.key}" for "${opts.project}" (source=${result.entry.source}).`)
   } catch (err) {
     printCliError(err, format)
-    process.exitCode = err instanceof CliError ? err.exitCode : 2
+    process.exitCode = exitCodeFor(err)
   }
 }
 
@@ -103,6 +103,6 @@ export async function agentMemoryForget(opts: AgentMemoryForgetOptions): Promise
     }
   } catch (err) {
     printCliError(err, format)
-    process.exitCode = err instanceof CliError ? err.exitCode : 2
+    process.exitCode = exitCodeFor(err)
   }
 }

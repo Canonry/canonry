@@ -19,33 +19,44 @@ const { ADVANCED_MEASUREMENT_OPERATIONS, runAdvancedMeasurementOperation } = awa
 /**
  * EVERY `canonry …` COMMAND A REFUSAL OR REMEDIATION NAMES MUST RUN AS WRITTEN.
  *
- * Errors and doctor checks end with a next step, and an agent runs that step
- * verbatim. A command that no longer exists, misses a required argument, or
- * passes an option the command does not take sends the reader to a second
- * refusal. This guard reads every string literal in the packages that write
- * those messages, finds each command in it, and checks the command against
- * the CLI catalog: the command exists, every required positional and option
- * is present, and every option is one the command accepts. Placeholders such
- * as `<project>` stand for a value and pass.
+ * Errors, doctor checks and CLI output end with a next step, and an agent runs
+ * that step verbatim. A command that no longer exists, misses a required
+ * argument, or passes an option the command does not take sends the reader to
+ * a second refusal. This guard reads every string literal in contracts, the
+ * API routes and the CLI, finds each command in it, and checks the command
+ * against the CLI catalog: the command exists, every required positional and
+ * option is present, and every option is one the command accepts.
+ * Placeholders such as `<project>` stand for a value and pass.
  *
  * A command is found wherever a string names the binary, as `canonry` or as
  * its short alias `cnry`: inside backticks (`From the CLI: \`canonry gbp
  * connect <project>\``), inside double quotes (`Run "canonry gbp connect
- * <project>" first.`), or bare in the text, in parentheses (`(canonry run
- * <project>)`) or in a sentence (`Set it again with canonry schedule set …`).
- * A bare command ends where prose resumes: a comma, semicolon, dash or full
- * stop, the parenthesis around it, or the next command. A reader cannot tell
- * where one ends either when prose follows with no break, so the guard reads
- * the words that follow as the command's and a message must set the command
- * apart, in backticks. Mid-sentence, only a real command root (`canonry
- * schedule …`, not `canonry image`) starts one; a string that begins with the
- * binary is read as a command (a constant the message wraps in backticks
- * later). Comments are not read, and OpenAPI descriptions are left out: they
- * document an endpoint rather than tell a reader what to run next.
+ * <project>" first.`), or bare in the text: in parentheses (`(canonry run
+ * <project>)`), after a label (`Poll: canonry run show <id>`) or in a
+ * sentence (`Set it again with canonry schedule set …`). A bare command ends
+ * where prose resumes: a comma, semicolon, dash or full stop, the parenthesis
+ * around it, or the next command. A reader cannot tell where one ends either
+ * when prose follows with no break, so the guard reads the words that follow
+ * as the command's and a message must set the command apart, in backticks.
+ * Mid-sentence, only a real command root (`canonry schedule …`, not `canonry
+ * image`) starts one; a string that begins with the binary is read as a
+ * command (a constant the message wraps in backticks later). A template that
+ * splices in a module constant reads as the constant's text, and strings
+ * joined with `+` read as one. Comments are not read, nor are strings a
+ * string is tested or edited with (`usage.replace('canonry runs', …)`).
+ * OpenAPI descriptions are left out: they document an endpoint rather than
+ * tell a reader what to run next.
+ *
+ * A usage line is syntax, not one call: optional parts in brackets
+ * (`[--limit <n>]`) or a choice of options in parentheses
+ * (`(--token <t> | --token-file <p>)`). It must name a real command and only
+ * options that command takes. A usage line for a whole group names its
+ * subcommand with a placeholder (`canonry telemetry <status|enable|disable>`,
+ * `canonry seo <command> <project>`) and may use any option of the group.
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
-const SCANNED_ROOTS = ['packages/contracts/src', 'packages/api-routes/src']
+const SCANNED_ROOTS = ['packages/contracts/src', 'packages/api-routes/src', 'packages/canonry/src']
 const UNSCANNED_FILES = new Set([
   'packages/api-routes/src/openapi.ts',
   'packages/api-routes/src/openapi-schemas.ts',
@@ -57,6 +68,8 @@ const UNSCANNED_FILES = new Set([
 const DYNAMIC_COMMAND_FILES = new Set([
   // `canonry ${syncCommand(prefix)} <project>`: syncCommand maps each API host table to its own sync command.
   'packages/api-routes/src/doctor/checks/api-hosts.ts',
+  // `canonry agent conversations ${action} …`: one usage line per action; agent-cli-contract.test.ts pins all five.
+  'packages/canonry/src/cli-commands/agent.ts',
 ])
 
 interface FoundCommand {
@@ -75,10 +88,30 @@ function sourceFiles(dir: string): string[] {
   return out
 }
 
-/** The text of a string literal, with each `${…}` of a template replaced by `<value>`. */
-function literalText(node: ts.Node): string | null {
+/** A module's top-level string constants, so a template that splices one in reads as the text a reader sees. */
+function stringConstants(source: ts.SourceFile): Map<string, string> {
+  const constants = new Map<string, string>()
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue
+    for (const declaration of statement.declarationList.declarations) {
+      const init = declaration.initializer
+      if (ts.isIdentifier(declaration.name) && init && (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init))) {
+        constants.set(declaration.name.text, init.text)
+      }
+    }
+  }
+  return constants
+}
+
+/** The text of a string literal. In a template, a module constant reads as its text and any other `${…}` as `<value>`. */
+function literalText(node: ts.Node, constants: ReadonlyMap<string, string> = new Map()): string | null {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text
-  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map(span => `<value>${span.literal.text}`).join('')
+  if (ts.isTemplateExpression(node)) {
+    return node.head.text + node.templateSpans.map(span => {
+      const constant = ts.isIdentifier(span.expression) ? constants.get(span.expression.text) : undefined
+      return `${constant ?? '<value>'}${span.literal.text}`
+    }).join('')
+  }
   return null
 }
 
@@ -153,6 +186,34 @@ function bareCommands(text: string): string[] {
   return commands
 }
 
+/** A message built with `+` reads as one text, like a template: `'Connect with: canonry ads connect ' + project`. */
+function concatenatedText(node: ts.Node, constants: ReadonlyMap<string, string>): string | null {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.PlusToken) return null
+  const parts: string[] = []
+  let hasLiteral = false
+  const walk = (part: ts.Expression): void => {
+    if (ts.isBinaryExpression(part) && part.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      walk(part.left)
+      walk(part.right)
+      return
+    }
+    const text = literalText(part, constants)
+    if (text !== null) hasLiteral = true
+    parts.push(text ?? (ts.isIdentifier(part) ? constants.get(part.text) : undefined) ?? '<value>')
+  }
+  walk(node)
+  return hasLiteral ? parts.join('') : null
+}
+
+/** Methods whose string arguments are patterns to test or edit a string with, not text a reader sees. */
+const STRING_PATTERN_METHODS = new Set(['replace', 'replaceAll', 'startsWith', 'endsWith', 'includes', 'indexOf', 'split'])
+
+function isStringPattern(node: ts.Node): boolean {
+  const call = node.parent
+  return !!call && ts.isCallExpression(call) && call.arguments.some(arg => arg === node)
+    && ts.isPropertyAccessExpression(call.expression) && STRING_PATTERN_METHODS.has(call.expression.name.text)
+}
+
 function commandsInText(text: string): string[] {
   const commands = [
     ...[...text.matchAll(IN_BACKTICKS)].map(match => match[1]!),
@@ -171,10 +232,11 @@ function findCommands(): FoundCommand[] {
       const relative = path.relative(repoRoot, file)
       if (UNSCANNED_FILES.has(relative)) continue
       const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+      const constants = stringConstants(source)
       const visit = (node: ts.Node): void => {
-        const text = literalText(node)
+        const text = literalText(node, constants) ?? concatenatedText(node, constants)
         if (text !== null) {
-          for (const command of commandsInText(text)) {
+          for (const command of isStringPattern(node) ? [] : commandsInText(text)) {
             found.push({ file: relative, line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1, command })
           }
           if (ts.isTemplateExpression(node)) node.templateSpans.forEach(span => visit(span.expression))
@@ -248,10 +310,82 @@ async function advancedOperationsNeedingInput(): Promise<Set<string>> {
 
 let ADVANCED_INPUT_REQUIRED = new Set<string>()
 
+/** Optional parts in brackets, or a choice of options in parentheses: syntax a usage line shows, never part of one call. */
+const USAGE_SYNTAX = /[[\]]|\([^)|]*\|[^)]*\)/
+
+/** The words of a command after `canonry`, with usage syntax read as spaces. */
+function commandArgs(command: string): string[] {
+  return shellWords(command.replace(/[[\]()]/g, ' ')).slice(1)
+}
+
+/** Every command below a path prefix, such as each `telemetry …` command. */
+function commandsUnder(prefix: readonly string[]): CliCommandSpec[] {
+  return SPECS.filter(spec => spec.path.length > prefix.length && prefix.every((segment, index) => spec.path[index] === segment))
+}
+
+/** The words before `index` are all literal command words, with no placeholder or option yet. */
+function literalPrefix(args: readonly string[], index: number): boolean {
+  return args.slice(0, index).every(word => !word.startsWith('<') && !word.startsWith('-') && word !== '|')
+}
+
+/** A placeholder that stands for a subcommand: `<command>`, `<subcommand>`, or choices that are each one, such as `<status|enable|disable>`. */
+function isSubcommandPlaceholder(word: string, prefix: readonly string[]): boolean {
+  const name = /^<([^<>]+)>$/.exec(word)?.[1]
+  const under = commandsUnder(prefix)
+  if (!name || under.length === 0) return false
+  if (name === 'command' || name === 'subcommand') return true
+  const choices = name.split('|')
+  return choices.length > 1 && choices.every(choice => under.some(spec => spec.path[prefix.length] === choice))
+}
+
+/** The commands a group usage line covers, such as every `telemetry …` command for `canonry telemetry <status|enable|disable>`. */
+function groupCovered(args: readonly string[]): CliCommandSpec[] | null {
+  for (let index = 0; index < args.length && literalPrefix(args, index); index++) {
+    if (isSubcommandPlaceholder(args[index]!, args.slice(0, index))) return commandsUnder(args.slice(0, index))
+  }
+  return null
+}
+
+/** A command whose name is computed, such as `canonry agent conversations ${action}`: a `${…}` where only a subcommand can go. */
+function hasComputedName(args: readonly string[]): boolean {
+  for (let index = 0; index < args.length && literalPrefix(args, index); index++) {
+    const prefix = args.slice(0, index)
+    if (args[index] === '<value>' && commandsUnder(prefix).length > 0 && !SPECS.some(spec => spec.path.join(' ') === prefix.join(' '))) return true
+  }
+  return false
+}
+
+/**
+ * A usage line, such as `canonry x <project> [--limit <n>]`, shows syntax, not
+ * one call, so it is not run as written. It must still name a real command, or
+ * a real group, and only options that command or group takes.
+ */
+function usageLineProblem(command: string): string | null {
+  const args = commandArgs(command)
+  const group = groupCovered(args)
+  const spec = group ? undefined : SPECS.find(candidate => candidate.path.every((segment, index) => args[index] === segment))
+  const covered = group ?? (spec ? [spec] : [])
+  if (covered.length === 0) return `no command "${args.filter(arg => !arg.startsWith('-')).slice(0, 3).join(' ')}"`
+  const accepted = new Set(covered.flatMap(candidate => Object.keys(commandOptions(candidate))))
+  const name = spec ? spec.path.join(' ') : `${args.slice(0, args.findIndex(word => word.startsWith('<'))).join(' ')} <subcommand>`
+  for (const [, flag] of command.matchAll(/--([a-z][a-z0-9-]*)/g)) {
+    if (!accepted.has(flag!)) return `${name} takes no --${flag}`
+  }
+  return null
+}
+
+/** Flags that print help or the version instead of running a command: `cnry --help`, `canonry run --help`. */
+const HELP_FLAGS = new Set(['--help', '-h', '--version', '-v'])
+
 /** Why a command would not run as written, or null when it would. */
 function commandProblem(command: string): string | null {
   const words = shellWords(command)
   if (words[0] !== 'canonry' && words[0] !== 'cnry') return 'does not start with canonry'
+  if (words.some(word => HELP_FLAGS.has(word))) {
+    const named = words.slice(1).filter(word => !word.startsWith('-'))
+    return named.length === 0 || SPECS.some(spec => spec.path.every((segment, index) => named[index] === segment)) ? null : `no command "${named.slice(0, 3).join(' ')}"`
+  }
+  if (USAGE_SYNTAX.test(command) || groupCovered(commandArgs(command))) return usageLineProblem(command)
   const args = words.slice(1)
   const spec = SPECS.find(candidate => candidate.path.every((segment, index) => args[index] === segment))
   if (!spec) return `no command "${args.filter(arg => !arg.startsWith('-')).slice(0, 3).join(' ')}"`
@@ -304,13 +438,15 @@ describe('commands named in refusals and remediations', () => {
     expect(found.length).toBeGreaterThan(100)
     expect(found.some(entry => entry.command.startsWith('canonry seo profile set '))).toBe(true)
     expect(found.some(entry => entry.command.startsWith('canonry settings google '))).toBe(true)
+    // The CLI's own output, and a template that splices in a module constant.
+    expect(found.some(entry => entry.file === 'packages/canonry/src/commands/traffic.ts' && entry.command.startsWith('canonry traffic sources '))).toBe(true)
+    expect(found.some(entry => entry.command.startsWith('canonry traffic agent-journeys <project> [--since <ISO>]'))).toBe(true)
   })
 
   it('every command exists and is complete as written', () => {
     const problems: string[] = []
     for (const entry of found) {
-      const head = shellWords(entry.command)[1] ?? ''
-      if (head.startsWith('<')) {
+      if (hasComputedName(commandArgs(entry.command))) {
         if (!DYNAMIC_COMMAND_FILES.has(entry.file)) problems.push(`${entry.file}:${entry.line} \`${entry.command}\`: the command name is computed; check it by hand and list the file in DYNAMIC_COMMAND_FILES`)
         continue
       }
@@ -362,5 +498,35 @@ describe('commands named in refusals and remediations', () => {
     expect(commandProblem('canonry gbp connect <project> --typo x')).toMatch(/takes no --typo/)
     expect(commandProblem('canonry settings google --client-id <id>')).toMatch(/needs --client-secret/)
     expect(commandProblem("canonry seo run cancel 'my project' <run-id>")).toBeNull()
+    // A run is shown by `run show`; `runs` lists a project's runs and would read `get` as the project.
+    expect(commandProblem('canonry runs get <run-id>')).toMatch(/takes at most 1 positional/)
+    expect(commandProblem('canonry run show <run-id>')).toBeNull()
+    // A quoted placeholder is a positional.
+    expect(commandProblem('canonry agent ask <project>')).toMatch(/needs 2 positional/)
+    expect(commandProblem('canonry agent ask <project> "<prompt>"')).toBeNull()
+  })
+
+  it('checks a usage line for a real command and real options only', () => {
+    expect(commandProblem('canonry gbp connect <project> [--public-url <url>] [--format json]')).toBeNull()
+    expect(commandProblem('canonry gbp connect <project> [--typo <x>]')).toMatch(/takes no --typo/)
+    expect(commandProblem('canonry gbp conect <project> [--format json]')).toMatch(/no command/)
+    expect(commandProblem('canonry traffic connect vercel <project> --project-id <prj> --team-id <team> (--token <token> | --token-file <path>)')).toBeNull()
+    // A group's usage line may use any option of the group.
+    expect(commandProblem('canonry telemetry <status|enable|disable> [--target local|server] [--format json]')).toBeNull()
+    expect(commandProblem('canonry telemetry <status|enable|disable> [--bogus]')).toMatch(/takes no --bogus/)
+    expect(commandProblem('canonry seo <command> <project> <id>')).toBeNull()
+  })
+
+  it('tells commands from prose and from computed names', () => {
+    // Prose after a dash or a comma is not part of the command.
+    expect(commandsInText('canonry doctor — global')).toEqual(['canonry doctor'])
+    expect(commandsInText('Poll: canonry run show <value>')).toEqual(['canonry run show <value>'])
+    expect(commandsInText('Start it: canonry serve, then open its setup.')).toEqual(['canonry serve'])
+    // An error that repeats the command it refused names a command too, and it must be a real one.
+    expect(commandsInText('Error: canonry run cancel demo — no active run found.')).toEqual(['canonry run cancel demo'])
+    expect(commandsInText('canonry gbp sync <project>')).toEqual(['canonry gbp sync <project>'])
+    expect(hasComputedName(commandArgs('canonry agent conversations <value> <project>'))).toBe(true)
+    expect(hasComputedName(commandArgs('canonry <value> <project>'))).toBe(true)
+    expect(hasComputedName(commandArgs('canonry run <value>'))).toBe(false)
   })
 })

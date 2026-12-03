@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { validationError, gbpLocalPostCreateSchema } from '@canonry/canonry-contracts'
+import { validationError, gbpLocalPostCreateSchema, shellQuote } from '@canonry/canonry-contracts'
 import type { GbpAccountListResponse, GbpLocationListResponse, GbpSummaryDto } from '@canonry/canonry-contracts'
 import { formatGbpMetricLabel, formatPercent } from '@canonry/canonry-contracts'
 import type { GbpLocationDto } from '@canonry/canonry-contracts'
@@ -185,7 +185,7 @@ export async function gbpSync(
       console.log(JSON.stringify({ runId, status }, null, 2))
       return
     }
-    console.log(`GBP sync started (run ${runId}). Use \`canonry runs get ${runId}\` to check status, or pass --wait.`)
+    console.log(`GBP sync started (run ${runId}). Use \`canonry run show ${runId}\` to check status, or pass --wait.`)
     return
   }
 
@@ -307,7 +307,7 @@ export async function gbpAttributes(
     return
   }
   if (response.attributes.length === 0) {
-    console.log('No attributes data. Run "canonry gbp sync" to capture owner-set attributes.')
+    console.log(`No attributes data. Run "canonry gbp sync ${shellQuote(project)}" to capture owner-set attributes.`)
     return
   }
   console.log(`${response.total} location(s) with owner-set attributes:`)
@@ -336,7 +336,7 @@ export async function gbpPlaces(
     return
   }
   if (response.places.length === 0) {
-    console.log('No Places data — set a Places API key (places.apiKey / GOOGLE_PLACES_API_KEY) and run "canonry gbp sync" for lodging locations.')
+    console.log(`No Places data — set a Places API key (places.apiKey / GOOGLE_PLACES_API_KEY) and run "canonry gbp sync ${shellQuote(project)}" for lodging locations.`)
     return
   }
   console.log(`${response.total} Places listing snapshot(s) — the amenities Google's public listing advertises:`)
@@ -361,7 +361,7 @@ export async function gbpReviews(
     return
   }
   if (response.locations.length === 0 && response.reviews.length === 0) {
-    console.log('No reviews yet. Run "canonry gbp sync" first.')
+    console.log(`No reviews yet. Run "canonry gbp sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -426,7 +426,7 @@ export async function gbpSummary(
   const metrics = Object.keys(s.performance.totals)
     .sort((a, b) => formatGbpMetricLabel(a).localeCompare(formatGbpMetricLabel(b)))
   if (metrics.length === 0) {
-    console.log('  (no performance data — run `canonry gbp sync` first)')
+    console.log(`  (no performance data — run \`canonry gbp sync ${shellQuote(project)}\` first)`)
   } else {
     for (const m of metrics) {
       console.log(`  ${formatGbpMetricLabel(m).padEnd(28)} ${String(s.performance.totals[m]).padStart(8)}   ${fmtDelta(s.performance.deltaPct[m] ?? null)}`)

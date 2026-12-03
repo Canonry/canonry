@@ -1052,7 +1052,7 @@ export class SessionRegistry {
   private providerRecovery(reason: AgentProviderBackgroundPause['reason']): string {
     const action = reason === ProviderErrorCodes.PROVIDER_BILLING
       ? 'Restore credit or billing access in the provider account.'
-      : 'Repair the provider key or account access; run canonry settings reload-providers if you changed config.yaml.'
+      : 'Repair the provider key or account access; run `canonry settings reload-providers` if you changed config.yaml.'
     return `${action} Then send Aero a prompt to retry now. Automatic work can resume after the pause expires.`
   }
 

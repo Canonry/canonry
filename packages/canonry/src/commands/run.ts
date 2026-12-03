@@ -19,7 +19,7 @@ import {
   type RunErrorDto,
   type RunUsageSummaryRow,
 } from '@canonry/canonry-contracts'
-import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
+import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat, systemError } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
 import { SNAPSHOT_CELL_LEGEND, citationGlyph, mentionGlyph } from '../snapshot-cell.js'
 
@@ -77,7 +77,8 @@ function providersThatKeepFailing(count: number): string {
 /** What to do about held-back providers, for a project the operator can name. */
 function providerAccountFixLine(project: string): string {
   return 'Fix the key, access or billing in the provider\'s console. Saving a new key, model or endpoint '
-    + `(canonry settings provider <name>) retries at once; canonry run ${shellArg(project)} --force calls every provider now.`
+    + '(`canonry settings provider <name> --api-key <key>`, or `--model <model>` or `--base-url <url>` in place of the key) retries at once; '
+    + `\`canonry run ${shellArg(project)} --force\` calls every provider now.`
 }
 
 /**
@@ -568,7 +569,7 @@ async function pollRun(client: ApiClient, runId: string, showProgress = true): P
   for (;;) {
     await new Promise(r => setTimeout(r, 2000))
     if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for run ${runId} after ${POLL_TIMEOUT_MS / 1000}s`)
+      throw systemError(`Timed out waiting for run ${runId} after ${POLL_TIMEOUT_MS / 1000}s`, { details: { runId } })
     }
     const run = await client.getRun(runId)
     if (showProgress) process.stderr.write('.')

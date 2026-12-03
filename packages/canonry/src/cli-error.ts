@@ -1,4 +1,4 @@
-import { CANONRY_COMMUNITY_LINKS } from '@canonry/canonry-contracts'
+import { AppError, CANONRY_COMMUNITY_LINKS } from '@canonry/canonry-contracts'
 /**
  * Output contract an agent can pick per call:
  *   text  — human-readable, decorated (default). Not a stable parse target.
@@ -98,9 +98,21 @@ export function systemError(
   })
 }
 
+/**
+ * The exit code for an error a command threw. A `CliError` carries its own. An
+ * `AppError` from contracts (`validationError`, `notFound`, …) is the caller's
+ * mistake when its HTTP status is below 500, as it is on the API. Anything
+ * else is a system failure, which an agent may retry.
+ */
+export function exitCodeFor(err: unknown): number {
+  if (err instanceof CliError) return err.exitCode
+  if (err instanceof AppError) return err.statusCode < 500 ? EXIT_USER_ERROR : EXIT_SYSTEM_ERROR
+  return EXIT_SYSTEM_ERROR
+}
+
 export function printCliError(err: unknown, format: CliFormat): void {
   if (isMachineFormat(format)) {
-    const envelope = err instanceof CliError
+    const envelope = err instanceof CliError || err instanceof AppError
       ? { error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) } }
       : { error: { code: 'CLI_ERROR', message: err instanceof Error ? err.message : 'An unexpected error occurred' } }
     // jsonl keeps everything to a single line so an agent reading the error
@@ -119,7 +131,7 @@ export function printCliError(err: unknown, format: CliFormat): void {
   }
   // A person at a terminal hitting something unexpected gets pointed at help.
   // Usage errors and machine formats never carry the hint.
-  const unexpected = !(err instanceof CliError) || err.exitCode === EXIT_SYSTEM_ERROR
+  const unexpected = exitCodeFor(err) === EXIT_SYSTEM_ERROR
   if (unexpected && process.stderr.isTTY) {
     console.error(`\nNeed help? Run 'canonry support' or ask in the Canonry Discord: ${CANONRY_COMMUNITY_LINKS.discord}`)
   }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createApiClient } from '../client.js'
-import { CliError, isMachineFormat, printCliError, type CliFormat } from '../cli-error.js'
+import { exitCodeFor, isMachineFormat, printCliError, type CliFormat } from '../cli-error.js'
 
 export type ConversationAction = 'list' | 'new' | 'show' | 'resume' | 'delete'
 export async function agentConversations(opts: { project: string; action: ConversationAction; id?: string; offset?: number; limit?: number; format: CliFormat }): Promise<void> {
@@ -26,6 +26,6 @@ export async function agentConversations(opts: { project: string; action: Conver
     } else console.log(`Conversation deleted: ${result.id}. Shared project notes kept.`)
   } catch (error) {
     printCliError(error, opts.format)
-    process.exitCode = error instanceof CliError ? error.exitCode : 2
+    process.exitCode = exitCodeFor(error)
   }
 }
