@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   apiKeys,
   auditLog,
@@ -256,6 +256,34 @@ describe('merging stored case-variant pairs', () => {
     expect(result.unmerged).toEqual([{ spellings: ['northstar reviews', 'Northstar Reviews'], reason: 'measurement' }])
     expect(storedQueries(db).map(row => row.id).sort()).toEqual(['q-brand', 'q-brand-upper', 'q-nearby'])
     expect(snapshotsOf(db, 'q-nearby')).toHaveLength(1)
+  })
+
+  // Startup and every hour: a project whose basket holds no pair never takes
+  // a write lock, and pairs are found by the merge's own key, which folds
+  // case beyond ASCII (SQLite's LOWER does not).
+  it('reads every basket once and takes a write lock only for a project that stores a pair', () => {
+    const db = openDb()
+    const now = '2026-11-01T00:00:00.000Z'
+    db.insert(projects).values([
+      { id: 'p-clean', name: 'clean', displayName: 'Clean', canonicalDomain: 'clean.example', country: 'US', language: 'en', createdAt: now, updatedAt: now },
+      { id: 'p-accents', name: 'accents', displayName: 'Accents', canonicalDomain: 'accents.example', country: 'DE', language: 'de', createdAt: now, updatedAt: now },
+    ]).run()
+    db.insert(queries).values([
+      { id: 'q-clean', projectId: 'p-clean', query: 'Crowns', provenance: 'cli', createdAt: now },
+      { id: 'q-accents', projectId: 'p-accents', query: 'Zahnärzte Köln', provenance: 'cli', createdAt: now },
+      { id: 'q-accents-upper', projectId: 'p-accents', query: 'ZAHNÄRZTE KÖLN', provenance: 'cli', createdAt: '2026-11-02T00:00:00.000Z' },
+    ]).run()
+    const transaction = vi.spyOn(db, 'transaction')
+    const failed: string[] = []
+
+    expect(mergeCaseVariantQueriesEverywhere(db, projectId => { failed.push(projectId) })).toEqual({ projects: 1, merged: 1 })
+    expect(transaction).toHaveBeenCalledTimes(1)
+    expect(db.select({ id: queries.id }).from(queries).where(eq(queries.projectId, 'p-accents')).all()).toEqual([{ id: 'q-accents' }])
+
+    transaction.mockClear()
+    expect(mergeCaseVariantQueriesEverywhere(db, projectId => { failed.push(projectId) })).toEqual({ projects: 0, merged: 0 })
+    expect(transaction).not.toHaveBeenCalled()
+    expect(failed).toEqual([])
   })
 
   it('waits while a sweep is queued or running, since it writes snapshots against the ids it started with', () => {

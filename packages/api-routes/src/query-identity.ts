@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { projects, queries, runs } from '@canonry/canonry-db'
+import { queries, runs } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, normalizeQueryText } from '@canonry/canonry-contracts'
 import { writeAuditLog } from './helpers.js'
 import { foldSpellings, keptSpelling, measurementHeldQueryIds } from './query-replace.js'
@@ -164,20 +164,40 @@ export function mergeCaseVariantQueries(tx: Writer, projectId: string): CaseVari
   return result
 }
 
-/** Run `mergeCaseVariantQueries` for every project, one transaction each; a project that fails is skipped and reported. */
+/**
+ * The projects that store at least one pair of case variants, found with one
+ * read of every basket. The key is `normalizeQueryText`, the merge's own,
+ * which folds case beyond ASCII as SQLite's `LOWER` does not.
+ */
+function projectsStoringCaseVariants(db: Reader): string[] {
+  const seen = new Set<string>()
+  const found = new Set<string>()
+  for (const row of db.select({ projectId: queries.projectId, query: queries.query }).from(queries).all()) {
+    const key = JSON.stringify([row.projectId, normalizeQueryText(row.query)])
+    if (seen.has(key)) found.add(row.projectId)
+    else seen.add(key)
+  }
+  return [...found].sort()
+}
+
+/**
+ * Run `mergeCaseVariantQueries` for every project that stores a pair, one
+ * write transaction each; a project with no pair never takes the write lock.
+ * A project that fails is skipped and reported.
+ */
 export function mergeCaseVariantQueriesEverywhere(
   db: DatabaseClient,
   onError: (projectId: string, error: unknown) => void,
 ): { projects: number; merged: number } {
   let projectsMerged = 0
   let merged = 0
-  for (const project of db.select({ id: projects.id }).from(projects).all()) {
+  for (const projectId of projectsStoringCaseVariants(db)) {
     try {
-      const result = db.transaction(tx => mergeCaseVariantQueries(tx, project.id), { behavior: 'immediate' })
+      const result = db.transaction(tx => mergeCaseVariantQueries(tx, projectId), { behavior: 'immediate' })
       if (result.merged.length > 0) projectsMerged += 1
       merged += result.merged.reduce((sum, group) => sum + group.merged.length, 0)
     } catch (error) {
-      onError(project.id, error)
+      onError(projectId, error)
     }
   }
   return { projects: projectsMerged, merged }
