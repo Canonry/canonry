@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { ZodError } from 'zod'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
 import type { UsageShape } from './helpers/cli-usage-shape.js'
@@ -312,7 +311,7 @@ async function advancedOperationsNeedingInput(): Promise<Set<string>> {
       try {
         await runAdvancedMeasurementOperation('project', operation, undefined, 'json')
       } catch (error) {
-        if (!(error instanceof ZodError)) throw error
+        if (!(error instanceof CliError && error.code === 'VALIDATION_ERROR')) throw error
         needing.add(operation)
       }
     }

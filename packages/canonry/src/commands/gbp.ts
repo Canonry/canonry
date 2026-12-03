@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { validationError, gbpLocalPostCreateSchema, shellQuote } from '@canonry/canonry-contracts'
+import { describeError, validationError, gbpLocalPostCreateSchema, shellQuote } from '@canonry/canonry-contracts'
 import type { GbpAccountListResponse, GbpLocationListResponse, GbpSummaryDto } from '@canonry/canonry-contracts'
 import { formatGbpMetricLabel, formatPercent } from '@canonry/canonry-contracts'
 import type { GbpLocationDto } from '@canonry/canonry-contracts'
@@ -469,9 +469,16 @@ export async function gbpLocalPosts(project: string, action: string, opts: {acco
   } else if (action === 'reviews') result = await client.readGbpReviewsLive(project,target())
   else if (action === 'create') {
     if (!opts.request) throw validationError('An exact approved --request JSON file is required.')
-    const raw = readFileSync(opts.request,'utf8')
+    // An unreadable file or malformed JSON is the caller's to fix, as a
+    // request the schema refuses is: each exits 1, never as a retryable failure.
+    let raw: string
+    try { raw = readFileSync(opts.request,'utf8') }
+    catch (error) { throw validationError(`--request could not be read: ${describeError(error)}`) }
     if (Buffer.byteLength(raw)>16384) throw validationError('GBP request exceeds the limit.')
-    const parsed = gbpLocalPostCreateSchema.safeParse(JSON.parse(raw))
+    let request: unknown
+    try { request = JSON.parse(raw) }
+    catch (error) { throw validationError(`--request is not valid JSON: ${describeError(error)}`) }
+    const parsed = gbpLocalPostCreateSchema.safeParse(request)
     if (!parsed.success) throw validationError('Invalid GBP package/attempt request.')
     result = await client.createGbpLocalPost(project,parsed.data)
   } else throw validationError('Unknown GBP Local Posts action.')

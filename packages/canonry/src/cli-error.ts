@@ -1,4 +1,5 @@
-import { AppError, CANONRY_COMMUNITY_LINKS } from '@canonry/canonry-contracts'
+import { AppError, CANONRY_COMMUNITY_LINKS, formatValidationIssues } from '@canonry/canonry-contracts'
+import type { z } from 'zod'
 /**
  * Output contract an agent can pick per call:
  *   text  — human-readable, decorated (default). Not a stable parse target.
@@ -67,6 +68,33 @@ export function usageError(
     message: options?.message ?? firstLine.replace(/^Error:\s*/, ''),
     displayMessage,
     details: options?.details,
+  })
+}
+
+/**
+ * Check input the caller supplied (a file, stdin or a flag value) against its
+ * schema. A mismatch is the caller's to fix, so it refuses with
+ * `VALIDATION_ERROR` and exit 1, as the API and the MCP tools do, and names
+ * every field that failed. A raw `ZodError` would leave the CLI as `CLI_ERROR`
+ * with exit 2, which tells an agent the CLI broke and a retry may help.
+ *
+ * `what` names the input in the message: `The measurement plan` reads
+ * "The measurement plan is not valid: targets.0.stableKey: …".
+ */
+export function parseCliInput<TSchema extends z.ZodType>(
+  schema: TSchema,
+  input: unknown,
+  what: string,
+  details?: Record<string, unknown>,
+): z.output<TSchema> {
+  const parsed = schema.safeParse(input)
+  if (parsed.success) return parsed.data
+  const { issues } = parsed.error
+  throw new CliError({
+    code: 'VALIDATION_ERROR',
+    message: `${what} is not valid: ${formatValidationIssues(issues)}`,
+    // The MCP envelope's shape for the same refusal (`mcp/results.ts`).
+    details: { ...details, issues: issues.map(issue => ({ path: issue.path.map(String).join('.'), message: issue.message })) },
   })
 }
 

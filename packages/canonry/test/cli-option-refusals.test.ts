@@ -4,6 +4,7 @@ import path from 'node:path'
 import { internalError, notFound, providerError, validationError } from '@canonry/canonry-contracts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CliError, exitCodeFor, printCliError, systemError, usageError } from '../src/cli-error.js'
+import { ADVANCED_MEASUREMENT_OPERATIONS } from '../src/commands/measurement-plan.js'
 import { invokeCli } from './cli-test-utils.js'
 
 /**
@@ -138,5 +139,89 @@ describe('invalid option values are user errors', () => {
     expect(result.code).toBe('CLI_USAGE_ERROR')
     expect(result.message).toBe('--query-class must be "branded" or "non-brand" (got "brand")')
     expect(result.details).toEqual({ command: 'visibility-stats', option: 'query-class', value: 'brand' })
+  })
+})
+
+describe('input a command reads is the caller to fix', () => {
+  // A raw ZodError, SyntaxError or ENOENT left the CLI as CLI_ERROR with exit
+  // 2. Each check here runs before any request, so the closed port in the
+  // config is never dialled.
+  let inputDir: string
+  beforeAll(() => {
+    inputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-input-refusals-'))
+  })
+  afterAll(() => {
+    fs.rmSync(inputDir, { recursive: true, force: true })
+  })
+
+  function inputFile(name: string, contents: string): string {
+    const file = path.join(inputDir, name)
+    fs.writeFileSync(file, contents)
+    return file
+  }
+
+  it.each(ADVANCED_MEASUREMENT_OPERATIONS.map(operation => [operation]))('measurement-plan advanced %s refuses input its schema does not take with exit 1', async (operation) => {
+    const result = await refusal(['measurement-plan', 'advanced', 'demo', operation, inputFile(`${operation}.json`, '42')])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe('')
+    expect(result.code).toBe('VALIDATION_ERROR')
+    expect(result.message).toBe(`The ${operation} input is not valid: Invalid input: expected object, received number`)
+    expect(result.details).toMatchObject({ operation, issues: [{ path: '', message: 'Invalid input: expected object, received number' }] })
+  })
+
+  it('names each field the schema refused', async () => {
+    const result = await refusal(['measurement-plan', 'advanced', 'demo', 'query-set-get', inputFile('query-set.json', '{"setId":"","extra":1}')])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.code).toBe('VALIDATION_ERROR')
+    expect(result.message).toMatch(/^The query-set-get input is not valid: .*setId: /)
+    expect(result.message).toContain('extra')
+  })
+
+  it('refuses malformed JSON and a file it cannot read with exit 1', async () => {
+    const malformed = await refusal(['measurement-plan', 'advanced', 'demo', 'setup', inputFile('broken.json', '{')])
+    expect(malformed.exitCode).toBe(1)
+    expect(malformed.code).toBe('VALIDATION_ERROR')
+    expect(malformed.message).toMatch(/^The setup input is not valid JSON: /)
+
+    const missing = await refusal(['measurement-plan', 'advanced', 'demo', 'setup', path.join(inputDir, 'absent.json')])
+    expect(missing.exitCode).toBe(1)
+    expect(missing.code).toBe('FILE_READ_ERROR')
+    expect(missing.message).toMatch(/^The setup input could not be read: ENOENT/)
+  })
+
+  it('refuses a measurement plan or discovery rule its schema does not take', async () => {
+    const plan = await refusal(['measurement-plan', 'publish', 'demo', inputFile('plan.yaml', 'schemaVersion: 1\ntargets: nope\n')])
+    expect(plan.exitCode).toBe(1)
+    expect(plan.code).toBe('VALIDATION_ERROR')
+    expect(plan.message).toMatch(/^The measurement plan is not valid: .*targets: /)
+
+    const yaml = await refusal(['measurement-plan', 'publish', 'demo', inputFile('broken.yaml', 'targets: [\n')])
+    expect(yaml.exitCode).toBe(1)
+    expect(yaml.code).toBe('VALIDATION_ERROR')
+    expect(yaml.message).toMatch(/^The measurement plan is not valid YAML: /)
+
+    const rule = await refusal(['measurement-plan', 'discover', 'demo', '--sitemap-url', 'https://example.com/sitemap.xml', '--rule', inputFile('rule.json', '{"primary":{}}')])
+    expect(rule.exitCode).toBe(1)
+    expect(rule.code).toBe('VALIDATION_ERROR')
+    expect(rule.message).toMatch(/^The discovery rule is not valid: primary\./)
+
+    const request = await refusal(['measurement-plan', 'discover', 'demo', '--sitemap-url', 'not a url', '--rule', inputFile('valid-rule.json', JSON.stringify({ primary: { host: 'example.com', pathTemplate: '/locations/{slug}' } }))])
+    expect(request.exitCode).toBe(1)
+    expect(request.code).toBe('VALIDATION_ERROR')
+    expect(request.message).toMatch(/^The discovery request is not valid: sitemapUrl: /)
+  })
+
+  it('refuses a gbp posts request file that is missing or not JSON with exit 1', async () => {
+    const missing = await refusal(['gbp', 'posts', 'create', 'demo', '--request', path.join(inputDir, 'absent.json')])
+    expect(missing.exitCode).toBe(1)
+    expect(missing.code).toBe('VALIDATION_ERROR')
+    expect(missing.message).toMatch(/^--request could not be read: ENOENT/)
+
+    const malformed = await refusal(['gbp', 'posts', 'create', 'demo', '--request', inputFile('post.json', '{')])
+    expect(malformed.exitCode).toBe(1)
+    expect(malformed.code).toBe('VALIDATION_ERROR')
+    expect(malformed.message).toMatch(/^--request is not valid JSON: /)
   })
 })
