@@ -28353,7 +28353,7 @@ export type GetApiV1ProjectsByNameVisibilityStatsData = {
          */
         month?: string;
         /**
-         * Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window, with each competitor's `share` and `rank` and the project's `projectRank`. Scoped by `queryClass`, which defaults to non-brand. With `groupBy=topic`, every `byTopic` row carries its own `shareOfVoice` too, counted from the same read, so the rows' mention counts sum to the whole.
+         * Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window, with each competitor's `share` and `rank` and the project's `projectRank`. Scoped by `queryClass`, which defaults to non-brand. With `groupBy=topic`, every `byTopic` row carries its own `shareOfVoice` too, counted against the whole read's competitors (tracked, or else the observed ones the whole read selected), so the rows' mention counts sum to the whole and `topic` reads the same figures as that row.
          */
         shareOfVoice?: '1';
         /**

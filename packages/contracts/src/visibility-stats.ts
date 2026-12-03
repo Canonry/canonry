@@ -132,7 +132,7 @@ export const visibilityStatsShareCompetitorSchema = z.object({
    */
   share: percent().nullable().optional(),
   /**
-   * Rank by mentions among the project and every tracked competitor, 1 = most.
+   * Rank by mentions among the project and every competitor in the frame, 1 = most.
    * Equal mentions share a rank and the next rank skips (1, 2, 2, 4).
    * `null` whenever `percent` is. Optional, as `share`.
    */
@@ -177,7 +177,7 @@ export const visibilityStatsShareOfVoiceSchema = z.object({
   snapshotsWithAnswerText: z.number().int(),
   /**
    * The project's rank by mentions among itself and the `competitorCount`
-   * tracked competitors, by the same rule as each competitor's `rank`.
+   * competitors in the frame, by the same rule as each competitor's `rank`.
    * `null` whenever `percent` is. Optional so a newer client reads an older API.
    */
   projectRank: z.number().int().positive().nullable().optional(),
@@ -214,9 +214,11 @@ export const visibilityStatsTopicRowSchema = visibilityStatsCountsSchema.extend(
   providers: z.array(visibilityStatsTopicProviderSchema),
   /**
    * Brand-mention share within this row's answers, in the row's class: present
-   * when the read asked for `shareOfVoice`. Counted by the same step as the
-   * read's own `shareOfVoice`, so with no topic filter the rows' mention
-   * counts sum to it.
+   * when the read asked for `shareOfVoice`. Every row is counted against the
+   * whole read's competitors (the tracked ones, or else the observed ones the
+   * whole read selected; the observed floor never applies to one topic), so
+   * with no topic filter the rows' mention counts sum to the read's own
+   * `shareOfVoice`, and `topic=` reads the same figures as that row.
    */
   shareOfVoice: visibilityStatsShareOfVoiceSchema.optional(),
 })

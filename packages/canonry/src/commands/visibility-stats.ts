@@ -240,7 +240,13 @@ function printByTopic(byTopic: VisibilityStatsByTopic): void {
   for (const l of lines) {
     console.log([l.label.padEnd(lw), l.queries.padStart(qw), l.answers.padStart(aw), l.cited.padEnd(cw), l.citedPct.padStart(7), l.ment.padEnd(mw), l.mentPct.padStart(7), ...(withShare ? [l.share.padStart(sw)] : [])].join('  '))
   }
-  if (withShare) console.log('\nMention share = your mentions out of all mentions of you and your tracked competitors in that topic\'s answers')
+  if (withShare) {
+    // Every row is counted against one competitor set: the pins, or the
+    // competitors observed across the whole read.
+    const observed = rows.some(row => row.shareOfVoice?.basis === 'observed')
+    const against = observed ? 'the observed competitors (one set for every topic)' : 'your tracked competitors'
+    console.log(`\nMention share = your mentions out of all mentions of you and ${against} in that topic's answers`)
+  }
 }
 
 function printVisibilityStats(data: VisibilityStatsDto): void {

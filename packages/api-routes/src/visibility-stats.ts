@@ -162,8 +162,6 @@ function topicProviderEntries(byProvider: Map<string, Agg>): VisibilityStatsTopi
 
 /** The `byTopic` row key for queries with no topic. Topic ids are UUIDs, so it cannot collide. */
 const UNASSIGNED_ROW = '\u0000unassigned'
-/** The share-slice key for every answer a read attributes, beside its topic rows. */
-const WHOLE_READ = '\u0000whole'
 
 /**
  * Pure aggregation: attribute snapshots to currently-tracked queries (by
@@ -475,7 +473,9 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
           }
         : {}),
     })
-    const queryAttribution = buildQueryAttribution(projectQueries)
+    // Every tracked query, even under a topic filter: a topic's share is one
+    // slice of the class's whole read, which picks the competitor frame.
+    const queryAttribution = buildQueryAttribution(trackedQueries)
 
     // Share of voice (opt-in) — how often the project's brand is named in answer
     // text vs the selected competitor set, across the SAME window of runs,
@@ -504,19 +504,30 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
         : []
       const queryClass = advanced || projectQueryClassifier(project) ? requestedQueryClass : 'all'
       const shareClass = queryClass === 'all' ? 'pooled' : queryClass
-      if (byTopic && membership) {
-        // Every row's share, and the whole read's, from ONE read of the stored
-        // answers, counted by the same step: the rows' counts sum to the whole.
-        // Topics are Simple-only, so attribution is always the stats basket.
+      if (membership) {
+        // Every topic's share, and the whole read's, from ONE read of the
+        // stored answers. The whole read picks the competitor frame (the
+        // observed floor applies to it, never to a topic), and each topic is
+        // counted against that frame: the rows' counts sum to the whole, and
+        // `topic=` reads the same figures as that topic's row. Topics are
+        // Simple-only, so attribution is always the stats basket.
         const rowKey = (topicId: string | null): string => topicId ?? UNASSIGNED_ROW
-        const slices = new Map<string, string[]>(byTopic.rows.map(row => [rowKey(row.topicId), []]))
+        const slices = new Map<string, string[]>()
+        for (const row of byTopic?.rows ?? []) slices.set(rowKey(row.topicId), [])
+        if (topicFilter) slices.set(rowKey(topicFilter.topicId), [])
         for (const entry of attributed) slices.get(rowKey(membership.topicIdByQueryId.get(entry.queryId) ?? null))?.push(entry.id)
-        slices.set(WHOLE_READ, attributed.map(entry => entry.id))
-        const shares = readCompetitorShareSlices(app, project.name, { window: 'all', queryClass }, { runIds, slices, autoAdvanced: true })
-        shareOfVoice = shareOfVoiceFromLandscape(shares.get(WHOLE_READ)!, shareClass)
-        byTopic = {
-          ...byTopic,
-          rows: byTopic.rows.map(row => ({ ...row, shareOfVoice: shareOfVoiceFromLandscape(shares.get(rowKey(row.topicId))!, shareClass) })),
+        const shares = readCompetitorShareSlices(app, project.name, { window: 'all', queryClass }, {
+          runIds,
+          whole: attributed.map(entry => entry.id),
+          slices,
+          autoAdvanced: true,
+        })
+        shareOfVoice = shareOfVoiceFromLandscape(topicFilter ? shares.slices.get(rowKey(topicFilter.topicId))! : shares.whole, shareClass)
+        if (byTopic) {
+          byTopic = {
+            ...byTopic,
+            rows: byTopic.rows.map(row => ({ ...row, shareOfVoice: shareOfVoiceFromLandscape(shares.slices.get(rowKey(row.topicId))!, shareClass) })),
+          }
         }
       } else {
         const landscape = readCompetitorLandscape(app, project.name, { window: 'all', queryClass }, {

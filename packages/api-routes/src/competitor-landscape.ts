@@ -40,7 +40,12 @@ import {
   type CompetitorLandscapeModelComparison,
   type CompetitorLandscapeResponse,
 } from '@canonry/canonry-contracts'
-import { buildCompetitorLandscapeHistory, type CompetitorLandscapeIdentity, type CompetitorLandscapeSurfaceClass } from '@canonry/canonry-intelligence'
+import {
+  buildCompetitorLandscapeHistory,
+  type CompetitorLandscapeIdentity,
+  type CompetitorLandscapeSurfaceClass,
+  type ObservedShareFrame,
+} from '@canonry/canonry-intelligence'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { buildMentionShareInputs, observedCompetitorNames, projectQueryClassifier } from './mention-share-inputs.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
@@ -528,7 +533,7 @@ function landscapeContext(
       ? identity?.marketNames ?? readMarketCompetitorNames(app.db, project.id)
       : new Map<string, string[]>()
     const pinned = selectLandscapePinnedIdentities(advanced, projectPins, marketNames)
-    const buildHistory = (selectedSnapshots: typeof snapshots) => {
+    const buildHistory = (selectedSnapshots: typeof snapshots, observedFrame?: ObservedShareFrame) => {
       const inputs = buildMentionShareInputs({ project, competitors: [], snapshots: selectedSnapshots, queryTextById })
       // Sorted by answer count, so the cap keeps the most-named. On a large
       // portfolio the full list runs to thousands of names.
@@ -548,6 +553,7 @@ function landscapeContext(
           // and non-brand, so withhold the ratio and publish the counts instead.
           shareOfVoiceEligible: filters.queryClass !== undefined && filters.queryClass !== 'all',
           ...(filters.answers === 'not-mentioned' ? { shareOfVoiceUnavailableReason: 'answer-selection' as const } : {}),
+          ...(observedFrame ? { observedFrame } : {}),
           snapshots: selectedSnapshots.map((snapshot, i) => ({
             id: snapshot.id,
             createdAt: snapshot.createdAt,
@@ -726,39 +732,51 @@ export type LandscapeShareSource = Pick<CompetitorLandscapeResponse, 'basis' | '
 }
 
 /**
- * Brand-mention share for disjoint slices of one population, such as each
- * topic's answers, from ONE read of the stored answers. Each slice is counted
- * by the landscape's own step, so the slices' counts sum to the whole's.
- * A slice with no answers still carries the frame (competitors, basis), with
- * zero counts.
+ * Brand-mention share for one read and for disjoint slices of it, such as each
+ * topic's answers, from ONE read of the stored answers. The whole read picks
+ * the competitor frame: the pins, or else the observed competitors that clear
+ * the publication floor across the whole read. Every slice is counted against
+ * that same frame and never re-applies the floor, so the slices' counts sum to
+ * the whole's. A slice with no answers still carries the frame (competitors,
+ * basis), with zero counts. Each slice holds ids from `whole`; any other id is
+ * not in the read.
  */
 export function readCompetitorShareSlices(
   app: Pick<FastifyInstance, 'db'>,
   projectName: string,
   query: RawQuery,
-  selection: { runIds: readonly string[]; autoAdvanced?: boolean; slices: ReadonlyMap<string, readonly string[]> },
-): Map<string, LandscapeShareSource> {
+  selection: {
+    runIds: readonly string[]
+    autoAdvanced?: boolean
+    whole: readonly string[]
+    slices: ReadonlyMap<string, readonly string[]>
+  },
+): { whole: LandscapeShareSource; slices: Map<string, LandscapeShareSource> } {
   const { population, snapshots, buildHistory } = landscapeContext(app, projectName, query, {
     runIds: selection.runIds,
-    snapshotIds: [...selection.slices.values()].flat(),
+    snapshotIds: selection.whole,
     ...(selection.autoAdvanced ? { autoAdvanced: true } : {}),
   })
   const scope = landscapeScope(population.advanced)
-  const shares = new Map<string, LandscapeShareSource>()
+  const shareOf = (history: ReturnType<typeof buildHistory>): LandscapeShareSource => ({
+    basis: history.basis,
+    availability: history.availability,
+    reason: history.reason,
+    scope,
+    project: history.project,
+    evidence: history.evidence,
+    comparison: history.comparison,
+  })
+  const whole = buildHistory(snapshots)
+  const observedFrame: ObservedShareFrame | undefined = whole.basis === 'tracked'
+    ? undefined
+    : { basis: whole.basis, domains: whole.comparison.map(row => row.domain) }
+  const slices = new Map<string, LandscapeShareSource>()
   for (const [key, ids] of selection.slices) {
     const inSlice = new Set(ids)
-    const history = buildHistory(snapshots.filter(snapshot => inSlice.has(snapshot.id)))
-    shares.set(key, {
-      basis: history.basis,
-      availability: history.availability,
-      reason: history.reason,
-      scope,
-      project: history.project,
-      evidence: history.evidence,
-      comparison: history.comparison,
-    })
+    slices.set(key, shareOf(buildHistory(snapshots.filter(snapshot => inSlice.has(snapshot.id)), observedFrame)))
   }
-  return shares
+  return { whole: shareOf(whole), slices }
 }
 
 export function resolveAdvancedScope(
