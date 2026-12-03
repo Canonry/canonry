@@ -30,20 +30,22 @@ export function isMachineFormat(format: string | undefined): boolean {
  */
 export const EXIT_USER_ERROR = 1
 export const EXIT_SYSTEM_ERROR = 2
+/** The exit code of a failed command. */
+export type CliExitCode = typeof EXIT_USER_ERROR | typeof EXIT_SYSTEM_ERROR
 
 type CliErrorOptions = {
   code: string
   message: string
   displayMessage?: string
   details?: Record<string, unknown>
-  exitCode?: typeof EXIT_USER_ERROR | typeof EXIT_SYSTEM_ERROR
+  exitCode?: CliExitCode
 }
 
 export class CliError extends Error {
   readonly code: string
   readonly displayMessage?: string
   readonly details?: Record<string, unknown>
-  readonly exitCode: number
+  readonly exitCode: CliExitCode
 
   constructor(options: CliErrorOptions) {
     super(options.message)
@@ -132,7 +134,7 @@ export function systemError(
  * mistake when its HTTP status is below 500, as it is on the API. Anything
  * else is a system failure, which an agent may retry.
  */
-export function exitCodeFor(err: unknown): number {
+export function exitCodeFor(err: unknown): CliExitCode {
   if (err instanceof CliError) return err.exitCode
   if (err instanceof AppError) return err.statusCode < 500 ? EXIT_USER_ERROR : EXIT_SYSTEM_ERROR
   return EXIT_SYSTEM_ERROR

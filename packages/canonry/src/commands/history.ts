@@ -1,5 +1,5 @@
 import { createApiClient } from '../client.js'
-import { CliError, usageError } from '../cli-error.js'
+import { CliError, exitCodeFor, usageError } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
 import type { AuditHistoryOptions, AuditLogEntry } from '@canonry/canonry-contracts'
 import { auditHistoryQuerySchema, formatValidationIssues, resultsClearRequestSchema, describeError } from '@canonry/canonry-contracts'
@@ -58,10 +58,13 @@ export async function showHistory(project: string | undefined, format?: string, 
   } catch (err: unknown) {
     if (err instanceof CliError) throw err
     const message = describeError(err)
+    // Not the client's refusal, which is rethrown above: a failure in Canonry
+    // itself, so exit 2 rather than the caller's exit 1.
     throw new CliError({
       code: 'HISTORY_FETCH_FAILED',
       message: project ? `Failed to fetch history for project "${project}"` : 'Failed to fetch instance history',
       displayMessage: `Failed to fetch history: ${message}`,
+      exitCode: exitCodeFor(err),
       details: {
         project: project ?? null,
         cause: message,
