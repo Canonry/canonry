@@ -152,6 +152,26 @@ describe('removing a query named in another spelling', () => {
     expect(deletedAudits(db)).toEqual([{ deleted: ['Root canal'] }, { deleted: ['Crowns'] }])
   })
 
+  // Advanced: a query the published plan holds cannot be removed from the
+  // basket, and naming it in another spelling now reaches that refusal
+  // instead of removing nothing.
+  it('refuses a query an Advanced plan holds in any spelling, and removes one it does not hold', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    publishPlanV2(db, PROJECT_ID, measurementPlanV2Fixture(), '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-nearby', 'homes near harbor', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-brand', 'northstar reviews', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-stray', 'Harbor Rentals', '2026-11-01T00:00:00.000Z')
+
+    const held = await app.inject({ method: 'DELETE', url: '/api/v1/projects/case/queries', headers, payload: { queries: ['HOMES NEAR HARBOR'] } })
+    expect(held.statusCode, held.body).toBe(400)
+    expect(held.json().error.message).toContain('assigned to a measurement plan or draft')
+    const unheld = await app.inject({ method: 'DELETE', url: '/api/v1/projects/case/keywords', headers, payload: { keywords: ['harbor rentals'] } })
+    expect(unheld.statusCode, unheld.body).toBe(200)
+    expect(storedQueries(db).map(row => row.query)).toEqual(['homes near harbor', 'northstar reviews'])
+    expect(deletedAudits(db)).toEqual([{ deleted: ['Harbor Rentals'] }])
+  })
+
   it('refuses a text that is not a string instead of failing on it', async () => {
     const db = openDb()
     const app = await startApp(db)
@@ -165,6 +185,25 @@ describe('removing a query named in another spelling', () => {
       expect(response.json().error.code).toBe('VALIDATION_ERROR')
     }
     expect(storedQueries(db).map(row => row.query)).toEqual(['Root canal'])
+  })
+})
+
+describe('a run scoped to a query named in another spelling', () => {
+  // Simple: run-trigger-scoped.test.ts. Advanced: the run names the tracked
+  // spelling, which is the text the published plan measures.
+  it('measures the execution an Advanced plan holds under the tracked spelling', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    const versionId = publishPlanV2(db, PROJECT_ID, measurementPlanV2Fixture(), '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-nearby', 'homes near harbor', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-brand', 'northstar reviews', '2026-11-01T00:00:00.000Z')
+
+    const response = await app.inject({ method: 'POST', url: '/api/v1/projects/case/runs', headers, payload: { queries: [' Homes Near Harbor '] } })
+    expect(response.statusCode, response.body).toBe(201)
+    const run = db.select().from(runs).where(eq(runs.id, response.json().id)).get()!
+    expect(run.queries).toEqual(['homes near harbor'])
+    expect(run.measurementPlanVersionId).toBe(versionId)
+    expect(run.measurementScope).toEqual({ groups: [], targets: [], queries: ['homes near harbor'], resolvedTargets: [] })
   })
 })
 
