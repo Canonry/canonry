@@ -20,12 +20,11 @@ it.each([['new', 'createAgentConversation'], ['show', 'getAgentConversation'], [
   expect(client[method]).toHaveBeenCalledWith('demo', 'conversation')
   expect(JSON.parse(stdout.mock.calls[0][0])).toEqual(result)
 })
-it('CLI reports API failures on stderr and keeps stdout empty', async () => {
+it('CLI leaves an API failure to the CLI to report, printing nothing itself', async () => {
   client.listAgentConversations.mockRejectedValue(new CliError({ code: 'FORBIDDEN', message: 'forbidden', exitCode: 1 }))
   const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
   const stderr = vi.spyOn(console, 'error').mockImplementation(() => {})
-  await agentConversations({ project: 'demo', action: 'list', format: 'json' })
+  await expect(agentConversations({ project: 'demo', action: 'list', format: 'json' })).rejects.toMatchObject({ code: 'FORBIDDEN', exitCode: 1 })
   expect(stdout).not.toHaveBeenCalled()
-  expect(stderr).toHaveBeenCalled()
-  expect(process.exitCode).toBe(1)
+  expect(stderr).not.toHaveBeenCalled()
 })

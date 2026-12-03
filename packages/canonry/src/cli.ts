@@ -16,11 +16,12 @@ import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
 import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError } from './cli-error.js'
 import { acceptedFormats, accessFilterFromArgs, dispatchRegisteredCommand, findCommandSpec } from './cli-dispatch.js'
-import { CLI_FORMAT_ENV, CLI_OUTPUT_FORMATS, globalFlagPassed, helpFlagPassed, isCliOutputFormat, readGlobalOption, resolveCliFormat, versionFlagPassed } from './cli-format.js'
+import { CLI_FORMAT_ENV, CLI_OUTPUT_FORMATS, globalFlagPassed, helpFlagPassed, isCliOutputFormat, readGlobalOption, resolveCliFormat, resolveFieldSelection, versionFlagPassed } from './cli-format.js'
+import { withFieldSelection } from './cli-output.js'
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
 import { resolveCliAccess } from './cli-access.js'
-import { OperationAccesses } from '@canonry/canonry-contracts'
+import { OperationAccesses, type FieldPath } from '@canonry/canonry-contracts'
 import { checkLatestVersionForCli, formatUpdateNotice, notePrintedUpdateAvailable, readCachedUpdateAvailable } from './update-check.js'
 import { buildSetupNudgeLine } from './setup-nudge.js'
 import { runPendingServeHandoff } from './serve-handoff.js'
@@ -33,7 +34,7 @@ const { version: VERSION } = _require('../package.json') as { version: string }
 
 
 const LEADING_GLOBAL_FLAGS = ['--stored-only', '--dry-run', '--trace']
-const LEADING_GLOBAL_VALUE_OPTIONS = ['--format', '--access']
+const LEADING_GLOBAL_VALUE_OPTIONS = ['--format', '--fields', '--access']
 
 /**
  * Move global options placed before the command to where the dispatcher parses
@@ -147,14 +148,15 @@ function telemetryErrorCode(err: unknown): string {
 }
 
 /**
- * The format help prints in: text unless --format names text, json or jsonl.
- * Help and --version run no command, so no command's format check sees the
- * value; a value neither can print (yaml, csv) is refused here, as a command
- * refuses one, instead of printing text and exiting 0.
+ * The format help prints in: the call's, which is text unless --format names
+ * text, json or jsonl, or --fields asks for JSON (in its line form under
+ * CANONRY_FORMAT=jsonl). Help and --version run no command, so no command's
+ * format check sees the value; a value neither can print (yaml, csv) is
+ * refused here, as a command refuses one, instead of printing text and
+ * exiting 0.
  */
-function helpFormatOf(formatFlag: string | undefined): CliFormat {
-  if (formatFlag === undefined) return 'text'
-  if (isCliOutputFormat(formatFlag)) return formatFlag
+function helpFormatOf(formatFlag: string | undefined, callFormat: CliFormat): CliFormat {
+  if (formatFlag === undefined || isCliOutputFormat(formatFlag)) return callFormat
   const message = `--format must be one of ${CLI_OUTPUT_FORMATS.join(', ')}`
   throw usageError(`Error: ${message} (got "${formatFlag}")`, { message, details: { format: formatFlag } })
 }
@@ -165,16 +167,25 @@ function formatValueMissing(accepted: readonly string[]): CliError {
   return usageError(`Error: ${message}`, { message, details: { option: 'format' } })
 }
 
+/** Printed on stderr when `--fields` was passed but the command printed nothing it could trim. */
+const FIELDS_NOT_APPLIED_NOTICE = `${JSON.stringify({
+  notice: {
+    code: 'FIELDS_NOT_APPLIED',
+    message: '--fields was not applied: this command printed no JSON document or JSONL record to trim',
+  },
+})}\n`
+
 export async function runCli(args = process.argv.slice(2)): Promise<number> {
   args = normalizeLeadingGlobalOptions(args)
-  const storedOnlyMode = storedOnlyRequested(args)
   // JSON off a terminal, text at one; --format, then CANONRY_FORMAT, override
-  // it (cli-format.ts). The format is the call's, not only its stdout's: the
-  // errors and notices on stderr follow it. Help, --version and a command that
-  // keeps text (textByDefault) print text unless --format asks otherwise, and a
-  // command whose --format names the file it writes (fileFormats) prints in the
-  // default format whatever that file is.
+  // it, and --fields asks for JSON (cli-format.ts). The format is the call's,
+  // not only its stdout's: the errors and notices on stderr follow it. Help,
+  // --version and a command that keeps text (textByDefault) print text unless
+  // --format or --fields asks otherwise, and a command whose --format names
+  // the file it writes (fileFormats) prints in the default format whatever
+  // that file is.
   const formatOption = readGlobalOption(args, 'format')
+  const fields = readGlobalOption(args, 'fields') !== undefined
   const spec = findCommandSpec(args, REGISTERED_CLI_COMMANDS)
   // A --help, -h, --version or -v after `--` is the command's text, not a flag.
   const printsHelpOrVersion = args.length === 0 || args[0] === 'help' || helpFlagPassed(args) || versionFlagPassed(args)
@@ -187,9 +198,10 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       env: process.env[CLI_FORMAT_ENV],
       stdoutIsTTY,
       textByDefault,
+      fields,
     }).format
   } catch (error) {
-    printCliError(error, resolveCliFormat({ stdoutIsTTY, textByDefault }).format)
+    printCliError(error, resolveCliFormat({ stdoutIsTTY, textByDefault, fields }).format)
     return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
   }
   if (formatOption === null) {
@@ -197,9 +209,29 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
     printCliError(error, format)
     return error.exitCode
   }
+  let fieldPaths: FieldPath[] | undefined
+  try {
+    fieldPaths = resolveFieldSelection(args, formatOption)
+  } catch (error) {
+    printCliError(error, format)
+    return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+  }
+  // The JSON helpers in cli-output.ts trim what the command prints. A command
+  // that prints JSON some other way (results export --output -) is not trimmed,
+  // and the notice says so instead of letting the full output pass for a
+  // selection.
+  const helpFormat = (): CliFormat => helpFormatOf(formatOption, format)
+  const { result: exitCode, applied } = await withFieldSelection(fieldPaths, () => runCommand(args, format, helpFormat))
+  if (fieldPaths && exitCode === 0 && !applied) process.stderr.write(FIELDS_NOT_APPLIED_NOTICE)
+  return exitCode
+}
+
+/** Runs one CLI call. `helpFormat` is checked only when help or --version runs, since only they lack a command to check --format. */
+async function runCommand(args: string[], format: CliFormat, helpFormat: () => CliFormat): Promise<number> {
+  const storedOnlyMode = storedOnlyRequested(args)
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     try {
-      printCliCatalog(REGISTERED_CLI_COMMANDS, helpFormatOf(formatOption), undefined, accessFilterFromArgs(args))
+      printCliCatalog(REGISTERED_CLI_COMMANDS, helpFormat(), undefined, accessFilterFromArgs(args))
       return 0
     } catch (error) {
       printCliError(error, format)
@@ -210,7 +242,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   if (versionFlagPassed(args)) {
     try {
       // The version prints bare whatever the format; a --format value it could not print is still refused.
-      helpFormatOf(formatOption)
+      helpFormat()
     } catch (error) {
       printCliError(error, format)
       return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
@@ -229,7 +261,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   const isHelpRequest = command === 'help' || helpFlagPassed(args)
   if (isHelpRequest) {
     try {
-      if (!await dispatchRegisteredCommand(args, helpFormatOf(formatOption), REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
+      if (!await dispatchRegisteredCommand(args, helpFormat(), REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
       return 0
     } catch (error) {
       printCliError(error, format)

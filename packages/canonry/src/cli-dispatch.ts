@@ -48,6 +48,14 @@ export type CliCommandSpec = {
   /** Resolve access for flags that change a command from a write to a stored preview. */
   accessFor?: (input: CliAccessContext) => OperationAccess
   /**
+   * True when this call writes a local file (an export to `--output`).
+   * `--fields` is checked when JSON prints, which is after the file is
+   * written, so such a call refuses `--fields` before it runs: a typo must
+   * never cost a file. `test/cli-fields-file-writes.test.ts` keeps every
+   * stored command that writes files declaring it.
+   */
+  writesLocalFile?: (input: CliAccessContext) => boolean
+  /**
    * Path of the canonical command this spec is a deprecated name for. A
    * deprecated alias runs the canonical implementation with the same flags,
    * output and exit codes; help names the canonical command instead.
@@ -116,6 +124,7 @@ export function findCommandSpec(args: readonly string[], specs: readonly CliComm
 
 export const CLI_GLOBAL_OPTIONS: ParseArgsOptionsConfig = {
   format: { type: 'string' },
+  fields: { type: 'string' },
   'dry-run': { type: 'boolean' },
   trace: { type: 'boolean' },
   access: { type: 'string' },
@@ -139,11 +148,13 @@ function validateAccessFilter(value: string | undefined): asserts value is Opera
 }
 
 /**
- * An explicit `--format` wins, unless it names the file the command writes;
- * otherwise the call's format, or text for a command that keeps it.
+ * An explicit `--format` wins, unless it names the file the command writes.
+ * `--fields` asks for JSON, so it beats a command's text default; otherwise
+ * the call's format, or text for a command that keeps it.
  */
-function commandFormat(spec: CliCommandSpec, value: CliValue, fallbackFormat: CliFormat): CliFormat {
-  if (!spec.fileFormats && isCliOutputFormat(value)) return value
+function commandFormat(spec: CliCommandSpec, values: CliValues, fallbackFormat: CliFormat): CliFormat {
+  if (!spec.fileFormats && isCliOutputFormat(values.format)) return values.format
+  if (values.fields !== undefined) return fallbackFormat === 'text' ? 'json' : fallbackFormat
   return spec.textByDefault ? 'text' : fallbackFormat
 }
 
@@ -331,6 +342,27 @@ export async function dispatchRegisteredCommand(
     }
   }
 
+  // --fields can only be checked against the response, so on a write or a
+  // provider call a typo would surface after the work was done, and a field
+  // error must never cost the result (a key shown once, a paid read).
+  if (values.fields !== undefined && access !== OperationAccesses.stored) {
+    const what = access === OperationAccesses.write ? 'changes state' : 'calls a provider'
+    const message = `--fields works only on commands that read stored data; "${spec.path.join(' ')}" ${what}, so it prints its whole result. Drop --fields.`
+    throw usageError(`Error: ${message}`, {
+      message,
+      details: { option: 'fields', command: commandId(spec), access },
+    })
+  }
+  // A local file is a side effect too: the receipt printed after it is the
+  // only JSON there is to trim, and a typo found then would follow a write.
+  if (values.fields !== undefined && spec.writesLocalFile?.({ positionals, values, dryRun: dryRunRequested })) {
+    const message = `--fields works only on output a command prints; "${spec.path.join(' ')}" writes a file first, so a field typo would be found after the file was written. Drop --fields.`
+    throw usageError(`Error: ${message}`, {
+      message,
+      details: { option: 'fields', command: commandId(spec), writesLocalFile: true },
+    })
+  }
+
   if (dryRunRequested && !spec.supportsDryRun) {
     throw usageError(
       `Command "${spec.path.join(' ')}" does not support --dry-run. Either drop the flag, or run a different command that supports preview mode (e.g. ` +
@@ -342,7 +374,7 @@ export async function dispatchRegisteredCommand(
     )
   }
 
-  const format = commandFormat(spec, values.format, fallbackFormat)
+  const format = commandFormat(spec, values, fallbackFormat)
   if (spec.windows || spec.windowAliases) {
     const selection = readWindowOptions({ positionals, values, format, dryRun: dryRunRequested }, { allowed: spec.windows, aliases: spec.windowAliases, command: commandId(spec), usage: commandUsage(spec) })
     values.window = selection.window
