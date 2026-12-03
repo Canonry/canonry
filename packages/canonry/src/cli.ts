@@ -128,10 +128,15 @@ const TELEMETRY_ERROR_CODES = new Set([
   'RUN_FILL_INCOMPLETE',
   'RUN_FAILED',
   // A batch command that failed for some of its items, with the most severe
-  // of their exit codes: `run --all` could not start a run for a project, or
-  // `bing refresh` could not re-inspect a URL.
+  // of their exit codes: `run --all` could not start a run for a project,
+  // `bing refresh` could not re-inspect a URL, an indexing request or sitemap
+  // submission failed, or a page's schema was not deployed.
   'RUNS_NOT_STARTED',
   'BING_REFRESH_INCOMPLETE',
+  'GOOGLE_REQUEST_INDEXING_INCOMPLETE',
+  'BING_REQUEST_INDEXING_INCOMPLETE',
+  'GOOGLE_SUBMIT_SITEMAP_INCOMPLETE',
+  'WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE',
   'API_ERROR',
   'CLI_ERROR',
   'CLI_USAGE_ERROR',

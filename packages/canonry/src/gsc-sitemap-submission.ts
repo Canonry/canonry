@@ -1,6 +1,7 @@
-import type { GscSubmitSitemapsResponseDto } from '@canonry/canonry-contracts'
+import type { GscSubmitSitemapResultDto, GscSubmitSitemapsResponseDto } from '@canonry/canonry-contracts'
 import type { ApiClient } from './client.js'
-import { CliError, EXIT_SYSTEM_ERROR } from './cli-error.js'
+import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from './batch-item-failures.js'
+import { CliError, exitCodeFor, mostSevereExitCode } from './cli-error.js'
 import { describeError } from '@canonry/canonry-contracts'
 
 export type DiscoveredGscSitemapMode = 'indexes' | 'all-files'
@@ -55,6 +56,34 @@ export function requireGscSitemapUrls(project: string, sitemapUrls: string[]): v
   })
 }
 
+export type FailedSitemapSubmission = FailedBatchItem & { sitemapUrl: string }
+
+/** Every sitemap Google did not accept, with the code and exit code it counts as. */
+export function failedSitemapSubmissions(results: readonly GscSubmitSitemapResultDto[]): FailedSitemapSubmission[] {
+  return results.filter((result) => result.status === 'error').map((result) => {
+    const error = result.error ?? 'Google did not accept the sitemap'
+    return { sitemapUrl: result.sitemapUrl, ...failedItemOutcome(result.code, error), error }
+  })
+}
+
+/**
+ * `google submit-sitemap` after printing a result some of whose sitemaps
+ * failed: `GOOGLE_SUBMIT_SITEMAP_INCOMPLETE`, exiting with the most severe
+ * failed sitemap's code.
+ */
+export function sitemapSubmissionIncomplete(project: string, result: GscSubmitSitemapsResponseDto): CliError | undefined {
+  const failed = failedSitemapSubmissions(result.results)
+  if (failed.length === 0) return undefined
+  return batchIncompleteError({
+    code: 'GOOGLE_SUBMIT_SITEMAP_INCOMPLETE',
+    project,
+    total: result.summary.total,
+    failed,
+    labelOf: (item) => item.sitemapUrl,
+    noun: ['sitemap submission', 'sitemap submissions'],
+  })
+}
+
 export async function submitGscSitemapBatches(
   client: ApiClient,
   project: string,
@@ -85,7 +114,12 @@ export async function submitGscSitemapBatches(
         code: 'GOOGLE_SITEMAP_SUBMISSION_PARTIAL',
         message: `Sitemap submission stopped at batch ${index + 1}/${batches.length}; ${aggregate.summary.accepted} accepted, ${aggregate.summary.failed} failed, ${batchSitemapUrls.length} unconfirmed, ${remaining} not attempted.`,
         displayMessage: `Sitemap submission stopped at batch ${index + 1}/${batches.length}; ${aggregate.summary.accepted} accepted, ${aggregate.summary.failed} failed, ${batchSitemapUrls.length} unconfirmed, ${remaining} not attempted. Earlier accepted submissions were not rolled back.`,
-        exitCode: cause instanceof CliError && cause.exitCode === 1 ? 1 : EXIT_SYSTEM_ERROR,
+        // The most severe of the batch that went unconfirmed and every
+        // sitemap an earlier batch reported failed.
+        exitCode: mostSevereExitCode([
+          exitCodeFor(cause),
+          ...failedSitemapSubmissions(aggregate.results).map((item) => item.exitCode),
+        ]),
         details: {
           project,
           accepted: aggregate.summary.accepted,

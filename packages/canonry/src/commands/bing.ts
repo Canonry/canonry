@@ -1,5 +1,6 @@
-import type { BingSearchComparisonDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
+import type { BingSearchComparisonDto, BingSubmitResultDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
 import { describeError, formatPercent, formatRunErrorOneLine, shellQuote } from '@canonry/canonry-contracts'
+import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
 import { type ApiClient, createApiClient } from '../client.js'
 import { type CliExitCode, CliError, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, usageError } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -400,6 +401,23 @@ export async function bingRefresh(project: string, format?: string): Promise<voi
   }
 }
 
+type FailedBingSubmission = FailedBatchItem & { url: string }
+
+/** Every URL Bing did not take, with the code and exit code it counts as. */
+function failedBingSubmissions(results: readonly BingSubmitResultDto[]): FailedBingSubmission[] {
+  return results.filter((r) => r.status === 'error').map((r) => {
+    const error = r.error ?? 'Bing did not accept the URL'
+    return { url: r.url, ...failedItemOutcome(r.code, error), error }
+  })
+}
+
+/**
+ * Submits URLs to Bing and prints what Bing answered. When some URLs were not
+ * taken (refused, throttled, or past the site's remaining allowance) it then
+ * exits with the most severe failed URL's code
+ * (`BING_REQUEST_INDEXING_INCOMPLETE`): 2 if any may pass on a retry,
+ * otherwise 1.
+ */
 export async function bingRequestIndexing(project: string, opts: {
   url?: string
   allUnindexed?: boolean
@@ -421,13 +439,22 @@ export async function bingRequestIndexing(project: string, opts: {
     })
   }
 
-  const result = await client.bingRequestIndexing(project, body) as {
-    summary: { total: number; succeeded: number; failed: number }
-    results: Array<{ url: string; status: string; submittedAt: string; error?: string }>
-  }
+  const result = await client.bingRequestIndexing(project, body)
+  const failed = failedBingSubmissions(result.results)
+  const incomplete = failed.length > 0
+    ? batchIncompleteError({
+      code: 'BING_REQUEST_INDEXING_INCOMPLETE',
+      project,
+      total: result.summary.total,
+      failed,
+      labelOf: (item) => item.url,
+      noun: ['Bing submission', 'Bing submissions'],
+    })
+    : undefined
 
   if (isMachineFormat(opts.format)) {
     console.log(JSON.stringify(result, null, 2))
+    if (incomplete) throw incomplete
     return
   }
 
@@ -438,6 +465,7 @@ export async function bingRequestIndexing(project: string, opts: {
       console.log()
     } else {
       console.error(`Failed: ${r.url}`)
+      console.error(`  Code: ${failedItemOutcome(r.code, r.error ?? '').code}`)
       console.error(`  Error: ${r.error}`)
       console.log()
     }
@@ -446,6 +474,7 @@ export async function bingRequestIndexing(project: string, opts: {
   if (result.results.length > 1) {
     console.log(`Summary: ${result.summary.succeeded} succeeded, ${result.summary.failed} failed (${result.summary.total} total)`)
   }
+  if (incomplete) throw incomplete
 }
 
 export async function bingInspectSitemap(project: string, opts: {
