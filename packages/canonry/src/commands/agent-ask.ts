@@ -3,9 +3,7 @@ import type { AgentEvent, AgentMessage } from '@earendil-works/pi-agent-core'
 import {
   CliError,
   EXIT_SYSTEM_ERROR,
-  exitCodeFor,
   isMachineFormat,
-  printCliError,
   type CliFormat,
 } from '../cli-error.js'
 import { createApiClient } from '../client.js'
@@ -105,9 +103,6 @@ export async function agentAsk(opts: AgentAskOptions): Promise<void> {
 
     if (!streamClosed) throw new CliError({ code: 'API_ERROR', message: 'Connection ended before Aero finished. Inspect the transcript before retrying.', exitCode: EXIT_SYSTEM_ERROR })
     if (sawStreamError) process.exitCode = EXIT_SYSTEM_ERROR
-  } catch (err) {
-    printCliError(err, format)
-    process.exitCode = exitCodeFor(err)
   } finally {
     process.off('SIGINT', onSigint)
   }

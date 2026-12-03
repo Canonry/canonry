@@ -23,6 +23,11 @@ import { describe, expect, it } from 'vitest'
  * `instanceof CliError` (or `AppError`) check has narrowed it. One raw rethrow
  * on any branch lets the plain error through.
  *
+ * Command code also leaves printing an error to `runCli` (`src/cli.ts`). A
+ * command that printed its own error and set `process.exitCode` returned
+ * normally, so `runCli` returned 0 and telemetry counted the failure as a
+ * success; no command module calls `printCliError`.
+ *
  * This reads every module under the command directories.
  */
 
@@ -49,6 +54,8 @@ interface Finding {
 interface ModuleFindings {
   plainThrows: Finding[]
   schemaParses: Finding[]
+  /** Calls to `printCliError`, which only `runCli` makes. */
+  localPrints: string[]
 }
 
 function appErrorFactories(): string[] {
@@ -146,14 +153,13 @@ function reclassifiedByCatch(node: ts.Node): boolean {
 /** The plain `Error` throws and schema `.parse` calls in one module, each with whether a catch reclassifies it. */
 function findingsIn(fileName: string, text: string): ModuleFindings {
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true)
-  const found: ModuleFindings = { plainThrows: [], schemaParses: [] }
-  const finding = (node: ts.Node): Finding => ({
-    at: `${fileName}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`,
-    reclassified: reclassifiedByCatch(node),
-  })
+  const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [] }
+  const at = (node: ts.Node): string => `${fileName}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`
+  const finding = (node: ts.Node): Finding => ({ at: at(node), reclassified: reclassifiedByCatch(node) })
   const visit = (node: ts.Node): void => {
     if (ts.isThrowStatement(node) && isPlainError(node.expression)) found.plainThrows.push(finding(node))
     if (isSchemaParse(node)) found.schemaParses.push(finding(node))
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'printCliError') found.localPrints.push(at(node))
     ts.forEachChild(node, visit)
   }
   visit(source)
@@ -161,7 +167,7 @@ function findingsIn(fileName: string, text: string): ModuleFindings {
 }
 
 function commandFindings(): ModuleFindings {
-  const found: ModuleFindings = { plainThrows: [], schemaParses: [] }
+  const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [] }
   for (const directory of COMMAND_DIRECTORIES) {
     for (const file of sourceFiles(path.join(srcRoot, directory))) {
       const relative = path.relative(srcRoot, file)
@@ -169,6 +175,7 @@ function commandFindings(): ModuleFindings {
       const module = findingsIn(relative, fs.readFileSync(file, 'utf8'))
       found.plainThrows.push(...module.plainThrows)
       found.schemaParses.push(...module.schemaParses)
+      found.localPrints.push(...module.localPrints)
     }
   }
   return found
@@ -192,6 +199,10 @@ describe('errors thrown by commands', () => {
 
   it('never lets a schema refusal reach the reader as a raw ZodError', () => {
     expect(unreclassified(found.schemaParses)).toEqual([])
+  })
+
+  it('leaves printing an error to the CLI, so its exit code and telemetry see the failure', () => {
+    expect(found.localPrints).toEqual([])
   })
 })
 
@@ -233,6 +244,12 @@ describe('what the scan counts as reclassified', () => {
         log(error, refuse)
       }
     }`)).toEqual([false])
+  })
+
+  it('finds a command that prints its own error', () => {
+    expect(findingsIn('snippet.ts', `async function f() {
+      try { await run() } catch (error) { printCliError(error, 'json'); process.exitCode = 1 }
+    }`).localPrints).toEqual(['snippet.ts:2'])
   })
 
   it('finds a schema parse outside a reclassifying try, and not one inside', () => {

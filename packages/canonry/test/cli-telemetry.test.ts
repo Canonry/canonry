@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { notFound, validationError } from '@canonry/canonry-contracts'
 import { CliError } from '../src/cli-error.js'
 
 const mocks = vi.hoisted(() => ({
@@ -153,6 +154,17 @@ describe('CLI command lifecycle telemetry', () => {
       mocks.buildSetupState.mockReturnValue(beforeState)
       await runCli([command])
       expect(mocks.trackFinished).toHaveBeenCalledWith(expect.objectContaining({ command, success: false, errorCode: code }))
+    }
+  })
+
+  it('reports the code of a contracts AppError a command threw, and its exit code', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const [error, code] of [[validationError('bad input'), 'VALIDATION_ERROR'], [notFound('Project', 'demo'), 'NOT_FOUND']] as const) {
+      mocks.trackFinished.mockReset()
+      mocks.dispatch.mockRejectedValueOnce(error)
+      mocks.buildSetupState.mockReturnValue(beforeState)
+      await expect(runCli(['run', 'demo'])).resolves.toBe(1)
+      expect(mocks.trackFinished).toHaveBeenCalledWith(expect.objectContaining({ command: 'run', success: false, errorCode: code }))
     }
   })
 

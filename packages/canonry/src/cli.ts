@@ -19,7 +19,7 @@ import { accessFilterFromArgs, dispatchRegisteredCommand } from './cli-dispatch.
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
 import { resolveCliAccess } from './cli-access.js'
-import { OperationAccesses } from '@canonry/canonry-contracts'
+import { AppError, OperationAccesses } from '@canonry/canonry-contracts'
 import { checkLatestVersionForCli, formatUpdateNotice, notePrintedUpdateAvailable, readCachedUpdateAvailable } from './update-check.js'
 import { buildSetupNudgeLine } from './setup-nudge.js'
 import { runPendingServeHandoff } from './serve-handoff.js'
@@ -143,10 +143,15 @@ const TELEMETRY_ERROR_CODES = new Set([
   'CONFIG_REQUIRED',
 ])
 
+/**
+ * The code a failed command reports. A `CliError` and a contracts `AppError`
+ * both carry one; `exitCodeFor` already reads both, so a `validationError`
+ * a command threw reports `VALIDATION_ERROR` here too, not `CLI_ERROR`.
+ */
 function telemetryErrorCode(err: unknown): string {
-  if (!(err instanceof CliError)) return 'CLI_ERROR'
+  if (!(err instanceof CliError || err instanceof AppError)) return 'CLI_ERROR'
   if (TELEMETRY_ERROR_CODES.has(err.code)) return err.code
-  return typeof err.details?.httpStatus === 'number' ? 'API_ERROR' : 'CLI_ERROR'
+  return err instanceof CliError && typeof err.details?.httpStatus === 'number' ? 'API_ERROR' : 'CLI_ERROR'
 }
 
 export async function runCli(args = process.argv.slice(2)): Promise<number> {
