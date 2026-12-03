@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { normalizeQueryText } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -9,18 +10,28 @@ function getClient() {
 
 export async function addKeywords(project: string, keywords: string[], format?: string): Promise<void> {
   const client = getClient()
+  // A phrase tracked before, in any spelling, or listed twice is not added
+  // again, so count only the ones the basket did not hold.
+  const tracked = new Set((await client.listKeywords(project)).map(row => normalizeQueryText(row.keyword)))
+  let addedCount = 0
+  for (const keyword of keywords) {
+    const key = normalizeQueryText(keyword)
+    if (!key || tracked.has(key)) continue
+    tracked.add(key)
+    addedCount += 1
+  }
   await client.appendKeywords(project, keywords)
 
   if (isMachineFormat(format)) {
     console.log(JSON.stringify({
       project,
       keywords,
-      addedCount: keywords.length,
+      addedCount,
     }, null, 2))
     return
   }
 
-  console.log(`Added ${keywords.length} key phrase(s) to "${project}".`)
+  console.log(`Added ${addedCount} key phrase(s) to "${project}".`)
 }
 
 export async function replaceKeywords(project: string, keywords: string[], format?: string): Promise<void> {

@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { reportedQueryClasses, type QueryClass } from '@canonry/canonry-contracts'
+import { normalizeQueryText, reportedQueryClasses, type QueryClass } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -32,11 +32,15 @@ function dashNotes(rows: ReadonlyArray<{ queryClass?: QueryClass | null }>): str
 
 export async function addQueries(project: string, queries: string[], format?: string): Promise<void> {
   const client = getClient()
+  // The append answers with the whole list, which cannot tell a query this
+  // add stored from one already tracked in the same spelling, so read first.
+  const trackedBefore = new Set((await client.listQueries(project)).map(row => normalizeQueryText(row.query)))
   // The API answers an append with the project's query list, already classed.
   const queryClasses = reportedQueryClasses(queries, await client.appendQueries(project, queries))
 
-  // A query tracked under another spelling is that query, not a new one.
-  const addedCount = queryClasses.filter(entry => entry.trackedAs === undefined).length
+  // A query tracked before, in any spelling, is that query, not a new one.
+  const alreadyTracked = (query: string) => trackedBefore.has(normalizeQueryText(query))
+  const addedCount = queryClasses.filter(entry => !alreadyTracked(entry.query)).length
 
   if (isMachineFormat(format)) {
     console.log(JSON.stringify({
@@ -50,7 +54,8 @@ export async function addQueries(project: string, queries: string[], format?: st
 
   console.log(`Added ${addedCount} ${addedCount === 1 ? 'query' : 'queries'} to "${project}".`)
   for (const entry of queryClasses) {
-    const tracked = entry.trackedAs === undefined ? '' : `  (already tracked as "${entry.trackedAs}")`
+    const tracked = entry.trackedAs !== undefined ? `  (already tracked as "${entry.trackedAs}")`
+      : alreadyTracked(entry.query) ? '  (already tracked)' : ''
     console.log(`  ${classCell(entry.queryClass)}  ${entry.query}${tracked}`)
   }
   for (const note of dashNotes(queryClasses)) console.log(`  ${note}`)

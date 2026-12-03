@@ -175,9 +175,14 @@ describe('query commands', () => {
     })
     const text = await invokeCli(['query', 'add', 'test-proj', ' ROOT CANAL '])
     expect(text.stdout).toBe('Added 0 queries to "test-proj".\n  non-brand  ROOT CANAL  (already tracked as "Root canal")')
-    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(['Root canal', 'crowns'])
+    // Sent again in the spelling it is stored in, a query is not added either.
+    const again = await invokeCli(['query', 'add', 'test-proj', 'Root canal', '--format', 'json'])
+    expect(parseJsonOutput(again.stdout)).toMatchObject({ addedCount: 0, queryClasses: [{ query: 'Root canal', queryClass: 'non-brand' }] })
+    const againText = await invokeCli(['query', 'add', 'test-proj', 'Root canal', 'Implants'])
+    expect(againText.stdout).toBe('Added 1 query to "test-proj".\n  non-brand  Root canal  (already tracked)\n  non-brand  Implants')
+    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(['Implants', 'Root canal', 'crowns'])
 
-    const preview = await invokeCli(['query', 'replace', 'test-proj', 'root canal', 'Crowns', '--dry-run'])
+    const preview = await invokeCli(['query', 'replace', 'test-proj', 'root canal', 'Crowns', 'Implants', '--dry-run'])
     expect(preview.stdout).toContain('~ respelled: 2  ("Root canal" as "root canal", "crowns" as "Crowns")')
     expect(preview.stdout).toContain('Snapshots detached: 0 across 0 queries')
   })

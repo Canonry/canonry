@@ -1,12 +1,14 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockAppendKeywords = vi.fn()
+const mockListKeywords = vi.fn()
 const mockPutKeywords = vi.fn()
 const mockGenerateKeywords = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     appendKeywords: mockAppendKeywords,
+    listKeywords: mockListKeywords,
     putKeywords: mockPutKeywords,
     generateKeywords: mockGenerateKeywords,
   }),
@@ -32,7 +34,10 @@ describe('keyword mutations — jsonl degrades to the json document', () => {
   })
 
   describe('addKeywords', () => {
-    beforeEach(() => mockAppendKeywords.mockResolvedValue(undefined))
+    beforeEach(() => {
+      mockListKeywords.mockResolvedValue([])
+      mockAppendKeywords.mockResolvedValue(undefined)
+    })
 
     it('format=jsonl emits parseable JSON equal to format=json', async () => {
       const jsonOut = await captureLog(() => addKeywords('demo', ['saas analytics'], 'json'))
@@ -46,6 +51,16 @@ describe('keyword mutations — jsonl degrades to the json document', () => {
       const out = await captureLog(() => addKeywords('demo', ['saas analytics'], undefined))
       expect(out).toBe('Added 1 key phrase(s) to "demo".')
       expect(() => JSON.parse(out)).toThrow()
+    })
+
+    // The server skips a phrase it already tracks in any spelling, one listed
+    // twice and a blank one, so none of those counts as added.
+    it('counts only the phrases the basket did not hold', async () => {
+      mockListKeywords.mockResolvedValue([{ id: 'k1', keyword: 'SaaS Analytics', createdAt: '2026-04-01T00:00:00.000Z' }])
+      const keywords = ['saas analytics', 'crm tools', ' CRM tools ', '  ']
+      const out = await captureLog(() => addKeywords('demo', keywords, 'json'))
+      expect(JSON.parse(out)).toEqual({ project: 'demo', keywords, addedCount: 1 })
+      expect(mockAppendKeywords).toHaveBeenCalledWith('demo', keywords)
     })
   })
 

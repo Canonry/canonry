@@ -34,6 +34,10 @@ describe('query mutations — jsonl degrades to the json document', () => {
   })
 
   describe('addQueries', () => {
+    // The basket before the add holds one query.
+    beforeEach(() => mockListQueries.mockResolvedValue([
+      { id: 'q0', query: 'already tracked', createdAt: '2026-04-01T00:00:00.000Z', queryClass: 'non-brand' },
+    ]))
     // The API answers an append with the project's whole query list, classed.
     beforeEach(() => mockAppendQueries.mockResolvedValue([
       { id: 'q0', query: 'already tracked', createdAt: '2026-04-01T00:00:00.000Z', queryClass: 'non-brand' },
@@ -77,6 +81,17 @@ describe('query mutations — jsonl degrades to the json document', () => {
         '  non-brand  best crm',
       ].join('\n'))
       expect(() => JSON.parse(out)).toThrow()
+    })
+
+    it('does not count a query the basket already held in the same spelling', async () => {
+      const json = await captureLog(() => addQueries('demo', ['already tracked', 'best crm'], 'json'))
+      expect(JSON.parse(json)).toMatchObject({ addedCount: 1 })
+      const out = await captureLog(() => addQueries('demo', ['already tracked', 'best crm'], undefined))
+      expect(out).toBe([
+        'Added 1 query to "demo".',
+        '  non-brand  already tracked  (already tracked)',
+        '  non-brand  best crm',
+      ].join('\n'))
     })
 
     it('no format → a dash and its meaning where the server reported no class', async () => {
