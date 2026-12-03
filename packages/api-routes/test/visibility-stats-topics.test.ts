@@ -60,12 +60,16 @@ interface Ctx {
 }
 let ctx: Ctx
 
-function buildCtx(): Ctx {
+async function buildCtx(): Promise<Ctx> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-stats-'))
   const db = createClient(path.join(tmpDir, 'test.db'))
   migrate(db)
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
+  // The fixture tracks two spellings of one query on purpose. It writes its
+  // rows once the server is ready, so nothing the server does at startup
+  // (folding case-variant queries into one, say) changes what it stored.
+  await app.ready()
   const projectId = crypto.randomUUID()
   const now = '2026-05-01T00:00:00.000Z'
   db.insert(projects).values({
@@ -263,8 +267,8 @@ const plain = ({ total, citationNotMeasured, checked, mentioned, cited, mentionR
   ({ total, citationNotMeasured, checked, mentioned, cited, mentionRate, citedRate })
 
 describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
-  beforeEach(() => {
-    ctx = buildCtx()
+  beforeEach(async () => {
+    ctx = await buildCtx()
     seedHistory()
   })
   afterEach(async () => {

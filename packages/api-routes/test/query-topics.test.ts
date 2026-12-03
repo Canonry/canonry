@@ -364,8 +364,12 @@ describe('topics through apply and export', () => {
     const { app, db } = buildApp()
     expect((await call(app, 'POST', '/apply', config({ queries: TEXTS }))).status).toBe(200)
     const projectId = db.select({ id: projects.id }).from(projects).get()!.id
-    // The queries table is unique on the exact text, so both spellings can be tracked at once.
-    await call(app, 'POST', '/projects/clinic/queries', { queries: ['Root canal', 'root canal'] })
+    // Two spellings stored as separate rows (the queries table is unique on
+    // the exact text), written once the server is ready so that neither an
+    // add route nor anything the server does at startup folds them into one.
+    for (const query of ['Root canal', 'root canal']) {
+      db.insert(queries).values({ id: crypto.randomUUID(), projectId, query, createdAt: NOW }).run()
+    }
     await call(app, 'POST', '/projects/clinic/topics', { name: 'Restorative' })
     // One membership key holds both rows.
     await call(app, 'PUT', '/projects/clinic/topic-assignments', { topic: 'Restorative', queries: ['root canal'] })
