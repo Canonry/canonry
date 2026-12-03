@@ -1503,15 +1503,19 @@ export class Notifier {
       return mentioned === null ? null : mentioned ? MentionStates.mentioned : MentionStates['not-mentioned']
     }
 
+    // Merging two spellings of a query moves both spellings' answers onto the
+    // kept one, so a sweep from before the merge can hold two answers for one
+    // key. It was cited, and mentioned, there if either answer was, as the
+    // timeline reads it; the order the rows are stored in never decides.
     const prevCitation = new Map<string, CitationState>()
     const prevMention = new Map<string, MentionState>()
     for (const s of previousSnapshots) {
       if (s.queryId == null) continue
       const key = `${s.queryId}:${s.provider}:${s.location ?? ''}`
       const cited = citationState(s)
-      if (cited !== null) prevCitation.set(key, cited)
+      if (cited !== null && prevCitation.get(key) !== CitationStates.cited) prevCitation.set(key, cited)
       const mentioned = mentionState(s)
-      if (mentioned !== null) prevMention.set(key, mentioned)
+      if (mentioned !== null && prevMention.get(key) !== MentionStates.mentioned) prevMention.set(key, mentioned)
     }
 
     const citation: SignalTransition[] = []

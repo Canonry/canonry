@@ -333,6 +333,28 @@ describe('IntelligenceService', () => {
       expect(savedInsights).toHaveLength(0)
     })
 
+    // Merging two spellings of a query moves both spellings' answers onto the
+    // kept one, so a run from before the merge holds two answers for one
+    // (query, engine). Re-analysed, it reads as one answer: cited and
+    // mentioned if either answer was, so no loss is reported for a query the
+    // run cited, and the pair counts once.
+    it('reads a run that answered two merged spellings as one answer per query and engine', () => {
+      const { db } = createTempDb('intel-merged-spellings-')
+      const projectId = seedProject(db)
+      const kept = seedQuery(db, projectId, 'roof coating')
+      const run1 = seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
+      seedSnapshot(db, run1, kept, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: true })
+      const run2 = seedRun(db, projectId, 'completed', '2024-02-01T00:00:00Z')
+      seedSnapshot(db, run2, kept, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: true })
+      seedSnapshot(db, run2, kept, 'gemini', 'not-cited', { citedDomains: ['tilerival.test'], answerMentioned: false })
+
+      const result = new IntelligenceService(db).analyzeAndPersist(run2, projectId)
+      expect(result!.regressions).toEqual([])
+      expect(result!.gains).toEqual([])
+      expect(result!.health).toMatchObject({ totalPairs: 1, citedPairs: 1, mentionedPairs: 1, overallCitedRate: 1, overallMentionRate: 1 })
+      expect(db.select().from(insights).all().filter(row => row.type === 'regression')).toEqual([])
+    })
+
     it('labels a regression with the project domain, not a co-cited competitor', () => {
       const { db } = createTempDb('intel-regression-label-')
       const projectId = seedProject(db) // canonicalDomain: example.com
