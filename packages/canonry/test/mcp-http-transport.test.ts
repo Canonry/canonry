@@ -16,7 +16,7 @@ import type { CanonryConfig } from '../src/config.js'
 import { createServer } from '../src/server.js'
 import { handoffTarget } from './oauth-handoff.js'
 import { canonryMcpTools, toolOperationAccess, type CanonryMcpTool } from '../src/mcp/tool-registry.js'
-import { OperationAccesses } from '@canonry/canonry-contracts'
+import { OperationAccesses, readOnlyKeyMaySend } from '@canonry/canonry-contracts'
 
 /**
  * MCP over Streamable HTTP. The properties worth pinning are the ones the
@@ -743,7 +743,7 @@ describe('MCP over Streamable HTTP', () => {
     expect(created.statusCode).toBe(200)
     const key = created.json().key as string
     const tools = await toolsFor(built, '/api/v1/mcp', key)
-    expect(tools).toEqual([...canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
+    expect(tools).toEqual([...canonryMcpTools.filter(tool => tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend) && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
     expect(tools).not.toContain('canonry_logs_list')
   })
 
@@ -807,8 +807,9 @@ describe('MCP over Streamable HTTP', () => {
     const tools = await toolsFor(built, url, readOnlyKey ? built.readOnlyKey : built.wildcardKey)
     const readOnly = readOnlyKey || url.endsWith('/readonly')
     const expected = canonryMcpTools.filter(tool => !tool.requiresOperator && !tool.requiresConnectionProfile && (url.endsWith('/readonly')
-      ? toolOperationAccess(tool) === OperationAccesses.stored
-      : !readOnly || tool.access === 'read')).map(tool => tool.name)
+      ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || tool.openApiOperations.every(readOnlyKeyMaySend))
+      // A read-only catalog lists the read tools that pass the read-only gate.
+      : !readOnly || (tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend)))).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
     expect(tools).toEqual(expect.arrayContaining([
       'canonry_project_overview', 'canonry_visibility_report',
@@ -828,7 +829,7 @@ describe('MCP over Streamable HTTP', () => {
   it('exposes the entire read catalog to an OAuth reader without write tools', async () => {
     const token = await mintAccessToken(built, { role: 'admin', scope: 'read' })
     const tools = await toolsFor(built, '/api/v1/mcp', token)
-    const expected = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator).map(tool => tool.name)
+    const expected = canonryMcpTools.filter(tool => tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend) && !tool.requiresOperator).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
   })
 
