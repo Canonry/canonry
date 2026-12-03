@@ -99,7 +99,11 @@ import {
   canGenerateText,
   answerServiceCatalogFields,
   routeFamiliesOf,
-  googleOAuthSetupSteps,
+  cdpChromeLaunchHint,
+  googleOAuthNotConfigured,
+  integrationNotConnected,
+  notConnectedRefusal,
+  PROVIDER_SETUP_STEPS,
 } from "@canonry/canonry-contracts";
 import type {
   CanonryConfig,
@@ -1497,7 +1501,7 @@ export async function createServer(opts: {
         ? getGoogleAdsAuthConfig(opts.config)
         : getGtmAuthConfig(opts.config);
       if (!auth.clientId || !auth.clientSecret) {
-        throw new Error(`Google OAuth client credentials are not configured. ${googleOAuthSetupSteps(null)}`);
+        throw googleOAuthNotConfigured(null);
       }
       return getGoogleOAuthUrl(auth.clientId, input.redirectUri, [...input.scopes], input.state);
     },
@@ -1510,7 +1514,7 @@ export async function createServer(opts: {
         ? getGoogleAdsAuthConfig(opts.config)
         : getGtmAuthConfig(opts.config);
       if (!auth.clientId || !auth.clientSecret) {
-        throw new Error(`Google OAuth client credentials are not configured. ${googleOAuthSetupSteps(null)}`);
+        throw googleOAuthNotConfigured(null);
       }
       const tokens = await exchangeGoogleOAuthCode(
         auth.clientId,
@@ -4098,7 +4102,7 @@ export async function createServer(opts: {
     },
     onCdpScreenshot: async (query: string, targets?: string[]) => {
       const conn = registry.get("cdp:chatgpt");
-      if (!conn) throw new Error("CDP provider not configured");
+      if (!conn) throw notConnectedRefusal(integrationNotConnected, `ChatGPT in Chrome is not connected. ${cdpChromeLaunchHint()}`, "cdp");
       const result = await conn.adapter.executeTrackedQuery(
         { query, canonicalDomains: [], competitorDomains: [] },
         conn.config,
@@ -4119,7 +4123,7 @@ export async function createServer(opts: {
     onGenerateQueries: async (providerName, count, project) => {
       const provider = registry.get(providerName);
       if (!provider)
-        throw new Error(`Provider "${providerName}" is not configured`);
+        throw validationError(`Provider "${providerName}" is not configured. ${PROVIDER_SETUP_STEPS}`, { reason: 'provider-not-configured', provider: providerName, remediation: PROVIDER_SETUP_STEPS });
       // Query generation is plain text generation, which answer services do not offer.
       if (!canGenerateText(provider.adapter))
         throw validationError(`${provider.adapter.displayName} cannot generate queries. Choose a provider that generates text.`);

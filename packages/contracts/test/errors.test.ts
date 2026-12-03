@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isTransientNetworkError, notConnectedRefusal, notFound, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
+import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
 
 describe('describeError', () => {
   it('returns the message of an Error', () => {
@@ -291,6 +291,23 @@ describe('errors that name their cause and next step', () => {
     expect(connectSteps('bing')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --api-key <key>`.')
     expect(connectSteps('gbp', 'demo', { reconnect: true })).toBe('Reconnect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.')
     expect(connectSteps('openai-ads', 'demo', { reconnect: true })).toBe('Reconnect it from the CLI: `canonry ads connect demo --api-key <sdk-key>`.')
+  })
+
+  it('connectSteps for Chrome says the server reads the CLI\'s endpoint only when it restarts', () => {
+    expect(connectSteps('cdp')).toBe('Connect Chrome in Settings. From the CLI: `canonry cdp connect`, then restart the server.')
+  })
+
+  it('a refusal for a missing answer provider ends with the command that adds one', () => {
+    const setup = 'Add a provider key in Settings. From the CLI: `canonry settings provider <name> --api-key <key>`.'
+    expect(PROVIDER_SETUP_STEPS).toBe(setup)
+    const run = noProvider('demo')
+    expect(run).toMatchObject({ code: 'NO_PROVIDER', statusCode: 503 })
+    expect(run.message).toBe(`No runnable answer provider is configured for 'demo'. ${setup}`)
+    expect(run.details).toEqual({ reason: 'provider-not-configured', projectName: 'demo', remediation: setup })
+    const snapshot = noSnapshotProvider()
+    expect(snapshot).toMatchObject({ code: 'NO_PROVIDER', statusCode: 503 })
+    expect(snapshot.message).toBe(`No answer provider that runs snapshots is configured. ${setup}`)
+    expect(snapshot.details).toEqual({ reason: 'provider-not-configured', remediation: setup })
   })
 
   it('notConnectedRefusal keeps the caller\'s error code and carries the step in details', () => {

@@ -147,12 +147,32 @@ export function providerAuthError(message: string, details?: Record<string, unkn
   return new AppError('PROVIDER_AUTH', message, 502, details)
 }
 
+/**
+ * How to make an answer provider runnable: save its key in Settings, or with
+ * the CLI. Every refusal whose cause is a missing provider ends with it.
+ */
+export const PROVIDER_SETUP_STEPS = 'Add a provider key in Settings. From the CLI: `canonry settings provider <name> --api-key <key>`.'
+
 export function noProvider(projectName: string, details?: Record<string, unknown>): AppError {
   return new AppError(
     'NO_PROVIDER',
-    `No runnable answer provider is configured for '${projectName}'. Configure a provider before starting a run.`,
+    `No runnable answer provider is configured for '${projectName}'. ${PROVIDER_SETUP_STEPS}`,
     503,
-    { projectName, ...details },
+    { reason: 'provider-not-configured', projectName, remediation: PROVIDER_SETUP_STEPS, ...details },
+  )
+}
+
+/**
+ * A snapshot with no provider selected found none configured that runs one:
+ * the same cause, code and status as a run with no provider, without the
+ * project a snapshot does not have.
+ */
+export function noSnapshotProvider(): AppError {
+  return new AppError(
+    'NO_PROVIDER',
+    `No answer provider that runs snapshots is configured. ${PROVIDER_SETUP_STEPS}`,
+    503,
+    { reason: 'provider-not-configured', remediation: PROVIDER_SETUP_STEPS },
   )
 }
 
@@ -269,6 +289,7 @@ export type ConnectableIntegration =
   | 'traffic-wordpress'
   | 'traffic-vercel'
   | 'traffic-cloudflare'
+  | 'cdp'
 
 const SERVER_TRAFFIC_TAB = "the project's Server traffic tab"
 
@@ -300,6 +321,9 @@ const CONNECT_STEPS: Record<ConnectableIntegration, { dashboard: string | null; 
     dashboard: `Follow the Cloudflare steps in ${SERVER_TRAFFIC_TAB}`,
     cli: project => `\`canonry traffic connect cloudflare ${project} --zone-id <id> --account-id <id>\``,
   },
+  // Chrome serves the whole instance, and the CLI saves its endpoint to the
+  // config file, which the running server reads when it starts.
+  cdp: { dashboard: 'Connect Chrome in Settings', cli: () => '`canonry cdp connect`, then restart the server' },
 }
 
 /**
