@@ -2498,7 +2498,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_topics_list',
     title: 'List query topics',
-    description: 'List a project\'s query topics (operator-chosen groups of tracked queries) in display order, each with the tracked queries in it now, plus the tracked queries with no topic (`unassigned`). A query belongs to at most one topic, and topics are manual: nothing assigns one automatically. For mention and citation rates per topic, call canonry_visibility_stats with groupBy "topic". Simple projects only.',
+    description: 'List a project\'s query topics (operator-chosen groups of tracked queries) in display order, each with the tracked queries in it now, plus the tracked queries with no topic (`unassigned`). A query belongs to at most one topic, and topics are manual: nothing assigns one automatically. For mention and citation rates per topic, call canonry_visibility_stats with groupBy "topic". Also lists on an Advanced portfolio (topics kept from before its plan was published, which canonry_topics_delete can clear); creating, updating, assigning and by-topic reads are Simple projects only.',
     access: 'read',
     tier: 'setup',
     inputSchema: projectInputSchema,
