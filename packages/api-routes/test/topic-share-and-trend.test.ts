@@ -251,6 +251,46 @@ describe('a topic trend from analytics/metrics', () => {
   })
 })
 
+describe('a name match sentiment judged wrong-subject', () => {
+  /**
+   * As the sentiment completion stores it: the namesake's answer still writes
+   * the brand's name, `answer_mentioned` is false and `mention_identity` says
+   * why. Every topic read must count the answer and never the mention.
+   */
+  function insertNamesakeAnswer(query: QueryKey): void {
+    const at = '2026-08-10T10:00:00.000Z'
+    const runId = insertRun(at)
+    ctx.db.run(sql`INSERT INTO query_snapshots
+      (id, run_id, query_id, query_text, provider, model, citation_state, answer_mentioned, mention_identity, answer_text, cited_domains,
+       retrieval_status, competitor_overlap, recommended_competitors, location, created_at)
+      VALUES (${crypto.randomUUID()}, ${runId}, ${ctx.queryIds[query]}, ${Q[query]}, 'openai', 'openai-model',
+       'not-cited', 0, 'wrong-subject', ${`${BRAND}, a veterinary practice in another country, treats pets.`}, '[]',
+       'used', '[]', '[]', NULL, ${at})`)
+  }
+
+  it('counts the answer, never the mention, in the topic row, topic= and the topic trend', async () => {
+    const before = (await call('GET', '/visibility-stats?groupBy=topic&shareOfVoice=1')).body as VisibilityStatsDto
+    const therapyBefore = before.byTopic!.rows.find(row => row.name === 'Therapy')!
+    expect(therapyBefore).toMatchObject({ total: 4, checked: 4, mentioned: 2 })
+    insertNamesakeAnswer('therapist')
+
+    const dto = (await call('GET', '/visibility-stats?groupBy=topic&shareOfVoice=1')).body as VisibilityStatsDto
+    const therapy = dto.byTopic!.rows.find(row => row.name === 'Therapy')!
+    expect(therapy).toMatchObject({ total: 5, checked: 5, mentioned: 2, mentionRate: 0.4 })
+    // The share frame reads the text again: the name is there, the verdict keeps it out.
+    expect(share(therapy.shareOfVoice)).toEqual(share(therapyBefore.shareOfVoice))
+    expect(therapy.shareOfVoice!.snapshotsWithAnswerText).toBe(therapyBefore.shareOfVoice!.snapshotsWithAnswerText + 1)
+    expect(dto.shareOfVoice!.projectMentions).toBe(before.shareOfVoice!.projectMentions)
+
+    const narrowed = (await call('GET', '/visibility-stats?topic=Therapy&shareOfVoice=1')).body as VisibilityStatsDto
+    expect(narrowed.totals).toMatchObject({ total: 5, checked: 5, mentioned: 2 })
+    expect(share(narrowed.shareOfVoice)).toEqual(share(therapy.shareOfVoice))
+
+    const trend = (await call('GET', '/analytics/metrics?window=all&topic=Therapy')).body as BrandMetricsDto
+    expect(trend.overall).toMatchObject({ total: 5, mentionedCount: 2, cited: 2 })
+  })
+})
+
 describe('rank and share from one landscape count', () => {
   const source = (project: number, competitorsMentions: number[], percent: number | null = 1): LandscapeShareSource => {
     const credits = project + competitorsMentions.reduce((total, mentions) => total + mentions, 0)
