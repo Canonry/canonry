@@ -84,7 +84,9 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     // One topic's current queries (Simple projects only), placed the way
     // visibility-stats places them: by query row, or by text for an answer
-    // whose row was replaced. It narrows like the class filter, beside it.
+    // whose row was replaced. A query that left tracking keeps its recorded
+    // topic, so its basket changes and kept answers stay in exactly one topic.
+    // It narrows like the class filter, beside it.
     const topicRef = request.query.topic
     let topicScope: QueryTopicScope | undefined
     if (topicRef !== undefined && topicRef !== '') {
@@ -96,7 +98,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
         .all()
       topicScope = readQueryTopicScope(app.db, project.id, topicRef, tracked, readQueryTopicMembership(app.db, project.id, tracked))
     }
-    const inTopicKey = (key: string): boolean => !topicScope || topicScope.keys.has(key)
+    const inTopicKey = (key: string): boolean => !topicScope || topicScope.hasKey(key)
     const topic = topicScope ? { topic: topicScope.filter } : {}
 
     const window = parseWindow(request.query.window)
@@ -230,7 +232,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       runBasketRevision: runBasketRevision.get(s.runId) ?? null,
     }))
       .filter(s => queryClass === 'all' || s.queryClass === queryClass)
-      .filter(s => !topicScope || (s.queryId !== null ? topicScope.queryIds.has(s.queryId) : topicScope.keys.has(s.basketKey)))
+      .filter(s => !topicScope || (s.queryId !== null ? topicScope.queryIds.has(s.queryId) : topicScope.hasKey(s.basketKey)))
     const mentionShareCompetitors = mentionShareCompetitorsFor(
       app.db
         .select(competitorIdentityColumns)

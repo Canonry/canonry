@@ -66,6 +66,12 @@ export interface QueryTopicMembership {
   topics: TopicRow[]
   /** Topic id per tracked query id; absent = Unassigned. */
   topicIdByQueryId: Map<string, string>
+  /**
+   * Topic id per normalized query text, as recorded: a query no longer
+   * tracked keeps its row (it applies again if the query is re-added).
+   * Absent = Unassigned.
+   */
+  topicIdByKey: Map<string, string>
 }
 
 export function readQueryTopicMembership(db: Reader, projectId: string, tracked: ReadonlyArray<{ id: string; query: string }>): QueryTopicMembership {
@@ -76,7 +82,7 @@ export function readQueryTopicMembership(db: Reader, projectId: string, tracked:
     const topicId = memberTopicIds.get(normalizeQueryText(query.query))
     if (topicId !== undefined) topicIdByQueryId.set(query.id, topicId)
   }
-  return { topics, topicIdByQueryId }
+  return { topics, topicIdByQueryId, topicIdByKey: memberTopicIds }
 }
 
 /** The topics with their tracked queries, as the list route, the export and the apply preview read them. */
@@ -168,13 +174,15 @@ export function assertTopicsSupported(db: Reader, project: { id: string; name: s
 /**
  * The queries `topic=` narrows a stored-evidence read to: one topic's current
  * queries, or the Unassigned ones. `queryIds` places an answer whose query row
- * still exists; `keys` (normalized text) places one whose row was replaced,
- * the way each read already matches such answers.
+ * still exists. `hasKey` places anything else by normalized text through the
+ * RECORDED membership: an answer whose row was removed, and a query-set
+ * change. A query that left tracking keeps the topic it was in (Unassigned if
+ * it had none), so the topics still partition whatever a read keeps of it.
  */
 export interface QueryTopicScope {
   filter: QueryTopicReadFilter
   queryIds: Set<string>
-  keys: Set<string>
+  hasKey: (key: string) => boolean
 }
 
 export function readQueryTopicScope(
@@ -194,7 +202,7 @@ export function readQueryTopicScope(
   return {
     filter,
     queryIds: new Set(members.map(query => query.id)),
-    keys: new Set(members.map(query => normalizeQueryText(query.query))),
+    hasKey: key => (membership.topicIdByKey.get(key) ?? null) === filter.topicId,
   }
 }
 

@@ -395,6 +395,9 @@ export const brandMetricsDtoSchema = z.object({
   /**
    * Present when the read was narrowed to one topic (`topic=`): every rate,
    * bucket, change and query-set event covers that topic's current queries.
+   * A query that left tracking keeps the topic it was in (Unassigned if it
+   * had none), so its query-set changes, and any answers of it the trend
+   * still holds, stay under exactly one topic.
    */
   topic: queryTopicReadFilterSchema.optional(),
   buckets: z.array(timeBucketSchema),
