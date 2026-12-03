@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stringify } from 'yaml'
 import { AGENT_PROVIDER_IDS, agentProviderIdSchema } from '@canonry/canonry-contracts'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
-import { CliError, EXIT_SYSTEM_ERROR, printCliError, type CliFormat } from '../src/cli-error.js'
+import { CliError, exitCodeFor, printCliError, type CliFormat } from '../src/cli-error.js'
 import { getConfigPath, loadConfig, type CanonryConfig } from '../src/config.js'
 
 vi.mock('../src/commands/agent.js', () => ({
@@ -70,7 +70,8 @@ async function invokeAgentCli(args: string[]): Promise<{ stdout: string; stderr:
       if (!handled) throw new Error(`agent CLI did not handle: ${args.join(' ')}`)
     } catch (err) {
       printCliError(err, format)
-      exitCode = err instanceof CliError ? err.exitCode : EXIT_SYSTEM_ERROR
+      // The CLI's own mapping, so an AppError's 4xx exits 1 here as it does in runCli.
+      exitCode = exitCodeFor(err)
     }
   } finally {
     console.log = origLog

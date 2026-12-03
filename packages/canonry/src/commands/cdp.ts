@@ -1,6 +1,6 @@
 import { loadConfig, saveConfigPatch } from '../config.js'
 import { createApiClient } from '../client.js'
-import { CliError, isMachineFormat } from '../cli-error.js'
+import { CliError, exitCodeFor, isMachineFormat } from '../cli-error.js'
 import { cdpChromeLaunchHint, describeError } from '@canonry/canonry-contracts'
 import { trackCliConnection } from '../cli-connection-telemetry.js'
 import { outcomeFailure } from '../outcome-telemetry.js'
@@ -88,10 +88,12 @@ export async function cdpStatus(format?: string): Promise<void> {
       }
       console.log('CDP not configured. Run: canonry cdp connect --host <host> --port <port>')
     } else {
+      // A server that is down stays exit 2, which an agent may retry.
       throw new CliError({
         code: 'CDP_STATUS_FAILED',
         message: `Error checking CDP status: ${msg}`,
         displayMessage: `Error checking CDP status: ${msg}`,
+        exitCode: exitCodeFor(err),
       })
     }
   }
@@ -155,11 +157,19 @@ export async function cdpScreenshot(query: string, opts?: { targets?: string; fo
     }
   } catch (err) {
     const msg = describeError(err)
+    // The command keeps its own code, and the cause keeps its exit code and
+    // details: a refusal such as Chrome not being connected stays exit 1 with
+    // its reason, and a server that is down or a browser that failed stays
+    // exit 2, which an agent may retry.
+    const cause = err instanceof CliError ? err : undefined
     throw new CliError({
       code: 'CDP_SCREENSHOT_FAILED',
       message: `CDP screenshot failed: ${msg}`,
       displayMessage: `CDP screenshot failed: ${msg}`,
+      exitCode: exitCodeFor(err),
       details: {
+        ...cause?.details,
+        ...(cause ? { causeCode: cause.code } : {}),
         query,
       },
     })

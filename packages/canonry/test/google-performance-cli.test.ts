@@ -85,7 +85,7 @@ describe('canonry google performance CLI', () => {
     expect(output).toContain('2026-07-31')
     expect(output).toContain('2026-07-25')
     expect(output).toMatch(/lag/i)
-    expect(output).not.toMatch(/Run "canonry google sync" first/)
+    expect(output).not.toMatch(/Run "canonry google sync demo" first/)
   })
 
   it('names the offset when the page starts past the end, not the lag or a sync', async () => {
@@ -102,13 +102,13 @@ describe('canonry google performance CLI', () => {
     expect(output).toMatch(/offset/i)
     expect(output).toContain('700')
     expect(output).not.toMatch(/lag/i)
-    expect(output).not.toMatch(/Run "canonry google sync" first/)
+    expect(output).not.toMatch(/Run "canonry google sync demo" first/)
   })
 
   it('still points at sync when the project holds no GSC data at all', async () => {
     gscPerformance.mockResolvedValue({ ...EMPTY_RESPONSE, latestAvailableDate: null })
     const output = await captureLog(() => googlePerformance('demo', {}))
-    expect(output).toMatch(/Run "canonry google sync" first/)
+    expect(output).toMatch(/Run "canonry google sync demo" first/)
   })
 
   it('reports the matching total when the page is truncated', async () => {
