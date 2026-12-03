@@ -34512,6 +34512,10 @@ export type PostApiV1ProjectsByNameBingInspectUrlErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * Bing throttled the inspection or failed on its own side; it may pass on a retry.
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameBingInspectUrlError = PostApiV1ProjectsByNameBingInspectUrlErrors[keyof PostApiV1ProjectsByNameBingInspectUrlErrors];

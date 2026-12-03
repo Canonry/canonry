@@ -3,7 +3,7 @@ import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
 import { validationError, integrationNotConnected, notConnectedRefusal, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
-import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
+import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
 import { isInstanceAdministrator, requireInstanceAdministrator } from './auth.js'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -33,13 +33,14 @@ function bingLog(level: 'info' | 'warn' | 'error', action: string, ctx?: Record<
 }
 
 /**
- * The code for one URL Bing did not take. A throttle is a provider condition
- * worth retrying whatever status it wore: `BingApiError` reads it from Bing's
- * own ErrorCode, which a 400 throttle body carries even when its message does
- * not name it.
+ * The code for one URL Bing did not take, and for an inspection Bing refused.
+ * A throttle and a failure on Bing's side (InternalError, UnknownError) may
+ * pass on a retry whatever status they wore: Bing answers all three with a
+ * 400, and `BingApiError` reads the real condition from Bing's own ErrorCode,
+ * which the body carries even when its message does not name it.
  */
 function bingItemErrorCode(err: unknown): BatchItemErrorCode {
-  if (err instanceof BingApiError && err.isThrottle) return BatchItemErrorCodes.PROVIDER_ERROR
+  if (err instanceof BingApiError && (err.isThrottle || err.isServerFault)) return BatchItemErrorCodes.PROVIDER_ERROR
   return batchItemErrorCode(err)
 }
 
@@ -669,6 +670,13 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
         diagnostics: buildOutcomeDiagnostics(e, { phase, remainingWork: 1 }),
         ...(e instanceof BingApiError && e.isThrottle ? { reasonCode: OutcomeReasonCodes.RATE_LIMITED } : {}),
       })
+      // A Bing failure a retry may fix is refused as PROVIDER_ERROR (502),
+      // the code the same failure gets on one URL of request-indexing, so
+      // `bing inspect` and `bing refresh` exit 2 for it. Left alone, Bing's
+      // 400 read as VALIDATION_ERROR and its 429 as QUOTA_EXCEEDED, both exit 1.
+      if (e instanceof BingApiError && bingItemErrorCode(e) === BatchItemErrorCodes.PROVIDER_ERROR) {
+        throw batchItemRefusal(BatchItemErrorCodes.PROVIDER_ERROR, msg)
+      }
       throw e
     }
   })

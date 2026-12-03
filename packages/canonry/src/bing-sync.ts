@@ -53,6 +53,7 @@ import {
   getSiteRoles,
   getUrlSubmissionQuota,
   parseBingDate,
+  BingErrorCodes,
   type BingFeed,
   type BingKeywordMarket,
   type BingQueryStats,
@@ -82,9 +83,6 @@ export const BING_KEYWORD_DEMAND_MAX_PER_SYNC = 30
 
 /** Sitemap indexes expanded per sync (one `GetFeedDetails` call each). */
 export const BING_SITEMAP_INDEX_MAX_PER_SYNC = 20
-
-/** Bing's error code for a read the key is not allowed to make (owner-only reads). */
-const BING_NOT_AUTHORIZED = 14
 
 export interface BingSyncOptions {
   config: CanonryConfig
@@ -521,7 +519,7 @@ export async function executeBingSync(
           payload = await call(read)
         } catch (err) {
           if (err instanceof BingSyncThrottled) throw err
-          const unauthorized = err instanceof BingApiError && err.bingErrorCode === BING_NOT_AUTHORIZED
+          const unauthorized = err instanceof BingApiError && err.bingErrorCode === BingErrorCodes.NotAuthorized
           status = unauthorized ? 'unauthorized' : 'failed'
           error = unauthorized ? 'This Bing key is not allowed to read this setting (owner-only).' : describeError(err)
           if (!unauthorized) {

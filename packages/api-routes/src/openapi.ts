@@ -6218,6 +6218,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing inspection result returned.', 'BingUrlInspectionDto'),
       400: errorResponse('Invalid inspection request.'),
       404: errorResponse('Project or connection not found.'),
+      502: errorResponse('Bing throttled the inspection or failed on its own side; it may pass on a retry.'),
     },
   },
   {

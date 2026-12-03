@@ -526,7 +526,7 @@ describe('Bing data routes', () => {
 
     it('still submits when the quota cannot be read', async () => {
       const calls = mockBing({
-        GetUrlSubmissionQuota: { status: 400, body: '{"ErrorCode":2,"Message":"ERROR!!! InvalidParameter"}' },
+        GetUrlSubmissionQuota: { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' },
         SubmitUrlbatch: { body: '{"d":null}' },
       })
       const res = await app.inject({
@@ -588,11 +588,21 @@ describe('Bing data routes', () => {
     })
 
     it('codes a 400 that is not a throttle as VALIDATION_ERROR and a Bing 5xx as PROVIDER_ERROR', async () => {
-      bingSubmissionAnswers(() => new Response('{"ErrorCode":2,"Message":"ERROR!!! InvalidParameter"}', { status: 400 }))
+      bingSubmissionAnswers(() => new Response('{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}', { status: 400 }))
       expect((await requestIndexing(['https://example.com/a'])).results[0]!.code).toBe('VALIDATION_ERROR')
 
       bingSubmissionAnswers(() => new Response('Service Unavailable', { status: 503 }))
       expect((await requestIndexing(['https://example.com/a'])).results[0]!.code).toBe('PROVIDER_ERROR')
+    })
+
+    it('codes a URL Bing failed on its own side as PROVIDER_ERROR, though Bing answered InternalError and UnknownError with 400', async () => {
+      for (const answer of ['{"ErrorCode":1,"Message":"ERROR!!! InternalError"}', '{"ErrorCode":2,"Message":"ERROR!!! UnknownError"}']) {
+        bingSubmissionAnswers(() => new Response(answer, { status: 400 }))
+        expect((await requestIndexing(['https://example.com/a', 'https://example.com/b'])).results.map((r) => [r.url, r.status, r.code, r.error])).toEqual([
+          ['https://example.com/a', 'error', 'PROVIDER_ERROR', `Bing API error (400): ${answer}`],
+          ['https://example.com/b', 'error', 'PROVIDER_ERROR', `Bing API error (400): ${answer}`],
+        ])
+      }
     })
 
     it('leaves every URL Bing took without a code', async () => {

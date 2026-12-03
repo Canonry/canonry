@@ -52,7 +52,7 @@ describe('batchItemErrorCode', () => {
     ['WordPress 404 on statusCode', wordpress('WordPress endpoint not found', 404), 'NOT_FOUND'],
     ['Google 400', upstream('URL must be an HTTP or HTTPS URL', 400), 'VALIDATION_ERROR'],
     ['WordPress 400 on statusCode', wordpress('Ambiguous slug', 400), 'VALIDATION_ERROR'],
-    ['Bing 400 that is not a throttle', upstream('Bing API error (400): {"ErrorCode":2,"Message":"InvalidUrl"}', 400), 'VALIDATION_ERROR'],
+    ['Bing 400 that is not a throttle', upstream('Bing API error (400): {"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}', 400), 'VALIDATION_ERROR'],
     ['a CliError-style details.httpStatus 422', Object.assign(new Error('unprocessable'), { details: { httpStatus: 422 } }), 'VALIDATION_ERROR'],
   ] as const)('%s → %s', (_label, error, expected) => {
     expect(batchItemErrorCode(error)).toBe(expected)
