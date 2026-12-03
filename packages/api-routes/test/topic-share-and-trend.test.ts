@@ -241,6 +241,14 @@ describe('a topic trend from analytics/metrics', () => {
     const res = await call('GET', '/analytics/metrics?topic=Pediatrics')
     expect(res.status).toBe(404)
   })
+
+  it('refuses an empty topic instead of reading the whole project', async () => {
+    for (const read of ['/analytics/metrics?topic=', '/analytics/metrics?topic=%20%20', '/visibility-stats?topic=', '/visibility-stats?groupBy=topic&topic=%20']) {
+      const res = await call('GET', read)
+      expect(res.status, read).toBe(400)
+      expect((res.body as { error: { code: string; message: string } }).error, read).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringContaining('"topic"') })
+    }
+  })
 })
 
 describe('rank and share from one landscape count', () => {

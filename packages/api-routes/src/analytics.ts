@@ -21,7 +21,7 @@ import type {
 import { buildMentionShare, type MentionShareCompetitor } from '@canonry/canonry-intelligence'
 import { mentionShareCompetitors as mentionShareCompetitorsFor, projectQueryClassifier } from './mention-share-inputs.js'
 import { latestSweepRuns, planQueryClassesByRun, pooledRunIds, readCompetitorIdentityChangedAt, readCompetitorSetChangedAt } from './competitor-landscape.js'
-import { assertTopicsSupported, readQueryTopicMembership, readQueryTopicScope, type QueryTopicScope } from './query-topics.js'
+import { assertTopicsSupported, EMPTY_TOPIC_MESSAGE, readQueryTopicMembership, readQueryTopicScope, type QueryTopicScope } from './query-topics.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, resolveProject } from './helpers.js'
 import { buildModelAttribution, buildServedModelAttribution } from './analytics-model-attribution.js'
@@ -88,8 +88,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // topic, so its basket changes and kept answers stay in exactly one topic.
     // It narrows like the class filter, beside it.
     const topicRef = request.query.topic
+    // An empty `topic` is a caller's mistake, never "no filter".
+    if (topicRef !== undefined && topicRef.trim() === '') throw validationError(EMPTY_TOPIC_MESSAGE)
     let topicScope: QueryTopicScope | undefined
-    if (topicRef !== undefined && topicRef !== '') {
+    if (topicRef !== undefined) {
       assertTopicsSupported(app.db, project)
       const tracked = app.db
         .select({ id: queries.id, query: queries.query })

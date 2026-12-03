@@ -28202,7 +28202,7 @@ export type GetApiV1ProjectsByNameAnalyticsMetricsData = {
          */
         queryClass?: 'all' | 'branded' | 'non-brand';
         /**
-         * Narrow every rate, bucket, query change and query-set change to one topic's current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. A query that left tracking keeps the topic it was in (Unassigned if it had none), so its query-set changes stay under that topic. Combines with `queryClass`, which still decides whether a topic holding both classes is split or pooled. The response echoes it as `topic`. Simple projects only.
+         * Narrow every rate, bucket, query change and query-set change to one topic's current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. A query that left tracking keeps the topic it was in (Unassigned if it had none), so its query-set changes stay under that topic. Combines with `queryClass`, which still decides whether a topic holding both classes is split or pooled. An empty value is refused (omit the parameter to read every query). The response echoes it as `topic`. Simple projects only.
          */
         topic?: string;
     };
@@ -28361,7 +28361,7 @@ export type GetApiV1ProjectsByNameVisibilityStatsData = {
          */
         queryClass?: 'branded' | 'non-brand';
         /**
-         * Narrow every figure (totals, query rows, share of voice, byTopic) to one topic's current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. The response echoes it as `topic`. Simple projects only.
+         * Narrow every figure (totals, query rows, share of voice, byTopic) to one topic's current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. An empty value is refused (omit the parameter to read every query). The response echoes it as `topic`. Simple projects only.
          */
         topic?: string;
     };

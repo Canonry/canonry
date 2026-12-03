@@ -43,7 +43,7 @@ import { computeVisibilityCompare, type VisibilityCompareSnapshotInput } from '.
 import { readVisibilityComparisonRuns } from './visibility-report.js'
 import { visibilityComparisonPopulation, VisibilityReportScopeError, type VisibilityReportReaderSelection } from './visibility-report-reader.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
-import { assertTopicsSupported, readQueryTopicMembership, readQueryTopicScope } from './query-topics.js'
+import { assertTopicsSupported, EMPTY_TOPIC_MESSAGE, readQueryTopicMembership, readQueryTopicScope } from './query-topics.js'
 import { buildQueryAttribution, resolveCurrentQuery } from './visibility-attribution.js'
 
 /** Snapshot fields the aggregation reads. Tri-state `answerMentioned` is read RAW. */
@@ -332,7 +332,10 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
       if (groupByRaw !== 'provider' && groupByRaw !== 'topic') throw validationError('"groupBy" must be "provider" or "topic"')
       groupBy = groupByRaw
     }
-    const hasTopicFilter = topicRaw !== undefined && topicRaw !== ''
+    // An empty `topic` is a caller's mistake, never "no filter": reading the
+    // whole project under it would pass the whole off as one topic.
+    if (topicRaw !== undefined && topicRaw.trim() === '') throw validationError(EMPTY_TOPIC_MESSAGE)
+    const hasTopicFilter = topicRaw !== undefined
 
     const hasSince = sinceRaw !== undefined && sinceRaw !== ''
     const hasUntil = untilRaw !== undefined && untilRaw !== ''

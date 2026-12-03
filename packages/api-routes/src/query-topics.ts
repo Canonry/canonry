@@ -171,6 +171,9 @@ export function assertTopicsSupported(db: Reader, project: { id: string; name: s
   }
 }
 
+/** The refusal for `topic=` with nothing in it, shared by every read that takes it. */
+export const EMPTY_TOPIC_MESSAGE = '"topic" must be a topic name or id, or "Unassigned"; omit it to read every query'
+
 /**
  * The queries `topic=` narrows a stored-evidence read to: one topic's current
  * queries, or the Unassigned ones. `queryIds` places an answer whose query row
