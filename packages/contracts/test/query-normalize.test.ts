@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeIdentityText, normalizeQueryText } from '../src/query-normalize.js'
+import { normalizeIdentityText, normalizeQueryText, untrackedQueryTexts } from '../src/query-normalize.js'
 
 describe('normalizeQueryText', () => {
   it('lowercases and trims surrounding whitespace', () => {
@@ -49,5 +49,24 @@ describe('normalizeIdentityText', () => {
 
   it('handles the empty string', () => {
     expect(normalizeIdentityText('   ')).toBe('')
+  })
+})
+
+describe('untrackedQueryTexts', () => {
+  it('keeps each query the basket does not hold in any spelling, once, trimmed and in order', () => {
+    const tracked = ['Root canal', 'implants']
+    expect(untrackedQueryTexts(tracked, [' ROOT CANAL ', 'Crowns', 'Implants', '  ', 'crowns', ' Veneers '])).toEqual(['Crowns', 'Veneers'])
+  })
+
+  it('counts nothing when every text is tracked, blank or a repeat', () => {
+    expect(untrackedQueryTexts(['crowns'], ['Crowns', ' crowns', '', '   '])).toEqual([])
+  })
+
+  it('keeps every distinct text against an empty basket', () => {
+    expect(untrackedQueryTexts([], ['b', 'a', 'B'])).toEqual(['b', 'a'])
+  })
+
+  it('does not fold internal spaces or punctuation, as the catalog does not', () => {
+    expect(untrackedQueryTexts(['dentist near me'], ['dentist  near me', "dentist near me's"])).toEqual(['dentist  near me', "dentist near me's"])
   })
 })

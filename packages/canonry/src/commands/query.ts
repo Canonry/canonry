@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { normalizeQueryText, reportedQueryClasses, type QueryClass } from '@canonry/canonry-contracts'
+import { reportedQueryClasses, uniqueQueryTexts, untrackedQueryTexts, type QueryClass } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -34,13 +34,13 @@ export async function addQueries(project: string, queries: string[], format?: st
   const client = getClient()
   // The append answers with the whole list, which cannot tell a query this
   // add stored from one already tracked in the same spelling, so read first.
-  const trackedBefore = new Set((await client.listQueries(project)).map(row => normalizeQueryText(row.query)))
+  const tracked = (await client.listQueries(project)).map(row => row.query)
   // The API answers an append with the project's query list, already classed.
   const queryClasses = reportedQueryClasses(queries, await client.appendQueries(project, queries))
 
   // A query tracked before, in any spelling, is that query, not a new one.
-  const alreadyTracked = (query: string) => trackedBefore.has(normalizeQueryText(query))
-  const addedCount = queryClasses.filter(entry => !alreadyTracked(entry.query)).length
+  const added = new Set(untrackedQueryTexts(tracked, queries))
+  const addedCount = added.size
 
   if (isMachineFormat(format)) {
     console.log(JSON.stringify({
@@ -54,9 +54,9 @@ export async function addQueries(project: string, queries: string[], format?: st
 
   console.log(`Added ${addedCount} ${addedCount === 1 ? 'query' : 'queries'} to "${project}".`)
   for (const entry of queryClasses) {
-    const tracked = entry.trackedAs !== undefined ? `  (already tracked as "${entry.trackedAs}")`
-      : alreadyTracked(entry.query) ? '  (already tracked)' : ''
-    console.log(`  ${classCell(entry.queryClass)}  ${entry.query}${tracked}`)
+    const note = entry.trackedAs !== undefined ? `  (already tracked as "${entry.trackedAs}")`
+      : added.has(entry.query) ? '' : '  (already tracked)'
+    console.log(`  ${classCell(entry.queryClass)}  ${entry.query}${note}`)
   }
   for (const note of dashNotes(queryClasses)) console.log(`  ${note}`)
 }
@@ -97,17 +97,19 @@ export async function replaceQueries(
   }
 
   await client.putQueries(project, queries)
+  // A replace stores each query once, trimmed, and drops a blank one.
+  const replacedCount = uniqueQueryTexts(queries).length
 
   if (isJson) {
     console.log(JSON.stringify({
       project,
       queries,
-      replacedCount: queries.length,
+      replacedCount,
     }, null, 2))
     return
   }
 
-  console.log(`Set ${queries.length} ${queries.length === 1 ? 'query' : 'queries'} for "${project}".`)
+  console.log(`Set ${replacedCount} ${replacedCount === 1 ? 'query' : 'queries'} for "${project}".`)
 }
 
 export async function removeQueries(project: string, queries: string[], format?: string): Promise<void> {
@@ -193,19 +195,23 @@ export async function importQueries(project: string, filePath: string, format?: 
   }
 
   const client = getClient()
+  // The append skips a query the basket holds in any spelling, so count only
+  // the ones it did not hold.
+  const tracked = (await client.listQueries(project)).map(row => row.query)
   await client.appendQueries(project, queries)
+  const importedCount = untrackedQueryTexts(tracked, queries).length
 
   if (isMachineFormat(format)) {
     console.log(JSON.stringify({
       project,
       filePath,
       queries,
-      importedCount: queries.length,
+      importedCount,
     }, null, 2))
     return
   }
 
-  console.log(`Imported ${queries.length} ${queries.length === 1 ? 'query' : 'queries'} to "${project}".`)
+  console.log(`Imported ${importedCount} ${importedCount === 1 ? 'query' : 'queries'} to "${project}".`)
 }
 
 export async function generateQueries(
@@ -228,10 +234,14 @@ export async function generateQueries(
     }
   }
 
+  let savedCount = 0
   if (saved) {
+    // The append skips a query the basket already holds, in any spelling.
+    const tracked = (await client.listQueries(project)).map(row => row.query)
     await client.appendQueries(project, result.queries)
+    savedCount = untrackedQueryTexts(tracked, result.queries).length
     if (!isMachineFormat(opts.format)) {
-      console.log(`\nSaved ${result.queries.length} ${result.queries.length === 1 ? 'query' : 'queries'} to "${project}".`)
+      console.log(`\nSaved ${savedCount} ${savedCount === 1 ? 'query' : 'queries'} to "${project}".`)
     }
   }
 
@@ -242,7 +252,7 @@ export async function generateQueries(
       queries: result.queries,
       generatedCount: result.queries.length,
       saved,
-      savedCount: saved ? result.queries.length : 0,
+      savedCount,
     }, null, 2))
   }
 }

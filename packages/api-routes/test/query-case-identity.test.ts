@@ -370,6 +370,7 @@ describe('a replace that folds stored spellings together', () => {
     const preview = await app.inject({ method: 'POST', url: '/api/v1/projects/case/queries/replace-preview', headers, payload })
     expect(preview.statusCode, preview.body).toBe(200)
     expect(preview.json().diff).toEqual({ added: ['Implants'], removed: [], unchanged: ['Root canal'], merged: [], respelled: [] })
+    expect(preview.json().proposed).toEqual(['Root canal', 'Implants'])
 
     const replace = await app.inject({ method: 'PUT', url: '/api/v1/projects/case/queries', headers, payload })
     expect(replace.statusCode, replace.body).toBe(200)

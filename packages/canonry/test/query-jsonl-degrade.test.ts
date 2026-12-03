@@ -1,9 +1,13 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockAppendQueries = vi.fn()
 const mockListQueries = vi.fn()
 const mockDeleteQueries = vi.fn()
 const mockGenerateQueries = vi.fn()
+const mockPutQueries = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
@@ -11,6 +15,7 @@ vi.mock('../src/client.js', () => ({
     listQueries: mockListQueries,
     deleteQueries: mockDeleteQueries,
     generateQueries: mockGenerateQueries,
+    putQueries: mockPutQueries,
   }),
 }))
 
@@ -26,7 +31,7 @@ function captureLog(fn: () => Promise<void>): Promise<string> {
     .then(() => logs.join('\n'))
 }
 
-const { addQueries, removeQueries, generateQueries } = await import('../src/commands/query.js')
+const { addQueries, removeQueries, generateQueries, importQueries, replaceQueries } = await import('../src/commands/query.js')
 
 describe('query mutations — jsonl degrades to the json document', () => {
   beforeEach(() => {
@@ -181,6 +186,48 @@ describe('query mutations — jsonl degrades to the json document', () => {
       const out = await captureLog(() => generateQueries('demo', 'openai', {}))
       expect(out).toContain('Generated 2 queries using openai:')
       expect(out).toContain('  q1')
+    })
+
+    it('a save counts only the queries the basket did not hold', async () => {
+      mockGenerateQueries.mockResolvedValue({ provider: 'openai', queries: ['Q1', 'q2', 'Q2'] })
+      mockListQueries.mockResolvedValue([{ id: 'q0', query: 'q1', createdAt: '2026-04-01T00:00:00.000Z' }])
+      const out = await captureLog(() => generateQueries('demo', 'openai', { save: true, format: 'json' }))
+      expect(JSON.parse(out)).toMatchObject({ queries: ['Q1', 'q2', 'Q2'], generatedCount: 3, saved: true, savedCount: 1 })
+      expect(mockAppendQueries).toHaveBeenCalledWith('demo', ['Q1', 'q2', 'Q2'])
+      expect(await captureLog(() => generateQueries('demo', 'openai', { save: true }))).toContain('Saved 1 query to "demo".')
+    })
+  })
+
+  describe('importQueries', () => {
+    let directory: string
+    beforeEach(() => {
+      directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-query-import-'))
+      mockAppendQueries.mockResolvedValue([])
+      mockListQueries.mockResolvedValue([{ id: 'q0', query: 'Already Tracked', createdAt: '2026-04-01T00:00:00.000Z' }])
+    })
+    afterEach(() => fs.rmSync(directory, { recursive: true, force: true }))
+
+    // The server skips a query it already tracks in any spelling and one
+    // listed twice, so none of those counts as imported.
+    it('counts only the queries the basket did not hold', async () => {
+      const file = path.join(directory, 'queries.txt')
+      fs.writeFileSync(file, ['already tracked', '# comment', 'new query', 'New Query', ''].join('\n'), 'utf-8')
+      const out = await captureLog(() => importQueries('demo', file, 'json'))
+      expect(JSON.parse(out)).toEqual({ project: 'demo', filePath: file, queries: ['already tracked', 'new query', 'New Query'], importedCount: 1 })
+      expect(mockAppendQueries).toHaveBeenCalledWith('demo', ['already tracked', 'new query', 'New Query'])
+      expect(await captureLog(() => importQueries('demo', file, undefined))).toBe('Imported 1 query to "demo".')
+    })
+  })
+
+  describe('replaceQueries', () => {
+    beforeEach(() => mockPutQueries.mockResolvedValue([]))
+
+    // The replace stores each query once, trimmed, and drops a blank one.
+    it('counts each query once, as the replace stores it', async () => {
+      const queries = ['root canal', 'Root Canal', ' implants ', '   ']
+      const out = await captureLog(() => replaceQueries('demo', queries, { format: 'json' }))
+      expect(JSON.parse(out)).toEqual({ project: 'demo', queries, replacedCount: 2 })
+      expect(await captureLog(() => replaceQueries('demo', queries, {}))).toBe('Set 2 queries for "demo".')
     })
   })
 })

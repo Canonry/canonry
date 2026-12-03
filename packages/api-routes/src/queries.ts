@@ -3,7 +3,7 @@ import { assertOpenRouterRouteScope } from './provider-models.js'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { queries, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
-import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, type QueryDto } from '@canonry/canonry-contracts'
+import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, uniqueQueryTexts, type QueryDto } from '@canonry/canonry-contracts'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 import { readQueryClasses } from './query-class-read.js'
 import { assertQueryCatalogMutationAllowed, assertQueryReplacementAllowed, changedQueryIdsForReplace, diffStoredProjectQueries, preserveSnapshotQueryText, replaceProjectQueries } from './query-replace.js'
@@ -189,7 +189,8 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     return reply.send({
       project: { id: project.id, name: project.name },
       current: currentTexts,
-      proposed: body.queries,
+      // The basket the replace stores: each query once, trimmed, no blank.
+      proposed: uniqueQueryTexts(body.queries),
       diff: { added, removed, unchanged, merged, respelled },
       snapshotImpact: { affectedQueries, snapshotsDetached },
     })
