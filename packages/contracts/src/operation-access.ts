@@ -79,12 +79,14 @@ const READ_ONLY_KEY_REFUSED_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT
  * READ_SEMANTIC_OPERATIONS, whatever the operation's access class, so a
  * stored preview that keeps write-scope authorization is refused. A catalog
  * built for a read-only key lists only tools whose operations all pass. Other
- * gates (scopes, paid reads, project scope) still apply.
+ * gates (scopes, paid reads, project scope) still apply. The method may be in
+ * any case, as in `operationAccess`.
  */
 export function readOnlyKeyMaySend(operation: string): boolean {
   const separator = operation.indexOf(' ')
-  const method = (separator < 0 ? operation : operation.slice(0, separator)).toUpperCase()
-  return !READ_ONLY_KEY_REFUSED_METHODS.has(method) || READ_SEMANTIC_OPERATIONS.has(operation)
+  if (separator < 0) return !READ_ONLY_KEY_REFUSED_METHODS.has(operation.toUpperCase())
+  const method = operation.slice(0, separator).toUpperCase()
+  return !READ_ONLY_KEY_REFUSED_METHODS.has(method) || READ_SEMANTIC_OPERATIONS.has(`${method} ${operation.slice(separator + 1)}`)
 }
 
 /** GET callbacks and provider-backed reads that have write side effects. */

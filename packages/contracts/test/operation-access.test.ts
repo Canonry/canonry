@@ -36,6 +36,18 @@ describe('operation access classification', () => {
     for (const operation of READ_SEMANTIC_OPERATIONS) expect(readOnlyKeyMaySend(operation), operation).toBe(true)
   })
 
+  it('reads the method in any case, as operationAccess does', () => {
+    expect(operationAccess('post', '/api/v1/projects/{name}/schedule/preview')).toBe('stored')
+    for (const operation of READ_SEMANTIC_OPERATIONS) {
+      const separator = operation.indexOf(' ')
+      const lower = `${operation.slice(0, separator).toLowerCase()}${operation.slice(separator)}`
+      expect(readOnlyKeyMaySend(lower), lower).toBe(true)
+    }
+    expect(readOnlyKeyMaySend('get /api/v1/projects/{name}/competitors')).toBe(true)
+    expect(readOnlyKeyMaySend('post /api/v1/projects/{name}/queries/replace-preview')).toBe(false)
+    expect(readOnlyKeyMaySend('Delete /api/v1/projects/{name}')).toBe(false)
+  })
+
   it('uses the declared precedence for compound tool operations', () => {
     expect(maxOperationAccess(['stored', 'live'])).toBe('live')
     expect(maxOperationAccess(['live', 'write'])).toBe('write')
