@@ -2278,6 +2278,26 @@ describe('POST /discover/sessions/:id/promote', () => {
     expect(db.select().from(queries).all()).toHaveLength(1)
   })
 
+  it('stores a probe text trimmed and never a blank one', async () => {
+    const { app, db, tmpDir } = buildAppWithRoutes()
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+    const { projectId } = seedProject(db)
+    const sessionId = seedSession(db, projectId, {
+      probes: [
+        { query: '   ', bucket: 'cited' },
+        { query: '  solar quote software  ', bucket: 'cited' },
+        { query: 'Solar Quote Software', bucket: 'aspirational' },
+      ],
+    })
+
+    const response = await promote(app, sessionId, { includeCompetitors: false })
+    expect(response.statusCode, response.body).toBe(200)
+    const body = response.json() as DiscoveryPromoteResult
+    expect(body.promoted.queries).toEqual(['solar quote software'])
+    expect(body.skipped.queries).toEqual(['Solar Quote Software'])
+    expect(db.select({ query: queries.query }).from(queries).all()).toEqual([{ query: 'solar quote software' }])
+  })
+
   it('caps promoted competitors at the preview cap (20), highest-hit first', async () => {
     const { app, db, tmpDir } = buildAppWithRoutes()
     cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))

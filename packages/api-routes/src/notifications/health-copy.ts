@@ -61,6 +61,7 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
   'traffic.source.scopes': 'Traffic source permissions',
   'traffic.source.cache-blindspot': 'Traffic hidden by cache',
   'backlinks.source.connected': 'Backlinks source',
+  'queries.identity.case-variants': 'Query stored in two spellings',
   'content.winnability.coverage': 'Content analysis incomplete',
   'agent.skills.installed': 'Agent skills missing',
   'agent.skills.current': 'Agent skills outdated',

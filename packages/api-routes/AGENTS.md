@@ -24,6 +24,7 @@ Every API operation carries `x-canonry-access` metadata and responses expose the
 | `src/project-setup.ts` | `GET /projects/:name/setup`, the first-run setup tracker (see "Project setup read") |
 | `src/run-query-counts.ts` | `summarizeRunQueryCounts` / `readRunAnswerSignals`: a run's observed query counts, pooled and by class, shared by the run detail and the setup read |
 | `src/query-replace.ts` | `replaceProjectQueries`, the declarative tracked-query replace (see "Declarative query replacement") |
+| `src/query-identity.ts` | One tracked query per `normalizeQueryText` key: `appendProjectQueries`, and the startup/hourly merge of stored case-variant pairs (see "Query identity") |
 | `src/competitor-writes.ts` | The one path that adds competitors or changes their curated aliases: `planCompetitorSet` / `syncCompetitorSet` (see "Competitor aliases") |
 | `src/competitor-auto-aliases.ts` | Answer-derived competitor aliases over stored answers: the bounded scan, dry run and apply (see "Competitor aliases") |
 | `src/competitor-suggestions.ts` | Read-only candidate ranking from stored answer and source evidence; awaits the yielding intelligence builder and route-owned claimed alias set |
@@ -225,6 +226,17 @@ Never infer a market from a group label or reuse the browser's global run drawer
 - It diffs by `normalizeQueryText`: unchanged texts KEEP their existing rows (ids anchor every historical snapshot's `query_id` FK — delete-all + reinsert orphans the project's whole sweep history).
 - Casing-only changes update text in place, incoming duplicates collapse, and only removed rows are deleted (after `preserveSnapshotQueryText`, also exported here, stamps their text onto referencing snapshots).
 - Migration v98 relinks snapshots already orphaned by the pre-fix behavior.
+
+### Query identity (one tracked query per text)
+
+A tracked query is one row per `normalizeQueryText` key (trim + lowercase); the `queries` table's unique index is on exact text, so the rule lives in code (`src/query-identity.ts`).
+
+- Every path that adds queries finds a tracked query under any spelling and stores nothing again: `appendProjectQueries` (`POST /queries`, `POST /keywords`; the audit entry lists `alreadyTracked`), `replaceProjectQueries`, the Queries workspace, template apply, and discovery promote. A new creation path must do the same.
+- Every path that names a tracked query by text matches the same key: `DELETE /queries` and `DELETE /keywords` remove the row named in any spelling and audit its stored spelling; a run's `queries` scope (`POST /runs`, which `run --query`, probes and the MCP run trigger use) stores the tracked spelling, which the worker looks up exactly; and the Bing `keyword-demand?query=` history reads the tracked query when no demand row has that exact text. A new lookup by text must do the same.
+- Previews show what a write does to existing rows: `replace-preview` and the apply preview report `merged` (a stored case variant folded into the kept row, snapshots included) and `respelled` (a kept row stored in the spelling sent). `merged.into` names the kept row by its stored spelling, as `respelled.from` does, so an entry never names one spelling twice.
+- Pairs stored before the rule merge on their own, at startup and hourly (`queryRoutes` onReady): the kept row is the one the active plan or draft holds when exactly one spelling is held (so no plan document changes), else the earliest (`keptSpelling`). The others fold into it (`foldSpellings`): their snapshots, query-set items and batch requests move to it and the rows are deleted, with a `queries.merged` audit entry. A group the measurement holds twice, and every group while a sweep is queued or running, is left alone; the `queries.identity.case-variants` doctor check names them. One read of every basket finds the projects that store a pair first, so a project with none never takes the write lock.
+- A replace and its preview keep the same row of a group as the merge (`diffStoredProjectQueries`: stored rows earliest first, plus the held ids) and fold the others with `foldSpellings`. Incoming texts are stored trimmed and a blank one is ignored, as an add does.
+- A snapshot moved to the kept row keeps the `query_text` it was asked with. Readers of a Simple sweep's frozen definition (`visibility-report`, sentiment selection, the `report.sweeps` doctor check) place each answer through contracts `frozenSimpleQueryResolver`: by its id while the frozen query it names has the answer's text, else by the one frozen query with exactly that text, so a frozen run keeps every slot and figure it had before the merge. History reads follow the kept query; where a run answered both spellings, the timeline's engine and model histories, the change alerts and the intelligence detectors (`oneSnapshotPerKey`) read one answer per run, engine and location: cited, and mentioned, if either answer was.
 
 ### Portfolio summary aggregation
 

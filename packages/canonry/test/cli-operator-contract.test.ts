@@ -688,6 +688,19 @@ describe('operator CLI contract', () => {
       'answer engine roi',
     ]))
 
+    // A second import of queries the basket holds, in any spelling, adds only the new one.
+    const againFile = path.join(tmpDir, 'queries-again.txt')
+    fs.writeFileSync(againFile, ['Site Authority', 'answer engine roi', 'new query', 'New Query'].join('\n'), 'utf-8')
+    const againResult = await invokeCli(['query', 'import', 'test-proj', againFile, '--format', 'json'])
+    expect(JSON.parse(againResult.stdout)).toMatchObject({ importedCount: 1 })
+    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual([
+      'answer engine optimization',
+      'answer engine roi',
+      'brand monitoring',
+      'new query',
+      'site authority',
+    ])
+
     const removeResult = await invokeCli([
       'query',
       'remove',

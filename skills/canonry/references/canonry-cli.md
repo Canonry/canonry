@@ -249,7 +249,7 @@ cnry snapshot "Acme Corp" --domain acme.example.com --provider-mode browser --qu
 cnry run <project>                             # sweep the project's configured measurement scope
 cnry run preview <project> --format json       # stored-only workload/admission for the next default full manual sweep
 cnry run <project> --provider gemini           # single provider only
-cnry run <project> --query "alpha" --query "beta"  # scope sweep to a subset of tracked queries (repeatable)
+cnry run <project> --query "alpha" --query "beta"  # scope sweep to a subset of tracked queries (repeatable; any case or spacing names a tracked query)
 cnry run <project> --wait                      # block until complete (a batch run: until batch-pending, then exit 0); exit 2 if the run failed
 cnry run <project> --location <label>          # run with specific location context
 cnry run <project> --all-locations             # run for every configured location
@@ -650,7 +650,7 @@ approval; reading a recommendation does not authorize either action.
 cnry query add <project> "phrase one" "phrase two"       # prints each query's class; JSON adds `queryClasses`
 cnry query replace <project> "phrase one" "phrase two"   # set the basket to exactly this list
 cnry query replace <project> "..." --dry-run             # preview adds/removes via /queries/replace-preview
-cnry query remove <project> "phrase"
+cnry query remove <project> "phrase"                     # any case or spacing removes the tracked query; prints its stored spelling (`removedQueries`)
 cnry query list <project>                                # CLASS column; JSON and JSONL rows carry `queryClass`
 cnry query import <project> queries.txt
 cnry query generate <project> --provider gemini --count 10 --save
@@ -690,7 +690,7 @@ The assignment preview takes `expectedWorkspaceVersion`, `additions`, `removals`
 Every tracked query is `branded` (it names the project) or `non-brand`, and the two are never counted together. The server decides the class; read it, never work it out from the query text.
 
 - `cnry query list <project>` prints a `CLASS` column. `--format json` and `--format jsonl` rows carry `queryClass`: `"branded"`, `"non-brand"` or `null`.
-- `cnry query add <project> ...` prints one line per query with its class after the count line. `--format json` adds `queryClasses: [{ query, queryClass }]`, one entry per distinct query in the order given. A query that was already tracked is listed with its class too.
+- `cnry query add <project> ...` prints one line per query with its class after the count line. `--format json` adds `queryClasses: [{ query, queryClass }]`, one entry per distinct query in the order given. A query that was already tracked is listed with its class too. A query that differs from a tracked one only in case or surrounding spaces is that query: it is not added again, and the line says `already tracked as "<spelling>"` (`trackedAs` in JSON). `query replace --dry-run` and `apply --dry-run` list stored spellings that merge into a kept query and kept queries that are respelled.
 - A project without an advanced measurement plan is classed from the query text against the project's brand names: display name, aliases and owned-domain labels. A legacy schema v1 plan stores no class, so its queries are classed the same way.
 - A project with an active advanced measurement plan uses the class stored on the query's assignments in that plan, which an operator may have set by hand, so it can differ from what the text suggests.
 - A dash in text output, `null` in JSON, means there is no single class: the project has no usable brand name, or the plan holds no single class for the query (it has no assignment, or it is assigned under both classes). A dash is never a `non-brand`. `cnry query workspace <project> --format json` lists the class of each assignment, one per Property.

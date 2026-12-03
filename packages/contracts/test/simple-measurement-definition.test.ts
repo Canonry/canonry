@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSimpleMeasurementDefinition,
   canonicalSimpleMeasurementDefinitionJson,
+  frozenSimpleQueryResolver,
   simpleMeasurementCompetitorNames,
   simpleMeasurementDefinitionSchema,
 } from '../src/simple-measurement-definition.js'
@@ -283,5 +284,47 @@ describe('simple measurement definition qualified aliases', () => {
       { domain: 'rivalhomes.example', label: 'rivalhomes', aliases: ['Rival Homes', 'RH Living'] },
       { domain: 'other.example', label: 'other', aliases: [] },
     ] as { domain: string; label: string; aliases: string[] }[])).toEqual(['rivalhomes', 'Rival Homes', 'RH Living', 'other'])
+  })
+})
+
+// A stored answer names its query by id and by the exact text it was sent
+// with. Deleting a query detaches the id and merging a case variant moves it
+// to the kept row; the text never changes, so it finds the frozen slot then.
+describe('frozenSimpleQueryResolver', () => {
+  const resolve = frozenSimpleQueryResolver([
+    { queryId: 'q-upper', queryText: 'Root canal' },
+    { queryId: 'q-lower', queryText: 'root canal' },
+    { queryId: 'q-crowns', queryText: 'Crowns' },
+  ])
+  const slot = (queryId: string | null, queryText: string | null) => resolve({ queryId, queryText })?.queryId
+
+  it('reads an answer by its id while the frozen query it names has its text', () => {
+    expect(slot('q-upper', 'Root canal')).toBe('q-upper')
+    expect(slot('q-lower', 'root canal')).toBe('q-lower')
+    // An answer without text keeps the id it was written with.
+    expect(slot('q-crowns', null)).toBe('q-crowns')
+  })
+
+  it('reads an answer by its exact text once its id was detached or moved to the kept spelling', () => {
+    expect(slot(null, 'root canal')).toBe('q-lower')
+    // Moved onto a kept row this run froze under another spelling.
+    expect(slot('q-upper', 'root canal')).toBe('q-lower')
+    expect(slot('q-lower', 'Root canal')).toBe('q-upper')
+    // Moved onto a kept row this run never froze.
+    expect(slot('q-added-later', 'root canal')).toBe('q-lower')
+  })
+
+  it('never guesses: case and spaces do not match, one text frozen twice is ambiguous, and an unexplained mismatch stays on its id', () => {
+    expect(slot(null, 'ROOT CANAL')).toBeUndefined()
+    expect(slot(null, ' root canal')).toBeUndefined()
+    expect(slot(null, null)).toBeUndefined()
+    expect(slot('q-added-later', 'Implants')).toBeUndefined()
+    // The id's query comes back, so a reader that checks the text still rejects it.
+    expect(resolve({ queryId: 'q-upper', queryText: 'Implants' })).toEqual({ queryId: 'q-upper', queryText: 'Root canal' })
+
+    const twice = frozenSimpleQueryResolver([{ queryId: 'a', queryText: 'same' }, { queryId: 'b', queryText: 'same' }])
+    expect(twice({ queryId: null, queryText: 'same' })).toBeUndefined()
+    expect(twice({ queryId: 'b', queryText: 'same' })?.queryId).toBe('b')
+    expect(twice({ queryId: 'c', queryText: 'same' })).toBeUndefined()
   })
 })
