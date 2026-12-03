@@ -39,7 +39,7 @@ export async function telemetryRoutes(app: FastifyInstance, opts: TelemetryRoute
     return normalizeTelemetryStatus(opts.getTelemetryStatus())
   })
 
-  app.put<{ Body?: { enabled?: boolean } }>('/telemetry', { config: { operatorOnly: true } }, async (request) => {
+  app.put<{ Body?: { enabled?: boolean } }>('/telemetry', { config: { writeScope: SETTINGS_WRITE_SCOPE, operatorOnly: true } }, async (request) => {
     requireOperator(request)
     requireScope(request, SETTINGS_WRITE_SCOPE)
     if (!opts.setTelemetryEnabled) {

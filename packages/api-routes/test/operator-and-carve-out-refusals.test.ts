@@ -21,6 +21,8 @@ afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
 const OPERATOR_KEY_ID = 'operator-key'
 const OPERATOR_RUN_KEY_ID = 'operator-run-key'
 
+interface RegisteredRoute { method: string; url: string; operatorOnly: boolean }
+
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'operator-refusals-'))
   const db = createClient(path.join(tmpDir, 'test.db'))
@@ -28,6 +30,13 @@ function buildApp() {
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'p-demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   const app = Fastify()
+  // Every route as the server registers it, with the operator declaration the global gate reads.
+  const routes: RegisteredRoute[] = []
+  app.addHook('onRoute', route => {
+    for (const method of Array.isArray(route.method) ? route.method : [route.method]) {
+      routes.push({ method: method.toUpperCase(), url: route.url, operatorOnly: (route.config as { operatorOnly?: boolean } | undefined)?.operatorOnly === true })
+    }
+  })
   app.register(apiRoutes, { db, skipAuth: false, operatorApiKeyIds: [OPERATOR_KEY_ID, OPERATOR_RUN_KEY_ID] })
   cleanups.push(() => { void app.close(); fs.rmSync(tmpDir, { recursive: true, force: true }) })
   const key = (scopes: string[], id: string = crypto.randomUUID()) => {
@@ -42,7 +51,7 @@ function buildApp() {
     }).run()
     return { authorization: `Bearer ${raw}` }
   }
-  return { app, key }
+  return { app, key, routes }
 }
 
 const OPERATOR_REFUSAL = {
@@ -105,27 +114,72 @@ describe('operator routes', () => {
 
 // The global gate tells a narrow key what it lacks before the handler runs.
 // Only `config.operatorOnly` lets it say "contact the host operator" instead
-// of "create a key with this scope", so a route that calls requireOperator
-// without declaring it would send a narrow key to make a key that is refused
-// again. Every requireOperator call must sit in a route that declares it.
+// of "create a key with this scope", so a route whose handler requires an
+// operator but does not declare it sends a narrow key to make a key that is
+// refused again; and a route that declares it but does not enforce it lets
+// any broad key through. These read every registered route, and find the
+// operator routes by what they answer, not by how their code is spelled.
 describe('operator route declarations', () => {
-  it('declares operatorOnly on every route that calls requireOperator', () => {
-    const srcDir = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'src')
-    const files = (fs.readdirSync(srcDir, { recursive: true }) as string[]).filter(file => file.endsWith('.ts'))
-    const undeclared: string[] = []
-    let calls = 0
-    for (const file of files) {
-      const source = fs.readFileSync(path.join(srcDir, file), 'utf-8')
-      for (const match of source.matchAll(/\brequireOperator\(request\)/g)) {
-        calls += 1
-        const before = source.slice(0, match.index)
-        const registration = Math.max(...['get', 'post', 'put', 'patch', 'delete'].map(method => before.lastIndexOf(`app.${method}`)))
-        const route = registration < 0 ? '' : before.slice(registration)
-        if (!route.includes('operatorOnly: true')) undeclared.push(`${file}:${before.split('\n').length}`)
+  const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+  const probe = (url: string) => url.replace(/:\w+/g, 'probe').replace(/\*$/, 'probe')
+  interface Refusal { message?: string; details?: { reason?: string; requiredScope?: string | null } }
+  // Some routes answer with HTML, a file or nothing at all; none of those is a refusal.
+  const refusal = (body: string): Refusal | undefined => {
+    try {
+      return (JSON.parse(body) as { error?: Refusal }).error
+    } catch {
+      return undefined
+    }
+  }
+
+  it('every route that refuses a non-operator key declares it, and tells a narrow key to contact the host operator', async () => {
+    const { app, key, routes } = buildApp()
+    await app.ready()
+    const broad = key(['*'])
+    const narrow = key(['seo.write'])
+    const operatorNarrow = key(['seo.write'], OPERATOR_KEY_ID)
+    const enforced: string[] = []
+    const failures: string[] = []
+    for (const route of routes.filter(candidate => candidate.method !== 'HEAD' && candidate.method !== 'OPTIONS')) {
+      const name = `${route.method} ${route.url}`
+      const request = (headers: Record<string, string>) => app.inject({ method: route.method as 'GET', url: probe(route.url), headers, ...(WRITE_METHODS.has(route.method) ? { payload: {} } : {}) })
+      const answer = await request(broad)
+      // A handler can only refuse on operator access once it runs, so a broad key that is not the host's operator key finds every route that requires one.
+      if (refusal(answer.body)?.details?.reason !== 'operator-access-required') {
+        if (route.operatorOnly) failures.push(`${name} declares operatorOnly but let a non-operator key through (${answer.statusCode})`)
+        continue
+      }
+      enforced.push(name)
+      if (!route.operatorOnly) failures.push(`${name} requires an operator key but does not declare operatorOnly`)
+      const narrowAnswer = await request(narrow)
+      if (JSON.stringify(refusal(narrowAnswer.body)) !== JSON.stringify(OPERATOR_REFUSAL)) failures.push(`${name} told a narrow key: ${refusal(narrowAnswer.body)?.message}`)
+      // An approved operator key that lacks the route's scope is told which one it needs.
+      if (WRITE_METHODS.has(route.method)) {
+        const operatorAnswer = await request(operatorNarrow)
+        const error = refusal(operatorAnswer.body)
+        if (error?.details?.reason === 'scope-not-granted' && !error.details.requiredScope) failures.push(`${name} refused an approved operator key without naming the scope it needs`)
       }
     }
-    expect(calls).toBeGreaterThanOrEqual(5)
-    expect(undeclared).toEqual([])
+    expect(failures).toEqual([])
+    // The five operator routes today: reading and reconciling an SEO task, the operational logs, and reading and setting telemetry.
+    expect(enforced.length, enforced.join('\n')).toBeGreaterThanOrEqual(5)
+  }, 60_000)
+
+  it('names settings.write to an approved operator key that lacks it on the telemetry setting', async () => {
+    const { app, key } = buildApp()
+    await app.ready()
+    const response = await app.inject({ method: 'PUT', url: '/api/v1/telemetry', headers: key(['seo.write'], OPERATOR_KEY_ID), payload: { enabled: false } })
+    expect(response.statusCode).toBe(403)
+    expect(response.json().error).toEqual({
+      code: 'FORBIDDEN',
+      message: 'This credential holds only "seo.write", and this operation needs the "settings.write" scope. Use a host-approved operator key that holds "settings.write" or "*". A new key works here only after the host approves it as an operator key.',
+      details: {
+        reason: 'scope-not-granted',
+        grantedScopes: ['seo.write'],
+        requiredScope: 'settings.write',
+        remediation: 'Use a host-approved operator key that holds "settings.write" or "*". A new key works here only after the host approves it as an operator key.',
+      },
+    })
   })
 })
 
