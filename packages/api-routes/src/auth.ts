@@ -11,6 +11,7 @@ import {
   EMBED_QUERY_LIMIT_HEADER,
   EMBED_QUERIES_WRITE_SCOPE,
   forbidden,
+  MEASUREMENT_PLAN_WRITE_SCOPE,
   isReadOnlyKey,
   intersectScopes,
   normalizeEmbedProjectTabs,
@@ -24,6 +25,7 @@ import {
   splitList,
   UserRoles,
   WILDCARD_SCOPE,
+  type AppError,
   type UserRole,
 } from '@canonry/canonry-contracts'
 import { assertSameOriginWrite } from './same-origin.js'
@@ -168,6 +170,28 @@ declare module 'fastify' {
     writeScope?: string
 
     /**
+     * Only a host-approved operator API key reaches this route
+     * (`requireOperator`). No scope or account can grant that, so a refusal
+     * here never tells the caller to create a key: a new key would be refused
+     * again until the host approves it.
+     */
+    operatorOnly?: boolean
+
+    /**
+     * No key bound to a project may make this write, whatever its scopes: the
+     * handler refuses every one (the write changes the install, or needs an
+     * install administrator). Holds the factory the handler refuses with.
+     *
+     * The auth hook answers a project-bound key with it before any scope
+     * gate. Without it the scope gate answers a narrow key first and names a
+     * scope, and a key bound to the same project that holds that scope is
+     * refused again. Set it only on a route whose handler refuses every
+     * project-bound key; `project-bound-refusals.test.ts` probes every
+     * registered write route for a missing or unenforced declaration.
+     */
+    projectBoundRefusal?: () => AppError
+
+    /**
      * This route's POST is a PROTOCOL ENVELOPE, not an operation.
      *
      * A JSON-RPC transport (MCP over Streamable HTTP) carries every message —
@@ -277,6 +301,10 @@ export function requireAdminSession(request: FastifyRequest): void {
   throw forbidden(ADMIN_ONLY_MESSAGE)
 }
 
+/** What a key bound to one project is told when its request would create a project. */
+export const PROJECT_BOUND_CREATE_MESSAGE =
+  'This API key is limited to one project, and cannot create projects for this install.'
+
 /**
  * Gate the opt-in export of notification URLs. A project-scoped wildcard key
  * is allowed after the route's project scope check; named and read-only keys
@@ -288,12 +316,31 @@ export function requireSecretExportScope(request: FastifyRequest): void {
   if (!principal) return
   if (principal.kind === 'user') return
   if (principal.kind === 'api-key' && principal.scopes.includes(WILDCARD_SCOPE)) return
-  throw forbidden(NARROW_KEY_DENIED_MESSAGE)
+  throw narrowKeyRefused()
 }
 
 /** What a key narrower than the install is told on an administrator surface. */
 export const NARROW_KEY_DENIED_MESSAGE =
   'This API key is narrower than the install, so it cannot use an administrator surface.'
+
+// Refusals that a route's handler and the auth hook both answer with (see
+// `projectBoundRefusal` on the route config), so a project-bound key reads the
+// same refusal whichever of them answers first.
+
+/** A key narrower than the install, on an administrator surface. */
+export function narrowKeyRefused(): AppError {
+  return forbidden(NARROW_KEY_DENIED_MESSAGE)
+}
+
+/** A project-bound key, on a write that would create a project. */
+export function projectCreationRefused(): AppError {
+  return forbidden(PROJECT_BOUND_CREATE_MESSAGE)
+}
+
+/** A project-bound key, on another project's route or entity. */
+function otherProjectRefused(): AppError {
+  return forbidden('This API key is scoped to a different project.')
+}
 
 /**
  * Whether the caller is an administrator OF THE INSTALL, rather than merely a
@@ -337,7 +384,7 @@ export function requireInstanceAdministrator(request: FastifyRequest): void {
   const role = principal.kind === 'user' ? principal.role : principal.delegatedUser?.role
   if (role && role !== UserRoles.admin) throw forbidden(ADMIN_ONLY_MESSAGE)
   if (isInstanceAdministrator(request)) return
-  throw forbidden(NARROW_KEY_DENIED_MESSAGE)
+  throw narrowKeyRefused()
 }
 
 /** Operator authority is separate from customer admin roles and all API scopes. */
@@ -345,7 +392,20 @@ export function requireOperator(request: FastifyRequest): void {
   const principal = request.principal
   if (request.operatorAccess === true && principal?.kind === 'api-key'
     && !principal.viaCookie && !principal.projectId && !principal.delegatedUser) return
-  throw forbidden('Internal diagnostics require a host-approved operator API key. Customer accounts and scopes cannot grant operator access.')
+  throw operatorAccessRequired()
+}
+
+/**
+ * The refusal for a caller without operator authority. Only the host can
+ * approve an operator key, so the next step is the host operator, never a
+ * new key: one created by the caller would be refused here again.
+ */
+function operatorAccessRequired() {
+  const remediation = 'Contact the host operator.'
+  return forbidden(
+    `This operation needs a host-approved operator API key, which customer accounts and scopes cannot grant. ${remediation}`,
+    { reason: 'operator-access-required', remediation },
+  )
 }
 
 /**
@@ -450,7 +510,7 @@ export function assertProjectScope(request: FastifyRequest, projectId: string): 
   if (!assertPrincipalWhenAuthEnforced(request)) return
   const scoped = request.apiKey?.projectId
   if (scoped && scoped !== projectId) {
-    throw forbidden('This API key is scoped to a different project.')
+    throw otherProjectRefused()
   }
 }
 
@@ -849,10 +909,45 @@ function applyScopedWriteGates(request: FastifyRequest): void {
   const scopes = principalScopes(request) ?? []
   const restricted = restrictedWriteScopes(scopes)
   if (!restricted) return
-  const required = request.routeOptions.config.writeScope
-  if (required && restricted.includes(required)) return
+  const operatorOnly = request.routeOptions.config.operatorOnly === true
+  if (operatorOnly && request.operatorAccess !== true) throw operatorAccessRequired()
+  const declared = request.routeOptions.config.writeScope
+  if (declared && restricted.includes(declared)) return
   if (restricted.some(scope => ADS_MUTATION_SCOPES.has(scope)) && isAdsWriteRoute(request.url.split('?')[0]!)) return
-  throw forbidden('This credential can only perform operations explicitly granted by its scopes.')
+  throw narrowCredentialRefused(restricted, declared, operatorOnly)
+}
+
+/**
+ * Scopes a route declares only as a carve-out for one kind of key, mapped to
+ * the scope every other caller needs. The embedded dashboard's query key
+ * passes the query-tracking gate with `embed.queries.write`, but only as a
+ * project-scoped key that carries the dashboard's query limit; anyone else
+ * needs `measurement-plan.write`, so that is the scope a refusal names.
+ */
+const CALLER_SCOPE_FOR_CARVE_OUT: Readonly<Record<string, string>> = {
+  [EMBED_QUERIES_WRITE_SCOPE]: MEASUREMENT_PLAN_WRITE_SCOPE,
+}
+
+/**
+ * A credential holding only named grants reached a write those grants do not
+ * cover. A route that declares its capability (`config.writeScope`) gets that
+ * scope named; for any other route the gate cannot know which scope the
+ * handler checks, so it names only what always works, an instance-wide key.
+ * On an operator-only route the caller is already a host-approved operator,
+ * and a key they create needs the same approval before it works there.
+ */
+function narrowCredentialRefused(granted: readonly string[], declared: string | undefined, operatorOnly: boolean) {
+  const required = declared ? CALLER_SCOPE_FOR_CARVE_OUT[declared] ?? declared : undefined
+  const holds = granted.map(scope => `"${scope}"`).join(', ')
+  const message = required
+    ? `This credential holds only ${holds}, and this operation needs the "${required}" scope.`
+    : `This credential holds only ${holds}, which does not cover this operation.`
+  const remediation = operatorOnly
+    ? `Use a host-approved operator key that holds ${required ? `"${required}" or "*"` : '"*" or the scope this operation needs'}. A new key works here only after the host approves it as an operator key.`
+    : required
+      ? `Use a key that holds "${required}" or "*": \`canonry key create --name <name> --scope ${required}\`.`
+      : 'Use a key that holds "*" (`canonry key create --name <name>` makes one), or one that holds the scope this operation needs.'
+  return forbidden(`${message} ${remediation}`, { reason: 'scope-not-granted', grantedScopes: [...granted], requiredScope: required ?? null, remediation })
 }
 
 /**
@@ -1020,6 +1115,9 @@ export async function authPlugin(app: FastifyInstance, opts: AuthPluginOptions =
 
     assertSameOriginWrite(request)
 
+    // A project-bound key meets its project boundary before any scope gate.
+    if (key.projectId) applyProjectBoundGates(app, request, key.projectId, url)
+
     applyRoleGates(request)
     applyScopedWriteGates(request)
 
@@ -1040,27 +1138,34 @@ export async function authPlugin(app: FastifyInstance, opts: AuthPluginOptions =
     }
 
     enforceEmbedProjectTabs(request, opts.embedProjectTabs)
-
-    // Project-scope gate. A key bound to a single project (`project_id` set) may
-    // only touch THAT project. The project name is the first `/projects/<name>`
-    // path segment (the project-scoped routes are all mounted there); resolve it
-    // and 403 on a mismatch. NULL project_id — every historical key — skips this
-    // and keeps full-instance access. Routes that address an entity by id (e.g.
-    // `/runs/:id`) are not in the URL; they call `assertProjectScope()` after
-    // loading the entity's project.
-    if (key.projectId) {
-      const match = url.match(/\/projects\/([^/?#]+)/)
-      if (match) {
-        const projectName = decodeURIComponent(match[1]!)
-        const scoped = app.db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(eq(projects.name, projectName))
-          .get()
-        if (!scoped || scoped.id !== key.projectId) {
-          throw forbidden('This API key is scoped to a different project.')
-        }
-      }
-    }
   })
+}
+
+/**
+ * The gates only a key bound to one project (`project_id` set) meets. They run
+ * before every scope gate because no scope crosses a project boundary: a
+ * narrow key told which scope it lacks would get a key that holds it, bound to
+ * the same project, and be refused again. NULL project_id (every historical
+ * key) skips them and keeps full-instance access.
+ *
+ * - A route that no project-bound key may use (`config.projectBoundRefusal`)
+ *   answers with the refusal its handler gives every such key.
+ * - Otherwise the key may only touch THAT project. The project name is the
+ *   first `/projects/<name>` path segment (the project-scoped routes are all
+ *   mounted there); resolve it and 403 on a mismatch. Routes that address an
+ *   entity by id (e.g. `/runs/:id`) are not in the URL; they call
+ *   `assertProjectScope()` after loading the entity's project.
+ */
+function applyProjectBoundGates(app: FastifyInstance, request: FastifyRequest, projectId: string, url: string): void {
+  const refusal = request.routeOptions.config.projectBoundRefusal
+  if (refusal) throw refusal()
+  const match = url.match(/\/projects\/([^/?#]+)/)
+  if (!match) return
+  const projectName = decodeURIComponent(match[1]!)
+  const scoped = app.db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(eq(projects.name, projectName))
+    .get()
+  if (!scoped || scoped.id !== projectId) throw otherProjectRefused()
 }

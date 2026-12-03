@@ -13,7 +13,7 @@ import { fetchAndParseSitemap } from './sitemap-parser.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { createLogger } from './logger.js'
 import { inspectUrlsPaced, INSPECT_FAILFAST_THRESHOLD, INSPECT_SWEEP_MAX_URLS, INSPECT_DAILY_QUOTA } from './gsc-inspect-paced.js'
-import { defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunStatuses } from '@canonry/canonry-contracts'
+import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunStatuses } from '@canonry/canonry-contracts'
 import { googleRunFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('InspectSitemap')
@@ -42,7 +42,7 @@ export async function executeInspectSitemap(
   try {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
     if (!googleClientId || !googleClientSecret) {
-      throw withOutcomeReason(new Error('Google OAuth is not configured in the local Canonry config'), OutcomeReasonCodes.NOT_CONNECTED)
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
     }
 
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()

@@ -24,7 +24,7 @@ export interface OperationalLogsRoutesOptions {
 
 /** Permission-gated instance runtime diagnostics, separate from audit history. */
 export async function operationalLogsRoutes(app: FastifyInstance, opts: OperationalLogsRoutesOptions = {}): Promise<void> {
-  app.get('/operations/logs', async (request, reply) => {
+  app.get('/operations/logs', { config: { operatorOnly: true } }, async (request, reply) => {
     requireOperator(request)
     requireScope(request, 'logs.read')
     if (request.apiKey?.projectId) {

@@ -70,6 +70,10 @@ function resolveContent(
   })
 }
 
+// Both commands refuse to run without an Application Password, so their usage lines require it.
+const CONNECT_USAGE = 'canonry wordpress connect <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--default-env live|staging] [--format json]'
+const ONBOARD_USAGE = 'canonry wordpress onboard <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]'
+
 const envOptions = {
   live: { type: 'boolean', default: false },
   staging: { type: 'boolean', default: false },
@@ -78,7 +82,7 @@ const envOptions = {
 export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['wordpress', 'connect'],
-    usage: 'canonry wordpress connect <project> --url <url> --user <user> [--app-password <password>] [--staging-url <url>] [--default-env live|staging] [--format json]',
+    usage: CONNECT_USAGE,
     options: {
       url: stringOption(),
       user: stringOption(),
@@ -88,7 +92,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { wordpressConnect } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress connect <project> --url <url> --user <user> [--app-password <password>] [--staging-url <url>] [--default-env live|staging] [--format json]'
+      const usage = CONNECT_USAGE
       const project = requireProject(input, 'wordpress.connect', usage)
       const url = requireStringOption(input, 'url', {
         command: 'wordpress.connect',
@@ -397,7 +401,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'onboard'],
-    usage: 'canonry wordpress onboard <project> --url <url> --user <user> [--app-password <pw>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]',
+    usage: ONBOARD_USAGE,
     options: {
       url: stringOption(),
       user: stringOption(),
@@ -410,7 +414,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { wordpressOnboard } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress onboard <project> --url <url> --user <user> [--app-password <pw>] [--profile <file>] [--format json]'
+      const usage = ONBOARD_USAGE
       const project = requireProject(input, 'wordpress.onboard', usage)
       const url = requireStringOption(input, 'url', {
         message: '--url is required',

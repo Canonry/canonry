@@ -10,7 +10,7 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { saveConfigPatch } from './config.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -129,7 +129,7 @@ export async function executeGscSync(
   try {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
     if (!googleClientId || !googleClientSecret) {
-      throw withOutcomeReason(new Error('Google OAuth is not configured in the local Canonry config'), OutcomeReasonCodes.NOT_CONNECTED)
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
     }
 
     // Load the project to get canonicalDomain for domain-scoped connection lookup
