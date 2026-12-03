@@ -141,6 +141,8 @@ const TELEMETRY_ERROR_CODES = new Set([
   'UNEXPECTED_RESPONSE_FORMAT',
   'STORED_ONLY_REFUSED',
   'CONFIG_REQUIRED',
+  // `agent ask` streamed a turn that did not finish.
+  'AGENT_TURN_FAILED',
 ])
 
 /**

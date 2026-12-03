@@ -1,4 +1,4 @@
-import type { AgentViewContext, AgentTurnLimits } from '@canonry/canonry-contracts'
+import { shellQuote, type AgentViewContext, type AgentTurnLimits } from '@canonry/canonry-contracts'
 import type { AgentEvent, AgentMessage } from '@earendil-works/pi-agent-core'
 import {
   CliError,
@@ -61,7 +61,11 @@ export async function agentAsk(opts: AgentAskOptions): Promise<void> {
   const onSigint = () => controller.abort()
   process.on('SIGINT', onSigint)
 
-  let sawStreamError = false
+  // Why the turn did not finish: the first error the model or the server
+  // reported, and the reason Aero gave when it stopped short of completing.
+  let failure: string | undefined
+  let stopReason: string | undefined
+  let toolCalls: number | undefined
   let streamClosed = false
 
   try {
@@ -93,16 +97,29 @@ export async function agentAsk(opts: AgentAskOptions): Promise<void> {
       renderEvent(event, isJson)
       if (event.type === 'message_end' && event.message.role === 'assistant') {
         const msg = event.message as unknown as { stopReason?: string; errorMessage?: string }
-        if (msg.stopReason === 'error' || msg.errorMessage) sawStreamError = true
+        if (msg.stopReason === 'error' || msg.errorMessage) failure ??= msg.errorMessage || 'the model returned an error'
       } else if (event.type === 'aero_turn_status' && event.status?.reason !== 'completed') {
-        sawStreamError = true
+        stopReason = event.status?.reason ?? 'unknown'
+        toolCalls = event.status?.toolCalls
       } else if (event.type === 'error') {
-        sawStreamError = true
+        failure ??= event.message
       }
     }
 
-    if (!streamClosed) throw new CliError({ code: 'API_ERROR', message: 'Connection ended before Aero finished. Inspect the transcript before retrying.', exitCode: EXIT_SYSTEM_ERROR })
-    if (sawStreamError) process.exitCode = EXIT_SYSTEM_ERROR
+    const inspect = `Inspect the transcript before retrying: \`canonry agent transcript ${shellQuote(opts.project)}\`.`
+    if (!streamClosed) throw new CliError({ code: 'API_ERROR', message: `Connection ended before Aero finished. ${inspect}`, exitCode: EXIT_SYSTEM_ERROR })
+    // A turn that streamed and then failed is a failed command: runCli exits 2
+    // and telemetry records AGENT_TURN_FAILED, instead of a success that only
+    // set process.exitCode.
+    if (failure !== undefined || stopReason !== undefined) {
+      const cause = failure?.trim().replace(/\.+$/, '') || (stopReason !== undefined ? `Aero stopped (${stopReason})` : 'the model returned an error')
+      throw new CliError({
+        code: 'AGENT_TURN_FAILED',
+        message: `Aero's turn did not finish: ${cause}. ${inspect}`,
+        exitCode: EXIT_SYSTEM_ERROR,
+        ...(stopReason !== undefined ? { details: { stopReason, ...(toolCalls !== undefined ? { toolCalls } : {}) } } : {}),
+      })
+    }
   } finally {
     process.off('SIGINT', onSigint)
   }
@@ -174,11 +191,8 @@ function renderEvent(event: CliStreamEvent, isJson: boolean): void {
       }
       break
     }
-    case 'aero_turn_status':
-      if (event.status && event.status.reason !== 'completed') console.error(`Aero stopped: ${event.status.reason} (${event.status.toolCalls} tool calls).`)
-      break
-    case 'error':
-      console.error(`Agent stream error: ${event.message}`)
-      break
+    // A turn that did not finish (`aero_turn_status` short of completed, or an
+    // `error` frame) ends the command with AGENT_TURN_FAILED, which the CLI
+    // prints once with the cause; printing it here as well said it twice.
   }
 }

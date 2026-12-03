@@ -26,7 +26,7 @@ import { describe, expect, it } from 'vitest'
  * Command code also leaves printing an error to `runCli` (`src/cli.ts`). A
  * command that printed its own error and set `process.exitCode` returned
  * normally, so `runCli` returned 0 and telemetry counted the failure as a
- * success; no command module calls `printCliError`.
+ * success; no command module calls `printCliError` or sets `process.exitCode`.
  *
  * This reads every module under the command directories.
  */
@@ -44,6 +44,13 @@ const CLASSIFIED_CLASSES = new Set(['CliError', 'AppError'])
 /** `usageError`, `systemError`, and every contracts factory that returns an `AppError`. */
 const CLASSIFIED_FACTORIES = new Set(['usageError', 'systemError', ...appErrorFactories()])
 const SCHEMA_PARSE_METHODS = new Set(['parse', 'parseAsync'])
+/**
+ * The modules that may set `process.exitCode`, each with why no command is
+ * left to throw from.
+ */
+const EXIT_CODE_SETTERS = new Map([
+  ['commands/demo.ts', 'the demo server outlives the command; a failed shutdown on Ctrl+C has nothing left to throw to'],
+])
 
 interface Finding {
   at: string
@@ -56,6 +63,8 @@ interface ModuleFindings {
   schemaParses: Finding[]
   /** Calls to `printCliError`, which only `runCli` makes. */
   localPrints: string[]
+  /** Assignments to `process.exitCode`: a command that sets one and returns reads as a success. */
+  localExitCodes: string[]
 }
 
 function appErrorFactories(): string[] {
@@ -153,21 +162,30 @@ function reclassifiedByCatch(node: ts.Node): boolean {
 /** The plain `Error` throws and schema `.parse` calls in one module, each with whether a catch reclassifies it. */
 function findingsIn(fileName: string, text: string): ModuleFindings {
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true)
-  const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [] }
+  const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [], localExitCodes: [] }
   const at = (node: ts.Node): string => `${fileName}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`
   const finding = (node: ts.Node): Finding => ({ at: at(node), reclassified: reclassifiedByCatch(node) })
   const visit = (node: ts.Node): void => {
     if (ts.isThrowStatement(node) && isPlainError(node.expression)) found.plainThrows.push(finding(node))
     if (isSchemaParse(node)) found.schemaParses.push(finding(node))
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'printCliError') found.localPrints.push(at(node))
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && isProcessExitCode(node.left)) found.localExitCodes.push(at(node))
     ts.forEachChild(node, visit)
   }
   visit(source)
   return found
 }
 
+/** `process.exitCode`. */
+function isProcessExitCode(node: ts.Expression): boolean {
+  return ts.isPropertyAccessExpression(node)
+    && node.name.text === 'exitCode'
+    && ts.isIdentifier(node.expression)
+    && node.expression.text === 'process'
+}
+
 function commandFindings(): ModuleFindings {
-  const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [] }
+  const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [], localExitCodes: [] }
   for (const directory of COMMAND_DIRECTORIES) {
     for (const file of sourceFiles(path.join(srcRoot, directory))) {
       const relative = path.relative(srcRoot, file)
@@ -176,6 +194,7 @@ function commandFindings(): ModuleFindings {
       found.plainThrows.push(...module.plainThrows)
       found.schemaParses.push(...module.schemaParses)
       found.localPrints.push(...module.localPrints)
+      found.localExitCodes.push(...module.localExitCodes)
     }
   }
   return found
@@ -203,6 +222,13 @@ describe('errors thrown by commands', () => {
 
   it('leaves printing an error to the CLI, so its exit code and telemetry see the failure', () => {
     expect(found.localPrints).toEqual([])
+  })
+
+  it('leaves the exit code to the CLI: a command throws, never sets process.exitCode and returns', () => {
+    const file = (at: string) => at.replace(/:\d+$/, '')
+    // The scan still sees the one allowed setter, so an empty result below means something.
+    expect(found.localExitCodes.map(file)).toEqual(expect.arrayContaining([...EXIT_CODE_SETTERS.keys()]))
+    expect(found.localExitCodes.filter(at => !EXIT_CODE_SETTERS.has(file(at)))).toEqual([])
   })
 })
 
@@ -250,6 +276,15 @@ describe('what the scan counts as reclassified', () => {
     expect(findingsIn('snippet.ts', `async function f() {
       try { await run() } catch (error) { printCliError(error, 'json'); process.exitCode = 1 }
     }`).localPrints).toEqual(['snippet.ts:2'])
+  })
+
+  it('finds a command that sets process.exitCode, as agent ask did after a failed turn', () => {
+    expect(findingsIn('snippet.ts', `async function f() {
+      for await (const event of stream()) render(event)
+      if (sawStreamError) process.exitCode = EXIT_SYSTEM_ERROR
+      const exitCode = 2
+      other.exitCode = 1
+    }`).localExitCodes).toEqual(['snippet.ts:3'])
   })
 
   it('finds a schema parse outside a reclassifying try, and not one inside', () => {
