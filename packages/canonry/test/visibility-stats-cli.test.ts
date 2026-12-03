@@ -332,6 +332,27 @@ describe('showVisibilityStats', () => {
     expect(cap.lines().some(line => line.startsWith('Unassigned'))).toBe(false)
   })
 
+  it('keeps the Unassigned row when the read is narrowed to it, so the table is never header-only', async () => {
+    const counts = { citationNotMeasured: 0, citationMeasured: 0, firstObserved: null, lastObserved: null, providers: [] }
+    mockGetVisibilityStats.mockResolvedValue({
+      ...data,
+      groupBy: 'topic',
+      topic: { topicId: null, name: 'Unassigned', membership: 'current' },
+      byTopic: {
+        membership: 'current',
+        queryClass: 'non-brand',
+        rows: [{ topicId: null, name: 'Unassigned', queryCount: 0, otherClassQueryCount: 0, total: 0, checked: 0, mentioned: 0, cited: 0, mentionRate: null, citedRate: null, ...counts }],
+      },
+    })
+    const cap = captureOutput(() => showVisibilityStats('acme', { groupBy: 'topic', topic: 'Unassigned' }))
+    await cap.run
+    const lines = cap.lines()
+    const header = lines.findIndex(line => /^Topic\s+Queries/.test(line))
+    expect(header).toBeGreaterThan(-1)
+    expect(lines[header + 2]).toMatch(/^Unassigned\s+0\s+0\s+0\/0/)
+    expect(mockGetVisibilityStats).toHaveBeenCalledWith('acme', expect.objectContaining({ groupBy: 'topic', topic: 'Unassigned' }))
+  })
+
   it('distinguishes a missing competitor frame from a configured frame with no mentions', async () => {
     const share = {
       queryClass: 'non-brand' as const,

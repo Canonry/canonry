@@ -217,8 +217,11 @@ function printByTopic(byTopic: VisibilityStatsByTopic): void {
     console.log(`  ${otherClass} ${other} quer${otherClass === 1 ? 'y' : 'ies'} left out on purpose; re-run with --query-class ${other} for those`)
   }
   console.log('')
-  // An empty Unassigned row is noise in the table; JSON keeps it.
-  const rows = byTopic.rows.filter(row => row.topicId !== null || row.queryCount > 0 || row.otherClassQueryCount > 0)
+  // An empty Unassigned row is noise beside the topics; JSON keeps it. A read
+  // narrowed to Unassigned keeps its one row, so the table is never header-only.
+  const rows = byTopic.rows.length === 1
+    ? byTopic.rows
+    : byTopic.rows.filter(row => row.topicId !== null || row.queryCount > 0 || row.otherClassQueryCount > 0)
   // Mention share, when the read asked for it: one per topic, none per engine.
   const withShare = rows.some(row => row.shareOfVoice !== undefined)
   const shareCell = (sov: VisibilityStatsByTopic['rows'][number]['shareOfVoice']): string =>
