@@ -91,7 +91,7 @@ export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
   const projects = await client.listProjects()
   if (projects.length === 0) {
     if (isMachineFormat(opts.format)) {
-      console.log('[]')
+      printJson([])
       return
     }
     console.log('No projects configured. Add one with `canonry project create`.')

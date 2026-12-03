@@ -4,7 +4,7 @@ import type { ParseArgsOptionsConfig } from 'node:util'
 import { OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 import { CliError, EXIT_USER_ERROR, type CliFormat, usageError } from './cli-error.js'
 import { resolveCliAccessForInvocation } from './cli-access.js'
-import { CLI_OUTPUT_FORMATS, isCliOutputFormat } from './cli-format.js'
+import { CLI_OUTPUT_FORMATS, isCliOutputFormat, readGlobalOption } from './cli-format.js'
 import { withOutputFormat } from './cli-output.js'
 
 type CliValue = string | boolean | string[] | boolean[] | undefined
@@ -61,8 +61,13 @@ export type CliCommandSpec = {
    * would change what it produces, not only how it is printed.
    */
   textByDefault?: boolean
-  /** `--format` values this command accepts besides text, json and jsonl (`results export`: csv). */
-  extraFormats?: readonly string[]
+  /**
+   * The values `--format` takes when it names the file the command writes
+   * rather than its output (`results export`: json, csv). Such a command's
+   * output, its receipt and errors included, follows the default format, so
+   * `--format json` and `--format csv` print the same receipt.
+   */
+  fileFormats?: readonly string[]
   run: (input: CliCommandInput) => Promise<void> | void
 }
 
@@ -102,6 +107,13 @@ function matchesPath(args: readonly string[], path: readonly string[]): boolean 
   return path.every((segment, index) => args[index] === segment)
 }
 
+/** The registered command argv names: the longest path that matches its first words. */
+export function findCommandSpec(args: readonly string[], specs: readonly CliCommandSpec[]): CliCommandSpec | undefined {
+  return [...specs]
+    .sort((a, b) => b.path.length - a.path.length)
+    .find(candidate => matchesPath(args, candidate.path))
+}
+
 export const CLI_GLOBAL_OPTIONS: ParseArgsOptionsConfig = {
   format: { type: 'string' },
   'dry-run': { type: 'boolean' },
@@ -115,11 +127,8 @@ export function commandOptions(spec: CliCommandSpec): ParseArgsOptionsConfig {
 }
 
 export function accessFilterFromArgs(args: readonly string[]): string | undefined {
-  const index = args.findIndex(arg => arg === '--access' || arg.startsWith('--access='))
-  if (index < 0) return undefined
-  const arg = args[index]!
-  const value = arg.startsWith('--access=') ? arg.slice('--access='.length) : args[index + 1]
-  if (!value || value.startsWith('--')) throw usageError('--access requires stored, live, or write', { details: { option: 'access' } })
+  const value = readGlobalOption(args, 'access')
+  if (value === null || value === '') throw usageError('--access requires stored, live, or write', { details: { option: 'access' } })
   return value
 }
 
@@ -129,15 +138,23 @@ function validateAccessFilter(value: string | undefined): asserts value is Opera
   }
 }
 
-/** An explicit `--format` wins; otherwise the call's format, or text for a command that keeps it. */
+/**
+ * An explicit `--format` wins, unless it names the file the command writes;
+ * otherwise the call's format, or text for a command that keeps it.
+ */
 function commandFormat(spec: CliCommandSpec, value: CliValue, fallbackFormat: CliFormat): CliFormat {
-  if (isCliOutputFormat(value)) return value
+  if (!spec.fileFormats && isCliOutputFormat(value)) return value
   return spec.textByDefault ? 'text' : fallbackFormat
 }
 
+/** The values a command's `--format` takes: its file formats, or text, json and jsonl. */
+export function acceptedFormats(spec: CliCommandSpec | undefined): readonly string[] {
+  return spec?.fileFormats ?? CLI_OUTPUT_FORMATS
+}
+
 function assertKnownFormat(spec: CliCommandSpec, value: CliValue): void {
-  if (value === undefined || isCliOutputFormat(value)) return
-  const accepted = [...CLI_OUTPUT_FORMATS, ...(spec.extraFormats ?? [])]
+  if (value === undefined) return
+  const accepted = acceptedFormats(spec)
   if (typeof value === 'string' && accepted.includes(value)) return
   const message = `--format must be one of ${accepted.join(', ')}`
   throw usageError(`Error: ${message} (got "${String(value)}")\nUsage: ${commandUsage(spec)}`, {
@@ -204,9 +221,7 @@ export async function dispatchRegisteredCommand(
 
     // Try longest-path match first so `canonry run show --help` shows the
     // specific subcommand usage, not the group help.
-    const exactMatch = [...specs]
-      .sort((a, b) => b.path.length - a.path.length)
-      .find(candidate => matchesPath(argsWithoutHelp, candidate.path))
+    const exactMatch = findCommandSpec(argsWithoutHelp, specs)
 
     if (exactMatch && exactMatch.path.length > 1) {
       // Specific subcommand — show its usage
@@ -235,9 +250,7 @@ export async function dispatchRegisteredCommand(
     }
   }
 
-  const spec = [...specs]
-    .sort((a, b) => b.path.length - a.path.length)
-    .find(candidate => matchesPath(args, candidate.path))
+  const spec = findCommandSpec(args, specs)
 
   if (!spec) {
     const root = args[0]

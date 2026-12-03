@@ -100,8 +100,8 @@ describe('listRuns --format jsonl', () => {
     } finally {
       console.log = origLog
     }
-    expect(logs).toHaveLength(1)
-    expect(JSON.parse(logs[0]!)).toEqual(runRows)
+    // Off a terminal printJson writes the document compact, on one line.
+    expect(logs).toEqual([JSON.stringify(runRows)])
   })
 })
 

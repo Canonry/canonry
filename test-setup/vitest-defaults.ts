@@ -82,7 +82,7 @@ vi.useRealTimers()
 process.env.CANONRY_TELEMETRY_DISABLED = '1'
 // Test output is never a terminal, so the CLI would default to JSON. Most CLI
 // tests read text output, so pin the old default here; the switch itself is
-// tested in packages/canonry/test/cli-format.test.ts, which clears this.
+// tested in packages/canonry/test/cli-default-format.test.ts, which clears this.
 process.env.CANONRY_FORMAT = 'text'
 
 const TELEMETRY_HOSTS = new Set([

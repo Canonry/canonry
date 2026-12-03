@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
   showFirstRunNotice: vi.fn(),
 }))
 
-vi.mock('../src/cli-dispatch.js', () => ({
+vi.mock('../src/cli-dispatch.js', async () => ({
+  ...(await vi.importActual<typeof import('../src/cli-dispatch.js')>('../src/cli-dispatch.js')),
   dispatchRegisteredCommand: mocks.dispatch,
 }))
 

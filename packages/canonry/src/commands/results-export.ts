@@ -8,7 +8,7 @@ import { printJson } from '../cli-output.js'
 export interface ExportResultsOptions {
   /** The file's format. `--format` names it here, not the receipt's. */
   format: ResultsExportFormat
-  /** How the receipt is printed when the export goes to a file. */
+  /** How the receipt is printed when the export goes to a file: the call's default format, never `--format`. */
   outputFormat?: CliFormat
   since?: string
   until?: string

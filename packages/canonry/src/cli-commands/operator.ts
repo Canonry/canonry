@@ -49,7 +49,7 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['results', 'export'],
-    extraFormats: ['csv'],
+    fileFormats: ['json', 'csv'],
     usage: RESULTS_EXPORT_USAGE,
     options: {
       since: stringOption(),

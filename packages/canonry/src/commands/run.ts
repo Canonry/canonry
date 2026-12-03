@@ -317,7 +317,7 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
 
   if (projects.length === 0) {
     if (isMachineFormat(opts?.format)) {
-      console.log('[]')
+      printJson([])
     } else {
       console.log('No projects found.')
     }

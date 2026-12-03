@@ -85,7 +85,9 @@ function printSchemaBlocks(blocks: WordpressSchemaBlockDto[]): void {
   console.log(`Detected ${blocks.length} JSON-LD block(s):\n`)
   for (const [index, block] of blocks.entries()) {
     console.log(`  [${index + 1}] ${block.type}`)
-    printJson(block.json)
+    // Part of the text report, for a person to read wherever it is printed;
+    // not a JSON document, so printJson's compact-when-piped rule does not apply.
+    console.log(JSON.stringify(block.json, null, 2))
     if (index < blocks.length - 1) {
       console.log()
     }

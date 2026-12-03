@@ -40,13 +40,14 @@ describe('walkPath', () => {
     }
     expect(result.stderr).toBe('')
     const value: unknown = JSON.parse(result.stdout)
+    // Off a terminal printJson writes the document compact, on one line.
+    expect(result.stdout).toBe(JSON.stringify(value))
     const text = await invokeCliRead(['get', 'acme-iq', field, ...(from === 'overview' ? [] : ['--from', from])], payload, expected)
     expect(text.exitCode).toBeUndefined()
     expect(text.stderr).toBe('')
-    // Text output of an object is the object as JSON; its layout follows the
-    // destination (printJson), so compare the parsed value.
-    if (typeof value === 'object' && value !== null) expect(JSON.parse(text.stdout)).toEqual(value)
-    else expect(text.stdout).toBe(String(value))
+    // Text output of an object is the object as JSON, laid out by printJson:
+    // compact off a terminal, as here. A scalar prints bare.
+    expect(text.stdout).toBe(typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value))
     return value
   }
 
