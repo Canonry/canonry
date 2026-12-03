@@ -16,10 +16,14 @@ export interface UsageShape {
   oneOf: string[][]
 }
 
-/** Read the positionals and required options from a usage line such as `canonry x <project> --id <id> [--limit N]`. */
-export function usageShape(spec: CliCommandSpec): UsageShape {
+/**
+ * Read the positionals and required options from a usage line such as
+ * `canonry x <project> --id <id> [--limit N]`: the command's own by default,
+ * or another line written for the same command, such as one a refusal prints.
+ */
+export function usageShape(spec: CliCommandSpec, usage: string = commandUsage(spec)): UsageShape {
   const options = commandOptions(spec)
-  let rest = commandUsage(spec).trim().replace(/^canonry\s+/, '')
+  let rest = usage.trim().replace(/^(?:canonry|cnry)\s+/, '')
   for (const segment of spec.path) rest = rest.replace(new RegExp(`^${segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`), '')
   const shape: UsageShape = { required: 0, optional: 0, variadic: false, requiredOptions: [], oneOf: [] }
   let square = 0
@@ -68,4 +72,53 @@ export function usageShape(spec: CliCommandSpec): UsageShape {
     previous = 'other'
   }
   return shape
+}
+
+/** Split at each `separator` outside brackets, parentheses and placeholders. */
+function splitTopLevel(text: string, separator: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]!
+    if (char === '[' || char === '(' || char === '<') depth++
+    else if (char === ']' || char === ')' || char === '>') depth--
+    else if (depth === 0 && text.startsWith(separator, index)) {
+      parts.push(text.slice(start, index))
+      start = index + separator.length
+      index += separator.length - 1
+    }
+  }
+  parts.push(text.slice(start))
+  return parts
+}
+
+/** A positional an option can stand in for: `<project|--all>` or `<project>|--all`. */
+const POSITIONAL_OR_OPTION = /<([^<>|\s]+)\|(--[a-z][a-z0-9-]*)>|<([^<>|\s]+)>\|(--[a-z][a-z0-9-]*)/
+
+/**
+ * Each form a usage line offers, read as a usage line of its own. A command
+ * may show several: one per line (`canonry history <project> …` and
+ * `canonry history --all …`), one per `|` between whole forms (`… --preview …
+ * | --preview-token <token> …`, which keep the positionals before the first
+ * option), and one for an option that stands in for a positional
+ * (`<project|--all>`). A call is complete when it is complete for one form.
+ */
+export function usageForms(spec: CliCommandSpec, usage: string = commandUsage(spec)): UsageShape[] {
+  const forms: string[] = []
+  for (const line of usage.split('\n').map(part => part.trim()).filter(Boolean)) {
+    let rest = line.replace(/^(?:canonry|cnry)\s+/, '')
+    for (const segment of spec.path) rest = rest.replace(new RegExp(`^${segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`), '')
+    const [first, ...others] = splitTopLevel(rest, ' | ')
+    const lead = /^(?:[^-[(\s]\S*\s+)*/.exec(first!)?.[0] ?? ''
+    forms.push(first!, ...others.map(other => `${lead}${other.trim()}`))
+  }
+  const expanded = forms.flatMap(form => {
+    const match = POSITIONAL_OR_OPTION.exec(form)
+    if (!match) return [form]
+    const positional = `<${match[1] ?? match[3]}>`
+    const option = match[2] ?? match[4]!
+    return [form.replace(match[0], positional), form.replace(match[0], option)]
+  })
+  return expanded.map(form => usageShape(spec, `canonry ${spec.path.join(' ')} ${form}`))
 }

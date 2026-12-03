@@ -73,6 +73,9 @@ function resolveContent(
 // Both commands refuse to run without an Application Password, so their usage lines require it.
 const CONNECT_USAGE = 'canonry wordpress connect <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--default-env live|staging] [--format json]'
 const ONBOARD_USAGE = 'canonry wordpress onboard <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]'
+// One page by slug, or many from a file: the two forms take different arguments.
+const SET_META_USAGE = 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--live|--staging] [--format json]'
+const SET_META_FROM_USAGE = 'canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]'
 
 const envOptions = {
   live: { type: 'boolean', default: false },
@@ -238,7 +241,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'set-meta'],
-    usage: 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--from <file>] [--live|--staging] [--format json]',
+    usage: `${SET_META_USAGE}\n       ${SET_META_FROM_USAGE}`,
     options: {
       title: stringOption(),
       description: stringOption(),
@@ -251,16 +254,15 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const { wordpressBulkSetMeta, wordpressSetMeta } = await import('../commands/wordpress.js')
       const fromFile = getString(input.values, 'from')
       if (fromFile) {
-        const usage = 'canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]'
-        const project = requireProject(input, 'wordpress.set-meta', usage)
+        const project = requireProject(input, 'wordpress.set-meta', SET_META_FROM_USAGE)
         await wordpressBulkSetMeta(project, {
           from: fromFile,
-          env: resolveEnv(input, 'wordpress.set-meta', usage),
+          env: resolveEnv(input, 'wordpress.set-meta', SET_META_FROM_USAGE),
           format: input.format,
         })
         return
       }
-      const usage = 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--live|--staging] [--format json]'
+      const usage = SET_META_USAGE
       const project = requireProject(input, 'wordpress.set-meta', usage)
       const slug = requirePositional(input, 1, {
         command: 'wordpress.set-meta',

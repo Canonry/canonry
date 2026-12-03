@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { ZodError } from 'zod'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import type { CliCommandSpec } from '../src/cli-dispatch.js'
+import type { UsageShape } from './helpers/cli-usage-shape.js'
 
 // The Advanced Measurement operations are probed by running each with no
 // input file, so the client they would call answers every method with `{}`.
@@ -12,8 +14,9 @@ vi.mock('../src/client.js', () => ({
 }))
 
 const { REGISTERED_CLI_COMMANDS } = await import('../src/cli-commands.js')
-const { commandOptions, commandUsage } = await import('../src/cli-dispatch.js')
-const { usageShape } = await import('./helpers/cli-usage-shape.js')
+const { CLI_GLOBAL_OPTIONS, commandOptions, commandUsage } = await import('../src/cli-dispatch.js')
+const { CliError } = await import('../src/cli-error.js')
+const { usageForms } = await import('./helpers/cli-usage-shape.js')
 const { ADVANCED_MEASUREMENT_OPERATIONS, runAdvancedMeasurementOperation } = await import('../src/commands/measurement-plan.js')
 
 /**
@@ -50,9 +53,17 @@ const { ADVANCED_MEASUREMENT_OPERATIONS, runAdvancedMeasurementOperation } = awa
  * A usage line is syntax, not one call: optional parts in brackets
  * (`[--limit <n>]`) or a choice of options in parentheses
  * (`(--token <t> | --token-file <p>)`). It must name a real command and only
- * options that command takes. A usage line for a whole group names its
+ * options that command takes, and show, outside brackets, every part a call
+ * needs: each required positional and option, a required choice, and the
+ * file an Advanced operation reads. A usage line for a whole group names its
  * subcommand with a placeholder (`canonry telemetry <status|enable|disable>`,
  * `canonry seo <command> <project>`) and may use any option of the group.
+ *
+ * A command may take several forms, each with its own required parts: one
+ * per line of its usage (`canonry history <project> …` and `canonry history
+ * --all …`), one per `|` between whole forms, and one for an option that
+ * stands in for a positional (`<project|--all>`). A call, or each form of a
+ * usage line, must be complete for one of them.
  */
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -88,16 +99,19 @@ function sourceFiles(dir: string): string[] {
   return out
 }
 
-/** A module's top-level string constants, so a template that splices one in reads as the text a reader sees. */
+/**
+ * A module's top-level string constants, so a template that splices one in
+ * reads as the text a reader sees. A constant built from a template reads as
+ * its text, with what it splices in read the same way.
+ */
 function stringConstants(source: ts.SourceFile): Map<string, string> {
   const constants = new Map<string, string>()
   for (const statement of source.statements) {
     if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue
     for (const declaration of statement.declarationList.declarations) {
       const init = declaration.initializer
-      if (ts.isIdentifier(declaration.name) && init && (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init))) {
-        constants.set(declaration.name.text, init.text)
-      }
+      const text = init ? literalText(init, constants) : null
+      if (ts.isIdentifier(declaration.name) && text !== null) constants.set(declaration.name.text, text)
     }
   }
   return constants
@@ -162,7 +176,8 @@ function bareCommandEnd(text: string, start: number): number {
       continue
     }
     if ((char === ',' || char === ';') && /\s/.test(next)) return index
-    if (char === '.' && (next === '' || /\s/.test(next))) return index
+    // A full stop ends it; the ellipsis of usage syntax (`[--group KEY ...]`) does not.
+    if (char === '.' && (next === '' || /\s/.test(next)) && text[index - 1] !== '.') return index
     if (char === ' ' && text.startsWith(' — ', index)) return index
     // `… <project> or canonry …`: the next command starts, and so does the one after a conjunction.
     if (/\s/.test(char) && NEXT_COMMAND.test(text.slice(index))) return index
@@ -310,6 +325,29 @@ async function advancedOperationsNeedingInput(): Promise<Set<string>> {
 
 let ADVANCED_INPUT_REQUIRED = new Set<string>()
 
+/**
+ * `settings provider <name>` saves a change to the provider, so it refuses a
+ * call that names none, although its usage line brackets each option: any one
+ * will do, so none is required alone. The guard runs it with a name alone to
+ * learn that it still refuses, as it runs each Advanced operation, and then
+ * holds every command that names it to passing a change.
+ */
+const CHANGE_COMMAND = 'settings provider'
+/** Options that change nothing on their own: the revision check and the CLI's global flags. */
+const NOT_A_CHANGE = new Set(['if-revision', ...Object.keys(CLI_GLOBAL_OPTIONS)])
+
+async function refusesWithNoChange(): Promise<boolean> {
+  const spec = SPECS.find(candidate => candidate.path.join(' ') === CHANGE_COMMAND)!
+  try {
+    await spec.run({ positionals: ['openai'], values: {}, format: 'json', dryRun: false })
+  } catch (error) {
+    return error instanceof CliError && error.exitCode === 1
+  }
+  return false
+}
+
+let CHANGE_REQUIRED = false
+
 /** Optional parts in brackets, or a choice of options in parentheses: syntax a usage line shows, never part of one call. */
 const USAGE_SYNTAX = /[[\]]|\([^)|]*\|[^)]*\)/
 
@@ -355,10 +393,63 @@ function hasComputedName(args: readonly string[]): boolean {
   return false
 }
 
+/** What a call or a usage line gives a command: its positionals, its options, and any choice of options a usage line offers. */
+interface CommandParts {
+  /** Positionals given, or a usage line's required ones. */
+  positionals: number
+  /** A usage line's optional positionals, in brackets. */
+  optionalPositionals: number
+  /** Options given, or a usage line's required ones (outside brackets). */
+  options: ReadonlySet<string>
+  /** A usage line's choices of options, such as `(--preset <p> | --cron <expr>)`. */
+  choices: readonly string[][]
+  /** The operation of `measurement-plan advanced`, the second positional. */
+  operation?: string
+}
+
+/** What one form of a command requires that the parts leave out, or what they pass beyond what it takes. */
+function formProblem(spec: CliCommandSpec, shape: UsageShape, parts: CommandParts): string | null {
+  const name = spec.path.join(' ')
+  const usage = `(usage: ${commandUsage(spec)})`
+  if (parts.positionals < shape.required) {
+    return `${name} needs ${shape.required} positional ${shape.required === 1 ? 'argument' : 'arguments'} ${usage}, got ${parts.positionals}`
+  }
+  const total = parts.positionals + parts.optionalPositionals
+  if (!shape.variadic && total > shape.required + shape.optional) {
+    return `${name} takes at most ${shape.required + shape.optional} positional arguments ${usage}, got ${total}`
+  }
+  const missing = shape.requiredOptions.filter(flag => !parts.options.has(flag))
+  if (missing.length > 0) return `${name} needs ${missing.map(flag => `--${flag}`).join(', ')} ${usage}`
+  // A usage line may offer the choice itself, or a narrower one: `(--cron <expr> | --preset <p>)`.
+  const unmet = shape.oneOf.find(alternatives => !alternatives.some(flag => parts.options.has(flag))
+    && !parts.choices.some(choice => choice.every(flag => alternatives.includes(flag))))
+  if (unmet) return `${name} needs one of ${unmet.map(flag => `--${flag}`).join(', ')} ${usage}`
+  if (name === 'measurement-plan advanced' && parts.operation && ADVANCED_INPUT_REQUIRED.has(parts.operation) && parts.positionals < 3) {
+    return `measurement-plan advanced ${parts.operation} needs its input file (<json|->)`
+  }
+  return null
+}
+
+/**
+ * What the command requires that the parts leave out, or null when they are
+ * complete for one of its forms (`history <project>` or `history --all`). An
+ * alias stands for its canonical option (`--start-date` for `--start`).
+ */
+function partsProblem(spec: CliCommandSpec, parts: CommandParts): string | null {
+  const canonical = new Map(Object.entries(spec.windowAliases ?? {}).map(([flag, alias]) => [alias as string, flag]))
+  const options = new Set([...parts.options].map(flag => canonical.get(flag) ?? flag))
+  const choices = parts.choices.map(choice => choice.map(flag => canonical.get(flag) ?? flag))
+  const problems = usageForms(spec).map(shape => formProblem(spec, shape, { ...parts, options, choices }))
+  return problems.includes(null) ? null : problems[0]!
+}
+
 /**
  * A usage line, such as `canonry x <project> [--limit <n>]`, shows syntax, not
  * one call, so it is not run as written. It must still name a real command, or
- * a real group, and only options that command or group takes.
+ * a real group, and only options that command or group takes. A line for one
+ * command shows every part a call needs, as the command's own line does: each
+ * required positional and option outside brackets, a required choice, and the
+ * file an Advanced operation reads.
  */
 function usageLineProblem(command: string): string | null {
   const args = commandArgs(command)
@@ -370,6 +461,18 @@ function usageLineProblem(command: string): string | null {
   const name = spec ? spec.path.join(' ') : `${args.slice(0, args.findIndex(word => word.startsWith('<'))).join(' ')} <subcommand>`
   for (const [, flag] of command.matchAll(/--([a-z][a-z0-9-]*)/g)) {
     if (!accepted.has(flag!)) return `${name} takes no --${flag}`
+  }
+  // A group's line stands for many commands, each with its own required parts.
+  if (!spec) return null
+  for (const shown of usageForms(spec, command)) {
+    const problem = partsProblem(spec, {
+      positionals: shown.required,
+      optionalPositionals: shown.optional,
+      options: new Set(shown.requiredOptions),
+      choices: shown.oneOf,
+      operation: args[spec.path.length + 1],
+    })
+    if (problem) return problem
   }
   return null
 }
@@ -409,21 +512,10 @@ function commandProblem(command: string): string | null {
       index++
     }
   }
-  const shape = usageShape(spec)
-  if (positionals.length < shape.required) {
-    return `${spec.path.join(' ')} needs ${shape.required} positional ${shape.required === 1 ? 'argument' : 'arguments'} (usage: ${commandUsage(spec)}), got ${positionals.length}`
+  if (spec.path.join(' ') === CHANGE_COMMAND && CHANGE_REQUIRED && ![...flags].some(flag => !NOT_A_CHANGE.has(flag))) {
+    return `${CHANGE_COMMAND} saves a change, so it needs one of its options, such as --api-key <key> (usage: ${commandUsage(spec)})`
   }
-  if (!shape.variadic && positionals.length > shape.required + shape.optional) {
-    return `${spec.path.join(' ')} takes at most ${shape.required + shape.optional} positional arguments (usage: ${commandUsage(spec)}), got ${positionals.length}`
-  }
-  const missing = shape.requiredOptions.filter(flag => !flags.has(flag))
-  if (missing.length > 0) return `${spec.path.join(' ')} needs ${missing.map(flag => `--${flag}`).join(', ')} (usage: ${commandUsage(spec)})`
-  const unmet = shape.oneOf.find(alternatives => !alternatives.some(flag => flags.has(flag)))
-  if (unmet) return `${spec.path.join(' ')} needs one of ${unmet.map(flag => `--${flag}`).join(', ')}`
-  if (spec.path.join(' ') === 'measurement-plan advanced' && ADVANCED_INPUT_REQUIRED.has(positionals[1]!) && positionals.length < 3) {
-    return `measurement-plan advanced ${positionals[1]} needs its input file (<json|->)`
-  }
-  return null
+  return partsProblem(spec, { positionals: positionals.length, optionalPositionals: 0, options: flags, choices: [], operation: positionals[1] })
 }
 
 describe('commands named in refusals and remediations', () => {
@@ -431,6 +523,7 @@ describe('commands named in refusals and remediations', () => {
 
   beforeAll(async () => {
     ADVANCED_INPUT_REQUIRED = await advancedOperationsNeedingInput()
+    CHANGE_REQUIRED = await refusesWithNoChange()
   })
 
   it('finds the commands it is meant to check', () => {
@@ -488,6 +581,16 @@ describe('commands named in refusals and remediations', () => {
     expect(ADVANCED_INPUT_REQUIRED.has('draft')).toBe(false)
   })
 
+  it('holds a provider command to naming the change it saves', () => {
+    // The probe: with a name alone, the command still refuses.
+    expect(CHANGE_REQUIRED).toBe(true)
+    expect(commandProblem('canonry settings provider openai')).toMatch(/saves a change/)
+    expect(commandProblem('canonry settings provider openai --if-revision 3')).toMatch(/saves a change/)
+    expect(commandProblem('canonry settings provider openai --api-key <key>')).toBeNull()
+    expect(commandProblem('canonry settings provider local --base-url <url>')).toBeNull()
+    expect(commandProblem('canonry settings provider openai --reset-limits')).toBeNull()
+  })
+
   it('catches the mistakes it exists for', () => {
     expect(commandProblem('canonry gbp connect <project>')).toBeNull()
     expect(commandProblem('canonry measurement-plan advanced <project> query-preview')).toMatch(/needs its input file/)
@@ -515,6 +618,47 @@ describe('commands named in refusals and remediations', () => {
     expect(commandProblem('canonry telemetry <status|enable|disable> [--target local|server] [--format json]')).toBeNull()
     expect(commandProblem('canonry telemetry <status|enable|disable> [--bogus]')).toMatch(/takes no --bogus/)
     expect(commandProblem('canonry seo <command> <project> <id>')).toBeNull()
+  })
+
+  it('checks that a usage line shows every part a call needs', () => {
+    expect(commandProblem('canonry gbp connect [--format json]')).toMatch(/needs 1 positional/)
+    expect(commandProblem('canonry gbp locations select <project> [--location <locations/{n}>]')).toMatch(/needs --location/)
+    expect(commandProblem('canonry gbp locations select <project> --location <locations/{n}> [--format json]')).toBeNull()
+    expect(commandProblem('canonry schedule set <project> --kind seo-sync [--preset <preset>]')).toMatch(/needs one of --preset, --cron/)
+    expect(commandProblem('canonry schedule set <project> --kind seo-sync (--preset <preset> | --cron <expr>)')).toBeNull()
+    expect(commandProblem('canonry measurement-plan advanced <project> draft-action [<json|->]')).toMatch(/needs its input file/)
+    expect(commandProblem('canonry measurement-plan advanced <project> draft-action <json|-> [--format json]')).toBeNull()
+    expect(commandProblem('canonry runs <project> get <id> [--format json]')).toMatch(/takes at most 1 positional/)
+    // Every form of a usage line is checked; a later form keeps the positionals before the first option.
+    expect(commandProblem('canonry gbp locations select <project> --location <l> | [--format json]')).toMatch(/needs --location/)
+  })
+
+  it('accepts a call that is complete for any form of the command', () => {
+    // One form per line, one per `|` between whole forms, and an option that stands in for a positional.
+    expect(commandProblem('canonry history --all [same filters]')).toBeNull()
+    expect(commandProblem('canonry history --all')).toBeNull()
+    expect(commandProblem('canonry sentiment backfill <project> --preview-token <token> --idempotency-key <key>')).toBeNull()
+    expect(commandProblem('canonry sentiment backfill <project> --preview --query-class branded')).toBeNull()
+    expect(commandProblem('canonry sentiment backfill <project> --query-class branded')).toMatch(/needs --preview/)
+    expect(commandProblem('canonry run --all --wait')).toBeNull()
+    expect(commandProblem('canonry run --all [--provider <name>] [--wait] [--format json]')).toBeNull()
+    expect(commandProblem('canonry run --wait')).toMatch(/needs 1 positional/)
+    expect(commandProblem('canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]')).toBeNull()
+    expect(commandProblem('canonry wordpress set-meta <project> --title <title>')).toMatch(/needs 2 positional/)
+    // An alias stands for its canonical option.
+    expect(commandProblem('canonry traffic referral-assessment <project> --start-date 2026-01-01 --end-date 2026-01-31')).toBeNull()
+    expect(commandProblem('canonry traffic referral-assessment <project> --start-date 2026-01-01')).toMatch(/needs --end/)
+    // Help and the version print whatever else the command lacks.
+    expect(commandProblem('cnry --help')).toBeNull()
+    expect(commandProblem('canonry run --help')).toBeNull()
+    expect(commandProblem('canonry nope --help')).toMatch(/no command/)
+  })
+
+  it('reads a usage line whole, ellipses and spliced constants included', () => {
+    expect(commandsInText('canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--format json]'))
+      .toEqual(['canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--format json]'])
+    // A constant built from a template reads as its text, so `${RANGE_USAGE}` is a window option, not a positional.
+    expect(found.some(entry => entry.file === 'packages/canonry/src/cli-commands/ga.ts' && entry.command.startsWith('canonry ga traffic <project> [--limit 50] [--window <value>] [--start YYYY-MM-DD]'))).toBe(true)
   })
 
   it('tells commands from prose and from computed names', () => {

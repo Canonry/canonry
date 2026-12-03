@@ -168,7 +168,7 @@ export async function testProvider(name: string, format?: string): Promise<void>
     throw new CliError({
       code: 'PROVIDER_TEST_FAILED',
       message: `${result.displayName} connection test failed: ${result.message}`,
-      displayMessage: `Error: the ${result.displayName} connection test failed. Fix the saved key or endpoint with "canonry settings provider ${result.provider}", then test again.`,
+      displayMessage: `Error: the ${result.displayName} connection test failed. Fix the saved key with "canonry settings provider ${result.provider} --api-key <key>" (or the endpoint with --base-url <url>), then test again.`,
       details: { provider: result.provider, status: result.status },
       exitCode: EXIT_SYSTEM_ERROR,
     })
