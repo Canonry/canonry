@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeIdentityText, normalizeQueryText, untrackedQueryTexts } from '../src/query-normalize.js'
+import { normalizeIdentityText, normalizeQueryText, queryTextMatcher, untrackedQueryTexts } from '../src/query-normalize.js'
 
 describe('normalizeQueryText', () => {
   it('lowercases and trims surrounding whitespace', () => {
@@ -68,5 +68,24 @@ describe('untrackedQueryTexts', () => {
 
   it('does not fold internal spaces or punctuation, as the catalog does not', () => {
     expect(untrackedQueryTexts(['dentist near me'], ['dentist  near me', "dentist near me's"])).toEqual(['dentist  near me', "dentist near me's"])
+  })
+})
+
+describe('queryTextMatcher', () => {
+  it('names a tracked text in any case or surrounding spaces', () => {
+    const named = queryTextMatcher([' root CANAL ', 'Implants'])
+    expect(['Root canal', 'implants', 'Crowns', 'root canal clinic'].filter(named)).toEqual(['Root canal', 'implants'])
+  })
+
+  it('names nothing when the texts match no tracked spelling', () => {
+    const named = queryTextMatcher(['veneers'])
+    expect(['Root canal', 'Crowns'].filter(named)).toEqual([])
+    expect(['Root canal'].filter(queryTextMatcher([]))).toEqual([])
+  })
+
+  it('keeps internal spaces and punctuation, as the catalog does', () => {
+    const named = queryTextMatcher(['dentist  near me'])
+    expect(named('dentist near me')).toBe(false)
+    expect(named('Dentist  Near Me')).toBe(true)
   })
 })

@@ -122,6 +122,52 @@ describe('adding a query in another spelling', () => {
   })
 })
 
+describe('removing a query named in another spelling', () => {
+  const deletedAudits = (db: DatabaseClient) => db.select().from(auditLog).where(eq(auditLog.action, 'queries.deleted')).all()
+    .map(row => JSON.parse(row.diff!))
+
+  it('removes the stored spelling, audits it, and removes nothing for a text it does not track', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    seedQuery(db, 'q-root', 'Root canal', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-crowns', 'Crowns', '2026-11-01T00:00:01.000Z')
+    seedQuery(db, 'q-implants', 'Implants', '2026-11-01T00:00:02.000Z')
+
+    const response = await app.inject({ method: 'DELETE', url: '/api/v1/projects/case/queries', headers, payload: { queries: ['root canal', ' ROOT CANAL ', 'veneers'] } })
+    expect(response.statusCode, response.body).toBe(200)
+    expect(response.json().map((row: { query: string }) => row.query).sort()).toEqual(['Crowns', 'Implants'])
+    expect(storedQueries(db).map(row => row.query)).toEqual(['Crowns', 'Implants'])
+    expect(deletedAudits(db)).toEqual([{ deleted: ['Root canal'] }])
+
+    // A text that names nothing tracked removes nothing and audits nothing.
+    const none = await app.inject({ method: 'DELETE', url: '/api/v1/projects/case/queries', headers, payload: { queries: ['root canal'] } })
+    expect(none.statusCode, none.body).toBe(200)
+    expect(storedQueries(db).map(row => row.query)).toEqual(['Crowns', 'Implants'])
+    expect(deletedAudits(db)).toHaveLength(1)
+
+    const keywords = await app.inject({ method: 'DELETE', url: '/api/v1/projects/case/keywords', headers, payload: { keywords: ['CROWNS'] } })
+    expect(keywords.statusCode, keywords.body).toBe(200)
+    expect(keywords.json().map((row: { keyword: string }) => row.keyword)).toEqual(['Implants'])
+    expect(storedQueries(db).map(row => row.query)).toEqual(['Implants'])
+    expect(deletedAudits(db)).toEqual([{ deleted: ['Root canal'] }, { deleted: ['Crowns'] }])
+  })
+
+  it('refuses a text that is not a string instead of failing on it', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    seedQuery(db, 'q-root', 'Root canal', '2026-11-01T00:00:00.000Z')
+    for (const [url, payload] of [
+      ['/api/v1/projects/case/queries', { queries: ['root canal', 7] }],
+      ['/api/v1/projects/case/keywords', { keywords: [null] }],
+    ] as const) {
+      const response = await app.inject({ method: 'DELETE', url, headers, payload })
+      expect(response.statusCode, response.body).toBe(400)
+      expect(response.json().error.code).toBe('VALIDATION_ERROR')
+    }
+    expect(storedQueries(db).map(row => row.query)).toEqual(['Root canal'])
+  })
+})
+
 describe('previews of a replace or an apply', () => {
   it('report a stored case variant that the write merges, and a kept query it respells', async () => {
     const db = openDb()

@@ -1,5 +1,5 @@
 import fs from 'node:fs'
-import { reportedQueryClasses, uniqueQueryTexts, untrackedQueryTexts, type QueryClass } from '@canonry/canonry-contracts'
+import { queryTextMatcher, reportedQueryClasses, uniqueQueryTexts, untrackedQueryTexts, type QueryClass } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
@@ -114,9 +114,10 @@ export async function replaceQueries(
 
 export async function removeQueries(project: string, queries: string[], format?: string): Promise<void> {
   const client = getClient()
-  const existing = await client.listQueries(project) as Array<{ query: string }>
-  const existingSet = new Set(existing.map(q => q.query))
-  const removedQueries = queries.filter(q => existingSet.has(q))
+  // The server removes a query named in any spelling, so report each stored
+  // spelling it removes: "root canal" removes, and names, "Root canal".
+  const named = queryTextMatcher(queries)
+  const removedQueries = (await client.listQueries(project)).map(row => row.query).filter(named)
   await client.deleteQueries(project, queries)
 
   if (isMachineFormat(format)) {
@@ -130,6 +131,7 @@ export async function removeQueries(project: string, queries: string[], format?:
   }
 
   console.log(`Removed ${removedQueries.length} ${removedQueries.length === 1 ? 'query' : 'queries'} from "${project}".`)
+  for (const query of removedQueries) console.log(`  ${query}`)
 }
 
 export async function listQueries(project: string, format?: string): Promise<void> {

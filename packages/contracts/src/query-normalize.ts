@@ -42,6 +42,16 @@ export function untrackedQueryTexts(tracked: Iterable<string>, texts: Iterable<s
 }
 
 /**
+ * Whether `texts` name a tracked text in any spelling: the test a remove
+ * applies to each stored query, so "root canal" removes "Root canal".
+ */
+export function queryTextMatcher(texts: Iterable<string>): (tracked: string) => boolean {
+  const keys = new Set<string>()
+  for (const text of texts) keys.add(normalizeQueryText(text))
+  return tracked => keys.has(normalizeQueryText(tracked))
+}
+
+/**
  * Selection and query-control text identity used by the api-routes
  * measurement readers and query tracking: compatibility-normalized (NFKC),
  * trimmed, internal whitespace collapsed, and lowercased with the `en`

@@ -149,9 +149,9 @@ describe('query mutations — jsonl degrades to the json document', () => {
       expect(JSON.parse(jsonlOut)).toMatchObject({ project: 'demo', removedQueries: ['best crm'], removedCount: 1 })
     })
 
-    it('no format → human line unchanged', async () => {
+    it('no format → the human line, then each stored spelling removed', async () => {
       const out = await captureLog(() => removeQueries('demo', ['best crm'], undefined))
-      expect(out).toBe('Removed 1 query from "demo".')
+      expect(out).toBe('Removed 1 query from "demo".\n  best crm')
       expect(() => JSON.parse(out)).toThrow()
     })
   })

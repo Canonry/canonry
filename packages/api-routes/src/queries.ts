@@ -3,7 +3,7 @@ import { assertOpenRouterRouteScope } from './provider-models.js'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { queries, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
-import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, uniqueQueryTexts, type QueryDto } from '@canonry/canonry-contracts'
+import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, queryTextMatcher, uniqueQueryTexts, type QueryDto } from '@canonry/canonry-contracts'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 import { readQueryClasses } from './query-class-read.js'
 import { assertQueryCatalogMutationAllowed, assertQueryReplacementAllowed, changedQueryIdsForReplace, diffStoredProjectQueries, preserveSnapshotQueryText, replaceProjectQueries } from './query-replace.js'
@@ -207,14 +207,20 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     if (!body || !Array.isArray(body.queries) || body.queries.length === 0) {
       throw validationError('Body must contain a non-empty "queries" array')
     }
+    if (body.queries.some(query => typeof query !== 'string')) {
+      throw validationError('"queries" must contain only strings')
+    }
 
     app.db.transaction((tx) => {
       const existing = tx.select()
         .from(queries)
         .where(eq(queries.projectId, project.id))
         .all()
-      const toDelete = new Set(body.queries)
-      const idsToDelete = existing.filter(q => toDelete.has(q.query)).map(q => q.id)
+      // A query is named in any spelling, as an add names it, so "root
+      // canal" removes the stored "Root canal".
+      const named = queryTextMatcher(body.queries)
+      const removedRows = existing.filter(q => named(q.query))
+      const idsToDelete = removedRows.map(q => q.id)
       assertQueryCatalogMutationAllowed(
         tx,
         { projectId: project.id, projectName: project.name },
@@ -234,7 +240,7 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
           actor: 'api',
           action: 'queries.deleted',
           entityType: 'query',
-          diff: { deleted: body.queries.filter(q => existing.some(e => e.query === q)) },
+          diff: { deleted: removedRows.map(row => row.query) },
         }))
       }
     }, { behavior: 'immediate' })
@@ -407,14 +413,19 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     if (!body || !Array.isArray(body.keywords) || body.keywords.length === 0) {
       throw validationError('Body must contain a non-empty "keywords" array')
     }
+    if (body.keywords.some(keyword => typeof keyword !== 'string')) {
+      throw validationError('"keywords" must contain only strings')
+    }
 
     app.db.transaction((tx) => {
       const existing = tx.select()
         .from(queries)
         .where(eq(queries.projectId, project.id))
         .all()
-      const toDelete = new Set(body.keywords)
-      const idsToDelete = existing.filter(q => toDelete.has(q.query)).map(q => q.id)
+      // A phrase is named in any spelling, as `DELETE /queries` names it.
+      const named = queryTextMatcher(body.keywords)
+      const removedRows = existing.filter(q => named(q.query))
+      const idsToDelete = removedRows.map(q => q.id)
       assertQueryCatalogMutationAllowed(
         tx,
         { projectId: project.id, projectName: project.name },
@@ -432,7 +443,7 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
           actor: 'api',
           action: 'queries.deleted',
           entityType: 'query',
-          diff: { deleted: body.keywords.filter(keyword => existing.some(e => e.query === keyword)) },
+          diff: { deleted: removedRows.map(row => row.query) },
         }))
       }
     }, { behavior: 'immediate' })
