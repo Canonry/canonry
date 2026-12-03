@@ -243,7 +243,7 @@ describe('runCli --fields', () => {
 
   it('reads --format and --fields as the command will: the last value wins', async () => {
     setStdoutTTY(undefined)
-    const textLast = await invokeCli(['skills', 'list', '--format', 'json', '--format', 'text', '--fields', 'skills.name'])
+    const textLast = await invokeCli(['skills', 'list', '--format', 'json', '--format=text', '--fields', 'skills.name'])
     expect(textLast.exitCode).toBe(1)
     expect(textLast.stdout).toBe('')
     expect(textLast.stderr).toContain('--fields selects JSON fields, so it needs --format json or jsonl, not text')

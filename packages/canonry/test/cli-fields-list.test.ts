@@ -329,4 +329,21 @@ describe('agent commands report a failed call through the CLI', () => {
     expect(result.stdout).toEqual([])
     expect(result.stderr).toBe('{"error":{"code":"FORBIDDEN","message":"forbidden"}}')
   })
+
+  it('exits 1 on a field the providers list does not have, with no notice after the error', async () => {
+    agentClient.listAgentProviders.mockResolvedValue({
+      defaultProvider: 'claude',
+      providers: [{ id: 'claude', label: 'Claude', defaultModel: 'sonnet', configured: true, keySource: 'config' }],
+    })
+    const result = await cli(['agent', 'providers', 'demo', '--fields', 'typo'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toEqual([])
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: {
+        code: 'CLI_USAGE_ERROR',
+        message: 'Unknown field "typo". Fields: defaultProvider, providers',
+        details: { option: 'fields', field: 'typo', available: ['defaultProvider', 'providers'] },
+      },
+    })
+  })
 })
