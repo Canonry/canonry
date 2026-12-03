@@ -2,7 +2,7 @@ import type { AiEngineLeadRateUnavailableReason, GaConnectResponse, GA4Propertie
 import { createApiClient } from '../client.js'
 import { formatValidationIssues, gaAcquisitionQuerySchema, type GaAcquisitionQuery } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
 import { GA_SEARCH_LANDING_WINDOW_DAYS, GaMoverChangeBases, describeError, formatPercent, gaSearchLandingHasSearchData, gaSearchLandingPageLabel } from '@canonry/canonry-contracts'
 import { GA_OVERVIEW_METRICS, GA_OVERVIEW_METRIC_ORDER, RatioUnits, formatGaOverviewValue, formatSignedPercent, isGaOverviewWindow, type GaOverviewResponse } from '@canonry/canonry-contracts'
 
@@ -44,7 +44,7 @@ export async function gaAcquisition(project: string, opts: Omit<GaAcquisitionQue
   const result = await createApiClient().gaAcquisition(project, parsed.data)
   if (isMachineFormat(format)) {
     if (format === 'jsonl') emitJsonl(result.rows.map(row => ({ project, windowStart: result.window.startDate, windowEnd: result.window.endDate, ...row })))
-    else console.log(JSON.stringify(result, null, 2))
+    else printJson(result)
     return
   }
   console.log(`Stored GA4 acquisition for "${project}": ${result.rows.length} of ${result.totalRows} rows, ${result.totalSessions} sessions in window`)
@@ -101,7 +101,7 @@ export async function gaConnect(project: string, opts: {
   const result: GaConnectResponse = await client.gaConnect(project, body)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -119,7 +119,7 @@ export async function gaDisconnect(project: string, format?: string): Promise<vo
   await client.gaDisconnect(project)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, disconnected: true }, null, 2))
+    printJson({ project, disconnected: true })
     return
   }
 
@@ -131,7 +131,7 @@ export async function gaStatus(project: string, format?: string): Promise<void> 
   const result: GaStatusResponse = await client.gaStatus(project)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -165,7 +165,7 @@ export async function gaProperties(project: string, format?: string): Promise<vo
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -205,7 +205,7 @@ export async function gaSync(project: string, opts?: { days?: number; only?: str
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -275,7 +275,7 @@ export async function gaSearchLandingPages(project: string, opts?: {
   )
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts?.format === 'jsonl') {
     // One landing page per line, stamped with the window it belongs to. The
@@ -367,7 +367,7 @@ export async function gaTraffic(project: string, opts?: GaRangeOptions & { limit
   const result: GaTrafficResponse = await client.gaTraffic(project, params)
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -596,7 +596,7 @@ export async function gaMeasurementAnalysis(project: string, opts?: {
   )
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -635,7 +635,7 @@ export async function gaAiReferralHistory(project: string, opts?: GaRangeOptions
   const result: GA4AiReferralHistoryEntry[] = await client.gaAiReferralHistory(project, rangeParams(opts))
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts?.format === 'jsonl') {
     // One self-contained referral-day per line; prepend the envelope context
@@ -733,7 +733,7 @@ export async function gaAiReferralDaily(project: string, opts?: GaRangeOptions):
   const result: GA4AiReferralDailyDto = await client.gaAiReferralDaily(project, rangeParams(opts))
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts?.format === 'jsonl') {
     // One self-contained day per line; prepend the envelope context (project +
@@ -774,7 +774,7 @@ export async function gaSocialReferralHistory(project: string, opts?: GaRangeOpt
   const result: GA4SocialReferralHistoryEntry[] = await client.gaSocialReferralHistory(project, rangeParams(opts))
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts?.format === 'jsonl') {
     // One self-contained referral-day per line; prepend the envelope context
@@ -811,11 +811,11 @@ export async function gaOverview(project: string, opts?: { window?: string; form
   const result: GaOverviewResponse = await client.gaOverview(project, window)
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts?.format === 'jsonl') {
     // An object command: `jsonl` is its JSON document on one line.
-    console.log(JSON.stringify(result))
+    printJsonLine(result)
     return
   }
 
@@ -846,7 +846,7 @@ export async function gaSessionHistory(project: string, opts?: GaRangeOptions): 
   const result: GA4SessionHistoryEntry[] = await client.gaSessionHistory(project, rangeParams(opts))
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts?.format === 'jsonl') {
     // One self-contained session-day per line; prepend the envelope context
@@ -884,7 +884,7 @@ export async function gaCoverage(project: string, format?: string): Promise<void
   const result: GaCoverageResponse = await client.gaCoverage(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (format === 'jsonl') {
     // One self-contained page per line; prepend `project` so a line lifted out
@@ -958,7 +958,7 @@ export async function gaSocialReferralSummary(project: string, opts?: { trend?: 
   if (opts?.trend) {
     const trend: GaSocialReferralTrendResponse = await client.gaSocialReferralTrend(project)
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({
+      printJson({
         socialSessions: traffic.socialSessions,
         totalSessions: traffic.totalSessions,
         socialSharePct: traffic.socialSharePct,
@@ -967,7 +967,7 @@ export async function gaSocialReferralSummary(project: string, opts?: { trend?: 
         windowDays: traffic.windowDays,
         topSources: traffic.socialReferrals.slice(0, 5).map((r) => ({ source: r.source, sessions: r.sessions, channel: r.channelGroup })),
         trend: trend,
-      }, null, 2))
+      })
       return
     }
 
@@ -996,7 +996,7 @@ export async function gaSocialReferralSummary(project: string, opts?: { trend?: 
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify({
+    printJson({
       socialSessions: traffic.socialSessions,
       totalSessions: traffic.totalSessions,
       socialSharePct: traffic.socialSharePct,
@@ -1004,7 +1004,7 @@ export async function gaSocialReferralSummary(project: string, opts?: { trend?: 
       windowEnd: traffic.windowEnd,
       windowDays: traffic.windowDays,
       topSources: traffic.socialReferrals.slice(0, 5).map((r) => ({ source: r.source, sessions: r.sessions, channel: r.channelGroup })),
-    }, null, 2))
+    })
     return
   }
 
@@ -1030,7 +1030,7 @@ export async function gaAttribution(project: string, opts?: { trend?: boolean; f
     const trend: GaAttributionTrendResponse = await client.gaAttributionTrend(project)
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({
+      printJson({
         totalSessions: traffic.totalSessions,
         totalUsers: traffic.totalUsers,
         organicSessions: traffic.totalOrganicSessions,
@@ -1071,7 +1071,7 @@ export async function gaAttribution(project: string, opts?: { trend?: boolean; f
         windowEnd: traffic.windowEnd,
         windowDays: traffic.windowDays,
         trend,
-      }, null, 2))
+      })
       return
     }
 
@@ -1116,7 +1116,7 @@ export async function gaAttribution(project: string, opts?: { trend?: boolean; f
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify({
+    printJson({
       totalSessions: traffic.totalSessions,
       totalUsers: traffic.totalUsers,
       organicSessions: traffic.totalOrganicSessions,
@@ -1158,7 +1158,7 @@ export async function gaAttribution(project: string, opts?: { trend?: boolean; f
       windowDays: traffic.windowDays,
       periodStart: traffic.periodStart,
       periodEnd: traffic.periodEnd,
-    }, null, 2))
+    })
     return
   }
 

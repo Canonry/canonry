@@ -14,17 +14,24 @@ import type { CliFormat } from './cli-error.js'
  * in cli.ts: tsx fails to lex a dynamic import in a file that starts with a
  * shebang.
  */
-let pendingServeHandoff = false
+let pendingServeHandoff: CliFormat | null = null
 
-/** Called by init when the operator chooses to start the dashboard. */
-export function queueServeHandoff(): void {
-  pendingServeHandoff = true
+/**
+ * Called by init when the operator chooses to start the dashboard, with the
+ * format init itself ran in. Serve runs in that format, not the call's: init
+ * keeps text by default, so under CANONRY_FORMAT=json it prompts in text, and
+ * a JSON serve would drop the one-time dashboard link the operator just
+ * asked for.
+ */
+export function queueServeHandoff(format: CliFormat): void {
+  pendingServeHandoff = format
 }
 
-/** Starts the dashboard if init queued the hand-off. */
-export async function runPendingServeHandoff(format: CliFormat): Promise<void> {
-  if (!pendingServeHandoff) return
-  pendingServeHandoff = false
+/** Starts the dashboard if init queued the hand-off, in init's format. */
+export async function runPendingServeHandoff(): Promise<void> {
+  const format = pendingServeHandoff
+  if (format === null) return
+  pendingServeHandoff = null
   const { serveCommand } = await import('./commands/serve.js')
   await serveCommand(format)
 }

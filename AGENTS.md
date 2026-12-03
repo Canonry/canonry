@@ -176,7 +176,7 @@ Every derived number — percentage, trend, score, rank, bucket, residual, roll-
 The CLI and API **are** the agent interface. If an agent can't do something with `canonry <command> --format json` or an HTTP call, it's a bug.
 
 1. **No interactive prompts.** Everything works through flags, env vars, or `config.yaml`; `node:readline` is lint-banned in command files. Only `canonry init` may prompt, and all its values are also flags.
-2. **JSON everywhere.** `--format json` goes to stdout; errors go to stderr as `{ "error": { "code": "...", "message": "..." } }` with a code from `CliError`.
+2. **JSON everywhere.** `--format json` goes to stdout, and is the default off a terminal; errors go to stderr as `{ "error": { "code": "...", "message": "..." } }` with a code from `CliError`.
 3. **Idempotent writes**, with `canonry apply` as the model. Creating POSTs (runs) return a stable identifier and handle conflicts (e.g. `runInProgress` with the existing run id).
 4. **Single-call reads.** If a common question needs two calls, add a composite endpoint (`/projects/:name/runs/latest`, `/projects/:name/search?q=`).
 5. **Exit codes:** `0` success, `1` user error (bad input, not found, validation), `2` system error (network, provider failure, internal) — agents use them to decide whether to retry.

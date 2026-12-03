@@ -9,6 +9,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { loadConfig, saveConfigPatch, configExists, loadConfigRaw, getConfigPath } from './config.js'
 import type { SetupState } from './setup-state.js'
+import type { CliFormat } from './cli-error.js'
 import { cliRuntimeContext } from './runtime-context.js'
 import { telemetryEnvironment } from './telemetry-environment.js'
 
@@ -458,15 +459,36 @@ export function isFirstRun(): boolean {
   }
 }
 
+/** Stable code agents can branch on, in the first-run notice's JSON form. */
+export const TELEMETRY_ENABLED_NOTICE_CODE = 'TELEMETRY_ENABLED'
+
+const TELEMETRY_NOTICE_MESSAGE = 'Canonry collects anonymous telemetry to prioritize features.'
+const TELEMETRY_DISABLE_COMMAND = 'canonry telemetry disable'
+const TELEMETRY_INFO_URL = 'https://canonry.ai/telemetry'
+
 /**
- * Print the first-run telemetry notice to stderr.
+ * The first-run telemetry notice in the call's format, shaped like the update
+ * notice: one compact `{"notice":{"code":"TELEMETRY_ENABLED",...}}` line for
+ * `--format json|jsonl`, so stderr stays a stream of JSON documents, and the
+ * human lines otherwise.
  */
-export function showFirstRunNotice(): void {
-  process.stderr.write(
-    '\nCanonry collects anonymous telemetry to prioritize features.\n' +
-    'Disable any time: canonry telemetry disable\n' +
-    'Learn more: https://canonry.ai/telemetry\n\n',
-  )
+export function formatFirstRunNotice(format: CliFormat): string {
+  if (format === 'json' || format === 'jsonl') {
+    return `${JSON.stringify({
+      notice: {
+        code: TELEMETRY_ENABLED_NOTICE_CODE,
+        message: TELEMETRY_NOTICE_MESSAGE,
+        disableCommand: TELEMETRY_DISABLE_COMMAND,
+        url: TELEMETRY_INFO_URL,
+      },
+    })}\n`
+  }
+  return `\n${TELEMETRY_NOTICE_MESSAGE}\nDisable any time: ${TELEMETRY_DISABLE_COMMAND}\nLearn more: ${TELEMETRY_INFO_URL}\n\n`
+}
+
+/** Print the first-run telemetry notice to stderr, in the call's format. */
+export function showFirstRunNotice(format: CliFormat): void {
+  process.stderr.write(formatFirstRunNotice(format))
 }
 
 /**

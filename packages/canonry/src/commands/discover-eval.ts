@@ -12,6 +12,7 @@ import {
   type DiscoveryEvalShape,
   type DiscoveryEvalVerdict,
 } from '../discovery-eval.js'
+import { printJson } from '../cli-output.js'
 
 /**
  * `canonry discover eval` — the live half of the discovery quality-regression
@@ -168,7 +169,7 @@ export async function discoverEvalWithClient(client: DiscoverEvalClient, opts: D
     const baseline: DiscoveryEvalBaseline = { capturedAt: new Date().toISOString(), scorecards }
     fs.writeFileSync(baselinePath, JSON.stringify(baseline, null, 2) + '\n')
     if (opts.format === 'json' || opts.format === 'jsonl') {
-      console.log(JSON.stringify({ scorecards, baselineWritten: baselinePath }, null, 2))
+      printJson({ scorecards, baselineWritten: baselinePath })
     } else {
       renderHuman(scorecards, null)
       console.log(`Baseline written: ${baselinePath}`)
@@ -187,7 +188,7 @@ export async function discoverEvalWithClient(client: DiscoverEvalClient, opts: D
   const verdict = compareToBaseline(scorecards, baseline)
 
   if (opts.format === 'json' || opts.format === 'jsonl') {
-    console.log(JSON.stringify({ scorecards, verdict, baseline: { capturedAt: baseline.capturedAt } }, null, 2))
+    printJson({ scorecards, verdict, baseline: { capturedAt: baseline.capturedAt } })
   } else {
     renderHuman(scorecards, verdict)
   }

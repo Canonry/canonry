@@ -1,5 +1,5 @@
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { isMachineFormat, CliError, usageError } from '../cli-error.js'
 import { formatPercent, contentTargetDismissRequestSchema } from '@canonry/canonry-contracts'
 import type { CheckResultDto, RecommendationBriefDto, WinnabilityClass, ContentTargetDismissRequest } from '@canonry/canonry-contracts'
@@ -13,7 +13,7 @@ export async function listContentDismissals(project: string, opts: { format?: st
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.dismissals.length === 0) {
@@ -32,7 +32,7 @@ export async function dismissContentTarget(project: string, request: ContentTarg
   if (!parsed.success) throw usageError(parsed.error.issues[0]?.message ?? 'Invalid content dismissal.')
   const response = await createApiClient().dismissContentTarget(project, parsed.data)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   console.log(`Marked ${response.targetRef} addressed. Restore with canonry content restore ${project} ${response.targetRef}.`)
@@ -41,7 +41,7 @@ export async function dismissContentTarget(project: string, request: ContentTarg
 export async function restoreContentTarget(project: string, targetRef: string, opts: { format?: string }): Promise<void> {
   await createApiClient().restoreContentTarget(project, targetRef)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ targetRef, restored: true }, null, 2))
+    printJson({ targetRef, restored: true })
     return
   }
   console.log(`Restored ${targetRef}. It can appear in content targets when still eligible.`)
@@ -65,7 +65,7 @@ export async function listContentTargets(project: string, opts: TargetsOpts): Pr
   })
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
 
@@ -125,7 +125,7 @@ export async function listContentSources(project: string, opts: { format?: strin
   const response = await client.getContentSources(project)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
 
@@ -161,7 +161,7 @@ export async function listContentGaps(project: string, opts: { format?: string }
   const response = await client.getContentGaps(project)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
 
@@ -206,7 +206,7 @@ export async function generateContentBrief(project: string, targetRef: string, o
 
   // Object command — jsonl degrades to the json document (no streamable collection).
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
 
@@ -254,7 +254,7 @@ export async function contentMap(project: string, opts: { format?: string }): Pr
   )
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify({ classifications: classifications.classifications, ownable }, null, 2))
+    printJson({ classifications: classifications.classifications, ownable })
     return
   }
   if (opts.format === 'jsonl') {

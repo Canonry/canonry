@@ -1,5 +1,6 @@
 import { CliError, isMachineFormat, printCliError, type CliFormat } from '../cli-error.js'
 import { createApiClient } from '../client.js'
+import { printJson } from '../cli-output.js'
 
 export interface AgentTranscriptOptions {
   project: string
@@ -25,7 +26,7 @@ export async function agentTranscript(opts: AgentTranscriptOptions): Promise<voi
     // Single transcript object (not a list) — both machine formats emit the
     // same JSON document rather than falling through to human text on jsonl.
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify(transcript, null, 2))
+      printJson(transcript)
       return
     }
 
@@ -67,7 +68,7 @@ export async function agentTranscriptReset(opts: AgentTranscriptOptions): Promis
     await client.resetAgentTranscript(opts.project)
     // Single-object result — both machine formats emit the same JSON.
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({ status: 'reset', project: opts.project }))
+      printJson({ status: 'reset', project: opts.project })
     } else {
       console.log(`Aero conversation reset for "${opts.project}".`)
     }

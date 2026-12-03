@@ -1,5 +1,5 @@
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { isMachineFormat, CliError } from '../cli-error.js'
 import { promptHiddenInput, readAllStdin } from '../cli-prompt.js'
 import {
@@ -32,7 +32,7 @@ export async function listUsers(format?: string): Promise<void> {
   const { users } = await client.listUsers()
 
   if (format === 'json') {
-    console.log(JSON.stringify({ users }, null, 2))
+    printJson({ users })
     return
   } else if (format === 'jsonl') {
     emitJsonl(users)
@@ -85,7 +85,7 @@ export async function createUser(opts: CreateUserOptions): Promise<void> {
   const created = await client.createUser({ name: opts.name, role, password })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(created, null, 2))
+    printJson(created)
     return
   }
 
@@ -135,7 +135,7 @@ export async function deleteUser(name: string, format?: string): Promise<void> {
   const result = await client.deleteUser(name)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -148,7 +148,7 @@ export async function inviteUser(opts: { email: string; role: string; format?: s
   const invitation = await client.createUserInvitation({ email: opts.email, role })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(invitation, null, 2))
+    printJson(invitation)
     return
   }
 
@@ -163,7 +163,7 @@ export async function listUserInvitations(format?: string): Promise<void> {
   const { invitations } = await client.listUserInvitations()
 
   if (format === 'json') {
-    console.log(JSON.stringify({ invitations }, null, 2))
+    printJson({ invitations })
     return
   } else if (format === 'jsonl') {
     emitJsonl(invitations)
@@ -192,7 +192,7 @@ export async function revokeUserInvitation(id: string, format?: string): Promise
   const invitation = await client.revokeUserInvitation(id)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(invitation, null, 2))
+    printJson(invitation)
     return
   }
 

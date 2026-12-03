@@ -40,12 +40,26 @@ describe('walkPath', () => {
     }
     expect(result.stderr).toBe('')
     const value: unknown = JSON.parse(result.stdout)
+    // Off a terminal printJson writes the document compact, on one line.
+    expect(result.stdout).toBe(JSON.stringify(value))
     const text = await invokeCliRead(['get', 'acme-iq', field, ...(from === 'overview' ? [] : ['--from', from])], payload, expected)
     expect(text.exitCode).toBeUndefined()
     expect(text.stderr).toBe('')
-    expect(text.stdout).toBe(typeof value === 'object' && value !== null ? JSON.stringify(value, null, 2) : String(value))
+    // Text output of an object is the object as JSON, laid out by printJson:
+    // compact off a terminal, as here. A scalar prints bare.
+    expect(text.stdout).toBe(typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value))
     return value
   }
+
+  it('prints a bare scalar off a terminal with no format asked for, so $(...) capture gets no quotes', async () => {
+    // The shared test setup pins text; clear it so the agent default (JSON off a terminal) applies.
+    vi.stubEnv('CANONRY_FORMAT', '')
+    const result = await invokeCliRead(['get', 'acme-iq', 'project.name'], fixture, { pathname: '/prefix/api/v1/projects/acme-iq/overview' })
+    expect(result.exitCode).toBeUndefined()
+    expect(result.stdout).toBe('acme-iq')
+    const json = await invokeCliRead(['get', 'acme-iq', 'project.name', '--format', 'json'], fixture, { pathname: '/prefix/api/v1/projects/acme-iq/overview' })
+    expect(json.stdout).toBe('"acme-iq"')
+  })
 
   it('returns the root value for empty or "." path', async () => {
     expect(await readPath(fixture, '.')).toEqual(fixture)

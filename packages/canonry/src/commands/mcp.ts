@@ -10,6 +10,7 @@ import {
 } from '../mcp-clients.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { describeError } from '@canonry/canonry-contracts'
+import { printJson } from '../cli-output.js'
 
 export interface McpInstallOptions {
   client: string
@@ -234,13 +235,13 @@ export async function printMcpConfig(opts: McpConfigOptions): Promise<void> {
   const snippet = renderClientSnippet(client, serverName, entry)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       client: client.id,
       configPath: client.configPath(),
       serverName,
       entry,
       snippet,
-    }, null, 2))
+    })
     return
   }
 
@@ -250,7 +251,7 @@ export async function printMcpConfig(opts: McpConfigOptions): Promise<void> {
 
 function emitInstallResult(result: McpInstallResult, format?: string): void {
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(result.message)
@@ -265,7 +266,7 @@ function emitInstallResult(result: McpInstallResult, format?: string): void {
 export async function showMcpProfile(format?: string): Promise<void> {
   const profile = await createApiClient().getMcpProfile()
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(profile, null, 2))
+    printJson(profile)
     return
   }
   console.log(`${profile.displayName} (${profile.userId})`)

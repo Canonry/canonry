@@ -16,6 +16,7 @@ import type { CliFormat } from '../cli-error.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { determineCitationState } from '../citation-utils.js'
 import { reclassifyStoredTraffic, type StoredTrafficReclassification } from '../traffic-reclassify.js'
+import { printJson } from '../cli-output.js'
 
 // The snapshot rescore lives in api-routes so Cloud can run it after an alias
 // write; existing imports from this module keep working.
@@ -244,7 +245,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -399,7 +400,7 @@ export async function backfillNormalizedPathsCommand(opts?: {
         unchanged: 0,
       }
       if (isMachineFormat(opts?.format)) {
-        console.log(JSON.stringify(result, null, 2))
+        printJson(result)
         return
       }
       console.log(`Backfill normalized-paths: project "${projectFilter}" not found.`)
@@ -418,7 +419,7 @@ export async function backfillNormalizedPathsCommand(opts?: {
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -469,7 +470,7 @@ export async function backfillAiReferralPathsCommand(opts?: {
         unchanged: 0,
       }
       if (isMachineFormat(opts?.format)) {
-        console.log(JSON.stringify(result, null, 2))
+        printJson(result)
         return
       }
       console.log(`Backfill ai-referral-paths: project "${projectFilter}" not found.`)
@@ -488,7 +489,7 @@ export async function backfillAiReferralPathsCommand(opts?: {
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -553,7 +554,7 @@ export async function backfillAnswerMentionsCommand(opts?: {
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -616,7 +617,7 @@ export async function backfillInsightsCommand(
   }
 
   if (isJson) {
-    console.log(JSON.stringify(output, null, 2))
+    printJson(output)
     return
   }
 
@@ -966,7 +967,7 @@ export async function backfillSnapshotAttributionCommand(opts: {
   }
 
   if (isJson) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -1188,7 +1189,7 @@ function emitTrafficClassificationReport(
   isJson: boolean,
 ): void {
   if (isJson) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   const verb = result.dryRun ? 'Would re-classify' : 'Re-classified'

@@ -45,6 +45,7 @@ export const MCP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['mcp', 'config'],
+    textByDefault: true,
     usage: `canonry mcp config --client ${CLIENT_LIST} [--name <server>] [--read-only] [--format json]`,
     options: {
       client: stringOption(),

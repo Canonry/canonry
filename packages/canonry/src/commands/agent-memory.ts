@@ -1,6 +1,6 @@
 import { CliError, isMachineFormat, printCliError, type CliFormat } from '../cli-error.js'
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function toFormat(raw?: string): CliFormat {
   // Preserve `jsonl` so the agent-friendly machine format isn't silently
@@ -22,7 +22,7 @@ export async function agentMemoryList(opts: AgentMemoryListOptions): Promise<voi
     const result = await client.listAgentMemory(opts.project)
 
     if (format === 'json') {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
       return
     } else if (format === 'jsonl') {
       // One self-contained note per line, prefixed with the project it belongs
@@ -67,7 +67,7 @@ export async function agentMemorySet(opts: AgentMemorySetOptions): Promise<void>
     // Single-object mutation: both machine formats emit the same JSON object
     // (never silently fall through to human text on `--format jsonl`).
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
       return
     }
 
@@ -92,7 +92,7 @@ export async function agentMemoryForget(opts: AgentMemoryForgetOptions): Promise
 
     // Single-object mutation: both machine formats emit the same JSON object.
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
       return
     }
 

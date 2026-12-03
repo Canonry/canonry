@@ -8,7 +8,9 @@
  * Hardens the test environment against accidental side effects:
  *   1. Disables canonry telemetry. Even packages that don't import the
  *      telemetry module benefit — invokeCli-style tests sometimes pull
- *      in code paths that fire `cli.command` events.
+ *      in code paths that fire `cli.command` events. Also pins
+ *      `CANONRY_FORMAT=text`: test output is never a terminal, and most CLI
+ *      tests read the text output.
  *   2. Redirects `CANONRY_CONFIG_DIR` and the home directory at throwaway
  *      directories, so no test can write to the operator's real `~/.canonry`,
  *      and removes them when the test file finishes. corepack's download
@@ -78,6 +80,10 @@ process.exitCode = undefined
 vi.useRealTimers()
 
 process.env.CANONRY_TELEMETRY_DISABLED = '1'
+// Test output is never a terminal, so the CLI would default to JSON. Most CLI
+// tests read text output, so pin the old default here; the switch itself is
+// tested in packages/canonry/test/cli-default-format.test.ts, which clears this.
+process.env.CANONRY_FORMAT = 'text'
 
 const TELEMETRY_HOSTS = new Set([
   'ainyc.ai',

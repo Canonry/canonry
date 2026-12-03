@@ -2,7 +2,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -21,7 +21,7 @@ export async function technicalAeoIssues(
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const lines = [`Stored audit issues for "${project}":`, ...issueEvidenceProvenance(res)]
@@ -51,7 +51,7 @@ export async function technicalAeoIssuePages(
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const lines = [`Pages for audit issue ${res.issueId}:`, ...issueEvidenceProvenance(res)]
@@ -97,7 +97,7 @@ export async function technicalAeoScore(project: string, opts: { runId?: string;
   const score = await client.getTechnicalAeoScore(project, { runId: opts.runId })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(score, null, 2))
+    printJson(score)
     return
   }
 
@@ -157,7 +157,7 @@ export async function technicalAeoPages(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
 
@@ -188,7 +188,7 @@ export async function technicalAeoTrend(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
 
@@ -224,7 +224,7 @@ export async function technicalAeoProgress(
 ): Promise<void> {
   const progress = await getClient().getTechnicalAeoProgress(project, opts.runId)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(progress, null, 2))
+    printJson(progress)
     return
   }
 
@@ -253,7 +253,7 @@ export async function technicalAeoCrawl(
 ): Promise<void> {
   const crawl = await getClient().getTechnicalAeoCrawl(project, { runId: opts.runId, date: opts.date })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(crawl, null, 2))
+    printJson(crawl)
     return
   }
   if (!crawl.hasCrawlData) {
@@ -292,7 +292,7 @@ export async function technicalAeoSubgraph(
 ): Promise<void> {
   const res = await getClient().getSiteHealthSubgraph(project, opts)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (!res.hasCrawlData) {
@@ -323,7 +323,7 @@ export async function technicalAeoPath(
 ): Promise<void> {
   const res = await getClient().getSiteHealthPath(project, opts)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'no-crawl') {
@@ -366,7 +366,7 @@ export async function technicalAeoChanges(
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'unavailable') {
@@ -479,7 +479,7 @@ export async function technicalAeoCrawlPages(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const note = partialCrawlNote(res)
@@ -511,7 +511,7 @@ export async function technicalAeoPageAudit(
     url: opts.url,
   })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'no-crawl') {
@@ -590,7 +590,7 @@ export async function technicalAeoStructure(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const note = partialCrawlNote(res)
@@ -627,7 +627,7 @@ export async function technicalAeoInternalLinks(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const note = partialCrawlNote(res)
@@ -651,7 +651,7 @@ export async function technicalAeoLinkNeighbors(
 ): Promise<void> {
   const res = await getClient().getTechnicalAeoInternalLinkNeighbors(project, opts)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const title = res.url ?? res.nodeKey ?? 'page'
@@ -686,7 +686,7 @@ export async function technicalAeoDeadLinks(
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'disabled') {
@@ -775,7 +775,7 @@ export async function technicalAeoRun(
 
   if (!opts.wait) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({ runId, status }, null, 2))
+      printJson({ runId, status })
       return
     }
     console.log(
@@ -798,12 +798,12 @@ export async function technicalAeoRun(
   if (!machine) process.stderr.write('\n')
 
   if (machine) {
-    console.log(JSON.stringify({
+    printJson({
       runId,
       status: progress.status,
       ...(progress.error && { error: progress.error }),
       ...(progress.termination && { termination: progress.termination }),
-    }, null, 2))
+    })
     return
   }
   const lines = [`Agent Readiness audit scan ${progress.status} (run ${runId}).`, ...scanDiagnosticLines(progress)]

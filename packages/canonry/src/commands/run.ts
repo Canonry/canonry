@@ -20,7 +20,7 @@ import {
   type RunUsageSummaryRow,
 } from '@canonry/canonry-contracts'
 import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { SNAPSHOT_CELL_LEGEND, citationGlyph, mentionGlyph } from '../snapshot-cell.js'
 
 function getClient() {
@@ -35,7 +35,7 @@ export async function previewRun(project: string, format?: string): Promise<void
     return
   }
   if (format === 'json') {
-    console.log(JSON.stringify(preview, null, 2))
+    printJson(preview)
     return
   }
   const reasons: Record<NonNullable<RunPreviewDto['blockedReason']>, string> = {
@@ -208,13 +208,13 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
         const finals = await Promise.all(
           locationRuns.map(async r => (!r.id || r.status === 'conflict' ? null : pollRun(client, r.id, false))),
         )
-        console.log(JSON.stringify(locationRuns.map((r, i) => finals[i] ? { ...r, ...finals[i] } : r), null, 2))
+        printJson(locationRuns.map((r, i) => finals[i] ? { ...r, ...finals[i] } : r))
         throwIfWaitedRunFailed(locationRuns.flatMap((r, i) => {
           const final = finals[i]
           return final ? [{ runId: final.id, status: final.status, project, location: r.location ?? null, error: final.error }] : []
         }))
       } else {
-        console.log(JSON.stringify(locationRuns, null, 2))
+        printJson(locationRuns)
       }
       return
     }
@@ -271,7 +271,7 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
     if (showProgress) process.stderr.write(`Run ${run.id} started`)
     const result = await pollRun(client, run.id, showProgress)
     if (isMachineFormat(opts?.format)) {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
     } else {
       process.stderr.write('\n')
       printRunDetail(result)
@@ -286,7 +286,7 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
     // If it's already finished or failed to start, don't poll
     const result = run.id ? await client.getRun(run.id) : run as unknown as RunDetailDto
     if (isMachineFormat(opts?.format)) {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
     } else {
       printRunDetail(result)
     }
@@ -295,7 +295,7 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -317,7 +317,7 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
 
   if (projects.length === 0) {
     if (isMachineFormat(opts?.format)) {
-      console.log('[]')
+      printJson([])
     } else {
       console.log('No projects found.')
     }
@@ -414,7 +414,7 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
     .map(r => ({ runId: r.runId, status: r.status, project: r.project, location: r.location, error: errors.get(r.runId) }))
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(results, null, 2))
+    printJson(results)
     if (opts?.wait) throwIfWaitedRunFailed(waited)
     return
   }
@@ -500,7 +500,7 @@ export async function cancelRun(project: string, runId?: string, format?: string
   const result = await client.cancelRun(targetId) as { id: string; status: string }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -512,7 +512,7 @@ export async function showRun(id: string, format?: string): Promise<void> {
   const run = await client.getRun(id)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -527,7 +527,7 @@ export async function listRuns(
   const runs = await client.listRuns(project, opts?.limit, opts?.kind, opts?.status, opts?.excludeKind, opts?.excludeKinds, opts?.since, opts?.until)
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(runs, null, 2))
+    printJson(runs)
     return
   } else if (opts?.format === 'jsonl') {
     // Prepend `project` (the line loses it when lifted out of the per-project
@@ -721,7 +721,7 @@ function printCompleteness(completeness: RunCompletenessDto): void {
 export async function showRunCompleteness(runId: string, format?: string): Promise<void> {
   const completeness = await getClient().getRunCompleteness(runId)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(completeness, null, 2))
+    printJson(completeness)
     return
   }
   printCompleteness(completeness)
@@ -740,7 +740,7 @@ export async function fillRun(runId: string, opts: { providers?: string[]; dryRu
 
   if (!opts.wait || response.outcome !== 'queued' || !response.fill) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(response, null, 2))
+      printJson(response)
       return
     }
     if (response.outcome === 'already-complete') console.log(`Run ${runId} is already complete: nothing to fill.`)
@@ -777,7 +777,7 @@ export async function fillRun(runId: string, opts: { providers?: string[]; dryRu
   }
   if (!isMachineFormat(opts.format)) process.stderr.write('\n')
 
-  if (isMachineFormat(opts.format)) console.log(JSON.stringify(completeness, null, 2))
+  if (isMachineFormat(opts.format)) printJson(completeness)
   else printCompleteness(completeness)
 
   if (completeness.status !== 'completed') {

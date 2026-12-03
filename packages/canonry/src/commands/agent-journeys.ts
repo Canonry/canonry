@@ -8,7 +8,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 export type AgentJourneyCommandOptions = Omit<AgentJourneysQuery, 'trust'> & {
   trust?: string
@@ -56,7 +56,7 @@ export async function trafficAgentJourneys(project: string, opts: AgentJourneyCo
     if (opts.format === 'jsonl') {
       const { journeys, ...context } = result
       emitJsonl(journeys.map(journey => ({ ...context, journey })))
-    } else console.log(JSON.stringify(result, null, 2))
+    } else printJson(result)
     return
   }
   console.log(`Agent journeys: ${result.journeys.length} of ${result.totalJourneys}; ${result.observedRequests} recorded requests`)
@@ -71,7 +71,7 @@ export async function trafficAgentJourney(project: string, journeyId: string, op
     if (opts.format === 'jsonl') {
       const { events, ...context } = result
       emitJsonl(events.map(event => ({ ...context, event })))
-    } else console.log(JSON.stringify(result, null, 2))
+    } else printJson(result)
     return
   }
   printJourneyContext(result)

@@ -1,6 +1,7 @@
 import type { OrganicEvidenceDto, OrganicEvidencePeriodDays } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 export interface OrganicEvidenceOptions {
   period?: OrganicEvidencePeriodDays
@@ -13,7 +14,7 @@ export async function showOrganicEvidence(project: string, opts: OrganicEvidence
   // This is a composite document, not a primary collection. Keep jsonl as the
   // complete JSON document so agents never lose its coverage and caveats.
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
   printOrganicEvidence(project, data)

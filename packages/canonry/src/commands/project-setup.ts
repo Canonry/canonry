@@ -18,6 +18,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 const TRACK_STATE_LABELS: Readonly<Record<SetupTrackState, string>> = {
   [SetupTrackStates.not_started]: 'Not started',
@@ -35,7 +36,7 @@ const TRACK_NAME_WIDTH = 'Agent Readiness'.length + 3
 export async function showProjectSetup(name: string, format?: string): Promise<void> {
   const setup = await createApiClient().getProjectSetup(name)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(setup, null, 2))
+    printJson(setup)
     return
   }
   for (const line of projectSetupLines(setup)) console.log(line)

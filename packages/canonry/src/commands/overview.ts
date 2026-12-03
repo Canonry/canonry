@@ -19,6 +19,7 @@ import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, isMachineFormat } from '.
 import { citedBase } from '../snapshot-cell.js'
 import { activityLines } from './activity.js'
 import { runAdmissionLines } from './run.js'
+import { printJson } from '../cli-output.js'
 
 export interface ShowOverviewOpts {
   format?: string
@@ -34,7 +35,7 @@ export async function showOverview(project: string, opts: ShowOverviewOpts): Pro
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(overview, null, 2))
+    printJson(overview)
     return
   }
 
@@ -90,7 +91,7 @@ export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
   const projects = await client.listProjects()
   if (projects.length === 0) {
     if (isMachineFormat(opts.format)) {
-      console.log('[]')
+      printJson([])
       return
     }
     console.log('No projects configured. Add one with `canonry project create`.')
@@ -122,7 +123,7 @@ export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
     const entries = reads.map((read): ProjectOverviewDto | UnreadProjectOverview => 'overview' in read
       ? read.overview
       : { project: read.project, error: { code: read.failure.code, message: read.failure.message } })
-    console.log(JSON.stringify(entries, null, 2))
+    printJson(entries)
   } else {
     renderPortfolio(reads, activity)
   }
