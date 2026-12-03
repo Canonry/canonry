@@ -15,6 +15,7 @@ import {
   queryTopicUpdateRequestSchema,
   validationError,
   isReservedQueryTopicName,
+  QUERY_TOPIC_SORT_ORDER_MAX,
   UNASSIGNED_TOPIC_NAME,
   type ConfigTopic,
   type ProjectConfigState,
@@ -224,9 +225,10 @@ function assertNameFree(db: Reader, projectId: string, name: string, exceptTopic
   if (holder && holder.id !== exceptTopicId) throw alreadyExists('Topic', holder.name)
 }
 
+/** After the last topic, capped at the bound: a topic created after one at the bound shares it (ties sort by name). */
 function nextSortOrder(db: Reader, projectId: string): number {
   const rows = db.select({ sortOrder: queryTopics.sortOrder }).from(queryTopics).where(eq(queryTopics.projectId, projectId)).all()
-  return rows.reduce((max, row) => Math.max(max, row.sortOrder + 1), 0)
+  return Math.min(QUERY_TOPIC_SORT_ORDER_MAX, rows.reduce((max, row) => Math.max(max, row.sortOrder + 1), 0))
 }
 
 function invalidBody(error: ZodError, message: string): never {

@@ -41,6 +41,12 @@ export type QueryTopicReadFilter = z.infer<typeof queryTopicReadFilterSchema>
 export const QUERY_TOPIC_NAME_MAX_LENGTH = 100
 /** Longest topic description, in characters after trimming. */
 export const QUERY_TOPIC_DESCRIPTION_MAX_LENGTH = 500
+/**
+ * Highest topic `sortOrder`. A new topic goes after the last one, so without a
+ * bound one large value would push every later topic past what a number holds
+ * exactly. A topic created after one at the bound shares it; ties sort by name.
+ */
+export const QUERY_TOPIC_SORT_ORDER_MAX = 1_000_000
 
 /** The stored spelling of a topic name: trimmed, internal whitespace collapsed. */
 export function normalizeQueryTopicName(name: string): string {
@@ -74,6 +80,11 @@ export const queryTopicNameSchema = z.string()
   })
 
 /** A description as a caller sends it; the writer stores it trimmed, and blank as none. */
+/** A topic's position in topic lists: a whole number from 0 to {@link QUERY_TOPIC_SORT_ORDER_MAX}. */
+export const queryTopicSortOrderSchema = z.number().int()
+  .min(0, `Topic sortOrder must be between 0 and ${QUERY_TOPIC_SORT_ORDER_MAX}`)
+  .max(QUERY_TOPIC_SORT_ORDER_MAX, `Topic sortOrder must be between 0 and ${QUERY_TOPIC_SORT_ORDER_MAX}`)
+
 export const queryTopicDescriptionSchema = z.string().refine(
   value => value.trim().length <= QUERY_TOPIC_DESCRIPTION_MAX_LENGTH,
   `Topic description must be at most ${QUERY_TOPIC_DESCRIPTION_MAX_LENGTH} characters`,
@@ -116,7 +127,7 @@ export const queryTopicUpdateRequestSchema = z.object({
   name: queryTopicNameSchema.optional(),
   /** `null` or a blank string clears the description. */
   description: queryTopicDescriptionSchema.nullable().optional(),
-  sortOrder: z.number().int().min(0).optional(),
+  sortOrder: queryTopicSortOrderSchema.optional(),
 }).refine(body => body.name !== undefined || body.description !== undefined || body.sortOrder !== undefined, {
   message: 'Provide at least one of "name", "description" or "sortOrder"',
 })

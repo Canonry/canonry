@@ -1,5 +1,5 @@
 import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
-import { queryTopicDescriptionSchema, queryTopicNameSchema } from '@canonry/canonry-contracts'
+import { queryTopicDescriptionSchema, queryTopicNameSchema, queryTopicSortOrderSchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
@@ -1000,7 +1000,7 @@ const topicsUpdateInputSchema = z.object({
   topic: topicRefSchema,
   name: queryTopicNameSchema.optional().describe('New name.'),
   description: queryTopicDescriptionSchema.nullable().optional().describe('New description; null or blank clears it.'),
-  sortOrder: z.number().int().min(0).optional().describe('Position in topic lists (ascending).'),
+  sortOrder: queryTopicSortOrderSchema.optional().describe('Position in topic lists (ascending, 0 to 1000000; ties sort by name).'),
 })
 const topicsDeleteInputSchema = z.object({ project: projectNameSchema, topic: topicRefSchema })
 const topicsAssignInputSchema = z.object({

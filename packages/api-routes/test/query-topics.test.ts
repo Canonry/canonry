@@ -19,7 +19,7 @@ import {
   runs,
   schedules,
 } from '@canonry/canonry-db'
-import { canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, type ApplyPreviewDto, type ProjectConfigExport, type QueryTopicListDto } from '@canonry/canonry-contracts'
+import { canonicalMeasurementPlanJson, canonicalMeasurementPlanV2Json, compileMeasurementPlan, QUERY_TOPIC_SORT_ORDER_MAX, type ApplyPreviewDto, type ProjectConfigExport, type QueryTopicListDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -161,6 +161,24 @@ describe('query topic routes', () => {
     expect((await call(app, 'PATCH', '/projects/dental/topics/Urgent', {})).status).toBe(400)
     expect((await call(app, 'PATCH', '/projects/dental/topics/Urgent', { name: 'Unassigned' })).status).toBe(400)
     expect((await call(app, 'PATCH', '/projects/dental/topics/Nope', { name: 'X' })).status).toBe(404)
+  })
+
+  it('bounds sortOrder, and a topic created after one at the bound shares it instead of overflowing', async () => {
+    const { app, db } = buildApp()
+    seedProject(db, 'dental', TEXTS)
+    await call(app, 'POST', '/projects/dental/topics', { name: 'Cosmetic' })
+    for (const sortOrder of [QUERY_TOPIC_SORT_ORDER_MAX + 1, Number.MAX_SAFE_INTEGER]) {
+      const refused = await call(app, 'PATCH', '/projects/dental/topics/Cosmetic', { sortOrder })
+      expect(refused.status, String(sortOrder)).toBe(400)
+      expect(refused.body).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    }
+    expect((await call(app, 'PATCH', '/projects/dental/topics/Cosmetic', { sortOrder: QUERY_TOPIC_SORT_ORDER_MAX })).status).toBe(200)
+    const next = await call(app, 'POST', '/projects/dental/topics', { name: 'Urgent' })
+    expect(next.status).toBe(201)
+    expect(next.body).toMatchObject({ name: 'Urgent', sortOrder: QUERY_TOPIC_SORT_ORDER_MAX })
+    // A tie orders by name.
+    expect((await topicList(app, 'dental')).topics.map(topic => [topic.name, topic.sortOrder]))
+      .toEqual([['Cosmetic', QUERY_TOPIC_SORT_ORDER_MAX], ['Urgent', QUERY_TOPIC_SORT_ORDER_MAX]])
   })
 
   it('deletes a topic: its queries return to Unassigned and no query row or answer is touched', async () => {
