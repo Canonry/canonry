@@ -137,6 +137,16 @@ const TELEMETRY_ERROR_CODES = new Set([
   'BING_REQUEST_INDEXING_INCOMPLETE',
   'GOOGLE_SUBMIT_SITEMAP_INCOMPLETE',
   'WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE',
+  // The other ways such commands end short: `overview --all` could not read
+  // every project, sitemap submission stopped between batches, `google
+  // request-indexing --wait` ran out of time before Google confirmed, and
+  // `wordpress schema deploy` could not use its profile file. Each is named so
+  // it is not filed as CLI_ERROR (test/cli-telemetry.test.ts keeps every code
+  // these commands throw on this list).
+  'OVERVIEW_INCOMPLETE',
+  'GOOGLE_SITEMAP_SUBMISSION_PARTIAL',
+  'GOOGLE_INDEXING_CONFIRMATION_TIMEOUT',
+  'INVALID_PROFILE',
   'API_ERROR',
   'CLI_ERROR',
   'CLI_USAGE_ERROR',
