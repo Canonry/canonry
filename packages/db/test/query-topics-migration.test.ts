@@ -66,6 +66,20 @@ describe('query topics (v226)', () => {
     expect(() => db.insert(queryTopicMembers).values({ projectId: 'p1', queryKey: 'best therapist near me', topicId: 't4', createdAt: NOW }).run()).toThrow(/UNIQUE|PRIMARY/)
   })
 
+  it('refuses a member that points at another project\'s topic', () => {
+    const db = tempDb()
+    insertLegacyProject(db, { id: 'p1', createdAt: NOW })
+    insertLegacyProject(db, { id: 'p2', name: 'second', createdAt: NOW })
+    addTopic(db, 't1', 'p1', 'Mental health')
+    // The topic and the member must belong to one project.
+    expect(() => db.insert(queryTopicMembers).values({ projectId: 'p2', queryKey: 'best therapist near me', topicId: 't1', createdAt: NOW }).run())
+      .toThrow(/FOREIGN KEY/)
+    expect(db.select().from(queryTopicMembers).all()).toEqual([])
+    db.insert(queryTopicMembers).values({ projectId: 'p1', queryKey: 'best therapist near me', topicId: 't1', createdAt: NOW }).run()
+    expect(db.select({ projectId: queryTopicMembers.projectId, topicId: queryTopicMembers.topicId }).from(queryTopicMembers).all())
+      .toEqual([{ projectId: 'p1', topicId: 't1' }])
+  })
+
   it('deletes a topic\'s members with it, and a project\'s topics and members with the project', () => {
     const db = tempDb()
     insertLegacyProject(db, { id: 'p1', createdAt: NOW })

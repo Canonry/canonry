@@ -100,6 +100,8 @@ export const queryTopics = sqliteTable('query_topics', {
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_query_topics_project_name').on(table.projectId, table.nameKey),
+  // Lets `query_topic_members` require that a member's topic is its own project's.
+  uniqueIndex('idx_query_topics_project_id').on(table.projectId, table.id),
 ])
 
 /**
@@ -107,16 +109,22 @@ export const queryTopics = sqliteTable('query_topics', {
  * `normalizeQueryText(query)`, the identity `query_basket_versions` uses, not
  * by the query row, so a query removed and added again keeps its topic and no
  * topic write ever touches a `queries` row. Deleting a topic deletes its rows
- * here, which returns its queries to Unassigned; no answer is touched.
+ * here, which returns its queries to Unassigned; no answer is touched. The
+ * composite key makes a member pointing at another project's topic impossible.
  */
 export const queryTopicMembers = sqliteTable('query_topic_members', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   queryKey: text('query_key').notNull(),
-  topicId: text('topic_id').notNull().references(() => queryTopics.id, { onDelete: 'cascade' }),
+  topicId: text('topic_id').notNull(),
   createdAt: text('created_at').notNull(),
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.queryKey] }),
   index('idx_query_topic_members_topic').on(table.topicId),
+  foreignKey({
+    name: 'query_topic_members_project_topic_fk',
+    columns: [table.projectId, table.topicId],
+    foreignColumns: [queryTopics.projectId, queryTopics.id],
+  }).onDelete('cascade'),
 ])
 
 export const competitors = sqliteTable('competitors', {
