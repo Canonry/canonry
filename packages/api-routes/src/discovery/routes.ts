@@ -642,6 +642,8 @@ export async function discoveryRoutes(app: FastifyInstance, opts: DiscoveryRoute
     const promotedQueries: string[] = []
     const skippedQueries: string[] = []
     for (const query of Array.from(candidateQueries).sort()) {
+      // A blank probe text names no query, so it is never stored.
+      if (!query.trim()) continue
       if (existingQueries.has(normalizeQueryText(query))) {
         skippedQueries.push(query)
       } else {
