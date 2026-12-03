@@ -457,7 +457,7 @@ cnry analytics <project> --feature metrics     # mention + citation rate trends 
 cnry analytics <project> --feature gaps        # brand gap analysis — mention buckets (mentionedQueries[]/mentionGap[]/notMentioned[]) primary, cited buckets (cited[]/gap[]/uncited[], plus citationNotMeasured[] for queries whose engines return no sources) secondary
 cnry analytics <project> --feature sources     # source breakdown by category
 cnry analytics <project> --window 7d           # time window: 7d, 30d, 90d, all
-cnry analytics <project> --feature metrics --topic "Mental health"   # the trend for one topic's current queries (Simple projects)
+cnry analytics <project> --feature metrics --topic "Mental health" --query-class non-brand   # one topic's trend over its current non-brand queries (Simple projects); without --query-class a topic holding a branded query pools both
 cnry analytics <project> --feature metrics --query-class non-brand  # branded|non-brand answers only (metrics and sources); omitted = all, which pools both
 cnry organic-evidence <project> --period 90 --format json  # reconcile stored Search Console, GA4, and server traffic evidence
 ```
