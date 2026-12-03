@@ -525,6 +525,28 @@ describe('wordpress client', () => {
     expect(result.results.find(entry => entry.slug === 'ok')).not.toHaveProperty('code')
   })
 
+  it('codes a failed page with the host\'s own mapping for the errors its fetch throws', async () => {
+    class HostRefusal extends Error {}
+    const seen: unknown[] = []
+    const result = await deploySchemaFromProfile({
+      ...createConnection(),
+      fetchImpl: async (url) => {
+        if (url.includes('slug=refused')) throw new HostRefusal('refused by the host')
+        throw new Error('socket hang up')
+      },
+      itemErrorCode: (error) => {
+        seen.push(error)
+        return error instanceof HostRefusal ? 'VALIDATION_ERROR' : 'PROVIDER_ERROR'
+      },
+    }, { business: { name: 'Acme', url: 'https://example.com' }, pages: { refused: ['Organization'], reset: ['Organization'] } })
+
+    expect(result.results.map(entry => [entry.slug, entry.status, entry.code, entry.error])).toEqual([
+      ['refused', 'failed', 'VALIDATION_ERROR', 'refused by the host'],
+      ['reset', 'failed', 'PROVIDER_ERROR', 'socket hang up'],
+    ])
+    expect(seen).toHaveLength(2)
+  })
+
   it('paginates listActivePlugins across multiple pages', async () => {
     const requestedUrls: string[] = []
     globalThis.fetch = async (input: string | URL | Request) => {

@@ -989,7 +989,7 @@ export async function deploySchema(
       slug,
       status: 'failed',
       error: describeError(error),
-      code: batchItemErrorCode(error),
+      code: (connection.itemErrorCode ?? batchItemErrorCode)(error),
     }
   }
 }
