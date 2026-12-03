@@ -15,6 +15,19 @@ const mockPropertyEvidence = vi.fn()
 const mockOverview = vi.fn()
 const mockCommitQueryTracking = vi.fn()
 const mockResultsExport = vi.fn()
+const mockListProjects = vi.fn()
+const mockSearchProject = vi.fn()
+const agentClient = {
+  listAgentProviders: vi.fn(),
+  listAgentConversations: vi.fn(),
+  getAgentConversation: vi.fn(),
+  createAgentConversation: vi.fn(),
+  listAgentMemory: vi.fn(),
+  setAgentMemory: vi.fn(),
+  forgetAgentMemory: vi.fn(),
+  getAgentTranscript: vi.fn(),
+  resetAgentTranscript: vi.fn(),
+}
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
@@ -27,10 +40,20 @@ vi.mock('../src/client.js', () => ({
     getMeasurementOverview: mockOverview,
     commitQueryTracking: mockCommitQueryTracking,
     downloadResultsExport: mockResultsExport,
+    listProjects: mockListProjects,
+    searchProject: mockSearchProject,
+    ...agentClient,
   }),
 }))
 
 const { runCli } = await import('../src/cli.js')
+const { CliError } = await import('../src/cli-error.js')
+const { buildCliCatalog } = await import('../src/cli-catalog.js')
+const { REGISTERED_CLI_COMMANDS } = await import('../src/cli-commands.js')
+
+const FIELDS_NOT_APPLIED = {
+  notice: { code: 'FIELDS_NOT_APPLIED', message: '--fields was not applied: this command printed no JSON document or JSONL record to trim' },
+}
 
 const runRows = [
   { id: 'run-1', status: 'completed', kind: 'answer-visibility', trigger: 'manual', createdAt: '2026-11-30T00:00:00.000Z' },
@@ -224,6 +247,40 @@ describe('--fields on list commands', () => {
     }
   })
 
+  it('prints an empty project list as a JSON list it can trim, with no notice', async () => {
+    mockListProjects.mockResolvedValue([])
+    const result = await cli(['overview', '--all', '--fields', 'project'])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toEqual(['[]'])
+    expect(result.stderr).toBe('')
+  })
+
+  it('reads nothing after -- as --fields, the way the command reads its arguments', async () => {
+    const hits = { query: '--fields', totalHits: 0, truncated: false, hits: [] }
+    mockSearchProject.mockResolvedValue(hits)
+    const result = await cli(['search', 'demo', '--', '--fields'])
+    expect(result.exitCode).toBe(0)
+    expect(mockSearchProject).toHaveBeenCalledWith('demo', { q: '--fields', limit: undefined })
+    expect(result.stdout.map(line => JSON.parse(line))).toEqual([hits])
+    expect(result.stderr).toBe('')
+  })
+
+  it('keeps help in its line form under CANONRY_FORMAT=jsonl, one trimmed line per command', async () => {
+    process.env.CANONRY_FORMAT = 'jsonl'
+    const result = await cli(['help', '--fields', 'root'])
+    expect(result.exitCode).toBe(0)
+    const catalog = buildCliCatalog(REGISTERED_CLI_COMMANDS)
+    expect(result.stdout.map(line => JSON.parse(line))).toEqual(catalog.groups.flatMap(group => group.commands.map(() => ({ root: group.root }))))
+  })
+
+  it('prints what it cannot trim whole, such as an export sent to stdout, and says so on stderr', async () => {
+    mockResultsExport.mockResolvedValue({ filename: 'results.json', content: '{"observations":[]}' })
+    const result = await cli(['results', 'export', 'demo', '--output', '-', '--fields', 'observations'])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toEqual(['{"observations":[]}'])
+    expect(JSON.parse(result.stderr)).toEqual(FIELDS_NOT_APPLIED)
+  })
+
   it('refuses a field no run has, lists the fields that exist, and prints nothing', async () => {
     const result = await cli(['runs', 'demo', '--fields', 'id,stauts'])
     expect(result.exitCode).toBe(1)
@@ -235,5 +292,41 @@ describe('--fields on list commands', () => {
         details: { option: 'fields', field: 'stauts', available: ['createdAt', 'error', 'id', 'kind', 'status', 'trigger'] },
       },
     })
+  })
+})
+
+describe('agent commands report a failed call through the CLI', () => {
+  const exitCodeBefore = process.exitCode
+  beforeEach(() => {
+    vi.clearAllMocks()
+    delete process.env.CANONRY_FORMAT
+    Object.defineProperty(process.stdout, 'isTTY', { value: undefined, configurable: true, writable: true })
+  })
+  afterEach(() => {
+    process.exitCode = exitCodeBefore
+    if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY)
+    else delete (process.stdout as { isTTY?: boolean }).isTTY
+  })
+
+  // A handler that printed its own error and returned left runCli reporting
+  // success: exit 0, a FIELDS_NOT_APPLIED notice after the error, telemetry
+  // counting a success and the setup nudge printed.
+  it.each([
+    [['agent', 'providers', 'demo', '--fields', 'providers.id'], 'listAgentProviders'],
+    [['agent', 'conversations', 'list', 'demo', '--fields', 'conversations.id'], 'listAgentConversations'],
+    [['agent', 'conversations', 'show', 'demo', '--id', 'c1', '--fields', 'messages'], 'getAgentConversation'],
+    [['agent', 'memory', 'list', 'demo', '--fields', 'entries.key'], 'listAgentMemory'],
+    [['agent', 'transcript', 'demo', '--fields', 'messages'], 'getAgentTranscript'],
+    [['agent', 'conversations', 'new', 'demo'], 'createAgentConversation'],
+    [['agent', 'memory', 'set', 'demo', '--key', 'icp', '--value', 'agencies'], 'setAgentMemory'],
+    [['agent', 'memory', 'forget', 'demo', '--key', 'icp'], 'forgetAgentMemory'],
+    [['agent', 'reset', 'demo'], 'resetAgentTranscript'],
+  ] as const)('%j exits 1 with the one JSON error', async (args, method) => {
+    agentClient[method].mockRejectedValue(new CliError({ code: 'FORBIDDEN', message: 'forbidden', exitCode: 1 }))
+    const result = await cli([...args])
+    expect(agentClient[method]).toHaveBeenCalledTimes(1)
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toEqual([])
+    expect(result.stderr).toBe('{"error":{"code":"FORBIDDEN","message":"forbidden"}}')
   })
 })

@@ -4,7 +4,6 @@ import { dispatchRegisteredCommand, type CliCommandSpec } from '../src/cli-dispa
 import { CliError } from '../src/cli-error.js'
 import { resolveCliFormat, resolveFieldSelection } from '../src/cli-format.js'
 import { emitJsonl, emitJsonlPage, printJson, printJsonLine, withFieldSelection } from '../src/cli-output.js'
-import { FIELDS_NOT_APPLIED_NOTICE } from '../src/cli.js'
 import { invokeCli } from './cli-test-utils.js'
 
 // `--fields` trims JSON output to the paths an agent asks for, so a list read
@@ -242,6 +241,25 @@ describe('runCli --fields', () => {
     expect(result.stderr).toContain('--fields selects JSON fields, so it needs --format json or jsonl, not text')
   })
 
+  it('reads --format and --fields as the command will: the last value wins', async () => {
+    setStdoutTTY(undefined)
+    const textLast = await invokeCli(['skills', 'list', '--format', 'json', '--format', 'text', '--fields', 'skills.name'])
+    expect(textLast.exitCode).toBe(1)
+    expect(textLast.stdout).toBe('')
+    expect(textLast.stderr).toContain('--fields selects JSON fields, so it needs --format json or jsonl, not text')
+
+    const jsonLast = await invokeCli(['skills', 'list', '--format', 'text', '--format', 'json', '--fields', 'skills.description', '--fields', 'skills.name'])
+    expect(jsonLast.exitCode).toBeUndefined()
+    expect(Object.keys((JSON.parse(jsonLast.stdout) as { skills: object[] }).skills[0]!)).toEqual(['name'])
+  })
+
+  it('takes --fields=<paths> before the command', async () => {
+    setStdoutTTY(undefined)
+    const result = await invokeCli(['--fields=skills.name', 'skills', 'list'])
+    expect(result.exitCode).toBeUndefined()
+    expect(Object.keys((JSON.parse(result.stdout) as { skills: object[] }).skills[0]!)).toEqual(['name'])
+  })
+
   it.each([['help'], ['--help']])('trims the help catalog from %s, which is JSON under --fields', async (help) => {
     setStdoutTTY(undefined)
     const result = await invokeCli([help, '--fields', 'groups.root'])
@@ -257,7 +275,8 @@ describe('runCli --fields', () => {
     const result = await invokeCli(['--version', '--fields', 'version'])
     expect(result.exitCode).toBeUndefined()
     expect(result.stdout).toMatch(/^\d+\.\d+\.\d+/)
-    expect(result.stderr.trim()).toBe(FIELDS_NOT_APPLIED_NOTICE.trim())
-    expect(JSON.parse(result.stderr)).toMatchObject({ notice: { code: 'FIELDS_NOT_APPLIED' } })
+    expect(JSON.parse(result.stderr)).toEqual({
+      notice: { code: 'FIELDS_NOT_APPLIED', message: '--fields was not applied: this command printed no JSON document or JSONL record to trim' },
+    })
   })
 })

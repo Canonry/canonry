@@ -122,23 +122,18 @@ export function versionFlagPassed(args: readonly string[]): boolean {
   return globalFlagPassed(args, 'version', 'v')
 }
 
-/** Whether an argument list passes `--fields`, with or without a value. */
-export function fieldsRequested(args: readonly string[]): boolean {
-  return args.some(arg => arg === '--fields' || arg.startsWith('--fields='))
-}
-
 const FIELDS_USAGE = 'cnry <command> --fields id,status or --fields rows.query'
 
 /**
- * The field paths `--fields` asks for, or undefined without the flag. It
- * selects JSON fields, so an explicit `--format` other than json or jsonl is
- * refused rather than ignored.
+ * The field paths `--fields` asks for, or undefined without the flag, read as
+ * the command's parseArgs reads it (`readGlobalOption`): the last value wins
+ * and nothing after `--` counts. It selects JSON fields, so an explicit
+ * `--format` other than json or jsonl is refused rather than ignored.
  */
 export function resolveFieldSelection(args: readonly string[], formatFlag: string | undefined): FieldPath[] | undefined {
-  if (!fieldsRequested(args)) return undefined
-  const index = args.indexOf('--fields')
-  const raw = index !== -1 ? args[index + 1] : args.find(arg => arg.startsWith('--fields='))?.slice('--fields='.length)
-  if (raw === undefined || raw.startsWith('--')) {
+  const raw = readGlobalOption(args, 'fields')
+  if (raw === undefined) return undefined
+  if (raw === null) {
     throw usageError('Error: --fields needs a comma-separated list of fields, like --fields id,status', {
       message: '--fields needs a comma-separated list of fields, like --fields id,status',
       details: { option: 'fields', usage: FIELDS_USAGE },

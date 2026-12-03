@@ -14,9 +14,9 @@ import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
 // `measurement-plan advanced` runs many operations under one command, so its
 // access is resolved per call. Each operation's declared access must be the
 // most any client call it makes does, by the API's classification of the
-// route that call sends. The lists mirror runAdvancedMeasurementOperation and,
-// for draft-action, runMeasurementDraftAction; a source check below keeps
-// them complete.
+// route that call sends. Each list mirrors that operation's case in
+// runAdvancedMeasurementOperation (draft-action's, runMeasurementDraftAction);
+// a source check below holds every list to its case.
 const CLIENT_CALLS: Readonly<Record<AdvancedMeasurementOperation, readonly string[]>> = {
   'visibility': ['getVisibilityReport'],
   'query-workspace': ['getQueryTrackingWorkspace'],
@@ -77,13 +77,31 @@ const CLIENT_CALLS: Readonly<Record<AdvancedMeasurementOperation, readonly strin
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
 
-/** The `client.<method>(` names called inside one exported function's body. */
-function clientCallsIn(file: string, functionName: string): string[] {
+/** The source of one top-level function, from its declaration to its closing brace. */
+function functionSource(file: string, functionName: string): string {
   const source = fs.readFileSync(path.join(SRC, file), 'utf-8')
   const start = source.search(new RegExp(`export (async )?function ${functionName}\\(`))
   expect(start, `${functionName} in ${file}`).toBeGreaterThanOrEqual(0)
-  const end = source.indexOf('\n}\n', start)
-  return [...source.slice(start, end).matchAll(/client\.([A-Za-z]+)\(/g)].map(match => match[1]!)
+  return source.slice(start, source.indexOf('\n}\n', start))
+}
+
+/** The `client.<method>(` names called in a piece of source, sorted, once each. */
+function clientCalls(source: string): string[] {
+  return [...new Set([...source.matchAll(/\bclient\.([\w$]+)\(/g)].map(match => match[1]!))].sort()
+}
+
+/** The client calls of each `case '<operation>':` in runAdvancedMeasurementOperation; draft-action makes runMeasurementDraftAction's. */
+function clientCallsByOperation(): Record<string, string[]> {
+  const body = functionSource('commands/measurement-plan.ts', 'runAdvancedMeasurementOperation')
+  const draftActionCalls = clientCalls(functionSource('measurement-draft-actions.ts', 'runMeasurementDraftAction'))
+  const cases = [...body.matchAll(/\bcase '([a-z-]+)':/g)]
+  const byOperation: Record<string, string[]> = {}
+  cases.forEach((match, index) => {
+    const segment = body.slice(match.index, cases[index + 1]?.index ?? body.length)
+    const calls = clientCalls(segment)
+    byOperation[match[1]!] = segment.includes('runMeasurementDraftAction(') ? [...new Set([...calls, ...draftActionCalls])].sort() : calls
+  })
+  return byOperation
 }
 
 /** The route each client method sends, classified the way the client and server classify it. */
@@ -104,13 +122,9 @@ describe('measurement-plan advanced access per operation', () => {
     vi.restoreAllMocks()
   })
 
-  it('lists every client call the Advanced operations make', () => {
-    const listed = new Set(Object.values(CLIENT_CALLS).flat())
-    const called = new Set([
-      ...clientCallsIn('commands/measurement-plan.ts', 'runAdvancedMeasurementOperation'),
-      ...clientCallsIn('measurement-draft-actions.ts', 'runMeasurementDraftAction'),
-    ])
-    expect([...called].sort()).toEqual([...listed].sort())
+  it('lists the client calls each Advanced operation makes, under that operation', () => {
+    const listed = Object.fromEntries(Object.entries(CLIENT_CALLS).map(([operation, calls]) => [operation, [...calls].sort()]))
+    expect(clientCallsByOperation()).toEqual(listed)
     expect(Object.keys(CLIENT_CALLS).sort()).toEqual([...ADVANCED_MEASUREMENT_OPERATIONS].sort())
   })
 

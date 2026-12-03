@@ -14,19 +14,73 @@ export type FieldPath = readonly string[]
 /**
  * Fields that say whether a list is complete or how to get the next page,
  * as the DTOs name them. A trimmed page keeps them, so it can never read as
- * the whole list.
+ * the whole list. A DTO key that reads like one (a total, a cut flag, a
+ * cursor) must be listed here or named as something else in
+ * `test/field-selection.test.ts`, which reads every key in this package.
  */
 export const LIST_COMPLETENESS_KEYS: readonly string[] = [
+  // How far a page reaches and where the next one starts.
   'total',
   'totalMatching',
   'totalRows',
   'totalEstimate',
+  'totalPages',
   'returned',
-  'truncated',
-  'rowsCapped',
+  'offset',
   'nextCursor',
   'nextOffset',
   'nextPageToken',
+  'nextAttemptCursor',
+  'attemptCount',
+  // Whether a list was cut, or how much of it was left out.
+  'truncated',
+  'rowsCapped',
+  'sampled',
+  'detailsOmitted',
+  'omittedNodes',
+  'omittedEdges',
+  'omittedFindings',
+  'truncatedDomainCount',
+  'truncatedCitedSlots',
+  'candidatesTruncated',
+  'examplesTruncated',
+  'excerptsTruncated',
+  'inboundTruncated',
+  'outboundTruncated',
+  'marketsTruncated',
+  'providersTruncated',
+  'questionsTruncated',
+  'recommendationsTruncated',
+  'recommendedInsteadTruncated',
+  'resultsTruncated',
+  'sourcesTruncated',
+  // The full size of one named list, beside the part returned.
+  'candidatesTotal',
+  'citedDomainsTotal',
+  'domainTotal',
+  'eventTotal',
+  'excludedTotal',
+  'matchingMonthDayTotal',
+  'namedInsteadInAnswerTextTotal',
+  'namedInsteadTotal',
+  'observedNamesTotal',
+  'providerTotal',
+  'questionTotal',
+  'recommendedInsteadTotal',
+  'totalAccessible',
+  'totalAgents',
+  'totalCandidates',
+  'totalDates',
+  'totalEdges',
+  'totalEvents',
+  'totalGroups',
+  'totalHits',
+  'totalJourneys',
+  'totalMarkets',
+  'totalNodes',
+  'totalProperties',
+  'totalVisitors',
+  'totalVisits',
 ]
 
 export class FieldSelectionError extends Error {
@@ -62,8 +116,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function hasKey(value: Record<string, unknown>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key)
+/**
+ * Whether `key` is a field of the printed JSON: an own property whose value is
+ * not undefined. JSON.stringify drops an undefined value, so a key spread in
+ * as `{ window: opts.window }` with no window never prints and cannot be
+ * selected.
+ */
+function hasField(value: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key) && value[key] !== undefined
+}
+
+/** The fields of an object as they print, in key order. */
+function fieldsOf(value: Record<string, unknown>): string[] {
+  return Object.keys(value).filter(key => value[key] !== undefined)
 }
 
 /** The objects one path segment is looked up on: arrays open into their elements. */
@@ -96,11 +161,10 @@ function firstScalarIn(values: readonly unknown[]): string | number | boolean | 
  * optional fields. A level that holds only an empty list or null cannot be
  * checked with no schema, so the path passes; a level that holds only
  * strings, numbers or booleans has no fields, so a path into it is refused.
- * Paths that start with an `exempt` key are not checked.
+ * A key whose value is undefined does not print, so it is not a field.
  */
-export function assertFieldPaths(value: unknown, paths: readonly FieldPath[], options: { exempt?: readonly string[] } = {}): void {
+export function assertFieldPaths(value: unknown, paths: readonly FieldPath[]): void {
   for (const path of paths) {
-    if (options.exempt?.includes(path[0]!)) continue
     let level: unknown[] = [value]
     for (let depth = 0; depth < path.length; depth++) {
       const objects = objectsIn(level)
@@ -112,9 +176,9 @@ export function assertFieldPaths(value: unknown, paths: readonly FieldPath[], op
         throw new FieldSelectionError(field, [], `Unknown field "${field}": ${holder} is a ${typeof scalar}, which has no fields`)
       }
       const key = path[depth]!
-      const holders = objects.filter(object => hasKey(object, key))
+      const holders = objects.filter(object => hasField(object, key))
       if (holders.length === 0) {
-        const available = [...new Set(objects.flatMap(object => Object.keys(object)))].sort()
+        const available = [...new Set(objects.flatMap(fieldsOf))].sort()
         const field = path.slice(0, depth + 1).join('.')
         const where = depth === 0 ? 'Fields' : `Fields under ${path.slice(0, depth).join('.')}`
         throw new FieldSelectionError(field, available, `Unknown field "${field}". ${where}: ${available.join(', ') || 'none'}`)
@@ -135,7 +199,7 @@ export function assertPageFieldPaths(header: Record<string, unknown>, rows: read
     assertFieldPaths([header, ...rows], paths)
     return
   }
-  assertFieldPaths(header, paths.filter(path => hasKey(header, path[0]!)))
+  assertFieldPaths(header, paths.filter(path => hasField(header, path[0]!)))
 }
 
 /** Selected paths as a tree; `true` marks a path's last segment, which keeps the whole value. */
@@ -162,7 +226,7 @@ function buildTree(paths: readonly FieldPath[]): FieldTree {
 }
 
 /** The keys that point at the next page; an object of scalars holding one describes a page. */
-const NEXT_PAGE_KEYS: readonly string[] = ['nextCursor', 'nextOffset', 'nextPageToken']
+const NEXT_PAGE_KEYS: readonly string[] = ['nextCursor', 'nextOffset', 'nextPageToken', 'nextAttemptCursor']
 
 /**
  * A page record beside the list it pages, such as `eventRows: { total,
@@ -171,7 +235,7 @@ const NEXT_PAGE_KEYS: readonly string[] = ['nextCursor', 'nextOffset', 'nextPage
  */
 function isPageRecord(value: unknown): boolean {
   return isRecord(value)
-    && NEXT_PAGE_KEYS.some(key => hasKey(value, key))
+    && NEXT_PAGE_KEYS.some(key => hasField(value, key))
     && Object.values(value).every(entry => entry === null || typeof entry !== 'object')
 }
 
@@ -188,7 +252,7 @@ function pickTree(value: unknown, tree: FieldTree, keep: readonly string[] | und
   const entries: Array<[string, unknown]> = []
   let holdsSelectedList = false
   for (const [key, child] of tree) {
-    if (!hasKey(value, key)) continue
+    if (!hasField(value, key)) continue
     if (Array.isArray(value[key])) holdsSelectedList = true
     entries.push([key, child === true ? value[key] : pickTree(value[key], child, keep, false)])
   }
@@ -196,7 +260,7 @@ function pickTree(value: unknown, tree: FieldTree, keep: readonly string[] | und
     const picked = new Set(entries.map(([key]) => key))
     const pageKeys = top ? keep : LIST_COMPLETENESS_KEYS
     for (const key of pageKeys) {
-      if (hasKey(value, key) && !picked.has(key)) {
+      if (hasField(value, key) && !picked.has(key)) {
         entries.push([key, value[key]])
         picked.add(key)
       }

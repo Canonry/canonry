@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   assertFieldPaths,
@@ -191,9 +194,34 @@ describe('assertFieldPaths', () => {
     expect(() => assertFieldPaths({ rows: [] }, parseFieldSelection('row.query'))).toThrow('Unknown field "row". Fields: rows')
   })
 
-  it('skips paths that start with an exempt key', () => {
-    expect(() => assertFieldPaths([{ url: 'https://example.com/' }], parseFieldSelection('url,kind,nextCursor'), { exempt: ['kind', 'nextCursor'] })).not.toThrow()
-    expect(() => assertFieldPaths([{ url: 'https://example.com/' }], parseFieldSelection('url,kind'))).toThrow('Unknown field "kind"')
+})
+
+describe('a key whose value is undefined, which never prints', () => {
+  // A command that spreads an unset option, `{ window: opts.window, ...row }`,
+  // holds the key with no value; JSON.stringify drops it.
+  const rows = [{ project: 'demo', window: undefined, startDate: undefined, sessions: 12 }]
+
+  it('is not a field: selecting it is refused, and the fields listed are the ones that print', () => {
+    let error: unknown
+    try {
+      assertFieldPaths(rows, parseFieldSelection('window'))
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(FieldSelectionError)
+    expect(error).toMatchObject({ field: 'window', available: ['project', 'sessions'], message: 'Unknown field "window". Fields: project, sessions' })
+    expect(() => assertFieldPaths(rows, parseFieldSelection('sesions'))).toThrow('Unknown field "sesions". Fields: project, sessions')
+  })
+
+  it('counts on a JSONL header only when it has a value', () => {
+    const header = { kind: 'ga-header', window: undefined, total: 1 }
+    expect(() => assertPageFieldPaths(header, rows, parseFieldSelection('window'))).toThrow('Unknown field "window". Fields: kind, project, sessions, total')
+  })
+
+  it('is never picked or kept as page context', () => {
+    const envelope = { rows: [{ id: 'a', note: undefined }], total: undefined, nextCursor: 'next' }
+    const picked = pickFields(envelope, parseFieldSelection('rows.id,rows.note'), { keep: LIST_COMPLETENESS_KEYS })
+    expect(picked).toStrictEqual({ rows: [{ id: 'a' }], nextCursor: 'next' })
   })
 })
 
@@ -217,6 +245,113 @@ describe('paging fields a trimmed envelope keeps', () => {
   it.each(['nextPageToken', 'totalEstimate', 'returned', 'nextCursor', 'truncated'])('keeps %s when present', key => {
     const envelope = { posts: [{ name: 'post-1', summary: 'Open late' }], [key]: key === 'truncated' ? true : 'x' }
     expect(pickFields(envelope, parseFieldSelection('posts.name'), { keep: LIST_COMPLETENESS_KEYS })).toEqual({ posts: [{ name: 'post-1' }], [key]: envelope[key as keyof typeof envelope] })
+  })
+
+  // Each shape is a real DTO's, cut to the list and the fields that say how
+  // much of it came back. Selecting a field of the list keeps them all.
+  it.each([
+    ['a sentiment job and its attempt page', 'attempts.id', {
+      id: 'job-1', state: 'running', attempts: [{ id: 'a1', errorCode: null }], attemptCount: 120, nextAttemptCursor: 'older',
+    }, { attempts: [{ id: 'a1' }], attemptCount: 120, nextAttemptCursor: 'older' }],
+    ['an SEO run and its cut results', 'results.keyword', {
+      id: 'run-1', results: [{ keyword: 'dentist', volume: 10 }], resultsTruncated: true,
+    }, { results: [{ keyword: 'dentist' }], resultsTruncated: true }],
+    ['a portfolio summary and its cut markets', 'markets.label', {
+      markets: [{ label: 'Detroit', mentionRate: 0.4 }], totalMarkets: 48, marketsTruncated: true, totalProperties: 300, truncated: true, nextCursor: 'm2',
+    }, { markets: [{ label: 'Detroit' }], totalMarkets: 48, marketsTruncated: true, totalProperties: 300, truncated: true, nextCursor: 'm2' }],
+    ['a ranked source list cut to its limit', 'entries.domain', {
+      totalCitedSlots: 90, domainTotal: 30, entries: [{ domain: 'example.com', count: 12 }], truncatedDomainCount: 29, truncatedCitedSlots: 78,
+    }, { entries: [{ domain: 'example.com' }], domainTotal: 30, truncatedDomainCount: 29, truncatedCitedSlots: 78 }],
+    ['an offset-paged journey list', 'visitors.visitorId', {
+      project: 'demo', totalVisitors: 412, limit: 50, offset: 100, visitors: [{ visitorId: 'v1', visitCount: 3 }],
+    }, { visitors: [{ visitorId: 'v1' }], totalVisitors: 412, offset: 100 }],
+    ['an agent journey and its events', 'events.path', {
+      journey: { id: 'j1' }, totalEvents: 900, limit: 100, offset: 0, events: [{ path: '/pricing', status: 200 }],
+    }, { events: [{ path: '/pricing' }], totalEvents: 900, offset: 0 }],
+    ['a sampled link graph', 'nodes.url', {
+      totalNodes: 20000, totalEdges: 500000, totalTemplateEdges: 400000, nodes: [{ url: 'https://example.com/', depth: 0 }], omittedNodes: 19999, omittedEdges: 500000, sampled: true,
+    }, { nodes: [{ url: 'https://example.com/' }], totalNodes: 20000, totalEdges: 500000, omittedNodes: 19999, omittedEdges: 500000, sampled: true }],
+  ])('keeps the page context of %s', (_name, spec, value, expected) => {
+    expect(select(value, spec, LIST_COMPLETENESS_KEYS)).toEqual(expected)
+  })
+
+  it('keeps a nested row\'s named totals beside the list it cuts', () => {
+    const competitors = { competitors: [{ name: 'Rival', providers: ['openai'], providerTotal: 4, providersTruncated: true, questions: ['q1'], questionTotal: 9, questionsTruncated: true }], total: 1, truncated: false }
+    expect(select(competitors, 'competitors.providers', LIST_COMPLETENESS_KEYS)).toEqual({
+      competitors: [{ providers: ['openai'], providerTotal: 4, providersTruncated: true, questionTotal: 9, questionsTruncated: true }],
+      total: 1,
+      truncated: false,
+    })
+  })
+
+  it('keeps a page record that points at the next attempts', () => {
+    const value = { attempts: [{ id: 'a1', usage: 3 }], attemptPage: { returned: 1, nextAttemptCursor: 'older' } }
+    expect(select(value, 'attempts.id', LIST_COMPLETENESS_KEYS)).toEqual({ attempts: [{ id: 'a1' }], attemptPage: { returned: 1, nextAttemptCursor: 'older' } })
+  })
+})
+
+// Every key in this package's DTOs that reads like page context: a total, a
+// cut flag, an omitted count, a cursor or an offset. Each is kept by
+// LIST_COMPLETENESS_KEYS or named here as something else, with why, so a new
+// DTO cannot add a paging field that --fields drops.
+const NOT_PAGE_CONTEXT: Readonly<Record<string, string>> = {
+  answerTotal: 'a denominator: answers whose sources were checked',
+  citedTotal: 'a cited count in a metric row',
+  dedupPairsTotal: 'a discovery dedup statistic',
+  messageTruncated: 'a clipped message string, not a list',
+  pairsTotal: 'an embeddings statistic',
+  rawTruncated: 'a clipped raw provider body, not a list',
+  secondaryCategoryTotal: 'a profile completeness count',
+  shareOfCompetitiveTotal: 'a share, in percent',
+  snapshotsTotal: 'the mention share denominator',
+  totalAiReferralSessions: 'a traffic metric',
+  totalChecks: 'an agent evaluation score',
+  totalChildUrlCount: 'a per-URL count on a Bing row',
+  totalCitedSlots: 'citation volume over the whole scope; truncatedCitedSlots says what a cut left out',
+  totalComparisons: 'a snapshot summary count',
+  totalContentEdges: 'a split of totalEdges by link kind',
+  totalCount: 'a run or overview metric',
+  totalDirectSessions: 'a traffic metric',
+  totalDiscovered: 'equals the location list, which is never cut',
+  totalHosts: 'a backlink summary metric',
+  totalLinkingDomains: 'a backlink summary metric',
+  totalOrganicSessions: 'a traffic metric',
+  totalPaidSessions: 'a traffic metric',
+  totalPairs: 'the health denominator: query and provider pairs',
+  totalProviders: 'a count in a summary row',
+  totalQueries: 'a count of tracked queries',
+  totalRuns: 'a count of runs',
+  totalSelected: 'how many locations are selected',
+  totalSessions: 'a traffic metric',
+  totalTemplateEdges: 'a split of totalEdges by link kind',
+  totalUsers: 'a traffic metric',
+}
+
+const PAGE_CONTEXT_NAME = /^total$|^total[A-Z]|Total$|^next\w*(?:Cursor|Offset|PageToken)$|[Tt]runcated|[Oo]mitted|Capped$|^offset$|^returned$|^sampled$|^has(?:More|Next)/
+const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
+
+/** Every object key written in this package's source: `name:` and `name?:`, in schemas, types and literals. */
+function keysInSource(): Set<string> {
+  const keys = new Set<string>()
+  for (const file of fs.readdirSync(SRC).filter(name => name.endsWith('.ts'))) {
+    for (const match of fs.readFileSync(path.join(SRC, file), 'utf-8').matchAll(/\b([a-z_$][\w$]*)\??\s*:/gi)) keys.add(match[1]!)
+  }
+  return keys
+}
+
+describe('the keys LIST_COMPLETENESS_KEYS keeps', () => {
+  const keys = keysInSource()
+
+  it('names every DTO key that reads like page context, kept or explained', () => {
+    const unclassified = [...keys].filter(key => PAGE_CONTEXT_NAME.test(key) && !LIST_COMPLETENESS_KEYS.includes(key) && !(key in NOT_PAGE_CONTEXT)).sort()
+    expect(unclassified).toEqual([])
+  })
+
+  it('lists only keys some DTO has, once each', () => {
+    expect(LIST_COMPLETENESS_KEYS.filter(key => !keys.has(key))).toEqual([])
+    expect(Object.keys(NOT_PAGE_CONTEXT).filter(key => !keys.has(key))).toEqual([])
+    expect(new Set(LIST_COMPLETENESS_KEYS).size).toBe(LIST_COMPLETENESS_KEYS.length)
+    expect(Object.keys(NOT_PAGE_CONTEXT).filter(key => LIST_COMPLETENESS_KEYS.includes(key))).toEqual([])
   })
 })
 
