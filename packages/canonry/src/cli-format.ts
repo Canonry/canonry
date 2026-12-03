@@ -94,12 +94,26 @@ export function readGlobalOption(args: readonly string[], name: string): string 
   return value
 }
 
-/** Whether a boolean global flag is passed, read the way parseArgs will: nothing after `--` counts. */
-export function globalFlagPassed(args: readonly string[], name: string): boolean {
+/**
+ * Whether a boolean global flag is passed, by `--name` or its one-letter
+ * `-short` form, read the way parseArgs will: nothing after `--` counts.
+ */
+export function globalFlagPassed(args: readonly string[], name: string, short?: string): boolean {
   const flag = `--${name}`
+  const shortFlag = short === undefined ? undefined : `-${short}`
   for (const arg of args) {
     if (arg === '--') return false
-    if (arg === flag) return true
+    if (arg === flag || arg === shortFlag) return true
   }
   return false
+}
+
+/** `--help` or `-h` before `--`. After it, either is the command's text: `search demo -- --help` searches for `--help`. */
+export function helpFlagPassed(args: readonly string[]): boolean {
+  return globalFlagPassed(args, 'help', 'h')
+}
+
+/** `--version` or `-v` before `--`. After it, either is the command's text: `search demo -- -v` searches for `-v`. */
+export function versionFlagPassed(args: readonly string[]): boolean {
+  return globalFlagPassed(args, 'version', 'v')
 }

@@ -89,7 +89,8 @@ describe('CLI command lifecycle telemetry', () => {
 
     await expect(runCli(['wordpress', 'schema', 'deploy'])).resolves.toBe(0)
 
-    expect(mocks.showFirstRunNotice).toHaveBeenCalledOnce()
+    // The shared test setup pins CANONRY_FORMAT=text.
+    expect(mocks.showFirstRunNotice).toHaveBeenCalledExactlyOnceWith('text')
     expect(mocks.getOrCreateAnonymousId).toHaveBeenCalledOnce()
     expect(mocks.showFirstRunNotice.mock.invocationCallOrder[0])
       .toBeLessThan(mocks.getOrCreateAnonymousId.mock.invocationCallOrder[0]!)
@@ -232,6 +233,28 @@ describe('CLI command lifecycle telemetry', () => {
     expect(mocks.buildSetupState).not.toHaveBeenCalled()
     expect(mocks.showFirstRunNotice).not.toHaveBeenCalled()
     expect(mocks.getOrCreateAnonymousId).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [['status', 'demo', '--format', 'json'], 'json'],
+    [['status', 'demo', '--format', 'jsonl'], 'jsonl'],
+    [['status', 'demo', '--format', 'text'], 'text'],
+    // No flag and no CANONRY_FORMAT off a terminal: the call is JSON, and so is its notice.
+    [['status', 'demo'], 'json'],
+  ] as const)('prints the first-run notice in the call\'s format: %j', async (args, format) => {
+    mocks.isFirstRun.mockReturnValue(true)
+    mocks.dispatch.mockResolvedValueOnce(true)
+    vi.stubEnv('CANONRY_FORMAT', undefined)
+    const stdoutTTY = process.stdout.isTTY
+    process.stdout.isTTY = false
+    try {
+      await expect(runCli([...args])).resolves.toBe(0)
+    } finally {
+      process.stdout.isTTY = stdoutTTY
+      vi.unstubAllEnvs()
+    }
+
+    expect(mocks.showFirstRunNotice).toHaveBeenCalledExactlyOnceWith(format)
   })
 
   it('hands a provider-less Agent Readiness result to AI Visibility on stderr, even for JSON and with telemetry off', async () => {

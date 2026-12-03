@@ -4,7 +4,7 @@ import type { ParseArgsOptionsConfig } from 'node:util'
 import { OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 import { CliError, EXIT_USER_ERROR, type CliFormat, usageError } from './cli-error.js'
 import { resolveCliAccessForInvocation } from './cli-access.js'
-import { CLI_OUTPUT_FORMATS, isCliOutputFormat, readGlobalOption } from './cli-format.js'
+import { CLI_OUTPUT_FORMATS, helpFlagPassed, isCliOutputFormat, readGlobalOption } from './cli-format.js'
 import { withOutputFormat } from './cli-output.js'
 
 type CliValue = string | boolean | string[] | boolean[] | undefined
@@ -200,15 +200,24 @@ export function printGroupHelp(group: string, specs: readonly CliCommandSpec[], 
   console.log()
 }
 
+/** argv without its help flags. A --help or -h after `--` is the command's text and stays. */
+function withoutHelpFlags(args: readonly string[]): string[] {
+  const terminator = args.indexOf('--')
+  const options = terminator < 0 ? args : args.slice(0, terminator)
+  const rest = terminator < 0 ? [] : args.slice(terminator)
+  return [...options.filter(arg => arg !== '--help' && arg !== '-h'), ...rest]
+}
+
 export async function dispatchRegisteredCommand(
   args: readonly string[],
   fallbackFormat: CliFormat,
   specs: readonly CliCommandSpec[],
 ): Promise<boolean> {
-  // Handle `canonry <command> --help` — show contextual help
-  if (args.length >= 1 && (args.includes('--help') || args.includes('-h'))) {
+  // Handle `canonry <command> --help` — show contextual help. A --help or -h
+  // after `--` is the command's text, not a help request.
+  if (args.length >= 1 && helpFlagPassed(args)) {
     // Strip --help/-h from args for path matching
-    const argsWithoutHelp = args.filter(a => a !== '--help' && a !== '-h')
+    const argsWithoutHelp = withoutHelpFlags(args)
     const accessValue = accessFilterFromArgs(argsWithoutHelp)
     validateAccessFilter(accessValue)
 

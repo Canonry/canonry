@@ -435,9 +435,12 @@ export async function initCommand(opts?: InitOptions): Promise<ResolvedAgentLLM 
 
   // Show the first-run telemetry notice when an operator chooses interactive
   // init for provider/OAuth provisioning. It must appear before we generate
-  // the anonymousId and fire any telemetry events.
+  // the anonymousId and fire any telemetry events. A JSON init gets it as one
+  // JSON line on stderr, as every other command does, when telemetry is on:
+  // the line's code says it is.
+  if (isMachineFormat(format) && isTelemetryEnabled()) showFirstRunNotice(format)
   if (!isMachineFormat(format)) {
-    showFirstRunNotice()
+    showFirstRunNotice(format)
     console.log('\nNext: canonry serve, then open its setup to run your first Agent Readiness audit scan.')
     console.log('\nNext steps:')
     for (const line of nextSteps) {

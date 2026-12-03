@@ -16,7 +16,7 @@ import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
 import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError } from './cli-error.js'
 import { acceptedFormats, accessFilterFromArgs, dispatchRegisteredCommand, findCommandSpec } from './cli-dispatch.js'
-import { CLI_FORMAT_ENV, CLI_OUTPUT_FORMATS, globalFlagPassed, isCliOutputFormat, readGlobalOption, resolveCliFormat } from './cli-format.js'
+import { CLI_FORMAT_ENV, CLI_OUTPUT_FORMATS, globalFlagPassed, helpFlagPassed, isCliOutputFormat, readGlobalOption, resolveCliFormat, versionFlagPassed } from './cli-format.js'
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
 import { resolveCliAccess } from './cli-access.js'
@@ -72,7 +72,7 @@ function storedOnlyRequested(args: readonly string[]): boolean {
 
 function storedOnlyEarlyRefusal(args: readonly string[]): CliError | null {
   if (!storedOnlyRequested(args)) return null
-  if (args.includes('--help') || args.includes('-h') || args.includes('--version') || args.includes('-v')) return null
+  if (helpFlagPassed(args) || versionFlagPassed(args)) return null
   const spec = findCommandSpec(args, REGISTERED_CLI_COMMANDS)
   if (!spec) return null
   const access = resolveCliAccess(spec)
@@ -176,8 +176,8 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   // default format whatever that file is.
   const formatOption = readGlobalOption(args, 'format')
   const spec = findCommandSpec(args, REGISTERED_CLI_COMMANDS)
-  const printsHelpOrVersion = args.length === 0 || args[0] === 'help'
-    || args.includes('--help') || args.includes('-h') || args.includes('--version') || args.includes('-v')
+  // A --help, -h, --version or -v after `--` is the command's text, not a flag.
+  const printsHelpOrVersion = args.length === 0 || args[0] === 'help' || helpFlagPassed(args) || versionFlagPassed(args)
   const stdoutIsTTY = Boolean(process.stdout.isTTY)
   const textByDefault = printsHelpOrVersion || spec?.textByDefault === true
   let format: CliFormat
@@ -207,7 +207,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
     }
   }
 
-  if (args.includes('--version') || args.includes('-v')) {
+  if (versionFlagPassed(args)) {
     try {
       // The version prints bare whatever the format; a --format value it could not print is still refused.
       helpFormatOf(formatOption)
@@ -226,7 +226,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   }
 
   const command = args[0]!
-  const isHelpRequest = command === 'help' || args.includes('--help') || args.includes('-h')
+  const isHelpRequest = command === 'help' || helpFlagPassed(args)
   if (isHelpRequest) {
     try {
       if (!await dispatchRegisteredCommand(args, helpFormatOf(formatOption), REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
@@ -255,7 +255,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   // Skip for the `telemetry` command itself — the user may be about to disable it,
   // and we should not create an anonymousId before they get the chance to opt out.
   if (!storedOnlyMode && !isHelpRequest && command !== 'telemetry' && command !== 'init' && isTelemetryEnabled() && isFirstRun()) {
-    showFirstRunNotice()
+    showFirstRunNotice(format)
     getOrCreateAnonymousId()
   }
 
