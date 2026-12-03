@@ -129,6 +129,16 @@ export async function applyConfigs(filePaths: string[], format?: string, options
             for (const dropped of preview.competitors.droppedAliases) console.log(`  - dropped alias: ${dropped.domain} ${dropped.alias} (${dropped.reason})`)
             console.log(`  competitors: +${preview.competitors.added.length} -${preview.competitors.removed.length}`)
           }
+          // Absent on a server that predates query topics.
+          const topics = preview.topics as ApplyPreviewDto['topics'] | undefined
+          if (topics) {
+            if (!topics.managed) console.log('  topics: not managed by this file')
+            for (const name of topics.added) console.log(`  + topic: ${name}`)
+            for (const name of topics.removed) console.log(`  - topic: ${name} (its queries become Unassigned)`)
+            for (const change of topics.changed) console.log(`  ~ topic ${change.before.name}: ${previewValue(change.before)} -> ${previewValue(change.after)}`)
+            for (const move of topics.assignments) console.log(`  ~ query topic: ${move.query}: ${move.from ?? 'Unassigned'} -> ${move.to ?? 'Unassigned'}`)
+            if (topics.managed) console.log(`  topics: +${topics.added.length} -${topics.removed.length}, ${topics.assignments.length} quer${topics.assignments.length === 1 ? 'y' : 'ies'} moved`)
+          }
           if (!preview.schedule.managed) console.log('  schedule: not managed by this file')
           else console.log(`  schedule: ${preview.schedule.action}`)
           if (!preview.notifications.managed) console.log('  notifications: not managed by this file')

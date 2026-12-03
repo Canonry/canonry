@@ -10,7 +10,24 @@ import {
 import { usageError } from '../cli-error.js'
 
 const USAGE =
-  'canonry visibility-stats <project> [--since <iso>] [--until <iso>] [--month <YYYY-MM>] [--last-runs <n>] [--by-provider] [--share-of-voice] [--query-class branded|non-brand] [--format json|jsonl]'
+  'canonry visibility-stats <project> [--since <iso>] [--until <iso>] [--month <YYYY-MM>] [--last-runs <n>] [--by provider|topic] [--by-provider] [--topic <name>] [--share-of-voice] [--query-class branded|non-brand] [--format json|jsonl]'
+
+/** `--by provider|topic`; `--by-provider` stays as the older spelling of `--by provider`. */
+function parseGroupBy(by: string | undefined, byProvider: boolean): 'provider' | 'topic' | undefined {
+  if (by !== undefined && by !== 'provider' && by !== 'topic') {
+    throw usageError(`Error: --by must be "provider" or "topic" (got "${by}")\nUsage: ${USAGE}`, {
+      message: '--by must be "provider" or "topic"',
+      details: { command: 'visibility-stats', usage: USAGE },
+    })
+  }
+  if (byProvider && by === 'topic') {
+    throw usageError(`Error: --by-provider and --by topic cannot be combined; by-topic rows already carry per-engine counts\nUsage: ${USAGE}`, {
+      message: '--by-provider and --by topic cannot be combined',
+      details: { command: 'visibility-stats', usage: USAGE },
+    })
+  }
+  return by ?? (byProvider ? 'provider' : undefined)
+}
 
 /** Branded and non-brand are the only classes; there is deliberately no "all" — pooling them is the bug this option exists to prevent. */
 function parseQueryClass(value: string | undefined): 'branded' | 'non-brand' | undefined {
@@ -54,13 +71,15 @@ export const VISIBILITY_STATS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['visibility-stats'],
     usage: USAGE,
-    help: 'Per-question mention and citation counts from stored sweeps. TOTAL pools branded and non-brand questions; the lines under it split it by question class (JSON: byQueryClass, and queryClass on each row). --query-class picks the class for --share-of-voice only; it does not filter the counts.',
+    help: 'Per-query mention and citation counts from stored sweeps. TOTAL pools branded and non-brand queries; the lines under it split it by query class (JSON: byQueryClass, and queryClass on each row). --query-class picks the class for --share-of-voice and --by topic only; it does not filter the per-query counts. --by topic adds one row per query topic plus Unassigned, read through current membership, with per-engine counts (JSON: byTopic; JSONL streams those rows). --topic narrows every figure to one topic\'s current queries ("Unassigned" for queries with no topic).',
     options: {
       since: stringOption(),
       until: stringOption(),
       month: stringOption(),
       'last-runs': stringOption(),
+      by: stringOption(),
       'by-provider': { type: 'boolean', default: false },
+      topic: stringOption(),
       'share-of-voice': { type: 'boolean', default: false },
       'query-class': stringOption(),
     },
@@ -76,7 +95,8 @@ export const VISIBILITY_STATS_CLI_COMMANDS: readonly CliCommandSpec[] = [
           usage: USAGE,
           message: '--last-runs must be an integer',
         }),
-        byProvider: getBoolean(input.values, 'by-provider'),
+        groupBy: parseGroupBy(getString(input.values, 'by'), getBoolean(input.values, 'by-provider')),
+        topic: getString(input.values, 'topic'),
         shareOfVoice: getBoolean(input.values, 'share-of-voice'),
         queryClass: parseQueryClass(getString(input.values, 'query-class')),
         format: input.format,

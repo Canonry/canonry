@@ -31,6 +31,12 @@ A silent upstream version bump under an unchanged configured id is undetectable;
 
 The class rates (`mention-rate-branded`, `mention-rate-non-brand`, and their `cited-rate-*` pairs) are separate instruments with their own denominators; `classification-unavailable` means no split was possible, never a zero. On an Advanced project without a scope, those class rates come from the frozen frame in `classComparison`: judge them by `classComparison.continuity`, basket and run counts, not by the top-level `continuity`, which gates the four original metrics only. A Property, group or market scope answers entirely from the frozen frame.
 
+## Reporting by topic
+
+When the project groups its queries into topics, a report can say "here is how AI answers your mental health questions" with `canonry_visibility_stats` and `groupBy: "topic"` (CLI: `cnry visibility-stats <project> --by topic --month <YYYY-MM>`). Each row reads one query class, non-brand unless you ask for branded, and keeps mention and citation apart, each with its counts. Membership is current: a past month is read through the queries in each topic today, so write "the queries now in this topic" when you compare months. Topics hold few queries; give the counts beside every topic rate, and keep month-over-month claims to `canonry_visibility_compare`. Simple projects only.
+
+For how a topic competes, add `shareOfVoice: true`: each row then carries its own brand-mention share, and the share names the project's rank among the competitors in the frame (tracked, or else observed across the whole read; every topic shares one set). For how a topic moved, read `canonry_analytics_metrics` with `topic` and `queryClass: "non-brand"` (CLI: `cnry analytics <project> --feature metrics --topic <name> --query-class non-brand`): the same buckets as the project trend, over that topic's queries only. Without `queryClass` the trend pools branded and non-brand answers, so a topic holding a branded query reports brand recall as placement.
+
 ## Branded and non-brand questions are different instruments
 
 Never pool them into one headline. A branded question ("<brand> reviews") measures demand the brand already created: the answer names the brand because the question did, so a near-100% mention rate is the expected floor, not an achievement. A non-brand question ("best <category> for <use case>") measures demand to win, and it is the number that says whether the work is landing. A pooled figure mostly measures how famous the brand already is and hides whether anything moved.
