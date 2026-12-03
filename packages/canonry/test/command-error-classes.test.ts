@@ -14,16 +14,20 @@ import { describe, expect, it } from 'vitest'
  * `CliError` with its own code, `systemError` for a real failure, or an
  * `AppError` from contracts, whose 4xx status exits 1 (`exitCodeFor`).
  *
- * A plain `Error` may be thrown only inside a `try` whose `catch` throws one of
- * those, so it never reaches the reader. The same holds for a schema's
- * `.parse`, which throws a raw `ZodError` for input the caller supplied:
- * command code checks such input with `parseCliInput` (or `safeParse`), or
- * parses inside such a `try`.
+ * A plain `Error` may be thrown only inside a `try` whose `catch` reclassifies
+ * it, so it never reaches the reader. The same holds for a schema's `.parse`,
+ * which throws a raw `ZodError` for input the caller supplied: command code
+ * checks such input with `parseCliInput` (or `safeParse`), or parses inside a
+ * `try` whose `catch` reclassifies. A `catch` reclassifies when every `throw`
+ * in it is classified; rethrowing the caught error counts only where an
+ * `instanceof CliError` (or `AppError`) check has narrowed it. One raw rethrow
+ * on any branch lets the plain error through.
  *
  * This reads every module under the command directories.
  */
 
 const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src')
+const errorsModule = path.resolve(srcRoot, '../../contracts/src/errors.ts')
 const COMMAND_DIRECTORIES = ['commands', 'cli-commands']
 /**
  * Assertions about the command table itself, made while the module loads. One
@@ -31,18 +35,31 @@ const COMMAND_DIRECTORIES = ['commands', 'cli-commands']
  * mistake.
  */
 const INVARIANT_FILES = new Set(['cli-commands/technical-aeo.ts'])
-const CLASSIFIED_FACTORIES = new Set(['usageError', 'systemError'])
+const CLASSIFIED_CLASSES = new Set(['CliError', 'AppError'])
+/** `usageError`, `systemError`, and every contracts factory that returns an `AppError`. */
+const CLASSIFIED_FACTORIES = new Set(['usageError', 'systemError', ...appErrorFactories()])
 const SCHEMA_PARSE_METHODS = new Set(['parse', 'parseAsync'])
 
 interface Finding {
   at: string
-  /** True when a surrounding `try` in the same function rethrows a classified error. */
+  /** True when a surrounding `try` in the same function reclassifies what it catches. */
   reclassified: boolean
 }
 
 interface ModuleFindings {
   plainThrows: Finding[]
   schemaParses: Finding[]
+}
+
+function appErrorFactories(): string[] {
+  const source = ts.createSourceFile(errorsModule, fs.readFileSync(errorsModule, 'utf8'), ts.ScriptTarget.Latest, true)
+  return source.statements.flatMap(statement =>
+    ts.isFunctionDeclaration(statement)
+      && statement.name
+      && statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)
+      && statement.type?.getText(source) === 'AppError'
+      ? [statement.name.text]
+      : [])
 }
 
 function sourceFiles(dir: string): string[] {
@@ -67,21 +84,61 @@ function isSchemaParse(node: ts.Node): boolean {
   return /(?:^s|S)chema$/.test(receiverName)
 }
 
-/** `throw new CliError(…)`, `throw usageError(…)` or `throw systemError(…)` anywhere in the node. */
-function throwsClassified(node: ts.Node): boolean {
-  if (ts.isThrowStatement(node)) {
-    const thrown = node.expression
-    if (ts.isNewExpression(thrown) && ts.isIdentifier(thrown.expression) && thrown.expression.text === 'CliError') return true
-    if (ts.isCallExpression(thrown) && ts.isIdentifier(thrown.expression) && CLASSIFIED_FACTORIES.has(thrown.expression.text)) return true
-  }
-  return ts.forEachChild(node, throwsClassified) ?? false
+/** Every `throw` in a node, leaving out nested functions, which throw to their own callers. */
+function throwsIn(node: ts.Node, found: ts.ThrowStatement[] = []): ts.ThrowStatement[] {
+  if (ts.isThrowStatement(node)) found.push(node)
+  ts.forEachChild(node, (child) => {
+    if (!ts.isFunctionLike(child)) throwsIn(child, found)
+  })
+  return found
 }
 
-/** Whether a `try` in the same function holds the node and its `catch` rethrows a classified error. */
+/** `error instanceof CliError`, or a condition that holds only when one does. */
+function narrowsToClassified(condition: ts.Expression, binding: string): boolean {
+  if (ts.isParenthesizedExpression(condition)) return narrowsToClassified(condition.expression, binding)
+  if (!ts.isBinaryExpression(condition)) return false
+  switch (condition.operatorToken.kind) {
+    case ts.SyntaxKind.AmpersandAmpersandToken:
+      return narrowsToClassified(condition.left, binding) || narrowsToClassified(condition.right, binding)
+    case ts.SyntaxKind.BarBarToken:
+      return narrowsToClassified(condition.left, binding) && narrowsToClassified(condition.right, binding)
+    case ts.SyntaxKind.InstanceOfKeyword:
+      return ts.isIdentifier(condition.left) && condition.left.text === binding
+        && ts.isIdentifier(condition.right) && CLASSIFIED_CLASSES.has(condition.right.text)
+    default:
+      return false
+  }
+}
+
+/** Whether a rethrow of the caught error sits under an `if` that narrowed it to a classified error. */
+function rethrowsClassified(statement: ts.ThrowStatement, binding: string): boolean {
+  let child: ts.Node = statement
+  for (let parent = statement.parent; parent && !ts.isCatchClause(parent); child = parent, parent = parent.parent) {
+    if (ts.isIfStatement(parent) && parent.thenStatement === child && narrowsToClassified(parent.expression, binding)) return true
+  }
+  return false
+}
+
+function isClassifiedThrow(statement: ts.ThrowStatement, binding: string | undefined): boolean {
+  const thrown = statement.expression
+  if (ts.isNewExpression(thrown) && ts.isIdentifier(thrown.expression) && CLASSIFIED_CLASSES.has(thrown.expression.text)) return true
+  if (ts.isCallExpression(thrown) && ts.isIdentifier(thrown.expression) && CLASSIFIED_FACTORIES.has(thrown.expression.text)) return true
+  return binding !== undefined && ts.isIdentifier(thrown) && thrown.text === binding && rethrowsClassified(statement, binding)
+}
+
+/** A catch reclassifies when it throws, and every throw in it is classified. */
+function catchReclassifies(clause: ts.CatchClause): boolean {
+  const declaration = clause.variableDeclaration
+  const binding = declaration && ts.isIdentifier(declaration.name) ? declaration.name.text : undefined
+  const throws = throwsIn(clause.block)
+  return throws.length > 0 && throws.every(statement => isClassifiedThrow(statement, binding))
+}
+
+/** Whether a `try` in the same function holds the node and its `catch` reclassifies. */
 function reclassifiedByCatch(node: ts.Node): boolean {
   let child: ts.Node = node
   for (let parent = node.parent; parent && !ts.isFunctionLike(parent); child = parent, parent = parent.parent) {
-    if (ts.isTryStatement(parent) && parent.tryBlock === child && parent.catchClause && throwsClassified(parent.catchClause)) return true
+    if (ts.isTryStatement(parent) && parent.tryBlock === child && parent.catchClause && catchReclassifies(parent.catchClause)) return true
   }
   return false
 }
@@ -139,7 +196,44 @@ describe('errors thrown by commands', () => {
 })
 
 describe('what the scan counts as reclassified', () => {
+  const plain = (text: string) => findingsIn('snippet.ts', text).plainThrows.map(entry => entry.reclassified)
   const parses = (text: string) => findingsIn('snippet.ts', text).schemaParses.map(entry => entry.reclassified)
+
+  it('takes a catch whose every throw is classified', () => {
+    expect(plain(`function f() {
+      try { throw new Error('x') } catch (error) {
+        if (error instanceof CliError) throw error
+        throw usageError('Error: bad input')
+      }
+    }`)).toEqual([true])
+    expect(plain(`function f() {
+      try { throw new Error('x') } catch (error) { throw validationError(describeError(error)) }
+    }`)).toEqual([true])
+  })
+
+  it('refuses a catch that classifies on one branch and rethrows raw on another', () => {
+    expect(plain(`function f() {
+      try { throw new Error('x') } catch (error) {
+        if (error instanceof SyntaxError) throw new CliError({ code: 'X', message: 'x' })
+        throw error
+      }
+    }`)).toEqual([false])
+    expect(plain(`function f() {
+      try { throw new Error('x') } catch (error) {
+        if (error instanceof CliError || error instanceof TypeError) throw error
+        throw usageError('Error: bad input')
+      }
+    }`)).toEqual([false])
+  })
+
+  it('counts no throw inside a nested function, which throws to its own caller', () => {
+    expect(plain(`function f() {
+      try { throw new Error('x') } catch (error) {
+        const refuse = () => { throw usageError('Error: bad input') }
+        log(error, refuse)
+      }
+    }`)).toEqual([false])
+  })
 
   it('finds a schema parse outside a reclassifying try, and not one inside', () => {
     expect(parses(`function f(input: unknown) {
