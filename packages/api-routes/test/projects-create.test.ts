@@ -1,10 +1,11 @@
 import crypto from 'node:crypto'
+import dns from 'node:dns/promises'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiKeys, auditLog, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { PROJECT_BOUND_CREATE_MESSAGE, hashApiKey } from '../src/auth.js'
@@ -341,5 +342,86 @@ describe('every route that creates a project asks for projects.write', () => {
     const session = await signIn('owner', password)
     const created = await upsert({ cookie: `${USER_SESSION_COOKIE_NAME}=${session}`, origin: ORIGIN, host: HOST }, 'admin-new')
     expect(created.statusCode).toBe(201)
+  })
+})
+
+// POST /apply resolves each notification webhook's host (an outbound DNS
+// query) before it writes. Who may apply the spec is decided before that, so
+// a caller the gates refuse never makes the server look anything up, and
+// decided again after it, because the lookup's await lets another request
+// delete the project in the meantime.
+describe('POST /apply decides who may apply before it resolves webhook hosts', () => {
+  const hook = { channel: 'webhook', url: 'https://hooks.acme.example/canonry', events: ['run.completed'] }
+  const spec = { displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', notifications: [hook] }
+  const applyWithHook = (token: string, name: string, preview = false) => app.inject({
+    method: 'POST',
+    url: preview ? '/api/v1/apply/preview' : '/api/v1/apply',
+    headers: headersForKey(token),
+    payload: { apiVersion: 'canonry/v1', kind: 'Project', metadata: { name }, spec },
+  })
+  const stored = (name: string) => db.select().from(projects).where(eq(projects.name, name)).get()
+  let lookups: string[]
+  let duringLookup: (() => void) | undefined
+
+  beforeEach(() => {
+    lookups = []
+    duringLookup = undefined
+    vi.spyOn(dns, 'resolve4').mockImplementation(async (hostname: string) => {
+      lookups.push(hostname)
+      duringLookup?.()
+      return ['93.184.216.34']
+    })
+    vi.spyOn(dns, 'resolve6').mockImplementation(async (hostname: string) => {
+      lookups.push(hostname)
+      return []
+    })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('looks up the webhook host for a caller the gates let through', async () => {
+    const applied = await applyWithHook(PROJECT_WRITER_KEY, 'hooked')
+    expect(applied.statusCode).toBe(200)
+    expect(lookups).toEqual(['hooks.acme.example', 'hooks.acme.example'])
+  })
+
+  it('refuses a key without projects.write a new project before any lookup, preview included', async () => {
+    for (const preview of [false, true]) {
+      const refused = await applyWithHook(GENERAL_WRITER_KEY, 'general-hooked', preview)
+      expect(refused.statusCode, preview ? 'preview' : 'commit').toBe(403)
+      expect(refused.json()).toEqual({ error: { code: 'FORBIDDEN', message: 'This action requires the "projects.write" scope on your API key.' } })
+    }
+    expect(lookups).toEqual([])
+    expect(stored('general-hooked')).toBeUndefined()
+  })
+
+  it('refuses a project-bound key a spec for another project before any lookup', async () => {
+    const refused = await applyWithHook(SCOPED_WRITER_KEY, 'sibling-hooked')
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toEqual({ error: { code: 'FORBIDDEN', message: 'This API key is scoped to a single project and cannot apply this config.' } })
+    expect(lookups).toEqual([])
+    expect(stored('sibling-hooked')).toBeUndefined()
+  })
+
+  it('refuses a key without settings.write a change to model overrides before any lookup', async () => {
+    db.update(projects).set({ providerModels: { openai: 'gpt-5-nano' } }).where(eq(projects.id, existingProjectId)).run()
+    // The spec states no overrides, so applying it would clear the stored one.
+    const refused = await applyWithHook(GENERAL_WRITER_KEY, 'existing')
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toEqual({ error: { code: 'FORBIDDEN', message: 'This action requires the "settings.write" scope on your API key.' } })
+    expect(lookups).toEqual([])
+    expect(stored('existing')?.providerModels).toEqual({ openai: 'gpt-5-nano' })
+  })
+
+  it('decides again after the lookup, so a project deleted meanwhile is not created by a key without projects.write', async () => {
+    duringLookup = () => {
+      db.delete(projects).where(eq(projects.id, existingProjectId)).run()
+    }
+    const raced = await applyWithHook(GENERAL_WRITER_KEY, 'existing')
+    expect(lookups).toEqual(['hooks.acme.example', 'hooks.acme.example'])
+    expect(raced.statusCode).toBe(403)
+    expect(raced.json()).toEqual({ error: { code: 'FORBIDDEN', message: 'This action requires the "projects.write" scope on your API key.' } })
+    expect(stored('existing')).toBeUndefined()
   })
 })
