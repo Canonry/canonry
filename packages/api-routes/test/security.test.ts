@@ -610,13 +610,13 @@ test.each([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE])(
       details: { reason: 'scope-not-granted', grantedScopes: [adsScope], requiredScope: null },
     })
 
-    // Project creation declares its scope, so the refusal names projects.write rather than suggesting a key that would still fail.
+    // No key bound to a project may create one, so this key is told that rather than to get
+    // projects.write: a key bound to this project that holds projects.write is refused too.
     const create = await app.inject({ method: 'POST', url: '/api/v1/projects', headers, payload: { name: 'another', canonicalDomain: 'another.example', country: 'US', language: 'en' } })
     expect(create.statusCode).toBe(403)
-    expect(JSON.parse(create.body).error).toMatchObject({
+    expect(JSON.parse(create.body).error).toEqual({
       code: 'FORBIDDEN',
-      message: `This credential holds only "${adsScope}", and this operation needs the "projects.write" scope. Use a key that holds "projects.write" or "*": \`canonry key create --name <name> --scope projects.write\`.`,
-      details: { reason: 'scope-not-granted', grantedScopes: [adsScope], requiredScope: 'projects.write' },
+      message: 'This API key is limited to one project, and cannot create projects for this install.',
     })
 
     const adsWrite = await app.inject({

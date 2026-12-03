@@ -8,7 +8,6 @@ import {
   alreadyExists,
   describeError,
   competitorAliasProjectIdentity,
-  forbidden,
   hostOf,
   notFound,
   validationError,
@@ -32,7 +31,7 @@ import {
   buildRedactedNotificationUrl,
 } from '@canonry/canonry-contracts'
 import type { CompetitorAliasRejection, CompetitorAutoAliasDrop, CompetitorAutoAliasMode, ConfigNotification, LocationContext, MeasurementConfig, ProjectConfigExport, ProjectCreateRequest, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap, ProviderModels } from '@canonry/canonry-contracts'
-import { requireAdminSession, requireScope, requireSecretExportScope } from './auth.js'
+import { projectCreationRefused, requireAdminSession, requireScope, requireSecretExportScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { competitorIdentityChanged, competitorIdentityColumns, competitorNames, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
@@ -95,11 +94,9 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
 
   // POST /projects — create only. The launchpad cannot race a CLI/API create
   // and overwrite the project the other caller already configured.
-  app.post<{ Body: ProjectCreateRequest }>('/projects', { config: { writeScope: PROJECTS_WRITE_SCOPE } }, async (request, reply) => {
+  app.post<{ Body: ProjectCreateRequest }>('/projects', { config: { writeScope: PROJECTS_WRITE_SCOPE, projectBoundRefusal: projectCreationRefused } }, async (request, reply) => {
     requireAdminSession(request)
-    if (request.principal?.projectId) {
-      throw forbidden('This API key is limited to one project, and cannot create projects for this install.')
-    }
+    if (request.principal?.projectId) throw projectCreationRefused()
     requireScope(request, PROJECTS_WRITE_SCOPE)
 
     const parsedBody = projectCreateRequestSchema.safeParse(request.body)

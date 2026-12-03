@@ -9,6 +9,10 @@ export function canAdministerSentiment(request: FastifyRequest): boolean {
   return !principal.projectId && principal.scopes.includes('*')
     && (!principal.delegatedUser || principal.delegatedUser.role === 'admin')
 }
+/** The refusal for anyone but an install administrator, which a project-bound key never is. */
+export function sentimentAdministratorRequired() {
+  return forbidden('Sentiment configuration and backfill require an install administrator.')
+}
 export function requireSentimentAdministrator(request: FastifyRequest): void {
-  if (!canAdministerSentiment(request)) throw forbidden('Sentiment configuration and backfill require an install administrator.')
+  if (!canAdministerSentiment(request)) throw sentimentAdministratorRequired()
 }
