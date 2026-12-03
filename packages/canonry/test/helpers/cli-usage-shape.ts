@@ -5,14 +5,14 @@ import { commandOptions, commandUsage } from '../../src/cli-dispatch.js'
  * What a usage line such as `canonry x <project> --id <id> [--limit N]`
  * declares: its positionals and the options a caller must pass. Brackets mark
  * what is optional; a parenthesized group such as `(--token <t> | --token-file <p>)`
- * requires one of its options.
+ * requires one of its options, and `(--a <x> | --b)...` one or more of them.
  */
 export interface UsageShape {
   required: number
   optional: number
   variadic: boolean
   requiredOptions: string[]
-  /** Parenthesized alternatives such as `(--node-key <key>|--url <url>)`: one of each set is required. */
+  /** Parenthesized alternatives such as `(--node-key <key>|--url <url>)`: one of each set is required (one or more, with `...` after the group). */
   oneOf: string[][]
 }
 
@@ -20,8 +20,12 @@ export interface UsageShape {
  * Read the positionals and required options from a usage line such as
  * `canonry x <project> --id <id> [--limit N]`: the command's own by default,
  * or another line written for the same command, such as one a refusal prints.
+ * It reads one form. A usage with a form per line goes through `usageForms`:
+ * read as one line, the second line's words counted as positionals and its
+ * options as required in every form.
  */
 export function usageShape(spec: CliCommandSpec, usage: string = commandUsage(spec)): UsageShape {
+  if (usage.trim().includes('\n')) throw new Error(`usageShape reads one form; read each line of this usage with usageForms: ${usage}`)
   const options = commandOptions(spec)
   let rest = usage.trim().replace(/^(?:canonry|cnry)\s+/, '')
   for (const segment of spec.path) rest = rest.replace(new RegExp(`^${segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`), '')
@@ -94,7 +98,25 @@ function splitTopLevel(text: string, separator: string): string[] {
 }
 
 /** A positional an option can stand in for: `<project|--all>` or `<project>|--all`. */
-const POSITIONAL_OR_OPTION = /<([^<>|\s]+)\|(--[a-z][a-z0-9-]*)>|<([^<>|\s]+)>\|(--[a-z][a-z0-9-]*)/
+const POSITIONAL_OR_OPTION = /<([^<>|\s]+)\|(--[a-z][a-z0-9-]*)>|<([^<>|\s]+)>\|(--[a-z][a-z0-9-]*)/g
+
+/**
+ * The first positional an option stands in for, outside brackets and
+ * parentheses: in `(--node-key <key>|--url <url>)` the `|` separates two
+ * options of one choice, and splitting there broke the choice into two forms.
+ */
+function positionalOrOption(form: string): RegExpExecArray | undefined {
+  POSITIONAL_OR_OPTION.lastIndex = 0
+  for (let match = POSITIONAL_OR_OPTION.exec(form); match; match = POSITIONAL_OR_OPTION.exec(form)) {
+    let depth = 0
+    for (const char of form.slice(0, match.index)) {
+      if (char === '[' || char === '(') depth++
+      else if (char === ']' || char === ')') depth--
+    }
+    if (depth === 0) return match
+  }
+  return undefined
+}
 
 /**
  * Each form a usage line offers, read as a usage line of its own. A command
@@ -114,7 +136,7 @@ export function usageForms(spec: CliCommandSpec, usage: string = commandUsage(sp
     forms.push(first!, ...others.map(other => `${lead}${other.trim()}`))
   }
   const expanded = forms.flatMap(form => {
-    const match = POSITIONAL_OR_OPTION.exec(form)
+    const match = positionalOrOption(form)
     if (!match) return [form]
     const positional = `<${match[1] ?? match[3]}>`
     const option = match[2] ?? match[4]!

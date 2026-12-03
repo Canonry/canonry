@@ -5,7 +5,7 @@ import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
 import { commandUsage } from '../src/cli-dispatch.js'
-import { usageShape } from './helpers/cli-usage-shape.js'
+import { usageForms, usageShape } from './helpers/cli-usage-shape.js'
 
 /**
  * A USAGE LINE SHOWS EVERY OPTION AND POSITIONAL THE COMMAND CANNOT RUN WITHOUT AS REQUIRED.
@@ -23,8 +23,13 @@ import { usageShape } from './helpers/cli-usage-shape.js'
  * path: `requireStringOption`, `requireProject`, `requirePositional`, or
  * `if (!value) throw …` before any branch that returns early. A refusal inside
  * a condition, such as one only with `--deploy` or only for one generated
- * action, is not a requirement. `if (!a && !b) throw …` requires one of the
- * two, which the usage line shows as `(--a <x> | --b <y>)`.
+ * action, is not a requirement. A refusal unless one of several options is
+ * given requires one of them: `if (!a && !b) throw …`, or a check that every
+ * value is missing, such as `Object.values({ a, b }).every(v => v === undefined)`,
+ * where one value may stand for several options (`a || b ? {…} : undefined`).
+ * The usage line shows exactly one of them as `(--a <x> | --b <y>)` and one or
+ * more as `(--a <x> | --b <y>)...`. A usage line with several forms, one per
+ * line, shows each requirement in every form, since a call follows one form.
  *
  * What it cannot see: a requirement enforced by a schema (`safeParse`) or by
  * the API, a value checked after it is reassigned (a password read from either
@@ -42,6 +47,17 @@ type Fn = ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression | ts
 
 /** One option (or one of several), or one positional, that a command refuses to run without. */
 type Requirement = { options: string[] } | { positional: number }
+
+/** The options a value comes from: it has a value when one of them is given, and none when none is. */
+type Options = readonly string[]
+
+/** What an object's properties hold. */
+interface ObjectOptions {
+  /** Each property that holds options' values, as property -> options. */
+  properties: Map<string, Options>
+  /** Every property is one of them, so the object holds no value unless one of those options is given. */
+  complete: boolean
+}
 
 interface Found {
   requirement: Requirement
@@ -133,10 +149,10 @@ interface Scope {
   sf: ts.SourceFile
   /** The `CliCommandInput` parameter: in `run`, and in the functions it is handed to. */
   input?: string
-  /** Variables and parameters that hold an option's value, as variable -> option. */
-  values: Map<string, string>
-  /** Objects whose properties hold options' values, as variable -> property -> option. */
-  objects: Map<string, Map<string, string>>
+  /** Variables and parameters that hold options' values, as variable -> options. */
+  values: Map<string, Options>
+  /** Objects whose properties hold options' values. */
+  objects: Map<string, ObjectOptions>
   /** A generated command's own values, such as `action` in `.map(action => ({ path: ['x', action], … }))`. */
   bindings: ReadonlyMap<string, string>
 }
@@ -144,54 +160,111 @@ interface Scope {
 /** Calls whose second argument names the option they read. */
 const OPTION_READERS = new Set(['getString', 'getStringArray', 'getBoolean', 'parseIntegerOption', 'requireStringOption'])
 
-/** The option an expression's value comes from, if it reads one unchanged. */
-function optionOf(expr: ts.Expression, scope: Scope): string | undefined {
+/** `undefined`, `null`, `0`, `''` or `[]`: what a value is when its option was not given. */
+function isEmptyLiteral(expr: ts.Expression): boolean {
+  const value = unwrap(expr)
+  return value.kind === ts.SyntaxKind.NullKeyword
+    || (ts.isIdentifier(value) && value.text === 'undefined')
+    || (ts.isNumericLiteral(value) && value.text === '0')
+    || (ts.isStringLiteral(value) && value.text === '')
+    || (ts.isArrayLiteralExpression(value) && value.elements.length === 0)
+}
+
+/** Methods whose result has a value exactly when the value they are called on has one: `x.trim()`, `x?.map(…).filter(…)`. */
+const VALUE_PRESERVING_METHODS = new Set(['trim', 'map', 'filter'])
+
+/** The options an expression's value comes from: one option it reads unchanged, or several when one of them is enough. */
+function optionsOf(expr: ts.Expression, scope: Scope): Options | undefined {
   const value = unwrap(expr)
   if (ts.isCallExpression(value)) {
     const callee = value.expression
     if (ts.isIdentifier(callee) && OPTION_READERS.has(callee.text)) {
       const key = value.arguments[1]
-      return key && ts.isStringLiteral(key) ? key.text : undefined
+      return key && ts.isStringLiteral(key) ? [key.text] : undefined
     }
-    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'trim') return optionOf(callee.expression, scope)
+    if (ts.isPropertyAccessExpression(callee) && VALUE_PRESERVING_METHODS.has(callee.name.text)) return optionsOf(callee.expression, scope)
     return undefined
   }
   if (ts.isIdentifier(value)) return scope.values.get(value.text)
   if (ts.isPropertyAccessExpression(value)) {
-    if (value.name.text === 'length') return optionOf(value.expression, scope)
+    if (value.name.text === 'length') return optionsOf(value.expression, scope)
     const base = unwrap(value.expression)
-    if (ts.isIdentifier(base)) return scope.objects.get(base.text)?.get(value.name.text)
+    if (ts.isIdentifier(base)) return scope.objects.get(base.text)?.properties.get(value.name.text)
+    return undefined
+  }
+  // `x ?? []` has no value exactly when `x` has none.
+  if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+    return isEmptyLiteral(value.right) ? optionsOf(value.left, scope) : undefined
+  }
+  // `a || b ? {…} : undefined` has a value when `a` or `b` is given; `a ? all : b` when either is.
+  if (ts.isConditionalExpression(value)) {
+    const given = givenBy(value.condition, scope)
+    if (!given || isEmptyLiteral(value.whenTrue)) return undefined
+    if (isEmptyLiteral(value.whenFalse)) return given
+    const otherwise = optionsOf(value.whenFalse, scope)
+    return otherwise ? [...given, ...otherwise] : undefined
   }
   return undefined
 }
 
-/** The options an object's properties hold: `{ appPassword: getString(input.values, 'app-password'), url }`. */
-function objectOptions(expr: ts.Expression, scope: Scope): Map<string, string> {
-  const value = unwrap(expr)
-  if (ts.isIdentifier(value)) return new Map(scope.objects.get(value.text) ?? [])
-  const options = new Map<string, string>()
-  if (!ts.isObjectLiteralExpression(value)) return options
-  for (const property of value.properties) {
-    if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
-      const option = optionOf(property.initializer, scope)
-      if (option) options.set(property.name.text, option)
-    } else if (ts.isShorthandPropertyAssignment(property)) {
-      const option = scope.values.get(property.name.text)
-      if (option) options.set(property.name.text, option)
-    } else if (ts.isSpreadAssignment(property)) {
-      for (const [key, option] of objectOptions(property.expression, scope)) options.set(key, option)
-    }
+/** The options a condition tests for: true when one of them is given, false when none is (`a || b != null`). */
+function givenBy(condition: ts.Expression, scope: Scope): Options | undefined {
+  const value = unwrap(condition)
+  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = unwrap(value.operand)
+    const doubled = ts.isPrefixUnaryExpression(operand) && operand.operator === ts.SyntaxKind.ExclamationToken
+    return doubled ? optionsOf(operand.operand, scope) : undefined
   }
-  return options
+  if (ts.isBinaryExpression(value)) {
+    const operator = value.operatorToken.kind
+    if (operator === ts.SyntaxKind.BarBarToken) {
+      const left = givenBy(value.left, scope)
+      const right = givenBy(value.right, scope)
+      return left && right ? [...left, ...right] : undefined
+    }
+    if (operator === ts.SyntaxKind.ExclamationEqualsToken || operator === ts.SyntaxKind.ExclamationEqualsEqualsToken) {
+      return isEmptyLiteral(value.right) ? optionsOf(value.left, scope) : undefined
+    }
+    return undefined
+  }
+  return optionsOf(value, scope)
+}
+
+/** The options an object's properties hold: `{ appPassword: getString(input.values, 'app-password'), url }`. */
+function objectOptions(expr: ts.Expression, scope: Scope): ObjectOptions {
+  const value = unwrap(expr)
+  if (ts.isIdentifier(value)) {
+    const known = scope.objects.get(value.text)
+    return { properties: new Map(known?.properties ?? []), complete: known?.complete ?? false }
+  }
+  const result: ObjectOptions = { properties: new Map(), complete: ts.isObjectLiteralExpression(value) }
+  if (!ts.isObjectLiteralExpression(value)) return result
+  for (const property of value.properties) {
+    if (ts.isSpreadAssignment(property)) {
+      const spread = objectOptions(property.expression, scope)
+      for (const [key, options] of spread.properties) result.properties.set(key, options)
+      if (!spread.complete) result.complete = false
+      continue
+    }
+    let options: Options | undefined
+    if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
+      options = optionsOf(property.initializer, scope)
+    } else if (ts.isShorthandPropertyAssignment(property)) {
+      options = scope.values.get(property.name.text)
+    }
+    if (options && property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) result.properties.set(property.name.text, options)
+    else result.complete = false
+  }
+  return result
 }
 
 /** Bind destructured names, `{ a, b: c }`, to the options the object's properties hold. Defaulted names hold no requirement. */
-function bindPattern(pattern: ts.ObjectBindingPattern, properties: Map<string, string>, scope: Scope): void {
+function bindPattern(pattern: ts.ObjectBindingPattern, properties: ReadonlyMap<string, Options>, scope: Scope): void {
   for (const element of pattern.elements) {
     if (element.initializer || !ts.isIdentifier(element.name)) continue
     const key = element.propertyName && ts.isIdentifier(element.propertyName) ? element.propertyName.text : element.name.text
-    const option = properties.get(key)
-    if (option) scope.values.set(element.name.text, option)
+    const options = properties.get(key)
+    if (options) scope.values.set(element.name.text, options)
   }
 }
 
@@ -218,12 +291,60 @@ function constantCondition(expr: ts.Expression, bindings: ReadonlyMap<string, st
   return operator === ts.SyntaxKind.EqualsEqualsEqualsToken ? left === right : left !== right
 }
 
+/** `v === undefined`, `v == null` or `!v`: true when the value named `name` is missing. */
+function isMissing(expr: ts.Expression, name: string): boolean {
+  const value = unwrap(expr)
+  const isName = (node: ts.Expression) => {
+    const operand = unwrap(node)
+    return ts.isIdentifier(operand) && operand.text === name
+  }
+  if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) return isName(value.operand)
+  if (!ts.isBinaryExpression(value)) return false
+  const operator = value.operatorToken.kind
+  if (operator !== ts.SyntaxKind.EqualsEqualsEqualsToken && operator !== ts.SyntaxKind.EqualsEqualsToken) return false
+  const right = unwrap(value.right)
+  return isName(value.left) && (right.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(right) && right.text === 'undefined'))
+}
+
+/**
+ * The options a check that every value is missing stands for, such as
+ * `Object.values({ a, b }).every(v => v === undefined)` or `[a, b].every(v => !v)`:
+ * it is true only when none of them is given.
+ */
+function noneGiven(call: ts.CallExpression, scope: Scope): Options | undefined {
+  const callee = call.expression
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'every') return undefined
+  const predicate = call.arguments[0] && unwrap(call.arguments[0])
+  if (!predicate || !(ts.isArrowFunction(predicate) || ts.isFunctionExpression(predicate))) return undefined
+  const parameter = predicate.parameters[0]
+  if (!parameter || !ts.isIdentifier(parameter.name)) return undefined
+  const body = ts.isBlock(predicate.body)
+    ? predicate.body.statements.length === 1 && ts.isReturnStatement(predicate.body.statements[0]!) ? predicate.body.statements[0].expression : undefined
+    : predicate.body
+  if (!body || !isMissing(body, parameter.name.text)) return undefined
+  const subject = unwrap(callee.expression)
+  let parts: (Options | undefined)[] = []
+  if (ts.isArrayLiteralExpression(subject)) parts = subject.elements.map(element => optionsOf(element, scope))
+  else if (ts.isCallExpression(subject) && ts.isPropertyAccessExpression(subject.expression) && subject.arguments[0]
+    && ts.isIdentifier(subject.expression.expression) && subject.expression.expression.text === 'Object' && subject.expression.name.text === 'values') {
+    const object = objectOptions(subject.arguments[0], scope)
+    if (!object.complete) return undefined
+    parts = [...object.properties.values()]
+  }
+  if (parts.length === 0 || parts.some(options => options === undefined)) return undefined
+  return parts.flatMap(options => options!)
+}
+
 /** What `if (condition) throw …` refuses without: each entry is one option, or several of which one is enough. */
 function refusedWithout(condition: ts.Expression, scope: Scope): string[][] {
   const value = unwrap(condition)
   if (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.ExclamationToken) {
-    const option = optionOf(value.operand, scope)
-    return option ? [[option]] : []
+    const options = optionsOf(value.operand, scope)
+    return options ? [[...options]] : []
+  }
+  if (ts.isCallExpression(value)) {
+    const options = noneGiven(value, scope)
+    return options ? [[...options]] : []
   }
   if (!ts.isBinaryExpression(value)) return []
   const operator = value.operatorToken.kind
@@ -235,12 +356,8 @@ function refusedWithout(condition: ts.Expression, scope: Scope): string[][] {
     return left.length === 1 && right.length === 1 ? [[...left[0]!, ...right[0]!]] : []
   }
   if (operator === ts.SyntaxKind.EqualsEqualsEqualsToken || operator === ts.SyntaxKind.EqualsEqualsToken) {
-    const right = unwrap(value.right)
-    const empty = right.kind === ts.SyntaxKind.NullKeyword
-      || (ts.isIdentifier(right) && right.text === 'undefined')
-      || (ts.isNumericLiteral(right) && right.text === '0')
-    const option = empty ? optionOf(value.left, scope) : undefined
-    return option ? [[option]] : []
+    const options = isEmptyLiteral(value.right) ? optionsOf(value.left, scope) : undefined
+    return options ? [[...options]] : []
   }
   return []
 }
@@ -295,18 +412,33 @@ function analyze(fn: Fn, scope: Scope, found: Found[], depth: number): void {
       visit(node.right, true)
       return
     }
+    // A reassigned variable holds what it was assigned on that path, so it
+    // holds the options it was declared from only when both are known: a
+    // password read from `--app-password` or else from a file is not.
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      visit(node.right, branch)
+      const target = unwrap(node.left)
+      if (!ts.isIdentifier(target)) return visit(node.left, branch)
+      const before = scope.values.get(target.text)
+      const assigned = node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? optionsOf(node.right, scope) : undefined
+      scope.objects.delete(target.text)
+      if (assigned && !branch) scope.values.set(target.text, assigned)
+      else if (assigned && before) scope.values.set(target.text, [...before, ...assigned])
+      else scope.values.delete(target.text)
+      return
+    }
     if (ts.isSwitchStatement(node) || ts.isIterationStatement(node, false) || ts.isCatchClause(node)) {
       return ts.forEachChild(node, child => visit(child, true))
     }
     if (ts.isVariableDeclaration(node) && node.initializer) {
       visit(node.initializer, branch)
       if (ts.isIdentifier(node.name)) {
-        const option = optionOf(node.initializer, scope)
-        if (option) scope.values.set(node.name.text, option)
-        const properties = objectOptions(node.initializer, scope)
-        if (properties.size > 0) scope.objects.set(node.name.text, properties)
+        const options = optionsOf(node.initializer, scope)
+        if (options) scope.values.set(node.name.text, options)
+        const object = objectOptions(node.initializer, scope)
+        if (object.properties.size > 0) scope.objects.set(node.name.text, object)
       } else if (ts.isObjectBindingPattern(node.name)) {
-        bindPattern(node.name, objectOptions(node.initializer, scope), scope)
+        bindPattern(node.name, objectOptions(node.initializer, scope).properties, scope)
       }
       return
     }
@@ -341,14 +473,14 @@ function calleeScope(target: { fn: Fn; sf: ts.SourceFile }, args: readonly ts.Ex
     const arg = args[index]
     if (!arg || parameter.initializer) return
     const value = unwrap(arg)
-    const properties = objectOptions(value, caller)
-    if (ts.isObjectBindingPattern(parameter.name)) return bindPattern(parameter.name, properties, scope)
+    const object = objectOptions(value, caller)
+    if (ts.isObjectBindingPattern(parameter.name)) return bindPattern(parameter.name, object.properties, scope)
     if (!ts.isIdentifier(parameter.name)) return
     const name = parameter.name.text
     if (caller.input !== undefined && ts.isIdentifier(value) && value.text === caller.input) scope.input = name
-    const option = optionOf(value, caller)
-    if (option) scope.values.set(name, option)
-    if (properties.size > 0) scope.objects.set(name, properties)
+    const options = optionsOf(value, caller)
+    if (options) scope.values.set(name, options)
+    if (object.properties.size > 0) scope.objects.set(name, object)
   })
   return scope
 }
@@ -468,18 +600,26 @@ function analyzeSpecs(): { analyses: Analysis[]; unmatched: string[] } {
   return { analyses, unmatched }
 }
 
+/**
+ * Whether the usage line requires what the command does, in every form it
+ * offers: a call follows one form, so a requirement one form leaves out is
+ * one a caller can miss. A group of alternatives declares a choice when each
+ * of them satisfies the command: `(--a | --b)` for a command that takes `--a`
+ * or `--b`, not `(--a | --c)`.
+ */
 function declares(spec: CliCommandSpec, requirement: Requirement): boolean {
-  const shape = usageShape(spec)
-  if ('positional' in requirement) return requirement.positional < shape.required
-  const { options } = requirement
-  if (options.length === 1) return shape.requiredOptions.includes(options[0]!)
-  return options.some(option => shape.requiredOptions.includes(option))
-    || shape.oneOf.some(group => options.every(option => group.includes(option)))
+  return usageForms(spec).every(shape => {
+    if ('positional' in requirement) return requirement.positional < shape.required
+    const { options } = requirement
+    if (options.length === 1) return shape.requiredOptions.includes(options[0]!)
+    return options.some(option => shape.requiredOptions.includes(option))
+      || shape.oneOf.some(group => group.every(option => options.includes(option)))
+  })
 }
 
 function describeRequirement(requirement: Requirement): string {
   if ('positional' in requirement) return `positional ${requirement.positional + 1}`
-  return requirement.options.map(option => `--${option}`).join(' or ')
+  return [...requirement.options].sort().map(option => `--${option}`).join(' or ')
 }
 
 const { analyses, unmatched } = analyzeSpecs()
@@ -488,6 +628,7 @@ const requirementsOf = (id: string) => {
   if (!analysis) throw new Error(`no analysis for ${id}`)
   return analysis.found.map(entry => describeRequirement(entry.requirement))
 }
+const oneOf = (...options: string[]) => describeRequirement({ options })
 
 describe('CLI usage lines show what each command requires', () => {
   it('finds the source of every registered command', () => {
@@ -506,10 +647,67 @@ describe('CLI usage lines show what each command requires', () => {
     expect(requirementsOf('ads.campaign.create')).toContain('--input')
     // One of two options.
     expect(requirementsOf('bing.connect')).toContain('--api-key or --use-saved-key')
+    // One of several, through a check that every value is missing, where one
+    // value stands for several options (`--max-concurrent` or the other quota
+    // limits), and through `(list?.length ?? 0) === 0`.
+    expect(requirementsOf('settings.provider')).toContain(oneOf(
+      'api-key', 'base-url', 'model', 'max-concurrent', 'max-per-minute', 'max-per-day',
+      'reset-model', 'remove-key', 'reset-limits', 'reset-quota', 'reset-base-url',
+    ))
+    expect(requirementsOf('measurement-plan.assignments.preview')).toContain(oneOf('all-properties', 'group', 'target-key'))
+    expect(requirementsOf('measurement-plan.assignments.preview')).toContain('--query-id')
     // Not a requirement: only for some actions, or only with another flag.
     expect(requirementsOf('agent.conversations.list')).not.toContain('--id')
     expect(requirementsOf('query.workspace')).not.toContain('positional 2')
     expect(requirementsOf('traffic.connect.cloudflare')).not.toContain('--zone-id')
+  })
+
+  it('reads a usage line with several forms one form at a time', () => {
+    const spec = {
+      path: ['demo', 'thing'],
+      usage: 'canonry demo thing <project> --id <id>\n       canonry demo thing --all',
+      options: { id: { type: 'string' }, all: { type: 'boolean' } },
+      run: () => undefined,
+    } satisfies CliCommandSpec
+    // Read as one line, the second line's words counted as positionals and its
+    // options as required, which hid each of these from the check.
+    expect(() => usageShape(spec)).toThrow(/usageForms/)
+    expect(declares(spec, { options: ['id'] })).toBe(false)
+    expect(declares(spec, { positional: 0 })).toBe(false)
+    expect(declares(spec, { positional: 1 })).toBe(false)
+    expect(declares({ ...spec, usage: 'canonry demo thing <project> --id <id>\n       canonry demo thing <project> --all --id <id>' }, { options: ['id'] })).toBe(true)
+  })
+
+  it('splits a usage line into forms only outside groups', () => {
+    const spec = (usage: string) => ({
+      path: ['demo', 'thing'],
+      usage,
+      options: { all: { type: 'boolean' }, 'node-key': { type: 'string' }, url: { type: 'string' } },
+      run: () => undefined,
+    } satisfies CliCommandSpec)
+    // Inside a group, `<key>|--url` separates two options of one choice.
+    expect(usageForms(spec('canonry demo thing <project> (--node-key <key>|--url <url>)'))).toEqual([
+      { required: 1, optional: 0, variadic: false, requiredOptions: [], oneOf: [['node-key', 'url']] },
+    ])
+    // Outside one, `--all` stands in for the positional.
+    expect(usageForms(spec('canonry demo thing <project|--all>')).map(form => [form.required, form.requiredOptions])).toEqual([[1, []], [0, ['all']]])
+  })
+
+  it('reads a group of alternatives as one choice the command must accept in full', () => {
+    const spec = (usage: string) => ({
+      path: ['demo', 'thing'],
+      usage,
+      options: { a: { type: 'string' }, b: { type: 'boolean' }, c: { type: 'string' } },
+      run: () => undefined,
+    } satisfies CliCommandSpec)
+    const either = { options: ['a', 'b'] }
+    expect(declares(spec('canonry demo thing (--a <x> | --b)'), either)).toBe(true)
+    expect(declares(spec('canonry demo thing (--a <x> | --b)...'), either)).toBe(true)
+    expect(declares(spec('canonry demo thing --a <x> [--b]'), either)).toBe(true)
+    // `--c` alone is refused, so a group that offers it promises too much.
+    expect(declares(spec('canonry demo thing (--a <x> | --b | --c <y>)'), either)).toBe(false)
+    expect(declares(spec('canonry demo thing (--a <x> | --c <y>)'), either)).toBe(false)
+    expect(declares(spec('canonry demo thing [--a <x>] [--b]'), either)).toBe(false)
   })
 
   it('shows every requirement as required in the usage line', () => {

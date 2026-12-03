@@ -136,30 +136,30 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['measurement-plan', 'assignments', 'preview'],
-    usage: 'canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] [--format json]',
+    usage: 'canonry measurement-plan assignments preview <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] [--format json]\n       canonry measurement-plan assignments preview <project> --all-properties --query-id ID [--query-id ID ...] [--format json]',
     options: ASSIGNMENT_AUDIENCE_OPTIONS,
     run: input => {
-      const usage = 'canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...]'
+      const usage = 'canonry measurement-plan assignments preview <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...]\n       canonry measurement-plan assignments preview <project> --all-properties --query-id ID [--query-id ID ...]'
       const { project, options } = assignmentAudience(input, 'measurement-plan.assignments.preview', usage)
       return previewMeasurementPlanAssignments(project, options)
     },
   },
   {
     path: ['measurement-plan', 'assignments', 'apply'],
-    usage: 'canonry measurement-plan assignments apply <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] [--format json]',
+    usage: 'canonry measurement-plan assignments apply <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] [--format json]\n       canonry measurement-plan assignments apply <project> --all-properties --query-id ID [--query-id ID ...] [--format json]',
     options: ASSIGNMENT_AUDIENCE_OPTIONS,
     run: input => {
-      const usage = 'canonry measurement-plan assignments apply <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...]'
+      const usage = 'canonry measurement-plan assignments apply <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...]\n       canonry measurement-plan assignments apply <project> --all-properties --query-id ID [--query-id ID ...]'
       const { project, options } = assignmentAudience(input, 'measurement-plan.assignments.apply', usage)
       return applyMeasurementPlanAssignments(project, options)
     },
   },
   {
     path: ['measurement-plan', 'assignments', 'replace'],
-    usage: 'canonry measurement-plan assignments replace <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] --confirm [--format json]',
+    usage: 'canonry measurement-plan assignments replace <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] --confirm [--format json]\n       canonry measurement-plan assignments replace <project> --all-properties --query-id ID [--query-id ID ...] --confirm [--format json]',
     options: { ...ASSIGNMENT_AUDIENCE_OPTIONS, confirm: { type: 'boolean' } },
     run: input => {
-      const usage = 'canonry measurement-plan assignments replace <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] --confirm'
+      const usage = 'canonry measurement-plan assignments replace <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] --confirm\n       canonry measurement-plan assignments replace <project> --all-properties --query-id ID [--query-id ID ...] --confirm'
       if (!getBoolean(input.values, 'confirm')) throw usageError(`Error: --confirm is required\nUsage: ${usage}`)
       const { project, options } = assignmentAudience(input, 'measurement-plan.assignments.replace', usage)
       return replaceMeasurementPlanAssignments(project, options)
@@ -178,7 +178,7 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['measurement-plan', 'groups', 'apply'],
-    usage: 'canonry measurement-plan groups apply <project> <csv|-> --confirm [--accept-row N ... | --accept-all-matched] [--acknowledge-skipped] [--format json]',
+    usage: 'canonry measurement-plan groups apply <project> <csv|-> --confirm (--accept-row N ... | --accept-all-matched) [--acknowledge-skipped] [--format json]',
     options: {
       confirm: { type: 'boolean' },
       'accept-row': multiStringOption(),
@@ -186,7 +186,7 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
       'acknowledge-skipped': { type: 'boolean' },
     },
     run: input => {
-      const usage = 'canonry measurement-plan groups apply <project> <csv|-> --confirm [--accept-row N ... | --accept-all-matched] [--acknowledge-skipped]'
+      const usage = 'canonry measurement-plan groups apply <project> <csv|-> --confirm (--accept-row N ... | --accept-all-matched) [--acknowledge-skipped]'
       const project = requireProject(input, 'measurement-plan.groups.apply', usage)
       const source = input.positionals[1]
       if (!source) throw usageError(`Error: CSV file path or - is required\nUsage: ${usage}`)
