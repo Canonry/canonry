@@ -9,6 +9,7 @@ import {
   apiKeys,
   auditLog,
   createClient,
+  measurementPlanDrafts,
   measurementQuerySetItems,
   measurementQuerySets,
   migrate,
@@ -18,12 +19,21 @@ import {
   queries,
   querySnapshots,
   runs,
+  simpleMeasurementDefinitions,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { CitationStates, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import {
+  buildSimpleMeasurementDefinition,
+  canonicalSimpleMeasurementDefinitionJson,
+  CitationStates,
+  RunKinds,
+  RunStatuses,
+  RunTriggers,
+} from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { mergeCaseVariantQueries, mergeCaseVariantQueriesEverywhere } from '../src/query-identity.js'
+import { selectSentimentSources } from '../src/sentiment-source.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from './measurement-plan-v2-fixture.js'
 
 /**
@@ -264,6 +274,165 @@ describe('merging stored case-variant pairs', () => {
     expect(storedQueries(db)).toEqual([{ id: 'q-root', query: 'Root canal' }])
   })
 })
+
+/** A completed Simple sweep that froze `asked` and stored one OpenAI answer to each. */
+function seedFrozenSweep(db: DatabaseClient, runId: string, createdAt: string, asked: Array<{ queryId: string; queryText: string; mentioned: boolean }>): void {
+  db.insert(runs).values({ id: runId, projectId: PROJECT_ID, kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt, finishedAt: createdAt }).run()
+  const definition = buildSimpleMeasurementDefinition({
+    capturedAt: createdAt,
+    identity: { displayName: 'Case', aliases: [], canonicalDomain: 'case.example', ownedDomains: [] },
+    country: 'US',
+    language: 'en',
+    location: null,
+    engines: [{ provider: 'openai', requestedModel: 'gpt-test' }],
+    competitors: [],
+    queries: asked.map(query => ({ queryId: query.queryId, queryText: query.queryText, provenance: 'manual' })),
+  })
+  db.insert(simpleMeasurementDefinitions).values({
+    runId, projectId: PROJECT_ID, definition, capturedAt: createdAt,
+    checksum: crypto.createHash('sha256').update(canonicalSimpleMeasurementDefinitionJson(definition)).digest('hex'),
+  }).run()
+  for (const query of asked) {
+    db.insert(querySnapshots).values({
+      id: `${runId}:${query.queryId}`, runId, queryId: query.queryId, queryText: query.queryText, provider: 'openai', model: 'gpt-test',
+      citationState: CitationStates['not-cited'], answerMentioned: query.mentioned,
+      answerText: query.mentioned ? 'Case is a good choice.' : 'Others are good choices.', citedDomains: [], createdAt,
+    }).run()
+  }
+}
+
+/** What each reader of the frozen sweep shows: the report's rows, the overview, the month's sweep check and the sentiment selection. */
+async function frozenReads(app: Awaited<ReturnType<typeof startApp>>, db: DatabaseClient) {
+  const report = await app.inject({ method: 'GET', url: '/api/v1/projects/case/visibility-report', headers })
+  expect(report.statusCode, report.body).toBe(200)
+  const overview = await app.inject({ method: 'GET', url: '/api/v1/projects/case/overview', headers })
+  expect(overview.statusCode, overview.body).toBe(200)
+  const sweeps = await app.inject({ method: 'GET', url: '/api/v1/projects/case/doctor?check=report.sweeps&reportMonth=2026-11', headers })
+  expect(sweeps.statusCode, sweeps.body).toBe(200)
+  type Rate = { numerator: number | null; denominator: number | null; rate: number | null }
+  type Population = { queryClass: string; summary: { answerCount: number; mentionCoverage: Rate }; queries: { items: Array<{ queryId: string | null; query: string; answerCount: number; mentionCoverage: Rate; sourceSnapshotIds: string[] }> } }
+  const populations = report.json().populations as Population[]
+  return {
+    rows: populations.flatMap(population => population.queries.items.map(row => ({
+      queryClass: population.queryClass, queryId: row.queryId, query: row.query, answers: row.answerCount, mentioned: row.mentionCoverage, answerIds: row.sourceSnapshotIds,
+    }))).sort((left, right) => String(left.queryId).localeCompare(String(right.queryId))),
+    summaries: populations.map(population => ({ queryClass: population.queryClass, answers: population.summary.answerCount, mentioned: population.summary.mentionCoverage })),
+    overview: overview.json().mentionCoverage,
+    sweeps: sweeps.json().checks[0].details.months[0].runs,
+    sentiment: selectSentimentSources(db, PROJECT_ID, { runId: 'sweep-1', queryClass: 'non-brand' }).assessments
+      .map(assessment => ({ answerId: assessment.snapshotId, queryKeys: assessment.edges.map(edge => edge.queryKey) }))
+      .sort((left, right) => left.answerId.localeCompare(right.answerId)),
+  }
+}
+
+// What each reader of sweep-1 shows when it asked both spellings: "Root
+// canal" named the brand and "root canal" did not.
+const BOTH_SPELLINGS_ASKED = {
+  rows: [
+    { queryClass: 'non-brand', queryId: 'q-lower', query: 'root canal', answers: 1, mentioned: { numerator: 0, denominator: 1, rate: 0 }, answerIds: ['sweep-1:q-lower'] },
+    { queryClass: 'non-brand', queryId: 'q-upper', query: 'Root canal', answers: 1, mentioned: { numerator: 1, denominator: 1, rate: 1 }, answerIds: ['sweep-1:q-upper'] },
+  ],
+  sweeps: [{ runId: 'sweep-1', planVersionId: null, complete: true, reason: 'frozen-simple', expected: 2, answered: 2, providers: ['openai'] }],
+  sentiment: [{ answerId: 'sweep-1:q-lower', queryKeys: ['q-lower'] }, { answerId: 'sweep-1:q-upper', queryKeys: ['q-upper'] }],
+}
+
+describe('a sweep frozen before its spellings merged', () => {
+  // A Simple sweep freezes the queries it asked, and each answer keeps the
+  // text it was asked with. Merging moves an answer's id to the kept
+  // spelling, so the readers of the frozen sweep find each answer's slot by
+  // that text: every figure stays as it was before the merge.
+  it('reads the same after the startup merge, and history shows the kept query with both answers', async () => {
+    const db = openDb()
+    // Started before the pair is stored, so this start merges nothing.
+    const app = await startApp(db)
+    seedQuery(db, 'q-upper', 'Root canal', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-lower', 'root canal', '2026-11-02T00:00:00.000Z')
+    seedFrozenSweep(db, 'sweep-1', '2026-11-03T00:00:00.000Z', [
+      { queryId: 'q-upper', queryText: 'Root canal', mentioned: true },
+      { queryId: 'q-lower', queryText: 'root canal', mentioned: false },
+    ])
+    const before = await frozenReads(app, db)
+    expect(before).toMatchObject(BOTH_SPELLINGS_ASKED)
+    expect(before.summaries).toContainEqual({ queryClass: 'non-brand', answers: 2, mentioned: { numerator: 1, denominator: 2, rate: 0.5 } })
+
+    const restarted = await startApp(db)
+    expect(storedQueries(db)).toEqual([{ id: 'q-upper', query: 'Root canal' }])
+    expect(snapshotsOf(db, 'q-upper').map(row => [row.id, row.queryText]).sort()).toEqual([['sweep-1:q-lower', 'root canal'], ['sweep-1:q-upper', 'Root canal']])
+    expect(await frozenReads(restarted, db)).toEqual(before)
+
+    // History reads follow the kept query: both answers, one per engine and run.
+    const stats = await restarted.inject({ method: 'GET', url: '/api/v1/projects/case/visibility-stats', headers })
+    expect(stats.statusCode, stats.body).toBe(200)
+    expect(stats.json().queries).toMatchObject([{ queryId: 'q-upper', query: 'Root canal', total: 2, mentioned: 1, mentionRate: 0.5 }])
+    const timeline = await restarted.inject({ method: 'GET', url: '/api/v1/projects/case/timeline', headers })
+    expect(timeline.statusCode, timeline.body).toBe(200)
+    const [kept, ...others] = timeline.json() as Array<{ query: string; runs: unknown[]; providerRuns: Record<string, unknown[]>; modelRuns: Record<string, unknown[]> }>
+    expect(others).toEqual([])
+    const oneEntry = [{ runId: 'sweep-1', citationState: 'not-cited', mentionState: 'mentioned', mentionTransition: 'new' }]
+    expect(kept).toMatchObject({ query: 'Root canal', runs: oneEntry, providerRuns: { openai: oneEntry }, modelRuns: { 'openai:gpt-test': oneEntry } })
+    expect(kept!.providerRuns.openai).toHaveLength(1)
+    expect(kept!.modelRuns['openai:gpt-test']).toHaveLength(1)
+  })
+
+  it('reads the same when the kept spelling is a later row the draft holds, which the sweep never asked', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    seedQuery(db, 'q-lower', 'root canal', '2026-11-01T00:00:00.000Z')
+    seedFrozenSweep(db, 'sweep-1', '2026-11-03T00:00:00.000Z', [{ queryId: 'q-lower', queryText: 'root canal', mentioned: true }])
+    seedQuery(db, 'q-upper', 'Root canal', '2026-11-05T00:00:00.000Z')
+    seedDraftHolding(db, 'q-upper')
+    const before = await frozenReads(app, db)
+    expect(before.rows).toEqual([
+      { queryClass: 'non-brand', queryId: 'q-lower', query: 'root canal', answers: 1, mentioned: { numerator: 1, denominator: 1, rate: 1 }, answerIds: ['sweep-1:q-lower'] },
+    ])
+    expect(before.sweeps).toMatchObject([{ runId: 'sweep-1', complete: true, expected: 1, answered: 1 }])
+    expect(before.sentiment).toEqual([{ answerId: 'sweep-1:q-lower', queryKeys: ['q-lower'] }])
+
+    const restarted = await startApp(db)
+    expect(storedQueries(db)).toEqual([{ id: 'q-upper', query: 'Root canal' }])
+    expect(snapshotsOf(db, 'q-upper').map(row => row.id)).toEqual(['sweep-1:q-lower'])
+    expect(await frozenReads(restarted, db)).toEqual(before)
+  })
+
+  it('reads the same after a replace folds one spelling into the other', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    seedQuery(db, 'q-upper', 'Root canal', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-lower', 'root canal', '2026-11-02T00:00:00.000Z')
+    seedFrozenSweep(db, 'sweep-1', '2026-11-03T00:00:00.000Z', [
+      { queryId: 'q-upper', queryText: 'Root canal', mentioned: true },
+      { queryId: 'q-lower', queryText: 'root canal', mentioned: false },
+    ])
+    const before = await frozenReads(app, db)
+    expect(before).toMatchObject(BOTH_SPELLINGS_ASKED)
+
+    const replace = await app.inject({ method: 'PUT', url: '/api/v1/projects/case/queries', headers, payload: { queries: ['root canal'] } })
+    expect(replace.statusCode, replace.body).toBe(200)
+    // The earliest row is kept and takes the spelling sent; its answers keep theirs.
+    expect(storedQueries(db)).toEqual([{ id: 'q-upper', query: 'root canal' }])
+    expect(snapshotsOf(db, 'q-upper').map(row => [row.id, row.queryText]).sort()).toEqual([['sweep-1:q-lower', 'root canal'], ['sweep-1:q-upper', 'Root canal']])
+    expect(await frozenReads(app, db)).toEqual(before)
+  })
+})
+
+function seedDraftHolding(db: DatabaseClient, queryId: string): void {
+  const now = '2026-11-05T00:00:00.000Z'
+  db.insert(measurementPlanDrafts).values({
+    id: crypto.randomUUID(),
+    projectId: PROJECT_ID,
+    schemaVersion: 2,
+    authoringJson: JSON.stringify({
+      defaultContext: { providers: ['openai'], locations: [] },
+      targets: [{ stableKey: 'draft-target', label: 'Draft target', status: 'included', aliases: [], urlMatchers: ['https://draft.example'], source: 'manual' }],
+      assignments: [{ targetKey: 'draft-target', queryId, queryClass: 'non-brand', classificationSource: 'operator' }],
+      groups: [],
+    }),
+    createdBy: 'test',
+    updatedBy: 'test',
+    createdAt: now,
+    updatedAt: now,
+  }).run()
+}
 
 describe('doctor: queries.identity.case-variants', () => {
   const check = async (db: DatabaseClient) => {
