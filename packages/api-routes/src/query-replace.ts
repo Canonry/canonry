@@ -1,7 +1,16 @@
 import crypto from 'node:crypto'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { measurementPlanDrafts, measurementPlans, measurementPlanVersions, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import {
+  measurementPlanDrafts,
+  measurementPlans,
+  measurementPlanVersions,
+  measurementQuerySetItems,
+  providerBatchRequests,
+  queries,
+  querySnapshots,
+  runs,
+} from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion, runInProgress, validationError } from '@canonry/canonry-contracts'
 import { parseStoredAuthoring } from './measurement-draft-repo.js'
 
@@ -42,6 +51,89 @@ export function preserveSnapshotQueryText(
       .where(and(eq(querySnapshots.queryId, q.id), isNull(querySnapshots.queryText)))
       .run()
   }
+}
+
+/**
+ * The query ids the active measurement plan or the open draft holds, or null
+ * when either document cannot be read. A held row is part of a published or
+ * authored measurement, so a merge keeps it rather than folding it away.
+ */
+export function measurementHeldQueryIds(db: Pick<DatabaseClient, 'select'>, projectId: string): Set<string> | null {
+  const held = new Set<string>()
+  const pointer = db.select({ activeVersionId: measurementPlans.activeVersionId })
+    .from(measurementPlans).where(eq(measurementPlans.projectId, projectId)).get()
+  if (pointer) {
+    const version = db.select({ canonicalJson: measurementPlanVersions.canonicalJson })
+      .from(measurementPlanVersions)
+      .where(and(eq(measurementPlanVersions.projectId, projectId), eq(measurementPlanVersions.id, pointer.activeVersionId)))
+      .get()
+    if (!version) return null
+    try {
+      const plan = parseStoredMeasurementPlanAnyVersion(version.canonicalJson)
+      for (const snapshot of plan.querySnapshots) held.add(snapshot.queryId)
+      if (plan.schemaVersion === 1) {
+        for (const selection of plan.targetQuerySelections) for (const queryId of selection.queryIds) held.add(queryId)
+      } else {
+        for (const assignment of plan.assignments) held.add(assignment.queryId)
+      }
+    } catch {
+      return null
+    }
+  }
+  const draft = db.select({ authoringJson: measurementPlanDrafts.authoringJson })
+    .from(measurementPlanDrafts).where(eq(measurementPlanDrafts.projectId, projectId)).get()
+  if (draft) {
+    try {
+      for (const assignment of parseStoredAuthoring(draft.authoringJson).assignments) held.add(assignment.queryId)
+    } catch {
+      return null
+    }
+  }
+  return held
+}
+
+/**
+ * The row kept when stored spellings of one query fold into one: the one
+ * spelling the active plan or open draft holds, so the measurement keeps its
+ * ids, otherwise the earliest stored. `rows` come earliest first, by
+ * `(createdAt, id)`. The startup merge and a replace both keep this row.
+ */
+export function keptSpelling<Row extends { id: string }>(rows: readonly Row[], held: ReadonlySet<string> | null): Row {
+  const heldRows = held === null ? [] : rows.filter(row => held.has(row.id))
+  return heldRows.length === 1 ? heldRows[0]! : rows[0]!
+}
+
+/**
+ * Fold stored spellings of one query into the row kept for it: each dropped
+ * row's answers, provider batch requests and query-set items move to the kept
+ * row (a set that already holds the kept row drops the item), then the
+ * dropped rows are deleted. An answer keeps the text it was asked with, so a
+ * sweep's frozen definition still finds it in its own slot. Returns how many
+ * answers moved. Must run inside the caller's transaction.
+ */
+export function foldSpellings(
+  tx: Pick<DatabaseClient, 'select' | 'update' | 'delete'>,
+  projectId: string,
+  keptId: string,
+  droppedIds: readonly string[],
+): number {
+  if (droppedIds.length === 0) return 0
+  preserveSnapshotQueryText(tx, projectId, [...droppedIds])
+  let answersMoved = 0
+  for (const droppedId of droppedIds) {
+    answersMoved += tx.update(querySnapshots).set({ queryId: keptId }).where(eq(querySnapshots.queryId, droppedId)).run().changes
+    tx.update(providerBatchRequests).set({ queryId: keptId }).where(eq(providerBatchRequests.queryId, droppedId)).run()
+    for (const item of tx.select().from(measurementQuerySetItems).where(eq(measurementQuerySetItems.queryId, droppedId)).all()) {
+      const keptInSet = tx.select({ id: measurementQuerySetItems.id }).from(measurementQuerySetItems).where(and(
+        eq(measurementQuerySetItems.querySetId, item.querySetId),
+        eq(measurementQuerySetItems.queryId, keptId),
+      )).get()
+      if (keptInSet) tx.delete(measurementQuerySetItems).where(eq(measurementQuerySetItems.id, item.id)).run()
+      else tx.update(measurementQuerySetItems).set({ queryId: keptId }).where(eq(measurementQuerySetItems.id, item.id)).run()
+    }
+  }
+  tx.delete(queries).where(inArray(queries.id, [...droppedIds])).run()
+  return answersMoved
 }
 
 export interface QueryCatalogMutationScope {
@@ -159,10 +251,26 @@ export function assertQueryReplacementAllowed(
   scope: QueryCatalogMutationScope,
   incomingTexts: string[],
 ): void {
-  const existing = tx.select({ id: queries.id, text: queries.query })
-    .from(queries).where(eq(queries.projectId, scope.projectId)).all()
-  const diff = diffProjectQueries(existing, incomingTexts)
+  const diff = diffStoredProjectQueries(tx, scope.projectId, incomingTexts)
   assertQueryCatalogMutationAllowed(tx, scope, changedQueryIdsForReplace(diff), diff.insertedTexts.length > 0)
+}
+
+/**
+ * `diffProjectQueries` against the project's stored queries, earliest first,
+ * and the ids its measurement holds, so a replace, its preview and the
+ * startup merge keep the same row of a group of spellings.
+ */
+export function diffStoredProjectQueries(
+  tx: Pick<DatabaseClient, 'select'>,
+  projectId: string,
+  incomingTexts: readonly string[],
+): QueryReplaceDiff {
+  const existing = tx.select({ id: queries.id, text: queries.query })
+    .from(queries)
+    .where(eq(queries.projectId, projectId))
+    .orderBy(asc(queries.createdAt), asc(queries.id))
+    .all()
+  return diffProjectQueries(existing, incomingTexts, measurementHeldQueryIds(tx, projectId))
 }
 
 export interface QueryReplaceDiff {
@@ -172,26 +280,29 @@ export interface QueryReplaceDiff {
   duplicates: Array<{ id: string; text: string; keptId: string }>
   /** Rows whose normalized text left the basket entirely — deleted after the text safety net. */
   removed: Array<{ id: string; text: string }>
-  /** Incoming texts (first occurrence per normalized key) with no existing row. */
+  /** Incoming texts (first occurrence per normalized key, trimmed) with no existing row. */
   insertedTexts: string[]
 }
 
 /**
  * Pure diff between a project's existing tracked-query rows and an incoming
  * declarative list. Matching is by `normalizeQueryText` (trim + lowercase).
- * Incoming duplicates collapse to their first occurrence — a declarative
- * list is a set; duplicate rows would double-probe the same query on every
- * sweep. Pre-existing rows that share a normalized text (possible because
- * the DB uniqueness is on the RAW text) resolve to one kept row; the extras
- * are classified `duplicates` so the caller can reparent their snapshots
- * instead of detaching them.
+ * Incoming texts are stored trimmed and a blank one is ignored, as an add
+ * does. Incoming duplicates collapse to their first occurrence — a
+ * declarative list is a set; duplicate rows would double-probe the same
+ * query on every sweep. Pre-existing rows that share a normalized text
+ * (possible because the DB uniqueness is on the RAW text) resolve to one
+ * kept row, chosen by `keptSpelling` (so `existing` must come earliest
+ * first); the extras are classified `duplicates` so the caller can fold
+ * them into it instead of detaching their snapshots.
  *
- * Exported for the replace-preview endpoint, which must report exactly what
- * `replaceProjectQueries` will do — one diff, two consumers, no drift.
+ * Read through `diffStoredProjectQueries`, which the replace-preview endpoint
+ * shares with `replaceProjectQueries` — one diff, two consumers, no drift.
  */
 export function diffProjectQueries(
-  existing: Array<{ id: string; text: string }>,
-  incomingTexts: string[],
+  existing: ReadonlyArray<{ id: string; text: string }>,
+  incomingTexts: readonly string[],
+  held: ReadonlySet<string> | null = null,
 ): QueryReplaceDiff {
   const groups = new Map<string, Array<{ id: string; text: string }>>()
   for (const row of existing) {
@@ -207,7 +318,9 @@ export function diffProjectQueries(
   const insertedTexts: string[] = []
   const seenIncoming = new Set<string>()
 
-  for (const text of incomingTexts) {
+  for (const raw of incomingTexts) {
+    const text = raw.trim()
+    if (!text) continue
     const key = normalizeQueryText(text)
     if (seenIncoming.has(key)) continue
     seenIncoming.add(key)
@@ -215,10 +328,10 @@ export function diffProjectQueries(
     const group = groups.get(key)
     if (group) {
       groups.delete(key)
-      const [canonical, ...extras] = group
-      kept.push({ id: canonical!.id, currentText: canonical!.text, incomingText: text })
-      for (const extra of extras) {
-        duplicates.push({ id: extra.id, text: extra.text, keptId: canonical!.id })
+      const canonical = keptSpelling(group, held)
+      kept.push({ id: canonical.id, currentText: canonical.text, incomingText: text })
+      for (const extra of group) {
+        if (extra.id !== canonical.id) duplicates.push({ id: extra.id, text: extra.text, keptId: canonical.id })
       }
     } else {
       insertedTexts.push(text)
@@ -245,9 +358,11 @@ export function diffProjectQueries(
  * Semantics (see `diffProjectQueries` for the matching rules):
  * - Kept rows keep id, createdAt, and provenance. A casing/whitespace-only
  *   change updates the stored text in place.
- * - Pre-existing same-normalized-text duplicates collapse onto the kept
- *   row: their snapshots are REPARENTED to it (same tracked query
- *   semantically), then the extra rows are deleted.
+ * - Pre-existing same-normalized-text duplicates fold into the kept row
+ *   (`foldSpellings`): their snapshots, batch requests and query-set items
+ *   move to it (same tracked query semantically), then the extra rows are
+ *   deleted. Each snapshot keeps its own `queryText`, so a frozen sweep
+ *   still reads it in the slot it was asked in.
  * - Rows whose text left the list are deleted, AFTER the
  *   `preserveSnapshotQueryText` safety net stamps their text onto any
  *   referencing snapshot missing it.
@@ -268,27 +383,14 @@ export function replaceProjectQueries(
   incomingTexts: string[],
   now: string,
 ): QueryReplaceDiff {
-  const existing = tx.select({ id: queries.id, text: queries.query })
-    .from(queries)
-    .where(eq(queries.projectId, projectId))
-    .all()
-
-  const diff = diffProjectQueries(existing, incomingTexts)
+  const diff = diffStoredProjectQueries(tx, projectId, incomingTexts)
 
   const changedIds = changedQueryIdsForReplace(diff)
   if (changedIds.length > 0) preserveSnapshotQueryText(tx, projectId, changedIds)
 
-  // 1. Duplicates: reparent their snapshots onto the kept row, then delete.
+  // 1. Duplicates fold into their kept row, as the startup merge folds them.
   //    Missing historical text was filled before changing their attribution.
-  if (diff.duplicates.length > 0) {
-    for (const dup of diff.duplicates) {
-      tx.update(querySnapshots)
-        .set({ queryId: dup.keptId })
-        .where(eq(querySnapshots.queryId, dup.id))
-        .run()
-    }
-    tx.delete(queries).where(inArray(queries.id, diff.duplicates.map((d) => d.id))).run()
-  }
+  for (const dup of diff.duplicates) foldSpellings(tx, projectId, dup.keptId, [dup.id])
 
   // 2. Genuinely removed rows: stamp their text onto referencing snapshots,
   //    then delete (FK sets those snapshots' query_id to NULL).

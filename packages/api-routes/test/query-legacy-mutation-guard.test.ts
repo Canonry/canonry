@@ -236,14 +236,14 @@ describe('legacy query catalog mutation guard', () => {
     const preview = await app.inject({
       method: 'POST',
       url: '/api/v1/projects/legacy/queries/replace-preview',
-      payload: { queries: ['  Frozen legacy wording  '] },
+      payload: { queries: ['frozen legacy wording'] },
     })
     expect(preview.statusCode).toBe(400)
 
     const response = await app.inject({
       method: 'PUT',
       url: '/api/v1/projects/legacy/queries',
-      payload: { queries: ['  Frozen legacy wording  '] },
+      payload: { queries: ['frozen legacy wording'] },
     })
 
     expect(response.statusCode).toBe(400)
@@ -253,6 +253,18 @@ describe('legacy query catalog mutation guard', () => {
       .toMatchObject({ queryId, queryText: 'Wording captured with the answer' })
     expect(db.select().from(measurementQuerySetItems).where(eq(measurementQuerySetItems.id, itemId)).get())
       .toMatchObject({ queryId, position: 1 })
+
+    // Surrounding spaces are trimmed, as an add trims them, so the stored
+    // spelling sent with spaces is no relabel and the replace changes nothing.
+    const padded = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/projects/legacy/queries',
+      payload: { queries: ['  Frozen legacy wording  '] },
+    })
+    expect(padded.statusCode, padded.body).toBe(200)
+    expect(db.select().from(queries).where(eq(queries.id, queryId)).get()).toMatchObject({ query: 'Frozen legacy wording' })
+    expect(db.select().from(querySnapshots).where(eq(querySnapshots.id, snapshotId)).get())
+      .toMatchObject({ queryId, queryText: 'Wording captured with the answer' })
   })
 
   it('keeps active-v2 no-ops idempotent and allows cleanup of a truly unassigned catalog query', async () => {

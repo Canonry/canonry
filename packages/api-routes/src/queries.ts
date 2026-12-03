@@ -6,7 +6,7 @@ import { queries, querySnapshots, type DatabaseClient } from '@canonry/canonry-d
 import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, type QueryDto } from '@canonry/canonry-contracts'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 import { readQueryClasses } from './query-class-read.js'
-import { assertQueryCatalogMutationAllowed, assertQueryReplacementAllowed, changedQueryIdsForReplace, diffProjectQueries, preserveSnapshotQueryText, replaceProjectQueries } from './query-replace.js'
+import { assertQueryCatalogMutationAllowed, assertQueryReplacementAllowed, changedQueryIdsForReplace, diffStoredProjectQueries, preserveSnapshotQueryText, replaceProjectQueries } from './query-replace.js'
 import { appendProjectQueries, mergeCaseVariantQueriesEverywhere } from './query-identity.js'
 
 /**
@@ -151,10 +151,7 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     // snapshots stay attached), same-normalized-text duplicates reparent onto
     // the kept row, and only genuinely removed rows detach their snapshots
     // (queryId → NULL; queryText preserves the snapshot's self-description).
-    const diff = diffProjectQueries(
-      currentRows.map(r => ({ id: r.id, text: r.query })),
-      body.queries,
-    )
+    const diff = diffStoredProjectQueries(app.db, project.id, body.queries)
     assertQueryCatalogMutationAllowed(
       app.db,
       { projectId: project.id, projectName: project.name },

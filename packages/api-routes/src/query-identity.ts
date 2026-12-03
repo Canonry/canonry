@@ -1,21 +1,10 @@
 import crypto from 'node:crypto'
 import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import {
-  measurementPlanDrafts,
-  measurementPlans,
-  measurementPlanVersions,
-  measurementQuerySetItems,
-  projects,
-  providerBatchRequests,
-  queries,
-  querySnapshots,
-  runs,
-} from '@canonry/canonry-db'
-import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion } from '@canonry/canonry-contracts'
+import { projects, queries, runs } from '@canonry/canonry-db'
+import { RunKinds, RunStatuses, normalizeQueryText } from '@canonry/canonry-contracts'
 import { writeAuditLog } from './helpers.js'
-import { parseStoredAuthoring } from './measurement-draft-repo.js'
-import { preserveSnapshotQueryText } from './query-replace.js'
+import { foldSpellings, keptSpelling, measurementHeldQueryIds } from './query-replace.js'
 
 /**
  * ONE TRACKED QUERY PER TEXT, IGNORING CASE AND SURROUNDING SPACES.
@@ -25,7 +14,8 @@ import { preserveSnapshotQueryText } from './query-replace.js'
  * `normalizeQueryText` then mixed their history. A tracked query's identity
  * is its `normalizeQueryText` key: an add that matches a tracked query under
  * another spelling is that query, and pairs stored before this rule are
- * merged into their earliest row by `mergeCaseVariantQueries`.
+ * merged by `mergeCaseVariantQueries` into the row `keptSpelling` names,
+ * the same row a replace keeps.
  */
 
 type Reader = Pick<DatabaseClient, 'select'>
@@ -72,45 +62,6 @@ export function appendProjectQueries(
     added.push(text)
   }
   return { added, alreadyTracked }
-}
-
-/**
- * The query ids the active measurement plan or the open draft holds, or null
- * when either document cannot be read. A held row is part of a published or
- * authored measurement, so nothing here may merge it away.
- */
-export function measurementHeldQueryIds(db: Reader, projectId: string): Set<string> | null {
-  const held = new Set<string>()
-  const pointer = db.select({ activeVersionId: measurementPlans.activeVersionId })
-    .from(measurementPlans).where(eq(measurementPlans.projectId, projectId)).get()
-  if (pointer) {
-    const version = db.select({ canonicalJson: measurementPlanVersions.canonicalJson })
-      .from(measurementPlanVersions)
-      .where(and(eq(measurementPlanVersions.projectId, projectId), eq(measurementPlanVersions.id, pointer.activeVersionId)))
-      .get()
-    if (!version) return null
-    try {
-      const plan = parseStoredMeasurementPlanAnyVersion(version.canonicalJson)
-      for (const snapshot of plan.querySnapshots) held.add(snapshot.queryId)
-      if (plan.schemaVersion === 1) {
-        for (const selection of plan.targetQuerySelections) for (const queryId of selection.queryIds) held.add(queryId)
-      } else {
-        for (const assignment of plan.assignments) held.add(assignment.queryId)
-      }
-    } catch {
-      return null
-    }
-  }
-  const draft = db.select({ authoringJson: measurementPlanDrafts.authoringJson })
-    .from(measurementPlanDrafts).where(eq(measurementPlanDrafts.projectId, projectId)).get()
-  if (draft) {
-    try {
-      for (const assignment of parseStoredAuthoring(draft.authoringJson).assignments) held.add(assignment.queryId)
-    } catch {
-      return null
-    }
-  }
-  return held
 }
 
 /**
@@ -167,9 +118,11 @@ export interface CaseVariantMergeResult {
  * Merge every group of case variants a project stores into one row: the row
  * the active plan or open draft holds when exactly one spelling is held (so
  * the measurement keeps its ids and no plan document changes), otherwise the
- * earliest. The other rows' snapshots, query-set items and batch requests
- * move to the kept row, then those rows are deleted, with one audit entry per
- * group. A group with two or more held spellings is left alone, since merging
+ * earliest (`keptSpelling`). The other rows fold into it (`foldSpellings`):
+ * their snapshots, query-set items and batch requests move to the kept row
+ * and the rows are deleted, with one audit entry per group. Each snapshot
+ * keeps the text it was asked with, so a sweep's frozen definition still
+ * reads it in its own slot. A group with two or more held spellings is left alone, since merging
  * it would rewrite a published or authored measurement, and so is every
  * group while a sweep is queued or running, since it writes snapshots against
  * the ids it started with. Idempotent: a second run finds nothing to merge.
@@ -194,35 +147,19 @@ export function mergeCaseVariantQueries(tx: Writer, projectId: string): CaseVari
       result.unmerged.push({ spellings: spellings(group), reason: 'measurement' })
       continue
     }
-    const kept = heldRows[0] ?? group.rows[0]
-    const later = group.rows.filter(row => row.id !== kept!.id)
-    const laterIds = later.map(row => row.id)
+    const kept = keptSpelling(group.rows, held)
+    const later = group.rows.filter(row => row.id !== kept.id)
     // A merged spelling stays on its own answers as their recorded wording.
-    preserveSnapshotQueryText(tx, projectId, laterIds)
-    let snapshotsMoved = 0
-    for (const row of later) {
-      snapshotsMoved += tx.update(querySnapshots).set({ queryId: kept!.id }).where(eq(querySnapshots.queryId, row.id)).run().changes
-      tx.update(providerBatchRequests).set({ queryId: kept!.id }).where(eq(providerBatchRequests.queryId, row.id)).run()
-      // A set holds a query once: move the item unless the set already holds the kept row.
-      for (const item of tx.select().from(measurementQuerySetItems).where(eq(measurementQuerySetItems.queryId, row.id)).all()) {
-        const keptInSet = tx.select({ id: measurementQuerySetItems.id }).from(measurementQuerySetItems).where(and(
-          eq(measurementQuerySetItems.querySetId, item.querySetId),
-          eq(measurementQuerySetItems.queryId, kept!.id),
-        )).get()
-        if (keptInSet) tx.delete(measurementQuerySetItems).where(eq(measurementQuerySetItems.id, item.id)).run()
-        else tx.update(measurementQuerySetItems).set({ queryId: kept!.id }).where(eq(measurementQuerySetItems.id, item.id)).run()
-      }
-    }
-    tx.delete(queries).where(inArray(queries.id, laterIds)).run()
+    const snapshotsMoved = foldSpellings(tx, projectId, kept.id, later.map(row => row.id))
     writeAuditLog(tx, {
       projectId,
       actor: 'system',
       action: 'queries.merged',
       entityType: 'query',
-      entityId: kept!.id,
-      diff: { kept: kept!.query, merged: later.map(row => row.query), snapshotsMoved, reason: 'case-variant' },
+      entityId: kept.id,
+      diff: { kept: kept.query, merged: later.map(row => row.query), snapshotsMoved, reason: 'case-variant' },
     })
-    result.merged.push({ kept: { id: kept!.id, query: kept!.query }, merged: later.map(row => ({ id: row.id, query: row.query })), snapshotsMoved })
+    result.merged.push({ kept: { id: kept.id, query: kept.query }, merged: later.map(row => ({ id: row.id, query: row.query })), snapshotsMoved })
   }
   return result
 }

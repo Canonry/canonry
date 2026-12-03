@@ -275,6 +275,80 @@ describe('merging stored case-variant pairs', () => {
   })
 })
 
+describe('a replace that folds stored spellings together', () => {
+  // "root canal" is stored first, and "Root canal" sorts first in the
+  // unique text index, so only an explicit order keeps the earliest row.
+  function seedLowerFirst(db: DatabaseClient): void {
+    seedQuery(db, 'q-lower', 'root canal', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-upper', 'Root canal', '2026-11-02T00:00:00.000Z')
+  }
+
+  it('keeps the row the startup merge keeps and moves everything that names the other', async () => {
+    const merged = openDb()
+    seedLowerFirst(merged)
+    expect(merged.transaction(tx => mergeCaseVariantQueries(tx, PROJECT_ID)).merged.map(group => group.kept.id)).toEqual(['q-lower'])
+
+    const db = openDb()
+    const app = await startApp(db)
+    seedLowerFirst(db)
+    const runId = seedRun(db)
+    seedSnapshot(db, runId, 'q-upper', 'Root canal')
+    const now = '2026-11-04T00:00:00.000Z'
+    db.insert(measurementQuerySets).values({ id: 'set-1', projectId: PROJECT_ID, name: 'Set', createdAt: now, updatedAt: now }).run()
+    db.insert(measurementQuerySetItems).values({ id: 'item-upper', querySetId: 'set-1', queryId: 'q-upper', position: 0, createdAt: now }).run()
+    db.insert(providerBatches).values({
+      id: 'batch-1', projectId: PROJECT_ID, runId, provider: 'openai', model: 'gpt-test', status: 'ended', requestCount: 1,
+      quotaScope: 'project', quotaPeriod: '2026-11', quotaReserved: 1, deadlineAt: now, createdAt: now, updatedAt: now,
+    }).run()
+    db.insert(providerBatchRequests).values({ id: 'req-1', batchId: 'batch-1', executionId: 'exec-1', queryId: 'q-upper', queryText: 'Root canal', requestedModel: 'gpt-test' }).run()
+
+    const preview = await app.inject({ method: 'POST', url: '/api/v1/projects/case/queries/replace-preview', headers, payload: { queries: ['Root canal'] } })
+    expect(preview.statusCode, preview.body).toBe(200)
+    expect(preview.json().diff).toEqual({
+      added: [], removed: [], unchanged: ['root canal'],
+      merged: [{ query: 'Root canal', into: 'root canal' }],
+      respelled: [{ from: 'root canal', to: 'Root canal' }],
+    })
+
+    const replace = await app.inject({ method: 'PUT', url: '/api/v1/projects/case/queries', headers, payload: { queries: ['Root canal'] } })
+    expect(replace.statusCode, replace.body).toBe(200)
+    expect(storedQueries(db)).toEqual([{ id: 'q-lower', query: 'Root canal' }])
+    expect(snapshotsOf(db, 'q-lower').map(row => row.queryText)).toEqual(['Root canal'])
+    expect(db.select().from(measurementQuerySetItems).all().map(item => [item.id, item.queryId])).toEqual([['item-upper', 'q-lower']])
+    expect(db.select().from(providerBatchRequests).get()?.queryId).toBe('q-lower')
+  })
+
+  it('keeps the later spelling a draft holds, so the replace goes through', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    seedQuery(db, 'q-upper', 'Root canal', '2026-11-01T00:00:00.000Z')
+    seedQuery(db, 'q-lower', 'root canal', '2026-11-02T00:00:00.000Z')
+    seedDraftHolding(db, 'q-lower')
+    const runId = seedRun(db)
+    seedSnapshot(db, runId, 'q-upper', 'Root canal')
+
+    const replace = await app.inject({ method: 'PUT', url: '/api/v1/projects/case/queries', headers, payload: { queries: ['root canal'] } })
+    expect(replace.statusCode, replace.body).toBe(200)
+    expect(storedQueries(db)).toEqual([{ id: 'q-lower', query: 'root canal' }])
+    expect(snapshotsOf(db, 'q-lower').map(row => row.queryText)).toEqual(['Root canal'])
+  })
+
+  it('stores the texts it is sent trimmed and ignores a blank one', async () => {
+    const db = openDb()
+    const app = await startApp(db)
+    seedQuery(db, 'q-root', 'Root canal', '2026-11-01T00:00:00.000Z')
+    const payload = { queries: ['  Root canal  ', ' Implants ', '   '] }
+
+    const preview = await app.inject({ method: 'POST', url: '/api/v1/projects/case/queries/replace-preview', headers, payload })
+    expect(preview.statusCode, preview.body).toBe(200)
+    expect(preview.json().diff).toEqual({ added: ['Implants'], removed: [], unchanged: ['Root canal'], merged: [], respelled: [] })
+
+    const replace = await app.inject({ method: 'PUT', url: '/api/v1/projects/case/queries', headers, payload })
+    expect(replace.statusCode, replace.body).toBe(200)
+    expect(storedQueries(db)).toEqual([{ id: expect.any(String), query: 'Implants' }, { id: 'q-root', query: 'Root canal' }])
+  })
+})
+
 /** A completed Simple sweep that froze `asked` and stored one OpenAI answer to each. */
 function seedFrozenSweep(db: DatabaseClient, runId: string, createdAt: string, asked: Array<{ queryId: string; queryText: string; mentioned: boolean }>): void {
   db.insert(runs).values({ id: runId, projectId: PROJECT_ID, kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt, finishedAt: createdAt }).run()
