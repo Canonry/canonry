@@ -76,9 +76,15 @@ describe('Search Console', () => {
     await app.close()
   })
 
-  it('a connection with no property names how to pick one, with both arguments', async () => {
-    const app = googleApp({ propertyId: null })
-    const response = await app.inject({ method: 'GET', url: '/projects/demo/google/gsc/sitemaps' })
+  it.each([
+    ['GET', '/projects/demo/google/gsc/sitemaps', undefined],
+    ['POST', '/projects/demo/google/gsc/inspect', { url: 'https://example.com/page' }],
+    ['POST', '/projects/demo/google/gsc/discover-sitemaps', {}],
+    ['POST', '/projects/demo/google/gsc/inspect-sitemap', {}],
+  ] as const)('a connection with no property names how to pick one, with both arguments (%s %s)', async (method, url, payload) => {
+    // A token good for an hour, so nothing is refreshed before the property is read.
+    const app = googleApp({ propertyId: null, tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString() })
+    const response = await app.inject({ method, url, ...(payload ? { payload } : {}) })
     expect(response.statusCode).toBe(400)
     const remediation = "Pick one in the project's Search Console section and choose Save property. From the CLI: `canonry google properties demo` lists them, then `canonry google set-property demo <url>`."
     expect(response.json().error).toEqual({

@@ -1485,7 +1485,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     try {
       const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
       if (!propertyId) {
-        throw outcome.refuse(OutcomeReasonCodes.PROPERTY_NOT_FOUND, validationError('No GSC property configured for this connection'))
+        throw outcome.refuse(OutcomeReasonCodes.PROPERTY_NOT_FOUND, gscPropertyNotSet(project.name))
       }
       result = await gscInspectUrl(accessToken, url, propertyId)
       if (!isSameSearchSite(store.getConnection(project.canonicalDomain, 'gsc')?.propertyId, propertyId)) {
@@ -1940,7 +1940,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     if (!conn.propertyId) {
-      throw validationError('No GSC property configured for this connection')
+      throw gscPropertyNotSet(project.name)
     }
 
     let sitemaps
@@ -2000,7 +2000,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     if (!conn.propertyId) {
-      throw validationError('No GSC property configured for this connection')
+      throw gscPropertyNotSet(project.name)
     }
 
     const now = new Date().toISOString()
