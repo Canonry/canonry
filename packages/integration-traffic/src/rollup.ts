@@ -1,9 +1,9 @@
-import type { AiReferralTrafficClass, NormalizedTrafficRequest } from '@canonry/canonry-contracts'
+import type { AiReferralTrafficClass, NormalizedTrafficRequest, SocialPlatform } from '@canonry/canonry-contracts'
 import { AiReferralTrafficClasses, hostOf, isLocationRedirectStatus, JOURNEY_LOOKBACK_DAYS, JOURNEY_VISIT_IDLE_MINUTES } from '@canonry/canonry-contracts'
 import { AgentTrustLevels } from '@canonry/canonry-contracts'
 import { withScannerBurst } from './agent-trust.js'
 import { browserAgentRequestKind, countsAsAiUserFetchHit } from './browser-agents.js'
-import { classifyAiReferral, classifyAiUserFetch, classifyCrawler, isSelfTraffic } from './classifier.js'
+import { classifyAiReferral, classifyAiUserFetch, classifyCrawler, classifySocialReferral, isSelfTraffic } from './classifier.js'
 import { isStepReferer, siteDomainHosts } from './journey.js'
 import { findScannerBurstsInBatch } from './scanner-bursts.js'
 import type {
@@ -13,7 +13,10 @@ import type {
   AiUserFetchLikelyFakeHourlyBucket,
   BuildTrafficProbeReportOptions,
   ClassifiedAiReferral,
+  ClassifiedSocialReferral,
   CrawlerEventHourlyBucket,
+  SocialReferralEventHourlyBucket,
+  SocialReferralEvidenceType,
   TrafficProbeReport,
   UnrecognizedAgentEventHourlyBucket,
 } from './types.js'
@@ -45,6 +48,16 @@ interface AiReferralSession {
   product: string
   sourceDomain: string
   evidenceType: AiReferralEvidenceType
+  landingPathNormalized: string
+  status: number | null
+  trafficClass: AiReferralTrafficClass
+}
+
+interface SocialReferralSession {
+  tsHour: string
+  platform: SocialPlatform
+  sourceDomain: string
+  evidenceType: SocialReferralEvidenceType
   landingPathNormalized: string
   status: number | null
   trafficClass: AiReferralTrafficClass
@@ -96,7 +109,7 @@ function pathFromSameOriginReferer(event: NormalizedTrafficRequest): string | nu
 
 function resolveAiReferralLandingPath(
   event: NormalizedTrafficRequest,
-  evidenceType: AiReferralEvidenceType,
+  evidenceType: AiReferralEvidenceType | SocialReferralEvidenceType,
 ): string {
   if (evidenceType === 'referer-utm') {
     const refererPath = pathFromSameOriginReferer(event)
@@ -250,6 +263,132 @@ export function findAiReferralFollowOnsInBatch(events: readonly NormalizedTraffi
   }).eventIds
 }
 
+export interface FindSocialReferralFollowOnsOptions {
+  actorKey: (event: NormalizedTrafficRequest, platform: SocialPlatform) => string | null
+  known?: (actors: readonly string[]) => ReadonlyMap<string, readonly AiReferralArrival[]>
+  siteDomains?: readonly string[]
+  lookbackMs?: number
+}
+
+/**
+ * Same arrival-vs-follow-on rule as `findAiReferralFollowOns`, scoped per
+ * social platform and strictly disjoint from crawler, AI user-fetch, and AI
+ * referral requests.
+ */
+export function findSocialReferralFollowOns(
+  events: readonly NormalizedTrafficRequest[],
+  options: FindSocialReferralFollowOnsOptions,
+): AiReferralFollowOns {
+  const lookbackMs = options.lookbackMs ?? AI_REFERRAL_LOOKBACK_MS
+  const siteHosts = siteDomainHosts(options.siteDomains)
+  const candidates: Array<{ eventId: string, actor: string, at: number, step: boolean, hop: boolean }> = []
+  for (const event of events) {
+    if (isSelfTraffic(event) || classifyCrawler(event) || classifyAiUserFetch(event) || classifyAiReferral(event)) continue
+    const referral = classifySocialReferral(event)
+    if (!referral || isLikelySubresourcePath(resolveAiReferralLandingPath(event, referral.evidenceType))) continue
+    const at = Date.parse(event.observedAt)
+    const actor = options.actorKey(event, referral.platform)
+    if (!Number.isFinite(at) || actor === null) continue
+    const hop = event.status !== null && isLocationRedirectStatus(event.status)
+    candidates.push({ eventId: event.eventId, actor, at, step: isStepReferer(event, siteHosts), hop })
+  }
+  candidates.sort((a, b) => a.at - b.at || Number(a.step) - Number(b.step))
+
+  const actors = [...new Set(candidates.map(candidate => candidate.actor))]
+  const known = actors.length > 0 && options.known ? options.known(actors) : new Map<string, readonly AiReferralArrival[]>()
+  const eventIds = new Set<string>()
+  const arrivals = new Map<string, AiReferralArrival[]>()
+  const counted = (actor: string, arrival: AiReferralArrival) => {
+    const list = arrivals.get(actor)
+    if (list) list.push(arrival)
+    else arrivals.set(actor, [arrival])
+  }
+  for (const candidate of candidates) {
+    const remembered = [...(known.get(candidate.actor) ?? []), ...(arrivals.get(candidate.actor) ?? [])]
+    if (candidate.step) {
+      const covered = remembered.some(arrival => arrival.at <= candidate.at && candidate.at - arrival.at <= lookbackMs)
+      if (covered || candidate.hop) {
+        eventIds.add(candidate.eventId)
+        continue
+      }
+      counted(candidate.actor, { at: candidate.at, standIn: true })
+      continue
+    }
+    if (candidate.hop) continue
+    const alreadyCounted = remembered.some(arrival => arrival.standIn
+      && arrival.at >= candidate.at && arrival.at - candidate.at <= AI_REFERRAL_SAME_VISIT_MS)
+    if (alreadyCounted) {
+      eventIds.add(candidate.eventId)
+      continue
+    }
+    counted(candidate.actor, { at: candidate.at, standIn: false })
+  }
+  return { eventIds, arrivals }
+}
+
+/** Social-referral follow-ons within one batch, keyed by raw IP, user agent and platform, never stored. */
+export function findSocialReferralFollowOnsInBatch(events: readonly NormalizedTrafficRequest[]): Set<string> {
+  return findSocialReferralFollowOns(events, {
+    actorKey: (event, platform) => {
+      const actor = batchActorKey(event)
+      return actor === null ? null : `${actor}\t${platform}`
+    },
+  }).eventIds
+}
+
+function socialReferralSessionKey(
+  event: NormalizedTrafficRequest,
+  socialReferral: ClassifiedSocialReferral,
+  landingPathNormalized: string,
+  windowMs: number,
+): string {
+  return [
+    hourBucket(event.observedAt),
+    sessionWindowBucket(event.observedAt, windowMs),
+    actorKey(event),
+    socialReferral.platform,
+    socialReferral.sourceDomain,
+    landingPathNormalized,
+  ].join('\t')
+}
+
+function socialEvidenceRank(evidenceType: SocialReferralEvidenceType): number {
+  switch (evidenceType) {
+    case 'referer': return 4
+    case 'utm': return 3
+    case 'click-id': return 2
+    case 'referer-utm': return 1
+  }
+}
+
+function mergeSocialReferralSession(
+  current: SocialReferralSession,
+  next: SocialReferralSession,
+): SocialReferralSession {
+  // Always prefer a landed (non-Location-redirect) response over a redirect hop
+  // when HTTP→HTTPS or www→apex redirects share the same session key and
+  // evidence tier, while preserving paid attribution from either request.
+  const currentIsHop = current.status !== null && isLocationRedirectStatus(current.status)
+  const nextIsHop = next.status !== null && isLocationRedirectStatus(next.status)
+  const winner =
+    currentIsHop !== nextIsHop
+      ? (nextIsHop ? current : next)
+      : socialEvidenceRank(next.evidenceType) > socialEvidenceRank(current.evidenceType)
+        ? next
+        : current
+  const paid = current.trafficClass === AiReferralTrafficClasses.paid ||
+    next.trafficClass === AiReferralTrafficClasses.paid
+  return { ...winner, trafficClass: paid ? AiReferralTrafficClasses.paid : winner.trafficClass }
+}
+
+function sortSocialReferralBuckets(a: SocialReferralEventHourlyBucket, b: SocialReferralEventHourlyBucket): number {
+  return a.tsHour.localeCompare(b.tsHour) ||
+    a.platform.localeCompare(b.platform) ||
+    a.sourceDomain.localeCompare(b.sourceDomain) ||
+    a.landingPathNormalized.localeCompare(b.landingPathNormalized) ||
+    String(a.status).localeCompare(String(b.status))
+}
+
 function aiReferralSessionKey(
   event: NormalizedTrafficRequest,
   aiReferral: ClassifiedAiReferral,
@@ -340,8 +479,10 @@ export function buildTrafficProbeReport(
   const aiUserFetchBuckets = new Map<string, AiUserFetchEventHourlyBucket>()
   const likelyFakeBuckets = new Map<string, AiUserFetchLikelyFakeHourlyBucket>()
   const aiReferralBuckets = new Map<string, AiReferralEventHourlyBucket>()
+  const socialReferralBuckets = new Map<string, SocialReferralEventHourlyBucket>()
   const unrecognizedAgentBuckets = new Map<string, UnrecognizedAgentEventHourlyBucket>()
   const aiReferralSessions = new Map<string, AiReferralSession>()
+  const socialReferralSessions = new Map<string, SocialReferralSession>()
   const topBots = new Map<string, { fields: { botId: string; operator: string }; hits: number }>()
   const topCrawlerPaths = new Map<string, { fields: { pathNormalized: string }; hits: number }>()
   const topAiUserFetchBots = new Map<string, { fields: { botId: string; operator: string }; hits: number }>()
@@ -356,6 +497,7 @@ export function buildTrafficProbeReport(
   const selfTrafficExcluded = events.length - includedEvents.length
   const scannerBursts = options.scannerBurstEventIds ?? findScannerBurstsInBatch(includedEvents)
   const aiReferralFollowOns = options.aiReferralFollowOnEventIds ?? findAiReferralFollowOnsInBatch(includedEvents)
+  const socialReferralFollowOns = options.socialReferralFollowOnEventIds ?? findSocialReferralFollowOnsInBatch(includedEvents)
 
   let crawlerHits = 0
   let aiUserFetchHits = 0
@@ -364,6 +506,9 @@ export function buildTrafficProbeReport(
   let aiReferralHits = 0
   let aiReferralPaidSessions = 0
   let aiReferralOrganicSessions = 0
+  let socialReferralHits = 0
+  let socialReferralPaidSessions = 0
+  let socialReferralOrganicSessions = 0
   let unknownHits = 0
   const samples: TrafficProbeReport['samples'] = []
 
@@ -374,6 +519,7 @@ export function buildTrafficProbeReport(
     const classifiedFetch = classifyAiUserFetch(event)
     const aiUserFetch = classifiedFetch && scannerBursts.has(event.eventId) ? withScannerBurst(classifiedFetch) : classifiedFetch
     const aiReferral = classifyAiReferral(event)
+    const socialReferral = !crawler && !aiUserFetch && !aiReferral ? classifySocialReferral(event) : null
 
     if (crawler) {
       crawlerHits += 1
@@ -476,7 +622,26 @@ export function buildTrafficProbeReport(
       }
     }
 
-    if (!crawler && !aiUserFetch && !aiReferral) {
+    if (socialReferral) {
+      socialReferralHits += 1
+      const landingPathNormalized = resolveAiReferralLandingPath(event, socialReferral.evidenceType)
+      if (!socialReferralFollowOns.has(event.eventId) && !isLikelySubresourcePath(landingPathNormalized)) {
+        const session: SocialReferralSession = {
+          tsHour,
+          platform: socialReferral.platform,
+          sourceDomain: socialReferral.sourceDomain,
+          evidenceType: socialReferral.evidenceType,
+          landingPathNormalized,
+          status: event.status,
+          trafficClass: socialReferral.trafficClass,
+        }
+        const key = socialReferralSessionKey(event, socialReferral, landingPathNormalized, aiReferralSessionWindowMs)
+        const existing = socialReferralSessions.get(key)
+        socialReferralSessions.set(key, existing ? mergeSocialReferralSession(existing, session) : session)
+      }
+    }
+
+    if (!crawler && !aiUserFetch && !aiReferral && !socialReferral) {
       unknownHits += 1
       const agentName = unrecognizedAgentName(event)
       if (agentName) {
@@ -549,6 +714,34 @@ export function buildTrafficProbeReport(
     })
   }
 
+  for (const session of socialReferralSessions.values()) {
+    const key = [
+      session.tsHour,
+      session.platform,
+      session.sourceDomain,
+      session.evidenceType,
+      session.landingPathNormalized,
+      session.status ?? 'null',
+    ].join('\t')
+    const { trafficClass, ...bucketFields } = session
+    const paid = trafficClass === AiReferralTrafficClasses.paid
+    if (paid) socialReferralPaidSessions += 1
+    else socialReferralOrganicSessions += 1
+    const existing = socialReferralBuckets.get(key)
+    if (existing) {
+      existing.hits += 1
+      if (paid) existing.paidHits += 1
+      else existing.organicHits += 1
+    } else {
+      socialReferralBuckets.set(key, {
+        ...bucketFields,
+        hits: 1,
+        paidHits: paid ? 1 : 0,
+        organicHits: paid ? 0 : 1,
+      })
+    }
+  }
+
   return {
     generatedAt: options.generatedAt ?? new Date().toISOString(),
     totals: {
@@ -562,12 +755,17 @@ export function buildTrafficProbeReport(
       aiReferralPaidSessions,
       aiReferralOrganicSessions,
       aiReferralHits,
+      socialReferralSessions: socialReferralSessions.size,
+      socialReferralPaidSessions,
+      socialReferralOrganicSessions,
+      socialReferralHits,
       unknownHits,
     },
     crawlerEventsHourly: [...crawlerBuckets.values()].sort(sortCrawlerBuckets),
     aiUserFetchEventsHourly: [...aiUserFetchBuckets.values()].sort(sortAiUserFetchBuckets),
     aiUserFetchLikelyFakeHourly: [...likelyFakeBuckets.values()].sort(sortLikelyFakeBuckets),
     aiReferralEventsHourly: [...aiReferralBuckets.values()].sort(sortReferralBuckets),
+    socialReferralEventsHourly: [...socialReferralBuckets.values()].sort(sortSocialReferralBuckets),
     unrecognizedAgentEventsHourly: busiestUnrecognizedAgents(unrecognizedAgentBuckets),
     topBots: topEntries(topBots, 10),
     topCrawlerPaths: topEntries(topCrawlerPaths, 10),

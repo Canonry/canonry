@@ -9,12 +9,13 @@ import {
   crawlerVerificationManifestsHourly,
   RawEventSampleEventTypes,
   rawEventSamples,
+  socialReferralEventsHourly,
   trafficEventReceipts,
   trafficSources,
   unrecognizedAgentEventsHourly,
 } from '@canonry/canonry-db'
 import type { NormalizedTrafficRequest } from '@canonry/canonry-contracts'
-import { buildTrafficProbeReport, type UnrecognizedAgentEventHourlyBucket } from '@canonry/canonry-integration-traffic'
+import { buildTrafficProbeReport, type SocialReferralEventHourlyBucket, type UnrecognizedAgentEventHourlyBucket } from '@canonry/canonry-integration-traffic'
 import {
   enforceRawEventSampleRetention,
   retainedRawEventSampleTimestamp,
@@ -22,7 +23,7 @@ import {
 import { recordJourneyBatch } from './journeys.js'
 import { recordAgentJourneyBatch } from './agent-journey-capture.js'
 import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
-import { planAiReferralArrivals, saveAiReferralArrivals } from './ai-referral-arrivals.js'
+import { planAiReferralArrivals, planSocialReferralArrivals, saveAiReferralArrivals, saveSocialReferralArrivals } from './ai-referral-arrivals.js'
 import { addLikelyFakeAgentHits } from './likely-fake-agent-rollup.js'
 
 // Signatures expire after five minutes. Keep receipts for one additional
@@ -39,6 +40,55 @@ export function rawEventSampleEventType(sample: { crawler: unknown; aiUserFetch:
 }
 
 type TrafficWriteTransaction = Parameters<Parameters<DatabaseClient['transaction']>[0]>[0]
+
+/** Add a report's social-referral buckets to the hourly table; collisions sum paid/organic/total. */
+export function writeSocialReferralBuckets(
+  tx: TrafficWriteTransaction,
+  opts: { projectId: string, sourceId: string, buckets: readonly SocialReferralEventHourlyBucket[], now: string },
+): number {
+  let rows = 0
+  for (const bucket of opts.buckets) {
+    const status = bucket.status ?? 0
+    tx
+      .insert(socialReferralEventsHourly)
+      .values({
+        projectId: opts.projectId,
+        sourceId: opts.sourceId,
+        tsHour: bucket.tsHour,
+        platform: bucket.platform,
+        sourceDomain: bucket.sourceDomain,
+        evidenceType: bucket.evidenceType,
+        landingPathNormalized: bucket.landingPathNormalized,
+        status,
+        sessionsOrHits: bucket.hits,
+        paidSessionsOrHits: bucket.paidHits,
+        organicSessionsOrHits: bucket.organicHits,
+        createdAt: opts.now,
+        updatedAt: opts.now,
+      })
+      .onConflictDoUpdate({
+        target: [
+          socialReferralEventsHourly.projectId,
+          socialReferralEventsHourly.sourceId,
+          socialReferralEventsHourly.tsHour,
+          socialReferralEventsHourly.platform,
+          socialReferralEventsHourly.sourceDomain,
+          socialReferralEventsHourly.evidenceType,
+          socialReferralEventsHourly.landingPathNormalized,
+          socialReferralEventsHourly.status,
+        ],
+        set: {
+          sessionsOrHits: sql`${socialReferralEventsHourly.sessionsOrHits} + ${bucket.hits}`,
+          paidSessionsOrHits: sql`${socialReferralEventsHourly.paidSessionsOrHits} + ${bucket.paidHits}`,
+          organicSessionsOrHits: sql`${socialReferralEventsHourly.organicSessionsOrHits} + ${bucket.organicHits}`,
+          updatedAt: opts.now,
+        },
+      })
+      .run()
+    rows += 1
+  }
+  return rows
+}
 
 /** Add a report's unrecognized-agent buckets to the hourly table; an hour already stored sums. */
 export function writeUnrecognizedAgentBuckets(
@@ -118,10 +168,12 @@ export interface WriteTrafficEventBatchResult {
   /** Browser-agent requests other than page loads; never in `aiUserFetchHits`. */
   aiUserFetchBrowserNonPageHits: number
   aiReferralHits: number
+  socialReferralHits: number
   unknownHits: number
   crawlerBucketRows: number
   aiUserFetchBucketRows: number
   aiReferralBucketRows: number
+  socialReferralBucketRows: number
   sampleRows: number
 }
 
@@ -151,6 +203,7 @@ export function writeTrafficEventBatch(
   let crawlerBucketRows = 0
   let aiUserFetchBucketRows = 0
   let aiReferralBucketRows = 0
+  let socialReferralBucketRows = 0
   let sampleRows = 0
   let selfTrafficExcluded = 0
   let crawlerHits = 0
@@ -158,6 +211,7 @@ export function writeTrafficEventBatch(
   let aiUserFetchLikelyFakeHits = 0
   let aiUserFetchBrowserNonPageHits = 0
   let aiReferralHits = 0
+  let socialReferralHits = 0
   let unknownHits = 0
 
   opts.db.transaction((tx) => {
@@ -225,10 +279,13 @@ export function writeTrafficEventBatch(
       // Later requests of a visitor who arrived in this batch or a stored earlier one are not arrivals.
       const referralArrivals = planAiReferralArrivals(tx, { projectId: opts.projectId, sourceId: opts.sourceId, events: claimedEvents, secret: opts.journeyKeySecret })
       saveAiReferralArrivals(tx, { projectId: opts.projectId, sourceId: opts.sourceId, arrivals: referralArrivals.arrivals, now: opts.receivedAt })
+      const socialArrivals = planSocialReferralArrivals(tx, { projectId: opts.projectId, sourceId: opts.sourceId, events: claimedEvents, secret: opts.journeyKeySecret })
+      saveSocialReferralArrivals(tx, { projectId: opts.projectId, sourceId: opts.sourceId, arrivals: socialArrivals.arrivals, now: opts.receivedAt })
       const report = buildTrafficProbeReport(claimedEvents, {
         sampleLimit: claimedEvents.length,
         scannerBurstEventIds: bursts.eventIds,
         aiReferralFollowOnEventIds: referralArrivals.followOnEventIds,
+        socialReferralFollowOnEventIds: socialArrivals.followOnEventIds,
       })
       // AI visitor journeys from the newly claimed events, in this transaction.
       recordJourneyBatch(tx, { projectId: opts.projectId, sourceId: opts.sourceId, events: claimedEvents, secret: opts.journeyKeySecret, now: opts.receivedAt }, {
@@ -245,6 +302,7 @@ export function writeTrafficEventBatch(
       aiUserFetchLikelyFakeHits = report.totals.aiUserFetchLikelyFakeHits
       aiUserFetchBrowserNonPageHits = report.totals.aiUserFetchBrowserNonPageHits
       aiReferralHits = report.totals.aiReferralHits
+      socialReferralHits = report.totals.socialReferralHits
       unknownHits = report.totals.unknownHits
 
       for (const bucket of report.crawlerEventsHourly) {
@@ -447,6 +505,13 @@ export function writeTrafficEventBatch(
         aiReferralBucketRows += 1
       }
 
+      socialReferralBucketRows += writeSocialReferralBuckets(tx, {
+        projectId: opts.projectId,
+        sourceId: opts.sourceId,
+        buckets: report.socialReferralEventsHourly,
+        now: opts.receivedAt,
+      })
+
       writeUnrecognizedAgentBuckets(tx, {
         projectId: opts.projectId,
         sourceId: opts.sourceId,
@@ -530,10 +595,12 @@ export function writeTrafficEventBatch(
     aiUserFetchLikelyFakeHits,
     aiUserFetchBrowserNonPageHits,
     aiReferralHits,
+    socialReferralHits,
     unknownHits,
     crawlerBucketRows,
     aiUserFetchBucketRows,
     aiReferralBucketRows,
+    socialReferralBucketRows,
     sampleRows,
   }
 }

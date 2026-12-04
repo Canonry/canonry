@@ -1,7 +1,7 @@
 import { and, eq, inArray, lt, sql } from 'drizzle-orm'
-import type { NormalizedTrafficRequest } from '@canonry/canonry-contracts'
-import { aiReferralVisitors, projects, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
-import { AI_REFERRAL_LOOKBACK_MS, findAiReferralFollowOns, type AiReferralArrival } from '@canonry/canonry-integration-traffic'
+import type { NormalizedTrafficRequest, SocialPlatform } from '@canonry/canonry-contracts'
+import { aiReferralVisitors, projects, socialReferralVisitors, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { AI_REFERRAL_LOOKBACK_MS, findAiReferralFollowOns, findSocialReferralFollowOns, type AiReferralArrival } from '@canonry/canonry-integration-traffic'
 import { chunks, keyedIdentityHash } from './keyed-visitor-state.js'
 
 type ArrivalDb = Pick<DatabaseClient, 'select' | 'insert' | 'delete'>
@@ -147,5 +147,79 @@ export function saveAiReferralArrivals(db: ArrivalDb, input: {
   }
   db.delete(aiReferralVisitors)
     .where(and(eq(aiReferralVisitors.sourceId, input.sourceId), lt(aiReferralVisitors.lastArrivalAt, new Date(cutoffMs).toISOString())))
+    .run()
+}
+
+const SOCIAL_KEY_NAMESPACE = 'social-referral-visitor-v1'
+
+function loadSocialArrivals(db: ArrivalDb, scope: { projectId: string, sourceId: string }, visitors: readonly string[]): Map<string, AiReferralArrival[]> {
+  const known = new Map<string, AiReferralArrival[]>()
+  for (const part of chunks(visitors)) {
+    const rows = db.select({ visitorKey: socialReferralVisitors.visitorKey, arrivals: socialReferralVisitors.arrivals })
+      .from(socialReferralVisitors)
+      .where(and(
+        eq(socialReferralVisitors.projectId, scope.projectId),
+        eq(socialReferralVisitors.sourceId, scope.sourceId),
+        inArray(socialReferralVisitors.visitorKey, part),
+      ))
+      .all()
+    for (const row of rows) {
+      known.set(row.visitorKey, row.arrivals
+        .map(arrival => ({ at: Date.parse(arrival.at), standIn: arrival.standIn }))
+        .filter(arrival => Number.isFinite(arrival.at)))
+    }
+  }
+  return known
+}
+
+/**
+ * Social-referral requests in this batch that are steps of an arrival already
+ * counted for the same visitor and social platform, in this batch or an earlier
+ * stored batch.
+ */
+export function planSocialReferralArrivals(db: ArrivalDb, input: AiReferralArrivalInput): AiReferralArrivalPlan {
+  const { secret } = input
+  const project = db.select({ canonicalDomain: projects.canonicalDomain, ownedDomains: projects.ownedDomains })
+    .from(projects).where(eq(projects.id, input.projectId)).get()
+  const visitorKey = (event: NormalizedTrafficRequest, platform: SocialPlatform): string | null => {
+    const remoteIp = event.remoteIp?.trim() ?? ''
+    const userAgent = event.userAgent?.trim() ?? ''
+    if (!remoteIp && !userAgent) return null
+    const parts = [input.projectId, input.sourceId, remoteIp, userAgent, platform]
+    return secret ? keyedIdentityHash(secret, SOCIAL_KEY_NAMESPACE, parts) : JSON.stringify([SOCIAL_KEY_NAMESPACE, ...parts])
+  }
+  const followOns = findSocialReferralFollowOns(input.events, {
+    actorKey: visitorKey,
+    siteDomains: project ? [project.canonicalDomain, ...project.ownedDomains] : [],
+    known: secret ? visitors => loadSocialArrivals(db, input, visitors) : undefined,
+  })
+  return { followOnEventIds: followOns.eventIds, arrivals: secret ? followOns.arrivals : new Map() }
+}
+
+/** Add the batch's social-referral arrivals to each visitor's stored list and prune expired rows. */
+export function saveSocialReferralArrivals(db: ArrivalDb, input: {
+  projectId: string
+  sourceId: string
+  arrivals: ReadonlyMap<string, readonly AiReferralArrival[]>
+  now: string
+}): void {
+  const cutoffMs = Date.parse(input.now) - RETENTION_MS
+  const stored = loadSocialArrivals(db, input, [...input.arrivals.keys()])
+  for (const [visitorKey, added] of input.arrivals) {
+    const merged = mergeAiReferralArrivals(stored.get(visitorKey) ?? [], added, cutoffMs)
+    const latest = merged.at(-1)
+    if (!latest) continue
+    const arrivals = merged.map(arrival => ({ at: new Date(arrival.at).toISOString(), standIn: arrival.standIn }))
+    const lastArrivalAt = new Date(latest.at).toISOString()
+    db.insert(socialReferralVisitors)
+      .values({ projectId: input.projectId, sourceId: input.sourceId, visitorKey, arrivals, lastArrivalAt, updatedAt: input.now })
+      .onConflictDoUpdate({
+        target: [socialReferralVisitors.projectId, socialReferralVisitors.sourceId, socialReferralVisitors.visitorKey],
+        set: { arrivals, lastArrivalAt, updatedAt: input.now },
+      })
+      .run()
+  }
+  db.delete(socialReferralVisitors)
+    .where(and(eq(socialReferralVisitors.sourceId, input.sourceId), lt(socialReferralVisitors.lastArrivalAt, new Date(cutoffMs).toISOString())))
     .run()
 }

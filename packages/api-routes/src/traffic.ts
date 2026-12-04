@@ -1,7 +1,12 @@
 import crypto from 'node:crypto'
 import { isIP } from 'node:net'
 import { isDeepStrictEqual } from 'node:util'
-import { countableReferralCondition, referralLandedCondition } from './ai-referral-status.js'
+import {
+  countableReferralCondition,
+  countableSocialReferralCondition,
+  referralLandedCondition,
+  socialReferralLandedCondition,
+} from './ai-referral-status.js'
 import { and, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify'
@@ -23,6 +28,7 @@ import {
   aiUserFetchLikelyFakeHourly,
   aiUserFetchVerificationManifestsHourly,
   aiReferralEventsHourly,
+  socialReferralEventsHourly,
   rawEventSamples,
   runs,
   schedules,
@@ -68,6 +74,7 @@ import {
   linearTrend,
   TrafficPathClasses,
   segmentCrawlerHits,
+  socialPlatformLabel,
   sumInfraHits,
   describeError,
   bucketDuration,
@@ -98,6 +105,7 @@ import type {
   TrafficEventsResponse,
   TrafficSeriesGranularity,
   TrafficSeriesPoint,
+  SocialPlatform,
 } from '@canonry/canonry-contracts'
 import {
   listCloudRunTrafficEvents,
@@ -155,7 +163,13 @@ import { auditFromRequest, resolveProject, syncRunTrigger, writeAuditLog } from 
 import { enforceJourneyRetention, recordJourneyBatch } from './journeys.js'
 import { recordAgentJourneyBatch } from './agent-journey-capture.js'
 import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
-import { aiReferralOlderCountUntil, planAiReferralArrivals, saveAiReferralArrivals } from './ai-referral-arrivals.js'
+import {
+  aiReferralOlderCountUntil,
+  planAiReferralArrivals,
+  planSocialReferralArrivals,
+  saveAiReferralArrivals,
+  saveSocialReferralArrivals,
+} from './ai-referral-arrivals.js'
 import { aiUserFetchOlderCountAfterBackfill, aiUserFetchOlderCountUntil } from './ai-user-fetch-counting.js'
 import { addLikelyFakeAgentHits, clearLikelyFakeAgentHits } from './likely-fake-agent-rollup.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -167,6 +181,7 @@ import { currentOutcomeAttribution } from './request-context.js'
 import {
   DIRECT_PUSH_RECEIPT_TTL_MS,
   rawEventSampleEventType,
+  writeSocialReferralBuckets,
   writeTrafficEventBatch,
   writeUnrecognizedAgentBuckets,
 } from './traffic-event-ingest.js'
@@ -1535,10 +1550,12 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
   // Read now, stored with the rollups below. An older window never replaces a newer one.
   const bursts = planScannerBursts(app.db, { projectId: project.id, sourceId: sourceRow.id, events: allEvents, secret: journeyKeySecret })
   const referralArrivals = planAiReferralArrivals(app.db, { projectId: project.id, sourceId: sourceRow.id, events: allEvents, secret: journeyKeySecret })
+  const socialArrivals = planSocialReferralArrivals(app.db, { projectId: project.id, sourceId: sourceRow.id, events: allEvents, secret: journeyKeySecret })
   const report = buildTrafficProbeReport(allEvents, {
     sampleLimit: BACKFILL_SAMPLE_LIMIT,
     scannerBurstEventIds: bursts.eventIds,
     aiReferralFollowOnEventIds: referralArrivals.followOnEventIds,
+    socialReferralFollowOnEventIds: socialArrivals.followOnEventIds,
   })
   // Self-traffic exclusion is never silent. The backfill response already
   // returned, so the log is the surfacing channel here.
@@ -1632,6 +1649,16 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
             eq(aiReferralEventsHourly.sourceId, sourceRow.id),
             gte(aiReferralEventsHourly.tsHour, windowStartIso),
             lte(aiReferralEventsHourly.tsHour, windowEndIso),
+          ),
+        )
+        .run()
+      tx
+        .delete(socialReferralEventsHourly)
+        .where(
+          and(
+            eq(socialReferralEventsHourly.sourceId, sourceRow.id),
+            gte(socialReferralEventsHourly.tsHour, windowStartIso),
+            lte(socialReferralEventsHourly.tsHour, windowEndIso),
           ),
         )
         .run()
@@ -1834,6 +1861,8 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
           .run()
       }
 
+      writeSocialReferralBuckets(tx, { projectId: project.id, sourceId: sourceRow.id, buckets: report.socialReferralEventsHourly, now: finishedAt })
+
       writeUnrecognizedAgentBuckets(tx, { projectId: project.id, sourceId: sourceRow.id, buckets: report.unrecognizedAgentEventsHourly, now: finishedAt })
 
       for (const sample of report.samples) {
@@ -1879,6 +1908,7 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
       })
       saveScannerBursts(tx, { projectId: project.id, sourceId: sourceRow.id, windows: bursts.windows, now: finishedAt })
       saveAiReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, arrivals: referralArrivals.arrivals, now: finishedAt })
+      saveSocialReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, arrivals: socialArrivals.arrivals, now: finishedAt })
       recordAgentJourneyBatch(tx, { projectId: project.id, sourceId: sourceRow.id, events: allEvents, secret: journeyKeySecret, now: finishedAt, scannerBurstEventIds: bursts.eventIds }, {
         onError: () => { app.log.error({ sourceId: sourceRow.id }, 'Agent journey capture failed during traffic backfill') },
         outerActive: () => app.db.$client.inTransaction,
@@ -4185,10 +4215,13 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       saveScannerBursts(tx, { projectId: project.id, sourceId: sourceRow.id, windows: bursts.windows, now: finishedAt })
       const referralArrivals = planAiReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, events: dedupedEvents, secret: opts.journeyKeySecret })
       saveAiReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, arrivals: referralArrivals.arrivals, now: finishedAt })
+      const socialArrivals = planSocialReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, events: dedupedEvents, secret: opts.journeyKeySecret })
+      saveSocialReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, arrivals: socialArrivals.arrivals, now: finishedAt })
       const report = buildTrafficProbeReport(dedupedEvents, {
         sampleLimit,
         scannerBurstEventIds: bursts.eventIds,
         aiReferralFollowOnEventIds: referralArrivals.followOnEventIds,
+        socialReferralFollowOnEventIds: socialArrivals.followOnEventIds,
       })
       const rawSampleCutoff = enforceRawEventSampleRetention(
         tx,
@@ -4407,6 +4440,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           .run()
         aiReferralBucketRows += 1
       }
+
+      writeSocialReferralBuckets(tx, { projectId: project.id, sourceId: sourceRow.id, buckets: report.socialReferralEventsHourly, now: finishedAt })
 
       writeUnrecognizedAgentBuckets(tx, { projectId: project.id, sourceId: sourceRow.id, buckets: report.unrecognizedAgentEventsHourly, now: finishedAt })
 
@@ -5287,6 +5322,11 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     let aiReferralTotalHits = 0
     let aiReferralNonHopHits = 0
     let aiReferralLandedHits = 0
+    let socialReferralCounts = aiReferralClassCounts(0, 0, 0)
+    let socialReferralTotalHits = 0
+    let socialReferralNonHopHits = 0
+    let socialReferralLandedHits = 0
+    let socialReferralSeriesRows: Array<{ bucket: string; hits: number; landed: number }> = []
     let totalEventRows = 0
     const seriesByBucket = new Map<string, TrafficSeriesPoint>()
 
@@ -5562,6 +5602,80 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       }))
     }
 
+    if (kinds.has(TrafficEventKinds['social-referral'])) {
+      const socialFilters = [
+        eq(socialReferralEventsHourly.projectId, project.id),
+        gte(socialReferralEventsHourly.tsHour, sinceIso),
+        lte(socialReferralEventsHourly.tsHour, untilIso),
+      ]
+      if (sourceIdParam) socialFilters.push(eq(socialReferralEventsHourly.sourceId, sourceIdParam))
+      socialFilters.push(...trafficEventFilterPredicates(TRAFFIC_EVENT_TABLES['social-referral'], readFilters))
+      const socialWhere = and(...socialFilters)
+      collectGroups(TRAFFIC_EVENT_TABLES['social-referral'], socialWhere)
+
+      const total = app.db
+        .select({
+          total: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.sessionsOrHits}), 0)`,
+          nonhop: sql<number>`COALESCE(SUM(CASE WHEN ${socialReferralLandedCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+          landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+          paid: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.paidSessionsOrHits} ELSE 0 END), 0)`,
+          organic: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.organicSessionsOrHits} ELSE 0 END), 0)`,
+          rows: sql<number>`COUNT(*)`,
+        })
+        .from(socialReferralEventsHourly)
+        .where(socialWhere)
+        .get()
+      socialReferralTotalHits = Number(total?.total ?? 0)
+      socialReferralNonHopHits = Number(total?.nonhop ?? 0)
+      socialReferralLandedHits = Number(total?.landed ?? 0)
+      socialReferralCounts = aiReferralClassCounts(
+        socialReferralLandedHits,
+        Number(total?.paid ?? 0),
+        Number(total?.organic ?? 0),
+      )
+      totalEventRows += Number(total?.rows ?? 0)
+
+      const socialSeriesBucket = seriesBucketSql(socialReferralEventsHourly.tsHour, granularity)
+      socialReferralSeriesRows = app.db
+        .select({
+          bucket: socialSeriesBucket,
+          hits: sql<number>`COALESCE(SUM(${socialReferralEventsHourly.sessionsOrHits}), 0)`,
+          landed: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+        })
+        .from(socialReferralEventsHourly)
+        .where(socialWhere)
+        .groupBy(socialSeriesBucket)
+        .all()
+        .map((row) => ({ bucket: String(row.bucket), hits: Number(row.hits), landed: Number(row.landed) }))
+
+      const socialPage = pageRows(
+        TRAFFIC_EVENT_TABLES['social-referral'],
+        socialWhere,
+        (where, order, take) => app.db.select().from(socialReferralEventsHourly).where(where).orderBy(...order).limit(take).all(),
+      )
+      rankedPages.push(socialPage.map(({ row: r, ...ranked }) => {
+        const counts = aiReferralClassCounts(r.sessionsOrHits, r.paidSessionsOrHits, r.organicSessionsOrHits)
+        return {
+          ...ranked,
+          row: {
+            kind: TrafficEventKinds['social-referral'],
+            sourceId: r.sourceId,
+            tsHour: r.tsHour,
+            platform: r.platform,
+            operator: socialPlatformLabel(r.platform as SocialPlatform),
+            sourceDomain: r.sourceDomain,
+            evidenceType: r.evidenceType,
+            landingPathNormalized: r.landingPathNormalized,
+            status: r.status,
+            hits: counts.total,
+            paidHits: counts.paid,
+            organicHits: counts.organic,
+            unknownHits: counts.unknown,
+          },
+        }
+      }))
+    }
+
     // Newest hour first, then crawler, AI user-fetch, AI-referral, then each
     // table's keys: a fixed order, so a cursor never repeats or skips a row.
     const { page: rankedPage, nextCursor } = mergeTrafficEventPages(rankedPages, limit, readFilters, sinceIso, untilIso)
@@ -5587,11 +5701,28 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       return event
     })
 
+    const includeSocialFields =
+      kinds.has(TrafficEventKinds['social-referral'])
+      && (socialReferralSeriesRows.length > 0 || socialReferralTotalHits > 0 || (typeof kindParam === 'string' && kindParam !== 'all'))
+    if (includeSocialFields) {
+      for (const row of socialReferralSeriesRows) {
+        const point = trafficSeriesPoint(seriesByBucket, row.bucket)
+        point.socialReferralHits = row.hits
+        point.socialReferralLandedHits = row.landed
+      }
+    }
+
     const response: TrafficEventsResponse = {
       windowStart: sinceIso,
       windowEnd: untilIso,
       series: (() => {
         const points = completeTrafficSeries(since, until, granularity, seriesByBucket)
+        if (includeSocialFields) {
+          for (const pt of points) {
+            pt.socialReferralHits ??= 0
+            pt.socialReferralLandedHits ??= 0
+          }
+        }
         // Earliest observation for the SELECTION being charted. Scoped to the
         // request's sourceId, because a per-source view that inherits another
         // source's coverage marks pre-connection buckets measured and then fits
@@ -5610,6 +5741,9 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           app.db.select({ v: sql<string>`MIN(${aiReferralEventsHourly.tsHour})` })
             .from(aiReferralEventsHourly)
             .where(coverageScope(aiReferralEventsHourly.projectId, aiReferralEventsHourly.sourceId)).get()?.v,
+          app.db.select({ v: sql<string>`MIN(${socialReferralEventsHourly.tsHour})` })
+            .from(socialReferralEventsHourly)
+            .where(coverageScope(socialReferralEventsHourly.projectId, socialReferralEventsHourly.sourceId)).get()?.v,
         ].filter((v): v is string => typeof v === 'string' && v.length > 0)
         // Referral hours counted by the older arrival rule can read high and cannot
         // be recounted. Same selection scope as coverage, and likewise not
@@ -5748,6 +5882,16 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         aiReferralPaidHits: aiReferralCounts.paid,
         aiReferralOrganicHits: aiReferralCounts.organic,
         aiReferralUnknownHits: aiReferralCounts.unknown,
+        ...(includeSocialFields
+          ? {
+              socialReferralHits: socialReferralTotalHits,
+              socialReferralLandedHits,
+              socialReferralRedirectedHits: socialReferralTotalHits - socialReferralNonHopHits,
+              socialReferralPaidHits: socialReferralCounts.paid,
+              socialReferralOrganicHits: socialReferralCounts.organic,
+              socialReferralUnknownHits: socialReferralCounts.unknown,
+            }
+          : {}),
       },
       filters: readFilters,
       eventRows: {
