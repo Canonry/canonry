@@ -5,7 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
-import { apiRoutes, registerAgentConversationRoutes } from '../src/index.js'
+import { apiRoutes, registerAgentConversationRoutes, registerOAuthAdminRoutes } from '../src/index.js'
 
 /**
  * A key bound to one project cannot leave it, whatever scopes it holds. So a
@@ -39,11 +39,15 @@ function buildApp() {
   app.register(apiRoutes, {
     db,
     skipAuth: false,
-    // Aero's conversation routes, as the local server mounts them.
-    registerAuthenticatedRoutes: scope => registerAgentConversationRoutes(scope, {
-      db,
-      runtime: { isBusy: () => false, prepareConversationChange: () => {}, getOrCreate: () => ({}), reset: () => {} },
-    }),
+    // Aero's conversation routes and the OAuth client routes, as the local
+    // server mounts them.
+    registerAuthenticatedRoutes: scope => {
+      registerAgentConversationRoutes(scope, {
+        db,
+        runtime: { isBusy: () => false, prepareConversationChange: () => {}, getOrCreate: () => ({}), reset: () => {} },
+      })
+      registerOAuthAdminRoutes(scope, { db })
+    },
   })
   cleanups.push(() => { void app.close(); fs.rmSync(tmpDir, { recursive: true, force: true }) })
   const key = (scopes: string[], projectId: string | null = null) => {
@@ -237,8 +241,9 @@ describe('project-bound route declarations', () => {
     }
     expect(failures).toEqual([])
     // Today: creating a project, accounts and invitations, the provider
-    // disconnect, reload and test, sentiment configuration and backfill, and
-    // Aero's conversations.
-    expect(refusing.length, refusing.join('\n')).toBeGreaterThanOrEqual(13)
+    // disconnect, reload and test, sentiment configuration and backfill,
+    // Aero's conversations, and revoking an OAuth client.
+    expect(refusing.length, refusing.join('\n')).toBeGreaterThanOrEqual(14)
+    expect(refusing).toContain('DELETE /api/v1/oauth/clients/:id')
   }, 120_000)
 })
