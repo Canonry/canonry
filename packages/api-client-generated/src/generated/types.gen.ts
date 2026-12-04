@@ -19295,6 +19295,8 @@ export type TrafficEventsResponse = {
             aiUserFetchHits: number;
             aiReferralHits: number;
             aiReferralLandedHits: number;
+            socialReferralHits?: number;
+            socialReferralLandedHits?: number;
             crawlerContentHits: number;
             measured: boolean;
         }>;
@@ -19354,9 +19356,15 @@ export type TrafficEventsResponse = {
         aiReferralPaidHits: number;
         aiReferralOrganicHits: number;
         aiReferralUnknownHits: number;
+        socialReferralHits?: number;
+        socialReferralLandedHits?: number;
+        socialReferralRedirectedHits?: number;
+        socialReferralPaidHits?: number;
+        socialReferralOrganicHits?: number;
+        socialReferralUnknownHits?: number;
     };
     filters?: {
-        kinds: Array<'crawler' | 'ai-user-fetch' | 'ai-referral'>;
+        kinds: Array<'crawler' | 'ai-user-fetch' | 'ai-referral' | 'social-referral'>;
         sourceId: string | null;
         path: string | null;
         agent: string | null;
@@ -19422,6 +19430,20 @@ export type TrafficEventsResponse = {
         paidHits: number;
         organicHits: number;
         unknownHits: number;
+    } | {
+        kind: 'social-referral';
+        sourceId: string;
+        tsHour: string;
+        platform: string;
+        operator: string;
+        sourceDomain: string;
+        evidenceType: string;
+        landingPathNormalized: string;
+        status: number;
+        hits: number;
+        paidHits: number;
+        organicHits: number;
+        unknownHits: number;
     }>;
     groups?: {
         by: Array<'agent' | 'path' | 'status' | 'source'>;
@@ -19429,7 +19451,7 @@ export type TrafficEventsResponse = {
         returned: number;
         truncated: boolean;
         entries: Array<{
-            kind: 'crawler' | 'ai-user-fetch' | 'ai-referral';
+            kind: 'crawler' | 'ai-user-fetch' | 'ai-referral' | 'social-referral';
             agent?: string;
             path?: string;
             status?: number;
@@ -39481,7 +39503,7 @@ export type GetApiV1ProjectsByNameTrafficEventsData = {
          */
         until?: string;
         /**
-         * Filter to "crawler", "ai-user-fetch", "ai-referral", a comma-separated list of them (e.g. "ai-user-fetch,ai-referral"), or "all" (default). Rows, totals and series cover only the kinds asked for.
+         * Filter to "crawler", "ai-user-fetch", "ai-referral", "social-referral", a comma-separated list of them (e.g. "ai-referral,social-referral"), or "all" (default). Rows, totals and series cover only the kinds asked for.
          */
         kind?: string;
         /**
@@ -39497,11 +39519,11 @@ export type GetApiV1ProjectsByNameTrafficEventsData = {
          */
         granularity?: 'hour' | 'day' | 'month';
         /**
-         * A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. The fetched path, or the landing path on AI-referral rows. Totals, series, rows and groups all honor it.
+         * A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. The fetched path, or the landing path on AI-referral and social-referral rows. Totals, series, rows and groups all honor it.
          */
         path?: string;
         /**
-         * Exact bot ID (for example openai-searchbot), or the AI product on AI-referral rows. Totals, series, rows and groups all honor it.
+         * Exact bot ID (for example openai-searchbot), AI product on AI-referral rows, or social platform ID on social-referral rows. Totals, series, rows and groups all honor it.
          */
         agent?: string;
         /**

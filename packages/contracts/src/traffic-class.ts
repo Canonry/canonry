@@ -1,5 +1,41 @@
 import { z } from 'zod'
 import { formatNumber } from './formatting.js'
+import { SocialPlatforms, type SocialPlatform } from './social-platform.js'
+
+/** Click IDs added only by paid ad campaigns. Presence proves paid attribution. */
+export const AD_CLICK_ID_PARAMETERS = [
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'dclid',
+  'msclkid',
+  'ttclid',
+  'li_fat_id',
+] as const
+
+/** Ad click IDs whose platform is known AND whose presence proves paid attribution. */
+export const SOCIAL_AD_CLICK_ID_PLATFORMS: ReadonlyMap<string, SocialPlatform> = new Map([
+  ['li_fat_id', SocialPlatforms.linkedin],
+  ['ttclid', SocialPlatforms.tiktok],
+])
+
+/**
+ * Network click IDs platforms also append to unpaid organic shares. They name
+ * the social platform when referer/UTM are stripped, never a paid click.
+ */
+export const SOCIAL_NETWORK_CLICK_ID_PLATFORMS: ReadonlyMap<string, SocialPlatform> = new Map([
+  ['fbclid', SocialPlatforms.facebook],
+  ['twclid', SocialPlatforms.x],
+])
+
+/** True when any URL query parameter is a known paid ad click ID with a non-empty value. */
+export function hasAdClickIdParameter(params: URLSearchParams): boolean {
+  for (const [key, value] of params.entries()) {
+    if (!value.trim()) continue
+    if ((AD_CLICK_ID_PARAMETERS as readonly string[]).includes(key.toLowerCase())) return true
+  }
+  return false
+}
 
 /**
  * Paid vs organic for an AI referral.
@@ -38,12 +74,18 @@ const PAID_SOURCE_OR_MEDIUM_VALUES = new Set([
   'paid-ai',
   'paid_ai',
   'paidai',
+  'paid-search',
+  'paid_search',
+  'paidsearch',
+  'paid-social',
+  'paid_social',
+  'paidsocial',
   'ppc',
   'retargeting',
   'sponsored',
 ])
 
-const PAID_QUERY_PARAMS = ['utm_medium', 'utm_campaign', 'utm_content', 'utm_term']
+const PAID_QUERY_PARAM_SET = new Set(['utm_medium', 'utm_campaign', 'utm_content', 'utm_term'])
 
 function normalizedTokens(value: string | null | undefined): string[] {
   return (value ?? '')
@@ -63,7 +105,10 @@ function hasPaidLandingPageParam(landingPage: string | null | undefined): boolea
   if (!landingPage) return false
   try {
     const url = new URL(landingPage, 'https://canonry.local')
-    return PAID_QUERY_PARAMS.some((key) => hasPaidToken(url.searchParams.get(key)))
+    for (const [key, value] of url.searchParams.entries()) {
+      if (PAID_QUERY_PARAM_SET.has(key.toLowerCase()) && hasPaidToken(value)) return true
+    }
+    return false
   } catch {
     return false
   }

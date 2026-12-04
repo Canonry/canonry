@@ -682,7 +682,7 @@ export const trafficStatusResponseSchema = z.object({
 })
 export type TrafficStatusResponse = z.infer<typeof trafficStatusResponseSchema>
 
-export const trafficEventKindSchema = z.enum(['crawler', 'ai-user-fetch', 'ai-referral'])
+export const trafficEventKindSchema = z.enum(['crawler', 'ai-user-fetch', 'ai-referral', 'social-referral'])
 export type TrafficEventKind = z.infer<typeof trafficEventKindSchema>
 export const TrafficEventKinds = trafficEventKindSchema.enum
 
@@ -773,6 +773,10 @@ export const trafficSeriesPointSchema = z.object({
    * series to chart under any label that says sessions or visits.
    */
   aiReferralLandedHits: z.number().int().nonnegative(),
+  /** All server-observed social referral requests in this bucket (landed + hops + subresources). Optional so newer clients read older APIs. */
+  socialReferralHits: z.number().int().nonnegative().optional(),
+  /** Countable server-observed social referral landings (excluding redirect hops and static subresources). */
+  socialReferralLandedHits: z.number().int().nonnegative().optional(),
   /**
    * The part of `crawlerHits` that is a real content page, excluding robots,
    * sitemaps and assets. `crawlerHits` keeps its full-count contract; this is
@@ -854,10 +858,32 @@ export const trafficAiReferralEventEntrySchema = z.object({
 })
 export type TrafficAiReferralEventEntry = z.infer<typeof trafficAiReferralEventEntrySchema>
 
+export const trafficSocialReferralEventEntrySchema = z.object({
+  kind: z.literal(TrafficEventKinds['social-referral']),
+  sourceId: z.string(),
+  tsHour: z.string(),
+  platform: z.string(),
+  operator: z.string(),
+  sourceDomain: z.string(),
+  evidenceType: z.string(),
+  landingPathNormalized: z.string(),
+  status: z.number().int(),
+  /** Total social-referral sessions in the bucket. `paidHits + organicHits + unknownHits === hits`. */
+  hits: z.number().int().nonnegative(),
+  /** Sessions carrying paid-attribution evidence (paid UTM tags or ad click IDs such as `li_fat_id` / `ttclid`). */
+  paidHits: z.number().int().nonnegative(),
+  /** Sessions with no paid-attribution evidence (`fbclid`/`twclid` alone stay organic, not paid). */
+  organicHits: z.number().int().nonnegative(),
+  /** Sessions with unclassified traffic class; never folded into `organicHits`. */
+  unknownHits: z.number().int().nonnegative(),
+})
+export type TrafficSocialReferralEventEntry = z.infer<typeof trafficSocialReferralEventEntrySchema>
+
 export const trafficEventEntrySchema = z.discriminatedUnion('kind', [
   trafficCrawlerEventEntrySchema,
   trafficAiUserFetchEventEntrySchema,
   trafficAiReferralEventEntrySchema,
+  trafficSocialReferralEventEntrySchema,
 ])
 export type TrafficEventEntry = z.infer<typeof trafficEventEntrySchema>
 
@@ -970,6 +996,18 @@ export const trafficEventsResponseSchema = z.object({
     aiReferralOrganicHits: z.number().int().nonnegative(),
     /** LANDED sessions ingested before the classifier shipped; unresolvable, never organic. */
     aiReferralUnknownHits: z.number().int().nonnegative(),
+    /** Every server-observed social-referral request in the window (landed + redirect hops + subresources). */
+    socialReferralHits: z.number().int().nonnegative().optional(),
+    /** Countable social-referral landings (excludes Location redirect hops and static subresources). */
+    socialReferralLandedHits: z.number().int().nonnegative().optional(),
+    /** Social-referral hits answered with a Location redirect — hops, not arrivals. */
+    socialReferralRedirectedHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions carrying paid-attribution evidence (paid UTM tags or ad click IDs). */
+    socialReferralPaidHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions with no paid-attribution evidence (not proof the click was unpaid). */
+    socialReferralOrganicHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions with unresolvable traffic class; never folded into organic. */
+    socialReferralUnknownHits: z.number().int().nonnegative().optional(),
   }),
   /**
    * The filters every part of this response honors: totals, series, detail

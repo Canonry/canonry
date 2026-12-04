@@ -5719,6 +5719,42 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE projects ADD COLUMN social_platforms TEXT NOT NULL DEFAULT '[]'`,
     ],
   },
+  {
+    version: 226,
+    name: 'social-referral-events-hourly',
+    // Server-side human social-referral landings (referer / UTM / click-id) with
+    // strict paid vs organic measure split and per-visitor arrival deduplication.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS social_referral_events_hourly (
+        project_id               TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source_id                TEXT NOT NULL REFERENCES traffic_sources(id) ON DELETE CASCADE,
+        ts_hour                  TEXT NOT NULL,
+        platform                 TEXT NOT NULL,
+        source_domain            TEXT NOT NULL,
+        evidence_type            TEXT NOT NULL,
+        landing_path_normalized  TEXT NOT NULL,
+        status                   INTEGER NOT NULL,
+        sessions_or_hits         INTEGER NOT NULL DEFAULT 0,
+        paid_sessions_or_hits    INTEGER NOT NULL DEFAULT 0,
+        organic_sessions_or_hits INTEGER NOT NULL DEFAULT 0,
+        created_at               TEXT NOT NULL,
+        updated_at               TEXT NOT NULL,
+        PRIMARY KEY (project_id, source_id, ts_hour, platform, source_domain, evidence_type, landing_path_normalized, status)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_social_referral_hourly_project_ts ON social_referral_events_hourly(project_id, ts_hour)`,
+      `CREATE INDEX IF NOT EXISTS idx_social_referral_hourly_landing ON social_referral_events_hourly(project_id, landing_path_normalized)`,
+      `CREATE TABLE IF NOT EXISTS social_referral_visitors (
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        source_id       TEXT NOT NULL REFERENCES traffic_sources(id) ON DELETE CASCADE,
+        visitor_key     TEXT NOT NULL,
+        arrivals        TEXT NOT NULL DEFAULT '[]',
+        last_arrival_at TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        PRIMARY KEY (project_id, source_id, visitor_key)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_social_referral_visitors_source_last ON social_referral_visitors(source_id, last_arrival_at)`,
+    ],
+  },
 ]
 
 /** v222: the hourly tables holding a hosted browser agent's hours, counted or judged likely fake. */

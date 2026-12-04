@@ -1105,6 +1105,17 @@ function formatEventLine(event: TrafficEventEntry): string {
         `${event.hits} hits`,
         `(paid ${event.paidHits} · organic ${event.organicHits} · unclassified ${event.unknownHits})`,
       ].join('  ')
+    case TrafficEventKinds['social-referral']:
+      return [
+        event.tsHour,
+        'social-referral',
+        event.platform,
+        event.evidenceType,
+        event.sourceDomain,
+        event.landingPathNormalized,
+        `${event.hits} hits`,
+        `(paid ${event.paidHits} · organic ${event.organicHits} · unclassified ${event.unknownHits})`,
+      ].join('  ')
   }
 }
 
@@ -1282,6 +1293,12 @@ export async function trafficEvents(project: string, opts: {
   console.log(`    paid:                       ${result.totals.aiReferralPaidHits}`)
   console.log(`    organic:                    ${result.totals.aiReferralOrganicHits}`)
   console.log(`    unclassified:               ${result.totals.aiReferralUnknownHits}  (ingested before paid/organic classification)`)
+  if (result.totals.socialReferralHits !== undefined) {
+    console.log(`  Social referral landings:      ${result.totals.socialReferralLandedHits ?? 0}  (+${result.totals.socialReferralRedirectedHits ?? 0} redirect hops excluded)`)
+    console.log(`    paid:                       ${result.totals.socialReferralPaidHits ?? 0}`)
+    console.log(`    organic:                    ${result.totals.socialReferralOrganicHits ?? 0}`)
+    console.log(`    unclassified:               ${result.totals.socialReferralUnknownHits ?? 0}`)
+  }
   console.log('')
 
   if (result.groups) {

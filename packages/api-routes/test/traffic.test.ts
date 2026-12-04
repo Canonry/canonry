@@ -4514,7 +4514,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
       expect(read.statusCode).toBe(200)
       const readBody = trafficEventsResponseSchema.parse(JSON.parse(read.payload))
       expect(readBody.totals).toMatchObject({ crawlerHits: 2, aiUserFetchHits: 1, aiReferralHits: 1, aiReferralPaidHits: 0, aiReferralOrganicHits: 1, aiReferralUnknownHits: 0 })
-      expect(readBody.events.map(event => event.kind === TrafficEventKinds['ai-referral']
+      expect(readBody.events.map(event => (event.kind === TrafficEventKinds['ai-referral'] || event.kind === TrafficEventKinds['social-referral'])
         ? { kind: event.kind, landingPathNormalized: event.landingPathNormalized, hits: event.hits }
         : { kind: event.kind, pathNormalized: event.pathNormalized, hits: event.hits },
       ).sort((left, right) => left.kind.localeCompare(right.kind))).toEqual([

@@ -1,5 +1,5 @@
 import type { JourneyEntry, JourneyEntrySignal, JourneyEventKind, NormalizedTrafficRequest } from '@canonry/canonry-contracts'
-import { classifyJourneyEntry } from '@canonry/canonry-contracts'
+import { AD_CLICK_ID_PARAMETERS, classifyJourneyEntry, SOCIAL_NETWORK_CLICK_ID_PLATFORMS, socialPlatformLabel } from '@canonry/canonry-contracts'
 import { classifyAiReferral, classifyAiUserFetch, classifyCrawler, isSelfTraffic } from './classifier.js'
 
 /**
@@ -23,14 +23,10 @@ export const JOURNEY_RULES_VERSION = 2
 const ASSET_EXTENSION_PATTERN = /\.(?:avif|bmp|css|gif|ico|jpe?g|js|map|mjs|mp3|mp4|otf|png|svg|ttf|txt|webm|webmanifest|webp|woff2?|xml)$/i
 const ASSET_PATH_PREFIXES = ['/_next/static/', '/_nuxt/', '/_ipx/', '/_vercel/', '/assets/', '/build/', '/dist/', '/fonts/', '/images/', '/img/', '/static/', '/wp-content/', '/wp-includes/', '/cdn-cgi/']
 const DATA_PATH_PATTERN = /\.json$|^\/api\/|^\/wp-json\/|^\/graphql/i
-// Automated clients the crawler rules do not name. A journey is a person in a browser.
-const NON_BROWSER_PATTERN = /bot|crawl|spider|slurp|scrape|curl\/|wget|python|java\/|go-http|okhttp|axios|node-fetch|headless|phantom|lighthouse|pingdom|uptime|monitor|preview|facebookexternalhit|whatsapp|telegram|discord|slack/i
+// Automated clients the crawler rules do not name. A journey or human social referral is a person in a browser.
+export const NON_BROWSER_PATTERN = /bot|crawl|spider|slurp|scrape|curl\/|wget|python|java\/|go-http|okhttp|axios|node-fetch|headless|phantom|lighthouse|pingdom|uptime|monitor|preview|facebookexternalhit|whatsapp|telegram|discord|slack/i
 // Query parameters kept on a stored path. Everything else can carry personal data.
 const KEPT_QUERY_PARAMETERS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']
-// Click ids only ads add: paid evidence.
-const AD_CLICK_ID_PARAMETERS = ['gclid', 'gbraid', 'wbraid', 'dclid', 'msclkid', 'ttclid', 'li_fat_id']
-// Click ids platforms also add to unpaid links: they name the network, not a payment.
-const NETWORK_CLICK_ID_PARAMETERS: Readonly<Record<string, string>> = { fbclid: 'Facebook', twclid: 'X' }
 // Hosted pages that send a visitor straight back to the site: sign-in,
 // payment and checkout, and hotel and lodging booking engines (the guest
 // books and pays there, then returns to a confirmation page). Their referer
@@ -214,7 +210,7 @@ export function extractJourneyRequests(events: readonly NormalizedTrafficRequest
     const refererHost = refererUrlOf(event.referer)?.hostname || null
     const stepReferer = isStepReferer(event, siteHosts)
     const ai = classifyAiReferral(event)
-    const networkClickId = Object.keys(NETWORK_CLICK_ID_PARAMETERS).find(name => params.has(name))
+    const networkPlatform = [...SOCIAL_NETWORK_CLICK_ID_PLATFORMS.entries()].find(([name]) => params.has(name))?.[1]
 
     out.push({
       eventId: event.eventId,
@@ -235,7 +231,7 @@ export function extractJourneyRequests(events: readonly NormalizedTrafficRequest
         utmSource: params.get('utm_source'),
         utmMedium: params.get('utm_medium'),
         adClickId: AD_CLICK_ID_PARAMETERS.some(name => params.has(name)),
-        clickNetwork: networkClickId ? NETWORK_CLICK_ID_PARAMETERS[networkClickId]! : null,
+        clickNetwork: networkPlatform ? socialPlatformLabel(networkPlatform) : null,
       },
     })
   }

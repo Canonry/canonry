@@ -32,9 +32,11 @@ test('two selected series are fetched as exactly those two', () => {
   expect(trafficFetchKind(new Set(['ai-user-fetch', 'crawler']))).toBe('crawler,ai-user-fetch')
 })
 
-test('every series or none fetches all, which is already their union', () => {
-  expect(trafficFetchKind(new Set(['crawler', 'ai-user-fetch', 'ai-referral']))).toBe('all')
-  expect(trafficFetchKind(new Set([]))).toBe('all')
+test('every series or none fetches the explicit AI series union, excluding social-referral', () => {
+  // Keep social-referral out of the AI source detail row cap even when every AI
+  // series is visible (or none is).
+  expect(trafficFetchKind(new Set(['crawler', 'ai-user-fetch', 'ai-referral']))).toBe('crawler,ai-user-fetch,ai-referral')
+  expect(trafficFetchKind(new Set([]))).toBe('crawler,ai-user-fetch,ai-referral')
 })
 
 test('an empty result over a TRUNCATED set does not claim nothing matched', () => {
