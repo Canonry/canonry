@@ -22,8 +22,10 @@ import { describe, expect, it } from 'vitest'
  * routes canonry's server mounts itself through `registerAuthenticatedRoutes`
  * (the OAuth client routes, MCP, Aero), which the api-routes probe
  * (`project-bound-refusals.test.ts`) never builds. It follows calls and
- * function references into functions declared in the same module; a helper
- * imported from another module is not followed.
+ * function references into functions declared in the same module, and into the
+ * gate helpers in api-routes' `auth.ts` (`requireProjectCreation` reaches
+ * `requireAdminSession` there); a helper imported from any other module is not
+ * followed.
  */
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -51,6 +53,8 @@ const PROJECT_BOUND_KEY_ALLOWED: Readonly<Record<string, string>> = {
   'POST /keys/:id/revoke': 'A project-bound key revokes only keys bound to its own project.',
   'GET /settings': 'Instance settings stay readable by a project-bound key by design (AGENTS.md, Deployment Posture).',
   'POST /google-marketing/callback/confirm/:confirmationId': 'Every API key is refused first: only the browser session that started the connection may confirm it.',
+  'POST /apply': 'A project-bound key may apply only to its own project: the handler refuses any other target, a new project included (AGENTS.md, Deployment Posture).',
+  'POST /apply/preview': 'The preview runs the checks POST /apply runs, so a project-bound key may preview only its own project.',
 }
 
 interface RouteFinding {
@@ -81,14 +85,8 @@ function declaresProjectBoundRefusal(options: ts.Expression): boolean {
     && property.initializer.properties.some(inner => inner.name?.getText() === 'projectBoundRefusal'))
 }
 
-/** Every route in one module whose handler reaches `requireAdminSession`. */
-function routesReachingAdminSession(file: string): RouteFinding[] {
-  const text = fs.readFileSync(file, 'utf8')
-  if (!text.includes('requireAdminSession(')) return []
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
-
-  // Functions a name can reach in this module: declarations, and functions
-  // assigned to a variable, at any depth.
+/** Functions a name can reach in one module: declarations, and functions assigned to a variable, at any depth. */
+function moduleFunctions(source: ts.SourceFile): Map<string, ts.Node[]> {
   const functions = new Map<string, ts.Node[]>()
   const collect = (node: ts.Node): void => {
     if (ts.isFunctionDeclaration(node) && node.name) {
@@ -100,6 +98,28 @@ function routesReachingAdminSession(file: string): RouteFinding[] {
     ts.forEachChild(node, collect)
   }
   collect(source)
+  return functions
+}
+
+/** The gate helpers' module. A route that calls one of its functions is followed into it. */
+const GATE_MODULE = path.join(repoRoot, 'packages/api-routes/src/auth.ts')
+const gateFunctions = moduleFunctions(ts.createSourceFile(GATE_MODULE, fs.readFileSync(GATE_MODULE, 'utf8'), ts.ScriptTarget.Latest, true))
+
+/** Names that reach `requireAdminSession`: the function itself and every gate helper whose body calls it. */
+const ADMIN_SESSION_CALLERS = new Set(['requireAdminSession', ...[...gateFunctions]
+  .filter(([, nodes]) => nodes.some(node => node.getText().includes('requireAdminSession(')))
+  .map(([name]) => name)])
+
+/** Every route in one module whose handler reaches `requireAdminSession`. */
+function routesReachingAdminSession(file: string): RouteFinding[] {
+  const text = fs.readFileSync(file, 'utf8')
+  if (![...ADMIN_SESSION_CALLERS].some(name => text.includes(`${name}(`))) return []
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+
+  // Functions a name can reach: this module's own, then the gate helpers.
+  const functions = moduleFunctions(source)
+  const reachable = (name: string): ts.Node[] =>
+    functions.get(name) ?? (file === GATE_MODULE ? undefined : gateFunctions.get(name)) ?? []
 
   const reachedNames = (roots: readonly ts.Node[]): Set<string> => {
     const names = new Set<string>()
@@ -107,7 +127,7 @@ function routesReachingAdminSession(file: string): RouteFinding[] {
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node)) {
         names.add(node.text)
-        for (const fn of functions.get(node.text) ?? []) {
+        for (const fn of reachable(node.text)) {
           if (visited.has(fn)) continue
           visited.add(fn)
           visit(fn)
