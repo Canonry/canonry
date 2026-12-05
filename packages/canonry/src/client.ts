@@ -276,6 +276,8 @@ import type {
   GscSitemapListResponseDto,
   GscSubmitSitemapsRequestDto,
   GscSubmitSitemapsResponseDto,
+  IndexingRequestResponseDto,
+  BingIndexingRequestResponseDto,
   InsightDto,
   HealthSnapshotDto,
   CitationVisibilityResponse,
@@ -3868,8 +3870,8 @@ export class ApiClient {
 
   // ── Google Indexing API ────────────────────────────────────────────────
 
-  async googleRequestIndexing(project: string, body: { urls: string[]; allUnindexed?: boolean }): Promise<object> {
-    return this.invoke<object>(() =>
+  async googleRequestIndexing(project: string, body: { urls: string[]; allUnindexed?: boolean }): Promise<IndexingRequestResponseDto> {
+    return this.invoke<IndexingRequestResponseDto>(() =>
       postApiV1ProjectsByNameGoogleIndexingRequest({
         client: this.heyClient,
         path: { name: project },
@@ -3960,8 +3962,8 @@ export class ApiClient {
     )
   }
 
-  async bingRequestIndexing(project: string, body: { urls?: string[]; allUnindexed?: boolean }): Promise<object> {
-    return this.invoke<object>(() =>
+  async bingRequestIndexing(project: string, body: { urls?: string[]; allUnindexed?: boolean }): Promise<BingIndexingRequestResponseDto> {
+    return this.invoke<BingIndexingRequestResponseDto>(() =>
       postApiV1ProjectsByNameBingRequestIndexing({
         client: this.heyClient,
         path: { name: project },

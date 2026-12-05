@@ -482,6 +482,73 @@ describe('wordpress client', () => {
     expect(requests).toHaveLength(9)
   })
 
+  it('codes every page whose schema is not live by why: stripped, missing, refused, throttled, down, or unsupported', async () => {
+    const ids: Record<string, number> = { ok: 1, stripped: 2 }
+    const stored = new Map<string, string>([['ok', '<p>ok</p>'], ['stripped', '<p>stripped</p>']])
+    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
+      const method = init?.method ?? 'GET'
+      if (method === 'POST') {
+        const slug = Object.keys(ids).find(candidate => url.pathname === `/wp-json/wp/v2/pages/${ids[candidate]}`)!
+        // WordPress keeps the write for `ok` and strips the <script> tags for `stripped`.
+        if (slug === 'ok') stored.set(slug, (JSON.parse(String(init?.body)) as { content: string }).content)
+        return jsonResponse({ id: ids[slug], slug, content: { raw: stored.get(slug) } })
+      }
+      const slug = url.searchParams.get('slug')!
+      if (slug === 'missing') return jsonResponse([])
+      if (slug === 'locked') return new Response('{"code":"rest_forbidden"}', { status: 403 })
+      if (slug === 'throttled') return new Response('Too Many Requests', { status: 429 })
+      if (slug === 'down') return new Response('Service Unavailable', { status: 503 })
+      return jsonResponse([{ id: ids[slug], slug, content: { raw: stored.get(slug) } }])
+    }
+
+    const result = await deploySchemaFromProfile(createConnection(), {
+      business: { name: 'Acme', url: 'https://example.com' },
+      pages: {
+        ok: ['Organization'],
+        stripped: ['Organization'],
+        missing: ['Organization'],
+        locked: ['Organization'],
+        throttled: ['Organization'],
+        down: ['Organization'],
+        unsupported: ['NotASchemaType'],
+      },
+    })
+
+    expect(result.results.map(entry => [entry.slug, entry.status, entry.code])).toEqual([
+      ['ok', 'deployed', undefined],
+      ['stripped', 'stripped', 'FORBIDDEN'],
+      ['missing', 'skipped', 'NOT_FOUND'],
+      ['locked', 'failed', 'FORBIDDEN'],
+      ['throttled', 'failed', 'PROVIDER_ERROR'],
+      ['down', 'failed', 'PROVIDER_ERROR'],
+      ['unsupported', 'failed', 'VALIDATION_ERROR'],
+    ])
+    expect(result.results.find(entry => entry.slug === 'ok')).not.toHaveProperty('code')
+  })
+
+  it('codes a failed page with the host\'s own mapping for the errors its fetch throws', async () => {
+    class HostRefusal extends Error {}
+    const seen: unknown[] = []
+    const result = await deploySchemaFromProfile({
+      ...createConnection(),
+      fetchImpl: async (url) => {
+        if (url.includes('slug=refused')) throw new HostRefusal('refused by the host')
+        throw new Error('socket hang up')
+      },
+      itemErrorCode: (error) => {
+        seen.push(error)
+        return error instanceof HostRefusal ? 'VALIDATION_ERROR' : 'PROVIDER_ERROR'
+      },
+    }, { business: { name: 'Acme', url: 'https://example.com' }, pages: { refused: ['Organization'], reset: ['Organization'] } })
+
+    expect(result.results.map(entry => [entry.slug, entry.status, entry.code, entry.error])).toEqual([
+      ['refused', 'failed', 'VALIDATION_ERROR', 'refused by the host'],
+      ['reset', 'failed', 'PROVIDER_ERROR', 'socket hang up'],
+    ])
+    expect(seen).toHaveLength(2)
+  })
+
   it('paginates listActivePlugins across multiple pages', async () => {
     const requestedUrls: string[] = []
     globalThis.fetch = async (input: string | URL | Request) => {

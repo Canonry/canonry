@@ -25,6 +25,9 @@ import {
   linearTrend,
   calendarDateRange,
   describeError,
+  batchItemErrorCode,
+  batchItemSent,
+  type BatchItemErrorCode,
   inclusiveDayCount,
   percentOf,
   shiftIsoCalendarDate,
@@ -1896,7 +1899,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw gscErrorToAppError(err, 'Failed to authorize Search Console sitemap submission')
     }
 
-    const results: Array<{ sitemapUrl: string; status: 'accepted' | 'error'; submittedAt?: string; error?: string }> = []
+    const results: Array<{ sitemapUrl: string; status: 'accepted' | 'error'; submittedAt?: string; error?: string; code?: BatchItemErrorCode }> = []
     let lastSubmitError: unknown
     for (const sitemapUrl of sitemapUrls) {
       try {
@@ -1912,7 +1915,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         results.push({ sitemapUrl, status: 'accepted', submittedAt })
       } catch (err) {
         lastSubmitError = err
-        results.push({ sitemapUrl, status: 'error', error: describeError(err) })
+        results.push({ sitemapUrl, status: 'error', error: describeError(err), code: batchItemErrorCode(err) })
       }
     }
     const accepted = results.filter((result) => result.status === 'accepted').length
@@ -2171,6 +2174,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       notifiedAt: string
       status: 'success' | 'error'
       error?: string
+      code?: BatchItemErrorCode
+      /** False when Google never took the request: it was rate limited. */
+      sent: boolean
     }> = []
 
     for (const url of urlsToNotify) {
@@ -2182,6 +2188,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           type: 'URL_UPDATED',
           notifiedAt: notifyTime,
           status: 'success',
+          sent: true,
         })
       } catch (err) {
         const msg = describeError(err)
@@ -2191,6 +2198,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           notifiedAt: new Date().toISOString(),
           status: 'error',
           error: msg,
+          code: batchItemErrorCode(err),
+          sent: batchItemSent(err),
         })
       }
     }

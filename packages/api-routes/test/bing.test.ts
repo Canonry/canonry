@@ -165,12 +165,61 @@ describe('Bing routes', () => {
     error.retryCount = 3
     vi.spyOn(bingModule, 'getUrlInfo').mockRejectedValue(error)
     const response = await app.inject({ method: 'POST', url: '/projects/test-project/bing/inspect-url', payload: { url: 'https://example.com/page' } })
-    expect(response.statusCode).toBe(400)
+    // The caller is told to retry (502); the telemetry keeps Bing's own 400.
+    expect(response.statusCode).toBe(502)
+    expect(response.json<{ code: string; message: string }>()).toMatchObject({ code: 'PROVIDER_ERROR', message: 'private account ThrottleHost' })
     expect(events).toMatchObject([{ event: 'feature.completed', properties: {
       operationKind: 'url-inspection', status: 'failed', reasonCode: 'RATE_LIMITED',
       diagnostics: { phase: 'provider-request', httpStatus: 400, retryCount: 3, retryAfterBucket: '5m_to_30m', remainingWork: 1 },
     } }])
     expect(JSON.stringify(events)).not.toMatch(/private account|example.com/)
+  })
+
+  describe('inspect-url refusals', () => {
+    // Bing's own ErrorCode values, as the client parses them from the body:
+    // 1 InternalError, 2 UnknownError, 4 ThrottleUser, 5 ThrottleHost,
+    // 7 InvalidUrl, 14 NotAuthorized.
+    async function inspectFailing(error: Error) {
+      const bingModule = await import('@canonry/canonry-integration-bing')
+      vi.spyOn(bingModule, 'getUrlInfo').mockRejectedValueOnce(error)
+      const response = await app.inject({ method: 'POST', url: '/projects/test-project/bing/inspect-url', payload: { url: 'https://example.com/page' } })
+      return { status: response.statusCode, body: response.json<{ code?: string; message: string }>() }
+    }
+
+    it('refuses a throttle in every form Bing sends it as PROVIDER_ERROR (502), so `bing refresh` exits 2', async () => {
+      const { BingApiError } = await import('@canonry/canonry-integration-bing')
+      const throttles = [
+        new BingApiError('Bing API error (400): {"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}', 400, 5),
+        // Named only by its code: the message carries no throttle marker.
+        new BingApiError('Bing API error (400): {"ErrorCode":4}', 400, 4),
+        new BingApiError('Bing API rate limit exceeded', 429, null, '30'),
+      ]
+      for (const error of throttles) {
+        expect(await inspectFailing(error)).toEqual({ status: 502, body: expect.objectContaining({ code: 'PROVIDER_ERROR', message: error.message }) })
+      }
+    })
+
+    it('refuses a failure on Bing\'s side as PROVIDER_ERROR (502), though Bing answered InternalError and UnknownError with 400', async () => {
+      const { BingApiError } = await import('@canonry/canonry-integration-bing')
+      const faults = [
+        new BingApiError('Bing API error (400): {"ErrorCode":1,"Message":"ERROR!!! InternalError"}', 400, 1),
+        new BingApiError('Bing API error (400): {"ErrorCode":2,"Message":"ERROR!!! UnknownError"}', 400, 2),
+        new BingApiError('Bing API error (503): Service Unavailable', 503),
+      ]
+      for (const error of faults) {
+        expect(await inspectFailing(error)).toEqual({ status: 502, body: expect.objectContaining({ code: 'PROVIDER_ERROR', message: error.message }) })
+      }
+    })
+
+    it('leaves a request Bing refused with its own status, so the caller fixes it (exit 1)', async () => {
+      const { BingApiError } = await import('@canonry/canonry-integration-bing')
+      expect(await inspectFailing(new BingApiError('Bing API error (400): {"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}', 400, 7)))
+        .toMatchObject({ status: 400, body: { message: 'Bing API error (400): {"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}' } })
+      expect(await inspectFailing(new BingApiError('Bing API error (400): {"ErrorCode":14,"Message":"ERROR!!! NotAuthorized"}', 400, 14)))
+        .toMatchObject({ status: 400 })
+      expect(await inspectFailing(new BingApiError('Bing API key is invalid or unauthorized', 401)))
+        .toMatchObject({ status: 401, body: { message: 'Bing API key is invalid or unauthorized' } })
+    })
   })
 
   it('derives indexed=true from positive DocumentSize', async () => {

@@ -1190,7 +1190,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/google/gsc/sitemaps/submit',
     summary: 'Submit GSC sitemaps',
-    description: 'Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing.',
+    description: "Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing. Answers 200 when some sitemaps fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.",
     tags: ['google'],
     parameters: [nameParameter],
     requestBody: {
@@ -5052,6 +5052,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/google/indexing/request',
     summary: 'Request Google indexing notifications',
+    description: "Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. Every item carries `sent`: false only when Google turned the request away as a rate limit, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Google may have acted on.",
     tags: ['google'],
     parameters: [nameParameter],
     requestBody: {
@@ -6225,6 +6226,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing inspection result returned.', 'BingUrlInspectionDto'),
       400: errorResponse('Invalid inspection request.'),
       404: errorResponse('Project or connection not found.'),
+      502: errorResponse('Bing throttled the inspection or failed on its own side; it may pass on a retry.'),
     },
   },
   {
@@ -6256,6 +6258,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/bing/request-indexing',
     summary: 'Submit URLs to Bing for indexing',
+    description: "Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR. Every item carries `sent`: false when the URL never reached Bing (held back past the allowance or during a throttle cooldown) or Bing throttled it, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Bing may have acted on.",
     tags: ['bing'],
     parameters: [nameParameter],
     requestBody: {
@@ -6783,6 +6786,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/wordpress/schema/deploy',
     summary: 'Deploy JSON-LD schema to WordPress pages',
+    description: "Answers 200 when some pages are not deployed. Every page that is not deployed carries `code`: FORBIDDEN when WordPress stripped the schema or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write; PROVIDER_ERROR (rate limited, a WordPress 5xx, or no answer) is worth retrying later.",
     tags: ['wordpress'],
     parameters: [nameParameter],
     requestBody: {

@@ -3104,7 +3104,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_sitemaps_submit',
     title: 'Submit GSC sitemaps',
-    description: 'Submit up to 50 explicit sitemap URLs, preferred sitemap indexes, or every standalone top-level file plus index child to Google Search Console for refetching. Parent indexes are not redundantly submitted in all-files mode. Google acceptance does not guarantee indexing.',
+    description: 'Submit up to 50 explicit sitemap URLs, preferred sitemap indexes, or every standalone top-level file plus index child to Google Search Console for refetching. Parent indexes are not redundantly submitted in all-files mode. Google acceptance does not guarantee indexing. Each failed sitemap carries a code: PROVIDER_ERROR (rate limited, a Google 5xx, or no answer) is worth retrying later; VALIDATION_ERROR, NOT_FOUND or FORBIDDEN needs a fix first.',
     access: 'write',
     tier: 'gsc',
     inputSchema: gscSitemapsSubmitInputSchema,
