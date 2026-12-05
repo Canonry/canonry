@@ -1,4 +1,4 @@
-import { HEALTH_NO_LONGER_URGENT, googleBusinessReviewUrl } from '@canonry/canonry-contracts'
+import { HEALTH_NO_LONGER_URGENT, googleBusinessReviewUrl, shellQuote } from '@canonry/canonry-contracts'
 import { z } from 'zod'
 import { HEALTH_FIXED_LINES, firstSentence, plainHealthCopy } from './health-copy.js'
 import type {
@@ -363,7 +363,7 @@ function unrecognizedAgentView(payload: UnrecognizedAgentWebhookPayload): AlertV
     category: CANONRY_ALERT_CATEGORY,
     title: single ? `${project.name}: new bot, ${single.name}` : `${project.name}: ${agents.length} new bots`,
     body: `Bots or agents Canonry does not recognize yet.\n${single ? line(single) : bulletList(agents.map(line))}`,
-    fields: [{ label: AlertFieldLabels.next, value: `cnry traffic unrecognized ${project.name}` }],
+    fields: [{ label: AlertFieldLabels.next, value: `cnry traffic unrecognized ${shellQuote(project.name)}` }],
     url: payload.dashboardUrl,
     footer: project.canonicalDomain,
     timestamp: agents.reduce((latest, agent) => (agent.lastSeenAt > latest ? agent.lastSeenAt : latest), agents[0]?.lastSeenAt ?? ''),
@@ -385,7 +385,7 @@ function siteHealthView(payload: SiteHealthIssueWebhookPayload): AlertView {
     category: CANONRY_ALERT_CATEGORY,
     title: single ? `${project.name}: ${single.title} on ${pages(single.newPages)}` : `${project.name}: ${issues.length} new Site Health problems`,
     body: `A site audit found problems that were not reported before.${scope}\n${single ? line(single) : bulletList(issues.map(line))}`,
-    fields: [{ label: AlertFieldLabels.next, value: `cnry technical-aeo issues ${project.name} --run-id ${payload.run.id}` }],
+    fields: [{ label: AlertFieldLabels.next, value: `cnry technical-aeo issues ${shellQuote(project.name)} --run-id ${payload.run.id}` }],
     url: payload.dashboardUrl,
     footer: project.canonicalDomain,
     ...(payload.run.finishedAt ? { timestamp: payload.run.finishedAt } : {}),
@@ -414,7 +414,7 @@ function sentimentView(payload: SentimentWebhookPayload): AlertView {
     fields: [{
       label: AlertFieldLabels.next,
       value: [...new Set(answers.map(answer => answer.queryClass))].sort()
-        .map(queryClass => `cnry sentiment evidence ${project.name} --run-id ${payload.run.id} --query-class ${queryClass} --outcome unfavorable`)
+        .map(queryClass => `cnry sentiment evidence ${shellQuote(project.name)} --run-id ${payload.run.id} --query-class ${queryClass} --outcome unfavorable`)
         .join('\n'),
     }],
     url: payload.dashboardUrl,

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SeoRepository, emptySeoResults, queries, seoTasks } from '@canonry/canonry-db'
-import { SeoCapabilities, SeoProviders, type SeoAdapter, type SeoAdapterResult, type SeoProfileInput, type SeoQuote, type SeoRun } from '@canonry/canonry-contracts'
+import { SeoCapabilities, SeoProviders, validationError, type SeoAdapter, type SeoAdapterResult, type SeoProfileInput, type SeoQuote, type SeoRun } from '@canonry/canonry-contracts'
 import { startScheduledSeoRefreshes } from '../src/index.js'
 import { ALL_CHECKS, scheduledHealthCheckIds } from '../src/doctor/registry.js'
 import { runChecks } from '../src/doctor/runner.js'
@@ -139,18 +139,22 @@ describe('seo.data.recent-refresh', () => {
     h.state.policy.projectMonthlyLimitMicros = 50
     const [skipped] = fire('2026-11-02T07:00:00.000Z', scheduleId)
 
+    // The stored reason names the budget that refused; the alert line is its first sentence.
+    expect(skipped!.reason).toMatch(/^This refresh's estimated cost is more than is left of this project's monthly SEO budget\. .*reset at 2026-12-01T00:00:00\.000Z, /)
+    const reason = `Scheduled SEO refresh for profile "main" did not start: ${skipped!.reason}`
     const failed = await grade('2026-11-02T12:00:00.000Z')
     expect(failed).toEqual({
       status: 'warn',
       code: 'seo.data.refresh-failed',
-      summary: 'The scheduled SEO refresh on 2026-11-02 failed. Reason: Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy. No SEO refresh has completed yet.',
-      remediation: 'Fix what the reason names, then refresh now with `canonry seo refresh-intent alpha <profile-id>` and `canonry seo sync`, or wait for the next scheduled refresh on 2026-12-02. A completed refresh of the same profile clears this warning.',
+      // The summary carries the whole reason, so its next step survives.
+      summary: `The scheduled SEO refresh on 2026-11-02 failed. Reason: ${reason} No SEO refresh has completed yet.`,
+      remediation: 'Fix what the reason names, then refresh now with `canonry seo refresh-intent alpha <profile-id>` and `canonry seo sync alpha --intent-token <token> --idempotency-key <key>` (the token the intent returns and a key you choose), or wait for the next scheduled refresh on 2026-12-02. A completed refresh of the same profile clears this warning.',
       details: expect.objectContaining({
-        latestScheduledRuns: [{ id: skipped!.runId, profileId: 'main', status: 'failed', createdAt: '2026-11-02T07:00:00.000Z', reason: 'Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy.' }],
+        latestScheduledRuns: [{ id: skipped!.runId, profileId: 'main', status: 'failed', createdAt: '2026-11-02T07:00:00.000Z', reason }],
       }),
       alert: {
         label: 'SEO refresh failed',
-        line: 'Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy.',
+        line: 'Scheduled SEO refresh for profile "main" did not start: This refresh\'s estimated cost is more than is left of this project\'s monthly SEO budget.',
         next: 'Fix the cause, then refresh by hand or wait for the next scheduled refresh on 2026-12-02.',
       },
     })
@@ -237,6 +241,35 @@ describe('seo.data.recent-refresh', () => {
     })
   })
 
+  it('names whole reasons in the summary and counts those past its limit', async () => {
+    // The project's budget refuses all three profiles, and each refusal ends with the commands to run.
+    await saveProfile('main')
+    await saveProfile('second')
+    await saveProfile('third')
+    const scheduleId = await setSchedule()
+    h.state.policy.projectMonthlyLimitMicros = 50
+    expect(fire('2026-11-02T07:00:00.000Z', scheduleId).map(outcome => outcome.status)).toEqual(['skipped', 'skipped', 'skipped'])
+    const result = await grade('2026-11-02T12:00:00.000Z')
+    const reasons = (result.details as { latestScheduledRuns: Array<{ reason: string }> }).latestScheduledRuns.map(run => run.reason)
+    expect(reasons.every(reason => reason.endsWith('then `canonry seo run cancel <project> <run-id>`.'))).toBe(true)
+    // Two whole reasons fit the 1,000-character limit, with the space between them; a third does not.
+    expect(reasons[0]!.length + 1 + reasons[1]!.length).toBeLessThanOrEqual(1_000)
+    expect(reasons[0]!.length + 1 + reasons[1]!.length + 1 + reasons[2]!.length).toBeGreaterThan(1_000)
+    expect(result.summary).toBe(`3 of 3 profile refreshes in the scheduled SEO refresh on 2026-11-02 did not fully complete. Reason: ${reasons[0]} ${reasons[1]} 1 more reason is in details.latestScheduledRuns. No SEO refresh has completed yet.`)
+  })
+
+  it('cuts a reason only when it alone is over the limit', async () => {
+    await saveProfile('main')
+    const scheduleId = await setSchedule()
+    // A provider's own refusal is stored as it came, at any length.
+    const refusal = `The SEO provider refused the request: ${'it cannot price this keyword in this market, '.repeat(25)}`.trim()
+    const adapter: SeoAdapter = { ...h.adapter, estimate: () => { throw validationError(refusal) } }
+    expect(fire('2026-11-02T07:00:00.000Z', scheduleId, 'alpha', adapter)).toMatchObject([{ status: 'skipped', reason: refusal }])
+    const reason = `Scheduled SEO refresh for profile "main" did not start: ${refusal}`
+    expect(reason.length).toBeGreaterThan(1_000)
+    expect((await grade('2026-11-02T12:00:00.000Z')).summary).toBe(`The scheduled SEO refresh on 2026-11-02 failed. Reason: ${reason.slice(0, 1_000)}... No SEO refresh has completed yet.`)
+  })
+
   it('warns when no refresh completed within two days of the firing that was due', async () => {
     await saveProfile('main')
     const scheduleId = await setSchedule()
@@ -253,7 +286,7 @@ describe('seo.data.recent-refresh', () => {
       status: 'warn',
       code: 'seo.data.overdue',
       summary: 'No SEO refresh has completed since 2026-11-02. The scheduled refresh due 2026-12-02 did not complete within 2 days.',
-      remediation: 'Check that the server was running on 2026-12-02 and what `canonry runs alpha --kind seo-sync` shows for that day. To refresh now, run `canonry seo refresh-intent alpha <profile-id>`, then `canonry seo sync`.',
+      remediation: 'Check that the server was running on 2026-12-02 and what `canonry runs alpha --kind seo-sync` shows for that day. To refresh now, run `canonry seo refresh-intent alpha <profile-id>`, then `canonry seo sync alpha --intent-token <token> --idempotency-key <key>` with the token it returns and a key you choose.',
       details: expect.objectContaining({ lastCompletedRunId: november!.runId, dueAt: '2026-12-02T07:00:00.000Z', deadlineAt: '2026-12-04T07:00:00.000Z', activeRunId: null }),
       alert: { label: 'SEO refresh overdue', line: 'No SEO refresh has completed since 2026-11-02.', next: 'Check that the server was up on 2026-12-02, then refresh by hand.' },
     })
@@ -281,6 +314,7 @@ describe('seo.data.recent-refresh', () => {
       code: 'seo.data.schedule-invalid',
       summary: 'The SEO refresh schedule has no time it can run, so no scheduled SEO refresh will start.',
       details: { cronExpr: '0 7 31 2 *', dueAt: null },
+      alert: { next: 'Set it again with `canonry schedule set alpha --kind seo-sync --cron <expr>`.' },
     })
   })
 
@@ -294,7 +328,7 @@ describe('seo.data.recent-refresh', () => {
     expect([main?.status, wide?.status]).toEqual(['started', 'skipped'])
     at('2026-11-02T07:10:00.000Z')
     settle(main!.runId, 'completed')
-    const failing = { status: 'warn', code: 'seo.data.refresh-failed', summary: expect.stringMatching(/^1 of 2 profile refreshes in the scheduled SEO refresh on 2026-11-02 did not fully complete\. Reason: Scheduled SEO refresh for profile "wide" did not start: SEO refresh is unavailable under the current policy\. /) }
+    const failing = { status: 'warn', code: 'seo.data.refresh-failed', summary: expect.stringMatching(/^1 of 2 profile refreshes in the scheduled SEO refresh on 2026-11-02 did not fully complete\. Reason: Scheduled SEO refresh for profile "wide" did not start: This SEO profile's estimated cost \(2 provider requests\) is over the host's per-run cost cap\. /) }
     expect(await grade('2026-11-02T12:00:00.000Z')).toMatchObject(failing)
 
     // A manual refresh of the other profile does not make good the one that failed.

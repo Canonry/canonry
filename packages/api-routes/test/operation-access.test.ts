@@ -56,6 +56,24 @@ describe('OpenAPI operation access metadata', () => {
     }
   })
 
+  // A preview exists to show a change before it is made, so a POST named for
+  // one must be classified by what it does (stored, or live when it calls a
+  // provider), never left to the POST default of write. The query-tracking
+  // preview was missed that way: stored-only clients refused a pure preview.
+  it('classifies every POST preview by its effect, never as a write', () => {
+    const document = buildOpenApiDocument() as { paths: Record<string, Record<string, { 'x-canonry-access'?: string }>> }
+    const previews = Object.entries(document.paths).flatMap(([path, methods]) =>
+      Object.entries(methods)
+        .filter(([method]) => method === 'post' && /preview/.test(path))
+        .map(([, operation]) => ({ path, access: operation['x-canonry-access'] })),
+    )
+    expect(previews.map(preview => preview.path)).toEqual(expect.arrayContaining([
+      '/api/v1/projects/{name}/query-tracking/preview',
+      '/api/v1/projects/{name}/queries/replace-preview',
+    ]))
+    expect(previews.filter(preview => preview.access === 'write')).toEqual([])
+  })
+
   it('classifies every OpenAPI GET in an explicit access set', () => {
     const document = buildOpenApiDocument() as { paths: Record<string, Record<string, unknown>> }
     const explicit = new Set([...LIVE_READ_OPERATIONS, ...WRITE_OPERATIONS, ...STORED_READ_OPERATIONS])

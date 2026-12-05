@@ -4,7 +4,7 @@ import {
   sentimentEvidenceRequestSchema, sentimentJobRequestSchema, sentimentSettingsUpdateSchema, sentimentSummaryRequestSchema,
 } from '@canonry/canonry-contracts'
 import { resolveProject } from './helpers.js'
-import { canAdministerSentiment, requireSentimentAdministrator } from './sentiment-auth.js'
+import { canAdministerSentiment, requireSentimentAdministrator, sentimentAdministratorRequired } from './sentiment-auth.js'
 import { parseSentimentRequest, SentimentService, type SentimentServiceOptions } from './sentiment-service.js'
 
 export type SentimentRoutesOptions = SentimentServiceOptions
@@ -12,7 +12,7 @@ export type SentimentRoutesOptions = SentimentServiceOptions
 export async function sentimentRoutes(app: FastifyInstance, options: SentimentRoutesOptions) {
   const service = new SentimentService(app.db, options)
   app.get<{ Params: { name: string } }>('/projects/:name/sentiment/settings', async request => service.settings(resolveProject(app.db, request.params.name).id, canAdministerSentiment(request)))
-  app.put<{ Params: { name: string }; Body: unknown }>('/projects/:name/sentiment/settings', async request => {
+  app.put<{ Params: { name: string }; Body: unknown }>('/projects/:name/sentiment/settings', { config: { projectBoundRefusal: sentimentAdministratorRequired } }, async request => {
     requireSentimentAdministrator(request)
     const project = resolveProject(app.db, request.params.name)
     const result = service.configure(project.id, parseSentimentRequest(sentimentSettingsUpdateSchema, request.body), request.principal?.delegatedUser?.id ?? request.principal?.id ?? 'local')
@@ -32,7 +32,7 @@ export async function sentimentRoutes(app: FastifyInstance, options: SentimentRo
     return service.compare(resolveProject(app.db, request.params.name).id, selection, fromRunId, toRunId)
   })
   app.get<{ Params: { name: string }; Querystring: unknown }>('/projects/:name/sentiment/backfill-preview', async request => service.preview(resolveProject(app.db, request.params.name).id, parseSentimentRequest(sentimentBackfillSelectionSchema, request.query)))
-  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/sentiment/backfills', async request => {
+  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/sentiment/backfills', { config: { projectBoundRefusal: sentimentAdministratorRequired } }, async request => {
     requireSentimentAdministrator(request)
     const body = parseSentimentRequest(sentimentBackfillRequestSchema, request.body)
     const project = resolveProject(app.db, request.params.name)

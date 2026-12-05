@@ -4,54 +4,63 @@ import {
   getString,
   parseIntegerOption,
   requireProject,
+  requireStringOption,
   stringOption,
 } from '../cli-command-helpers.js'
-import { usageError } from '../cli-error.js'
+
+// A refusal prints the same usage line as --help, required options included.
+const LOCATIONS_SELECT_USAGE = 'canonry gbp locations select <project> --location <locations/{n}> [--format json]'
+const LOCATIONS_DESELECT_USAGE = 'canonry gbp locations deselect <project> --location <locations/{n}> [--format json]'
+const POSTS_ATTEMPT_USAGE = 'canonry gbp posts attempt <project> --attempt UUID --package SHA256 [--format json]'
+const POSTS_LIST_USAGE = 'canonry gbp posts list <project> --account accounts/id --location locations/id [--page-token token] [--format json]'
+const POSTS_GET_USAGE = 'canonry gbp posts get <project> --post resource [--format json]'
+const POSTS_CREATE_USAGE = 'canonry gbp posts create <project> --request file [--format json]'
+const REVIEWS_LIVE_USAGE = 'canonry gbp reviews live <project> --account accounts/id --location locations/id [--format json]'
 
 export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['gbp', 'posts', 'attempt'], access: 'stored',
-    usage: 'canonry gbp posts attempt <project> --attempt UUID --package SHA256 [--format json]',
+    usage: POSTS_ATTEMPT_USAGE,
     options: { attempt: stringOption(), package: stringOption() },
     run: async input => {
       const { gbpLocalPosts } = await import('../commands/gbp.js')
-      await gbpLocalPosts(requireProject(input, 'gbp.posts.attempt', 'canonry gbp posts attempt <project>'), 'attempt', { attempt: getString(input.values, 'attempt'), package: getString(input.values, 'package') })
+      await gbpLocalPosts(requireProject(input, 'gbp.posts.attempt', POSTS_ATTEMPT_USAGE), 'attempt', { attempt: getString(input.values, 'attempt'), package: getString(input.values, 'package') })
     },
   },
   {
     path: ['gbp', 'posts', 'list'], access: 'live',
-    usage: 'canonry gbp posts list <project> --account accounts/id --location locations/id [--page-token token] [--format json]',
+    usage: POSTS_LIST_USAGE,
     options: { account: stringOption(), location: stringOption(), 'page-token': stringOption() },
     run: async input => {
       const { gbpLocalPosts } = await import('../commands/gbp.js')
-      await gbpLocalPosts(requireProject(input, 'gbp.posts.list', 'canonry gbp posts list <project>'), 'list', { account: getString(input.values, 'account'), location: getString(input.values, 'location'), pageToken: getString(input.values, 'page-token') })
+      await gbpLocalPosts(requireProject(input, 'gbp.posts.list', POSTS_LIST_USAGE), 'list', { account: getString(input.values, 'account'), location: getString(input.values, 'location'), pageToken: getString(input.values, 'page-token') })
     },
   },
   {
     path: ['gbp', 'posts', 'get'], access: 'live',
-    usage: 'canonry gbp posts get <project> --post resource [--format json]',
+    usage: POSTS_GET_USAGE,
     options: { post: stringOption() },
     run: async input => {
       const { gbpLocalPosts } = await import('../commands/gbp.js')
-      await gbpLocalPosts(requireProject(input, 'gbp.posts.get', 'canonry gbp posts get <project>'), 'get', { post: getString(input.values, 'post') })
+      await gbpLocalPosts(requireProject(input, 'gbp.posts.get', POSTS_GET_USAGE), 'get', { post: getString(input.values, 'post') })
     },
   },
   {
     path: ['gbp', 'posts', 'create'], access: 'write',
-    usage: 'canonry gbp posts create <project> --request file [--format json]',
+    usage: POSTS_CREATE_USAGE,
     options: { request: stringOption() },
     run: async input => {
       const { gbpLocalPosts } = await import('../commands/gbp.js')
-      await gbpLocalPosts(requireProject(input, 'gbp.posts.create', 'canonry gbp posts create <project>'), 'create', { request: getString(input.values, 'request') })
+      await gbpLocalPosts(requireProject(input, 'gbp.posts.create', POSTS_CREATE_USAGE), 'create', { request: getString(input.values, 'request') })
     },
   },
   {
     path: ['gbp', 'reviews', 'live'], access: 'live',
-    usage: 'canonry gbp reviews live <project> --account accounts/id --location locations/id [--format json]',
+    usage: REVIEWS_LIVE_USAGE,
     options: { account: stringOption(), location: stringOption() },
     run: async input => {
       const { gbpLocalPosts } = await import('../commands/gbp.js')
-      await gbpLocalPosts(requireProject(input, 'gbp.reviews.live', 'canonry gbp reviews live <project>'), 'reviews', { account: getString(input.values, 'account'), location: getString(input.values, 'location') })
+      await gbpLocalPosts(requireProject(input, 'gbp.reviews.live', REVIEWS_LIVE_USAGE), 'reviews', { account: getString(input.values, 'account'), location: getString(input.values, 'location') })
     },
   },
   {
@@ -124,29 +133,27 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['gbp', 'locations', 'select'],
-    usage: 'canonry gbp locations select <project> --location <locations/{n}> [--format json]',
+    usage: LOCATIONS_SELECT_USAGE,
     options: {
       location: stringOption(),
     },
     run: async (input) => {
       const { gbpLocationSelect } = await import('../commands/gbp.js')
-      const project = requireProject(input, 'gbp.locations.select', 'canonry gbp locations select <project> --location <name> [--format json]')
-      const location = getString(input.values, 'location')
-      if (!location) throw usageError('canonry gbp locations select <project> --location <locations/{n}>: --location is required')
+      const project = requireProject(input, 'gbp.locations.select', LOCATIONS_SELECT_USAGE)
+      const location = requireStringOption(input, 'location', { command: 'gbp.locations.select', usage: LOCATIONS_SELECT_USAGE, message: '--location is required' })
       await gbpLocationSelect(project, { location, format: input.format })
     },
   },
   {
     path: ['gbp', 'locations', 'deselect'],
-    usage: 'canonry gbp locations deselect <project> --location <locations/{n}> [--format json]',
+    usage: LOCATIONS_DESELECT_USAGE,
     options: {
       location: stringOption(),
     },
     run: async (input) => {
       const { gbpLocationDeselect } = await import('../commands/gbp.js')
-      const project = requireProject(input, 'gbp.locations.deselect', 'canonry gbp locations deselect <project> --location <name> [--format json]')
-      const location = getString(input.values, 'location')
-      if (!location) throw usageError('canonry gbp locations deselect <project> --location <locations/{n}>: --location is required')
+      const project = requireProject(input, 'gbp.locations.deselect', LOCATIONS_DESELECT_USAGE)
+      const location = requireStringOption(input, 'location', { command: 'gbp.locations.deselect', usage: LOCATIONS_DESELECT_USAGE, message: '--location is required' })
       await gbpLocationDeselect(project, { location, format: input.format })
     },
   },

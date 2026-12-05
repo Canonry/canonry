@@ -51,7 +51,7 @@ import {
   providerSummaryEntryDtoSchema,
   ProviderNames,
 } from '@canonry/canonry-contracts'
-import { isInstanceAdministrator, requireAdminSession, requireInstanceAdministrator, requirePaidReadScope, requireScope } from './auth.js'
+import { isInstanceAdministrator, narrowKeyRefused, requireAdminSession, requireInstanceAdministrator, requirePaidReadScope, requireScope } from './auth.js'
 import { auditFromRequest, type AuditEntry } from './helpers.js'
 import { connectionRoute, outcomeProviderName, type ConnectionSubject } from './connection-telemetry.js'
 import { withFeatureOutcome } from './feature-outcome.js'
@@ -343,7 +343,7 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
     return connection(request.params.name)
   })
 
-  app.delete<{ Params: { name: string }; Body: ProviderDisconnectRequest }>('/settings/providers/:name', connectionRoute(app, (request) => (
+  app.delete<{ Params: { name: string }; Body: ProviderDisconnectRequest }>('/settings/providers/:name', { config: { projectBoundRefusal: narrowKeyRefused } }, connectionRoute(app, (request) => (
     providerConnectionSubject(request.params.name, ConnectionActions.disconnect)
   ), async (request, _reply, attempt) => {
     requireScope(request, SETTINGS_WRITE_SCOPE)
@@ -457,7 +457,7 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
     return providerSummaryEntryDtoSchema.parse(result)
   }))
 
-  app.post('/settings/providers/reload', async (request) => withFeatureOutcome(app, { feature: 'providers', operation: 'reload' }, async (settle) => {
+  app.post('/settings/providers/reload', { config: { projectBoundRefusal: narrowKeyRefused } }, async (request) => withFeatureOutcome(app, { feature: 'providers', operation: 'reload' }, async (settle) => {
     requireScope(request, SETTINGS_WRITE_SCOPE)
     requireInstanceAdministrator(request)
     const parsed = providerReloadRequestSchema.safeParse(request.body ?? {})
@@ -483,7 +483,7 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
   // keeps the result as the connection's `lastTest`.
   // Reported as an `integration.connection` test, beside the connection's save
   // and disconnect, as the webhook and CDP tests are.
-  app.post<{ Params: { name: string } }>('/settings/providers/:name/test', connectionRoute(app, (request) => (
+  app.post<{ Params: { name: string } }>('/settings/providers/:name/test', { config: { projectBoundRefusal: narrowKeyRefused } }, connectionRoute(app, (request) => (
     providerConnectionSubject(request.params.name, ConnectionActions.test)
   ), async (request, _reply, attempt): Promise<ProviderConnectionTestResultDto> => {
     // The check spends on the operator's install-wide provider account with

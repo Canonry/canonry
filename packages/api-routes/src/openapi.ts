@@ -2464,6 +2464,7 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Query suggestions returned.', 'QueryGenerateResponse'),
+      400: errorResponse('Invalid request, an unknown provider, or a provider that is not configured. The message names the command that adds one.'),
       501: errorResponse('Query generation is not available.'),
     },
   },
@@ -3800,6 +3801,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Snapshot report returned.', 'SnapshotReportDto'),
       400: errorResponse('Invalid snapshot input.'),
       501: errorResponse('Snapshot reporting is not supported.'),
+      503: errorResponse('No answer provider that runs snapshots is configured. The message names the command that adds one.'),
     },
   },
   {
@@ -4210,7 +4212,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       // TODO: Add `CdpScreenshotResultDto` Zod schema in contracts.
       200: rawJsonResponse('CDP screenshot results returned.', looseObjectSchema),
-      400: errorResponse('Invalid CDP screenshot request.'),
+      400: errorResponse('Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.'),
       501: errorResponse('CDP screenshot support is not available.'),
     },
   },
@@ -9165,6 +9167,7 @@ export const canonryLocalRouteCatalog: OpenApiOperation[] = [
       400: errorResponse('Missing or empty prompt.'),
       404: errorResponse('Project not found.'),
       409: errorResponse('Another Aero turn is already in flight.'),
+      422: errorResponse('No agent LLM provider has a key. The message names where to add one.'),
     },
   },
 ]

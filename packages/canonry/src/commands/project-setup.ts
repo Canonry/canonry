@@ -189,7 +189,7 @@ function nextStep(setup: ProjectSetupDto): string {
     case ProjectSetupNextActions.publish_plan:
       return `publish the Advanced Measurement draft: cnry measurement-plan advanced ${project} draft-action <json>, with action "publish"`
     case ProjectSetupNextActions.run_ai_visibility:
-      return `run the AI Visibility check (cnry run preview ${project} shows what it will ask): cnry run ${project}`
+      return `run the AI Visibility check: cnry run ${project} (\`cnry run preview ${project}\` shows what it will ask)`
     case ProjectSetupNextActions.repair_ai_visibility:
       return aiVisibility.state === SetupTrackStates.failed && aiVisibility.runId
         ? `see why the check failed, then fix the engine: cnry run show ${shellQuote(aiVisibility.runId)}`

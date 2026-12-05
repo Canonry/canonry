@@ -73,6 +73,10 @@ import {
   bucketDuration,
   OutcomeReasonCodes,
   OutcomeStatuses,
+  connectSteps,
+  notConnectedRefusal,
+  shellQuote,
+  type ConnectableIntegration,
 } from '@canonry/canonry-contracts'
 import type {
   CloudflareWorkerIngestResponse,
@@ -214,6 +218,23 @@ export interface CloudRunCredentialStore {
   getConnection: (projectName: string) => CloudRunCredentialRecord | undefined
   upsertConnection: (record: CloudRunCredentialRecord) => CloudRunCredentialRecord
   deleteConnection: (projectName: string) => boolean
+}
+
+/** The connect step for each traffic source type that has one; a generic log source is not connected through Canonry. */
+const TRAFFIC_CONNECT_INTEGRATIONS: Readonly<Record<string, ConnectableIntegration>> = {
+  [TrafficSourceTypes['cloud-run']]: 'traffic-cloud-run',
+  [TrafficSourceTypes.wordpress]: 'traffic-wordpress',
+  [TrafficSourceTypes.vercel]: 'traffic-vercel',
+  [TrafficSourceTypes.cloudflare]: 'traffic-cloudflare',
+}
+
+/** An archived source never syncs again; tracking the site again means connecting it anew. */
+function trafficSourceArchived(sourceId: string, sourceType: string, projectName: string) {
+  const integration = TRAFFIC_CONNECT_INTEGRATIONS[sourceType]
+  const remediation = integration
+    ? connectSteps(integration, projectName)
+    : "Connect a new source from the project's Server traffic tab."
+  return validationError(`Traffic source "${sourceId}" is archived and no longer syncs. ${remediation}`, { reason: 'traffic-source-archived', sourceType, remediation })
 }
 
 function sameCloudRunTarget(
@@ -1467,7 +1488,7 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
   // newer retained tail. A dedicated repair workflow must establish coverage
   // and record any unrecoverable span before it can replace WordPress data.
   if (sourceRow.sourceType === TrafficSourceTypes.wordpress) {
-    markFailed(`Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${project.name} --source ${sourceRow.id}\`.`)
+    markFailed(`Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${shellQuote(project.name)} --source ${sourceRow.id}\`.`)
     reportBackfill({ status: OutcomeStatuses.failed, reasonCode: OutcomeReasonCodes.UNSUPPORTED })
     return
   }
@@ -2961,7 +2982,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       ...cloudflarePageViewInstructions(forwardPageViews, CloudflareTrafficDeliveryModes['direct-push']),
       '',
       `Source id: ${sourceRow.id}`,
-      'After deploy, check `canonry doctor --project ' + project.name + '` to confirm events are arriving.',
+      'After deploy, check `canonry doctor --project ' + shellQuote(project.name) + '` to confirm events are arriving.',
     ].join('\n')
 
     return {
@@ -3777,9 +3798,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           .delete(runs)
           .where(eq(runs.id, runId))
           .run()
-        throw validationError(
-          `No WordPress credential found for project "${project.name}". Run "canonry traffic connect wordpress" first.`,
-        )
+        throw notConnectedRefusal(validationError, `No WordPress credential found for project "${project.name}".`, 'traffic-wordpress', project.name)
       }
 
       // A cursor written by the old unbounded sync has no recorded upper
@@ -3950,9 +3969,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         // validationError envelope is the right surface. Drop the run row so
         // it doesn't linger as 'running'.
         app.db.delete(runs).where(eq(runs.id, runId)).run()
-        throw validationError(
-          `No Vercel credential found for project "${project.name}". Run "canonry traffic connect vercel" first.`,
-        )
+        throw notConnectedRefusal(validationError, `No Vercel credential found for project "${project.name}".`, 'traffic-vercel', project.name)
       }
 
       const config = parseSourceConfig(sourceRow)
@@ -4615,7 +4632,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       && sourceRow.sourceType !== TrafficSourceTypes.vercel
     ) {
       throw validationError(
-        `Backfill for source type "${sourceRow.sourceType}" is not implemented yet — generic replace backfill supports only cloud-run and vercel; a WordPress gap is recorded with \`canonry traffic declare-gap\`.`,
+        `Backfill for source type "${sourceRow.sourceType}" is not implemented yet — generic replace backfill supports only cloud-run and vercel; a WordPress gap is recorded with \`canonry traffic declare-gap <project> --source <id>\`.`,
       )
     }
     if (!isAuthoritativeTrafficSource(app.db, sourceRow)) {
@@ -4623,7 +4640,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
     if (sourceRow.sourceType === TrafficSourceTypes.wordpress) {
       throw validationError(
-        `Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${project.name} --source ${sourceRow.id}\`.`,
+        `Generic WordPress replace backfill is unavailable because retained coverage is unproven. Record a span that cannot be recovered with \`canonry traffic declare-gap ${shellQuote(project.name)} --source ${sourceRow.id}\`.`,
       )
     }
 
@@ -4691,9 +4708,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       }
       const credential = credentialStore.getConnection(project.name)
       if (!credential) {
-        throw validationError(
-          `No Vercel credential found for project "${project.name}". Run "canonry traffic connect vercel" first.`,
-        )
+        throw notConnectedRefusal(validationError, `No Vercel credential found for project "${project.name}".`, 'traffic-vercel', project.name)
       }
 
       const config = parseSourceConfig(sourceRow)
@@ -4986,9 +5001,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       // Keep every lifecycle check in this transaction so activation cannot
       // race a stale pre-read and leave two connected sources.
       if (sourceRow.status === TrafficSourceStatuses.archived) {
-        throw validationError(
-          `Traffic source "${sourceRow.id}" is archived. Re-connect via "canonry traffic connect ..." to start tracking it again.`,
-        )
+        throw trafficSourceArchived(sourceRow.id, sourceRow.sourceType, project.name)
       }
       if (sourceRow.status === TrafficSourceStatuses.paused) {
         throw validationError(

@@ -14,12 +14,12 @@ import { autoSyncSkills, formatAutoSyncNotice } from './skills-autosync.js'
 import { buildSetupState } from './setup-state.js'
 import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
-import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError } from './cli-error.js'
+import { CliError, exitCodeFor, printCliError, usageError } from './cli-error.js'
 import { accessFilterFromArgs, dispatchRegisteredCommand } from './cli-dispatch.js'
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
 import { resolveCliAccess } from './cli-access.js'
-import { OperationAccesses } from '@canonry/canonry-contracts'
+import { AppError, OperationAccesses } from '@canonry/canonry-contracts'
 import { checkLatestVersionForCli, formatUpdateNotice, notePrintedUpdateAvailable, readCachedUpdateAvailable } from './update-check.js'
 import { buildSetupNudgeLine } from './setup-nudge.js'
 import { runPendingServeHandoff } from './serve-handoff.js'
@@ -127,6 +127,11 @@ const TELEMETRY_ERROR_CODES = new Set([
   'RUN_FILL_IN_PROGRESS',
   'RUN_FILL_INCOMPLETE',
   'RUN_FAILED',
+  // A batch command that failed for some of its items, with the most severe
+  // of their exit codes: `run --all` could not start a run for a project, or
+  // `bing refresh` could not re-inspect a URL.
+  'RUNS_NOT_STARTED',
+  'BING_REFRESH_INCOMPLETE',
   'API_ERROR',
   'CLI_ERROR',
   'CLI_USAGE_ERROR',
@@ -141,12 +146,21 @@ const TELEMETRY_ERROR_CODES = new Set([
   'UNEXPECTED_RESPONSE_FORMAT',
   'STORED_ONLY_REFUSED',
   'CONFIG_REQUIRED',
+  // `agent ask` streamed a turn that did not finish.
+  'AGENT_TURN_FAILED',
+  // A file or stdin the caller named could not be read (`cli-input.ts`).
+  'FILE_READ_ERROR',
 ])
 
+/**
+ * The code a failed command reports. A `CliError` and a contracts `AppError`
+ * both carry one; `exitCodeFor` already reads both, so a `validationError`
+ * a command threw reports `VALIDATION_ERROR` here too, not `CLI_ERROR`.
+ */
 function telemetryErrorCode(err: unknown): string {
-  if (!(err instanceof CliError)) return 'CLI_ERROR'
+  if (!(err instanceof CliError || err instanceof AppError)) return 'CLI_ERROR'
   if (TELEMETRY_ERROR_CODES.has(err.code)) return err.code
-  return typeof err.details?.httpStatus === 'number' ? 'API_ERROR' : 'CLI_ERROR'
+  return err instanceof CliError && typeof err.details?.httpStatus === 'number' ? 'API_ERROR' : 'CLI_ERROR'
 }
 
 export async function runCli(args = process.argv.slice(2)): Promise<number> {
@@ -159,7 +173,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       return 0
     } catch (error) {
       printCliError(error, format)
-      return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+      return exitCodeFor(error)
     }
   }
 
@@ -182,7 +196,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       return 0
     } catch (error) {
       printCliError(error, format)
-      return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+      return exitCodeFor(error)
     }
   }
 
@@ -194,7 +208,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       return 0
     } catch (error) {
       printCliError(error, format)
-      return error instanceof CliError ? error.exitCode : EXIT_SYSTEM_ERROR
+      return exitCodeFor(error)
     }
   }
 
@@ -314,7 +328,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       })
     }
     printCliError(err, format)
-    return err instanceof CliError ? err.exitCode : EXIT_SYSTEM_ERROR
+    return exitCodeFor(err)
   }
 }
 

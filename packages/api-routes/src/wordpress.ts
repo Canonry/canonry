@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError, bucketDuration, notFound, OutcomeReasonCodes, OutcomeStatuses, providerError, validationError, describeError } from '@canonry/canonry-contracts'
+import { AppError, bucketDuration, notConnectedRefusal, notFound, OutcomeReasonCodes, OutcomeStatuses, providerError, validationError, describeError } from '@canonry/canonry-contracts'
 import type {
   OutcomeReasonCode,
   WordpressBulkMetaEntryResultDto,
@@ -185,7 +185,7 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
     const connection = store.getConnection(projectName)
     if (!connection) {
       settle?.({ status: OutcomeStatuses.failed, reasonCode: OutcomeReasonCodes.NOT_CONNECTED })
-      throw validationError(`No WordPress connection found for project "${projectName}". Run "canonry wordpress connect ${projectName}" first.`)
+      throw notConnectedRefusal(validationError, `No WordPress connection found for project "${projectName}".`, 'wordpress', projectName)
     }
     return guarded(connection)
   }

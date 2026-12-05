@@ -5,6 +5,7 @@ import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
+  noProvider,
   parseRunError,
   type NormalizedQueryResult,
   type ProviderAdapter,
@@ -314,6 +315,21 @@ describe('run.completed error telemetry', () => {
     priorRuns(db, projectId, ['failed'])
     priorRuns(db, projectId, ['failed', 'failed', 'failed'], {
       error: 'Daily quota exceeded for project finalize',
+      createdAt: i => new Date(Date.UTC(2020, 0, 2, 0, i)).toISOString(),
+    })
+    expect(streakOf(db, projectId, runId)).toBe(1)
+  })
+
+  // A run refused for having no provider never reached one: its stored error
+  // is all the streak can read, in today's wording and the wording before it.
+  it.each([
+    noProvider('finalize').message,
+    'No providers configured. Add at least one provider API key.',
+  ])('skips a run stored as refused for having no provider: %s', (error) => {
+    const { db, projectId, runId } = seed('running')
+    priorRuns(db, projectId, ['failed'])
+    priorRuns(db, projectId, ['failed', 'failed'], {
+      error,
       createdAt: i => new Date(Date.UTC(2020, 0, 2, 0, i)).toISOString(),
     })
     expect(streakOf(db, projectId, runId)).toBe(1)

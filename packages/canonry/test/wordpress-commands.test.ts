@@ -195,6 +195,19 @@ describe('wordpress CLI commands', () => {
     expect(error.error.message).toContain('Application Password is required')
   })
 
+  it('names every option wordpress connect requires when the project has no connection', async () => {
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+
+    const harness = await startHarness()
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+
+    const result = await invokeCli(['wordpress', 'status', 'test-proj', '--format', 'text'])
+
+    expect(result.exitCode).toBeUndefined()
+    expect(result.stdout).toContain('Run "canonry wordpress connect test-proj --url <url> --user <user> --app-password <password>" to connect.')
+  })
+
   it('shows an actionable error when wordpress connect fails with invalid credentials', async () => {
     originalConfigDir = process.env.CANONRY_CONFIG_DIR
 

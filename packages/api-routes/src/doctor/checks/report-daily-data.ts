@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { calendarDateRange, calendarMonthBounds, CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, inclusiveDayCount, isoDateDaysBeforeInTimeZone, reportMonthsForDoctor, groupIsoDateRanges } from '@canonry/canonry-contracts'
+import { calendarDateRange, calendarMonthBounds, CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, inclusiveDayCount, isoDateDaysBeforeInTimeZone, reportMonthsForDoctor, groupIsoDateRanges, shellQuote } from '@canonry/canonry-contracts'
 import { gaDailyTotals, gaTrafficSummaries, gscDailyTotals, gscDataWatermarks, projects } from '@canonry/canonry-db'
 import type { CheckDefinition, DoctorContext } from '../types.js'
 
@@ -115,7 +115,7 @@ export const reportDailyDataCheck: CheckDefinition = {
     const gaUnknown = sources.some(source => source.source === 'ga' && source.unknownDays > 0)
     const oldest = months[0]!.month
     const days = inclusiveDayCount(calendarMonthBounds(oldest).since.slice(0, 10), new Date().toISOString().slice(0, 10)) ?? 1
-    const commands = [...new Set(sources.filter(source => source.unknownDays > 0).map(source => source.source === 'ga' ? `canonry ga sync ${ctx.project!.name} --days ${Math.min(90, days)}` : `canonry google sync ${ctx.project!.name} --days ${Math.min(480, days)}`))]
+    const commands = [...new Set(sources.filter(source => source.unknownDays > 0).map(source => source.source === 'ga' ? `canonry ga sync ${shellQuote(ctx.project!.name)} --days ${Math.min(90, days)}` : `canonry google sync ${shellQuote(ctx.project!.name)} --days ${Math.min(480, days)}`))]
     return {
       status: unknown ? CheckStatuses.warn : mature ? CheckStatuses.ok : CheckStatuses.skipped,
       code: unknown ? 'report.daily-data.unknown' : mature ? 'report.daily-data.observed' : 'report.daily-data.pending',
