@@ -76,7 +76,7 @@ describe('POST /projects/:name/queries/replace-preview', () => {
       project: { name: string }
       current: string[]
       proposed: string[]
-      diff: { added: string[]; removed: string[]; unchanged: string[] }
+      diff: { added: string[]; removed: string[]; unchanged: string[]; merged: unknown[]; respelled: unknown[] }
       snapshotImpact: { affectedQueries: number; snapshotsDetached: number }
     }
     expect(body.project.name).toBe('empty-project')
@@ -104,7 +104,7 @@ describe('POST /projects/:name/queries/replace-preview', () => {
     })
     expect(res.statusCode).toBe(200)
     const body = res.json() as {
-      diff: { added: string[]; removed: string[]; unchanged: string[] }
+      diff: { added: string[]; removed: string[]; unchanged: string[]; merged: unknown[]; respelled: unknown[] }
     }
     expect(body.diff.added.sort()).toEqual(['delta'])
     expect(body.diff.removed.sort()).toEqual(['alpha'])
@@ -131,13 +131,13 @@ describe('POST /projects/:name/queries/replace-preview', () => {
     })
     expect(res.statusCode).toBe(200)
     const body = res.json() as {
-      diff: { added: string[]; removed: string[]; unchanged: string[] }
+      diff: { added: string[]; removed: string[]; unchanged: string[]; merged: unknown[]; respelled: unknown[] }
       snapshotImpact: { affectedQueries: number; snapshotsDetached: number }
     }
     // The replace keeps alpha's ROW (its 3 snapshots stay attached) and only
     // deletes beta — so the preview must report beta's 2 snapshots as the
     // whole impact, exactly what replaceProjectQueries will execute.
-    expect(body.diff).toEqual({ added: ['gamma'], removed: ['beta'], unchanged: ['alpha'] })
+    expect(body.diff).toEqual({ added: ['gamma'], removed: ['beta'], unchanged: ['alpha'], merged: [], respelled: [] })
     expect(body.snapshotImpact.affectedQueries).toBe(1)
     expect(body.snapshotImpact.snapshotsDetached).toBe(2)
   })
@@ -156,10 +156,11 @@ describe('POST /projects/:name/queries/replace-preview', () => {
     })
     expect(res.statusCode).toBe(200)
     const body = res.json() as {
-      diff: { added: string[]; removed: string[]; unchanged: string[] }
+      diff: { added: string[]; removed: string[]; unchanged: string[]; merged: unknown[]; respelled: unknown[] }
       snapshotImpact: { affectedQueries: number; snapshotsDetached: number }
     }
-    expect(body.diff).toEqual({ added: [], removed: [], unchanged: ['Alpha Query'] })
+    // Kept, so nothing detaches; the stored spelling becomes the one sent.
+    expect(body.diff).toEqual({ added: [], removed: [], unchanged: ['Alpha Query'], merged: [], respelled: [{ from: 'Alpha Query', to: 'alpha query' }] })
     expect(body.snapshotImpact).toEqual({ affectedQueries: 0, snapshotsDetached: 0 })
   })
 

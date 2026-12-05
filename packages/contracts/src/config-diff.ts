@@ -3,6 +3,7 @@ import { calendarRecurrenceSchema } from './schedule.js'
 import { locationContextSchema, providerModelsSchema } from './provider.js'
 import { providerDispatchModesSchema } from './provider-batch.js'
 import { configSourceSchema } from './project.js'
+import { normalizeQueryText } from './query-normalize.js'
 import { measurementConfigSchema } from './measurement.js'
 
 function fieldChangeSchema<T extends z.ZodTypeAny>(schema: T) {
@@ -122,6 +123,16 @@ export const applyPreviewDtoSchema = z.object({
     managed: z.boolean(),
     added: z.array(z.string()),
     removed: z.array(z.string()),
+    /**
+     * Stored queries that differ from a kept query only in case or spaces:
+     * apply merges each into that query, snapshots included. `into` names the
+     * kept query by its stored spelling, the same text `respelled.from` uses
+     * when apply also changes it, so an entry never names one spelling twice.
+     * Optional so a newer client reads an older API.
+     */
+    merged: z.array(z.object({ query: z.string(), into: z.string() })).optional(),
+    /** Kept queries whose stored spelling apply changes to the one the spec lists. Optional, as `merged`. */
+    respelled: z.array(z.object({ from: z.string(), to: z.string() })).optional(),
     unchangedCount: z.number().int().nonnegative(),
     snapshotsDetached: z.number().int().nonnegative(),
   }),
@@ -162,15 +173,45 @@ function sameValue(left: unknown, right: unknown): boolean {
 
 function queryDiff(before: ProjectConfigState | null, after: ProjectConfigState): ApplyPreviewDto['queries'] {
   if (!after.managed.queries) {
-    return { managed: false, added: [], removed: [], unchangedCount: 0, snapshotsDetached: 0 }
+    return { managed: false, added: [], removed: [], merged: [], respelled: [], unchangedCount: 0, snapshotsDetached: 0 }
   }
-  const beforeByKey = new Map((before?.queries ?? []).map(query => [query.text.trim().toLowerCase(), query.text]))
-  const afterByKey = new Map(after.queries.map(query => [query.text.trim().toLowerCase(), query.text]))
+  // Rows, not texts: two stored spellings of one query are two rows, and a
+  // text-keyed map would fold them into one and hide the merge apply makes.
+  const beforeRows = before?.queries ?? []
+  const beforeKeys = new Set(beforeRows.map(row => normalizeQueryText(row.text)))
+  const afterIds = new Map(after.queries.map(row => [row.id, row.text]))
+  const afterKeys = new Set(after.queries.map(row => normalizeQueryText(row.text)))
+  // Each query apply keeps, by key, named by its stored spelling: a dropped row
+  // of that key merges into it. Its new spelling, if any, is in `respelled`.
+  const beforeText = new Map(beforeRows.map(row => [row.id, row.text]))
+  const keptByKey = new Map(after.queries.flatMap(row => {
+    const stored = beforeText.get(row.id)
+    return stored === undefined ? [] : [[normalizeQueryText(stored), stored] as const]
+  }))
+  const dropped = beforeRows.filter(row => !afterIds.has(row.id))
+  const merged = dropped.flatMap(row => {
+    const into = keptByKey.get(normalizeQueryText(row.text))
+    return into === undefined ? [] : [{ query: row.text, into }]
+  })
+  // One entry per query: the first spelling of each key not stored before.
+  const added: string[] = []
+  const addedKeys = new Set<string>()
+  for (const row of after.queries) {
+    const key = normalizeQueryText(row.text)
+    if (beforeKeys.has(key) || addedKeys.has(key)) continue
+    addedKeys.add(key)
+    added.push(row.text)
+  }
   return {
     managed: true,
-    added: [...afterByKey.entries()].filter(([key]) => !beforeByKey.has(key)).map(([, text]) => text),
-    removed: [...beforeByKey.entries()].filter(([key]) => !afterByKey.has(key)).map(([, text]) => text),
-    unchangedCount: [...afterByKey.keys()].filter(key => beforeByKey.has(key)).length,
+    added,
+    removed: dropped.filter(row => !afterKeys.has(normalizeQueryText(row.text))).map(row => row.text),
+    merged,
+    respelled: beforeRows.flatMap(row => {
+      const text = afterIds.get(row.id)
+      return text === undefined || text === row.text ? [] : [{ from: row.text, to: text }]
+    }),
+    unchangedCount: [...afterKeys].filter(key => beforeKeys.has(key)).length,
     snapshotsDetached: Math.max(0, after.detachedSnapshotCount - (before?.detachedSnapshotCount ?? 0)),
   }
 }
@@ -255,7 +296,7 @@ export function diffProjectConfigState(before: ProjectConfigState | null, after:
   const effects: ApplyPreviewDto['effects'] = []
   if (options.effects) effects.push(...options.effects)
   const changed = Object.keys(fields).length > 0
-    || queries.added.length > 0 || queries.removed.length > 0 || competitors.added.length > 0
+    || queries.added.length > 0 || queries.removed.length > 0 || (queries.merged?.length ?? 0) > 0 || (queries.respelled?.length ?? 0) > 0 || competitors.added.length > 0
     || competitors.removed.length > 0 || competitors.aliasChanges.length > 0 || competitors.droppedAliases.length > 0 || schedule.action !== 'none'
     || notifications.added.length > 0 || notifications.removed.length > 0 || notifications.kept.length > 0
     || queries.snapshotsDetached > 0

@@ -121,7 +121,12 @@ export async function applyConfigs(filePaths: string[], format?: string, options
           else {
             for (const query of preview.queries.added) console.log(`  + query: ${query}`)
             for (const query of preview.queries.removed) console.log(`  - query: ${query}`)
-            console.log(`  queries: +${preview.queries.added.length} -${preview.queries.removed.length}`)
+            // Absent from an older server, which did not report them.
+            const merged = preview.queries.merged ?? []
+            const respelled = preview.queries.respelled ?? []
+            for (const entry of merged) console.log(`  = query: "${entry.query}" merges into "${entry.into}", with its answers`)
+            for (const entry of respelled) console.log(`  ~ query: "${entry.from}" is stored as "${entry.to}"`)
+            console.log(`  queries: +${preview.queries.added.length} -${preview.queries.removed.length}${merged.length ? ` merged ${merged.length}` : ''}${respelled.length ? ` respelled ${respelled.length}` : ''}`)
           }
           if (!preview.competitors.managed) console.log('  competitors: not managed by this file')
           else {

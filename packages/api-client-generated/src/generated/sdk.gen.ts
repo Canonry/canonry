@@ -1476,7 +1476,7 @@ export const deleteApiV1ProjectsByNameQueriesById = <ThrowOnError extends boolea
 /**
  * Preview the impact of replacing tracked queries
  *
- * Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, and the count of snapshots that would detach (queryId → NULL; queryText preserved).
+ * Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, the stored queries that differ from a kept one only in case or spaces and merge into it with their snapshots (`merged`), the kept queries stored in the spelling sent (`respelled`), and the count of snapshots that would detach (queryId → NULL; queryText preserved).
  */
 export const postApiV1ProjectsByNameQueriesReplacePreview = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameQueriesReplacePreviewData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameQueriesReplacePreviewResponses, PostApiV1ProjectsByNameQueriesReplacePreviewErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameQueriesReplacePreviewResponses, PostApiV1ProjectsByNameQueriesReplacePreviewErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
