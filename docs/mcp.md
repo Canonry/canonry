@@ -724,14 +724,31 @@ Use `--eager` or `CANONRY_MCP_EAGER=1` to register the available stdio catalog a
 
 ### Read-only scope and toolkits
 
-`--read-only` filters out write tools before the catalog is built, so toolkits with no read tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
+`--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. So write tools go, and so do four POST previews (`canonry_apply_config_preview`, `canonry_competitors_change_preview`, `canonry_queries_replace_preview`, `canonry_query_tracking_preview`). They stay in the full catalog, and in the `stored-only` one unless the credential itself is read-only: a catalog built for a read-only credential never lists a tool the read-only gate refuses. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
+
+The catalog does not model the gates a route applies on its own. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
+
+- Administrator surfaces, which need the `*` key: `canonry_provider_settings_get`, `canonry_bing_sites`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
+- Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_ga_properties`, `canonry_discover_harvest`.
+- Business Profile post and review reads, which need `gbp.read`: `canonry_gbp_local_posts`, `canonry_gbp_local_post`, `canonry_gbp_local_post_attempt`, `canonry_gbp_reviews_live`.
+- Live Google Ads and Tag Manager reads, which need `google-marketing.read-live`: `canonry_google_ads_customers`, `canonry_gtm_accounts`, `canonry_gtm_containers`, `canonry_gtm_workspaces`.
+- The five OpenAI Ads paid reads, which need an ads grant (see the ads tools above): `canonry_ads_account`, `canonry_ads_geo_search`, `canonry_ads_conversion_pixels`, `canonry_ads_conversion_event_settings`, `canonry_ads_live_delivery`.
+
+The `stored-only` catalog for such a key lists five of them: `canonry_provider_settings_get`, `canonry_gbp_local_post_attempt`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
 
 ### Read-only API keys (auto-detection)
 
 The same startup probe preserves explicit narrow scopes such as `research.run`
-and filters the catalog to matching capabilities, not general writes.
+and filters the catalog to matching capabilities, not general writes. Such a
+key's catalog keeps every read tool, so two kinds of listed tool still answer
+`403`: the four POST previews above, which the server's narrow-credential gate
+refuses, and the tools listed above whose own route asks for a grant the key
+lacks (an ads grant passes the five ads paid reads). The query-tracking
+preview's route declares `embed.queries.write`, so an embedded dashboard's
+query key gets past that gate there, and the route's own check then refuses it
+unless the request comes from the dashboard.
 
-A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method (`403 FORBIDDEN`). To avoid advertising tools that would 403 at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
+A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method except the previews in `READ_SEMANTIC_OPERATIONS` (`403 FORBIDDEN`). To avoid advertising tools that the read-only gate would refuse at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
 
 ## Safety Rules
 
