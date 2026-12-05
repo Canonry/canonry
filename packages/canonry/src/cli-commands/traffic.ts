@@ -68,7 +68,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     options: { 'start-date': stringOption(), 'end-date': stringOption(), source: stringOption(), 'burst-threshold': stringOption(), 'ratio-threshold': stringOption(), limit: stringOption() },
     run: async input => {
       const { trafficReferralAssessment } = await import('../commands/traffic.js')
-      const project = requireProject(input, 'traffic.referral-assessment', 'canonry traffic referral-assessment <project> --start-date YYYY-MM-DD --end-date YYYY-MM-DD')
+      const project = requireProject(input, 'traffic.referral-assessment', 'canonry traffic referral-assessment <project> --start YYYY-MM-DD --end YYYY-MM-DD')
       await trafficReferralAssessment(project, {
         startDate: getString(input.values, 'start') ?? getString(input.values, 'start-date'), endDate: getString(input.values, 'end') ?? getString(input.values, 'end-date'), sourceId: getString(input.values, 'source'),
         burstThreshold: getString(input.values, 'burst-threshold') === undefined ? undefined : Number(getString(input.values, 'burst-threshold')),
@@ -115,7 +115,10 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
       )
       const deliveryMode = getString(input.values, 'delivery-mode') ?? 'direct-push'
       if (deliveryMode !== 'direct-push' && deliveryMode !== 'queue-pull') {
-        throw new Error('--delivery-mode must be direct-push or queue-pull')
+        throw usageError('Error: --delivery-mode must be direct-push or queue-pull', {
+          message: '--delivery-mode must be direct-push or queue-pull',
+          details: { command: 'traffic.connect.cloudflare', option: 'delivery-mode', value: deliveryMode },
+        })
       }
       const retentionSeconds = parseIntegerOption(input, 'retention-seconds', {
         command: 'traffic.connect.cloudflare',
@@ -159,11 +162,8 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.connect.cloud-run',
         'canonry traffic connect cloud-run <project> --gcp-project <id> [--service-account-key <path>]',
       )
-      const gcpProject = getString(input.values, 'gcp-project')
-      if (!gcpProject) throw new Error('--gcp-project is required')
-
       await trafficConnectCloudRun(project, {
-        gcpProject,
+        gcpProject: getString(input.values, 'gcp-project'),
         service: getString(input.values, 'service'),
         location: getString(input.values, 'location'),
         serviceAccountKey: getString(input.values, 'service-account-key'),
@@ -190,14 +190,9 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.connect.wordpress',
         'canonry traffic connect wordpress <project> --url <wp-site-url> --username <wp-user> (--app-password <pw> | --app-password-file <path>)',
       )
-      const url = getString(input.values, 'url')
-      if (!url) throw new Error('--url is required')
-      const username = getString(input.values, 'username')
-      if (!username) throw new Error('--username is required')
-
       await trafficConnectWordpress(project, {
-        url,
-        username,
+        url: getString(input.values, 'url'),
+        username: getString(input.values, 'username'),
         appPassword: getString(input.values, 'app-password'),
         appPasswordFile: getString(input.values, 'app-password-file'),
         displayName: getString(input.values, 'display-name'),
@@ -223,14 +218,9 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.connect.vercel',
         'canonry traffic connect vercel <project> --project-id <prj> --team-id <team> (--token <token> | --token-file <path>)',
       )
-      const projectId = getString(input.values, 'project-id')
-      if (!projectId) throw new Error('--project-id is required')
-      const teamId = getString(input.values, 'team-id')
-      if (!teamId) throw new Error('--team-id is required')
-
       await trafficConnectVercel(project, {
-        projectId,
-        teamId,
+        projectId: getString(input.values, 'project-id'),
+        teamId: getString(input.values, 'team-id'),
         token: getString(input.values, 'token'),
         tokenFile: getString(input.values, 'token-file'),
         environment: getString(input.values, 'environment'),
@@ -263,9 +253,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.activate',
         'canonry traffic activate <project> --source <id>',
       )
-      const sourceId = getString(input.values, 'source')
-      if (!sourceId) throw new Error('--source <id> is required')
-      await trafficActivate(project, { sourceId, format: input.format })
+      await trafficActivate(project, { sourceId: getString(input.values, 'source'), format: input.format })
     },
   },
   {
@@ -282,8 +270,6 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.sync',
         'canonry traffic sync <project> --source <id> [--since-minutes 43200]',
       )
-      const source = getString(input.values, 'source')
-      if (!source) throw new Error('--source <id> is required')
       const sinceMinutes = parseIntegerOption(input, 'since-minutes', {
         command: 'traffic.sync',
         usage: 'canonry traffic sync <project> --source <id> [--since-minutes 43200]',
@@ -291,7 +277,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
       })
 
       await trafficSync(project, {
-        source,
+        source: getString(input.values, 'source'),
         sinceMinutes,
         format: input.format,
       })
@@ -312,8 +298,6 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.backfill',
         'canonry traffic backfill <project> --source <id> [--days 30] [--wait]',
       )
-      const source = getString(input.values, 'source')
-      if (!source) throw new Error('--source <id> is required')
       const days = parseIntegerOption(input, 'days', {
         command: 'traffic.backfill',
         usage: 'canonry traffic backfill <project> --source <id> [--days 30] [--wait]',
@@ -321,7 +305,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
       })
 
       await trafficBackfill(project, {
-        source,
+        source: getString(input.values, 'source'),
         days,
         wait: getBoolean(input.values, 'wait'),
         format: input.format,
@@ -342,11 +326,8 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.reset',
         'canonry traffic reset <project> --source <id> --advance-to-now',
       )
-      const source = getString(input.values, 'source')
-      if (!source) throw new Error('--source <id> is required')
-
       await trafficReset(project, {
-        source,
+        source: getString(input.values, 'source'),
         advanceToNow: getBoolean(input.values, 'advance-to-now'),
         format: input.format,
       })
@@ -365,10 +346,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'traffic.declare-gap',
         'canonry traffic declare-gap <project> --source <id>',
       )
-      const source = getString(input.values, 'source')
-      if (!source) throw new Error('--source <id> is required')
-
-      await trafficDeclareGap(project, { source, format: input.format })
+      await trafficDeclareGap(project, { source: getString(input.values, 'source'), format: input.format })
     },
   },
   {

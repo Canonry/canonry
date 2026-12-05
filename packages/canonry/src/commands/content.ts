@@ -1,7 +1,7 @@
 import { createApiClient } from '../client.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 import { isMachineFormat, CliError, usageError } from '../cli-error.js'
-import { formatPercent, contentTargetDismissRequestSchema } from '@canonry/canonry-contracts'
+import { formatPercent, contentTargetDismissRequestSchema, shellQuote } from '@canonry/canonry-contracts'
 import type { CheckResultDto, RecommendationBriefDto, WinnabilityClass, ContentTargetDismissRequest } from '@canonry/canonry-contracts'
 
 const WINNABILITY_COVERAGE_CHECK_ID = 'content.winnability.coverage'
@@ -84,7 +84,7 @@ export async function listContentTargets(project: string, opts: TargetsOpts): Pr
   }
 
   if (response.targets.length === 0) {
-    console.log('No content targets surfaced. (Run `canonry run` to generate fresh signal.)')
+    console.log(`No content targets surfaced. (Run \`canonry run ${shellQuote(project)}\` to generate fresh signal.)`)
     return
   }
 

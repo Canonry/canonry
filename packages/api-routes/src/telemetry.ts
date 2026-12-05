@@ -30,7 +30,7 @@ export interface TelemetryRoutesOptions {
 }
 
 export async function telemetryRoutes(app: FastifyInstance, opts: TelemetryRoutesOptions) {
-  app.get('/telemetry', async (request) => {
+  app.get('/telemetry', { config: { operatorOnly: true } }, async (request) => {
     requireOperator(request)
     if (!opts.getTelemetryStatus) {
       throw notImplemented('Telemetry status is not available in this deployment')
@@ -39,7 +39,7 @@ export async function telemetryRoutes(app: FastifyInstance, opts: TelemetryRoute
     return normalizeTelemetryStatus(opts.getTelemetryStatus())
   })
 
-  app.put<{ Body?: { enabled?: boolean } }>('/telemetry', async (request) => {
+  app.put<{ Body?: { enabled?: boolean } }>('/telemetry', { config: { writeScope: SETTINGS_WRITE_SCOPE, operatorOnly: true } }, async (request) => {
     requireOperator(request)
     requireScope(request, SETTINGS_WRITE_SCOPE)
     if (!opts.setTelemetryEnabled) {

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   AppError,
   GoogleMarketingProviders,
+  googleOAuthNotConfigured,
   RunKinds,
   RunStatuses,
   RunTriggers,
@@ -48,7 +49,8 @@ interface TestContext {
   setViewer(value: boolean): void
   setOAuthPrincipal(mode: 'browser-admin' | 'other-browser-admin' | 'project-key' | 'bearer-key'): void
   setHasGoogleAdsDeveloperToken(value: boolean): void
-  failOAuthStart(value: boolean): void
+  /** True fails the start as Google would; an error is thrown as given. */
+  failOAuthStart(value: boolean | Error): void
   failOAuthExchange(value: boolean): void
   setOAuthRefreshToken(value: string | null): void
   delayOAuthExchange(): Promise<void>
@@ -125,7 +127,7 @@ function buildApp({
   let viewer = false
   let oauthPrincipal: 'browser-admin' | 'other-browser-admin' | 'project-key' | 'bearer-key' = 'browser-admin'
   let hasGoogleAdsDeveloperToken = false
-  let oauthStartFails = false
+  let oauthStartFails: boolean | Error = false
   let oauthExchangeFails = false
   let oauthRefreshToken: string | null = 'refresh-token'
   let exchangeStarted: (() => void) | null = null
@@ -189,7 +191,7 @@ function buildApp({
     },
     googleMarketingOAuth: {
       authorizationUrl: ({ state }) => {
-        if (oauthStartFails) throw new Error('test OAuth start failure')
+        if (oauthStartFails) throw oauthStartFails === true ? new Error('test OAuth start failure') : oauthStartFails
         return `https://accounts.example/authorize?state=${encodeURIComponent(state)}`
       },
       exchangeCode: async ({ provider, code }) => {
@@ -741,6 +743,24 @@ describe('Google Marketing routes', () => {
     expect(context.oauthExchanges).toEqual(['google-ads:delayed-code'])
     expect(context.credentialWrites).toHaveLength(0)
     expect(context.db.select().from(googleAdsConnections).all()).toEqual([])
+  })
+
+  it('keeps a refusal the OAuth adapter classified, such as no Google OAuth client on the instance', async () => {
+    const context = buildApp()
+    contexts.push(context)
+    await context.app.ready()
+
+    context.failOAuthStart(googleOAuthNotConfigured(null))
+    const start = await context.app.inject({
+      method: 'POST',
+      url: '/projects/acme/gtm/oauth/connect',
+      payload: { provider: 'gtm' },
+    })
+    // A missing client is this instance's setup, not Google failing: 400 with the setup step, never a 502.
+    expect(start.statusCode).toBe(400)
+    expect(start.json()).toEqual(googleOAuthNotConfigured(null).toJSON())
+    expect(start.json().error.message).toContain('`canonry settings google --client-id <id> --client-secret <secret> --target server`')
+    expect(context.credentials).toHaveLength(0)
   })
 
   it('leaves no credential behind when OAuth start or code exchange fails', async () => {

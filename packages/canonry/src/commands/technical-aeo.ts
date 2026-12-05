@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util'
-import { describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
+import { describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, shellQuote, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
@@ -26,12 +26,14 @@ export async function technicalAeoIssues(
   }
   const lines = [`Stored audit issues for "${project}":`, ...issueEvidenceProvenance(res)]
   if (res.issues.length === 0) lines.push('No issue groups returned; use the evidence coverage above when interpreting this result.')
+  // An issue id can be specific to its scan, so the pages command reads the same scan and site.
+  const pagesScope = `${res.runId ? ` --run-id ${shellQuote(res.runId)}` : ''}${res.site ? ` --site ${shellQuote(res.site)}` : ''}`
   for (const issue of res.issues) {
     const severity = issue.severity === null ? '' : ` · ${issue.severity}`
     lines.push('', `[${issue.disposition}${severity}] ${issue.code} · ${issue.affectedPages} page(s)`, issue.message)
     lines.push(`Issue: ${issue.id}${issue.stableIdentity ? '' : ' (identity is specific to this scan)'}`)
     for (const example of issue.examples) lines.push(`  ${example.url}`)
-    if (issue.examplesTruncated) lines.push('More affected pages are available with canonry agent-readiness issue-pages.')
+    if (issue.examplesTruncated) lines.push(`More affected pages are available with \`canonry agent-readiness issue-pages ${shellQuote(project)} --issue-id ${shellQuote(issue.id)}${pagesScope}\`.`)
     if (issue.messageTruncated) lines.push('The saved message is shortened; inspect the affected pages for context.')
   }
   if (res.nextCursor) lines.push('', `Next cursor: ${res.nextCursor}`)

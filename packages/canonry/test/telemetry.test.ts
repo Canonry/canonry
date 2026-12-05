@@ -1220,7 +1220,7 @@ describe('telemetry', () => {
         createdAt: now,
       }).run()
 
-      // Empty registry → triggers "No providers configured" error
+      // Empty registry → the run is refused with NO_PROVIDER
       const registry = new ProviderRegistry()
       const runner = new JobRunner(db, registry)
 
@@ -1265,7 +1265,11 @@ describe('telemetry', () => {
         // the change is purely in the telemetry stream.
         const failedRun = db.select().from(runs).all().find(r => r.id === runId)
         expect(failedRun?.status).toBe('failed')
-        expect(failedRun?.error?.includes('No providers configured')).toBeTruthy()
+        // The stored error names the cause and the step that fixes it.
+        expect(failedRun?.error).toBe(
+          "No runnable answer provider is configured for 'test-project'. "
+            + 'Add a provider key in Settings. From the CLI: `canonry settings provider <name> --api-key <key>`.',
+        )
       } finally {
         globalThis.fetch = originalFetch
       }

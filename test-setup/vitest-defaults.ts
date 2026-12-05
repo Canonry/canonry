@@ -1,9 +1,10 @@
 /**
  * Shared vitest setup — runs before each test file's imports.
  *
- * Wired into the root workspace config and every package's `test` script via
- * `vitest.package.config.ts`. Package-local Vitest configs must include the
- * same setup file when they bypass the shared package config.
+ * Wired into the root workspace config, the package `test` scripts
+ * (`vitest.package.config.ts`), and each package's and app's own
+ * `vitest.config.ts`, which a run started inside that directory loads.
+ * `test/package-vitest-configs.test.ts` fails if any of them stops loading it.
  *
  * Hardens the test environment against accidental side effects:
  *   1. Disables canonry telemetry. Even packages that don't import the

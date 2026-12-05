@@ -160,3 +160,88 @@ test('cancelling a refresh releases a queued retry\'s hold and the first attempt
   repo.settle(failed.id, searchEngineError(0), failed.leaseOwner!)
   expect(db.select().from(seoTasks).where(eq(seoTasks.retryOf, 'next-search')).get()).toBeUndefined()
 })
+
+/** The error `admit` throws, for asserting its code, cause and next step. */
+function refusal(run: () => unknown): { code?: string; message: string; details?: Record<string, unknown> } {
+  try {
+    run()
+  } catch (error) {
+    return error as { code?: string; message: string; details?: Record<string, unknown> }
+  }
+  throw new Error('expected admit to refuse')
+}
+/** A second refresh of the same profile, with its own identity. */
+const second = (admission: SeoAdmission, id = 'second'): SeoAdmission => ({ ...admission, id, requestHash: `intent-${id}`, idempotencyKey: id, tasks: admission.tasks.map(task => ({ ...task, id: `${id}-task` })) })
+
+test('a budget without room is refused by name, with its reset and next step, for each bucket in order', () => {
+  const { db, repo, admission } = setup()
+  const day = admission.buckets[0]!.period
+  repo.admit(admission)
+  // 100 of 150 held: the next 100 passes the account's daily budget first.
+  const daily = refusal(() => repo.admit({ ...second(admission), buckets: admission.buckets.map((bucket, index) => index === 0 ? { ...bucket, limit: 150 } : bucket) }))
+  const nextDay = new Date(Date.parse(`${day}T00:00:00.000Z`) + 86_400_000).toISOString()
+  expect(daily).toMatchObject({
+    code: 'VALIDATION_ERROR',
+    message: expect.stringMatching(/^This refresh's estimated cost is more than is left of the SEO funding account's daily budget, which every project on this funding account shares\. /),
+    details: { reason: 'seo-budget-exhausted', limit: 'account-day', period: day, resetsAt: nextDay },
+  })
+  // 50 is still free: a smaller refresh may fit, so the step leads with narrowing the profile.
+  expect(daily.message).toContain(`Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at ${nextDay}, cancel a queued refresh, or contact the host operator.`)
+  expect(daily.details).not.toHaveProperty('policyKey')
+
+  const projectMonth = refusal(() => repo.admit({ ...second(admission), buckets: admission.buckets.map((bucket, index) => index === 2 ? { ...bucket, limit: 150 } : bucket) }))
+  expect(projectMonth).toMatchObject({
+    message: expect.stringMatching(/^This refresh's estimated cost is more than is left of this project's monthly SEO budget\. Refreshes still queued or awaiting reconciliation count against it\. /),
+    details: { reason: 'seo-budget-exhausted', limit: 'project-month' },
+  })
+  // A refused admission reserves nothing: only the first refresh's holds remain.
+  expect(holds(db)).toEqual([[100, 0], [100, 0], [100, 0]])
+})
+
+test('an estimate that is not a positive whole amount is refused as unusable, not as a spent budget', () => {
+  const { repo, admission } = setup()
+  const zero = refusal(() => repo.admit({ ...admission, tasks: admission.tasks.map(task => ({ ...task, reservedMicros: 0 })) }))
+  expect(zero).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'seo-estimate-unusable' } })
+  expect(zero.message).toMatch(/^The SEO provider gave no usable cost estimate for this profile, so it cannot be checked against the host limits\. /)
+})
+
+test('a paused funding account names this project\'s own newest blocked refresh, whichever was stored first', () => {
+  const { db, repo, admission } = setup()
+  const now = new Date().toISOString()
+  db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+  db.insert(seoProfiles).values({ projectId: 'other', id: 'profile', revision: 1, input: admission.profile, createdAt: now, updatedAt: now }).run()
+  // Stored in this order: another project's refresh, then two of this project's, oldest first.
+  repo.admit({ ...second(admission, 'other-run'), projectId: 'other', now: '2026-10-01T00:00:00.000Z', buckets: admission.buckets.map(bucket => bucket.scope.startsWith('project-month:') ? { ...bucket, scope: 'project-month:other' } : bucket) })
+  repo.admit({ ...second(admission, 'older'), now: '2026-10-02T00:00:00.000Z' })
+  repo.admit({ ...second(admission, 'newer'), now: '2026-10-03T00:00:00.000Z' })
+  for (const id of ['other-run', 'older', 'newer']) {
+    db.update(seoJobs).set({ status: SeoRunStatuses['reconciliation-required'] }).where(eq(seoJobs.id, id)).run()
+    db.update(seoTasks).set({ status: SeoRunStatuses['reconciliation-required'] }).where(eq(seoTasks.id, `${id}-task`)).run()
+  }
+  expect(refusal(() => repo.admit(second(admission, 'next'))).details).toEqual({
+    reason: 'seo-reconciliation-required', sameProject: true, runId: 'newer', taskId: 'newer-task',
+    remediation: 'Contact the host operator. Host operators: `canonry seo operator task newer-task`, then `canonry seo operator reconcile newer-task --file <receipt>`.',
+  })
+})
+
+test('a refresh awaiting reconciliation pauses the funding account; only this project\'s own run and task are named', () => {
+  const { db, repo, admission } = setup()
+  repo.admit(admission)
+  db.update(seoJobs).set({ status: SeoRunStatuses['reconciliation-required'] }).where(eq(seoJobs.id, 'run')).run()
+  db.update(seoTasks).set({ status: SeoRunStatuses['reconciliation-required'] }).where(eq(seoTasks.id, 'task')).run()
+  const own = refusal(() => repo.admit(second(admission)))
+  expect(own).toEqual(expect.objectContaining({
+    code: 'VALIDATION_ERROR',
+    message: 'New SEO refreshes are paused: a refresh on this funding account needs operator verification. Contact the host operator. Host operators: `canonry seo operator task task`, then `canonry seo operator reconcile task --file <receipt>`.',
+    details: { reason: 'seo-reconciliation-required', sameProject: true, runId: 'run', taskId: 'task', remediation: 'Contact the host operator. Host operators: `canonry seo operator task task`, then `canonry seo operator reconcile task --file <receipt>`.' },
+  }))
+
+  // The same funding account, seen from another project.
+  const now = new Date().toISOString()
+  db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+  db.insert(seoProfiles).values({ projectId: 'other', id: 'profile', revision: 1, input: admission.profile, createdAt: now, updatedAt: now }).run()
+  const elsewhere = refusal(() => repo.admit({ ...second(admission, 'other-run'), projectId: 'other', buckets: admission.buckets.map(bucket => bucket.scope.startsWith('project-month:') ? { ...bucket, scope: 'project-month:other' } : bucket) }))
+  expect(elsewhere.details).toEqual({ reason: 'seo-reconciliation-required', sameProject: false, remediation: 'Contact the host operator. Host operators: `canonry seo operator task <task-id>`, then `canonry seo operator reconcile <task-id> --file <receipt>`.' })
+  expect(elsewhere.message).toMatch(/^New SEO refreshes are paused: a refresh on this funding account needs operator verification\. /)
+  expect(elsewhere.message).not.toMatch(/operator task task|another project/)
+})

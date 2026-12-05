@@ -7,6 +7,7 @@ import {
   describeError,
   describeFetchError,
   isFetchTransportError,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import { GOOGLE_TOKEN_URL, refreshAccessToken } from '@canonry/canonry-integration-google'
 import { GBP_ACCOUNT_MANAGEMENT_BASE, GBP_SCOPE, listAccounts, GbpApiError } from '@canonry/canonry-integration-google-business-profile'
@@ -73,7 +74,7 @@ async function resolveGbpToken(
         status: CheckStatuses.skipped,
         code: 'gbp.auth.not-connected',
         summary: `${ctx.project.name} has not connected Google Business Profile.`,
-        remediation: `Optional: run \`canonry gbp connect ${ctx.project.name}\` to track a Business Profile.`,
+        remediation: `Optional: run \`canonry gbp connect ${shellQuote(ctx.project.name)}\` to track a Business Profile.`,
       },
     }
   }
@@ -99,11 +100,11 @@ async function resolveGbpToken(
         status: CheckStatuses.fail,
         code: 'gbp.auth.no-connection',
         summary: `No Google Business Profile connection for ${ctx.project.canonicalDomain}, but ${ctx.project.name} still has selected locations.`,
-        remediation: `Run \`canonry gbp connect ${ctx.project.name}\` to authorize.`,
+        remediation: `Run \`canonry gbp connect ${shellQuote(ctx.project.name)}\` to authorize.`,
         alert: {
           label: 'Business Profile not connected',
           line: `Business Profile isn't connected for ${ctx.project.canonicalDomain}, but locations are still selected.`,
-          next: `Connect it with \`cnry gbp connect ${ctx.project.name}\`, or deselect its locations.`,
+          next: `Connect it with \`cnry gbp connect ${shellQuote(ctx.project.name)}\`, or deselect its locations.`,
         },
       },
     }
@@ -115,7 +116,7 @@ async function resolveGbpToken(
         status: CheckStatuses.fail,
         code: 'gbp.auth.no-refresh-token',
         summary: 'GBP connection exists but has no refresh token stored.',
-        remediation: `Run \`canonry gbp connect ${ctx.project.name}\` to re-authorize and capture a refresh token.`,
+        remediation: `Run \`canonry gbp connect ${shellQuote(ctx.project.name)}\` to re-authorize and capture a refresh token.`,
         details: { domain: conn.domain },
       },
     }
@@ -150,7 +151,7 @@ async function resolveGbpToken(
         status: CheckStatuses.fail,
         code: 'gbp.auth.refresh-failed',
         summary: 'Refresh token rejected by Google.',
-        remediation: `Run \`canonry gbp connect ${ctx.project.name}\` to re-authorize. Refresh tokens are revoked if the user changes their password or the OAuth client is rotated.`,
+        remediation: `Run \`canonry gbp connect ${shellQuote(ctx.project.name)}\` to re-authorize. Refresh tokens are revoked if the user changes their password or the OAuth client is rotated.`,
         details: { domain: conn.domain, error: message },
       },
     }
@@ -206,7 +207,7 @@ const scopesCheck: CheckDefinition = {
       status: CheckStatuses.fail,
       code: 'gbp.auth.required-scope-missing',
       summary: 'The required business.manage scope is not granted.',
-      remediation: `Reconnect to grant the scope: \`canonry gbp connect ${ctx.project.name}\`.`,
+      remediation: `Reconnect to grant the scope: \`canonry gbp connect ${shellQuote(ctx.project.name)}\`.`,
       details: { granted: [...granted], missing: [GBP_SCOPE] },
     }
   },
@@ -235,7 +236,7 @@ const accountAccessCheck: CheckDefinition = {
         status: CheckStatuses.fail,
         code: 'gbp.account.none-selected',
         summary: 'GBP connection has no account selected for this project.',
-        remediation: `Run \`canonry gbp locations discover ${ctx.project.name} --account accounts/<id>\` to pick the account this project tracks.`,
+        remediation: `Run \`canonry gbp locations discover ${shellQuote(ctx.project.name)} --account accounts/<id>\` to pick the account this project tracks.`,
       }
     }
     const resolved = await resolveGbpToken(ctx)
@@ -257,7 +258,7 @@ const accountAccessCheck: CheckDefinition = {
             status: CheckStatuses.fail,
             code: 'gbp.account.scope-insufficient',
             summary: 'The OAuth token is missing the business.manage scope.',
-            remediation: `Reconnect with the business.manage scope: \`canonry gbp connect ${ctx.project.name}\`.`,
+            remediation: `Reconnect with the business.manage scope: \`canonry gbp connect ${shellQuote(ctx.project.name)}\`.`,
             details: { reason: err.reason },
           }
         }
@@ -307,7 +308,7 @@ const accountAccessCheck: CheckDefinition = {
         summary: `Tracked account "${conn.gbpAccountName}" is not in the authorized user's accessible accounts.`,
         remediation:
           `Either reconnect with a Google account that manages "${conn.gbpAccountName}", ` +
-          `or re-point the project: \`canonry gbp locations discover ${ctx.project.name} --account <accounts/id> --switch-account\`.`,
+          `or re-point the project: \`canonry gbp locations discover ${shellQuote(ctx.project.name)} --account <accounts/id> --switch-account\`.`,
         details: {
           trackedAccount: conn.gbpAccountName,
           accessibleAccounts: accounts.map((a) => a.name),
@@ -357,7 +358,7 @@ const recentSyncCheck: CheckDefinition = {
         status: CheckStatuses.warn,
         code: 'gbp.data.never-synced',
         summary: `${selected.length} selected location(s) have never been synced.`,
-        remediation: `Run \`canonry gbp sync ${ctx.project.name}\` to pull performance + local signals.`,
+        remediation: `Run \`canonry gbp sync ${shellQuote(ctx.project.name)}\` to pull performance + local signals.`,
         details: { selectedLocations: selected.length },
       }
     }
@@ -371,7 +372,7 @@ const recentSyncCheck: CheckDefinition = {
         status: CheckStatuses.fail,
         code: 'gbp.data.stale',
         summary: `Most recent GBP sync was ${Math.round(ageDays)} days ago (> ${RECENT_SYNC_FAIL_DAYS}d).`,
-        remediation: `Run \`canonry gbp sync ${ctx.project.name}\` or set a gbp-sync schedule.`,
+        remediation: `Run \`canonry gbp sync ${shellQuote(ctx.project.name)}\` or set a gbp-sync schedule.`,
         details,
       }
     }
@@ -380,7 +381,7 @@ const recentSyncCheck: CheckDefinition = {
         status: CheckStatuses.warn,
         code: 'gbp.data.aging',
         summary: `Most recent GBP sync was ${Math.round(ageDays)} days ago (> ${RECENT_SYNC_WARN_DAYS}d).`,
-        remediation: `Run \`canonry gbp sync ${ctx.project.name}\` or set a gbp-sync schedule to keep data fresh.`,
+        remediation: `Run \`canonry gbp sync ${shellQuote(ctx.project.name)}\` or set a gbp-sync schedule to keep data fresh.`,
         details,
       }
     }

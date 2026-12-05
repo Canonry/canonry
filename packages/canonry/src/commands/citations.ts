@@ -1,4 +1,4 @@
-import type { CitationUrlsResponse, CitationVisibilityResponse } from '@canonry/canonry-contracts'
+import { shellQuote, type CitationUrlsResponse, type CitationVisibilityResponse } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
@@ -18,7 +18,7 @@ export async function showCitationVisibility(
 
   if (data.status === 'no-data') {
     if (data.reason === 'no-queries') {
-      console.log('No queries configured. Add some with `canonry query add`.')
+      console.log(`No queries configured. Add some with \`canonry query add ${shellQuote(project)} <query>\`.`)
     } else {
       console.log('No citation data yet — run a sweep first (canonry run <project>).')
     }

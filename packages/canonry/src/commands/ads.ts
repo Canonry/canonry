@@ -522,7 +522,7 @@ export async function adsSync(project: string, opts?: { format?: string }): Prom
     printJson(result)
     return
   }
-  console.log(`Ads sync queued (run ${result.runId}). Check progress with: canonry runs get ${result.runId}`)
+  console.log(`Ads sync queued (run ${result.runId}). Check progress with: canonry run show ${result.runId}`)
 }
 
 export async function adsCampaigns(project: string, opts?: { format?: string }): Promise<void> {

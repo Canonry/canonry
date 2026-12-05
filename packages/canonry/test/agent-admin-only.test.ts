@@ -407,6 +407,40 @@ describe.each([
     }
   })
 
+  it('gives a project-scoped key the administrator refusal whatever its scopes', async () => {
+    // No key bound to a project reaches Aero. A narrow one used to be told by
+    // the scope gate to get a key that holds "*"; a "*" key bound to the same
+    // project is refused here too, so that advice could never work.
+    const projectId = db.select().from(projects).all()[0]!.id
+    const mint = async (scopes: string[]) => {
+      const minted = await app.inject({
+        method: 'POST',
+        url: '/api/v1/keys',
+        headers: { authorization: `Bearer ${apiKey}` },
+        payload: { name: `bound-${scopes.join('-')}`, scopes, projectId },
+      })
+      expect(minted.statusCode).toBe(200)
+      return (minted.json() as { key: string }).key
+    }
+    const keys = [await mint(['*']), await mint(['seo.write']), await mint(['research.run', 'ads.write'])]
+
+    for (const [method, url, payload] of AGENT_ROUTES) {
+      for (const boundKey of keys) {
+        const res = await app.inject({
+          method: method as 'GET' | 'POST' | 'PUT' | 'DELETE',
+          url: `/api/v1${url}`,
+          headers: { authorization: `Bearer ${boundKey}` },
+          ...(payload !== undefined ? { payload } : {}),
+        })
+        expect(res.statusCode, `project-scoped key on ${method} ${url}`).toBe(403)
+        expect((res.json() as { error: unknown }).error, `project-scoped key on ${method} ${url}`).toEqual({
+          code: 'FORBIDDEN',
+          message: 'This API key is narrower than the install, so it cannot use an administrator surface.',
+        })
+      }
+    }
+  })
+
   it('leaves the install root key working, so the CLI and MCP are unaffected', async () => {
     for (const [method, url, payload] of AGENT_ROUTES) {
       const res = await app.inject({

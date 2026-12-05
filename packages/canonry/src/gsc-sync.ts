@@ -10,7 +10,7 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { saveConfigPatch } from './config.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -129,7 +129,7 @@ export async function executeGscSync(
   try {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
     if (!googleClientId || !googleClientSecret) {
-      throw withOutcomeReason(new Error('Google OAuth is not configured in the local Canonry config'), OutcomeReasonCodes.NOT_CONNECTED)
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps()}`), OutcomeReasonCodes.NOT_CONNECTED)
     }
 
     // Load the project to get canonicalDomain for domain-scoped connection lookup
@@ -145,7 +145,7 @@ export async function executeGscSync(
 
     if (!conn.propertyId) {
       throw withOutcomeReason(
-        new Error('No GSC property selected. Use "canonry google properties" to list available sites, then set one with the API.'),
+        new Error('No GSC property selected. List the sites with "canonry google properties <project>", then pick one with "canonry google set-property <project> <url>".'),
         OutcomeReasonCodes.PROPERTY_NOT_FOUND,
       )
     }
