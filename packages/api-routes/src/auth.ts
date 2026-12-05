@@ -16,6 +16,7 @@ import {
   intersectScopes,
   normalizeEmbedProjectTabs,
   parseEmbedQueryLimit,
+  PROJECTS_WRITE_SCOPE,
   READ_ONLY_SCOPE,
   READ_SEMANTIC_OPERATIONS,
   matchOperationTemplate,
@@ -304,6 +305,22 @@ export function requireAdminSession(request: FastifyRequest): void {
 /** What a key bound to one project is told when its request would create a project. */
 export const PROJECT_BOUND_CREATE_MESSAGE =
   'This API key is limited to one project, and cannot create projects for this install.'
+
+/**
+ * Creating a project is an install-boundary action: a principal not bound to
+ * one project, an admin session (for a signed-in person), and the
+ * `projects.write` grant. Every route that can create one calls this before
+ * it writes, so `PUT /projects/:name` and `POST /apply` are not a way around
+ * `POST /projects`. The binding is refused here, not only at the URL gate: a
+ * wildcard key whose project is deleted after the gate let it through would
+ * otherwise reach the upsert's create branch. Updating an existing project is
+ * not gated here.
+ */
+export function requireProjectCreation(request: FastifyRequest): void {
+  if (request.principal?.projectId || request.apiKey?.projectId) throw projectCreationRefused()
+  requireAdminSession(request)
+  requireScope(request, PROJECTS_WRITE_SCOPE)
+}
 
 /**
  * Gate the opt-in export of notification URLs. A project-scoped wildcard key

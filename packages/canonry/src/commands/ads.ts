@@ -55,7 +55,7 @@ import {
 import type { z } from 'zod'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -116,7 +116,7 @@ function printOperationDetails(operation: AdsOperationDto): void {
 
 function printOperation(result: AdsOperationResponse, format?: string): void {
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`${result.replayed ? 'Replayed' : 'Recorded'} ${result.operation.kind}: ${result.operation.state}`)
@@ -125,7 +125,7 @@ function printOperation(result: AdsOperationResponse, format?: string): void {
 
 function printReconciliation(result: AdsOperationReconcileResponse, format?: string): void {
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`${result.resolved ? 'Resolved' : 'Still unresolved'} ${result.operation.kind}: ${result.operation.state}`)
@@ -138,7 +138,7 @@ function printActivationGrant(
   format?: string,
 ): void {
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   const cancellationRequested = verb === 'Revoked' && result.grant.revocationRequestedAt !== null
@@ -152,7 +152,7 @@ function printActivationGrant(
 
 function printActivation(result: AdsActivateTreeResponse, format?: string): void {
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   const activeSteps = result.steps.filter((step) => step.state === AdsOperationStepStates.active).length
@@ -187,7 +187,7 @@ export async function adsConnect(project: string, opts: { apiKey?: string; forma
   const result: AdsConnectionStatusDto = await client.adsConnect(project, { apiKey: opts.apiKey })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`Connected OpenAI ad account for ${project}.`)
@@ -200,7 +200,7 @@ export async function adsDisconnect(project: string, opts?: { format?: string })
   const result: AdsDisconnectResponse = await client.adsDisconnect(project)
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(result.disconnected ? `Disconnected the ads connection for ${project}.` : 'No ads connection to remove.')
@@ -211,7 +211,7 @@ export async function adsStatus(project: string, opts?: { format?: string }): Pr
   const result: AdsConnectionStatusDto = await client.getAdsStatus(project)
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   for (const line of describeConnection(result)) console.log(line)
@@ -224,7 +224,7 @@ export async function adsAccount(project: string, opts?: { format?: string }): P
   const result: AdsAccountDto = await getClient().getAdsAccount(project)
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -264,7 +264,7 @@ export async function adsGeoSearch(
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -286,7 +286,7 @@ export async function adsConversionPixels(project: string, opts?: { format?: str
     return
   }
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -310,7 +310,7 @@ export async function adsConversionEventSettings(project: string, opts?: { forma
     return
   }
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -361,7 +361,7 @@ export async function adsOperationsUnresolved(
     return
   }
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -519,7 +519,7 @@ export async function adsSync(project: string, opts?: { format?: string }): Prom
   const result: AdsSyncResponse = await client.triggerAdsSync(project)
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`Ads sync queued (run ${result.runId}). Check progress with: canonry run show ${result.runId}`)
@@ -534,7 +534,7 @@ export async function adsCampaigns(project: string, opts?: { format?: string }):
     return
   }
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -575,7 +575,7 @@ export async function adsInsights(project: string, opts?: {
     return
   }
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -602,7 +602,7 @@ export async function adsSummary(project: string, opts?: { format?: string }): P
   const result: AdsSummaryDto = await client.getAdsSummary(project)
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -623,7 +623,7 @@ export async function adsDeliveryDiagnostics(project: string, opts?: { format?: 
   const result: AdsDeliveryDiagnosticsDto = await getClient().getAdsDeliveryDiagnostics(project)
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -672,7 +672,7 @@ export async function adsLiveDelivery(
   })
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 

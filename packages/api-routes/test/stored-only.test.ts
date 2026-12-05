@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, competitors, createClient, migrate, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { apiKeys, auditLog, competitors, createClient, migrate, projects, queries, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 
@@ -37,9 +37,22 @@ describe('stored-only HTTP guard', () => {
     return {
       projects: stable(db.select().from(projects).all()),
       competitors: stable(db.select().from(competitors).all()),
+      queries: stable(db.select().from(queries).all()),
       runs: stable(db.select().from(runs).all()),
       audit: stable(db.select().from(auditLog).all()),
     }
+  }
+
+  // The query-tracking preview needs the workspace version it reviews against.
+  const queryTrackingPreview = async (bearer: string) => {
+    const workspace = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/query-tracking', headers: { authorization: `Bearer ${token}` } })
+    expect(workspace.statusCode, workspace.body).toBe(200)
+    return app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/acme/query-tracking/preview',
+      payload: { additions: [{ input: { source: 'manual', text: 'alpha' } }], removals: [], expectedWorkspaceVersion: workspace.json().workspaceVersion },
+      headers: { authorization: `Bearer ${bearer}`, 'x-canonry-stored-only': '1' },
+    })
   }
 
   it('refuses live reads before the provider handler and permits stored reads', async () => {
@@ -61,6 +74,11 @@ describe('stored-only HTTP guard', () => {
     const queryPreview = await app.inject({ method: 'POST', url: '/api/v1/projects/acme/queries/replace-preview', payload: { queries: ['alpha'] }, headers: { authorization: `Bearer ${token}`, 'x-canonry-stored-only': '1' } })
     expect(queryPreview.statusCode, queryPreview.body).toBe(200)
     expect(queryPreview.headers['x-canonry-access']).toBe('stored')
+    // Reviews a change against the stored workspace; only the commit writes.
+    const trackingPreview = await queryTrackingPreview(token)
+    expect(trackingPreview.statusCode, trackingPreview.body).toBe(200)
+    expect(trackingPreview.headers['x-canonry-access']).toBe('stored')
+    expect(trackingPreview.json().previewToken).toMatch(/^qtp_/)
     const discovery = await app.inject({ method: 'POST', url: '/api/v1/projects/acme/measurement-discovery', payload: {}, headers: { authorization: `Bearer ${token}`, 'x-canonry-stored-only': '1' } })
     expect(discovery.statusCode).toBe(403)
     expect(discovery.json().error.code).toBe('STORED_ONLY_REFUSED')
@@ -101,6 +119,7 @@ describe('stored-only HTTP guard', () => {
     const responses = [
       await app.inject({ method: 'POST', url: '/api/v1/projects/acme/competitor-changes/preview', payload: { change: 'add', competitors: ['preview.example'] }, headers: { authorization: `Bearer ${readToken}`, 'x-canonry-stored-only': '1' } }),
       await app.inject({ method: 'POST', url: '/api/v1/projects/acme/queries/replace-preview', payload: { queries: ['alpha'] }, headers: { authorization: `Bearer ${readToken}`, 'x-canonry-stored-only': '1' } }),
+      await queryTrackingPreview(readToken),
     ]
     for (const response of responses) {
       expect(response.statusCode, response.body).toBe(403)

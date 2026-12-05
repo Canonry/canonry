@@ -1,7 +1,7 @@
 import { eq, desc, asc, and, ne, or, inArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpDailyMetrics, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails, parseJsonColumn } from '@canonry/canonry-db'
-import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
+import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import {
@@ -1179,6 +1179,8 @@ export class IntelligenceService {
       log.warn('snapshot.orphan-skip', { runId, projectId, orphanCount })
     }
 
-    return { runId, projectId, completedAt, location, snapshots }
+    // A run from before two spellings of a query merged holds both spellings'
+    // answers under the kept query's text; the detectors read one per key.
+    return { runId, projectId, completedAt, location, snapshots: oneSnapshotPerKey(snapshots) }
   }
 }

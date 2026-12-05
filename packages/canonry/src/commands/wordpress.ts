@@ -13,6 +13,7 @@ import type {
 import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -26,10 +27,6 @@ async function loadYamlModule(): Promise<YamlModule | null> {
   return (await import('yaml' as string).catch(() => null)) as YamlModule | null
 }
 
-
-function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2))
-}
 
 function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): void {
   if (!status) {
@@ -90,6 +87,8 @@ function printSchemaBlocks(blocks: WordpressSchemaBlockDto[]): void {
   console.log(`Detected ${blocks.length} JSON-LD block(s):\n`)
   for (const [index, block] of blocks.entries()) {
     console.log(`  [${index + 1}] ${block.type}`)
+    // Part of the text report, for a person to read wherever it is printed;
+    // not a JSON document, so printJson's compact-when-piped rule does not apply.
     console.log(JSON.stringify(block.json, null, 2))
     if (index < blocks.length - 1) {
       console.log()
@@ -104,6 +103,9 @@ function printPageDetail(page: WordpressPageDetailDto): void {
   console.log(`Env:      ${page.env}`)
   console.log(`Modified: ${page.modifiedAt ?? '-'}`)
   console.log(`Link:     ${page.link ?? '-'}`)
+  if (page.featuredMedia !== undefined && page.featuredMedia !== null) {
+    console.log(`Featured media:  ${page.featuredMedia}`)
+  }
   console.log(`SEO title:       ${page.seo.title ?? '-'}`)
   console.log(`SEO description: ${page.seo.description ?? '-'}`)
   console.log(`Noindex:         ${page.seo.noindex == null ? '-' : page.seo.noindex ? 'yes' : 'no'}`)
@@ -257,12 +259,21 @@ export async function wordpressPage(project: string, slug: string, opts: { env?:
 
 export async function wordpressCreatePage(
   project: string,
-  body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv; format?: string },
+  body: {
+    title: string
+    slug: string
+    content: string
+    status?: string
+    featuredMedia?: number
+    env?: WordpressEnv
+    format?: string
+  },
 ): Promise<void> {
   const client = getClient()
-  const result = await client.wordpressCreatePage(project, body)
+  const { format, ...payload } = body
+  const result = await client.wordpressCreatePage(project, payload)
 
-  if (isMachineFormat(body.format)) {
+  if (isMachineFormat(format)) {
     printJson(result)
     return
   }
@@ -273,12 +284,22 @@ export async function wordpressCreatePage(
 
 export async function wordpressUpdatePage(
   project: string,
-  body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv; format?: string },
+  body: {
+    currentSlug: string
+    title?: string
+    slug?: string
+    content?: string
+    status?: string
+    featuredMedia?: number
+    env?: WordpressEnv
+    format?: string
+  },
 ): Promise<void> {
   const client = getClient()
-  const result = await client.wordpressUpdatePage(project, body)
+  const { format, ...payload } = body
+  const result = await client.wordpressUpdatePage(project, payload)
 
-  if (isMachineFormat(body.format)) {
+  if (isMachineFormat(format)) {
     printJson(result)
     return
   }

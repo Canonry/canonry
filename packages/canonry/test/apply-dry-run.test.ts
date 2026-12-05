@@ -121,6 +121,24 @@ describe('apply --dry-run', () => {
     expect(output).not.toContain('http')
   })
 
+  it('prints the stored spellings apply merges and the queries it respells, and reads an older server without them', async () => {
+    mockPreviewApply.mockResolvedValue({
+      ...PREVIEW,
+      queries: {
+        managed: true, added: [], removed: [], unchangedCount: 1, snapshotsDetached: 0,
+        merged: [{ query: 'root canal', into: 'Root canal' }],
+        respelled: [{ from: 'Crowns', to: 'crowns' }],
+      },
+    })
+    const output = await captureLog(() => applyConfigs([tmpFile], 'text', { dryRun: true }))
+    expect(output).toContain('  = query: "root canal" merges into "Root canal", with its answers')
+    expect(output).toContain('  ~ query: "Crowns" is stored as "crowns"')
+    expect(output).toContain('  queries: +0 -0 merged 1 respelled 1')
+
+    mockPreviewApply.mockResolvedValue({ ...PREVIEW, queries: { managed: true, added: ['new'], removed: [], unchangedCount: 0, snapshotsDetached: 0 } })
+    expect(await captureLog(() => applyConfigs([tmpFile], 'text', { dryRun: true }))).toContain('  queries: +1 -0\n')
+  })
+
   it('does not print a failed dry-run twice or suggest applying an invalid document', async () => {
     mockPreviewApply.mockRejectedValue(new CliError({
       code: 'VALIDATION_ERROR',

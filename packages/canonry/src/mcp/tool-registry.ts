@@ -1813,7 +1813,7 @@ const rawCanonryMcpTools = [
     name: 'canonry_query_tracking_preview',
     title: 'Preview query assignments',
     description: 'Preview manual, template or saved research additions and assignment removals against the exact workspace version. Returns a review token, deduplicated change and next-sweep workload. Does not publish or start provider work. This POST requires write access.',
-    access: 'write', tier: 'setup',
+    access: 'read', tier: 'setup',
     inputSchema: z.object({ project: projectNameSchema, request: queryTrackingPreviewRequestSchema }).strict(),
     annotations: readAnnotations(),
     openApiOperations: ['POST /api/v1/projects/{name}/query-tracking/preview'],

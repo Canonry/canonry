@@ -354,20 +354,29 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
     })
   })
 
+  const parseFeaturedMediaInput = (value: unknown): number | undefined => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      throw validationError('featuredMedia must be a non-negative integer')
+    }
+    return value
+  }
+
   app.post<{
     Params: { name: string }
-    Body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv }
+    Body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number; env?: WordpressEnv }
   }>('/projects/:name/wordpress/pages', async (request) => {
     return withWordpressErrorHandling(async () => withFeatureOutcome(app, { feature: 'wordpress', operation: 'publish' }, async (settle) => {
       const store = requireStore()
       const project = resolveProject(app.db, request.params.name)
       const connection = requireConnection(store, project.name, settle)
       const { title, slug, content, status } = request.body ?? {}
+      const featuredMedia = parseFeaturedMediaInput(request.body?.featuredMedia)
       const env = parseEnvInput(request.body?.env)
       if (!title || !slug || !content) {
         throw validationError('title, slug, and content are required')
       }
-      const created = await createPage(connection, { title, slug, content, status }, env)
+      const created = await createPage(connection, { title, slug, content, status, featuredMedia }, env)
       writeAuditLog(app.db, {
         projectId: project.id,
         actor: 'api',
@@ -382,7 +391,7 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
 
   app.put<{
     Params: { name: string }
-    Body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv }
+    Body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; featuredMedia?: number; env?: WordpressEnv }
   }>('/projects/:name/wordpress/page', async (request) => {
     return withWordpressErrorHandling(async () => withFeatureOutcome(app, { feature: 'wordpress', operation: 'publish' }, async (settle) => {
       const store = requireStore()
@@ -392,12 +401,14 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
       if (!currentSlug) {
         throw validationError('currentSlug is required')
       }
+      const featuredMedia = parseFeaturedMediaInput(request.body?.featuredMedia)
       const env = parseEnvInput(request.body?.env)
       const updated = await updatePageBySlug(connection, currentSlug, {
         title: request.body?.title,
         slug: request.body?.slug,
         content: request.body?.content,
         status: request.body?.status,
+        featuredMedia,
       }, env)
       writeAuditLog(app.db, {
         projectId: project.id,

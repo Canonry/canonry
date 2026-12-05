@@ -1,6 +1,7 @@
-import type { MeasurementEvidenceShape, MeasurementQueryClassFilter } from '@canonry/canonry-contracts'
+import { OperationAccesses, type MeasurementEvidenceShape, type MeasurementQueryClassFilter } from '@canonry/canonry-contracts'
 import {
   ADVANCED_MEASUREMENT_OPERATIONS,
+  ADVANCED_MEASUREMENT_OPERATION_ACCESS,
   applyMeasurementPlanAssignments,
   applyMeasurementPlanGroups,
   discoverMeasurementTargets,
@@ -127,6 +128,12 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['measurement-plan', 'advanced'],
     usage: 'canonry measurement-plan advanced <project> <operation> [<json|->] [--format json|jsonl]',
+    // The operation decides: `overview` is a stored read, `query-commit` a
+    // write. An unknown one is refused by run, so it is held to write here.
+    accessFor: ({ positionals }) => {
+      const operation = ADVANCED_MEASUREMENT_OPERATIONS.find(candidate => candidate === positionals[1])
+      return operation ? ADVANCED_MEASUREMENT_OPERATION_ACCESS[operation] : OperationAccesses.write
+    },
     run: input => {
       const usage = 'canonry measurement-plan advanced <project> <operation> [<json|->] [--format json|jsonl]'
       const project = requireProject(input, 'measurement-plan.advanced', usage)

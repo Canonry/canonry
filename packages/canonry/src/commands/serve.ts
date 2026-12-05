@@ -19,6 +19,7 @@ import { isLoopbackBindHost, resolveServePort } from '../serve-endpoint.js'
 import { installAttribution } from '../telemetry-environment.js'
 import { reportPreviousServerCrash, trackServerStartFailure, watchServerCrashes } from '../server-crash-telemetry.js'
 import { registeredProviderNames } from '../provider-registration.js'
+import { printJson } from '../cli-output.js'
 
 /** Read persisted scan state for the startup guidance. */
 function readServeOpenState(db: ReturnType<typeof createClient>): {
@@ -238,12 +239,12 @@ export async function serveCommand(format: CliFormat = 'text'): Promise<void> {
     listening = true
 
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         started: true,
         host,
         port,
         url,
-      }, null, 2))
+      })
     }
 
     // Switch the source for the rest of this process — every event emitted

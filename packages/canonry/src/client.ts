@@ -842,7 +842,19 @@ export interface QueriesReplacePreviewDto {
   project: { id: string; name: string }
   current: string[]
   proposed: string[]
-  diff: { added: string[]; removed: string[]; unchanged: string[] }
+  /**
+   * `merged`: stored queries that differ from a kept one only in case or
+   * spaces, which the replace folds into it with their snapshots.
+   * `respelled`: kept queries stored in the spelling sent. Both absent from
+   * an older server.
+   */
+  diff: {
+    added: string[]
+    removed: string[]
+    unchanged: string[]
+    merged?: Array<{ query: string; into: string }>
+    respelled?: Array<{ from: string; to: string }>
+  }
   snapshotImpact: { affectedQueries: number; snapshotsDetached: number }
 }
 
@@ -5105,7 +5117,7 @@ export class ApiClient {
 
   async wordpressCreatePage(
     project: string,
-    body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv },
+    body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number; env?: WordpressEnv },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       postApiV1ProjectsByNameWordpressPages({
@@ -5118,7 +5130,15 @@ export class ApiClient {
 
   async wordpressUpdatePage(
     project: string,
-    body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv },
+    body: {
+      currentSlug: string
+      title?: string
+      slug?: string
+      content?: string
+      status?: string
+      featuredMedia?: number
+      env?: WordpressEnv
+    },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       putApiV1ProjectsByNameWordpressPage({

@@ -6,11 +6,12 @@ import type {
 import { formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, type CliFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
 
 function machine(value: unknown, format: CliFormat): boolean {
   if (!isMachineFormat(format)) return false
-  console.log(JSON.stringify(value, null, format === 'jsonl' ? 0 : 2))
+  if (format === 'jsonl') printJsonLine(value)
+  else printJson(value)
   return true
 }
 

@@ -1,6 +1,7 @@
 import { CitationStates, type CitationState } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 const CITATION_STATE_LABEL: Record<CitationState, string> = {
   [CitationStates.cited]: 'cited',
@@ -16,7 +17,7 @@ export async function searchProject(
   const result = await client.searchProject(project, { q: opts.query, limit: opts.limit })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 

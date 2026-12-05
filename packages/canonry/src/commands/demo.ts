@@ -1,4 +1,5 @@
 import { CliError, type CliFormat, isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 import { DEFAULT_DEMO_TRUSTED_PROXIES, trustedProxiesProblem, trustedProxyProblem } from '../demo/trust-proxy.js'
 
 export function parseDemoListenOptions(options: { port?: string; host?: string }) {
@@ -56,6 +57,6 @@ export async function demoCommand(options: { port?: string; host?: string; trust
   }
   const url = `http://${host.includes(':') ? `[${host}]` : host}:${port}`
   const result = { status: 'ready', mode: 'view-only', sampleData: true, url }
-  if (isMachineFormat(options.format ?? 'text')) console.log(JSON.stringify(result))
+  if (isMachineFormat(options.format ?? 'text')) printJson(result)
   else console.log(`Canonry view-only demo: ${url}\nFictional sample data. No provider calls or background runs. Ctrl+C to stop.`)
 }

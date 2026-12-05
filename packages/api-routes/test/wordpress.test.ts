@@ -388,6 +388,104 @@ describe('WordPress routes', () => {
     expect(createPageSpy).not.toHaveBeenCalled()
   })
 
+  it('forwards valid featuredMedia and rejects invalid values on page create/update', async () => {
+    const now = new Date().toISOString()
+    connections.set('test-project', {
+      projectName: 'test-project',
+      url: 'https://example.com',
+      username: 'admin',
+      appPassword: 'app-pass',
+      defaultEnv: 'live',
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    const wordpressModule = await import('@canonry/canonry-integration-wordpress')
+    const baseDetail = {
+      id: 1306,
+      slug: 'contact',
+      title: 'Contact',
+      status: 'publish',
+      modifiedAt: now,
+      link: 'https://example.com/contact/',
+      env: 'live' as const,
+      content: '<p>Contact</p>',
+      seo: { title: 'Contact', description: null, noindex: false, writable: false, writeTargets: [] },
+      schemaBlocks: [],
+    }
+    const updateSpy = vi.spyOn(wordpressModule, 'updatePageBySlug')
+    const createSpy = vi.spyOn(wordpressModule, 'createPage')
+
+    for (const mediaId of [1964, 0]) {
+      updateSpy.mockResolvedValueOnce({ ...baseDetail, featuredMedia: mediaId })
+      const okRes = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/projects/test-project/wordpress/page',
+        payload: { currentSlug: 'contact', featuredMedia: mediaId, env: 'live' },
+      })
+      expect(okRes.statusCode).toBe(200)
+      expect(okRes.json()).toMatchObject({ slug: 'contact', featuredMedia: mediaId })
+      expect(updateSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectName: 'test-project' }),
+        'contact',
+        { title: undefined, slug: undefined, content: undefined, status: undefined, featuredMedia: mediaId },
+        'live',
+      )
+
+      createSpy.mockResolvedValueOnce({ ...baseDetail, featuredMedia: mediaId })
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/test-project/wordpress/pages',
+        payload: {
+          title: 'Contact',
+          slug: 'contact',
+          content: '<p>Contact</p>',
+          featuredMedia: mediaId,
+          env: 'live',
+        },
+      })
+      expect(createRes.statusCode).toBe(200)
+      expect(createRes.json()).toMatchObject({ slug: 'contact', featuredMedia: mediaId })
+      expect(createSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ projectName: 'test-project' }),
+        { title: 'Contact', slug: 'contact', content: '<p>Contact</p>', status: undefined, featuredMedia: mediaId },
+        'live',
+      )
+    }
+
+    updateSpy.mockClear()
+    createSpy.mockClear()
+    for (const bad of [-1, 1.5, '1964', null, Number.MAX_SAFE_INTEGER + 1]) {
+      const badPut = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/projects/test-project/wordpress/page',
+        payload: { currentSlug: 'contact', featuredMedia: bad },
+      })
+      expect(badPut.statusCode).toBe(400)
+      expect(badPut.json()).toEqual({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'featuredMedia must be a non-negative integer',
+        },
+      })
+
+      const badPost = await app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/test-project/wordpress/pages',
+        payload: { title: 'Contact', slug: 'contact', content: '<p>Contact</p>', featuredMedia: bad },
+      })
+      expect(badPost.statusCode).toBe(400)
+      expect(badPost.json()).toEqual({
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'featuredMedia must be a non-negative integer',
+        },
+      })
+    }
+    expect(updateSpy).not.toHaveBeenCalled()
+    expect(createSpy).not.toHaveBeenCalled()
+  })
+
   it('returns structured live vs staging diffs', async () => {
     const now = new Date().toISOString()
     connections.set('test-project', {

@@ -32,7 +32,9 @@ the same discovery output. The catalog includes access, flags, dry-run support a
 supported rolling windows. Contextual help prints `Access: stored`, `Access: live`
 or `Access: write`; live means the command calls a provider now, while write means
 it changes server or local state. `--trace` reports the response access header for
-API calls. Help is local and does not contact the server.
+API calls. Help is local and does not contact the server. `--help`, `-h`, `--version`
+and `-v` count only before `--`; after it they are the command's text, so
+`cnry search <project> -- -v` searches for `-v`.
 
 ## Server Management
 
@@ -249,7 +251,7 @@ cnry snapshot "Acme Corp" --domain acme.example.com --provider-mode browser --qu
 cnry run <project>                             # sweep the project's configured measurement scope
 cnry run preview <project> --format json       # stored-only workload/admission for the next default full manual sweep
 cnry run <project> --provider gemini           # single provider only
-cnry run <project> --query "alpha" --query "beta"  # scope sweep to a subset of tracked queries (repeatable)
+cnry run <project> --query "alpha" --query "beta"  # scope sweep to a subset of tracked queries (repeatable; any case or spacing names a tracked query)
 cnry run <project> --wait                      # block until complete (a batch run: until batch-pending, then exit 0); exit 2 if the run failed
 cnry run <project> --location <label>          # run with specific location context
 cnry run <project> --all-locations             # run for every configured location
@@ -652,7 +654,7 @@ approval; reading a recommendation does not authorize either action.
 cnry query add <project> "phrase one" "phrase two"       # prints each query's class; JSON adds `queryClasses`
 cnry query replace <project> "phrase one" "phrase two"   # set the basket to exactly this list
 cnry query replace <project> "..." --dry-run             # preview adds/removes via /queries/replace-preview
-cnry query remove <project> "phrase"
+cnry query remove <project> "phrase"                     # any case or spacing removes the tracked query; prints its stored spelling (`removedQueries`)
 cnry query list <project>                                # CLASS column; JSON and JSONL rows carry `queryClass`
 cnry query import <project> queries.txt
 cnry query generate <project> --provider gemini --count 10 --save
@@ -692,7 +694,7 @@ The assignment preview takes `expectedWorkspaceVersion`, `additions`, `removals`
 Every tracked query is `branded` (it names the project) or `non-brand`, and the two are never counted together. The server decides the class; read it, never work it out from the query text.
 
 - `cnry query list <project>` prints a `CLASS` column. `--format json` and `--format jsonl` rows carry `queryClass`: `"branded"`, `"non-brand"` or `null`.
-- `cnry query add <project> ...` prints one line per query with its class after the count line. `--format json` adds `queryClasses: [{ query, queryClass }]`, one entry per distinct query in the order given. A query that was already tracked is listed with its class too.
+- `cnry query add <project> ...` prints one line per query with its class after the count line. `--format json` adds `queryClasses: [{ query, queryClass }]`, one entry per distinct query in the order given. A query that was already tracked is listed with its class too. A query that differs from a tracked one only in case or surrounding spaces is that query: it is not added again, and the line says `already tracked as "<spelling>"` (`trackedAs` in JSON). `query replace --dry-run` and `apply --dry-run` list stored spellings that merge into a kept query and kept queries that are respelled.
 - A project without an advanced measurement plan is classed from the query text against the project's brand names: display name, aliases and owned-domain labels. A legacy schema v1 plan stores no class, so its queries are classed the same way.
 - A project with an active advanced measurement plan uses the class stored on the query's assignments in that plan, which an operator may have set by hand, so it can differ from what the text suggests.
 - A dash in text output, `null` in JSON, means there is no single class: the project has no usable brand name, or the plan holds no single class for the query (it has no assignment, or it is assigned under both classes). A dash is never a `non-brand`. `cnry query workspace <project> --format json` lists the class of each assignment, one per Property.
@@ -1170,8 +1172,8 @@ cnry wordpress disconnect <project>                          # disconnect
 cnry wordpress status <project>                              # connection status
 cnry wordpress pages <project> [--live|--staging]            # list pages
 cnry wordpress page <project> <slug>                         # show page detail
-cnry wordpress create-page <project> --title <t> --slug <s> --content <c>  # create page
-cnry wordpress update-page <project> <slug> --content <c>   # update page
+cnry wordpress create-page <project> --title <t> --slug <s> --content <c> [--featured-media <id>]  # create page
+cnry wordpress update-page <project> <slug> [--content <c>] [--featured-media <id>]                # update page (0 clears featured image)
 cnry wordpress set-meta <project> <slug> --title <t>        # set SEO meta (single page)
 cnry wordpress set-meta <project> --from <file>              # bulk set SEO meta from JSON
 cnry wordpress schema <project> <slug>                       # read page JSON-LD
@@ -2060,11 +2062,17 @@ cnry agent detach <project> --format json              # JSON output
 
 Every command takes `--format`:
 
-- **`text`** (default) — human-readable, decorated. Not a stable parse target.
-- **`json`** — one pretty-printed JSON document (the full envelope). Stable contract.
+- **`json`** — one JSON document (the full envelope). Stable contract. **The default when stdout is not a terminal** (an agent's shell tool, a pipe, a script), printed compact on one line; at a terminal it is indented.
 - **`jsonl`** — newline-delimited JSON: the command's **primary collection**, one self-contained record per line. The agent-friendly machine format — no envelope key to guess (`.checks` vs `.results` vs `.rows`), no `jq` flattening, greppable line by line.
+- **`text`** — human-readable, decorated. **The default at a terminal.** Not a stable parse target.
+
+`--format` always wins (the last one, as with any option; `--format=json` works too, before the command or after it). Without it, `CANONRY_FORMAT=json|jsonl|text` sets the format (an unknown value is a usage error), for example to get JSON from an agent that runs commands inside a terminal. Errors follow the same format: in `json`/`jsonl` they go to stderr as one line, `{"error":{"code","message","details"}}`, and stdout stays empty. Exceptions that print text unless `--format` is passed, errors and notices included: help (`--help --format json` prints the command catalog, and a value help cannot print is a usage error), `init` (it may read piped answers, and the dashboard it starts keeps init's text), `serve` and `demo` (startup banner with the one-time setup link), `export` (a YAML config), `mcp config` (a paste-ready snippet) and `get` (a bare value for shell capture, so `x=$(cnry get <project> <path>)` gets no quotes). Under `--format jsonl` a command with no list to stream prints its JSON document on one line, at a terminal too. `results export` takes only `--format json|csv`, for the file it writes; its receipt follows the output default whichever file it writes.
+
+**`--fields` prints only the fields you name.** `cnry runs demo --fields id,status,createdAt`, `cnry visibility-stats demo --fields queries.query,queries.mentioned,queries.checked`. A path is dotted, and lists are transparent: a path applies to every element, so `queries.query` keeps `query` in each entry. A path that ends on an object keeps all of it. As with `--format`, the last `--fields` wins, `--fields=id,status` works before the command or after it, and nothing after `--` counts (`cnry search demo -- --fields` searches for `--fields`). `--fields` works only on commands that read stored data (`stored` in help); a live read or a write refuses it before it runs, since a field checked after the call could cost the call or lose a result shown once, such as a new key. So does a read that writes a file first (`results export` to a file; `--output -` prints instead). `measurement-plan advanced` takes the access of the operation you name, so `overview` accepts `--fields` and `query-commit` refuses it. `--fields` asks for JSON, so it prints JSON at a terminal and with `CANONRY_FORMAT=text` too; `--format jsonl` (or `CANONRY_FORMAT=jsonl`) keeps the line form, and `--format text` with `--fields` is a usage error. What says whether a list is complete always stays: a JSON document keeps its totals (`total`, `totalMatching`, `totalRows`, `totalVisitors` and the like), `returned`, `offset`, its next-page fields (`nextCursor`, `nextOffset`, `nextPageToken`, `nextAttemptCursor`) and its cut flags and counts (`truncated`, `rowsCapped`, `resultsTruncated`, `truncatedDomainCount` and the like) when it has them, at the top and around any list you select however deep (`evidence.items.url` keeps `evidence.nextCursor`), plus a page record beside a selected list, such as `eventRows`; in `jsonl`, a stream that opens with a header line keeps the header's `kind` and those paging fields, a field counts if the header or any row has it, and each row keeps only what you asked for. A field no record has exits 1 with `CLI_USAGE_ERROR`, nothing on stdout, and `details.available` listing the fields that exist there; a field only some rows carry is fine, a field on an empty list cannot be checked and passes, and a path into a string or a number (`id.x`) is refused. Errors are never trimmed. A command that prints no JSON it can trim (`results export --output -`, which prints the export file as it is, and `--version`) prints its full output and a `{"notice":{"code":"FIELDS_NOT_APPLIED"}}` line on stderr. `cnry help --fields groups.root` trims the command catalog the same way; under `--format jsonl` or `CANONRY_FORMAT=jsonl` help prints one line per command, and `--fields id,access` keeps those of each.
 
 **Update notice.** When a newer canonry is published, the CLI writes one line to **stderr** before the command runs (stdout is never touched): `[canonry] UPDATE_AVAILABLE: ...` in text mode, or `{"notice":{"code":"UPDATE_AVAILABLE","current":"…","latest":"…","installMethod":"npm|homebrew|docker","upgradeCommand":"…","url":"…"}}` with `--format json|jsonl`. Tell the operator, or run the `upgradeCommand` (it already matches how canonry was installed) and restart `canonry serve`. `cnry doctor --check canonry.version.current` reports the same for the running server (`version.outdated` warns). Silence with `CANONRY_DISABLE_UPDATE_CHECK=1`. Over MCP the same notice arrives in the initialize instructions and as `updateAvailable` in `canonry_help`.
+
+**Telemetry notice.** Before the first anonymous telemetry event, the CLI writes a one-time notice to **stderr** (stdout is never touched), and `init` writes it too: three text lines in text mode, or `{"notice":{"code":"TELEMETRY_ENABLED","message":"…","disableCommand":"canonry telemetry disable","url":"https://canonry.ai/telemetry"}}` with `--format json|jsonl`. Tell the operator; `canonry telemetry disable` turns telemetry off.
 
 `jsonl` is supported by every **collection** command — one whose primary output is a list: `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `notify list/events`, `google` reads (`performance`, `performance-daily`, `query-totals`, `inspections`, `coverage-history`, `deindexed`, `status`, `properties`, `list-sitemaps`), `bing` reads (`coverage-history`, `inspections`, `performance`, `sites`, `traffic`, `queries`, `pages`, `crawl-stats`, `sitemaps`, `site`, `keyword-demand`, `query-pages`, `page-queries`, `query-history`, `url-traffic`, `url-children`, `links`, `fetched-urls`, `keywords`), `ga` reads (`ai-referral-daily`, `ai-referral-history`, `social-referral-history`, `session-history`, `coverage`, `search-landing-pages`), `google-ads` customer/snapshot reads, `gtm` account/container/workspace/snapshot reads, conversion-tracking contracts and integrity findings, `ads geo search` and `ads conversions` reads, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps/map`, `backlinks list/releases`, `project list/locations`, `key list`, `agent memory list`, `agent providers`, `sources` (streams the ranked cited-domain list), and `doctor`. (`content brief` is an object command — `jsonl` degrades to its JSON document.)
 

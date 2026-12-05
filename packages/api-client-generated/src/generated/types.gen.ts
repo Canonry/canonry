@@ -3102,6 +3102,14 @@ export type ApplyPreviewDto = {
         managed: boolean;
         added: Array<string>;
         removed: Array<string>;
+        merged?: Array<{
+            query: string;
+            into: string;
+        }>;
+        respelled?: Array<{
+            from: string;
+            to: string;
+        }>;
         unchangedCount: number;
         snapshotsDetached: number;
     };
@@ -20441,6 +20449,7 @@ export type WordpressDiffDto = {
         link?: string | null;
         env: 'live' | 'staging';
         content: string;
+        featuredMedia?: number | null;
         seo: {
             title: string | null;
             description: string | null;
@@ -20466,6 +20475,7 @@ export type WordpressDiffDto = {
         link?: string | null;
         env: 'live' | 'staging';
         content: string;
+        featuredMedia?: number | null;
         seo: {
             title: string | null;
             description: string | null;
@@ -20527,6 +20537,7 @@ export type WordpressPageDetailDto = {
     link?: string | null;
     env: 'live' | 'staging';
     content: string;
+    featuredMedia?: number | null;
     seo: {
         title: string | null;
         description: string | null;
@@ -35658,6 +35669,7 @@ export type PostApiV1ProjectsByNameWordpressPagesData = {
         slug: string;
         content: string;
         status?: string;
+        featuredMedia?: number;
         env?: 'live' | 'staging';
     };
     path: {
@@ -35742,6 +35754,7 @@ export type PutApiV1ProjectsByNameWordpressPageData = {
         slug?: string;
         content?: string;
         status?: string;
+        featuredMedia?: number;
         env?: 'live' | 'staging';
     };
     path: {

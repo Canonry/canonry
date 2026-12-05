@@ -1,6 +1,7 @@
 import { formatRunErrorOneLine, type RunsAttentionDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 export interface ShowActivityOpts {
   format?: string
@@ -29,7 +30,7 @@ export function activityLines(activity: RunsAttentionDto): string[] {
 export async function showActivity(opts: ShowActivityOpts): Promise<void> {
   const activity = await createApiClient().getRunsAttention({ since: opts.since })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(activity, null, 2))
+    printJson(activity)
     return
   }
   console.log('\nActivity (jobs that failed or are still running):\n')

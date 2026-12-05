@@ -16,6 +16,7 @@ Source of truth for `AGENTS.md` “Lint Guards (Critical)” summary. Lint runs 
 | `canonry-guards/no-raw-http-web` | `apps/web/src` | `fetch()` / `XMLHttpRequest` — use the generated SDK |
 | `canonry-guards/no-raw-http-cli` | `packages/canonry/src` | `fetch()` — use `ApiClient` / `createApiClient()` |
 | `design-tokens/no-literal-palette` | `apps/web/src` | Raw Tailwind palette utilities ("Design tokens") |
+| `test/package-vitest-configs.test.ts` (a test, not a lint rule) | Vitest started at the repository root, by hand in any `apps/*` or `packages/*` directory with tests, or through that package's `test` script | A start that runs a package's tests without `test-setup/vitest-defaults.ts`, against the real home and config directories. Vitest 5 reads a config only from the directory it starts in, so each tested package and app keeps a `vitest.config.ts` calling `packageTestConfig(import.meta.dirname)` |
 
 ### One query classifier
 

@@ -2,6 +2,8 @@ import crypto from 'node:crypto'
 import {
   MeasurementEvidenceShapes,
   MentionIdentities,
+  OperationAccesses,
+  type OperationAccess,
   formatPercent,
   measurementChangesQuerySchema,
   measurementDataQualityQuerySchema,
@@ -41,7 +43,7 @@ import {
 import { z } from 'zod'
 import { CliError, isMachineFormat, parseCliInput, systemError } from '../cli-error.js'
 import { readInputDocument, readInputText } from '../cli-input.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonlPage, printJson } from '../cli-output.js'
 import { createApiClient } from '../client.js'
 import { measurementDraftOperationSchema, runMeasurementDraftAction } from '../measurement-draft-actions.js'
 
@@ -93,6 +95,46 @@ export const ADVANCED_MEASUREMENT_OPERATIONS = [
 ] as const
 
 export type AdvancedMeasurementOperation = (typeof ADVANCED_MEASUREMENT_OPERATIONS)[number]
+
+/**
+ * Each Advanced operation's CLI access: the most any API call it makes does,
+ * as the API classifies the route. `measurement-plan advanced` resolves its
+ * access from this per call, so a stored read such as `overview` is not
+ * refused as a write by `--fields` or `--stored-only`. `draft-action` runs
+ * whichever action its input names, previews included, and the input is read
+ * only when the command runs, so it carries the most any action does.
+ * `test/measurement-plan-access.test.ts` checks every entry against the
+ * routes the client sends.
+ */
+export const ADVANCED_MEASUREMENT_OPERATION_ACCESS: Readonly<Record<AdvancedMeasurementOperation, OperationAccess>> = Object.freeze({
+  'visibility': OperationAccesses.stored,
+  'query-workspace': OperationAccesses.stored,
+  // Reviews a change against the stored workspace; only query-commit writes.
+  'query-preview': OperationAccesses.stored,
+  'query-commit': OperationAccesses.write,
+  'setup': OperationAccesses.stored,
+  'overview': OperationAccesses.stored,
+  'portfolio-summary': OperationAccesses.stored,
+  'property-questions': OperationAccesses.stored,
+  'question-result': OperationAccesses.stored,
+  'property-competitors': OperationAccesses.stored,
+  'changes': OperationAccesses.stored,
+  'data-quality': OperationAccesses.stored,
+  'draft': OperationAccesses.stored,
+  'draft-targets': OperationAccesses.stored,
+  'draft-assignments': OperationAccesses.stored,
+  'draft-groups': OperationAccesses.stored,
+  'draft-action': OperationAccesses.write,
+  'deactivate': OperationAccesses.write,
+  'query-sets': OperationAccesses.stored,
+  'query-set-get': OperationAccesses.stored,
+  'query-set-upsert': OperationAccesses.write,
+  'query-set-delete': OperationAccesses.write,
+  'query-templates': OperationAccesses.stored,
+  'query-template-upsert': OperationAccesses.write,
+  'query-template-delete': OperationAccesses.write,
+  'query-template-apply': OperationAccesses.write,
+})
 
 const advancedIdempotencyKeySchema = z.string().trim().min(1)
 const advancedResourceIdSchema = z.string().trim().min(1)
@@ -147,8 +189,7 @@ function emitAdvancedMeasurementJsonl(operation: AdvancedMeasurementOperation, r
   for (const [key, value] of Object.entries(envelope)) {
     if (key !== collectionKey) context[key] = value
   }
-  emitJsonl([{ kind: 'measurement-advanced-header', operation, ...context }])
-  emitJsonl(candidateRows.map(row => row as unknown))
+  emitJsonlPage({ kind: 'measurement-advanced-header', operation, ...context }, candidateRows)
   return true
 }
 
@@ -271,32 +312,32 @@ export async function runAdvancedMeasurementOperation(
   }
 
   if (format === 'jsonl' && emitAdvancedMeasurementJsonl(operation, result)) return
-  console.log(JSON.stringify(result ?? null, null, 2))
+  printJson(result ?? null)
 }
 
 export async function showMeasurementPlan(project: string, revision?: number): Promise<void> {
   const client = createApiClient()
-  console.log(JSON.stringify(revision === undefined
+  printJson(revision === undefined
     ? await client.getMeasurementPlan(project)
-    : await client.getMeasurementPlanVersion(project, revision), null, 2))
+    : await client.getMeasurementPlanVersion(project, revision))
 }
 
 export async function listMeasurementPlanVersions(project: string): Promise<void> {
-  console.log(JSON.stringify(await createApiClient().listMeasurementPlanVersions(project), null, 2))
+  printJson(await createApiClient().listMeasurementPlanVersions(project))
 }
 
 export async function publishMeasurementPlan(project: string, source: string): Promise<void> {
   const client = createApiClient()
   const plan = readPlan(source)
   const current = await client.getMeasurementPlan(project)
-  console.log(JSON.stringify(await client.publishMeasurementPlan(project, {
+  printJson(await client.publishMeasurementPlan(project, {
     expectedActiveRevision: current.active?.revision ?? null,
     plan,
-  }), null, 2))
+  }))
 }
 
 export async function retireMeasurementPlanSegment(project: string, stableKey: string): Promise<void> {
-  console.log(JSON.stringify(await createApiClient().retireMeasurementPlanSegment(project, stableKey), null, 2))
+  printJson(await createApiClient().retireMeasurementPlanSegment(project, stableKey))
 }
 
 export interface MeasurementAssignmentApplyOptions {
@@ -336,7 +377,7 @@ export async function previewMeasurementPlanAssignments(
   opts: MeasurementAssignmentApplyOptions,
 ): Promise<void> {
   const { client, request } = await measurementAssignmentRequest(project, opts)
-  console.log(JSON.stringify(await client.previewMeasurementDraftAssignments(project, request), null, 2))
+  printJson(await client.previewMeasurementDraftAssignments(project, request))
 }
 
 /** Preview the exact resolved audience and execution impact before one ETag-bound write. */
@@ -352,7 +393,7 @@ export async function applyMeasurementPlanAssignments(
     crypto.randomUUID(),
     preview.draftEtag,
   )
-  console.log(JSON.stringify({ preview, result }, null, 2))
+  printJson({ preview, result })
 }
 
 /** Preview first, then atomically replace the named questions at that ETag. */
@@ -368,7 +409,7 @@ export async function replaceMeasurementPlanAssignments(
     crypto.randomUUID(),
     preview.draftEtag,
   )
-  console.log(JSON.stringify({ preview, result }, null, 2))
+  printJson({ preview, result })
 }
 
 function readGroupMembershipCsv(source: string): string {
@@ -379,7 +420,7 @@ export async function previewMeasurementPlanGroups(project: string, source: stri
   const preview = await createApiClient().previewMeasurementDraftGroupMembership(project, {
     csv: readGroupMembershipCsv(source),
   })
-  console.log(JSON.stringify(preview, null, 2))
+  printJson(preview)
 }
 
 export interface MeasurementGroupApplyOptions {
@@ -417,7 +458,7 @@ export async function applyMeasurementPlanGroups(
     previewChecksum: preview.previewChecksum,
     acceptedRows,
   }, crypto.randomUUID(), preview.draftEtag)
-  console.log(JSON.stringify({ preview, result }, null, 2))
+  printJson({ preview, result })
 }
 
 export async function discoverMeasurementTargets(
@@ -431,7 +472,7 @@ export async function discoverMeasurementTargets(
     rule: readDiscoveryRule(ruleSource),
     ...(maxUrls === undefined ? {} : { maxUrls }),
   }, 'The discovery request')
-  console.log(JSON.stringify(await createApiClient().discoverMeasurementTargets(project, request), null, 2))
+  printJson(await createApiClient().discoverMeasurementTargets(project, request))
 }
 
 export async function showMeasurementReport(
@@ -439,7 +480,7 @@ export async function showMeasurementReport(
   revision: number,
   queryClass?: MeasurementQueryClassFilter,
 ): Promise<void> {
-  console.log(JSON.stringify(await createApiClient().getMeasurementReport(project, revision, undefined, queryClass), null, 2))
+  printJson(await createApiClient().getMeasurementReport(project, revision, undefined, queryClass))
 }
 
 /**
@@ -522,7 +563,7 @@ export async function showMeasurementProperty(project: string, opts: Measurement
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   printMeasurementProperty(response)
@@ -619,7 +660,7 @@ export async function showMeasurementPropertyEvidence(
     // with no evidence, drops the run and cursor a consumer needs to page, and
     // — now that a row can be a URL or a whole answer — cannot say what it is
     // streaming. The header line carries all three; the rows follow unchanged.
-    emitJsonl([{
+    emitJsonlPage({
       kind: 'measurement-property-evidence-header' as const,
       shape: page.shape,
       property: response.property,
@@ -627,12 +668,11 @@ export async function showMeasurementPropertyEvidence(
       measurement: response.measurement,
       totalEstimate: page.totalEstimate ?? null,
       nextCursor: page.nextCursor ?? null,
-    }])
-    emitJsonl(page.items)
+    }, page.items)
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   printMeasurementPropertyEvidence(response)

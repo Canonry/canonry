@@ -161,10 +161,10 @@ export function printCliError(err: unknown, format: CliFormat): void {
     const envelope = err instanceof CliError || err instanceof AppError
       ? { error: { code: errorCodeFor(err), message: err.message, ...(err.details ? { details: err.details } : {}) } }
       : { error: { code: errorCodeFor(err), message: err instanceof Error ? err.message : 'An unexpected error occurred' } }
-    // jsonl keeps everything to a single line so an agent reading the error
-    // stream line-by-line never has to reassemble a multi-line blob; json
-    // stays pretty-printed for the document view.
-    console.error(JSON.stringify(envelope, null, format === 'jsonl' ? 0 : 2))
+    // One line in json and jsonl alike: stderr is a stream of records (the
+    // update notice and the setup nudge are one JSON line each), so an agent
+    // reads it line by line and never reassembles a multi-line blob.
+    console.error(JSON.stringify(envelope))
     return
   }
 

@@ -3,7 +3,7 @@ import type { ParseArgsOptionsConfig } from 'node:util'
 import { OperationAccesses, type CliCatalogDto, type OperationAccess } from '@canonry/canonry-contracts'
 import { CLI_GLOBAL_OPTIONS, commandOptions, commandUsage, printGroupHelp, type CliCommandSpec } from './cli-dispatch.js'
 import { type CliFormat, usageError } from './cli-error.js'
-import { emitJsonl } from './cli-output.js'
+import { emitJsonl, printJson } from './cli-output.js'
 import { resolveCliAccess } from './cli-access.js'
 
 const { version } = createRequire(import.meta.url)('../package.json') as { version: string }
@@ -331,8 +331,14 @@ export function renderTopLevelHelp(catalog: CliCatalogDto): string {
     lines.push(`${section}:`, ...groups.map(group => `  ${group.root.padEnd(22)}${group.summary}`), '')
   }
   lines.push('Global options:',
-    '  --format json         Machine-readable output: one JSON document (all commands)',
-    '  --format jsonl        Machine-readable output: one record per line, no jq needed',
+    '  --format json         One JSON document (all commands). The default when stdout is not a terminal',
+    '  --format jsonl        One JSON record per line for list commands, no jq needed',
+    '  --format text         Human-readable text. The default at a terminal',
+    '                        CANONRY_FORMAT=json|jsonl|text sets the default. Help, init, serve, demo,',
+    '                        export, mcp config and get print text unless --format is passed',
+    '  --fields <paths>      Print only these JSON fields: --fields id,status or rows.query.',
+    '                        Implies JSON; stored reads only. Paging fields (total,',
+    '                        nextCursor) are always kept',
     '  --dry-run             Preview commands that support it',
     '  --stored-only         Refuse provider and write operations',
     '  --access <mode>       Filter help/catalog by stored, live, or write access',
@@ -357,7 +363,7 @@ export function printCliCatalog(specs: readonly CliCommandSpec[], format: CliFor
   if (group) {
     catalog.groups = catalog.groups.filter(entry => entry.root === group)
   }
-  if (format === 'json') console.log(JSON.stringify(catalog, null, 2))
+  if (format === 'json') printJson(catalog)
   else if (format === 'jsonl') emitJsonl(catalog.groups.flatMap(entry => entry.commands.map(command => ({ root: entry.root, ...command }))))
   else if (group) printGroupHelp(group, specs, access as OperationAccess | undefined)
   else console.log(renderTopLevelHelp(catalog))

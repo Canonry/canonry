@@ -1,6 +1,7 @@
 import { FEEDBACK_KINDS, feedbackSubmissionSchema } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError, type CliFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 export interface FeedbackCommandInput {
   summary?: string
@@ -35,7 +36,7 @@ export async function feedbackCommand(input: FeedbackCommandInput, format: CliFo
 
   const result = await createApiClient().sendFeedback(parsed.data)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`Thanks, feedback sent to the Canonry team (id ${result.id}).`)

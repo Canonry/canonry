@@ -73,6 +73,7 @@ export type WordpressSchemaBlockDto = z.infer<typeof wordpressSchemaBlockDtoSche
 export const wordpressPageDetailDtoSchema = wordpressPageSummaryDtoSchema.extend({
   env: wordpressEnvSchema,
   content: z.string(),
+  featuredMedia: z.number().int().nonnegative().nullable().optional(),
   seo: wordpressSeoStateDtoSchema,
   schemaBlocks: z.array(wordpressSchemaBlockDtoSchema).default([]),
 })

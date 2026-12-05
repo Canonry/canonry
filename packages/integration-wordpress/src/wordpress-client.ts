@@ -69,7 +69,7 @@ const WP_FETCH_TEXT_TIMEOUT_MS = 15_000
 const WP_MAX_TEXT_BYTES = 5 * 1024 * 1024
 const WP_MAX_ERROR_BODY_CHARS = 500
 
-const PAGE_FIELDS = 'id,slug,status,link,modified,modified_gmt,title,content,meta'
+const PAGE_FIELDS = 'id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media'
 const PAGE_LIST_FIELDS = 'id,slug,status,link,modified,modified_gmt,title'
 const VERIFY_PAGE_FIELDS = 'id,status'
 const VERIFY_USER_FIELDS = 'id,slug'
@@ -653,29 +653,43 @@ export async function getPageDetail(
     link: page.link ?? null,
     env: site.env,
     content: page.content?.raw ?? page.content?.rendered ?? '',
+    ...(typeof page.featured_media === 'number' && Number.isSafeInteger(page.featured_media) && page.featured_media >= 0
+      ? { featuredMedia: page.featured_media }
+      : {}),
     seo,
     schemaBlocks,
   }
 }
 
+function validateFeaturedMedia(value: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new WordpressApiError('VALIDATION_ERROR', 'featuredMedia must be a non-negative integer', 400)
+  }
+  return value
+}
+
 export async function createPage(
   connection: WordpressClientConnection,
-  body: { title: string; slug: string; content: string; status?: string },
+  body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number },
   env?: WordpressEnv,
 ): Promise<WordpressPageDetailDto> {
   const site = resolveEnvironment(connection, env)
+  const payload: Record<string, unknown> = {
+    title: body.title,
+    slug: body.slug,
+    content: body.content,
+    status: body.status ?? 'draft',
+  }
+  if (body.featuredMedia !== undefined) {
+    payload.featured_media = validateFeaturedMedia(body.featuredMedia)
+  }
   const { body: created } = await fetchJson<WordpressRestPage>(
     connection,
     site.siteUrl,
     '/wp-json/wp/v2/pages',
     {
       method: 'POST',
-      body: JSON.stringify({
-        title: body.title,
-        slug: body.slug,
-        content: body.content,
-        status: body.status ?? 'draft',
-      }),
+      body: JSON.stringify(payload),
     },
   )
 
@@ -685,10 +699,18 @@ export async function createPage(
 export async function updatePageBySlug(
   connection: WordpressClientConnection,
   slug: string,
-  body: { title?: string; slug?: string; content?: string; status?: string },
+  body: { title?: string; slug?: string; content?: string; status?: string; featuredMedia?: number },
   env?: WordpressEnv,
 ): Promise<WordpressPageDetailDto> {
   const site = resolveEnvironment(connection, env)
+  const payload: Record<string, unknown> = {}
+  if (body.title !== undefined) payload.title = body.title
+  if (body.slug !== undefined) payload.slug = body.slug
+  if (body.content !== undefined) payload.content = body.content
+  if (body.status !== undefined) payload.status = body.status
+  if (body.featuredMedia !== undefined) {
+    payload.featured_media = validateFeaturedMedia(body.featuredMedia)
+  }
   const page = await getPageBySlug(connection, slug, site.env)
   const { body: updated } = await fetchJson<WordpressRestPage>(
     connection,
@@ -696,7 +718,7 @@ export async function updatePageBySlug(
     `/wp-json/wp/v2/pages/${page.id}`,
     {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
     },
   )
 
