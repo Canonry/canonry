@@ -17,6 +17,7 @@ import { recordInstallRef } from '../telemetry-environment.js'
 import { isTelemetryEnabled } from '../telemetry.js'
 import { trackCliConnection } from '../cli-connection-telemetry.js'
 import { outcomeFailure } from '../outcome-telemetry.js'
+import { printJson } from '../cli-output.js'
 
 function persistedValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(persistedValue)
@@ -333,7 +334,7 @@ export async function bootstrapCommand(opts?: { format?: CliFormat; ref?: string
   const nextSteps = [...(providerFree ? PROVIDER_FREE_NEXT_STEPS : []), ...reloadSteps]
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       bootstrapped: true,
       status,
       changed: status !== 'unchanged',
@@ -345,7 +346,7 @@ export async function bootstrapCommand(opts?: { format?: CliFormat; ref?: string
       generatedApiKey,
       serverReload,
       nextSteps,
-    }, null, 2))
+    })
     if (reloadFailure) throw reloadFailure
     return
   }

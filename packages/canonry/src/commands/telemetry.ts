@@ -3,6 +3,7 @@ import { CliError, type CliFormat, isMachineFormat, usageError } from '../cli-er
 import { createApiClient } from '../client.js'
 import { getTelemetryStatus, setTelemetryPreference } from '../telemetry.js'
 import { normalizeTelemetryStatus, type TelemetryStatusDto, type TelemetryTarget } from '@canonry/canonry-contracts'
+import { printJson } from '../cli-output.js'
 
 type TelemetryPayload = TelemetryStatusDto & { configPath?: string; anonymousIdMasked?: string }
 
@@ -17,7 +18,7 @@ function telemetryTarget(value: string | undefined): TelemetryTarget {
 
 function emitStatus(payload: TelemetryPayload, format: CliFormat, mutation = false): void {
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(payload, null, 2))
+    printJson(payload)
     return
   }
   const targetSuffix = payload.target === 'server' ? ' (server)' : ''

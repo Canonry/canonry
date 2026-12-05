@@ -3,12 +3,14 @@ import { describe, expect, it, beforeEach, vi } from 'vitest'
 const mockWordpressStatus = vi.fn()
 const mockWordpressDiff = vi.fn()
 const mockWordpressUpdatePage = vi.fn()
+const mockWordpressSchema = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     wordpressStatus: mockWordpressStatus,
     wordpressDiff: mockWordpressDiff,
     wordpressUpdatePage: mockWordpressUpdatePage,
+    wordpressSchema: mockWordpressSchema,
   }),
 }))
 
@@ -24,7 +26,7 @@ function captureLog(fn: () => Promise<void>): Promise<string> {
     .then(() => logs.join('\n'))
 }
 
-const { wordpressStatus, wordpressDiff, wordpressUpdatePage } = await import('../src/commands/wordpress.js')
+const { wordpressStatus, wordpressDiff, wordpressUpdatePage, wordpressSchema } = await import('../src/commands/wordpress.js')
 
 // A disconnected status — the simplest human path (two-line message, early return).
 const statusResult = { connected: false, defaultEnv: 'live' as const, live: null, staging: null }
@@ -120,5 +122,21 @@ describe('wordpress commands — jsonl degrades to the json document', () => {
       expect(out).toContain('Updated WordPress page "hello" in live.')
       expect(() => JSON.parse(out)).toThrow()
     })
+  })
+})
+
+describe('wordpress schema — text output', () => {
+  it('prints each JSON-LD block indented for a person, even when stdout is not a terminal', async () => {
+    const block = { '@context': 'https://schema.org', '@type': 'Organization', name: 'Example' }
+    mockWordpressSchema.mockResolvedValue({ env: 'live', blocks: [{ type: 'Organization', json: block }] })
+    // Test output is never a terminal, so this is the piped case a JSON document would print compact in.
+    expect(process.stdout.isTTY).toBeFalsy()
+    const out = await captureLog(() => wordpressSchema('demo', 'about', { format: 'text' }))
+    expect(out).toBe([
+      'Schema for "about" (live):\n',
+      'Detected 1 JSON-LD block(s):\n',
+      '  [1] Organization',
+      JSON.stringify(block, null, 2),
+    ].join('\n'))
   })
 })

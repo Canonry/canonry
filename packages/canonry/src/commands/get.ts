@@ -1,5 +1,6 @@
 import { createApiClient } from '../client.js'
 import { CliError, EXIT_USER_ERROR, isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 /**
  * Endpoints `canonry get` knows how to source. Each entry maps a `--from`
@@ -68,7 +69,7 @@ export async function getCommand(opts: GetOptions): Promise<void> {
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(leaf, null, 2))
+    printJson(leaf)
     return
   }
 
@@ -80,7 +81,7 @@ export async function getCommand(opts: GetOptions): Promise<void> {
   } else if (typeof leaf === 'number' || typeof leaf === 'boolean' || leaf === null) {
     console.log(String(leaf))
   } else {
-    console.log(JSON.stringify(leaf, null, 2))
+    printJson(leaf)
   }
 }
 

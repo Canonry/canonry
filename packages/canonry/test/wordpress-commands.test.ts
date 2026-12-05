@@ -695,6 +695,8 @@ describe('wordpress CLI commands', () => {
       '--featured-media',
       '0',
       '--live',
+      '--format',
+      'text',
     ])
     expect(cleared.exitCode).toBeUndefined()
     expect(cleared.stdout).toContain('Featured media:  0')
