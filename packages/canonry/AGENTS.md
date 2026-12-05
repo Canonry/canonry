@@ -909,7 +909,7 @@ Insight date ranges:
 
 ### Server-side traffic
 
-`traffic analytics <project> --period 7|14|30|90` reads complete stored aggregates
+`traffic analytics <project> --period 7|14|30|90|180` reads complete stored aggregates
 through `ApiClient.getTrafficAnalytics`; omitted period is 30 days. JSON and
 JSONL preserve `TrafficAnalyticsResponse`. A null activity means no source;
 connected sources without events return stored aggregate zeros, not proof of

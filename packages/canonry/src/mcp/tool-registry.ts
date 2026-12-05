@@ -3549,7 +3549,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_analytics',
     title: 'Get traffic analytics',
-    description: 'Read complete stored server-traffic totals, daily history, crawler and AI-referral breakdowns, and prior-period changes for 7, 14, 30, or 90 days (default 30). Returns activity null when no traffic source is configured. Project-wide for Simple and Advanced portfolios; Property, Target, and market attribution are unavailable. Never starts provider work or a sync.',
+    description: 'Read complete stored server-traffic totals, daily history, crawler and AI-referral breakdowns, and prior-period changes for 7, 14, 30, 90, or 180 days (default 30). Returns activity null when no traffic source is configured. Project-wide for Simple and Advanced portfolios; Property, Target, and market attribution are unavailable. Never starts provider work or a sync.',
     access: 'read',
     tier: 'traffic',
     inputSchema: z.object({ project: projectNameSchema, period: trafficAnalyticsPeriodSchema.optional() }),
