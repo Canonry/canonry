@@ -1,3 +1,4 @@
+import { parseFieldSelection, FieldSelectionError, type FieldPath } from '@canonry/canonry-contracts'
 import { usageError, type CliFormat } from './cli-error.js'
 
 /**
@@ -10,7 +11,9 @@ import { usageError, type CliFormat } from './cli-error.js'
  * behind a terminal. Help is the exception: it stays text unless `--format`
  * asks otherwise, since the full JSON catalog is far too large to send to an
  * agent unasked. So is a command that keeps text by default (`textByDefault`):
- * its errors and notices follow the text it prints.
+ * its errors and notices follow the text it prints. `--fields` asks for JSON
+ * fields, so it means JSON over all of these, unless `--format jsonl` or
+ * `CANONRY_FORMAT=jsonl` picks the line form.
  */
 
 /** Values `--format` and `CANONRY_FORMAT` accept for command output. */
@@ -23,11 +26,11 @@ export function isCliOutputFormat(value: unknown): value is CliFormat {
   return value === 'text' || value === 'json' || value === 'jsonl'
 }
 
-export type CliFormatSource = 'flag' | 'env' | 'command' | 'destination'
+export type CliFormatSource = 'flag' | 'env' | 'fields' | 'command' | 'destination'
 
 export interface ResolvedCliFormat {
   format: CliFormat
-  /** What decided it: an explicit `--format`, `CANONRY_FORMAT`, a command that keeps text, or whether stdout is a terminal. */
+  /** What decided it: an explicit `--format`, `CANONRY_FORMAT`, `--fields`, a command that keeps text, or whether stdout is a terminal. */
   source: CliFormatSource
 }
 
@@ -41,7 +44,7 @@ export interface ResolvedCliFormat {
  * `CANONRY_FORMAT` is a usage error: a forced format that silently fell back
  * would hand an agent text it cannot parse.
  */
-export function resolveCliFormat(input: { flag?: string; env?: string; stdoutIsTTY: boolean; textByDefault?: boolean }): ResolvedCliFormat {
+export function resolveCliFormat(input: { flag?: string; env?: string; stdoutIsTTY: boolean; textByDefault?: boolean; fields?: boolean }): ResolvedCliFormat {
   if (isCliOutputFormat(input.flag)) return { format: input.flag, source: 'flag' }
   const env = input.env?.trim()
   let forced: CliFormat | undefined
@@ -54,6 +57,7 @@ export function resolveCliFormat(input: { flag?: string; env?: string; stdoutIsT
     }
     forced = env
   }
+  if (input.fields) return forced && forced !== 'text' ? { format: forced, source: 'env' } : { format: 'json', source: 'fields' }
   if (input.textByDefault) return { format: 'text', source: 'command' }
   if (forced) return { format: forced, source: 'env' }
   return destinationFormat(input.stdoutIsTTY)
@@ -116,4 +120,38 @@ export function helpFlagPassed(args: readonly string[]): boolean {
 /** `--version` or `-v` before `--`. After it, either is the command's text: `search demo -- -v` searches for `-v`. */
 export function versionFlagPassed(args: readonly string[]): boolean {
   return globalFlagPassed(args, 'version', 'v')
+}
+
+const FIELDS_USAGE = 'cnry <command> --fields id,status or --fields rows.query'
+
+/**
+ * The field paths `--fields` asks for, or undefined without the flag, read as
+ * the command's parseArgs reads it (`readGlobalOption`): the last value wins
+ * and nothing after `--` counts. It selects JSON fields, so an explicit
+ * `--format` other than json or jsonl is refused rather than ignored.
+ */
+export function resolveFieldSelection(args: readonly string[], formatFlag: string | undefined): FieldPath[] | undefined {
+  const raw = readGlobalOption(args, 'fields')
+  if (raw === undefined) return undefined
+  if (raw === null) {
+    throw usageError('Error: --fields needs a comma-separated list of fields, like --fields id,status', {
+      message: '--fields needs a comma-separated list of fields, like --fields id,status',
+      details: { option: 'fields', usage: FIELDS_USAGE },
+    })
+  }
+  if (formatFlag !== undefined && formatFlag !== 'json' && formatFlag !== 'jsonl') {
+    throw usageError(`Error: --fields selects JSON fields, so it needs --format json or jsonl, not ${formatFlag}. Drop --format or use json`, {
+      message: `--fields needs --format json or jsonl, not ${formatFlag}`,
+      details: { option: 'fields', format: formatFlag, usage: FIELDS_USAGE },
+    })
+  }
+  try {
+    return parseFieldSelection(raw)
+  } catch (error) {
+    if (!(error instanceof FieldSelectionError)) throw error
+    throw usageError(`Error: ${error.message}`, {
+      message: error.message,
+      details: { option: 'fields', field: error.field, usage: FIELDS_USAGE },
+    })
+  }
 }
