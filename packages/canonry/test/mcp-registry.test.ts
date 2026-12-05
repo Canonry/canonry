@@ -3,6 +3,7 @@ import { registryDispatchCases, dedicatedDispatchCases } from './fixtures/mcp-di
 import { createServer, type ServerResponse } from 'node:http'
 import { describe, expect, it, test, vi } from 'vitest'
 import { z } from 'zod'
+import { readOnlyKeyMaySend } from '@canonry/canonry-contracts'
 import { buildOpenApiDocument } from '../../api-routes/src/openapi.js'
 import { CliError } from '../src/cli-error.js'
 import { ApiClient as RealApiClient, type ApiClient } from '../src/client.js'
@@ -884,11 +885,38 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(241)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(242)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
-    const readNames = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name)
-    expect(getCanonryMcpTools('read-only').map(tool => tool.name)).toEqual(readNames)
+    // The read-only catalog lists the read tools that pass the read-only gate,
+    // which refuses a read-only key every POST except READ_SEMANTIC_OPERATIONS previews.
+    const reads = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile)
+    const sendable = reads.filter(tool => tool.openApiOperations.every(readOnlyKeyMaySend))
+    expect(getCanonryMcpTools('read-only').map(tool => tool.name)).toEqual(sendable.map(tool => tool.name))
+    expect(reads.filter(tool => !sendable.includes(tool)).map(tool => tool.name).sort()).toEqual([
+      'canonry_apply_config_preview',
+      'canonry_competitors_change_preview',
+      'canonry_queries_replace_preview',
+      'canonry_query_tracking_preview',
+    ])
+  })
+
+  it('keeps every preview in the stored-only and full catalogs, and only key-sendable previews in the read-only one', () => {
+    const names = (scope: Parameters<typeof getCanonryMcpTools>[0]) => getCanonryMcpTools(scope).map(tool => tool.name)
+    const storedPreviews = ['canonry_query_tracking_preview', 'canonry_queries_replace_preview', 'canonry_competitors_change_preview']
+    for (const name of storedPreviews) {
+      expect(names('all'), name).toContain(name)
+      expect(names('stored-only'), name).toContain(name)
+      expect(names('read-only'), name).not.toContain(name)
+    }
+    for (const name of ['canonry_schedule_preview', 'canonry_seo_refresh_intent']) {
+      expect(names('read-only'), name).toContain(name)
+    }
+    // A read-only credential cannot send the stored POST previews in any scope, stored-only included.
+    const storedForReader = getCanonryMcpTools('stored-only', undefined, ['read']).map(tool => tool.name)
+    for (const name of storedPreviews) expect(storedForReader, name).not.toContain(name)
+    expect(storedForReader).toContain('canonry_schedule_preview')
+    expect(getCanonryMcpTools('stored-only', undefined, ['*']).map(tool => tool.name)).toEqual(expect.arrayContaining(storedPreviews))
   })
 
   it('tags every tool with a tier from the published list', () => {

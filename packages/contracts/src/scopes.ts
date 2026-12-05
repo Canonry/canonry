@@ -28,6 +28,9 @@ export const SEO_RUN_SCOPE = 'seo.run'
 /** Manage SEO profiles within the host's fixed financial and capability policy. */
 export const SEO_WRITE_SCOPE = 'seo.write'
 
+/** Publishes measurement plans and edits portfolio queries in the query workspace. */
+export const MEASUREMENT_PLAN_WRITE_SCOPE = 'measurement-plan.write'
+
 /** Grants creation of a project at the install boundary. */
 export const PROJECTS_WRITE_SCOPE = 'projects.write'
 

@@ -224,6 +224,25 @@ describe('unrecovered skips', () => {
     } finally { cleanup() }
   })
 
+  it.each([
+    ['wordpress', 'vercel', 'Record each WordPress gap with `cnry traffic declare-gap lagproj --source <id>`, and backfill the others with `cnry traffic backfill lagproj --source <id> --days N`.'],
+    ['vercel', 'vercel', 'Backfill each with `cnry traffic backfill lagproj --source <id> --days N`.'],
+    ['wordpress', 'wordpress', 'Record each as lost with `cnry traffic declare-gap lagproj --source <id>`.'],
+  ])('gives a %s gap and a %s gap the command each kind needs, project included', async (first, second, next) => {
+    const { ctx, cleanup } = seed({ lagMs: 5 * 60_000, sourceType: first, skippedThroughAt: '2026-08-20T20:39:49.403Z' })
+    try {
+      const iso = new Date().toISOString()
+      ctx.db.insert(trafficSources).values({
+        id: crypto.randomUUID(), projectId: ctx.project!.id, sourceType: second, displayName: 'Second (example.com)', status: 'connected',
+        lastSyncedAt: new Date(Date.now() - 5 * 60_000).toISOString(), lastError: null, skippedThroughAt: '2026-08-19T00:00:00.000Z',
+        configJson: {}, createdAt: iso, updatedAt: iso,
+      }).run()
+      const out = await syncLagCheck.run(ctx)
+      expect(out.code).toBe('traffic.sync-lag.unrecovered-skip')
+      expect(out.alert?.next).toBe(next)
+    } finally { cleanup() }
+  })
+
   it('returns to ok once the skip marker is cleared', async () => {
     const { ctx, cleanup } = seed({ lagMs: 5 * 60_000, skippedThroughAt: null })
     try {

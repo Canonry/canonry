@@ -13,7 +13,7 @@ import type {
 import { BacklinkSources, CcReleaseSyncStatuses, RunStatuses, backlinkSourceSchema, formatPercent, formatRunErrorOneLine } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { emitJsonl } from '../cli-output.js'
-import { CliError, isMachineFormat } from '../cli-error.js'
+import { CliError, isMachineFormat, systemError, usageError } from '../cli-error.js'
 
 // Parses the `--source` flag into a typed BacklinkSource. Returns undefined
 // when omitted (the API then defaults to commoncrawl); throws a usage error on
@@ -129,7 +129,7 @@ async function pollSync(id: string, format?: string): Promise<CcReleaseSyncDto> 
   while (true) {
     const syncs = await client.backlinksListSyncs()
     const row = syncs.find((s) => s.id === id)
-    if (!row) throw new Error(`Release sync ${id} not found`)
+    if (!row) throw systemError(`Release sync ${id} not found`, { details: { syncId: id } })
     if (terminal.has(row.status)) return row
     if (format !== 'json') {
       process.stderr.write(`\r${row.status}${row.phaseDetail ? ': ' + row.phaseDetail : ''}`.padEnd(80))
@@ -330,7 +330,10 @@ export async function backlinksCachePrune(opts: FormatOptions & {
   release?: string
 }): Promise<void> {
   if (!opts.release) {
-    throw new Error('Usage: canonry backlinks cache prune --release <id>')
+    throw usageError('Error: --release is required\nUsage: canonry backlinks cache prune --release <id>', {
+      message: '--release is required',
+      details: { command: 'backlinks.cache.prune', usage: 'canonry backlinks cache prune --release <id>' },
+    })
   }
   const result = await getClient().backlinksPruneCache(opts.release)
   if (isMachineFormat(opts.format)) {

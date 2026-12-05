@@ -93,7 +93,7 @@ export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
       console.log('[]')
       return
     }
-    console.log('No projects configured. Add one with `canonry project create`.')
+    console.log('No projects configured. Add one with `canonry project create <name> --domain <domain>`.')
     return
   }
 

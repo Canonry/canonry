@@ -4,7 +4,7 @@ import { apiKeys, dashboardSessions, oauthAuthorizationCodes, oauthClients, oaut
 import { and, eq, inArray, isNull, lt } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 
-import { requireAdminSession } from './auth.js'
+import { narrowKeyRefused, requireInstanceAdministrator } from './auth.js'
 import { notFound, RESEARCH_RUN_SCOPE } from '@canonry/canonry-contracts'
 import { renderAuthorizationHandoff, renderConsentPage, renderSignInPage } from './oauth-pages.js'
 import { assertCookieWriteOrigin } from './same-origin.js'
@@ -806,11 +806,19 @@ export function resolveOAuthAccessToken(
  * they are registered by the host at that point rather than from
  * registerOAuthRoutes — which mounts at the root and, in a Fastify app, runs
  * after the API plugin has already been built.
+ *
+ * OAuth clients belong to the whole install: the list names every connector
+ * and where it sends sign-in codes, and revoking one cuts off everyone using
+ * it. So both routes are for an administrator of the install (an admin
+ * account, or the install's own wildcard key). A key bound to one project or
+ * narrower than the install is refused, and the routes declare that refusal
+ * (`projectBoundRefusal`) so the auth hook gives a project-bound key the same
+ * answer before any scope gate.
  */
 export function registerOAuthAdminRoutes(app: FastifyInstance, opts: { db: DatabaseClient }): void {
   const { db } = opts
-  app.get('/oauth/clients', async (request: FastifyRequest) => {
-    requireAdminSession(request)
+  app.get('/oauth/clients', { config: { projectBoundRefusal: narrowKeyRefused } }, async (request: FastifyRequest) => {
+    requireInstanceAdministrator(request)
     const now = new Date().toISOString()
     const clients = db.select().from(oauthClients).all()
     const tokens = db.select().from(oauthTokens).all()
@@ -833,8 +841,8 @@ export function registerOAuthAdminRoutes(app: FastifyInstance, opts: { db: Datab
     }
   })
 
-  app.delete('/oauth/clients/:id', async (request: FastifyRequest) => {
-    requireAdminSession(request)
+  app.delete('/oauth/clients/:id', { config: { projectBoundRefusal: narrowKeyRefused } }, async (request: FastifyRequest) => {
+    requireInstanceAdministrator(request)
     const { id } = request.params as { id: string }
     const now = new Date().toISOString()
     // Revoke the client AND every token it holds. Marking only the client

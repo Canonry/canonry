@@ -26,11 +26,12 @@ import {
   hasLocationLabel,
   DEFAULT_COMPETITOR_AUTO_ALIAS_MODE,
   DEFAULT_MEASUREMENT_CONFIG,
+  PROJECTS_WRITE_SCOPE,
   SchedulableRunKinds,
   buildRedactedNotificationUrl,
 } from '@canonry/canonry-contracts'
 import type { CompetitorAliasRejection, CompetitorAutoAliasDrop, CompetitorAutoAliasMode, ConfigNotification, LocationContext, MeasurementConfig, ProjectConfigExport, ProjectCreateRequest, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap, ProviderModels } from '@canonry/canonry-contracts'
-import { requireProjectCreation, requireScope, requireSecretExportScope } from './auth.js'
+import { projectCreationRefused, requireProjectCreation, requireScope, requireSecretExportScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { competitorIdentityChanged, competitorIdentityColumns, competitorNames, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
@@ -93,7 +94,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
 
   // POST /projects — create only. The launchpad cannot race a CLI/API create
   // and overwrite the project the other caller already configured.
-  app.post<{ Body: ProjectCreateRequest }>('/projects', async (request, reply) => {
+  app.post<{ Body: ProjectCreateRequest }>('/projects', { config: { writeScope: PROJECTS_WRITE_SCOPE, projectBoundRefusal: projectCreationRefused } }, async (request, reply) => {
     requireProjectCreation(request)
 
     const parsedBody = projectCreateRequestSchema.safeParse(request.body)

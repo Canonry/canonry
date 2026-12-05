@@ -3,7 +3,7 @@ import { createApiClient } from '../client.js'
 import { formatValidationIssues, gaAcquisitionQuerySchema, type GaAcquisitionQuery } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 import { emitJsonl } from '../cli-output.js'
-import { GA_SEARCH_LANDING_WINDOW_DAYS, GaMoverChangeBases, describeError, formatPercent, gaSearchLandingHasSearchData, gaSearchLandingPageLabel } from '@canonry/canonry-contracts'
+import { GA_SEARCH_LANDING_WINDOW_DAYS, GaMoverChangeBases, describeError, formatPercent, gaSearchLandingHasSearchData, gaSearchLandingPageLabel, shellQuote } from '@canonry/canonry-contracts'
 import { GA_OVERVIEW_METRICS, GA_OVERVIEW_METRIC_ORDER, RatioUnits, formatGaOverviewValue, formatSignedPercent, isGaOverviewWindow, type GaOverviewResponse } from '@canonry/canonry-contracts'
 
 function getClient() {
@@ -55,7 +55,7 @@ export async function gaAcquisition(project: string, opts: Omit<GaAcquisitionQue
 }
 
 export async function gaConnect(project: string, opts: {
-  propertyId: string
+  propertyId?: string
   keyFile?: string
   keyJson?: string
   format?: string
@@ -110,7 +110,7 @@ export async function gaConnect(project: string, opts: {
   if (result.authMethod === 'service-account' && result.clientEmail) {
     console.log(`  Auth:         service account (${result.clientEmail})`)
   } else {
-    console.log(`  Auth:         OAuth (canonry google connect --type ga4)`)
+    console.log(`  Auth:         OAuth (canonry google connect ${shellQuote(project)} --type ga4)`)
   }
 }
 

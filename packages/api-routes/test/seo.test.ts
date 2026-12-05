@@ -30,6 +30,24 @@ function seedPlan(h: ReturnType<typeof harness>, plan: MeasurementPlanV2) {
 // Owning API boundary: mutations must reserve real durable capacity before any callback,
 // retries must not reserve twice, and stored reads must never dispatch or expose that ledger.
 describe('SEO durable API', () => {
+  it('refuses a profile over the per-run cost cap by naming the cap and the next step, not the amounts', async () => {
+    const h = harness(); h.state.policy.maxRunCostMicros = 50
+    const response = await h.app.inject({ method: 'PUT', url: `${base}/profiles/main`, payload: seoProfileFixture })
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: "This SEO profile's estimated cost (1 provider request) is over the host's per-run cost cap. Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.",
+      details: {
+        reason: 'seo-run-cost-cap',
+        limit: 'run-cost-cap',
+        taskCount: 1,
+        remediation: 'Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
+      },
+    })
+    // Neither the amounts nor the host config key reach the caller.
+    expect(response.body).not.toMatch(/\b(50|100)\b|seo\.policy|Micros/)
+  })
+
   it('reserves all ceilings atomically, replays accepted receipts, and keeps financial details out of customer reads', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-22T12:00:00.000Z'))
     const h = harness(); h.state.policy.accountDailyLimitMicros = 150
@@ -55,6 +73,20 @@ describe('SEO durable API', () => {
     h.state.policy.maxRunCostMicros = 1000
     const refused = await sync(h, 'two')
     expect(refused.statusCode).toBe(400)
+    // It would pass the account's daily budget: the refusal names that budget,
+    // when it resets and what to do, and never the amounts.
+    expect(refused.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: "This refresh's estimated cost is more than is left of the SEO funding account's daily budget, which every project on this funding account shares. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
+      details: {
+        reason: 'seo-budget-exhausted',
+        limit: 'account-day',
+        period: '2026-10-22',
+        resetsAt: '2026-10-23T00:00:00.000Z',
+        remediation: 'Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.',
+      },
+    })
+    expect(refused.body).not.toMatch(/150|seo\.policy|Micros/)
     expect(h.db.select().from(seoJobs).all()).toHaveLength(1)
     expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([100, 100, 100])
     for (const suffix of ['context', 'status', 'profiles', 'overview?profileId=main', `runs/${run.id}`, 'keyword-metrics?profileId=main']) {
@@ -207,6 +239,16 @@ describe('SEO durable API', () => {
     expect(broad.statusCode).toBe(400)
     const stale = await h.app.inject({ method: 'PUT', url: `${base}/profiles/stale`, payload: { ...scoped, scope: { ...scoped.scope, expectedPlanRevision: 0 } } })
     expect(stale.statusCode).toBe(400)
+    expect(stale.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'This SEO profile is pinned to Advanced Measurement revision 0, but revision 1 is active. Edit the profile and save it again to use revision 1. From the CLI: set scope.expectedPlanRevision to 1 and run `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
+      details: {
+        reason: 'seo-plan-revision-stale',
+        pinnedPlanRevision: 0,
+        activePlanRevision: 1,
+        remediation: 'Edit the profile and save it again to use revision 1. From the CLI: set scope.expectedPlanRevision to 1 and run `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
+      },
+    })
   })
 
   it.each(['property', 'group', 'market'] as const)('matches canonical Advanced %s host identity while preserving the exact provider hostname', async kind => {

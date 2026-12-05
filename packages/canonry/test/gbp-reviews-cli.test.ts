@@ -76,6 +76,6 @@ describe('canonry gbp reviews', () => {
 
   it('points at a sync when nothing is stored', async () => {
     mocks.listGbpReviews.mockResolvedValue({ locations: [], reviews: [], total: 0 })
-    expect(await capture(() => gbpReviews('harborline', {}))).toBe('No reviews yet. Run "canonry gbp sync" first.\n')
+    expect(await capture(() => gbpReviews('harborline', {}))).toBe('No reviews yet. Run "canonry gbp sync harborline" first.\n')
   })
 })

@@ -59,13 +59,17 @@ function countAdmins(app: FastifyInstance): number {
  * it creates an administrator account, signs in as that account, and now
  * reaches every project on the install. The scope gate elsewhere works on the
  * URL, and `/users` carries no project in its path, so it never fires — the
- * refusal has to be here.
+ * refusal has to be here. The write routes also declare it
+ * (`projectBoundRefusal`), so the auth hook gives a narrow project-bound key
+ * this answer instead of a scope it lacks.
  */
+function installAccountsRefused() {
+  return forbidden('This API key is limited to one project, and accounts are shared by the whole install.')
+}
+
 function refuseProjectScopedKey(request: Parameters<typeof requireAdminSession>[0]): void {
   if (!request.principal?.projectId) return
-  throw forbidden(
-    'This API key is limited to one project, and accounts are shared by the whole install.',
-  )
+  throw installAccountsRefused()
 }
 
 export interface UserRoutesOptions {
@@ -87,7 +91,7 @@ export async function userRoutes(app: FastifyInstance, opts: UserRoutesOptions =
     return { users: rows.map(toUserDto) }
   })
 
-  app.post('/users', async (request, reply) => {
+  app.post('/users', { config: { projectBoundRefusal: installAccountsRefused } }, async (request, reply) => {
     refuseProjectScopedKey(request)
     requireAdminSession(request)
     requireBroadInstanceKey(request)
@@ -151,7 +155,7 @@ export async function userRoutes(app: FastifyInstance, opts: UserRoutesOptions =
     }))
   })
 
-  app.delete<{ Params: { name: string } }>('/users/:name', async (request) => {
+  app.delete<{ Params: { name: string } }>('/users/:name', { config: { projectBoundRefusal: installAccountsRefused } }, async (request) => {
     refuseProjectScopedKey(request)
     requireAdminSession(request)
     requireBroadInstanceKey(request)
