@@ -10,7 +10,7 @@ const cases: Array<[string, string, string[]]> = [
   ['ga/search-landing-pages', 'window', ['7d', '28d', '90d', '180d']],
   ['ga/measurement-analysis', 'window', ['30d', '60d', '90d']],
   ['google-ads/performance', 'window', ['7d', '14d', '30d']],
-  ['traffic/analytics', 'period', ['7d', '14d', '30d', '90d']],
+  ['traffic/analytics', 'period', ['7d', '14d', '30d', '90d', '180d']],
   ['organic-evidence', 'period', ['60d', '90d']],
 ]
 

@@ -74,7 +74,7 @@ been retired; generate the requested document from these existing sources.
 
 For complete server-traffic totals and breakdowns, use
 `canonry_traffic_analytics` (CLI: `cnry traffic analytics <project> --period 30
---format json`). Select 7, 14, 30, or 90 days, preserve its returned dates and
+--format json`). Select 7, 14, 30, 90, or 180 days, preserve its returned dates and
 prior-window counts, and keep paid, organic, and unclassified arrivals separate.
 Server sessions and GA sessions measure different evidence. Review
 `canonry_traffic_referral_assessment` for the same dates before attributing
