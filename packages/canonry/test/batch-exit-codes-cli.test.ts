@@ -53,10 +53,11 @@ function errorOf(stderr: string): ErrorEnvelope {
 const URLS = ['https://acme.com/', 'https://acme.com/pricing', 'https://acme.com/blog'] as const
 const NOTIFIED = '2026-12-03T10:00:00.000Z'
 
-function indexingResponse(results: Array<{ url: string; error?: string; code?: string }>) {
-  const items = results.map(({ url, error, code }) => error
-    ? { url, type: 'URL_UPDATED', notifiedAt: NOTIFIED, status: 'error', error, ...(code ? { code } : {}) }
-    : { url, type: 'URL_UPDATED', notifiedAt: NOTIFIED, status: 'success' })
+/** `sent` is on an item only when the test gives one: a server older than the field sends none. */
+function indexingResponse(results: Array<{ url: string; error?: string; code?: string; sent?: boolean }>) {
+  const items = results.map(({ url, error, code, sent }) => error
+    ? { url, type: 'URL_UPDATED', notifiedAt: NOTIFIED, status: 'error', error, ...(code ? { code } : {}), ...(sent === undefined ? {} : { sent }) }
+    : { url, type: 'URL_UPDATED', notifiedAt: NOTIFIED, status: 'success', ...(sent === undefined ? {} : { sent }) })
   const failed = items.filter(item => item.status === 'error').length
   return { summary: { total: items.length, succeeded: items.length - failed, failed }, results: items }
 }
@@ -78,11 +79,11 @@ describe('canonry google request-indexing exit code', () => {
     expect(result.stderr).toBe('')
   })
 
-  it('exits 2 when a rate-limited URL sits beside a refused one, naming each with its code', async () => {
+  it('exits 2 when a rate-limited URL sits beside a refused one, naming each with its code and whether it was sent', async () => {
     const response = indexingResponse([
-      { url: URLS[0] },
-      { url: URLS[1], error: 'GSC API error (403): Permission denied. Failed to verify the URL ownership.', code: 'FORBIDDEN' },
-      { url: URLS[2], error: 'Google API rate limit exceeded', code: 'PROVIDER_ERROR' },
+      { url: URLS[0], sent: true },
+      { url: URLS[1], error: 'GSC API error (403): Permission denied. Failed to verify the URL ownership.', code: 'FORBIDDEN', sent: true },
+      { url: URLS[2], error: 'Google API rate limit exceeded', code: 'PROVIDER_ERROR', sent: false },
     ])
     mocks.googleRequestIndexing.mockResolvedValue(response)
 
@@ -98,8 +99,8 @@ describe('canonry google request-indexing exit code', () => {
         project: 'acme',
         total: 3,
         failed: [
-          { url: URLS[1], code: 'FORBIDDEN', exitCode: 1, error: 'GSC API error (403): Permission denied. Failed to verify the URL ownership.' },
-          { url: URLS[2], code: 'PROVIDER_ERROR', exitCode: 2, error: 'Google API rate limit exceeded' },
+          { url: URLS[1], code: 'FORBIDDEN', exitCode: 1, error: 'GSC API error (403): Permission denied. Failed to verify the URL ownership.', sent: true },
+          { url: URLS[2], code: 'PROVIDER_ERROR', exitCode: 2, error: 'Google API rate limit exceeded', sent: false },
         ],
       },
     })
@@ -132,11 +133,11 @@ describe('canonry google request-indexing exit code', () => {
     expect(error.details!.failed.map(f => f.url)).toEqual([...URLS])
   })
 
-  it('names each failed URL and its code in text, then counts them by code', async () => {
+  it('names each failed URL and its code in text, marks the one Google never took, then counts them by code', async () => {
     mocks.googleRequestIndexing.mockResolvedValue(indexingResponse([
-      { url: URLS[0] },
-      { url: URLS[1], error: 'Access token expired or revoked', code: 'FORBIDDEN' },
-      { url: URLS[2], error: 'Google API rate limit exceeded', code: 'PROVIDER_ERROR' },
+      { url: URLS[0], sent: true },
+      { url: URLS[1], error: 'Access token expired or revoked', code: 'FORBIDDEN', sent: true },
+      { url: URLS[2], error: 'Google API rate limit exceeded', code: 'PROVIDER_ERROR', sent: false },
     ]))
 
     const result = await invokeCli(['google', 'request-indexing', 'acme', '--all-unindexed'])
@@ -144,9 +145,31 @@ describe('canonry google request-indexing exit code', () => {
     expect(result.exitCode).toBe(2)
     expect(result.stdout).toContain(`Indexing requested: ${URLS[0]}`)
     expect(result.stdout).toContain('Summary: 1 succeeded, 2 failed (3 total)')
-    expect(result.stderr).toContain(`Failed: ${URLS[1]}\n  Code: FORBIDDEN\n  Error: Access token expired or revoked`)
-    expect(result.stderr).toContain(`Failed: ${URLS[2]}\n  Code: PROVIDER_ERROR\n  Error: Google API rate limit exceeded`)
+    // Only `sent: false` gets a line: a refusal says nothing about sending.
+    expect(result.stderr).toContain([
+      `Failed: ${URLS[1]}`,
+      '  Code: FORBIDDEN',
+      '  Error: Access token expired or revoked',
+      `Failed: ${URLS[2]}`,
+      '  Code: PROVIDER_ERROR',
+      '  Error: Google API rate limit exceeded',
+      '  Sent: no (asking again cannot submit it twice)',
+    ].join('\n'))
     expect(result.stderr).toContain('Error: 2 of 3 indexing requests failed (1 FORBIDDEN, 1 PROVIDER_ERROR).')
+  })
+
+  it('prints no Sent line and carries no sent field when the server is older than the field', async () => {
+    mocks.googleRequestIndexing.mockResolvedValue(indexingResponse([{ url: URLS[0], error: 'Google API rate limit exceeded', code: 'PROVIDER_ERROR' }]))
+
+    const text = await invokeCli(['google', 'request-indexing', 'acme', URLS[0]])
+    expect(text.exitCode).toBe(2)
+    expect(text.stderr).toContain(`Failed: ${URLS[0]}\n  Code: PROVIDER_ERROR\n  Error: Google API rate limit exceeded`)
+    expect(text.stderr).not.toContain('Sent:')
+
+    const json = await invokeCli(['google', 'request-indexing', 'acme', URLS[0], '--format', 'json'])
+    expect(errorOf(json.stderr).details!.failed).toEqual([
+      { url: URLS[0], code: 'PROVIDER_ERROR', exitCode: 2, error: 'Google API rate limit exceeded' },
+    ])
   })
 
   it('counts a failure from a server that sends no code as unclassified: CLI_ERROR, exit 2', async () => {
@@ -160,10 +183,10 @@ describe('canonry google request-indexing exit code', () => {
     ])
   })
 
-  it('with --wait, a confirmation timeout carries the failed URLs and their most severe exit code', async () => {
+  it('with --wait, a confirmation timeout carries the failed URLs, whether each was sent, and their most severe exit code', async () => {
     mocks.googleRequestIndexing.mockResolvedValue(indexingResponse([
-      { url: URLS[0] },
-      { url: URLS[1], error: 'Google API rate limit exceeded', code: 'PROVIDER_ERROR' },
+      { url: URLS[0], sent: true },
+      { url: URLS[1], error: 'Google API rate limit exceeded', code: 'PROVIDER_ERROR', sent: false },
     ]))
     mocks.gscInspect.mockResolvedValue({ verdict: 'NEUTRAL', coverageState: 'Discovered - currently not indexed', indexingState: 'INDEXING_ALLOWED' })
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
@@ -180,7 +203,7 @@ describe('canonry google request-indexing exit code', () => {
         details: {
           project: 'acme',
           urls: [URLS[0]],
-          failed: [{ url: URLS[1], code: 'PROVIDER_ERROR', exitCode: 2, error: 'Google API rate limit exceeded' }],
+          failed: [{ url: URLS[1], code: 'PROVIDER_ERROR', exitCode: 2, error: 'Google API rate limit exceeded', sent: false }],
         },
       })
       expect((error as CliError).message).toContain(`Separately, 1 of 2 indexing requests failed: ${URLS[1]}: PROVIDER_ERROR: Google API rate limit exceeded.`)
@@ -218,10 +241,10 @@ describe('canonry bing request-indexing exit code', () => {
   const throttled = 'Bing API error (400): {"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}'
   const unauthorized = 'Bing API key is invalid or unauthorized'
 
-  function bingResponse(results: Array<{ url: string; error?: string; code?: string }>) {
-    const items = results.map(({ url, error, code }) => error
-      ? { url, status: 'error', submittedAt: SUBMITTED, error, ...(code ? { code } : {}) }
-      : { url, status: 'success', submittedAt: SUBMITTED })
+  function bingResponse(results: Array<{ url: string; error?: string; code?: string; sent?: boolean }>) {
+    const items = results.map(({ url, error, code, sent }) => error
+      ? { url, status: 'error', submittedAt: SUBMITTED, error, ...(code ? { code } : {}), ...(sent === undefined ? {} : { sent }) }
+      : { url, status: 'success', submittedAt: SUBMITTED, ...(sent === undefined ? {} : { sent }) })
     const failed = items.filter(item => item.status === 'error').length
     return { summary: { total: items.length, succeeded: items.length - failed, failed }, results: items, quota: null }
   }
@@ -239,9 +262,9 @@ describe('canonry bing request-indexing exit code', () => {
 
   it('exits 2 when Bing throttles one URL with its 400 ThrottleHost answer beside a refused key', async () => {
     const response = bingResponse([
-      { url: URLS[0], error: unauthorized, code: 'FORBIDDEN' },
-      { url: URLS[1], error: throttled, code: 'PROVIDER_ERROR' },
-      { url: URLS[2] },
+      { url: URLS[0], error: unauthorized, code: 'FORBIDDEN', sent: true },
+      { url: URLS[1], error: throttled, code: 'PROVIDER_ERROR', sent: false },
+      { url: URLS[2], sent: true },
     ])
     mocks.bingRequestIndexing.mockResolvedValue(response)
 
@@ -257,8 +280,8 @@ describe('canonry bing request-indexing exit code', () => {
         project: 'acme',
         total: 3,
         failed: [
-          { url: URLS[0], code: 'FORBIDDEN', exitCode: 1, error: unauthorized },
-          { url: URLS[1], code: 'PROVIDER_ERROR', exitCode: 2, error: throttled },
+          { url: URLS[0], code: 'FORBIDDEN', exitCode: 1, error: unauthorized, sent: true },
+          { url: URLS[1], code: 'PROVIDER_ERROR', exitCode: 2, error: throttled, sent: false },
         ],
       },
     })
@@ -273,18 +296,29 @@ describe('canonry bing request-indexing exit code', () => {
     expect(errorOf(result.stderr).message).toBe(`1 of 1 Bing submission failed: ${URLS[0]}: FORBIDDEN: ${unauthorized}`)
   })
 
-  it('names each failed URL and its code in text', async () => {
+  it('names each failed URL and its code in text, and marks the ones Bing never took', async () => {
     mocks.bingRequestIndexing.mockResolvedValue(bingResponse([
-      { url: URLS[0] },
-      { url: URLS[1], error: throttled, code: 'PROVIDER_ERROR' },
+      { url: URLS[0], sent: true },
+      { url: URLS[1], error: throttled, code: 'PROVIDER_ERROR', sent: false },
+      { url: URLS[2], error: 'Bing API error (503): Service Unavailable', code: 'PROVIDER_ERROR', sent: true },
     ]))
 
     const result = await invokeCli(['bing', 'request-indexing', 'acme', '--all-unindexed'])
 
     expect(result.exitCode).toBe(2)
     expect(result.stdout).toContain(`Submitted to Bing: ${URLS[0]}`)
-    expect(result.stderr).toContain(`Failed: ${URLS[1]}\n  Code: PROVIDER_ERROR\n  Error: ${throttled}`)
-    expect(result.stderr).toContain('Error: 1 of 2 Bing submissions failed (1 PROVIDER_ERROR).')
+    // A 5xx may have been taken, so it gets no Sent line; only the throttled URL does.
+    expect(result.stderr).toContain([
+      `Failed: ${URLS[1]}`,
+      '  Code: PROVIDER_ERROR',
+      `  Error: ${throttled}`,
+      '  Sent: no (asking again cannot submit it twice)',
+      `Failed: ${URLS[2]}`,
+      '  Code: PROVIDER_ERROR',
+      '  Error: Bing API error (503): Service Unavailable',
+    ].join('\n'))
+    expect(result.stderr.match(/Sent:/g)).toHaveLength(1)
+    expect(result.stderr).toContain('Error: 2 of 3 Bing submissions failed (2 PROVIDER_ERROR).')
   })
 })
 

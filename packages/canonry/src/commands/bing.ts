@@ -1,6 +1,6 @@
 import type { BingSearchComparisonDto, BingSubmitResultDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
 import { describeError, formatPercent, formatRunErrorOneLine, shellQuote } from '@canonry/canonry-contracts'
-import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
+import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { type ApiClient, createApiClient } from '../client.js'
 import { type CliExitCode, CliError, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, usageError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
@@ -401,13 +401,17 @@ export async function bingRefresh(project: string, format?: string): Promise<voi
   }
 }
 
-type FailedBingSubmission = FailedBatchItem & { url: string }
+type FailedBingSubmission = FailedBatchItem & { url: string; sent?: boolean }
 
-/** Every URL Bing did not take, with the code and exit code it counts as. */
+/**
+ * Every URL Bing did not take, with the code and exit code it counts as, and
+ * whether it was sent: `sent: false` means Bing never took it, so asking again
+ * cannot submit it twice. A server older than the field sends none.
+ */
 function failedBingSubmissions(results: readonly BingSubmitResultDto[]): FailedBingSubmission[] {
   return results.filter((r) => r.status === 'error').map((r) => {
     const error = r.error ?? 'Bing did not accept the URL'
-    return { url: r.url, ...failedItemOutcome(r.code, error), error }
+    return { url: r.url, ...failedItemOutcome(r.code, error), error, ...(typeof r.sent === 'boolean' ? { sent: r.sent } : {}) }
   })
 }
 
@@ -467,6 +471,8 @@ export async function bingRequestIndexing(project: string, opts: {
       console.error(`Failed: ${r.url}`)
       console.error(`  Code: ${failedItemOutcome(r.code, r.error ?? '').code}`)
       console.error(`  Error: ${r.error}`)
+      const sentLine = itemSentLine(r.sent)
+      if (sentLine) console.error(sentLine)
       console.log()
     }
   }

@@ -5044,7 +5044,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/google/indexing/request',
     summary: 'Request Google indexing notifications',
-    description: "Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.",
+    description: "Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. Every item carries `sent`: false only when Google turned the request away as a rate limit, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Google may have acted on.",
     tags: ['google'],
     parameters: [nameParameter],
     requestBody: {
@@ -6250,7 +6250,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/bing/request-indexing',
     summary: 'Submit URLs to Bing for indexing',
-    description: "Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR.",
+    description: "Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR. Every item carries `sent`: false when the URL never reached Bing (held back past the allowance or during a throttle cooldown) or Bing throttled it, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Bing may have acted on.",
     tags: ['bing'],
     parameters: [nameParameter],
     requestBody: {

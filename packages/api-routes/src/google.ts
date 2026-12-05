@@ -26,6 +26,7 @@ import {
   calendarDateRange,
   describeError,
   batchItemErrorCode,
+  batchItemSent,
   type BatchItemErrorCode,
   inclusiveDayCount,
   percentOf,
@@ -2174,6 +2175,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       status: 'success' | 'error'
       error?: string
       code?: BatchItemErrorCode
+      /** False when Google never took the request: it was rate limited. */
+      sent: boolean
     }> = []
 
     for (const url of urlsToNotify) {
@@ -2185,6 +2188,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           type: 'URL_UPDATED',
           notifiedAt: notifyTime,
           status: 'success',
+          sent: true,
         })
       } catch (err) {
         const msg = describeError(err)
@@ -2195,6 +2199,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           status: 'error',
           error: msg,
           code: batchItemErrorCode(err),
+          sent: batchItemSent(err),
         })
       }
     }

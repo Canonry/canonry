@@ -57,6 +57,40 @@ export function batchItemErrorCode(err: unknown): BatchItemErrorCode {
 }
 
 /**
+ * The `sent` field on every item of the two batches that spend a provider
+ * allowance per URL (Google and Bing indexing requests). One description, so
+ * the two published schemas cannot drift apart.
+ */
+export const BATCH_ITEM_SENT_DESCRIPTION =
+  'false when the provider never took this URL\'s request: Canonry held it back (a spent daily allowance, or a throttle cooldown on the account) or the provider turned it away as a rate limit, which it does before acting. Asking for that URL again cannot submit it twice. true on success, on a refusal, and on any failure the provider may have acted on (an upstream 5xx, no answer, or an unusable answer).'
+
+/**
+ * Whether a failed item's request may have been taken by the provider, for
+ * the batches that spend a provider allowance per URL (Google and Bing
+ * indexing requests). A caller that must never submit a URL twice asks again
+ * only for an item with `sent: false`.
+ *
+ * - `false`: the provider answered below 500, and the answer marks a rate
+ *   limit: a 429 wherever the client put the status, a `Retry-After`, or a
+ *   throttle marker on any status (Bing answers a throttle with a 400). A
+ *   provider enforces its rate limits before it acts, so the URL was not
+ *   taken. Canonry's own throttle cooldown refuses unattempted with a 429.
+ * - `true`: everything else. A refusal was read and answered. An upstream
+ *   5xx (even one that also asks the caller to slow down), no answer at all
+ *   (DNS, a reset, a timeout) and an unusable answer may all come after the
+ *   provider acted, so each counts as sent.
+ *
+ * An item Canonry holds back before calling the provider (past Bing's
+ * remaining allowance) is `false` at its route, and a successful item is
+ * `true`; neither passes through here.
+ */
+export function batchItemSent(err: unknown): boolean {
+  const status = httpStatusOf(err)
+  if (status === undefined || status >= 500) return true
+  return status !== 429 && !isRateLimitError(err)
+}
+
+/**
  * The refusal a failed item stands for: an `AppError` with its code's usual
  * status (400, 404, 403, 502), so anything that already classifies a refused
  * request (the CLI's exit code, its error code) classifies the item the same

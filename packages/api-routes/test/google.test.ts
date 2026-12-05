@@ -1213,10 +1213,11 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
     })
 
     expect(res.statusCode).toBe(200)
-    const body = res.json() as { summary: { total: number; succeeded: number; failed: number }; results: Array<{ url: string; status: string }> }
+    const body = res.json() as { summary: { total: number; succeeded: number; failed: number }; results: Array<{ url: string; status: string; sent: boolean }> }
     expect(body.summary.total).toBe(1)
     expect(body.summary.succeeded).toBe(1)
     expect(body.results[0]!.status).toBe('success')
+    expect(body.results[0]!.sent).toBe(true)
   })
 
   it('returns top-level sitemap summary and prefers sitemap indexes for submission', async () => {
@@ -1426,11 +1427,12 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
     })
 
     expect(res.statusCode).toBe(200)
-    const body = res.json() as { summary: { succeeded: number; failed: number }; results: Array<{ status: string; code?: string }> }
+    const body = res.json() as { summary: { succeeded: number; failed: number }; results: Array<{ status: string; code?: string; sent: boolean }> }
     expect(body.summary.succeeded).toBe(1)
     expect(body.summary.failed).toBe(1)
     // Google's 429 is a rate limit: worth retrying, coded as the provider's.
-    expect(body.results.map((result) => [result.status, result.code])).toEqual([['success', undefined], ['error', 'PROVIDER_ERROR']])
+    // Google turned it away before acting, so it was not sent.
+    expect(body.results.map((result) => [result.status, result.code, result.sent])).toEqual([['success', undefined, true], ['error', 'PROVIDER_ERROR', false]])
     expect(indexingRequestResponseDtoSchema.parse(body)).toEqual(body)
   })
 
@@ -1452,6 +1454,38 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
     const body = indexingRequestResponseDtoSchema.parse(res.json())
     expect(body.summary).toEqual({ total: 3, succeeded: 0, failed: 3 })
     expect(body.results.map((result) => result.code)).toEqual(['FORBIDDEN', 'FORBIDDEN', 'VALIDATION_ERROR'])
+    // Google read each request and answered it: a refusal counts as sent.
+    expect(body.results.map((result) => result.sent)).toEqual([true, true, true])
+  })
+
+  it('marks a URL not sent only when Google turned it away as a rate limit', async () => {
+    globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
+      const { url } = JSON.parse(String(init?.body ?? '{}')) as { url: string }
+      if (url.endsWith('/rate')) return new Response('{"error":{"code":403,"message":"User rate limit exceeded","errors":[{"reason":"rateLimitExceeded"}]}}', { status: 403 })
+      if (url.endsWith('/quota')) return new Response('{"error":{"code":429,"message":"Quota exceeded for quota metric \'Publish requests\'","status":"RESOURCE_EXHAUSTED"}}', { status: 429 })
+      if (url.endsWith('/down')) return new Response('{"error":{"code":503,"message":"The service is currently unavailable."}}', { status: 503 })
+      if (url.endsWith('/garbled')) return new Response('not json', { status: 200 })
+      throw new TypeError('fetch failed')
+    }
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/projects/testproj/google/indexing/request',
+      payload: { urls: ['https://example.com/rate', 'https://example.com/quota', 'https://example.com/down', 'https://example.com/garbled', 'https://example.com/unreachable'] },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = indexingRequestResponseDtoSchema.parse(res.json())
+    expect(body.summary).toEqual({ total: 5, succeeded: 0, failed: 5 })
+    // A rate limit is enforced before Google acts. A 5xx, an unusable answer,
+    // or no answer at all may come after it acted, so each counts as sent.
+    expect(body.results.map((result) => [result.url, result.code, result.sent])).toEqual([
+      ['https://example.com/rate', 'PROVIDER_ERROR', false],
+      ['https://example.com/quota', 'PROVIDER_ERROR', false],
+      ['https://example.com/down', 'PROVIDER_ERROR', true],
+      ['https://example.com/garbled', 'PROVIDER_ERROR', true],
+      ['https://example.com/unreachable', 'PROVIDER_ERROR', true],
+    ])
   })
 
   it('rejects URLs that do not belong to the project domain', async () => {

@@ -4842,6 +4842,10 @@ export type BingIndexingRequestResponseDto = {
          * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
          */
         code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
+        /**
+         * false when the provider never took this URL's request: Canonry held it back (a spent daily allowance, or a throttle cooldown on the account) or the provider turned it away as a rate limit, which it does before acting. Asking for that URL again cannot submit it twice. true on success, on a refusal, and on any failure the provider may have acted on (an upstream 5xx, no answer, or an unusable answer).
+         */
+        sent: boolean;
     }>;
     quota?: {
         dailyQuota: number;
@@ -9855,6 +9859,10 @@ export type IndexingRequestResponseDto = {
          * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
          */
         code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
+        /**
+         * false when the provider never took this URL's request: Canonry held it back (a spent daily allowance, or a throttle cooldown on the account) or the provider turned it away as a rate limit, which it does before acting. Asking for that URL again cannot submit it twice. true on success, on a refusal, and on any failure the provider may have acted on (an upstream 5xx, no answer, or an unusable answer).
+         */
+        sent: boolean;
     }>;
 };
 

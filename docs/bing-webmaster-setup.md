@@ -225,7 +225,7 @@ Bing WMT enforces these limits on URL submissions via the API:
 - **Batch limit:** 500 URLs per request
 - **Daily limit:** set per site by Bing, and usually far below the documented 10,000. A site often gets 100 a day.
 
-`canonry bing request-indexing` reads the site's remaining quota (`GetUrlSubmissionQuota`) before it submits anything. It sends only what Bing will accept. The other URLs come back as per-URL errors that give the reason, and the response includes `quota`. To check the quota at any time, run `canonry bing site <project> --kind url-submission-quota`.
+`canonry bing request-indexing` reads the site's remaining quota (`GetUrlSubmissionQuota`) before it submits anything. It sends only what Bing will accept. The other URLs come back as per-URL errors that give the reason, and the response includes `quota`. Each URL carries `sent`: `false` for one Canonry held back or Bing throttled, which you can ask for again without submitting it twice. To check the quota at any time, run `canonry bing site <project> --kind url-submission-quota`.
 
 ---
 

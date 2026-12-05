@@ -5817,7 +5817,7 @@ export const postApiV1ProjectsByNameGoogleGscInspectSitemapMutation = (options?:
 /**
  * Request Google indexing notifications
  *
- * Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.
+ * Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. Every item carries `sent`: false only when Google turned the request away as a rate limit, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Google may have acted on.
  */
 export const postApiV1ProjectsByNameGoogleIndexingRequestMutation = (options?: Partial<Options<PostApiV1ProjectsByNameGoogleIndexingRequestData>>): UseMutationOptions<PostApiV1ProjectsByNameGoogleIndexingRequestResponse, PostApiV1ProjectsByNameGoogleIndexingRequestError, Options<PostApiV1ProjectsByNameGoogleIndexingRequestData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameGoogleIndexingRequestResponse, PostApiV1ProjectsByNameGoogleIndexingRequestError, Options<PostApiV1ProjectsByNameGoogleIndexingRequestData>> = {
@@ -7001,7 +7001,7 @@ export const postApiV1ProjectsByNameBingInspectSitemapMutation = (options?: Part
 /**
  * Submit URLs to Bing for indexing
  *
- * Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR.
+ * Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR. Every item carries `sent`: false when the URL never reached Bing (held back past the allowance or during a throttle cooldown) or Bing throttled it, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Bing may have acted on.
  */
 export const postApiV1ProjectsByNameBingRequestIndexingMutation = (options?: Partial<Options<PostApiV1ProjectsByNameBingRequestIndexingData>>): UseMutationOptions<PostApiV1ProjectsByNameBingRequestIndexingResponse, PostApiV1ProjectsByNameBingRequestIndexingError, Options<PostApiV1ProjectsByNameBingRequestIndexingData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameBingRequestIndexingResponse, PostApiV1ProjectsByNameBingRequestIndexingError, Options<PostApiV1ProjectsByNameBingRequestIndexingData>> = {

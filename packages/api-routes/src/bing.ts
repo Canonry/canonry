@@ -3,7 +3,7 @@ import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
 import { validationError, integrationNotConnected, notConnectedRefusal, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
-import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
+import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, batchItemSent, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
 import { isInstanceAdministrator, requireInstanceAdministrator } from './auth.js'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -42,6 +42,18 @@ function bingLog(level: 'info' | 'warn' | 'error', action: string, ctx?: Record<
 function bingItemErrorCode(err: unknown): BatchItemErrorCode {
   if (err instanceof BingApiError && (err.isThrottle || err.isServerFault)) return BatchItemErrorCodes.PROVIDER_ERROR
   return batchItemErrorCode(err)
+}
+
+/**
+ * Whether a URL Bing did not take may still have been taken (`sent`). A
+ * throttle, Bing's 400 ThrottleHost or ThrottleUser or the client's own
+ * cooldown, is turned away before Bing acts, so asking again cannot submit
+ * the URL twice. `BingApiError` reads the throttle from Bing's ErrorCode even
+ * when the message does not name it.
+ */
+function bingItemSent(err: unknown): boolean {
+  if (err instanceof BingApiError && err.isThrottle) return false
+  return batchItemSent(err)
 }
 
 // GetCrawlIssues cross-check — cache the list of URLs Bing has flagged with a
@@ -765,6 +777,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       submittedAt: string
       error?: string
       code?: BatchItemErrorCode
+      /** False when Bing never took the URL: held back here, or throttled. */
+      sent: boolean
     }> = []
 
     // Bing's real allowance is per site and usually far below the 10,000 the
@@ -789,7 +803,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
         // Spent allowance is a provider limit that lifts when the quota
         // resets, not a fault in the URL, so it is coded like a rate limit.
         for (const url of urlsToSubmit.slice(allowance)) {
-          results.push({ url, status: 'error', submittedAt: refusedAt, error: message, code: BatchItemErrorCodes.PROVIDER_ERROR })
+          results.push({ url, status: 'error', submittedAt: refusedAt, error: message, code: BatchItemErrorCodes.PROVIDER_ERROR, sent: false })
         }
         urlsToSubmit = urlsToSubmit.slice(0, allowance)
         bingLog('warn', 'index-submit.over-quota', { domain: project.canonicalDomain, allowance, refused: results.length })
@@ -808,15 +822,16 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
           await submitUrlBatch(conn.apiKey, conn.siteUrl, batch)
           const now = new Date().toISOString()
           for (const url of batch) {
-            results.push({ url, status: 'success', submittedAt: now })
+            results.push({ url, status: 'success', submittedAt: now, sent: true })
           }
           bingLog('info', 'index-submit.batch-ok', { domain: project.canonicalDomain, batchSize: batch.length, urls: batch })
         } catch (e) {
           const msg = describeError(e)
           const code = bingItemErrorCode(e)
+          const sent = bingItemSent(e)
           const now = new Date().toISOString()
           for (const url of batch) {
-            results.push({ url, status: 'error', submittedAt: now, error: msg, code })
+            results.push({ url, status: 'error', submittedAt: now, error: msg, code, sent })
           }
           bingLog('error', 'index-submit.batch-failed', { domain: project.canonicalDomain, batchSize: batch.length, urls: batch, error: msg })
         }
@@ -826,11 +841,11 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       const url = urlsToSubmit[0]!
       try {
         await submitUrl(conn.apiKey, conn.siteUrl, url)
-        results.push({ url, status: 'success', submittedAt: new Date().toISOString() })
+        results.push({ url, status: 'success', submittedAt: new Date().toISOString(), sent: true })
         bingLog('info', 'index-submit.ok', { domain: project.canonicalDomain, url })
       } catch (e) {
         const msg = describeError(e)
-        results.push({ url, status: 'error', submittedAt: new Date().toISOString(), error: msg, code: bingItemErrorCode(e) })
+        results.push({ url, status: 'error', submittedAt: new Date().toISOString(), error: msg, code: bingItemErrorCode(e), sent: bingItemSent(e) })
         bingLog('error', 'index-submit.failed', { domain: project.canonicalDomain, url, error: msg })
       }
     }

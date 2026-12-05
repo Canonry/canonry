@@ -6,7 +6,7 @@ import type {
   IndexingRequestResultDto,
 } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
-import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
+import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 import { formatPercent, shellQuote } from '@canonry/canonry-contracts'
@@ -1049,13 +1049,18 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
   }
 }
 
-type FailedIndexingRequest = FailedBatchItem & { url: string }
+type FailedIndexingRequest = FailedBatchItem & { url: string; sent?: boolean }
 
-/** Every URL Google did not take an indexing request for, with the code and exit code it counts as. */
+/**
+ * Every URL Google did not take an indexing request for, with the code and
+ * exit code it counts as, and whether it was sent: `sent: false` means Google
+ * never took it, so asking again cannot submit it twice. A server older than
+ * the field sends none.
+ */
 function failedIndexingRequests(results: readonly IndexingRequestResultDto[]): FailedIndexingRequest[] {
   return results.filter((r) => r.status === 'error').map((r) => {
     const error = r.error ?? 'Google did not accept the indexing request'
-    return { url: r.url, ...failedItemOutcome(r.code, error), error }
+    return { url: r.url, ...failedItemOutcome(r.code, error), error, ...(typeof r.sent === 'boolean' ? { sent: r.sent } : {}) }
   })
 }
 
@@ -1191,6 +1196,8 @@ export async function googleRequestIndexing(project: string, opts: {
       console.error(`Failed: ${r.url}`)
       console.error(`  Code: ${failedItemOutcome(r.code, r.error ?? '').code}`)
       console.error(`  Error: ${r.error}`)
+      const sentLine = itemSentLine(r.sent)
+      if (sentLine) console.error(sentLine)
       console.log()
     }
   }

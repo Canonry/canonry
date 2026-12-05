@@ -535,10 +535,11 @@ describe('Bing data routes', () => {
       expect(calls.map((c) => c.method)).toEqual(['GetUrlSubmissionQuota', 'SubmitUrl'])
       expect(calls[1]!.body).toEqual({ siteUrl: 'https://example.com/', url: 'https://example.com/a' })
       // Spent allowance lifts when the quota resets: coded like a rate limit, never as the URL's fault.
-      expect(bingIndexingRequestResponseDtoSchema.parse(body).results.map((r) => [r.url, r.code])).toEqual([
-        ['https://example.com/b', 'PROVIDER_ERROR'],
-        ['https://example.com/c', 'PROVIDER_ERROR'],
-        ['https://example.com/a', undefined],
+      // Canonry held b and c back, so they were never sent and can be asked for again.
+      expect(bingIndexingRequestResponseDtoSchema.parse(body).results.map((r) => [r.url, r.code, r.sent])).toEqual([
+        ['https://example.com/b', 'PROVIDER_ERROR', false],
+        ['https://example.com/c', 'PROVIDER_ERROR', false],
+        ['https://example.com/a', undefined, true],
       ])
     })
 
@@ -586,6 +587,8 @@ describe('Bing data routes', () => {
       expect(body.results.map((r) => [r.url, r.code])).toEqual([['https://example.com/a', 'PROVIDER_ERROR'], ['https://example.com/b', 'PROVIDER_ERROR']])
       expect(body.results[0]!.error).toContain('ThrottleHost')
       expect(methods.filter((m) => m === 'SubmitUrlbatch').length).toBeGreaterThan(1)
+      // Bing turns a throttled request away before acting, so neither URL was sent.
+      expect(body.results.map((r) => r.sent)).toEqual([false, false])
     })
 
     it('codes a throttle Bing named only by its ErrorCode as PROVIDER_ERROR', async () => {
@@ -593,7 +596,23 @@ describe('Bing data routes', () => {
 
       const body = await requestIndexing(['https://example.com/a'])
 
-      expect(body.results[0]).toMatchObject({ status: 'error', code: 'PROVIDER_ERROR', error: 'Bing API error (400): {"ErrorCode":4}' })
+      expect(body.results[0]).toMatchObject({ status: 'error', code: 'PROVIDER_ERROR', error: 'Bing API error (400): {"ErrorCode":4}', sent: false })
+    })
+
+    it('refuses every URL unsent while the throttle cooldown is open, without calling Bing', async () => {
+      const methods = bingSubmissionAnswers(() => new Response('{"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}', { status: 400, headers: { 'Retry-After': '0' } }))
+      // Still throttled after every retry: the cooldown opens for the whole key.
+      await requestIndexing(['https://example.com/a'])
+      methods.length = 0
+
+      const body = await requestIndexing(['https://example.com/b', 'https://example.com/c'])
+
+      expect(body.results.map((r) => [r.url, r.status, r.code, r.sent])).toEqual([
+        ['https://example.com/b', 'error', 'PROVIDER_ERROR', false],
+        ['https://example.com/c', 'error', 'PROVIDER_ERROR', false],
+      ])
+      expect(body.results[0]!.error).toContain('throttle cooldown')
+      expect(methods).toEqual([])
     })
 
     it('codes a refused API key as FORBIDDEN, without retrying it', async () => {
@@ -601,35 +620,59 @@ describe('Bing data routes', () => {
 
       const body = await requestIndexing(['https://example.com/a'])
 
-      expect(body.results[0]).toMatchObject({ status: 'error', code: 'FORBIDDEN', error: 'Bing API key is invalid or unauthorized' })
+      expect(body.results[0]).toMatchObject({ status: 'error', code: 'FORBIDDEN', error: 'Bing API key is invalid or unauthorized', sent: true })
       expect(methods).toEqual(['GetUrlSubmissionQuota', 'SubmitUrl'])
     })
 
     it('codes a 400 that is not a throttle as VALIDATION_ERROR and a Bing 5xx as PROVIDER_ERROR', async () => {
       bingSubmissionAnswers(() => new Response('{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}', { status: 400 }))
-      expect((await requestIndexing(['https://example.com/a'])).results[0]!.code).toBe('VALIDATION_ERROR')
+      expect((await requestIndexing(['https://example.com/a'])).results[0]).toMatchObject({ code: 'VALIDATION_ERROR', sent: true })
 
       bingSubmissionAnswers(() => new Response('Service Unavailable', { status: 503 }))
-      expect((await requestIndexing(['https://example.com/a'])).results[0]!.code).toBe('PROVIDER_ERROR')
+      expect((await requestIndexing(['https://example.com/a'])).results[0]).toMatchObject({ code: 'PROVIDER_ERROR', sent: true })
+    })
+
+    it('counts a 5xx as sent even when it also asks to slow down, and never replays the submission', async () => {
+      // A 5xx may come after Bing acted, so it is sent whatever its body says.
+      const methods = bingSubmissionAnswers(() => new Response('Too Many Requests', { status: 503, headers: { 'Retry-After': '0' } }))
+
+      const body = await requestIndexing(['https://example.com/a'])
+
+      expect(body.results[0]).toMatchObject({ status: 'error', code: 'PROVIDER_ERROR', sent: true })
+      expect(methods).toEqual(['GetUrlSubmissionQuota', 'SubmitUrl'])
+    })
+
+    it('counts a submission Bing never answered as sent', async () => {
+      const methods = bingSubmissionAnswers(() => {
+        throw new TypeError('fetch failed')
+      })
+
+      const body = await requestIndexing(['https://example.com/a', 'https://example.com/b'])
+
+      expect(body.results.map((r) => [r.url, r.code, r.sent])).toEqual([
+        ['https://example.com/a', 'PROVIDER_ERROR', true],
+        ['https://example.com/b', 'PROVIDER_ERROR', true],
+      ])
+      expect(methods).toEqual(['GetUrlSubmissionQuota', 'SubmitUrlbatch'])
     })
 
     it('codes a URL Bing failed on its own side as PROVIDER_ERROR, though Bing answered InternalError and UnknownError with 400', async () => {
       for (const answer of ['{"ErrorCode":1,"Message":"ERROR!!! InternalError"}', '{"ErrorCode":2,"Message":"ERROR!!! UnknownError"}']) {
         bingSubmissionAnswers(() => new Response(answer, { status: 400 }))
-        expect((await requestIndexing(['https://example.com/a', 'https://example.com/b'])).results.map((r) => [r.url, r.status, r.code, r.error])).toEqual([
-          ['https://example.com/a', 'error', 'PROVIDER_ERROR', `Bing API error (400): ${answer}`],
-          ['https://example.com/b', 'error', 'PROVIDER_ERROR', `Bing API error (400): ${answer}`],
+        expect((await requestIndexing(['https://example.com/a', 'https://example.com/b'])).results.map((r) => [r.url, r.status, r.code, r.error, r.sent])).toEqual([
+          ['https://example.com/a', 'error', 'PROVIDER_ERROR', `Bing API error (400): ${answer}`, true],
+          ['https://example.com/b', 'error', 'PROVIDER_ERROR', `Bing API error (400): ${answer}`, true],
         ])
       }
     })
 
-    it('leaves every URL Bing took without a code', async () => {
+    it('leaves every URL Bing took without a code, and marks it sent', async () => {
       bingSubmissionAnswers(() => new Response('{"d":null}'))
 
       const body = await requestIndexing(['https://example.com/a', 'https://example.com/b'])
 
       expect(body.summary).toEqual({ total: 2, succeeded: 2, failed: 0 })
-      expect(body.results.every((r) => r.status === 'success' && !('code' in r))).toBe(true)
+      expect(body.results.every((r) => r.status === 'success' && !('code' in r) && r.sent === true)).toBe(true)
     })
   })
 })

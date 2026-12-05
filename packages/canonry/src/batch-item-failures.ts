@@ -22,6 +22,18 @@ export function failedItemOutcome(code: BatchItemErrorCode | undefined, error: s
 }
 
 /**
+ * The text line for a failed indexing request the provider never took, or
+ * null for every other item. Only `sent: false` changes what a person does
+ * next: asking again cannot submit the URL twice. `sent: true` covers a
+ * refusal and a failure the provider may have acted on, so "yes" would claim
+ * more than is known; it prints nothing, as does a server older than the
+ * field. JSON output carries the field whenever the server sent it.
+ */
+export function itemSentLine(sent: boolean | undefined): string | null {
+  return sent === false ? '  Sent: no (asking again cannot submit it twice)' : null
+}
+
+/**
  * What a batch command throws after printing its results when some items
  * failed: its own `*_INCOMPLETE` code, the exit code of the most severe failed
  * item (2 if any may pass on a retry, otherwise 1), and every failed item with

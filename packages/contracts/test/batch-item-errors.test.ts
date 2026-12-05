@@ -5,6 +5,7 @@ import {
   batchItemErrorCode,
   batchItemErrorCodeSchema,
   batchItemRefusal,
+  batchItemSent,
   httpStatusOf,
   providerError,
   quotaExceeded,
@@ -69,6 +70,48 @@ describe('batchItemErrorCode', () => {
   it('treats a thrown non-error as no answer', () => {
     expect(batchItemErrorCode(undefined)).toBe(BatchItemErrorCodes.PROVIDER_ERROR)
     expect(batchItemErrorCode('socket hang up')).toBe(BatchItemErrorCodes.PROVIDER_ERROR)
+  })
+})
+
+describe('batchItemSent', () => {
+  it.each([
+    // The provider turned the request away as a rate limit, before acting:
+    // asking again cannot submit the URL twice.
+    ['Google 429', upstream('Google API rate limit exceeded', 429), false],
+    ['Google 403 rateLimitExceeded body', upstream('GSC API error (403): {"error":{"errors":[{"reason":"rateLimitExceeded"}]}}', 403), false],
+    ['Google 403 daily quota body', upstream('GSC API error (403): Quota exceeded for quota metric \'Publish requests\'', 403), false],
+    ['Bing 400 ThrottleHost body', upstream('Bing API error (400): {"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}', 400), false],
+    ['a 400 carrying Retry-After', upstream('slow', 400, { retryAfter: '30' }), false],
+    ['Canonry\'s own cooldown refusal (429)', upstream('Bing API key is in a throttle cooldown for another 600s', 429), false],
+    ['a 429 on statusCode', wordpress('rate limit exceeded', 429), false],
+    ['a 429 on details.httpStatus', Object.assign(new Error('too fast'), { details: { httpStatus: 429 } }), false],
+    // A refusal: read and answered, so it was taken (and asking again would not help).
+    ['Google 401', upstream('Access token expired or revoked', 401), true],
+    ['Google 403 permission', upstream('GSC API error (403): Permission denied. Failed to verify the URL ownership.', 403), true],
+    ['Google 404', upstream('GSC API error (404): Requested entity was not found.', 404), true],
+    ['Google 400', upstream('URL must be an HTTP or HTTPS URL', 400), true],
+    ['Bing 400 InvalidUrl', upstream('Bing API error (400): {"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}', 400), true],
+    ['Bing 400 InternalError', upstream('Bing API error (400): {"ErrorCode":1,"Message":"ERROR!!! InternalError"}', 400), true],
+    // The provider may have acted before failing.
+    ['Google 503', upstream('GSC API error (503): unavailable', 503), true],
+    ['a 503 that also asks to slow down', upstream('Service unavailable: too many requests, slow down', 503, { retryAfter: '30' }), true],
+    ['a 502 on statusCode', wordpress('Bad Gateway', 502), true],
+    ['fetch failed (no status)', new TypeError('fetch failed'), true],
+    ['a timeout (no status)', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }), true],
+    ['a 200 whose body was unusable', upstream('GSC API returned invalid JSON', 200), true],
+  ] as const)('%s → %s', (_label, error, expected) => {
+    expect(batchItemSent(error)).toBe(expected)
+  })
+
+  it('reads contracts AppErrors by their own status', () => {
+    expect(batchItemSent(quotaExceeded('Google Indexing API'))).toBe(false)
+    expect(batchItemSent(validationError('bad'))).toBe(true)
+    expect(batchItemSent(providerError('upstream'))).toBe(true)
+  })
+
+  it('counts a thrown non-error as sent: no answer says nothing about the provider', () => {
+    expect(batchItemSent(undefined)).toBe(true)
+    expect(batchItemSent('socket hang up')).toBe(true)
   })
 })
 
