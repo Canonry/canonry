@@ -313,6 +313,7 @@ const NOT_PAGE_CONTEXT: Readonly<Record<string, string>> = {
   totalCount: 'a run or overview metric',
   totalDirectSessions: 'a traffic metric',
   totalDiscovered: 'equals the location list, which is never cut',
+  totalEstimatedTraffic: 'a ranked-keyword page metric: the estimated traffic of its keywords, summed',
   totalHosts: 'a backlink summary metric',
   totalLinkingDomains: 'a backlink summary metric',
   totalOrganicSessions: 'a traffic metric',

@@ -7,6 +7,8 @@ import { usageError } from '../cli-error.js'
 const AGENT_JOURNEY_FLAGS = '[--since <ISO>] [--until <ISO>] [--source <id>] [--agent <id>] [--trust verified|likely_real|unknown] [--target-key <key>] [--limit <n>] [--offset 0] [--format json|jsonl]'
 const AGENT_JOURNEYS_USAGE = `canonry traffic agent-journeys <project> ${AGENT_JOURNEY_FLAGS}`
 const AGENT_JOURNEY_USAGE = `canonry traffic agent-journey <project> <journey-id> ${AGENT_JOURNEY_FLAGS}`
+// Built from the window set, so a new window reaches the error usage lines too.
+const TRAFFIC_ANALYTICS_USAGE = `canonry traffic analytics <project> [--window ${WINDOW_SETS.trafficAnalytics.join('|')}] [--format json]`
 const agentJourneyOptions = {
   since: stringOption(), until: stringOption(), source: stringOption(), agent: stringOption(),
   trust: stringOption(), 'target-key': stringOption(), limit: stringOption(), offset: stringOption(),
@@ -51,12 +53,12 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     path: ['traffic', 'analytics'],
     windows: WINDOW_SETS.trafficAnalytics,
     windowAliases: { window: 'period' },
-    usage: 'canonry traffic analytics <project> [--period 7|14|30|90] [--format json]',
+    usage: TRAFFIC_ANALYTICS_USAGE,
     help: 'Complete stored traffic totals and breakdowns for the selected window. Project-wide for Simple and Advanced portfolios; no provider calls or sync.',
     options: { period: stringOption() },
     run: async input => {
       const { trafficAnalytics } = await import('../commands/traffic.js')
-      const project = requireProject(input, 'traffic.analytics', 'canonry traffic analytics <project> [--period 7|14|30|90]')
+      const project = requireProject(input, 'traffic.analytics', TRAFFIC_ANALYTICS_USAGE)
       await trafficAnalytics(project, { period: getString(input.values, 'window') ?? getString(input.values, 'period'), format: input.format })
     },
   },

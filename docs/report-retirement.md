@@ -48,7 +48,7 @@ Content reads retain saved "mark addressed" records. Use `content dismissals <pr
 canonry traffic analytics example --period 30 --format json
 ```
 
-The REST endpoint accepts `period=7|14|30|90`. The default is 30 days.
+The REST endpoint accepts `period=7|14|30|90|180`. The default is 30 days.
 The MCP tool accepts the same `period` values.
 All three surfaces return the same JSON envelope: `{ "activity": ... }`.
 
