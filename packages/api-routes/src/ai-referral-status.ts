@@ -1,6 +1,7 @@
 import { and, sql, type SQL } from 'drizzle-orm'
+import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { isLocationRedirectStatus, LOCATION_REDIRECT_STATUSES } from '@canonry/canonry-contracts'
-import { aiReferralEventsHourly } from '@canonry/canonry-db'
+import { aiReferralEventsHourly, socialReferralEventsHourly } from '@canonry/canonry-db'
 
 /**
  * An AI referral row records a REQUEST carrying AI-origin evidence, together
@@ -45,48 +46,54 @@ export { isLocationRedirectStatus as isReferralRedirectStatus }
  * rather than queried through a second hand-mirrored condition, so the
  * partition is structural and cannot drift when this band changes.
  */
-export function referralLandedCondition(): SQL {
-  return sql`${aiReferralEventsHourly.status} NOT IN (${REDIRECT_LIST})`
+export function referralLandedConditionFor(statusColumn: SQLiteColumn): SQL {
+  return sql`${statusColumn} NOT IN (${REDIRECT_LIST})`
 }
 
-/**
- * Rows that count toward any visitor-facing referral figure: not a redirect
- * hop, and not a static subresource fetch riding the landing page's referrer.
- *
- * One condition on purpose. Its two halves used to be composed by hand at
- * every query site, and a site that takes one and forgets the other silently
- * reintroduces the miscount the half it forgot exists to prevent — the report
- * builder alone had five such sites.
- */
-export function countableReferralCondition(): SQL {
-  return and(nonSubresourceReferralPathCondition(), referralLandedCondition())!
-}
-
-/**
- * Excludes rows whose landing path is a static subresource (assets, styles,
- * scripts, icons, fonts, source maps): those requests ride the page's referrer
- * but are not themselves a visit.
- */
-export function nonSubresourceReferralPathCondition(): SQL {
+export function nonSubresourceReferralPathConditionFor(landingPathColumn: SQLiteColumn): SQL {
   return sql`
-    LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '/_next/static/%'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '/assets/%'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '/static/%'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '/favicon.%'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.avif'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.css'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.gif'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.ico'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.jpeg'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.jpg'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.js'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.map'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.mjs'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.otf'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.png'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.svg'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.webmanifest'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.woff'
-    AND LOWER(${aiReferralEventsHourly.landingPathNormalized}) NOT LIKE '%.woff2'
+    LOWER(${landingPathColumn}) NOT LIKE '/_next/static/%'
+    AND LOWER(${landingPathColumn}) NOT LIKE '/assets/%'
+    AND LOWER(${landingPathColumn}) NOT LIKE '/static/%'
+    AND LOWER(${landingPathColumn}) NOT LIKE '/favicon.%'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.avif'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.css'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.gif'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.ico'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.jpeg'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.jpg'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.js'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.map'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.mjs'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.otf'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.png'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.svg'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.webmanifest'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.woff'
+    AND LOWER(${landingPathColumn}) NOT LIKE '%.woff2'
   `
+}
+
+export function countableReferralConditionFor(landingPathColumn: SQLiteColumn, statusColumn: SQLiteColumn): SQL {
+  return and(nonSubresourceReferralPathConditionFor(landingPathColumn), referralLandedConditionFor(statusColumn))!
+}
+
+export function referralLandedCondition(): SQL {
+  return referralLandedConditionFor(aiReferralEventsHourly.status)
+}
+
+export function countableReferralCondition(): SQL {
+  return countableReferralConditionFor(aiReferralEventsHourly.landingPathNormalized, aiReferralEventsHourly.status)
+}
+
+export function nonSubresourceReferralPathCondition(): SQL {
+  return nonSubresourceReferralPathConditionFor(aiReferralEventsHourly.landingPathNormalized)
+}
+
+export function socialReferralLandedCondition(): SQL {
+  return referralLandedConditionFor(socialReferralEventsHourly.status)
+}
+
+export function countableSocialReferralCondition(): SQL {
+  return countableReferralConditionFor(socialReferralEventsHourly.landingPathNormalized, socialReferralEventsHourly.status)
 }

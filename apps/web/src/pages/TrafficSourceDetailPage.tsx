@@ -105,22 +105,24 @@ function formatRelative(iso: string | null): string {
 }
 
 const SERIES_ORDER: readonly SeriesKind[] = ['crawler', 'ai-user-fetch', 'ai-referral']
+const ALL_AI_SERIES_KIND = SERIES_ORDER.join(',')
 
 /**
  * Which event kinds to ASK THE SERVER for, given the series the user has on:
- * 'all' when every series is on (or none is), else exactly those kinds,
- * comma-separated in a fixed order.
+ * the explicit union of the three AI series when every series is on (or none
+ * is), else exactly those kinds, comma-separated in a fixed order.
  *
  * Exported for test: this one value decides whether a narrow series is
  * reachable at all. The events fetch is row-capped, so requesting 'all' returns
- * the most recent N rows across every series and the browser then filters them.
+ * the most recent N rows across every kind (including social-referral rows that
+ * this AI-traffic detail view does not chart) and the browser then filters them.
  * Where one series dominates, the others never make the cut and the table
  * reports an honest but misleading "no rows". That held for two series as much
  * as one: with the crawler off, 'all' still filled the cap with crawler rows.
  */
 export function trafficFetchKind(visibleSeries: ReadonlySet<SeriesKind>): string {
   const kinds = SERIES_ORDER.filter((kind) => visibleSeries.has(kind))
-  return kinds.length === 0 || kinds.length === SERIES_ORDER.length ? 'all' : kinds.join(',')
+  return kinds.length === 0 || kinds.length === SERIES_ORDER.length ? ALL_AI_SERIES_KIND : kinds.join(',')
 }
 
 export const BROWSER_AGENT_NON_PAGE_LABEL = 'browser agent non-page'
@@ -241,10 +243,11 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
   )
 
   const sourceQuery = useServerTrafficSource(projectName, sourceId)
-  // The chart, the series counts and the totals always cover every kind, so a
-  // hidden series keeps its count on its toggle.
+  // The chart, the series counts and the totals always cover the three AI
+  // series, so a hidden series keeps its count on its toggle without letting
+  // social-referral rows consume this view's event cap.
   const eventsQuery = useServerTrafficEvents(projectName, {
-    kind: 'all',
+    kind: ALL_AI_SERIES_KIND,
     sourceId,
     sinceMinutes: windowMinutes,
     limit: activeWindow.fetchLimit,
@@ -252,7 +255,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
   })
   // The rows follow what the chart shows: only the ticked series, and only the
   // clicked bar when there is one. Unscoped, the chart's own rows serve.
-  const rowsScoped = selectedKind !== 'all' || bucketRange !== null
+  const rowsScoped = selectedKind !== ALL_AI_SERIES_KIND || bucketRange !== null
   const rowsQuery = useServerTrafficEvents(
     projectName,
     {
@@ -282,6 +285,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
           case TrafficEventKinds.crawler: return visibleSeries.has('crawler')
           case TrafficEventKinds['ai-user-fetch']: return visibleSeries.has('ai-user-fetch')
           case TrafficEventKinds['ai-referral']: return visibleSeries.has('ai-referral')
+          case TrafficEventKinds['social-referral']: return false
         }
       }),
     [allEvents, visibleSeries],
@@ -908,6 +912,7 @@ function renderKindLabel(kind: TrafficEventEntry['kind']): string {
     case TrafficEventKinds.crawler: return 'Crawler'
     case TrafficEventKinds['ai-user-fetch']: return 'AI hit'
     case TrafficEventKinds['ai-referral']: return 'AI referral'
+    case TrafficEventKinds['social-referral']: return 'Social referral'
   }
 }
 
@@ -918,6 +923,8 @@ function renderIdentity(event: TrafficEventEntry): string {
       return event.botId
     case TrafficEventKinds['ai-referral']:
       return event.product
+    case TrafficEventKinds['social-referral']:
+      return event.platform
   }
 }
 
@@ -927,6 +934,7 @@ function renderEvidence(event: TrafficEventEntry): string {
     case TrafficEventKinds['ai-user-fetch']:
       return `${event.verificationStatus} · HTTP ${event.status}`
     case TrafficEventKinds['ai-referral']:
+    case TrafficEventKinds['social-referral']:
       return `${event.evidenceType} · ${event.sourceDomain}`
   }
 }

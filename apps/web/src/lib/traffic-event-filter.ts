@@ -59,6 +59,8 @@ export function identityOf(event: TrafficEventEntry): string {
       return event.botId
     case TrafficEventKinds['ai-referral']:
       return event.product
+    case TrafficEventKinds['social-referral']:
+      return event.platform
   }
 }
 
@@ -68,6 +70,7 @@ export function pathOf(event: TrafficEventEntry): string {
     case TrafficEventKinds['ai-user-fetch']:
       return event.pathNormalized
     case TrafficEventKinds['ai-referral']:
+    case TrafficEventKinds['social-referral']:
       return event.landingPathNormalized
   }
 }
@@ -84,6 +87,7 @@ export function verificationOf(event: TrafficEventEntry): string | null {
     case TrafficEventKinds['ai-user-fetch']:
       return event.verificationStatus
     case TrafficEventKinds['ai-referral']:
+    case TrafficEventKinds['social-referral']:
       return null
   }
 }

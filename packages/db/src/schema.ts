@@ -3303,6 +3303,42 @@ export const aiReferralEventsHourly = sqliteTable('ai_referral_events_hourly', {
   index('idx_ai_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
 ])
 
+export const socialReferralEventsHourly = sqliteTable('social_referral_events_hourly', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  sourceId: text('source_id').notNull().references(() => trafficSources.id, { onDelete: 'cascade' }),
+  tsHour: text('ts_hour').notNull(),
+  platform: text('platform').notNull(),
+  sourceDomain: text('source_domain').notNull(),
+  evidenceType: text('evidence_type').notNull(),
+  landingPathNormalized: text('landing_path_normalized').notNull(),
+  status: integer('status').notNull(),
+  sessionsOrHits: integer('sessions_or_hits').notNull().default(0),
+  /**
+   * Paid/organic splits the MEASURE, not the primary key, matching
+   * `ai_referral_events_hourly`. Unclassified arrivals remain the residual
+   * `sessions_or_hits - paid - organic` and are never folded into organic.
+   */
+  paidSessionsOrHits: integer('paid_sessions_or_hits').notNull().default(0),
+  organicSessionsOrHits: integer('organic_sessions_or_hits').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  primaryKey({
+    columns: [
+      table.projectId,
+      table.sourceId,
+      table.tsHour,
+      table.platform,
+      table.sourceDomain,
+      table.evidenceType,
+      table.landingPathNormalized,
+      table.status,
+    ],
+  }),
+  index('idx_social_referral_hourly_project_ts').on(table.projectId, table.tsHour),
+  index('idx_social_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
+])
+
 // Short-retention raw evidence for classifier debugging and replay.
 // Source writes plus a startup/daily global sweep enforce the 30-day ceiling.
 export const rawEventSamples = sqliteTable('raw_event_samples', {
@@ -3499,6 +3535,19 @@ export const aiReferralVisitors = sqliteTable('ai_referral_visitors', {
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.sourceId, table.visitorKey] }),
   index('idx_ai_referral_visitors_source_last').on(table.sourceId, table.lastArrivalAt),
+])
+
+export const socialReferralVisitors = sqliteTable('social_referral_visitors', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  sourceId: text('source_id').notNull().references(() => trafficSources.id, { onDelete: 'cascade' }),
+  visitorKey: text('visitor_key').notNull(),
+  /** Oldest first, at most 50, none older than the retention window. */
+  arrivals: text('arrivals', { mode: 'json' }).$type<StoredAiReferralArrival[]>().notNull().default([]),
+  lastArrivalAt: text('last_arrival_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.sourceId, table.visitorKey] }),
+  index('idx_social_referral_visitors_source_last').on(table.sourceId, table.lastArrivalAt),
 ])
 
 export const discoverySessions = sqliteTable('discovery_sessions', {
