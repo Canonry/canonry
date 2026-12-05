@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, lte } from 'drizzle-orm'
 import {
-  calendarMonthBounds, CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, gradedReportMonths,
+  calendarMonthBounds, CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, frozenSimpleQueryResolver, gradedReportMonths,
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION, parseStoredMeasurementPlanAnyVersion,
   reportMonthsForDoctor, RunKinds, RunStatuses, simpleMeasurementDefinitionSchema,
 } from '@canonry/canonry-contracts'
@@ -84,12 +84,15 @@ function inspectSweep(ctx: DoctorContext, run: StoredRun): { detail: Record<stri
       ? frozen.engines.map(engine => engine.provider)
       : project.providers.length > 0 ? project.providers : [...new Set(snapshots.map(snapshot => snapshot.provider))]
     const attribution = buildQueryAttribution(basket)
+    // A frozen run's answer fills the slot its own text froze: a case-variant
+    // merge moves the answer's id to the kept spelling but never its text.
+    const resolveFrozen = frozen ? frozenSimpleQueryResolver(frozen.queries) : null
     const expected = new Set(basket.flatMap(query => providers.map(provider => JSON.stringify([query.id, provider.trim().toLowerCase()]))))
     const answered = new Set<string>()
     for (const snapshot of snapshots) {
-      const query = resolveCurrentQuery(attribution, snapshot)
-      if (!query || (snapshot.answerMentioned === null && !snapshot.answerText)) continue
-      const key = JSON.stringify([query.id, snapshot.provider.trim().toLowerCase()])
+      const queryId = resolveFrozen ? resolveFrozen(snapshot)?.queryId : resolveCurrentQuery(attribution, snapshot)?.id
+      if (!queryId || (snapshot.answerMentioned === null && !snapshot.answerText)) continue
+      const key = JSON.stringify([queryId, snapshot.provider.trim().toLowerCase()])
       if (expected.has(key)) answered.add(key)
     }
     return {

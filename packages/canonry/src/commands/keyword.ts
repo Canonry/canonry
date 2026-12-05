@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { queryTextMatcher, uniqueQueryTexts, untrackedQueryTexts } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { readInputText } from '../cli-input.js'
@@ -10,41 +11,48 @@ function getClient() {
 
 export async function addKeywords(project: string, keywords: string[], format?: string): Promise<void> {
   const client = getClient()
+  // A phrase tracked before, in any spelling, or listed twice is not added
+  // again, so count only the ones the basket did not hold.
+  const tracked = (await client.listKeywords(project)).map(row => row.keyword)
   await client.appendKeywords(project, keywords)
+  const addedCount = untrackedQueryTexts(tracked, keywords).length
 
   if (isMachineFormat(format)) {
     printJson({
       project,
       keywords,
-      addedCount: keywords.length,
+      addedCount,
     })
     return
   }
 
-  console.log(`Added ${keywords.length} key phrase(s) to "${project}".`)
+  console.log(`Added ${addedCount} key phrase(s) to "${project}".`)
 }
 
 export async function replaceKeywords(project: string, keywords: string[], format?: string): Promise<void> {
   const client = getClient()
   await client.putKeywords(project, keywords)
+  // A replace stores each phrase once, trimmed, and drops a blank one.
+  const replacedCount = uniqueQueryTexts(keywords).length
 
   if (isMachineFormat(format)) {
     printJson({
       project,
       keywords,
-      replacedCount: keywords.length,
+      replacedCount,
     })
     return
   }
 
-  console.log(`Set ${keywords.length} key phrase(s) for "${project}".`)
+  console.log(`Set ${replacedCount} key phrase(s) for "${project}".`)
 }
 
 export async function removeKeywords(project: string, keywords: string[], format?: string): Promise<void> {
   const client = getClient()
-  const existing = await client.listKeywords(project) as Array<{ keyword: string }>
-  const existingSet = new Set(existing.map(k => k.keyword))
-  const removedKeywords = keywords.filter(k => existingSet.has(k))
+  // The server removes a phrase named in any spelling, so report each stored
+  // spelling it removes: "root canal" removes, and names, "Root canal".
+  const named = queryTextMatcher(keywords)
+  const removedKeywords = (await client.listKeywords(project)).map(row => row.keyword).filter(named)
   await client.deleteKeywords(project, keywords)
 
   if (isMachineFormat(format)) {
@@ -58,6 +66,7 @@ export async function removeKeywords(project: string, keywords: string[], format
   }
 
   console.log(`Removed ${removedKeywords.length} key phrase(s) from "${project}".`)
+  for (const keyword of removedKeywords) console.log(`  ${keyword}`)
 }
 
 export async function listKeywords(project: string, format?: string): Promise<void> {
@@ -125,19 +134,23 @@ export async function importKeywords(project: string, filePath: string, format?:
   }
 
   const client = getClient()
+  // The append skips a phrase the basket holds in any spelling, so count only
+  // the ones it did not hold.
+  const tracked = (await client.listKeywords(project)).map(row => row.keyword)
   await client.appendKeywords(project, keywords)
+  const importedCount = untrackedQueryTexts(tracked, keywords).length
 
   if (isMachineFormat(format)) {
     printJson({
       project,
       filePath,
       keywords,
-      importedCount: keywords.length,
+      importedCount,
     })
     return
   }
 
-  console.log(`Imported ${keywords.length} key phrase(s) to "${project}".`)
+  console.log(`Imported ${importedCount} key phrase(s) to "${project}".`)
 }
 
 export async function generateKeywords(
@@ -160,10 +173,14 @@ export async function generateKeywords(
     }
   }
 
+  let savedCount = 0
   if (saved) {
+    // The append skips a phrase the basket already holds, in any spelling.
+    const tracked = (await client.listKeywords(project)).map(row => row.keyword)
     await client.appendKeywords(project, result.keywords)
+    savedCount = untrackedQueryTexts(tracked, result.keywords).length
     if (!isMachineFormat(opts.format)) {
-      console.log(`\nSaved ${result.keywords.length} key phrase(s) to "${project}".`)
+      console.log(`\nSaved ${savedCount} key phrase(s) to "${project}".`)
     }
   }
 
@@ -174,7 +191,7 @@ export async function generateKeywords(
       keywords: result.keywords,
       generatedCount: result.keywords.length,
       saved,
-      savedCount: saved ? result.keywords.length : 0,
+      savedCount,
     })
   }
 }

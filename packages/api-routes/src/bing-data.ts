@@ -20,6 +20,7 @@ import {
   calendarDateRange,
   escapeLikePattern,
   linearTrend,
+  normalizeQueryText,
   providerError,
   quotaExceeded,
   roundRatio,
@@ -610,8 +611,14 @@ export async function bingDataRoutes(app: FastifyInstance, opts: BingDataRoutesO
       }
     }).sort((a, b) => (b.avgWeeklyImpressions ?? -1) - (a.avgWeeklyImpressions ?? -1) || a.query.localeCompare(b.query))
     const requested = request.query.query?.trim()
-    const history = requested
-      ? (byQuery.get(requested) ?? []).map((week) => ({ date: week.date, impressions: week.impressions, broadImpressions: week.broadImpressions }))
+    // Demand is stored under the spelling Bing was asked with. A tracked query
+    // answers to any spelling, as an add does, so a text with no rows of its
+    // own reads the rows of the tracked query it names.
+    const named = requested && !byQuery.has(requested)
+      ? tracked.find((row) => normalizeQueryText(row.query) === normalizeQueryText(requested))?.query ?? requested
+      : requested
+    const history = named
+      ? (byQuery.get(named) ?? []).map((week) => ({ date: week.date, impressions: week.impressions, broadImpressions: week.broadImpressions }))
       : []
     return { market, rows, history }
   })

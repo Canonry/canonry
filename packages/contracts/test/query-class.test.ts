@@ -112,7 +112,13 @@ describe('reportedQueryClasses', () => {
     ])
   })
 
-  it('matches the stored text exactly, so a differently cased request is not given another row\'s class', () => {
-    expect(reportedQueryClasses(['Acme Pricing'], rows)).toStrictEqual([{ query: 'Acme Pricing' }])
+  // A query that differs from a tracked one only in case or surrounding
+  // spaces is that query: it is not stored again, so the add reports the row
+  // it matched, with the spelling it is tracked under.
+  it('reads a request in another case or spacing as the tracked query, and names the tracked spelling', () => {
+    expect(reportedQueryClasses(['Acme Pricing', '  acme pricing  '], rows)).toStrictEqual([
+      { query: 'Acme Pricing', queryClass: 'branded', trackedAs: 'acme pricing' },
+    ])
+    expect(reportedQueryClasses(['acme pricing'], rows)).toStrictEqual([{ query: 'acme pricing', queryClass: 'branded' }])
   })
 })

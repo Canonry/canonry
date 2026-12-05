@@ -18,6 +18,7 @@ import {
   compileBrandAliases,
   countsAsMention,
   effectiveBrandNames,
+  frozenSimpleQueryResolver,
   isCitationStateMeasured,
   matcherMatchesText,
   measurementV2UsageEdgeKey,
@@ -422,13 +423,9 @@ function frozenSimpleRun(
     canonicalDomain: definition.identity.canonicalDomain,
     ownedDomains: definition.identity.ownedDomains,
   }))
-  const queriesById = new Map(definition.queries.map(query => [query.queryId, query]))
-  const queriesByText = new Map<string, SimpleMeasurementDefinition['queries'][number][]>()
-  for (const query of definition.queries) {
-    const matches = queriesByText.get(query.queryText) ?? []
-    matches.push(query)
-    queriesByText.set(query.queryText, matches)
-  }
+  // A deleted query detaches its answers' id and a case-variant merge moves
+  // it to the kept spelling, so an answer lands in the slot its own text froze.
+  const resolveQuery = frozenSimpleQueryResolver(definition.queries)
   const enginesByProvider = new Map(definition.engines.map(engine => [normalizedText(engine.provider), engine]))
   const competitors = definition.competitors === undefined
     ? null
@@ -448,15 +445,12 @@ function frozenSimpleRun(
     const provider = normalizedText(snapshot.provider)
     const engine = enginesByProvider.get(provider)
     if (!engine) throw new Error(`Frozen simple definition has no provider ${snapshot.provider} for stored snapshot ${snapshot.id}`)
-    const query = snapshot.queryId === null
-      ? (() => {
-          if (snapshot.queryText === null) throw new Error(`Frozen simple snapshot ${snapshot.id} has no query identity`)
-          const matches = queriesByText.get(snapshot.queryText) ?? []
-          if (matches.length !== 1) throw new Error(`Frozen simple snapshot ${snapshot.id} cannot uniquely resolve its query text`)
-          return matches[0]!
-        })()
-      : queriesById.get(snapshot.queryId)
-    if (!query) throw new Error(`Frozen simple definition has no query ${snapshot.queryId} for stored snapshot ${snapshot.id}`)
+    const query = resolveQuery(snapshot)
+    if (!query) {
+      if (snapshot.queryId !== null) throw new Error(`Frozen simple definition has no query ${snapshot.queryId} for stored snapshot ${snapshot.id}`)
+      if (snapshot.queryText === null) throw new Error(`Frozen simple snapshot ${snapshot.id} has no query identity`)
+      throw new Error(`Frozen simple snapshot ${snapshot.id} cannot uniquely resolve its query text`)
+    }
     if (snapshot.queryText !== query.queryText) {
       throw new Error(`Frozen simple query text is corrupt for stored snapshot ${snapshot.id}`)
     }

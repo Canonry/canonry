@@ -30,6 +30,28 @@ export function uniqueQueryTexts(texts: Iterable<string>): string[] {
 }
 
 /**
+ * The queries in `texts` that `tracked` does not hold in any spelling: the
+ * `uniqueQueryTexts` of `texts`, less each one whose `normalizeQueryText` key
+ * a tracked text shares. An append stores exactly these, so a count taken
+ * from it is the number of queries the append adds.
+ */
+export function untrackedQueryTexts(tracked: Iterable<string>, texts: Iterable<string>): string[] {
+  const trackedKeys = new Set<string>()
+  for (const text of tracked) trackedKeys.add(normalizeQueryText(text))
+  return uniqueQueryTexts(texts).filter(query => !trackedKeys.has(normalizeQueryText(query)))
+}
+
+/**
+ * Whether `texts` name a tracked text in any spelling: the test a remove
+ * applies to each stored query, so "root canal" removes "Root canal".
+ */
+export function queryTextMatcher(texts: Iterable<string>): (tracked: string) => boolean {
+  const keys = new Set<string>()
+  for (const text of texts) keys.add(normalizeQueryText(text))
+  return tracked => keys.has(normalizeQueryText(tracked))
+}
+
+/**
  * Selection and query-control text identity used by the api-routes
  * measurement readers and query tracking: compatibility-normalized (NFKC),
  * trimmed, internal whitespace collapsed, and lowercased with the `en`

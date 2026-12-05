@@ -25,6 +25,7 @@ import {
   runTriggerRequestSchema,
   noProvider,
   noQueries,
+  normalizeQueryText,
   unsupportedKind,
   runFillInProgress,
   runFillRefused,
@@ -163,17 +164,23 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
     // Validate that body.queries (if provided) is a subset of the project's
     // tracked queries. Untracked queries can't produce snapshots (no queries
     // row to FK against), so we reject up-front rather than silently dropping.
+    // A query is named in any spelling, as an add names it, and the run keeps
+    // the spelling it is tracked under, which the worker looks up exactly.
     let scopedQueries: string[] | null = null
     if (body.queries?.length) {
-      const tracked = new Set(trackedRows.map(r => r.query))
-      const missing = body.queries.filter(q => !tracked.has(q))
+      const trackedByKey = new Map<string, string>()
+      for (const row of trackedRows) {
+        const key = normalizeQueryText(row.query)
+        if (!trackedByKey.has(key)) trackedByKey.set(key, row.query)
+      }
+      const missing = body.queries.filter(q => !trackedByKey.has(normalizeQueryText(q)))
       if (missing.length) {
         throw validationError(`Queries not tracked on project "${project.name}": ${missing.join(', ')}`, {
           missing,
-          tracked: [...tracked],
+          tracked: trackedRows.map(r => r.query),
         })
       }
-      scopedQueries = body.queries
+      scopedQueries = [...new Set(body.queries.flatMap(q => trackedByKey.get(normalizeQueryText(q)) ?? []))]
     }
     const queriesColumn = scopedQueries ?? null
 

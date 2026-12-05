@@ -438,6 +438,24 @@ describe('Bing data routes', () => {
     expect(body.history.map((w) => w.date)).toEqual(['2026-10-18', '2026-10-25'])
   })
 
+  // A tracked query answers to any spelling, as an add does. Rows stored under
+  // the exact text asked for still win, so a row left under a spelling that
+  // merged away stays readable by that spelling, as the row list names it.
+  it('reads one query history by the tracked query named in another spelling', async () => {
+    db.insert(queries).values({ id: crypto.randomUUID(), projectId, query: 'Garage Heater', createdAt: '2026-01-01T00:00:00Z' }).run()
+    const base = { projectId, country: 'us', language: 'en-US', syncRunId: null, syncedAt: '2026-11-02T00:00:00Z' }
+    db.insert(bingKeywordDemand).values([
+      { ...base, id: crypto.randomUUID(), query: 'Garage Heater', date: '2026-10-25', impressions: 120, broadImpressions: 170 },
+      { ...base, id: crypto.randomUUID(), query: 'garage heater', date: '2026-10-11', impressions: 80, broadImpressions: 90 },
+    ]).run()
+    const history = async (text: string) => (await get(`/projects/test-project/bing/keyword-demand?query=${encodeURIComponent(text)}`))
+      .json<{ history: Array<{ date: string; impressions: number; broadImpressions: number }> }>().history
+    expect(await history('GARAGE HEATER')).toEqual([{ date: '2026-10-25', impressions: 120, broadImpressions: 170 }])
+    expect(await history(' Garage Heater ')).toEqual([{ date: '2026-10-25', impressions: 120, broadImpressions: 170 }])
+    expect(await history('garage heater')).toEqual([{ date: '2026-10-11', impressions: 80, broadImpressions: 90 }])
+    expect(await history('garage heaters')).toEqual([])
+  })
+
   describe('live reads', () => {
     it('reads pages for a query from Bing and maps the overloaded Query field', async () => {
       const calls = mockBing({ GetQueryPageStats: { body: fixture('GetQueryPageStats.json') } })
