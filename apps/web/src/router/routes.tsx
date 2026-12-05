@@ -99,6 +99,9 @@ type SearchParams = {
   seoShow?: string
   seoSort?: string
   seoQ?: string
+  /** Ranked searches position band and keyword-gap category deep links from Overview. */
+  seoBand?: string
+  seoGapKind?: string
   evidenceId?: string
   runStatus?: string
   runKind?: string
@@ -173,6 +176,8 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     seoShow: typeof search.seoShow === 'string' && search.seoShow ? search.seoShow : undefined,
     seoSort: typeof search.seoSort === 'string' && search.seoSort ? search.seoSort : undefined,
     seoQ: typeof search.seoQ === 'string' && search.seoQ ? search.seoQ : undefined,
+    seoBand: typeof search.seoBand === 'string' && search.seoBand ? search.seoBand : undefined,
+    seoGapKind: typeof search.seoGapKind === 'string' && search.seoGapKind ? search.seoGapKind : undefined,
     evidenceId: typeof search.evidenceId === 'string' ? search.evidenceId : undefined,
     runStatus: typeof search.runStatus === 'string' ? search.runStatus : undefined,
     runKind: typeof search.runKind === 'string' ? search.runKind : undefined,

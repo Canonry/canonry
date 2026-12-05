@@ -4,12 +4,12 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { ArrowRight, ChevronRight, History, Loader2, Plus, RefreshCw, X } from 'lucide-react'
 import {
   RatioUnits, RunKinds, SchedulableRunKinds, SeoAvailability, SeoCapabilities, SeoCompetitorSorts, SeoKeywordGapKinds, SeoKeywordGapSorts, SeoMarketRankingFilters, SeoMarketRankingGroupKinds, SeoMarketRankingOutcomes,
-  SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, SeoTrendKinds, TrendUnits,
+  SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, SeoTrendKinds, TrendUnits,
   compareText, formatCalendarDay, formatDate, formatIsoDateInTimeZone, formatZonedTimestamp, formatPercent, marketRankingBands,
-  SEO_TREND_DEFAULT_DAYS, SEO_TREND_METRICS_BY_KIND, seoCapabilitySchema, seoDatasetWithoutVendor, seoMarketRankingFilterSchema, seoMarketRankingSortSchema, seoProfileInputSchema, seoTrendDaysSchema, seoTrendMetricSchema,
+  SEO_TREND_DEFAULT_DAYS, SEO_TREND_METRICS_BY_KIND, seoCapabilitySchema, seoDatasetWithoutVendor, seoKeywordGapKindSchema, seoMarketRankingFilterSchema, seoMarketRankingSortSchema, seoProfileInputSchema, seoRankedKeywordBandSchema, seoTrendDaysSchema, seoTrendMetricSchema,
   type MarketRankingBand, type SeoCapability, type SeoCompetitor, type SeoCompetitorSort, type SeoContext, type SeoDevice, type SeoDomainIntelligence, type SeoKeywordGap, type SeoKeywordGapKind, type SeoKeywordGapSort, type SeoKeywordMetrics,
   type SeoMarketRankingCounts, type SeoMarketRankingFilter, type SeoMarketRankingGroup, type SeoMarketRankingRow, type SeoMarketRankingSort,
-  type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoProvenance, type SeoRankedKeyword,
+  type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoProvenance, type SeoRankedKeywordBand, type SeoRankedKeywordPage, type SeoRankedKeywordPreview, type SeoRankedKeywordRow, type SeoRankedKeywordSort,
   type SeoRun, type SeoRunStatus, type SeoSyncInput, type SeoTarget, type SeoTask, type SeoTrendDays, type SeoTrendMetric, type SeoTrends,
 } from '@canonry/canonry-contracts'
 import {
@@ -50,6 +50,7 @@ import {
 } from '../shared/ChartPrimitives.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { SourceLink } from '../shared/SourceLink.js'
 import { levelTrendChange, sharedLevelBasis, trendSpanLabel, TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 
@@ -247,7 +248,7 @@ export function SeoDataSection({ projectName }: { projectName: string }) {
   const selectProfile = (id: string, restoreFocus = false) => {
     if (restoreFocus) profileToFocus.current = id
     setEditor(null)
-    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoProfileId: id, seoRunId: undefined, seoView: undefined, seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined }) })
+    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoProfileId: id, seoRunId: undefined, seoView: undefined, seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoBand: undefined, seoGapKind: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined }) })
   }
   const canWrite = context.data?.access.canWrite === true && !isEmbed() && !isPublicDemo()
   const closeEditor = () => {
@@ -362,12 +363,14 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
   }
   const viewSavedData = (runId: string) => {
     setHistoryOpen(false)
-    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoRunId: runId, seoView: 'overview', seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined }) })
+    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoRunId: runId, seoView: 'overview', seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined, seoBand: undefined, seoGapKind: undefined, seoTrendDays: undefined, seoTrendMetric: undefined, seoTrendKeyword: undefined }) })
   }
-  const openView = (view: SeoView, focus = false) => {
+  const openView = (view: SeoView, focus = false, extra: { seoShow?: string; seoBand?: SeoRankedKeywordBand; seoGapKind?: SeoKeywordGapKind } = {}) => {
     if (focus) tabs.current?.querySelector<HTMLButtonElement>(`[data-seo-view="${view}"]`)?.focus()
     const clearMarket = view === SeoCapabilities['market-rankings'] ? {} : { seoRegion: undefined, seoMarket: undefined, seoShow: undefined, seoSort: undefined, seoQ: undefined }
-    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...clearMarket, seoView: view === 'overview' && !selectedRunId ? undefined : view }) })
+    const clearBand = view === SeoCapabilities['ranked-keywords'] ? {} : { seoBand: undefined }
+    const clearGap = view === SeoCapabilities['keyword-gaps'] ? {} : { seoGapKind: undefined }
+    void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...clearMarket, ...clearBand, ...clearGap, ...extra, seoView: view === 'overview' && !selectedRunId ? undefined : view }) })
   }
   const active = isActive(latest)
   const busy = intent.isPending || sync.isPending
@@ -425,6 +428,13 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
     }
   }
 
+  const trendDays = search.seoTrendDays ?? SEO_TREND_DEFAULT_DAYS
+  const showTrendRangeControl = !selectedRunId && selectedView === 'overview'
+    && overview.data?.evidenceRun?.capabilities.some(capability =>
+      capability === SeoCapabilities['domain-intelligence']
+      || capability === SeoCapabilities['market-rankings']
+      || capability === SeoCapabilities['ranked-keywords']) === true
+
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-t border-subtle pt-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-copy-13 text-secondary" aria-live="polite">
@@ -450,16 +460,33 @@ function SeoProfileWorkspace({ projectName, profile, context, selectedRunId, onL
     {!isPublicDemo() && scope && !scope.supported && <p role="status" className="text-copy-14 text-secondary">{scope.reason ?? 'This scope is not supported for domain data.'}</p>}
     {overview.isRefetchError && <ReadError error={overview.error} retry={() => { void overview.refetch() }} />}
     <div>
-      <nav ref={tabs} aria-label="SEO reports" className="flex min-w-0 flex-wrap gap-x-5 border-b border-subtle">
-        {views.map(item => {
-          const selected = selectedView === item || (selectedView === 'latest-rankings' && item === 'overview')
-          return <button key={item} data-seo-view={item} type="button" aria-pressed={selected} className={`min-h-11 shrink-0 border-b-2 whitespace-nowrap text-button-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 ${selected ? 'border-strong text-primary' : 'border-transparent text-secondary hover:text-primary'}`} onClick={() => openView(item)}>{SEO_VIEW_LABELS[item]}</button>
-        })}
-      </nav>
+      <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-subtle bg-bg/95 px-1 backdrop-blur-sm">
+        <nav ref={tabs} aria-label="SEO reports" className="flex min-w-0 flex-wrap gap-x-5">
+          {views.map(item => {
+            const selected = selectedView === item || (selectedView === 'latest-rankings' && item === 'overview')
+            return <button key={item} data-seo-view={item} type="button" aria-pressed={selected} className={`min-h-11 shrink-0 cursor-pointer border-b-2 whitespace-nowrap text-button-14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 ${selected ? 'border-strong text-primary' : 'border-transparent text-secondary hover:text-primary'}`} onClick={() => openView(item)}>{SEO_VIEW_LABELS[item]}</button>
+          })}
+        </nav>
+        {showTrendRangeControl && (
+          <div className="py-1.5">
+            <MetricsWindowPicker
+              windows={SEO_TREND_RANGE_TOKENS}
+              value={`${trendDays}d`}
+              onChange={token => {
+                const parsed = seoTrendDaysSchema.safeParse(Number(token.replace(/d$/, '')))
+                if (!parsed.success) return
+                void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, seoTrendDays: parsed.data }), replace: true, resetScroll: false })
+                trackUiFilterChange('window')
+              }}
+              label="SEO trend range"
+            />
+          </div>
+        )}
+      </div>
       {overview.isLoadingError ? <div className="pt-4"><ReadError error={overview.error} retry={() => { void overview.refetch() }} /></div>
-          : overview.isPending ? <p role="status" className="py-8 text-copy-14 text-secondary">Loading saved data…</p>
-            : selectedView === 'overview' || selectedView === 'latest-rankings' ? <SeoOverviewPanel projectName={projectName} profileId={profile.id} data={overview.data} active={active} canRun={canRun} nextRefresh={nextRefresh} snapshot={Boolean(selectedRunId) || selectedView === 'latest-rankings'} historical={Boolean(selectedRunId)} onOpen={view => openView(view, true)} />
-              : <SeoEvidence key={`${profile.id}:${selectedView}:${overview.data.evidenceRunId ?? 'empty'}`} projectName={projectName} profileId={profile.id} runId={overview.data.evidenceRunId} view={selectedView} active={active} nextRefresh={nextRefresh} />}
+        : overview.isPending ? <p role="status" className="py-8 text-copy-14 text-secondary">Loading saved data…</p>
+          : selectedView === 'overview' || selectedView === 'latest-rankings' ? <SeoOverviewPanel projectName={projectName} profileId={profile.id} data={overview.data} active={active} canRun={canRun} nextRefresh={nextRefresh} snapshot={Boolean(selectedRunId) || selectedView === 'latest-rankings'} historical={Boolean(selectedRunId)} onOpen={(view, extra) => openView(view, true, extra)} />
+            : <SeoEvidence key={`${profile.id}:${selectedView}:${overview.data.evidenceRunId ?? 'empty'}`} projectName={projectName} profileId={profile.id} runId={overview.data.evidenceRunId} view={selectedView} active={active} nextRefresh={nextRefresh} gapCounts={overview.data.keywordGapCounts} />}
     </div>
     <Drawer title="Refresh history" subtitle={profile.name} open={showingHistory} onClose={closeHistory} onCloseAutoFocus={event => {
       const trigger = historyTrigger.current
@@ -489,9 +516,15 @@ const PREVIEW_ROWS = 6
 const MONTH_LABEL = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 const SHORT_MONTH = new Intl.DateTimeFormat('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })
 const COMPACT_NUMBER = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
-const SEO_TREND_RANGES: ReadonlyArray<{ days: SeoTrendDays; label: string }> = [
-  { days: 180, label: '180 days' }, { days: 90, label: '90 days' }, { days: 30, label: '30 days' },
-]
+const SEO_TREND_RANGE_TOKENS = ['30d', '90d', '180d'] as const
+const RANK_BAND_TONES = ['bg-mono-100', 'bg-mono-500', 'bg-mono-600', 'bg-mono-700', 'bg-mono-800'] as const
+const RANKED_BAND_LABELS: Record<SeoRankedKeywordBand, string> = {
+  [SeoRankedKeywordBands['top-3']]: 'Top 3',
+  [SeoRankedKeywordBands['4-10']]: '4–10',
+  [SeoRankedKeywordBands['11-20']]: '11–20',
+  [SeoRankedKeywordBands['21-plus']]: '21+',
+}
+type SeoOpenExtra = { seoShow?: string; seoBand?: SeoRankedKeywordBand; seoGapKind?: SeoKeywordGapKind }
 const SEO_TREND_METRICS = {
   inTop10: { label: 'In the top 10' },
   organicKeywords: { label: 'Ranked searches' },
@@ -500,7 +533,7 @@ const SEO_TREND_METRICS = {
   rankOrganic: { label: 'Organic position', help: 'Ranks come from the searches returned in each saved refresh. A gap means this search had no position in that refresh’s saved results.' },
 } satisfies Record<SeoTrendMetric, { label: string; help?: string }>
 
-function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPending, selectionFailed, onRangeChange, onMetricChange, onKeywordChange, refreshing, onLatest }: {
+function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPending, selectionFailed, onMetricChange, onKeywordChange, refreshing, onLatest }: {
   projectName: string
   data: SeoTrends & { kind: NonNullable<SeoTrends['kind']> }
   days: SeoTrendDays
@@ -508,7 +541,6 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
   keyword?: string
   selectionPending: boolean
   selectionFailed: boolean
-  onRangeChange: (days: SeoTrendDays) => void
   onMetricChange: (metric: SeoTrendMetric) => void
   onKeywordChange: (keyword: string) => void
   refreshing: boolean
@@ -537,7 +569,13 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
   const defaultMetric = metrics.find(key => data.changes[key] != null) ?? metrics.find(key => data.points.some(point => point[key] != null)) ?? metrics[0]!
   const selected = metric && metrics.includes(metric) ? metric : defaultMetric
   const title = isMarket ? 'Google rankings over time' : isRanked ? 'Ranked search trends' : 'Organic search performance'
-  const scope = [data.target && targetLabel(data.target), 'Google', isMarket ? 'Market locations' : null, data.languageCode && languageLabel(data.languageCode)].filter(Boolean).join(' · ')
+  const scope = [
+    isMarket ? 'Tracked AI Visibility non-brand queries' : null,
+    data.target && targetLabel(data.target),
+    'Google',
+    isMarket ? 'Market locations' : null,
+    data.languageCode && languageLabel(data.languageCode),
+  ].filter(Boolean).join(' · ')
   const selectedKeyword = (selectionPending ? keyword ?? data.keyword : data.keyword) ?? ''
   const choices = data.rankedKeywords ?? []
   const includeSelectedKeyword = selectedKeyword !== '' && !choices.includes(selectedKeyword)
@@ -568,10 +606,6 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
   const noTrend = readings === 1
     ? days < SEO_TREND_DEFAULT_DAYS ? 'One saved reading in this range. Choose a longer range to see a trend.' : 'One saved reading in this range. Trends appear after another comparable refresh.'
     : days < SEO_TREND_DEFAULT_DAYS ? 'No comparable readings in this range. Choose a longer range.' : 'No comparable readings for this selection.'
-  const changeRange = (value: string) => {
-    const range = seoTrendDaysSchema.safeParse(Number(value))
-    if (range.success) onRangeChange(range.data)
-  }
 
   return <section aria-label={title} className="material-base min-w-0 px-4">
     <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-1 py-2 sm:py-3">
@@ -595,20 +629,388 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
       <TrendCard name={title} groups={[{ key: 'seo', figures, basis }]} selected={[selected]} onSelect={key => { const parsed = seoTrendMetricSchema.safeParse(key); if (parsed.success) onMetricChange(parsed.data) }}
         frame="none" cadence="refresh" compact instants chartHeight={180} minimumReadings={2} showChartData span={span} currentLabel={isRanked && data.keyword ? `“${data.keyword}”` : undefined} hideSpan basisInNotice refreshing={refreshing}
         emptyChartMessage={noTrend} notice={trendNotice}
-        controls={<>
-          <label className="flex items-center gap-2 text-label-13 text-secondary">Range
-            <select className={`${FIELD} min-w-28 sm:min-h-9`} aria-label="SEO trend range" aria-busy={refreshing} value={days} onChange={event => changeRange(event.target.value)}>
-              {SEO_TREND_RANGES.map(range => <option key={range.days} value={range.days}>{range.label}</option>)}
-            </select>
-          </label>
-          <Button variant="ghost" size="sm" onClick={onLatest}>Latest rankings<ArrowRight className="size-4" aria-hidden="true" /></Button>
-        </>} />
+        controls={<Button variant="ghost" size="sm" onClick={onLatest}>Latest rankings<ArrowRight className="size-4" aria-hidden="true" /></Button>} />
     </div>
   </section>
 }
 
+/** Monochrome proportional rank distribution bar. Segment widths come directly from raw API counts via CSS flex-grow (no UI division). */
+function RankDistributionBar({
+  segments,
+  ariaLabel,
+  onSelect,
+}: {
+  segments: ReadonlyArray<{ key: string; label: string; value: number; onClick?: () => void }>
+  ariaLabel: string
+  onSelect?: (key: string) => void
+}) {
+  const nonZero = segments.filter(segment => segment.value > 0)
+  if (nonZero.length === 0) return null
+  const summaryText = segments.map(segment => `${segment.label}: ${NUMBER.format(segment.value)}`).join(', ')
+  return (
+    <div
+      role="img"
+      aria-label={`${ariaLabel}: ${summaryText}`}
+      className="flex h-3 w-full overflow-hidden rounded-sm bg-surface-subtle"
+    >
+      {segments.map((segment, index) => {
+        if (segment.value <= 0) return null
+        const tone = RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]!
+        const clickable = Boolean(segment.onClick || onSelect)
+        const handleClick = segment.onClick ?? (onSelect ? () => onSelect(segment.key) : undefined)
+        return clickable ? (
+          <button
+            key={segment.key}
+            type="button"
+            tabIndex={-1}
+            title={`${segment.label}: ${NUMBER.format(segment.value)}`}
+            onClick={handleClick}
+            style={{ flexGrow: segment.value }}
+            className={`${tone} h-full min-w-[2px] cursor-pointer border-r border-bg last:border-r-0 transition-opacity hover:opacity-85`}
+          />
+        ) : (
+          <span
+            key={segment.key}
+            title={`${segment.label}: ${NUMBER.format(segment.value)}`}
+            style={{ flexGrow: segment.value }}
+            className={`${tone} h-full min-w-[2px] border-r border-bg last:border-r-0`}
+          />
+        )
+      })}
+    </div>
+  )
+}
+
+/** Flat, vertical current-rank distribution section for Overview (Domain SEO or Market rankings). */
+function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: (view: SeoView, extra?: SeoOpenExtra) => void }) {
+  const headingId = useId()
+  if (data.marketRankingSummary && data.marketRankingSummary.totals.queries > 0) {
+    const { totals, depth } = data.marketRankingSummary
+    const bands = marketRankingBands(depth, totals)
+    const segments = bands.map(band => ({
+      key: band.filter,
+      label: band.label,
+      value: totals[band.count],
+      onClick: () => onOpen(SeoCapabilities['market-rankings'], { seoShow: band.filter }),
+    }))
+    return (
+      <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <h3 id={headingId} className="text-heading-16 text-heading">Where your tracked queries rank</h3>
+            <InfoTooltip placement="bottom" text="Current Google organic positions for your tracked AI Visibility non-brand queries across all markets in this profile. Click any band to inspect those queries." />
+          </div>
+          <p className="text-copy-13 tabular-nums text-secondary">{marketRankingCoverage(totals)}</p>
+        </div>
+        <RankDistributionBar segments={segments} ariaLabel="Market rankings distribution" />
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-3 pt-1">
+          {bands.map((band, index) => (
+            <button
+              key={band.count}
+              type="button"
+              onClick={() => onOpen(SeoCapabilities['market-rankings'], { seoShow: band.filter })}
+              className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+            >
+              <span className="flex items-center gap-1.5 text-label-13 text-secondary group-hover:text-primary">
+                <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]}`} />
+                {band.label}
+              </span>
+              <span className="mt-1 block text-heading-20 tabular-nums text-heading group-hover:underline">{NUMBER.format(totals[band.count])}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => onOpen(SeoCapabilities['market-rankings'], { seoShow: SeoMarketRankingFilters['rival-ahead'] })}
+            className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 sm:border-l sm:border-subtle sm:pl-6"
+          >
+            <span className="flex items-center gap-1.5 text-label-13 text-secondary group-hover:text-primary">Rival ahead</span>
+            <span className={`mt-1 block text-heading-20 tabular-nums group-hover:underline ${totals.rivalAhead > 0 ? 'text-caution' : 'text-heading'}`}>
+              {NUMBER.format(totals.rivalAhead)}
+            </span>
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  const summary = data.summary
+  const hasDomainBands = hasSummaryRankBands(summary)
+  if (hasDomainBands && summary) {
+    const domainSegments: ReadonlyArray<{ key: string; label: string; value: number }> = [
+      ...(summary.top1 != null ? [{ key: 'top1', label: 'Position 1', value: summary.top1 }] : []),
+      ...(summary.top2To3 != null ? [{ key: 'top2To3', label: 'Positions 2–3', value: summary.top2To3 }] : []),
+      ...(summary.top4To10 != null ? [{ key: 'top4To10', label: 'Positions 4–10', value: summary.top4To10 }] : []),
+      ...(summary.top11To20 != null ? [{ key: 'top11To20', label: 'Positions 11–20', value: summary.top11To20 }] : []),
+      ...(summary.beyond20 != null ? [{ key: 'beyond20', label: 'Positions 21+', value: summary.beyond20 }] : []),
+    ]
+    if (domainSegments.some(segment => segment.value > 0)) {
+      return (
+        <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <h3 id={headingId} className="text-heading-16 text-heading">Current Google rank distribution</h3>
+              <InfoTooltip placement="bottom" text="Whole-domain Google rank totals reported by the SEO provider across all ranked searches in its database, independent of your AI Visibility tracked queries. The Searches you rank for list below holds the saved sample from this refresh." />
+            </div>
+            {summary.organicKeywords !== null && (
+              <p className="text-copy-13 tabular-nums text-secondary">{NUMBER.format(summary.organicKeywords)} ranked searches in SEO database</p>
+            )}
+          </div>
+          <RankDistributionBar segments={domainSegments} ariaLabel="Domain Google rank distribution" />
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-3 pt-1">
+            {domainSegments.map((segment, index) => (
+              <div key={segment.key}>
+                <span className="flex items-center gap-1.5 text-label-13 text-secondary">
+                  <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]}`} />
+                  {segment.label}
+                </span>
+                <span className="mt-1 block text-heading-20 tabular-nums text-heading">{NUMBER.format(segment.value)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )
+    }
+  }
+
+  const bands = data.rankedKeywordBands
+  if (bands && (bands.top3 + bands.pos4To10 + bands.pos11To20 + bands.pos21Plus) > 0) {
+    const rankedSegments: ReadonlyArray<{ key: SeoRankedKeywordBand; label: string; value: number }> = [
+      { key: SeoRankedKeywordBands['top-3'], label: 'Top 3', value: bands.top3 },
+      { key: SeoRankedKeywordBands['4-10'], label: 'Positions 4–10', value: bands.pos4To10 },
+      { key: SeoRankedKeywordBands['11-20'], label: 'Positions 11–20', value: bands.pos11To20 },
+      { key: SeoRankedKeywordBands['21-plus'], label: 'Positions 21+', value: bands.pos21Plus },
+    ]
+    return (
+      <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <h3 id={headingId} className="text-heading-16 text-heading">Saved search position bands</h3>
+            <InfoTooltip placement="bottom" text="Position bands across the saved Google searches returned for this refresh, independent of your AI Visibility tracked queries." />
+          </div>
+          <p className="text-copy-13 tabular-nums text-secondary">{NUMBER.format(data.rankedKeywordCount)} saved searches</p>
+        </div>
+        <RankDistributionBar
+          segments={rankedSegments.map(segment => ({
+            ...segment,
+            onClick: () => onOpen(SeoCapabilities['ranked-keywords'], { seoBand: segment.key }),
+          }))}
+          ariaLabel="Saved searches rank distribution"
+        />
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-3 pt-1">
+          {rankedSegments.map((segment, index) => (
+            <button
+              key={segment.key}
+              type="button"
+              onClick={() => onOpen(SeoCapabilities['ranked-keywords'], { seoBand: segment.key })}
+              className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+            >
+              <span className="flex items-center gap-1.5 text-label-13 text-secondary group-hover:text-primary">
+                <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]}`} />
+                {segment.label}
+              </span>
+              <span className="mt-1 block text-heading-20 tabular-nums text-heading group-hover:underline">{NUMBER.format(segment.value)}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+    )
+  }
+
+  return null
+}
+
+/** Whether whole-domain summary position counts are present and non-zero. */
+function hasSummaryRankBands(summary: SeoOverview['summary']): boolean {
+  if (!summary) return false
+  return [summary.top1, summary.top2To3, summary.top4To10, summary.top11To20, summary.beyond20].some(value => value != null && value > 0)
+}
+
+/** Overview preview of top ranked Google searches vs close-to-page-1 searches (positions 11–20), read directly from /seo/overview. */
+function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen: (view: SeoView, extra?: SeoOpenExtra) => void }) {
+  const headingId = useId()
+  const topRows = data.topRankedKeywords ?? []
+  const closeRows = data.closeToPage1Keywords ?? []
+  const [bucket, setBucket] = useState<'top10' | 'close'>(() => (topRows.length > 0 ? 'top10' : 'close'))
+  if (topRows.length === 0 && closeRows.length === 0) return null
+  const activeBucket = bucket === 'close' && closeRows.length === 0 ? 'top10' : bucket === 'top10' && topRows.length === 0 ? 'close' : bucket
+  const rows: SeoRankedKeywordPreview[] = activeBucket === 'top10' ? topRows : closeRows
+  const savedBands = data.rankedKeywordBands
+  const showSavedBandLinks = hasSummaryRankBands(data.summary)
+    && savedBands !== undefined
+    && (savedBands.top3 + savedBands.pos4To10 + savedBands.pos11To20 + savedBands.pos21Plus) > 0
+
+  return (
+    <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex items-center gap-1.5">
+            <h3 id={headingId} className="text-heading-16 text-heading">Searches you rank for</h3>
+            <InfoTooltip placement="bottom" text="Saved Google searches your domain ranks for in the SEO database from this refresh, independent of your AI Visibility tracked queries. Searches that also appear in your AI Visibility query basket are marked." />
+          </div>
+          <p className="text-copy-13 text-secondary">
+            Saved Google searches from this refresh (independent of your AI Visibility tracked queries).
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {topRows.length > 0 && closeRows.length > 0 && (
+            <div role="group" aria-label="Ranked search preview group" className="inline-flex rounded-md border border-default bg-surface p-0.5">
+              <button
+                type="button"
+                aria-pressed={activeBucket === 'top10'}
+                onClick={() => setBucket('top10')}
+                className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
+                  activeBucket === 'top10' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
+                }`}
+              >
+                Top ranked (1–10)
+              </button>
+              <button
+                type="button"
+                aria-pressed={activeBucket === 'close'}
+                onClick={() => setBucket('close')}
+                className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
+                  activeBucket === 'close' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
+                }`}
+              >
+                Close to page 1 (11–20)
+              </button>
+            </div>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onOpen(SeoCapabilities['ranked-keywords'], activeBucket === 'close' ? { seoBand: SeoRankedKeywordBands['11-20'] } : undefined)}
+          >
+            View all {NUMBER.format(data.rankedKeywordCount)} saved searches
+            <ArrowRight className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+
+      {showSavedBandLinks && savedBands && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-label-13">
+          <span className="text-secondary">Saved searches by position:</span>
+          {([
+            [SeoRankedKeywordBands['top-3'], 'Top 3', savedBands.top3],
+            [SeoRankedKeywordBands['4-10'], 'Positions 4–10', savedBands.pos4To10],
+            [SeoRankedKeywordBands['11-20'], 'Positions 11–20', savedBands.pos11To20],
+            [SeoRankedKeywordBands['21-plus'], 'Positions 21+', savedBands.pos21Plus],
+          ] as const).map(([band, label, count]) => (
+            <button
+              key={band}
+              type="button"
+              onClick={() => onOpen(SeoCapabilities['ranked-keywords'], { seoBand: band })}
+              className="cursor-pointer rounded-sm text-secondary tabular-nums hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+            >
+              {label} ({NUMBER.format(count)})
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="overflow-x-auto rounded-md border border-default">
+        <table className="w-full text-label-14" aria-label="Searches you rank for preview">
+          <thead className="bg-surface text-label-13 text-secondary">
+            <tr>
+              <th scope="col" className="px-4 py-2.5 text-left text-label-13-strong">Search</th>
+              <th scope="col" className={`${CELL} py-2.5 text-label-13-strong`}>Position</th>
+              <th scope="col" className={`${CELL} py-2.5 text-label-13-strong`}>Monthly searches</th>
+              <th scope="col" className={`${CELL} py-2.5 text-label-13-strong`}>Est. traffic</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-subtle">
+            {rows.map((row, index) => (
+              <tr key={`${row.keyword}:${row.url ?? ''}:${index}`}>
+                <th scope="row" className="min-w-56 px-4 py-2.5 text-left align-top text-label-14">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-primary">{row.keyword}</span>
+                    {row.trackedInAiVisibility && <ToneBadge tone="neutral">AI Visibility</ToneBadge>}
+                  </div>
+                  {row.url && (
+                    <p className="mt-0.5 text-copy-13 text-secondary">
+                      <MiddleTruncatedText value={row.url} />
+                    </p>
+                  )}
+                </th>
+                <td className={`${CELL} py-2.5`}><Value value={row.rankOrganic} /></td>
+                <td className={`${CELL} py-2.5`}><Value value={row.searchVolume} /></td>
+                <td className={`${CELL} py-2.5`}><Value value={row.estimatedTraffic} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+/** Flat vertical overview summary of organic competitors and 3-way keyword gaps. */
+function SeoOverviewGapSummary({ data, onOpen }: { data: SeoOverview; onOpen: (view: SeoView, extra?: SeoOpenExtra) => void }) {
+  const headingId = useId()
+  const counts = data.keywordGapCounts
+  if (data.competitorCount === 0 && data.keywordGapCount === 0) return null
+  return (
+    <section aria-labelledby={headingId} className="space-y-3 border-t border-subtle pt-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <h3 id={headingId} className="text-heading-16 text-heading">Competitors and search gaps</h3>
+          <InfoTooltip placement="bottom" text="Whole-domain organic comparisons from the saved refresh. Missing means the SEO database lists the search for a rival domain but not yours." />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {data.competitorCount > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => onOpen(SeoCapabilities['competitor-discovery'])}>
+              Organic competitors ({NUMBER.format(data.competitorCount)})
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Button>
+          )}
+          {data.keywordGapCount > 0 && (
+            <Button variant="ghost" size="sm" onClick={() => onOpen(SeoCapabilities['keyword-gaps'])}>
+              Search gaps ({NUMBER.format(data.keywordGapCount)})
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      </div>
+      {counts && data.keywordGapCount > 0 && (
+        <div className="flex flex-wrap items-start gap-x-8 gap-y-3">
+          <button
+            type="button"
+            onClick={() => onOpen(SeoCapabilities['keyword-gaps'], { seoGapKind: SeoKeywordGapKinds.missing })}
+            className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+          >
+            <span className="block text-label-13 text-secondary group-hover:text-primary">Missing</span>
+            <span className={`mt-1 block text-heading-20 tabular-nums group-hover:underline ${counts.missing > 0 ? 'text-caution' : 'text-heading'}`}>
+              {NUMBER.format(counts.missing)}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpen(SeoCapabilities['keyword-gaps'], { seoGapKind: SeoKeywordGapKinds.outranked })}
+            className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+          >
+            <span className="block text-label-13 text-secondary group-hover:text-primary">Competitor ahead</span>
+            <span className={`mt-1 block text-heading-20 tabular-nums group-hover:underline ${counts.outranked > 0 ? 'text-caution' : 'text-heading'}`}>
+              {NUMBER.format(counts.outranked)}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpen(SeoCapabilities['keyword-gaps'], { seoGapKind: SeoKeywordGapKinds.shared })}
+            className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+          >
+            <span className="block text-label-13 text-secondary group-hover:text-primary">You lead or tie</span>
+            <span className="mt-1 block text-heading-20 tabular-nums text-heading group-hover:underline">
+              {NUMBER.format(counts.shared)}
+            </span>
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}
+
 type SeoOverviewPanelProps = {
-  projectName: string; profileId: string; data: SeoOverview; active: boolean; canRun: boolean; nextRefresh: string | null; onOpen: (view: SeoView) => void; snapshot?: boolean; historical?: boolean;
+  projectName: string; profileId: string; data: SeoOverview; active: boolean; canRun: boolean; nextRefresh: string | null; onOpen: (view: SeoView, extra?: SeoOpenExtra) => void; snapshot?: boolean; historical?: boolean;
 }
 
 function SeoOverviewPanel({ snapshot = false, historical = false, ...props }: SeoOverviewPanelProps) {
@@ -655,14 +1057,16 @@ function SeoOverviewPanel({ snapshot = false, historical = false, ...props }: Se
   const setTrendSearch = (selection: { seoTrendDays?: SeoTrendDays; seoTrendMetric?: SeoTrendMetric; seoTrendKeyword?: string }) => {
     void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...selection }), replace: true, resetScroll: false })
   }
-  return <div className="space-y-3 pt-4">
+  return <div className="space-y-6 pt-4">
     <SeoTrendPanel projectName={projectName} data={{ ...trend, kind }} days={days} metric={metric} keyword={keyword}
       selectionPending={trends.isPlaceholderData || !trends.data} selectionFailed={trends.isError}
       refreshing={trends.isFetching} onLatest={() => onOpen('latest-rankings')}
-      onRangeChange={range => { setTrendSearch({ seoTrendDays: range }); trackUiFilterChange('window') }}
       onMetricChange={value => { setTrendSearch({ seoTrendMetric: value }); trackUiFilterChange('other') }}
       onKeywordChange={value => { setTrendSearch({ seoTrendKeyword: value || undefined }); trackUiFilterChange('other') }} />
     {trends.error && <ReadError error={trends.error} retry={() => { void trends.refetch() }} />}
+    <SeoOverviewDistribution data={data} onOpen={onOpen} />
+    <SeoOverviewRankedPreview data={data} onOpen={onOpen} />
+    <SeoOverviewGapSummary data={data} onOpen={onOpen} />
   </div>
 }
 
@@ -817,41 +1221,161 @@ function shortSearch(value: string): string {
   return value.length > 16 ? `${value.slice(0, 15)}…` : value
 }
 
-function SeoEvidence({ projectName, profileId, runId, view, active, nextRefresh }: { projectName: string; profileId: string; runId: string | null; view: SeoCapability; active: boolean; nextRefresh: string | null }) {
+function SeoEvidence({ projectName, profileId, runId, view, active, nextRefresh, gapCounts }: { projectName: string; profileId: string; runId: string | null; view: SeoCapability; active: boolean; nextRefresh: string | null; gapCounts?: SeoOverview['keywordGapCounts'] }) {
   if (view === SeoCapabilities['market-rankings']) {
     return runId
       ? <MarketRankingsView projectName={projectName} profileId={profileId} runId={runId} active={active} />
       : <EmptyEvidence title="No market rankings yet">{nextRefresh ? `First refresh ${nextRefresh}` : 'Refresh this profile to rank its tracked queries in each market.'}</EmptyEvidence>
   }
-  return <SeoEvidenceTable projectName={projectName} profileId={profileId} runId={runId} view={view} active={active} />
+  return <SeoEvidenceTable projectName={projectName} profileId={profileId} runId={runId} view={view} active={active} gapCounts={gapCounts} />
 }
 
-function SeoEvidenceTable({ projectName, profileId, runId, view, active }: { projectName: string; profileId: string; runId: string | null; view: Exclude<SeoCapability, 'market-rankings'>; active: boolean }) {
+function SeoEvidenceTable({ projectName, profileId, runId, view, active, gapCounts }: { projectName: string; profileId: string; runId: string | null; view: Exclude<SeoCapability, 'market-rankings'>; active: boolean; gapCounts?: SeoOverview['keywordGapCounts'] }) {
+  const search = useSearch({ strict: false }) as { seoBand?: string; seoGapKind?: string }
   const [page, setPage] = useState(1)
-  const [gapKind, setGapKind] = useState<SeoKeywordGapKind | ''>('')
+  const [gapKind, setGapKind] = useState<SeoKeywordGapKind | ''>(() => seoKeywordGapKindSchema.safeParse(search.seoGapKind).data ?? '')
+  const [gapSearchInput, setGapSearchInput] = useState('')
+  const gapQ = useSettledText(gapSearchInput).trim().slice(0, 200)
   const [competitorSort, setCompetitorSort] = useState<SeoCompetitorSort>()
   const [gapSort, setGapSort] = useState<SeoKeywordGapSort>()
+  const [rankedBand, setRankedBand] = useState<SeoRankedKeywordBand | ''>(() => seoRankedKeywordBandSchema.safeParse(search.seoBand).data ?? '')
+  const [rankedSort, setRankedSort] = useState<SeoRankedKeywordSort>()
+  const [rankedSearchInput, setRankedSearchInput] = useState('')
+  const rankedQ = useSettledText(rankedSearchInput).trim().slice(0, 200)
+  const [rankedViewMode, setRankedViewMode] = useState<'searches' | 'pages'>('searches')
   const args = { client: heyClient, path: { name: projectName }, query: { profileId, runId: runId ?? undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE } }
-  const ranked = useQuery({ ...getApiV1ProjectsByNameSeoRankedKeywordsOptions(args), enabled: Boolean(runId) && view === SeoCapabilities['ranked-keywords'] })
+  const rankedQuery = {
+    ...args.query,
+    ...(rankedQ ? { q: rankedQ } : {}),
+    ...(rankedBand ? { band: rankedBand } : {}),
+    ...(rankedSort ? { sort: rankedSort } : {}),
+    ...(rankedViewMode === 'pages' ? { includePages: true } : {}),
+  }
+  const ranked = useQuery({ ...getApiV1ProjectsByNameSeoRankedKeywordsOptions({ ...args, query: rankedQuery }), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['ranked-keywords'] })
   const keywords = useQuery({ ...getApiV1ProjectsByNameSeoKeywordMetricsOptions(args), enabled: Boolean(runId) && view === SeoCapabilities['keyword-metrics'] })
   const domains = useQuery({ ...getApiV1ProjectsByNameSeoDomainIntelligenceOptions(args), enabled: Boolean(runId) && view === SeoCapabilities['domain-intelligence'] })
   const competitors = useQuery({ ...getApiV1ProjectsByNameSeoCompetitorsOptions({ ...args, query: { ...args.query, sort: competitorSort } }), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['competitor-discovery'] })
-  const gaps = useQuery({ ...getApiV1ProjectsByNameSeoKeywordGapsOptions({ ...args, query: { ...args.query, kind: gapKind || undefined, sort: gapSort } }), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['keyword-gaps'] })
+  const gaps = useQuery({ ...getApiV1ProjectsByNameSeoKeywordGapsOptions({ ...args, query: { ...args.query, ...(gapKind ? { kind: gapKind } : {}), ...(gapQ ? { q: gapQ } : {}), ...(gapSort ? { sort: gapSort } : {}) } }), placeholderData: keepPreviousData, enabled: Boolean(runId) && view === SeoCapabilities['keyword-gaps'] })
   const selected = view === SeoCapabilities['ranked-keywords'] ? ranked : view === SeoCapabilities['keyword-metrics'] ? keywords
     : view === SeoCapabilities['competitor-discovery'] ? competitors : view === SeoCapabilities['keyword-gaps'] ? gaps : domains
   if (!runId) return <EmptyEvidence title="No saved data yet">Refresh this profile to collect {CAPABILITY_LABELS[view].toLowerCase()} for its saved scope.</EmptyEvidence>
+  const hasRankedFilter = Boolean(rankedBand || rankedQ)
+  const hasGapFilter = Boolean(gapKind || gapQ)
+  const bandCounts = ranked.data?.bandCounts
+  const rankedPages = ranked.data?.pages ?? []
   return <div className="space-y-3 pt-4">
-    {view === SeoCapabilities['keyword-gaps'] && <div className="flex items-center gap-3">
-      <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-label-14"><span>Comparison</span><select className={`${FIELD} w-auto max-w-full`} value={gapKind} onChange={event => { setGapKind(event.target.value as SeoKeywordGapKind | ''); setPage(1) }}><option value="">All comparisons</option><option value={SeoKeywordGapKinds.missing}>Missing</option><option value={SeoKeywordGapKinds.shared}>Shared</option><option value={SeoKeywordGapKinds.outranked}>Competitor ahead</option></select></label>
+    {view === SeoCapabilities['ranked-keywords'] && (
+      <div className="space-y-3">
+        <p className="flex flex-wrap items-center gap-1.5 text-copy-13 text-secondary">
+          Google searches your domain ranks for in the SEO database, independent of your AI Visibility tracked queries.
+          <InfoTooltip placement="bottom" text="This dataset comes from the SEO provider's organic search database for your domain and locale. Searches that also appear in your AI Visibility query basket are marked AI Visibility." />
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="group" aria-label="Ranked searches view" className="inline-flex rounded-md border border-default bg-surface p-0.5">
+            <button
+              type="button"
+              aria-pressed={rankedViewMode === 'searches'}
+              onClick={() => setRankedViewMode('searches')}
+              className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
+                rankedViewMode === 'searches' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
+              }`}
+            >
+              By search
+            </button>
+            <button
+              type="button"
+              aria-pressed={rankedViewMode === 'pages'}
+              onClick={() => setRankedViewMode('pages')}
+              className={`cursor-pointer rounded-sm px-2.5 py-1 text-label-13 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
+                rankedViewMode === 'pages' ? 'bg-bg text-primary' : 'text-secondary hover:text-primary'
+              }`}
+            >
+              By page
+            </button>
+          </div>
+          <label className="flex min-w-0 items-center gap-2 text-label-13 text-secondary">
+            <span>Position</span>
+            <select
+              aria-label="Position band"
+              className={`${FIELD} w-auto max-w-full sm:min-h-9`}
+              value={rankedBand}
+              onChange={event => { setRankedBand(event.target.value as SeoRankedKeywordBand | ''); setPage(1) }}
+            >
+              <option value="">All positions</option>
+              <option value={SeoRankedKeywordBands['top-3']}>{RANKED_BAND_LABELS['top-3']}{bandCounts ? ` (${NUMBER.format(bandCounts.top3)})` : ''}</option>
+              <option value={SeoRankedKeywordBands['4-10']}>{RANKED_BAND_LABELS['4-10']}{bandCounts ? ` (${NUMBER.format(bandCounts.pos4To10)})` : ''}</option>
+              <option value={SeoRankedKeywordBands['11-20']}>{RANKED_BAND_LABELS['11-20']}{bandCounts ? ` (${NUMBER.format(bandCounts.pos11To20)})` : ''}</option>
+              <option value={SeoRankedKeywordBands['21-plus']}>{RANKED_BAND_LABELS['21-plus']}{bandCounts ? ` (${NUMBER.format(bandCounts.pos21Plus)})` : ''}</option>
+            </select>
+          </label>
+          <DataTableSearch
+            value={rankedSearchInput}
+            onChange={value => { setRankedSearchInput(value); setPage(1) }}
+            label="Find a search or URL"
+            placeholder="Find a search or URL"
+            className="min-w-48 flex-1 sm:max-w-xs [&_input]:h-11"
+          />
+        </div>
+      </div>
+    )}
+    {view === SeoCapabilities['keyword-gaps'] && <div className="flex flex-wrap items-center gap-3">
+      <label className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-label-14"><span>Comparison</span><select className={`${FIELD} w-auto max-w-full`} value={gapKind} onChange={event => { setGapKind(event.target.value as SeoKeywordGapKind | ''); setPage(1) }}>
+        <option value="">All comparisons</option>
+        <option value={SeoKeywordGapKinds.missing}>Missing{gapCounts && !gapQ ? ` (${NUMBER.format(gapCounts.missing)})` : ''}</option>
+        <option value={SeoKeywordGapKinds.shared}>Shared</option>
+        <option value={SeoKeywordGapKinds.outranked}>Competitor ahead{gapCounts && !gapQ ? ` (${NUMBER.format(gapCounts.outranked)})` : ''}</option>
+      </select></label>
+      <DataTableSearch
+        value={gapSearchInput}
+        onChange={value => { setGapSearchInput(value); setPage(1) }}
+        label="Find a search or competitor"
+        placeholder="Find a search or competitor"
+        className="min-w-48 flex-1 sm:max-w-xs [&_input]:h-11"
+      />
       <InfoTooltip placement="bottom" text="Missing: the source lists the search for the competitor but not your domain. Shared includes searches where the competitor ranks higher. These are bounded observations from the source’s organic search database, not a live check of every Google result." />
     </div>}
     {view === SeoCapabilities['competitor-discovery'] && <p className="flex items-center gap-1.5 text-label-13 text-secondary">Domains sharing organic searches<InfoTooltip text="Discovery uses this profile’s whole domains, location and language. Suggested domains are not automatically added to tracked competitors. Counts describe the source’s database; the table is limited to this refresh’s saved results." /></p>}
     {selected.error ? <ReadError error={selected.error} retry={() => { void selected.refetch() }} />
       : !selected.data ? <p role="status" className="py-8 text-label-14 text-secondary">Loading {CAPABILITY_LABELS[view].toLowerCase()}…</p>
-        : selected.data.items.length === 0 ? <EmptyEvidence title={active ? 'Refresh in progress' : gapKind ? 'No matching comparisons' : 'No results returned'}>{active ? 'This profile is collecting data.' : gapKind ? 'Choose another comparison filter to see the remaining saved results.' : 'The source did not return records for this scope. Review the refresh in Refresh history.'}</EmptyEvidence>
+        : view === SeoCapabilities['ranked-keywords'] && rankedViewMode === 'pages' ? (
+          rankedPages.length === 0 ? (
+            <EmptyEvidence title={hasRankedFilter ? 'No matching pages' : active ? 'Refresh in progress' : 'No results returned'} action={hasRankedFilter ? <Button variant="secondary" onClick={() => { setRankedBand(''); setRankedSearchInput(''); setPage(1) }}>Clear filters</Button> : undefined}>
+              {hasRankedFilter ? 'Clear the position or search filter to see all ranking pages.' : active ? 'This profile is collecting data.' : 'The source did not return records for this scope.'}
+            </EmptyEvidence>
+          ) : (
+            <div className="space-y-2">
+              <div className={`relative overflow-x-auto material-base ${selected.isPlaceholderData ? 'opacity-60' : ''}`} role="region" aria-label="Ranked searches by page" aria-busy={selected.isFetching} tabIndex={0}>
+                <RankedPagesTable
+                  pages={rankedPages}
+                  onSelectPage={url => {
+                    if (!url) return
+                    setRankedViewMode('searches')
+                    setRankedSearchInput(url)
+                    setPage(1)
+                  }}
+                />
+              </div>
+              {ranked.data?.totalPages !== undefined && ranked.data.totalPages > rankedPages.length && (
+                <p className="text-copy-13 text-secondary">Showing top {NUMBER.format(rankedPages.length)} of {NUMBER.format(ranked.data.totalPages)} ranking pages.</p>
+              )}
+            </div>
+          )
+        )
+        : selected.data.items.length === 0 ? (
+          <EmptyEvidence
+            title={active ? 'Refresh in progress' : view === SeoCapabilities['keyword-gaps'] && hasGapFilter ? 'No matching comparisons' : view === SeoCapabilities['ranked-keywords'] && hasRankedFilter ? 'No matching searches' : 'No results returned'}
+            action={view === SeoCapabilities['ranked-keywords'] && hasRankedFilter
+              ? <Button variant="secondary" onClick={() => { setRankedBand(''); setRankedSearchInput(''); setPage(1) }}>Clear filters</Button>
+              : view === SeoCapabilities['keyword-gaps'] && hasGapFilter
+                ? <Button variant="secondary" onClick={() => { setGapKind(''); setGapSearchInput(''); setPage(1) }}>Clear filters</Button>
+                : undefined}
+          >
+            {active ? 'This profile is collecting data.' : view === SeoCapabilities['keyword-gaps'] && hasGapFilter ? 'Choose another comparison filter to see the remaining saved results.' : view === SeoCapabilities['ranked-keywords'] && hasRankedFilter ? 'Try another position band or clear the search filter.' : 'The source did not return records for this scope. Review the refresh in Refresh history.'}
+          </EmptyEvidence>
+        )
           : <>
-      <div className="relative overflow-x-auto material-base" role="region" aria-label={`${CAPABILITY_LABELS[view]} table`} aria-busy={selected.isFetching} tabIndex={0}>
-      {view === SeoCapabilities['ranked-keywords'] && ranked.data && <RankedTable rows={ranked.data.items} />}
+      <div className={`relative overflow-x-auto material-base ${selected.isPlaceholderData ? 'opacity-60' : ''}`} role="region" aria-label={`${CAPABILITY_LABELS[view]} table`} aria-busy={selected.isFetching} tabIndex={0}>
+      {view === SeoCapabilities['ranked-keywords'] && ranked.data && <RankedTable rows={ranked.data.items} sort={rankedSort} onSort={sort => { setRankedSort(sort); setPage(1) }} />}
       {view === SeoCapabilities['keyword-metrics'] && keywords.data && <KeywordTable rows={keywords.data.items} />}
       {view === SeoCapabilities['domain-intelligence'] && domains.data && <DomainTable rows={domains.data.items} />}
       {view === SeoCapabilities['competitor-discovery'] && competitors.data && <CompetitorTable rows={competitors.data.items} sort={competitorSort} onSort={sort => { setCompetitorSort(sort); setPage(1) }} />}
@@ -866,7 +1390,7 @@ function RankGap({ value }: { value: number | null }) {
   return value === null ? <Value value={null} /> : <>{value > 0 ? '+' : ''}{NUMBER.format(value)}</>
 }
 
-function EvidenceSortHeader<T extends SeoCompetitorSort | SeoKeywordGapSort>({ label, sort, ascending, descending, align = 'right', onSort, help }: { label: string; sort: T | undefined; ascending: T; descending: T; align?: 'left' | 'right'; onSort: (sort: T) => void; help?: string }) {
+function EvidenceSortHeader<T extends SeoCompetitorSort | SeoKeywordGapSort | SeoRankedKeywordSort>({ label, sort, ascending, descending, align = 'right', onSort, help }: { label: string; sort: T | undefined; ascending: T; descending: T; align?: 'left' | 'right'; onSort: (sort: T) => void; help?: string }) {
   return <SortHeader label={label} align={align} sorted={sort === ascending ? 'ascending' : sort === descending ? 'descending' : null} onSort={() => onSort(sort === ascending ? descending : ascending)} help={help} showUnsorted />
 }
 
@@ -901,12 +1425,58 @@ function KeywordGapTable({ rows, sort, onSort }: { rows: SeoKeywordGap[]; sort: 
   </tr>)}</tbody></table>
 }
 
-function RankedTable({ rows }: { rows: SeoRankedKeyword[] }) {
-  return <table className="w-full text-label-14"><caption className="sr-only">Searches you rank for, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr><th className="px-4 py-3 text-left text-label-13-strong">Search</th><th className={`${CELL} text-label-13-strong`}>Position</th><th className={`${CELL} text-label-13-strong`}>Monthly searches</th><th className={`${CELL} text-label-13-strong`}>Est. traffic</th><th className={`${CELL} text-label-13-strong`}>Difficulty /100</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.keyword}:${index}`}>
-    <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.keyword}</p><p className="mt-1 text-copy-13 text-secondary"><MiddleTruncatedText value={row.url ?? row.target.value} /></p></th>
+function RankedTable({ rows, sort, onSort }: { rows: SeoRankedKeywordRow[]; sort: SeoRankedKeywordSort | undefined; onSort: (sort: SeoRankedKeywordSort) => void }) {
+  return <table className="w-full text-label-14"><caption className="sr-only">Searches you rank for, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
+    <EvidenceSortHeader label="Search" align="left" sort={sort} ascending={SeoRankedKeywordSorts.keyword} descending={SeoRankedKeywordSorts['-keyword']} onSort={onSort} />
+    <EvidenceSortHeader label="Position" sort={sort} ascending={SeoRankedKeywordSorts.rank} descending={SeoRankedKeywordSorts['-rank']} onSort={onSort} />
+    <EvidenceSortHeader label="Monthly searches" sort={sort} ascending={SeoRankedKeywordSorts.volume} descending={SeoRankedKeywordSorts['-volume']} onSort={onSort} />
+    <EvidenceSortHeader label="Est. traffic" sort={sort} ascending={SeoRankedKeywordSorts.traffic} descending={SeoRankedKeywordSorts['-traffic']} onSort={onSort} />
+    <EvidenceSortHeader label="Difficulty /100" sort={sort} ascending={SeoRankedKeywordSorts.difficulty} descending={SeoRankedKeywordSorts['-difficulty']} onSort={onSort} />
+    <th className="px-4"><span className="sr-only">Evidence</span></th>
+  </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.keyword}:${index}`}>
+    <th scope="row" className={ROW_HEADER}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-primary">{row.keyword}</span>
+        {row.trackedInAiVisibility && <ToneBadge tone="neutral">AI Visibility</ToneBadge>}
+      </div>
+      <p className="mt-1 text-copy-13 text-secondary"><MiddleTruncatedText value={row.url ?? row.target.value} /></p>
+    </th>
     <td className={CELL}><Value value={row.rankOrganic} /></td><td className={CELL}><Value value={row.searchVolume} /></td><td className={CELL}><Value value={row.estimatedTraffic} /></td><td className={CELL}><Value value={row.keywordDifficulty} /></td>
     <td className="px-4 align-top"><EvidenceDetails label={row.keyword} source={row.provenance}><p className="break-all">{row.url ?? 'Ranking URL not supplied'}</p><p>Target: {row.target.value} · {row.target.includeSubdomains ? 'includes subdomains' : 'exact host'}</p><p>{PAGE_POSITION}: <Value value={row.rankAbsolute} /></p><p>CPC: <Value value={row.cpcUsd} currency /></p><p>Results page features: {row.serpFeatures.length ? row.serpFeatures.map(feature => feature.replaceAll('_', ' ')).join(', ') : 'Not supplied'}</p></EvidenceDetails></td>
   </tr>)}</tbody></table>
+}
+
+function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage[]; onSelectPage: (url: string | null) => void }) {
+  return <table className="w-full text-label-14"><caption className="sr-only">Ranking pages grouped from saved searches</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
+    <th scope="col" className="px-4 py-3 text-left text-label-13-strong">Ranking page</th>
+    <th scope="col" className={`${CELL} text-label-13-strong`}>Searches</th>
+    <th scope="col" className={`${CELL} text-label-13-strong`}>Top 3</th>
+    <th scope="col" className={`${CELL} text-label-13-strong`}>Top 10</th>
+    <th scope="col" className={`${CELL} text-label-13-strong`}>Best position</th>
+    <th scope="col" className={`${CELL} text-label-13-strong`}>Est. traffic</th>
+  </tr></thead><tbody className="divide-y divide-subtle">{pages.map((page, index) => (
+    <tr key={`${page.url ?? 'no-url'}:${index}`} className={page.url ? 'hover:bg-surface-hover' : undefined}>
+      <th scope="row" className={ROW_HEADER}>
+        {page.url ? (
+          <button
+            type="button"
+            onClick={() => onSelectPage(page.url)}
+            className="cursor-pointer rounded-sm text-left text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+          >
+            <MiddleTruncatedText value={page.url} />
+          </button>
+        ) : (
+          <span className="text-secondary">URL not supplied</span>
+        )}
+        <p className="mt-1 text-copy-13 text-secondary">Top search: {page.topKeyword}</p>
+      </th>
+      <td className={CELL}>{NUMBER.format(page.keywordCount)}</td>
+      <td className={CELL}>{NUMBER.format(page.top3Count)}</td>
+      <td className={CELL}>{NUMBER.format(page.top10Count)}</td>
+      <td className={CELL}><Value value={page.bestRank} /></td>
+      <td className={CELL}><Value value={page.totalEstimatedTraffic} /></td>
+    </tr>
+  ))}</tbody></table>
 }
 
 function KeywordTable({ rows }: { rows: SeoKeywordMetrics[] }) {
@@ -1037,9 +1607,21 @@ function MarketRankingsView({ projectName, profileId, runId, active }: { project
     {trail}
     <section aria-labelledby={figuresHeading} className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h3 id={figuresHeading} className="text-heading-16 text-heading">Google rank</h3>
+        <div className="space-y-0.5">
+          <h3 id={figuresHeading} className="text-heading-16 text-heading">Google rank</h3>
+          <p className="text-copy-13 text-secondary">Tracked non-brand AI Visibility queries searched on Google from each market’s location.</p>
+        </div>
         <p className="text-copy-13 tabular-nums text-secondary">{marketRankingCoverage(totals)}</p>
       </div>
+      <RankDistributionBar
+        segments={bands.map(band => ({
+          key: band.filter,
+          label: band.label,
+          value: totals[band.count],
+          onClick: () => setInvestigation({ seoShow: band.filter }),
+        }))}
+        ariaLabel="Google rank distribution"
+      />
       <dl className={`grid grid-cols-2 gap-5 border-b border-subtle pb-5 ${TILE_COLUMNS[bands.length + 1] ?? 'sm:grid-cols-5'}`}>
         {bands.map(band => <RankTile key={band.count} label={band.label} help={bandHelp(band, depth)} value={totals[band.count]} />)}
         {/* Set apart: it overlaps the rank figures rather than adding to them. */}

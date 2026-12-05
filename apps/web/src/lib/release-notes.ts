@@ -34,6 +34,17 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.135.0',
+    // Every dashboard shows Activity and SEO, hosted and read-only views included.
+    highlights: () => [{
+      title: 'Sticky Activity date bar and unified Landing pages',
+      text: 'The Activity date bar now stays in view as you scroll, and Top landing pages is now Landing pages with tabs for All traffic, AI visitors, Google organic search and AI crawlers. Click a channel figure to jump to its pages, or expand a page to inspect its traffic sources.',
+    }, {
+      title: 'Clearer SEO rank progress and query views',
+      text: 'SEO Overview now shows your Google rank distribution, saved searches and search gaps together, and marks saved searches that overlap with your AI Visibility tracked queries. Filter Searches you rank for by position band, search text or landing page.',
+    }],
+  },
+  {
     version: '7.128.0',
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
       title: 'Sign in with a one-time setup link',

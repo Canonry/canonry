@@ -310,13 +310,14 @@ test('puts the GA4 overview first, then AI traffic history, and loads GA4 withou
   renderActivitySection()
 
   await screen.findByText(ACTIVITY_COPY.aiChartLabel, { selector: 'summary > span' })
-  // One period control, on the first traffic section's heading, above every panel it drives.
-  const trafficPeriod = within(sectionByHeading('Site traffic')).getByRole('group', { name: 'Traffic time period' })
+  // One period control, in the sticky period bar above Site traffic and every panel it drives.
+  const periodBar = screen.getByTestId('activity-period-bar')
+  const trafficPeriod = within(periodBar).getByRole('group', { name: 'Traffic time period' })
   expect(within(trafficPeriod).getByRole('button', { name: '30d' }).getAttribute('aria-pressed')).toBe('true')
 
-  // The GA4 overview leads the traffic sections, as it did before 2026-10-21;
-  // the AI history follows it, ahead of the GA4 detail sections.
-  const order = ['Server activity', 'Site traffic', 'AI traffic history', 'Traffic by channel', 'Social', 'Top landing pages', SEARCH_LANDING_COPY.heading]
+  // The GA4 overview leads the traffic sections; AI history follows it, then Channels,
+  // unified Landing pages (with Google organic search inside its tab), and Social.
+  const order = ['Server activity', 'Site traffic', 'AI traffic history', 'Traffic by channel', 'Landing pages', 'Social']
     .map(name => screen.getByRole('heading', { name, level: 2 }))
   for (let i = 1; i < order.length; i++) {
     expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
@@ -327,6 +328,8 @@ test('puts the GA4 overview first, then AI traffic history, and loads GA4 withou
   // The approved layout drops the sentence callouts; their figures live in the tables.
   expect(screen.queryByText(/Top AI referrer/)).toBeNull()
   expect(screen.queryByText(/Top social source/)).toBeNull()
+  // Google organic search sits inside the unified Landing pages tab bar and syncs to the sticky window.
+  fireEvent.click(screen.getByRole('tab', { name: 'Google organic search' }))
   expect(await screen.findByText(SEARCH_LANDING_COPY.neverSynced)).toBeTruthy()
 
   expect(
@@ -422,7 +425,7 @@ test('groups AI sources by engine, keeps unattributed AI last, and shows each sh
   expect(shareCell(within(sources).getByText('cpc').closest('tr') as HTMLElement)).toBe('10.0%')
   expect(within(within(sources).getByText('cpc').closest('tr') as HTMLElement).getByText('Paid')).toBeTruthy()
 
-  const pages = sectionByHeading('Top landing pages')
+  const pages = sectionByHeading('Landing pages')
   expect(shareCell(within(pages).getByText('/pricing').closest('tr') as HTMLElement)).toBe('25.0%')
 })
 
@@ -1790,9 +1793,109 @@ test('a disconnected GA4 keeps the range picker and the AI traffic history on th
   renderActivitySection()
 
   await screen.findByText(/Connect Google Analytics 4/i)
-  expect(within(sectionByHeading('Site traffic')).getByRole('group', { name: 'Traffic time period' })).toBeTruthy()
+  expect(within(screen.getByTestId('activity-period-bar')).getByRole('group', { name: 'Traffic time period' })).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'AI traffic history', level: 2 })).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Traffic by channel' })).toBeNull()
+})
+
+test('channel clicks drill into Landing pages, row expansion loads GA4 acquisition sources, and AI crawlers follows the sticky period', async () => {
+  const acquisitionReads: URL[] = []
+  const analyticsPeriods: string[] = []
+  Element.prototype.scrollIntoView = vi.fn()
+  onTestFinished(mockFetch((url) => {
+    const parsed = new URL(url, window.location.origin)
+    if (parsed.pathname.endsWith('/ga/status')) return jsonResponse(GA_STATUS)
+    if (parsed.pathname.endsWith('/ga/overview')) return jsonResponse(gaOverviewResponse())
+    if (parsed.pathname.endsWith('/ga/ai-referral-daily')) return jsonResponse(EMPTY_AI_DAILY_RESPONSE)
+    if (parsed.pathname.endsWith('/ga/session-history')) return jsonResponse([])
+    if (parsed.pathname.endsWith('/traffic/sources')) return jsonResponse({ sources: [] })
+    if (parsed.pathname.endsWith('/traffic/events')) {
+      return jsonResponse({
+        events: [],
+        totals: { crawlerHits: 1, crawlerContentHits: 1, aiUserFetchHits: 1, aiReferralHits: 1, aiReferralLandedHits: 1 },
+        series: { granularity: 'day', coverageStart: '2026-03-31T00:00:00.000Z', trends: {}, points: [{ bucket: '2026-03-31', measured: true, crawlerHits: 1, crawlerContentHits: 1, aiUserFetchHits: 1, aiReferralHits: 1, aiReferralLandedHits: 1 }] },
+      })
+    }
+    if (parsed.pathname.endsWith('/ga/traffic')) {
+      return jsonResponse(gaTrafficResponse({
+        ...AI_TRAFFIC,
+        topPages: [
+          { landingPage: '/pricing', sessions: 80, organicSessions: 50, directSessions: 20, users: 60, organicShare: 0.625 },
+          { landingPage: '/direct-only', sessions: 15, organicSessions: 0, directSessions: 15, users: 12, organicShare: 0 },
+        ],
+      }))
+    }
+    if (parsed.pathname.endsWith('/ga/acquisition')) {
+      acquisitionReads.push(parsed)
+      return jsonResponse({
+        source: 'ga4-acquisition', status: 'ready', error: null, syncedAt: '2026-03-31T12:00:00.000Z',
+        scope: { project: 'test-project', attribution: 'project-only', unavailableDimensions: ['property', 'target', 'market'] },
+        window: { startDate: '2026-03-02', endDate: '2026-03-31', window: 'all' },
+        coverage: { earliestDate: '2026-03-02', latestDate: '2026-03-31' },
+        filters: { channel: null, source: null, medium: null, hostName: null, landingPage: '/pricing', pathPrefix: null },
+        groupBy: ['channelGroup', 'source', 'medium'], channelGroups: ['Organic Search', 'Direct'],
+        totalSessions: 70, totalRows: 2, limit: 20, offset: 0,
+        rows: [
+          { channelGroup: 'Organic Search', source: 'google', medium: 'organic', sessions: 50 },
+          { channelGroup: 'Direct', source: '(direct)', medium: '(none)', sessions: 20 },
+        ],
+      })
+    }
+    if (parsed.pathname.endsWith('/traffic/analytics')) {
+      analyticsPeriods.push(parsed.searchParams.get('period') ?? '')
+      return jsonResponse({
+        activity: {
+          windowStart: '2026-03-01T00:00:00.000Z', windowEnd: '2026-03-31T00:00:00.000Z',
+          coverageStart: '2026-01-01T00:00:00.000Z', priorWindowComplete: true, hasData: true,
+          verifiedCrawlerHits: { current: 42, prior: 30, deltaPct: 40 },
+          unverifiedCrawlerHits: { current: 3, prior: 2, deltaPct: 50 },
+          aiUserFetchHits: { current: 5, prior: 4, deltaPct: 25 },
+          referralArrivals: { current: 8, prior: 4, deltaPct: 100 },
+          referralRedirects: 0,
+          referralArrivalsByClass: { paid: { current: 0, prior: 0, deltaPct: 0 }, organic: { current: 8, prior: 4, deltaPct: 100 }, unclassified: { current: 0, prior: 0, deltaPct: 0 } },
+          referralArrivalsClassSummary: 'Organic 8',
+          byOperator: [], dailyTrend: [], referralProducts: [],
+          topCrawledPaths: [{ path: '/docs/aeo', verifiedHits: 42, unverifiedHits: 3, distinctOperators: 4 }],
+          topReferralLandingPaths: [{ path: '/pricing', arrivals: 8, distinctProducts: 2 }],
+        },
+      })
+    }
+    throw new Error(`Unexpected fetch: ${url}`)
+  }))
+
+  renderActivitySection()
+
+  const landing = await waitFor(() => sectionByHeading('Landing pages'))
+  // Direct column is surfaced directly from `/ga/traffic`, and no acquisition fetch happens until a row expands.
+  const allTable = within(landing).getByRole('table', { name: 'All traffic landing pages' })
+  expect(within(allTable).getByText('/direct-only')).toBeTruthy()
+  expect(acquisitionReads).toHaveLength(0)
+
+  // Clicking Organic search in Traffic by channel filters Landing pages to pages with organic sessions.
+  const channels = within(sectionByHeading('Traffic by channel')).getByLabelText('Sessions by channel')
+  fireEvent.click(within(channels).getByRole('button', { name: /58%.*70 sessions/ }))
+  expect(within(allTable).queryByText('/direct-only')).toBeNull()
+  expect(within(allTable).getByText('/pricing')).toBeTruthy()
+  fireEvent.click(within(landing).getByRole('button', { name: 'Clear channel' }))
+  expect(within(allTable).getByText('/direct-only')).toBeTruthy()
+
+  // Expanding a landing page queries /ga/acquisition on demand for that exact page and date span.
+  fireEvent.click(within(allTable).getByRole('button', { name: '/pricing' }))
+  const sourcesTable = await within(landing).findByRole('table', { name: 'Traffic sources for /pricing' })
+  expect(within(sourcesTable).getByText('Organic Search')).toBeTruthy()
+  expect(within(sourcesTable).getByText('google')).toBeTruthy()
+  expect(acquisitionReads).toHaveLength(1)
+  expect(Object.fromEntries(acquisitionReads[0]!.searchParams)).toMatchObject({
+    groupBy: 'channelGroup,source,medium', landingPage: '/pricing', startDate: '2026-03-02', endDate: '2026-03-31',
+  })
+
+  // Switching to AI crawlers reads /traffic/analytics with the sticky period (30, then 180).
+  fireEvent.click(within(landing).getByRole('tab', { name: 'AI crawlers' }))
+  const crawlersTable = await within(landing).findByRole('table', { name: 'Most crawled pages by AI bots' })
+  expect(within(crawlersTable).getByText('/docs/aeo')).toBeTruthy()
+  expect(analyticsPeriods).toEqual(['30'])
+  fireEvent.click(within(screen.getByTestId('activity-period-bar')).getByRole('button', { name: '180d' }))
+  await waitFor(() => expect(analyticsPeriods).toEqual(['30', '180']))
 })
 
 /**

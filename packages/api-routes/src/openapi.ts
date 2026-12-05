@@ -17,6 +17,8 @@ import {
   seoKeywordGapKindSchema,
   seoKeywordGapSortSchema,
   seoCompetitorSortSchema,
+  seoRankedKeywordBandSchema,
+  seoRankedKeywordSortSchema,
   seoMarketRankingFilterSchema,
   seoMarketRankingSortSchema,
   legacyAgentReadinessPath,
@@ -1038,8 +1040,14 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/seo/ranked-keywords',
     summary: 'Read stored ranked keywords', tags: ['seo'],
-    description: "Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.",
-    parameters: [nameParameter, ...seoEvidenceParameters],
+    description: "Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).",
+    parameters: [
+      nameParameter, ...seoEvidenceParameters,
+      { name: 'q', in: 'query', description: 'Only rows whose search term or ranking URL contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } },
+      { name: 'band', in: 'query', description: 'Only rows in this organic position band.', schema: { type: 'string', enum: [...seoRankedKeywordBandSchema.options] } },
+      { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoRankedKeywordSortSchema.options] } },
+      { name: 'includePages', in: 'query', description: 'Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.', schema: { type: 'boolean' } },
+    ],
     responses: {
       200: jsonResponse('SEO response.', 'SeoRankedKeywordList'),
       400: errorResponse('Invalid scope or input.'),
@@ -1064,7 +1072,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get', path: '/api/v1/projects/{name}/seo/keyword-gaps',
     summary: 'Read stored organic keyword comparisons', tags: ['seo'],
     description: 'Stored whole-domain comparisons only; never calls a provider. Missing means the source database has a competitor ranking and no target ranking, not absence from Google. Shared includes outranked searches where both domains rank; outranked selects only those with the competitor ahead. Filters apply before pagination; total counts saved rows, not the full provider keyword universe. A signed rankGap is target position minus competitor position and is null when the target is missing.',
-    parameters: [nameParameter, ...seoEvidenceParameters, { name: 'kind', in: 'query', description: 'shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.', schema: { type: 'string', enum: [...seoKeywordGapKindSchema.options] } }, { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoKeywordGapSortSchema.options] } }],
+    parameters: [nameParameter, ...seoEvidenceParameters, { name: 'kind', in: 'query', description: 'shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.', schema: { type: 'string', enum: [...seoKeywordGapKindSchema.options] } }, { name: 'q', in: 'query', description: 'Only rows whose search term or comparison competitor domain contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } }, { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoKeywordGapSortSchema.options] } }],
     responses: {
       200: jsonResponse('Saved keyword comparison evidence.', 'SeoKeywordGapList'),
       400: errorResponse('Invalid scope or input.'),
@@ -7317,8 +7325,8 @@ const routeCatalog: OpenApiOperation[] = [
     parameters: [nameParameter, {
       name: 'period',
       in: 'query',
-      description: 'Window in days: 7, 14, 30 or 90. Defaults to 30. Selects stored evidence only.',
-      schema: { type: 'integer', enum: [7, 14, 30, 90] },
+      description: 'Window in days: 7, 14, 30, 90 or 180. Defaults to 30. Selects stored evidence only.',
+      schema: { type: 'integer', enum: [7, 14, 30, 90, 180] },
     }],
     responses: {
       200: jsonResponse('Traffic analytics returned.', 'TrafficAnalyticsResponse'),

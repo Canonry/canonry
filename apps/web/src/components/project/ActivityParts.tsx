@@ -108,6 +108,10 @@ export interface KpiItem {
   value: string
   detail?: string
   tooltip?: string
+  /** Optional interactive drill-down action (renders the value + detail as a native button). */
+  onAction?: () => void
+  active?: boolean
+  actionHint?: string
 }
 
 const KPI_COLUMNS: Record<number, string> = {
@@ -123,13 +127,33 @@ export function KpiRow({ items, label }: { items: readonly KpiItem[]; label: str
     <div role="group" aria-label={label}>
       <dl className={`grid grid-cols-2 gap-x-6 gap-y-4 border-y border-default py-4 sm:grid-cols-3 ${KPI_COLUMNS[items.length] ?? 'lg:grid-cols-4'}`}>
         {items.map(item => (
-          <div key={item.label} className="min-w-0">
+          <div
+            key={item.label}
+            className={`min-w-0 rounded-md transition-colors ${item.active ? 'bg-surface-subtle -mx-2 px-2 py-1 -my-1' : ''}`}
+          >
             <dt className="flex items-center gap-1 text-label-13 text-secondary">
               {item.label}
               {item.tooltip && <InfoTooltip text={item.tooltip} />}
             </dt>
-            <dd className="mt-1 truncate text-label-20-strong text-primary tabular-nums" title={item.value}>{item.value}</dd>
-            {item.detail && <dd className="mt-0.5 text-label-13 text-secondary tabular-nums">{item.detail}</dd>}
+            {item.onAction ? (
+              <dd className="mt-1">
+                <button
+                  type="button"
+                  onClick={item.onAction}
+                  aria-pressed={item.active}
+                  title={item.actionHint}
+                  className="group block w-full cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+                >
+                  <span className="block truncate text-label-20-strong text-primary tabular-nums group-hover:underline" title={item.value}>{item.value}</span>
+                  {item.detail && <span className="mt-0.5 block text-label-13 text-secondary tabular-nums">{item.detail}</span>}
+                </button>
+              </dd>
+            ) : (
+              <>
+                <dd className="mt-1 truncate text-label-20-strong text-primary tabular-nums" title={item.value}>{item.value}</dd>
+                {item.detail && <dd className="mt-0.5 text-label-13 text-secondary tabular-nums">{item.detail}</dd>}
+              </>
+            )}
           </div>
         ))}
       </dl>

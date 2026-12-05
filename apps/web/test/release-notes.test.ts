@@ -73,8 +73,23 @@ it('shows the Overview note to every reader, hosted and read-only included', () 
 it('shows the scan diagnostics note to hosted read-only viewers starting with its stable release', () => {
   const viewer = { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: false }
   expect(availableReleaseNotes('7.126.0-rc.1', viewer)).toEqual([overview])
-  for (const build of ['7.126.0', '8.0.0-rc.1']) {
+  expect(availableReleaseNotes('7.126.0', viewer)).toEqual([
+    { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+    overview,
+  ])
+  expect(availableReleaseNotes('7.135.0-rc.1', viewer)).toEqual([
+    { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+    overview,
+  ])
+  for (const build of ['7.135.0', '8.0.0-rc.1']) {
     expect(availableReleaseNotes(build, viewer)).toEqual([
+      {
+        version: '7.135.0',
+        highlights: [
+          expect.objectContaining({ title: 'Sticky Activity date bar and unified Landing pages' }),
+          expect.objectContaining({ title: 'Clearer SEO rank progress and query views' }),
+        ],
+      },
       { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
       overview,
     ])

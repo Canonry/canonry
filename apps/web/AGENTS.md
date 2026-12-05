@@ -119,13 +119,26 @@ through `seoRunId`, preserving Advanced context and clearing stale profile/drawe
 IDs. Refresh history sits beside the shared sync status and can open the saved
 report for a specific refresh. Only active refreshes can be cancelled.
 Overview uses `TrendCard` with `/seo/trends` observations and server changes at
-30, 90, or 180 days. It defaults to top-10 domain rankings when chartable,
+30, 90, or 180 days, driven by a segmented `30d | 90d | 180d` range control in
+the sticky report tab bar. Below the trend card, Overview surfaces the server's
+current rank distribution bar (monochrome intensity steps via `flex-grow` from
+raw API counts, clickable to drill into matching rows, with `Rival ahead`
+separated for Market rankings), a `Searches you rank for` preview toggling
+`Top ranked (1–10)` and `Close to page 1 (11–20)` straight from `/seo/overview`
+(clearly labelled as all Google searches your domain ranks for, independent of
+AI Visibility tracked queries, marking rows that overlap with an `AI Visibility`
+badge), and a flat vertical `Competitors and search gaps` summary with server
+3-way counts. It defaults to top-10 domain rankings when chartable,
 page-one market rankings, or organic position for one selected saved search.
 Missing metrics stay gaps and preserve the range controls. Latest rankings
 opens the saved snapshot without adding a tab. When ranking readings are
 unavailable, chart the source's monthly estimates for one selected search.
 Chart data exposes exact readings, including zero.
-Evidence pages use the server's total and pagination.
+`Searches you rank for` supports `By search` / `By page` (`includePages=true`),
+position band filtering (`band`), debounced text search (`q`), and server-side
+column sorting (`sort`) with `keepPreviousData` so focus survives sorting.
+`Search gaps` also supports debounced text search (`q`) alongside `kind` and
+`sort`. Evidence pages use the server's total and pagination.
 Profile setup stores source, targets, explicit keywords, locale, capabilities,
 and plan revision; its dataset choices intersect source and scope capabilities
 when the API supplies them. Credentials and internal request accounting remain host-only;
@@ -515,24 +528,37 @@ still measured.
 
 ### Activity tab
 
-`ActivitySection` orders Server activity, Site traffic (GA4's overview), AI
-traffic history, then the GA4 detail sections (Traffic by channel, Social, Top
-landing pages, Google organic search traffic). `ActivitySection` owns the one
-7d/30d/90d/180d control and shows it in the Site traffic heading in every GA4 state;
-`ClickThroughActivity` renders the AI traffic history in its `between` slot,
-outside every GA4 state, so a disconnected GA4 removes neither. Site traffic is
-`SiteTrafficCard` over `/ga/overview` (complete days ending yesterday against
-the previous period, as GA4 counts them): five figure slots whose labels are
-pickers (picking a figure already shown swaps the two; the choice is kept in
+`ActivitySection` orders Server activity (always last 24 hours), a sticky
+period bar (`7d | 30d | 90d | 180d`, active UTC date span, and compact section
+jump links), Site traffic (GA4's overview), AI traffic history, then the GA4
+detail sections (Traffic by channel, unified Landing pages, Social).
+`ActivitySection` owns the one `7d/30d/90d/180d` control and keeps the sticky
+period bar visible in every GA4 state; `ClickThroughActivity` renders the AI
+traffic history in its `between` slot, outside every GA4 state, so a
+disconnected GA4 removes neither. GA4 `Last synced` sits beside the GA4
+property status in Site traffic instead of a duplicate bottom footer. Site
+traffic is `SiteTrafficCard` over `/ga/overview` (complete days ending yesterday
+against the previous period, as GA4 counts them): five figure slots whose labels
+are pickers (picking a figure already shown swaps the two; the choice is kept in
 this browser), and the chosen figure by day with the previous period dashed.
 Every figure and change is the API's; colour follows `gaOverviewChangeTone`,
-so a falling bounce rate reads as good news. Under each section's figures, its
-charts and tables are closed `.visibility-disclosure` rows (`DisclosureRow`)
-that mount their detail only while open, each summary carrying the API's
-count, or "None in this period". Never drop a figure while restyling this tab;
+so a falling bounce rate reads as good news. Under Traffic by channel and Social,
+their charts and tables are closed `.visibility-disclosure` rows
+(`DisclosureRow`) that mount their detail only while open, each summary carrying
+the API's count, or "None in this period". Clicking a channel figure drills into
+Landing pages (filtering Organic/Direct or opening AI visitors) or jumps to
+Social. Unified Landing pages presents four tabs (`All traffic`, `AI visitors`,
+`Google organic search`, `AI crawlers`): `All traffic` displays Sessions,
+Organic, Direct, and Organic share with expandable rows that query
+`/ga/acquisition` on demand (`groupBy=channelGroup,source,medium`) to show where
+that page's sessions came from; `Google organic search` syncs to the sticky
+period bar (`30d` maps to GA4's `28d` snapshot) while keeping its standalone
+picker when mounted independently, and renders the stored GA4 Total without
+summing its rows; `AI crawlers` reads `/traffic/analytics` on demand for the
+selected period. Window changes preserve previous data (`keepPreviousData`)
+across AI traffic history and Google organic search so tables and date spans
+never collapse during refetch. Never drop a figure while restyling this tab;
 the site-wide sessions chart disappeared once that way.
-Google organic search traffic keeps its independent 7d/28d/90d/180d picker and
-renders the selected window’s stored GA4 Total without summing its page rows.
 
 ### Trend cards
 
