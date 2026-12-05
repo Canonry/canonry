@@ -6,184 +6,88 @@
       --force-device-scale-factor=1 --window-size=1280,640 --virtual-time-budget=15000 \
       --screenshot="$PWD/docs/images/social-preview.png" "file://$PWD/docs/images/social-preview.html"
 
-  Fonts load from Google Fonts, so rendering needs network access. Upload the PNG on GitHub under
-  Settings > General > Social preview. Every figure comes from the live demo's stored data (see the
-  comments on each chart); keep it that way if you change one. Mention figures use non-brand queries only.
+  Any Chrome or chrome-headless-shell takes the same flags. Fonts load from Google Fonts, so rendering needs
+  network access; once they have loaded the page sets data-fonts="true" on <html> (check with --dump-dom).
+  Upload the PNG on GitHub under Settings > General > Social preview. The bird is apps/web/public/favicon.svg,
+  inlined so it can carry a sticker outline; keep the two in sync. Every figure comes from the live demo's
+  stored data (see the comment on the chart); keep it that way if you change one. Mention figures use
+  non-brand queries only.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Canonry social preview</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..700&display=block">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..800&family=Geist+Mono:wght@400..700&display=block">
 <style>
-  /* Light theme. Engine colors are the dashboard's PROVIDER_SERIES_COLORS one step deeper for white. */
-  :root {
-    --bg: #ffffff; --fg: #171717; --fg-2: #5c5c5c; --fg-3: #8a8a8a;
-    --grid: rgb(0 0 0 / 0.07); --axis: rgb(0 0 0 / 0.3); --rule: #e6e6e6;
-    --claude: #ea580c; --gemini: #2563eb; --openai: #059669;
-  }
-  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 1280px; height: 640px; overflow: hidden; }
-  body { background: var(--bg); color: var(--fg); font-family: 'Geist', system-ui, sans-serif;
-    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
-  .card { position: relative; width: 1280px; height: 640px; overflow: hidden; }
-  .head { position: absolute; left: 64px; right: 64px; top: 40px; }
-  .lockup { display: flex; align-items: center; gap: 12px; }
-  .lockup img { width: 36px; height: 36px; display: block; }
-  .lockup span { font-size: 24px; font-weight: 600; letter-spacing: -0.025em; }
-  h1 { margin-top: 20px; font-size: 46px; line-height: 1.05; font-weight: 650; letter-spacing: -0.042em; }
-  svg { position: absolute; inset: 0; }
-  svg text { font-family: 'Geist', sans-serif; }
-  svg .mono { font-family: 'Geist Mono', monospace; font-variant-numeric: tabular-nums; }
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; background: #d93f45; }
+  svg { display: block; }
+  text { font-family: 'Geist', sans-serif; }
+  .mono { font-family: 'Geist Mono', monospace; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
-<div class="card">
-  <header class="head">
-    <div class="lockup"><img src="../../apps/web/public/favicon.svg" alt=""><span>Canonry</span></div>
-    <h1>Agent-first AEO, open source and self-hosted.</h1>
-  </header>
-  <svg width="1280" height="640" viewBox="0 0 1280 640" aria-hidden="true">
-    <!-- Left: share of the demo's 8 non-brand queries whose answers name the brand, per engine, over its six
-         weekly sweeps (packages/canonry/src/demo/summit-sweeps.ts, SUMMIT_ENGINE_PLANS mentioned counts). -->
-    <text x="64" y="212" style="fill: var(--fg); font-size: 23px; font-weight: 600;">Mentioned in AI answers</text>
-    <text x="748" y="212" text-anchor="end" style="fill: var(--fg-3); font-size: 17px;">non-brand queries</text>
-    <line x1="112" x2="556" y1="542.5" y2="542.5" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <text x="98" y="547.5" class="mono" text-anchor="end" style="fill: var(--fg-3); font-size: 16px;">0%</text>
-    <line x1="112" x2="556" y1="394.5" y2="394.5" style="stroke: var(--grid); stroke-width: 1;"></line>
-    <text x="98" y="399.5" class="mono" text-anchor="end" style="fill: var(--fg-3); font-size: 16px;">50%</text>
-    <line x1="112" x2="556" y1="246.5" y2="246.5" style="stroke: var(--grid); stroke-width: 1;"></line>
-    <text x="98" y="251.5" class="mono" text-anchor="end" style="fill: var(--fg-3); font-size: 16px;">100%</text>
-    <line x1="120.5" x2="120.5" y1="542" y2="548" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <line x1="206.5" x2="206.5" y1="542" y2="548" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <line x1="291.5" x2="291.5" y1="542" y2="548" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <line x1="377.5" x2="377.5" y1="542" y2="548" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <line x1="462.5" x2="462.5" y1="542" y2="548" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <line x1="548.5" x2="548.5" y1="542" y2="548" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <text x="120" y="574" style="fill: var(--fg-3); font-size: 17px;">5 weeks ago</text>
-    <text x="548" y="574" text-anchor="end" style="fill: var(--fg-3); font-size: 17px;">now</text>
-    <path d="M120.00 431.00 L205.60 505.00 L291.20 394.00 L376.80 468.00 L462.40 394.00 L548.00 431.00" stroke-linejoin="round" stroke-linecap="round" style="fill: none; stroke: var(--claude); stroke-width: 4;"></path>
-    <circle cx="120" cy="431" r="5.5" style="fill: var(--claude); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="205.6" cy="505" r="5.5" style="fill: var(--claude); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="291.2" cy="394" r="5.5" style="fill: var(--claude); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="376.79999999999995" cy="468" r="5.5" style="fill: var(--claude); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="462.4" cy="394" r="5.5" style="fill: var(--claude); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="548" cy="431" r="5.5" style="fill: var(--claude); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <text x="576" y="438.5" style="fill: var(--fg-2); font-size: 21px;">Claude</text>
-    <text x="748" y="438.5" class="mono" text-anchor="end" style="fill: var(--fg); font-size: 21px; font-weight: 600;">3 of 8</text>
-    <path d="M120.00 394.00 L205.60 394.00 L291.20 394.00 L376.80 468.00 L462.40 431.00 L548.00 357.00" stroke-linejoin="round" stroke-linecap="round" style="fill: none; stroke: var(--gemini); stroke-width: 4;"></path>
-    <circle cx="120" cy="394" r="5.5" style="fill: var(--gemini); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="205.6" cy="394" r="5.5" style="fill: var(--gemini); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="291.2" cy="394" r="5.5" style="fill: var(--gemini); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="376.79999999999995" cy="468" r="5.5" style="fill: var(--gemini); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="462.4" cy="431" r="5.5" style="fill: var(--gemini); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="548" cy="357" r="5.5" style="fill: var(--gemini); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <text x="576" y="364.5" style="fill: var(--fg-2); font-size: 21px;">Gemini</text>
-    <text x="748" y="364.5" class="mono" text-anchor="end" style="fill: var(--fg); font-size: 21px; font-weight: 600;">5 of 8</text>
-    <path d="M120.00 468.00 L205.60 431.00 L291.20 431.00 L376.80 394.00 L462.40 357.00 L548.00 320.00" stroke-linejoin="round" stroke-linecap="round" style="fill: none; stroke: var(--openai); stroke-width: 4;"></path>
-    <circle cx="120" cy="468" r="5.5" style="fill: var(--openai); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="205.6" cy="431" r="5.5" style="fill: var(--openai); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="291.2" cy="431" r="5.5" style="fill: var(--openai); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="376.79999999999995" cy="394" r="5.5" style="fill: var(--openai); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="462.4" cy="357" r="5.5" style="fill: var(--openai); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <circle cx="548" cy="320" r="5.5" style="fill: var(--openai); stroke: var(--bg); stroke-width: 2.5;"></circle>
-    <text x="576" y="327.5" style="fill: var(--fg-2); font-size: 21px;">ChatGPT</text>
-    <text x="748" y="327.5" class="mono" text-anchor="end" style="fill: var(--fg); font-size: 21px; font-weight: 600;">6 of 8</text>
-    <!-- Right: the last 24 hours of the demo's Cloudflare traffic source, stacked by kind of visit
-         (packages/canonry/src/demo/seed-exploration.ts; GET /api/v1/projects/summit-roofing/traffic/analytics). -->
-    <line x1="792.5" x2="792.5" y1="194" y2="574" style="stroke: var(--rule); stroke-width: 1;"></line>
-    <text x="828" y="212" style="fill: var(--fg); font-size: 22px; font-weight: 600;">AI traffic from server logs</text>
-    <text x="1216" y="212" text-anchor="end" style="fill: var(--fg-3); font-size: 16px;">24 hours</text>
-    <text x="828" y="264" class="mono" style="fill: var(--fg); font-size: 30px; font-weight: 650;">108</text>
-    <rect x="828" y="278" width="11" height="11" rx="2.5" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <text x="845" y="288" style="fill: var(--fg-2); font-size: 15.5px;">crawls</text>
-    <text x="957.3333333333334" y="264" class="mono" style="fill: var(--fg); font-size: 30px; font-weight: 650;">36</text>
-    <rect x="957.3333333333334" y="278" width="11" height="11" rx="2.5" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <text x="974.3333333333334" y="288" style="fill: var(--fg-2); font-size: 15.5px;">live fetches</text>
-    <text x="1086.6666666666667" y="264" class="mono" style="fill: var(--fg); font-size: 30px; font-weight: 650;">48</text>
-    <rect x="1086.6666666666667" y="278" width="11" height="11" rx="2.5" style="fill: var(--openai); opacity: 1;"></rect>
-    <text x="1103.6666666666667" y="288" style="fill: var(--fg-2); font-size: 15.5px;">visits</text>
-    <line x1="854" x2="1216" y1="542.5" y2="542.5" style="stroke: var(--axis); stroke-width: 1;"></line>
-    <text x="846" y="547" class="mono" text-anchor="end" style="fill: var(--fg-3); font-size: 13px;">0</text>
-    <line x1="854" x2="1216" y1="444.5" y2="444.5" style="stroke: var(--grid); stroke-width: 1;"></line>
-    <text x="846" y="449" class="mono" text-anchor="end" style="fill: var(--fg-3); font-size: 13px;">5</text>
-    <line x1="854" x2="1216" y1="346.5" y2="346.5" style="stroke: var(--grid); stroke-width: 1;"></line>
-    <text x="846" y="351" class="mono" text-anchor="end" style="fill: var(--fg-3); font-size: 13px;">10</text>
-    <rect x="855.5" y="483.2" width="12.083333333333334" height="57.8" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="855.5" y="463.6" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="855.5" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="870.5833333333334" y="424.4" width="12.083333333333334" height="116.6" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="870.5833333333334" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="870.5833333333334" y="346" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="885.6666666666666" y="444" width="12.083333333333334" height="97" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="885.6666666666666" y="424.4" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="885.6666666666666" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="900.75" y="463.6" width="12.083333333333334" height="77.4" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="900.75" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="900.75" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="915.8333333333334" y="483.2" width="12.083333333333334" height="57.8" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="915.8333333333334" y="463.6" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="915.8333333333334" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="930.9166666666666" y="424.4" width="12.083333333333334" height="116.6" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="930.9166666666666" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="930.9166666666666" y="346" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="946" y="444" width="12.083333333333334" height="97" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="946" y="424.4" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="946" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="961.0833333333334" y="463.6" width="12.083333333333334" height="77.4" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="961.0833333333334" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="961.0833333333334" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="976.1666666666666" y="483.2" width="12.083333333333334" height="57.8" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="976.1666666666666" y="463.6" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="976.1666666666666" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="991.25" y="424.4" width="12.083333333333334" height="116.6" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="991.25" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="991.25" y="346" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1006.3333333333334" y="444" width="12.083333333333334" height="97" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1006.3333333333334" y="424.4" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1006.3333333333334" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1021.4166666666667" y="463.6" width="12.083333333333334" height="77.4" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1021.4166666666667" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1021.4166666666667" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1036.5" y="483.2" width="12.083333333333334" height="57.8" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1036.5" y="463.6" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1036.5" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1051.5833333333333" y="424.4" width="12.083333333333334" height="116.6" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1051.5833333333333" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1051.5833333333333" y="346" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1066.6666666666667" y="444" width="12.083333333333334" height="97" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1066.6666666666667" y="424.4" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1066.6666666666667" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1081.75" y="463.6" width="12.083333333333334" height="77.4" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1081.75" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1081.75" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1096.8333333333333" y="483.2" width="12.083333333333334" height="57.8" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1096.8333333333333" y="463.6" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1096.8333333333333" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1111.9166666666667" y="424.4" width="12.083333333333334" height="116.6" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1111.9166666666667" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1111.9166666666667" y="346" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1127" y="444" width="12.083333333333334" height="97" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1127" y="424.4" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1127" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1142.0833333333335" y="463.6" width="12.083333333333334" height="77.4" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1142.0833333333335" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1142.0833333333335" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1157.1666666666667" y="483.2" width="12.083333333333334" height="57.8" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1157.1666666666667" y="463.6" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1157.1666666666667" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1172.25" y="424.4" width="12.083333333333334" height="116.6" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1172.25" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1172.25" y="346" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1187.3333333333335" y="444" width="12.083333333333334" height="97" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1187.3333333333335" y="424.4" width="12.083333333333334" height="18.6" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1187.3333333333335" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <rect x="1202.4166666666667" y="463.6" width="12.083333333333334" height="77.4" rx="0" style="fill: var(--openai); opacity: 0.3;"></rect>
-    <rect x="1202.4166666666667" y="424.4" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 0.62;"></rect>
-    <rect x="1202.4166666666667" y="385.2" width="12.083333333333334" height="38.2" rx="0" style="fill: var(--openai); opacity: 1;"></rect>
-    <text x="854" y="574" style="fill: var(--fg-3); font-size: 17px;">24 hours ago</text>
-    <text x="1216" y="574" text-anchor="end" style="fill: var(--fg-3); font-size: 17px;">now</text>
-  </svg>
-</div>
+<svg width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Canonry, the open-source AEO operating platform. The Canonry canary as a sticker beside a bar chart of AI answers that mention the brand, rising from 2 of 8 to 6 of 8, using demo data.">
+  <defs>
+    <filter id="lift" x="-30%" y="-20%" width="160%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="12" flood-color="#4a060c" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+  <rect width="1280" height="640" fill="#d93f45"/>
+
+  <!-- Sticker outline: the favicon's shapes, drawn wider in white and lifted by a soft shadow. -->
+  <g filter="url(#lift)">
+    <g transform="rotate(-6 300 320) translate(24.8 38.8) scale(8.6)" fill="#fff" stroke="#fff" stroke-width="7.4" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="25" cy="16" r="5.5"/><circle cx="32" cy="12.5" r="6"/><circle cx="39" cy="16" r="5.5"/>
+      <ellipse cx="21.5" cy="34" rx="6.5" ry="10.5" transform="rotate(-18 21.5 34)"/>
+      <ellipse cx="42.5" cy="34" rx="6.5" ry="10.5" transform="rotate(18 42.5 34)"/>
+      <ellipse cx="32" cy="34" rx="16.5" ry="18.5"/>
+      <rect x="24" y="48" width="16" height="10" rx="3"/>
+      <path d="M26 53.5v3.5m0 0-2 2m2-2 2 2m10-5.5v3.5m0 0-2 2m2-2 2 2" fill="none" stroke-width="7.2"/>
+    </g>
+  </g>
+
+  <!-- The bird: apps/web/public/favicon.svg, 473px tall. -->
+  <g transform="rotate(-6 300 320) translate(24.8 38.8) scale(8.6)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g fill="#D93F45" stroke="#8A171E" stroke-width="2.6">
+      <circle cx="25" cy="16" r="5.5"/><circle cx="32" cy="12.5" r="6"/><circle cx="39" cy="16" r="5.5"/>
+      <ellipse cx="21.5" cy="34" rx="6.5" ry="10.5" transform="rotate(-18 21.5 34)" fill="#B82931"/>
+      <ellipse cx="42.5" cy="34" rx="6.5" ry="10.5" transform="rotate(18 42.5 34)" fill="#B82931"/>
+      <ellipse cx="32" cy="34" rx="16.5" ry="18.5"/>
+    </g>
+    <ellipse cx="27.5" cy="26.5" rx="4.6" ry="6.2" fill="#FFB0AE" opacity=".2"/>
+    <ellipse cx="32" cy="39.5" rx="11.5" ry="12.5" fill="#FF8E8B" opacity=".24"/>
+    <circle cx="23.2" cy="35.5" r="2" fill="#FFB8B2" opacity=".7"/><circle cx="40.8" cy="35.5" r="2" fill="#FFB8B2" opacity=".7"/>
+    <path d="M32 30.5 27.8 33.9 32 37.1 36.2 33.9Z" fill="#F39A31" stroke="#8A171E" stroke-width="2"/>
+    <circle cx="27.2" cy="28.6" r="2.8" fill="#2C2412"/><circle cx="36.8" cy="28.6" r="2.8" fill="#2C2412"/>
+    <circle cx="26.4" cy="27.7" r="0.9" fill="#FFF8E2"/><circle cx="36" cy="27.7" r="0.9" fill="#FFF8E2"/>
+    <path d="M26 53.5v3.5m0 0-2 2m2-2 2 2m10-5.5v3.5m0 0-2 2m2-2 2 2" stroke="#DB8B2B" stroke-width="2.4"/>
+  </g>
+
+  <text x="556" y="194" font-size="140" font-weight="800" letter-spacing="-5.6" fill="#ffffff">canonry</text>
+  <text x="562" y="252" font-size="32" font-weight="500" letter-spacing="-0.6" fill="#ffffff">The open-source AEO operating platform</text>
+
+  <!-- Answers that name the brand, out of the demo's 8 non-brand queries on ChatGPT, over its six weekly sweeps
+       (packages/canonry/src/demo/summit-sweeps.ts, SUMMIT_ENGINE_PLANS.openai.mentioned = 2, 3, 3, 4, 5, 6).
+       The label says "AI answers"; the bars are the ChatGPT series, 30px per answer from the baseline at y=596. -->
+  <text x="562" y="330" font-size="32" font-weight="600" letter-spacing="-0.6" fill="#ffffff">Mentioned in AI answers</text>
+  <g fill="#ffffff">
+    <g fill-opacity="0.38">
+      <path d="M562 596V542a6 6 0 0 1 6-6h64a6 6 0 0 1 6 6V596Z"/>
+      <path d="M664 596V512a6 6 0 0 1 6-6h64a6 6 0 0 1 6 6V596Z"/>
+      <path d="M766 596V512a6 6 0 0 1 6-6h64a6 6 0 0 1 6 6V596Z"/>
+      <path d="M868 596V482a6 6 0 0 1 6-6h64a6 6 0 0 1 6 6V596Z"/>
+      <path d="M970 596V452a6 6 0 0 1 6-6h64a6 6 0 0 1 6 6V596Z"/>
+    </g>
+    <path d="M1072 596V422a6 6 0 0 1 6-6h64a6 6 0 0 1 6 6V596Z"/>
+  </g>
+  <text x="600" y="520" text-anchor="middle" class="mono" font-size="26" font-weight="600" fill="#ffffff">2 of 8</text>
+  <text x="1110" y="400" text-anchor="middle" class="mono" font-size="40" font-weight="700" fill="#ffffff">6 of 8</text>
+  <line x1="562" x2="1148" y1="596" y2="596" stroke="#ffffff" stroke-opacity="0.75" stroke-width="2"/>
+</svg>
+<script>
+  document.fonts.ready.then(() => {
+    document.documentElement.dataset.fonts = String(document.fonts.check('800 140px "Geist"') && document.fonts.check('700 40px "Geist Mono"'));
+  });
+</script>
 </body>
 </html>
