@@ -427,7 +427,7 @@ export const getApiV1ProjectsByNameSeoRankedKeywordsQueryKey = (options: Options
 /**
  * Read stored ranked keywords
  *
- * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.
+ * Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).
  */
 export const getApiV1ProjectsByNameSeoRankedKeywordsOptions = (options: Options<GetApiV1ProjectsByNameSeoRankedKeywordsData>) => queryOptions<GetApiV1ProjectsByNameSeoRankedKeywordsResponse, GetApiV1ProjectsByNameSeoRankedKeywordsError, GetApiV1ProjectsByNameSeoRankedKeywordsResponse, ReturnType<typeof getApiV1ProjectsByNameSeoRankedKeywordsQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -447,7 +447,7 @@ export const getApiV1ProjectsByNameSeoRankedKeywordsInfiniteQueryKey = (options:
 /**
  * Read stored ranked keywords
  *
- * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.
+ * Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).
  */
 export const getApiV1ProjectsByNameSeoRankedKeywordsInfiniteOptions = (options: Options<GetApiV1ProjectsByNameSeoRankedKeywordsData>) => {
     const opts = infiniteQueryOptions<GetApiV1ProjectsByNameSeoRankedKeywordsResponse, GetApiV1ProjectsByNameSeoRankedKeywordsError, InfiniteData<GetApiV1ProjectsByNameSeoRankedKeywordsResponse>, QueryKey<Options<GetApiV1ProjectsByNameSeoRankedKeywordsData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameSeoRankedKeywordsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(

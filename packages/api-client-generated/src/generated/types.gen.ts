@@ -587,6 +587,11 @@ export type SeoOverview = {
         organicKeywords: number | null;
         inTop10: number | null;
         estimatedOrganicTraffic: number | null;
+        top1?: number | null;
+        top2To3?: number | null;
+        top4To10?: number | null;
+        top11To20?: number | null;
+        beyond20?: number | null;
         provenance: {
             provider: 'dataforseo';
             dataset: string;
@@ -604,6 +609,49 @@ export type SeoOverview = {
     marketRankingCount: number;
     competitorCount: number;
     keywordGapCount: number;
+    rankedKeywordBands?: {
+        top3: number;
+        pos4To10: number;
+        pos11To20: number;
+        pos21Plus: number;
+        unranked: number;
+    };
+    keywordGapCounts?: {
+        missing: number;
+        outranked: number;
+        shared: number;
+    };
+    topRankedKeywords?: Array<{
+        keyword: string;
+        url: string | null;
+        rankOrganic: number | null;
+        searchVolume: number | null;
+        estimatedTraffic: number | null;
+        trackedInAiVisibility: boolean;
+    }>;
+    closeToPage1Keywords?: Array<{
+        keyword: string;
+        url: string | null;
+        rankOrganic: number | null;
+        searchVolume: number | null;
+        estimatedTraffic: number | null;
+        trackedInAiVisibility: boolean;
+    }>;
+    marketRankingSummary?: {
+        depth: number | null;
+        totals: {
+            queries: number;
+            page1: number;
+            ranks11To20: number;
+            ranks21Plus: number;
+            notRanked: number;
+            partlyChecked: number;
+            failed: number;
+            cancelled: number;
+            needsWork: number;
+            rivalAhead: number;
+        };
+    } | null;
 };
 
 export type SeoTrends = {
@@ -864,7 +912,25 @@ export type SeoRankedKeywordList = {
             collectedAt: string;
             sourceUpdatedAt: string | null;
         };
+        trackedInAiVisibility?: boolean;
     }>;
+    bandCounts?: {
+        top3: number;
+        pos4To10: number;
+        pos11To20: number;
+        pos21Plus: number;
+        unranked: number;
+    };
+    pages?: Array<{
+        url: string | null;
+        keywordCount: number;
+        top3Count: number;
+        top10Count: number;
+        bestRank: number | null;
+        totalEstimatedTraffic: number | null;
+        topKeyword: string;
+    }>;
+    totalPages?: number;
 };
 
 export type SeoMarketRankingList = {
@@ -21291,6 +21357,22 @@ export type GetApiV1ProjectsByNameSeoRankedKeywordsData = {
          * Evidence page offset.
          */
         offset?: number;
+        /**
+         * Only rows whose search term or ranking URL contains this text, ignoring case.
+         */
+        q?: string;
+        /**
+         * Only rows in this organic position band.
+         */
+        band?: 'top-3' | '4-10' | '11-20' | '21-plus';
+        /**
+         * Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.
+         */
+        sort?: 'keyword' | '-keyword' | 'rank' | '-rank' | 'volume' | '-volume' | 'traffic' | '-traffic' | 'difficulty' | '-difficulty';
+        /**
+         * Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.
+         */
+        includePages?: boolean;
     };
     url: '/api/v1/projects/{name}/seo/ranked-keywords';
 };
@@ -21413,6 +21495,10 @@ export type GetApiV1ProjectsByNameSeoKeywordGapsData = {
          * shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.
          */
         kind?: 'shared' | 'missing' | 'outranked';
+        /**
+         * Only rows whose search term or comparison competitor domain contains this text, ignoring case.
+         */
+        q?: string;
         /**
          * Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.
          */
@@ -37234,9 +37320,9 @@ export type GetApiV1ProjectsByNameTrafficAnalyticsData = {
     };
     query?: {
         /**
-         * Window in days: 7, 14, 30 or 90. Defaults to 30. Selects stored evidence only.
+         * Window in days: 7, 14, 30, 90 or 180. Defaults to 30. Selects stored evidence only.
          */
-        period?: 7 | 14 | 30 | 90;
+        period?: 7 | 14 | 30 | 90 | 180;
     };
     url: '/api/v1/projects/{name}/traffic/analytics';
 };

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { SeoMarketRankingOutcomes, formatNumber, marketRankingBands, seoProfileInputSchema, type SeoCompetitorQuery, type SeoEvidenceQuery, type SeoKeywordGapQuery, type SeoMarketRankingCounts, type SeoMarketRankingQuery, type SeoMarketRankingRow, type SeoMarketRankingSummaryQuery, type SeoRun, type SeoSyncInput } from '@canonry/canonry-contracts'
+import { SeoMarketRankingOutcomes, formatNumber, marketRankingBands, seoProfileInputSchema, type SeoCompetitorQuery, type SeoEvidenceQuery, type SeoKeywordGapQuery, type SeoMarketRankingCounts, type SeoMarketRankingQuery, type SeoMarketRankingRow, type SeoMarketRankingSummaryQuery, type SeoRankedKeywordQuery, type SeoRun, type SeoSyncInput } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError, type CliFormat } from '../cli-error.js'
 import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
@@ -190,11 +190,24 @@ export async function showSeoDomainIntelligence(project: string, query: SeoEvide
   for (const row of value.items) console.log(`${row.target.value}\tRanking keywords ${row.organicKeywords === null ? 'Not available' : formatNumber(row.organicKeywords)}\tOrganic traffic estimate ${row.estimatedOrganicTraffic === null ? 'Not available' : formatNumber(row.estimatedOrganicTraffic)}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
 }
 
-export async function showSeoRankedKeywords(project: string, query: SeoEvidenceQuery, format: CliFormat): Promise<void> {
+export async function showSeoRankedKeywords(project: string, query: SeoRankedKeywordQuery, format: CliFormat): Promise<void> {
   const value = await createApiClient().getSeoRankedKeywords(project, query)
   if (printSeoJson(value, format)) return
   console.log(`Ranked keywords · run ${value.runId ?? 'none'} · ${value.items.length} of ${value.total} rows · offset ${value.offset}`)
-  for (const row of value.items) console.log(`${row.keyword}\tOrganic rank ${row.rankOrganic ?? 'Not available'}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}\t${row.url ?? 'URL unavailable'}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
+  if (value.bandCounts) {
+    console.log(`Bands: Top 3 ${value.bandCounts.top3} · 4-10 ${value.bandCounts.pos4To10} · 11-20 ${value.bandCounts.pos11To20} · 21+ ${value.bandCounts.pos21Plus}`)
+  }
+  if (query.includePages && value.pages) {
+    console.log(`Ranking pages (${value.pages.length}${value.totalPages !== undefined && value.totalPages > value.pages.length ? ` of ${value.totalPages}` : ''}):`)
+    for (const page of value.pages) {
+      console.log(`${page.url ?? 'URL unavailable'}\tSearches ${page.keywordCount}\tTop 3 ${page.top3Count}\tTop 10 ${page.top10Count}\tBest rank ${page.bestRank ?? 'Not available'}\tTop search ${page.topKeyword}`)
+    }
+    return
+  }
+  for (const row of value.items) {
+    const tracked = row.trackedInAiVisibility ? ' [AI Visibility]' : ''
+    console.log(`${row.keyword}${tracked}\tOrganic rank ${row.rankOrganic ?? 'Not available'}\tVolume ${row.searchVolume === null ? 'Not available' : formatNumber(row.searchVolume)}\t${row.url ?? 'URL unavailable'}\t${row.provenance.provider} · ${row.provenance.locationCode}/${row.provenance.languageCode} · ${row.provenance.collectedAt}`)
+  }
 }
 
 export async function showSeoCompetitors(project: string, query: SeoCompetitorQuery, format: CliFormat): Promise<void> {

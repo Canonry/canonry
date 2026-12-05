@@ -119,13 +119,26 @@ through `seoRunId`, preserving Advanced context and clearing stale profile/drawe
 IDs. Refresh history sits beside the shared sync status and can open the saved
 report for a specific refresh. Only active refreshes can be cancelled.
 Overview uses `TrendCard` with `/seo/trends` observations and server changes at
-30, 90, or 180 days. It defaults to top-10 domain rankings when chartable,
+30, 90, or 180 days, driven by a segmented `30d | 90d | 180d` range control in
+the sticky report tab bar. Below the trend card, Overview surfaces the server's
+current rank distribution bar (monochrome intensity steps via `flex-grow` from
+raw API counts, clickable to drill into matching rows, with `Rival ahead`
+separated for Market rankings), a `Searches you rank for` preview toggling
+`Top ranked (1–10)` and `Close to page 1 (11–20)` straight from `/seo/overview`
+(clearly labelled as all Google searches your domain ranks for, independent of
+AI Visibility tracked queries, marking rows that overlap with an `AI Visibility`
+badge), and a flat vertical `Competitors and search gaps` summary with server
+3-way counts. It defaults to top-10 domain rankings when chartable,
 page-one market rankings, or organic position for one selected saved search.
 Missing metrics stay gaps and preserve the range controls. Latest rankings
 opens the saved snapshot without adding a tab. When ranking readings are
 unavailable, chart the source's monthly estimates for one selected search.
 Chart data exposes exact readings, including zero.
-Evidence pages use the server's total and pagination.
+`Searches you rank for` supports `By search` / `By page` (`includePages=true`),
+position band filtering (`band`), debounced text search (`q`), and server-side
+column sorting (`sort`) with `keepPreviousData` so focus survives sorting.
+`Search gaps` also supports debounced text search (`q`) alongside `kind` and
+`sort`. Evidence pages use the server's total and pagination.
 Profile setup stores source, targets, explicit keywords, locale, capabilities,
 and plan revision; its dataset choices intersect source and scope capabilities
 when the API supplies them. Credentials and internal request accounting remain host-only;
@@ -515,24 +528,37 @@ still measured.
 
 ### Activity tab
 
-`ActivitySection` orders Server activity, Site traffic (GA4's overview), AI
-traffic history, then the GA4 detail sections (Traffic by channel, Social, Top
-landing pages, Google organic search traffic). `ActivitySection` owns the one
-7d/30d/90d/180d control and shows it in the Site traffic heading in every GA4 state;
-`ClickThroughActivity` renders the AI traffic history in its `between` slot,
-outside every GA4 state, so a disconnected GA4 removes neither. Site traffic is
-`SiteTrafficCard` over `/ga/overview` (complete days ending yesterday against
-the previous period, as GA4 counts them): five figure slots whose labels are
-pickers (picking a figure already shown swaps the two; the choice is kept in
+`ActivitySection` orders Server activity (always last 24 hours), a sticky
+period bar (`7d | 30d | 90d | 180d`, active UTC date span, and compact section
+jump links), Site traffic (GA4's overview), AI traffic history, then the GA4
+detail sections (Traffic by channel, unified Landing pages, Social).
+`ActivitySection` owns the one `7d/30d/90d/180d` control and keeps the sticky
+period bar visible in every GA4 state; `ClickThroughActivity` renders the AI
+traffic history in its `between` slot, outside every GA4 state, so a
+disconnected GA4 removes neither. GA4 `Last synced` sits beside the GA4
+property status in Site traffic instead of a duplicate bottom footer. Site
+traffic is `SiteTrafficCard` over `/ga/overview` (complete days ending yesterday
+against the previous period, as GA4 counts them): five figure slots whose labels
+are pickers (picking a figure already shown swaps the two; the choice is kept in
 this browser), and the chosen figure by day with the previous period dashed.
 Every figure and change is the API's; colour follows `gaOverviewChangeTone`,
-so a falling bounce rate reads as good news. Under each section's figures, its
-charts and tables are closed `.visibility-disclosure` rows (`DisclosureRow`)
-that mount their detail only while open, each summary carrying the API's
-count, or "None in this period". Never drop a figure while restyling this tab;
+so a falling bounce rate reads as good news. Under Traffic by channel and Social,
+their charts and tables are closed `.visibility-disclosure` rows
+(`DisclosureRow`) that mount their detail only while open, each summary carrying
+the API's count, or "None in this period". Clicking a channel figure drills into
+Landing pages (filtering Organic/Direct or opening AI visitors) or jumps to
+Social. Unified Landing pages presents four tabs (`All traffic`, `AI visitors`,
+`Google organic search`, `AI crawlers`): `All traffic` displays Sessions,
+Organic, Direct, and Organic share with expandable rows that query
+`/ga/acquisition` on demand (`groupBy=channelGroup,source,medium`) to show where
+that page's sessions came from; `Google organic search` syncs to the sticky
+period bar (`30d` maps to GA4's `28d` snapshot) while keeping its standalone
+picker when mounted independently, and renders the stored GA4 Total without
+summing its rows; `AI crawlers` reads `/traffic/analytics` on demand for the
+selected period. Window changes preserve previous data (`keepPreviousData`)
+across AI traffic history and Google organic search so tables and date spans
+never collapse during refetch. Never drop a figure while restyling this tab;
 the site-wide sessions chart disappeared once that way.
-Google organic search traffic keeps its independent 7d/28d/90d/180d picker and
-renders the selected window’s stored GA4 Total without summing its page rows.
 
 ### Trend cards
 
@@ -1018,10 +1044,10 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - The sidebar Projects section shows each project with a colored dot indicating visibility health tone.
 - The sidebar Resources section sits at the bottom, with the `Rocket` icon for Setup. The self-hosted sidebar and mobile footer link to GitHub, Discord, X, and YouTube.
 - **What’s new notes** live in `src/lib/release-notes.ts`, newest first, keyed by the stable `x.y.0` version that ships them. The root `AGENTS.md` → "Versioning" makes adding one every change's call.
-  - **When.** Add a note when the change alters what a dashboard user sees or can do: a feature worth trying, or a control that moved or was removed (say where it went). Skip fixes, refactors and changes no dashboard user would notice. The badge features only `x.y.0` notes, so a note needs a minor or major release; patch installs carry earlier notes forward without a new unread dot.
-  - The top-bar **What’s new** control opens on request. Opening it marks the displayed releases as read per dashboard and account. Keep other tabs’ unread releases intact. First visits surface the latest applicable note for the loaded HTML build. Carry missed releases through upgrades, including patches. Hosted engine dashboards omit versions and upgrade actions. Keep What’s new, theme controls, and navigation reachable at narrow widths.
+  - **When.** Add a note when the change alters what a dashboard user sees or can do: a feature worth trying, or a control that moved or was removed (say where it went). Skip fixes, refactors and changes no dashboard user would notice. The badge features only `x.y.0` notes, so a note needs a minor or major release; patch installs carry earlier notes forward without a new unread dot. Update `test/release-notes.test.ts` when adding a viewer-visible release.
+  - The top-bar **What’s new** control (`components/layout/ReleaseNotesBadge.tsx`) opens on request. Opening it marks the displayed releases as read per dashboard and account. Keep other tabs’ unread releases intact. First visits surface the latest applicable note for the loaded HTML build and carry missed releases through upgrades, including patches; when multiple releases exist for the build, users can switch to **All** or search across all applicable releases (`filterReleaseNotes`, excluding version strings when `whatsNewOnly` is true) inside the scrollable list. Hosted engine dashboards omit versions, upgrade actions, and the pinned **Full changelog on GitHub** footer link (gated on `!whatsNewOnly && showResourceLinks`). Keep What’s new, theme controls, and navigation reachable at narrow widths.
   - **Audience.** Each release returns its highlights from a `ReleaseAudience`; show a note only to people who can act on it. `whatsNewOnly` dashboards (hosted engines) get customer highlights, never CLI or self-hosting steps. Gate community invitations on `showResourceLinks` (hosted dashboards keep them, though their footer hides community links), anything that needs write authority (sending feedback, changing settings) on `canWrite`, and any pointer to feedback on `showFeedback` (the operator's `dashboard.showFeedback`). A release with nothing for this audience returns no highlights and adds no unread dot.
-  - **Wording.** A short title naming the change, then one or two plain sentences: what changed and what to do now. Put a command in `command`, not in the text. No version numbers, release jargon or marketing claims.
+  - **Wording & formatting.** A short title naming the change, then one plain sentence (`text`) on what changed and what to do now. For multi-part features, keep `text` to a one-line summary and put 2–3 short scannable items in `bullets` instead of a long paragraph. Put a terminal command in `command`, not in `text` or `bullets`. No version numbers, release jargon or marketing claims.
 - The Canonry mark beside the wordmark (sidebar, compact topbar, `AuthGate`) is `BrandMarkImage` in `components/shared/BrandLockup.tsx`: the mascot, or the plugin icon with `.brand-icon-tile` when the server injects `dashboard.brandMark: 'icon'`. The server swaps the document's tab icons itself.
 - `AgentSetupPage.tsx` owns `/agent-setup`, shared by desktop/mobile navigation and onboarding. When `mcp.hosted.plugin` is present (operator `mcpGateway` config), the page leads with the Canonry plugin steps for that instance's own workspace (marketplace install, the workspace to enter, sign-in) and moves direct connection into a closed "Connect directly" disclosure; never show plugin steps without it. Otherwise hosted setup leads with the canonical URL from `mcp.hosted` health, then client OAuth sign-in/consent and a stored-read verification prompt. Never infer hosted readiness or its URL from browser origin or transport availability. Readiness describes server prerequisites, not public reachability or a client connection; missing metadata stays unconfirmed. The explicit `dashboard.showLocalAgentSetup` setting (default true) controls local plugin, CLI, and stdio MCP instructions independently of readiness or account role. When false, omit the local disclosure, local-install CTA on `/setup`, and administrator CLI recovery instructions; use contact-administrator guidance. When true, a dashboard open on the computer running Canonry (a loopback host) without ready hosted setup leads with local setup, open: the README's first-time setup request (shared with `/setup` through `lib/agent-setup-request.ts`, plus a line naming this dashboard's address), then the README's Claude Code and Codex plugin commands (a test keeps them equal), other MCP clients, and a local verification prompt; hosted clients follow with their status badge. Every other dashboard leads with hosted setup, ready or needing attention, and keeps local setup collapsed with a connect prompt for this instance and the same commands. Local prompts target the browser instance and base path. `showResourceLinks` also hides optional GitHub guides from visible links and copied prompts; client help articles remain available. Preserve existing credentials and scopes, and do not offer connection controls in public demos or embeds.
 
