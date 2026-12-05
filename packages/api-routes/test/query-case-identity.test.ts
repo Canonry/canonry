@@ -165,7 +165,12 @@ describe('removing a query named in another spelling', () => {
 
     const held = await app.inject({ method: 'DELETE', url: '/api/v1/projects/case/queries', headers, payload: { queries: ['HOMES NEAR HARBOR'] } })
     expect(held.statusCode, held.body).toBe(400)
-    expect(held.json().error.message).toContain('assigned to a measurement plan or draft')
+    // The refusal names the stored query that the other spelling reached.
+    expect(held.json().error.details).toMatchObject({
+      reason: 'query-assigned-to-measurement',
+      queries: [{ queryId: 'q-nearby', query: 'homes near harbor', heldBy: ['plan'] }],
+      heldCount: 1,
+    })
     const unheld = await app.inject({ method: 'DELETE', url: '/api/v1/projects/case/keywords', headers, payload: { keywords: ['harbor rentals'] } })
     expect(unheld.statusCode, unheld.body).toBe(200)
     expect(storedQueries(db).map(row => row.query)).toEqual(['homes near harbor', 'northstar reviews'])
