@@ -130,7 +130,7 @@ describe('showVisibilityStats', () => {
   })
 
   it('passes since/until/lastRuns/groupBy through to the client', async () => {
-    await showVisibilityStats('acme', { since: '2026-06-01', byProvider: true, format: 'json' })
+    await showVisibilityStats('acme', { since: '2026-06-01', groupBy: 'provider', format: 'json' })
     expect(mockGetVisibilityStats).toHaveBeenCalledWith('acme', {
       since: '2026-06-01',
       until: undefined,
@@ -252,6 +252,105 @@ describe('showVisibilityStats', () => {
     cap = captureOutput(() => showVisibilityStats('acme', { shareOfVoice: true }))
     await cap.run
     expect(cap.text()).toContain('Share of voice (non-brand queries): <0.1%  (you 3')
+  })
+
+  it('prints the project rank and each competitor rank and share', async () => {
+    const share = {
+      basis: 'tracked', availability: 'measured', reason: null, queryClass: 'non-brand', percent: 40, competitorCount: 2,
+      projectMentions: 4, competitorMentions: 6, snapshotsWithAnswerText: 8, projectRank: 1,
+      perCompetitor: [
+        { domain: 'harbor.example', mentions: 3, share: 30, rank: 2 },
+        { domain: 'summit.example', mentions: 3, share: 30, rank: 2 },
+      ],
+    }
+    mockGetVisibilityStats.mockResolvedValue({ ...data, shareOfVoice: share })
+    let cap = captureOutput(() => showVisibilityStats('acme', { shareOfVoice: true }))
+    await cap.run
+    expect(cap.text()).toContain('  You rank 1 of 3 by brand mentions')
+    expect(cap.text()).toContain('  2. harbor.example: 3  (30.0%)')
+    expect(cap.text()).toContain('  2. summit.example: 3  (30.0%)')
+
+    // A server that predates rank and share prints the plain counts.
+    const { projectRank: _rank, ...older } = share
+    mockGetVisibilityStats.mockResolvedValue({ ...data, shareOfVoice: { ...older, perCompetitor: older.perCompetitor.map(({ domain, mentions }) => ({ domain, mentions })) } })
+    cap = captureOutput(() => showVisibilityStats('acme', { shareOfVoice: true }))
+    await cap.run
+    expect(cap.text()).not.toContain('You rank')
+    expect(cap.text()).toContain('  harbor.example: 3\n')
+  })
+
+  it('adds a Mention share column to the by-topic table when rows carry a share', async () => {
+    const counts = { citationNotMeasured: 0, citationMeasured: 6, firstObserved: '2026-06-01T00:00:00.000Z', lastObserved: '2026-07-01T00:00:00.000Z', providers: [] }
+    const rowShare = (percent: number | null) => ({
+      basis: 'tracked', availability: 'measured', reason: null, queryClass: 'non-brand', percent, competitorCount: 2,
+      projectMentions: 2, competitorMentions: 4, snapshotsWithAnswerText: 6, projectRank: 2, perCompetitor: [],
+    })
+    mockGetVisibilityStats.mockResolvedValue({
+      ...data,
+      groupBy: 'topic',
+      byTopic: {
+        membership: 'current',
+        queryClass: 'non-brand',
+        rows: [
+          { topicId: 't1', name: 'Therapy', queryCount: 2, otherClassQueryCount: 0, total: 6, checked: 6, mentioned: 2, cited: 2, mentionRate: 0.333333, citedRate: 0.333333, ...counts, shareOfVoice: rowShare(33.333333) },
+          { topicId: null, name: 'Unassigned', queryCount: 1, otherClassQueryCount: 0, total: 6, checked: 6, mentioned: 0, cited: 0, mentionRate: 0, citedRate: 0, ...counts, shareOfVoice: rowShare(null) },
+        ],
+      },
+    })
+    const cap = captureOutput(() => showVisibilityStats('acme', { groupBy: 'topic', shareOfVoice: true }))
+    await cap.run
+    const lines = cap.lines()
+    expect(lines.find(line => line.startsWith('Topic'))).toMatch(/Ment%\s+Mention share$/)
+    expect(lines.find(line => line.startsWith('Therapy'))).toMatch(/33\.3%$/)
+    expect(lines.find(line => line.startsWith('Unassigned'))).toMatch(/—$/)
+    expect(cap.text()).toContain("Mention share = your mentions out of all mentions of you and your tracked competitors in that topic's answers")
+  })
+
+  it('names the observed competitors under the by-topic table when the frame is observed', async () => {
+    const counts = { citationNotMeasured: 0, citationMeasured: 4, firstObserved: '2026-06-01T00:00:00.000Z', lastObserved: '2026-07-01T00:00:00.000Z', providers: [] }
+    const share = {
+      basis: 'observed', availability: 'measured', reason: null, queryClass: 'non-brand', percent: 16.666667, competitorCount: 3,
+      projectMentions: 1, competitorMentions: 5, snapshotsWithAnswerText: 4, projectRank: 3, perCompetitor: [],
+    }
+    mockGetVisibilityStats.mockResolvedValue({
+      ...data,
+      groupBy: 'topic',
+      byTopic: {
+        membership: 'current',
+        queryClass: 'non-brand',
+        rows: [
+          { topicId: 't1', name: 'Therapy', queryCount: 2, otherClassQueryCount: 0, total: 4, checked: 4, mentioned: 1, cited: 0, mentionRate: 0.25, citedRate: 0, ...counts, shareOfVoice: share },
+          { topicId: null, name: 'Unassigned', queryCount: 0, otherClassQueryCount: 0, total: 0, checked: 0, mentioned: 0, cited: 0, mentionRate: null, citedRate: null, ...counts, citationMeasured: 0, shareOfVoice: { ...share, percent: null, projectRank: null, reason: 'no-answers', availability: 'not-measured', projectMentions: 0, competitorMentions: 0, snapshotsWithAnswerText: 0 } },
+        ],
+      },
+    })
+    const cap = captureOutput(() => showVisibilityStats('acme', { groupBy: 'topic', shareOfVoice: true }))
+    await cap.run
+    expect(cap.text()).toContain("Mention share = your mentions out of all mentions of you and the observed competitors (one set for every topic) in that topic's answers")
+    expect(cap.text()).not.toContain('your tracked competitors')
+    // The empty Unassigned row is noise beside a topic.
+    expect(cap.lines().some(line => line.startsWith('Unassigned'))).toBe(false)
+  })
+
+  it('keeps the Unassigned row when the read is narrowed to it, so the table is never header-only', async () => {
+    const counts = { citationNotMeasured: 0, citationMeasured: 0, firstObserved: null, lastObserved: null, providers: [] }
+    mockGetVisibilityStats.mockResolvedValue({
+      ...data,
+      groupBy: 'topic',
+      topic: { topicId: null, name: 'Unassigned', membership: 'current' },
+      byTopic: {
+        membership: 'current',
+        queryClass: 'non-brand',
+        rows: [{ topicId: null, name: 'Unassigned', queryCount: 0, otherClassQueryCount: 0, total: 0, checked: 0, mentioned: 0, cited: 0, mentionRate: null, citedRate: null, ...counts }],
+      },
+    })
+    const cap = captureOutput(() => showVisibilityStats('acme', { groupBy: 'topic', topic: 'Unassigned' }))
+    await cap.run
+    const lines = cap.lines()
+    const header = lines.findIndex(line => /^Topic\s+Queries/.test(line))
+    expect(header).toBeGreaterThan(-1)
+    expect(lines[header + 2]).toMatch(/^Unassigned\s+0\s+0\s+0\/0/)
+    expect(mockGetVisibilityStats).toHaveBeenCalledWith('acme', expect.objectContaining({ groupBy: 'topic', topic: 'Unassigned' }))
   })
 
   it('distinguishes a missing competitor frame from a configured frame with no mentions', async () => {

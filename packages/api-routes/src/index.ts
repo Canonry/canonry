@@ -30,6 +30,7 @@ import { resolveOAuthAccessToken } from './oauth.js'
 import { projectRoutes } from './projects.js'
 import type { ProjectRoutesOptions } from './projects.js'
 import { queryRoutes } from './queries.js'
+import { queryTopicRoutes } from './query-topics.js'
 import type { QueryRoutesOptions } from './queries.js'
 import { competitorRoutes, type CompetitorRoutesOptions } from './competitors.js'
 import type { AppliedCompetitorAutoAliases, CompetitorAnswerAnchorReader } from './competitor-auto-aliases.js'
@@ -736,6 +737,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onGenerateQueries: opts.onGenerateQueries,
       validProviderNames: opts.providerAdapters?.filter(a => a.mode === 'api').map(a => a.name),
     } satisfies QueryRoutesOptions)
+    await api.register(queryTopicRoutes)
     await api.register(competitorRoutes, {
       onCompetitorAliasesChanged: opts.onCompetitorAliasesChanged,
       onCompetitorAutoAliasRescan: opts.onCompetitorAutoAliasRescan,

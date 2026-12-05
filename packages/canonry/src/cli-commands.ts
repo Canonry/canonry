@@ -41,6 +41,7 @@ import { TECHNICAL_AEO_CLI_COMMANDS } from './cli-commands/technical-aeo.js'
 import { TRENDS_CLI_COMMANDS } from './cli-commands/trends.js'
 import { SITEMAPS_CLI_COMMANDS } from './cli-commands/sitemaps.js'
 import { VISIBILITY_STATS_CLI_COMMANDS } from './cli-commands/visibility-stats.js'
+import { TOPICS_CLI_COMMANDS } from './cli-commands/topics.js'
 import { WORDPRESS_CLI_COMMANDS } from './cli-commands/wordpress.js'
 import { AGENT_CLI_COMMANDS } from './cli-commands/agent.js'
 import { MEASUREMENT_PLAN_CLI_COMMANDS } from './cli-commands/measurement-plan.js'
@@ -60,6 +61,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...KEYS_CLI_COMMANDS,
   ...USERS_CLI_COMMANDS,
   ...COMPETITOR_CLI_COMMANDS,
+  ...TOPICS_CLI_COMMANDS,
   ...SETTINGS_CLI_COMMANDS,
   ...DASHBOARD_CLI_COMMANDS,
   ...SKILLS_CLI_COMMANDS,

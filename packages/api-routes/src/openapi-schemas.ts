@@ -30,6 +30,7 @@ import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchem
 import { seoContextSchema, seoStatusSchema, seoProfileSchema, seoProfileListSchema, seoProfileInputSchema, seoQuoteSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, seoRunSchema, seoRunDetailSchema, seoRunListSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoMarketRankingListSchema, seoMarketRankingSummarySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
 import { sentimentSummarySchema, sentimentSettingsSchema, sentimentSettingsUpdateSchema, sentimentEvidencePageSchema, sentimentComparisonSchema, sentimentBackfillPreviewSchema, sentimentBackfillRequestSchema, sentimentJobsSchema, sentimentJobSchema } from '@canonry/canonry-contracts'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
+import { queryTopicAssignmentsRequestSchema, queryTopicAssignmentsResultDtoSchema, queryTopicCreateRequestSchema, queryTopicDeleteResultDtoSchema, queryTopicDtoSchema, queryTopicListDtoSchema, queryTopicUpdateRequestSchema } from '@canonry/canonry-contracts'
 import { queryTrackingWorkspaceResponseSchema, queryTrackingPreviewRequestSchema, queryTrackingPreviewResponseSchema, queryTrackingCommitRequestSchema, queryTrackingCommitResponseSchema } from '@canonry/canonry-contracts'
 import {
   agentProvidersResponseDtoSchema,
@@ -692,6 +693,13 @@ const SCHEMA_TABLE = {
   ProviderSummaryEntryDto: providerSummaryEntryDtoSchema,
   QueryDto: queryDtoSchema,
   QueryGenerateResponse: queryGenerateResponseSchema,
+  QueryTopicAssignmentsRequest: queryTopicAssignmentsRequestSchema,
+  QueryTopicAssignmentsResultDto: queryTopicAssignmentsResultDtoSchema,
+  QueryTopicCreateRequest: queryTopicCreateRequestSchema,
+  QueryTopicDeleteResultDto: queryTopicDeleteResultDtoSchema,
+  QueryTopicDto: queryTopicDtoSchema,
+  QueryTopicListDto: queryTopicListDtoSchema,
+  QueryTopicUpdateRequest: queryTopicUpdateRequestSchema,
   ReferralAssessment: referralAssessmentSchema,
   ResultsExportDto: resultsExportDtoSchema,
   RunCompletenessDto: runCompletenessDtoSchema,

@@ -168,6 +168,12 @@ import type {
   GapAnalysisDto,
   SourceBreakdownDto,
   VisibilityStatsDto,
+  QueryTopicListDto,
+  QueryTopicDto,
+  QueryTopicCreateRequest,
+  QueryTopicUpdateRequest,
+  QueryTopicDeleteResultDto,
+  QueryTopicAssignmentsResultDto,
   VisibilityCompareDto,
   VisibilityCompareSelection,
   LocationContext,
@@ -409,6 +415,11 @@ import {
   deleteApiV1ProjectsByNameKeywords,
   postApiV1ProjectsByNameKeywordsGenerate,
   getApiV1ProjectsByNameCompetitors,
+  getApiV1ProjectsByNameTopics,
+  postApiV1ProjectsByNameTopics,
+  patchApiV1ProjectsByNameTopicsByTopic,
+  deleteApiV1ProjectsByNameTopicsByTopic,
+  putApiV1ProjectsByNameTopicAssignments,
   postApiV1ProjectsByNameCompetitors,
   putApiV1ProjectsByNameCompetitorsByDomainAliases,
   getApiV1ProjectsByNameCompetitorAutoAliases,
@@ -1655,6 +1666,39 @@ export class ApiClient {
     )
   }
 
+  async listQueryTopics(project: string): Promise<QueryTopicListDto> {
+    return this.invoke<QueryTopicListDto>(() =>
+      getApiV1ProjectsByNameTopics({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async createQueryTopic(project: string, body: QueryTopicCreateRequest): Promise<QueryTopicDto> {
+    return this.invoke<QueryTopicDto>(() =>
+      postApiV1ProjectsByNameTopics({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  /** `topic` is the topic's id or name. */
+  async updateQueryTopic(project: string, topic: string, body: QueryTopicUpdateRequest): Promise<QueryTopicDto> {
+    return this.invoke<QueryTopicDto>(() =>
+      patchApiV1ProjectsByNameTopicsByTopic({ client: this.heyClient, path: { name: project, topic }, body }),
+    )
+  }
+
+  /** `topic` is the topic's id or name. Its queries return to Unassigned. */
+  async deleteQueryTopic(project: string, topic: string): Promise<QueryTopicDeleteResultDto> {
+    return this.invoke<QueryTopicDeleteResultDto>(() =>
+      deleteApiV1ProjectsByNameTopicsByTopic({ client: this.heyClient, path: { name: project, topic } }),
+    )
+  }
+
+  /** Put tracked queries into `topic` (id or name), or back to Unassigned with `null`. */
+  async setQueryTopicAssignments(project: string, topic: string | null, queries: string[]): Promise<QueryTopicAssignmentsResultDto> {
+    return this.invoke<QueryTopicAssignmentsResultDto>(() =>
+      putApiV1ProjectsByNameTopicAssignments({ client: this.heyClient, path: { name: project }, body: { topic, queries } }),
+    )
+  }
+
   async listCompetitors(project: string): Promise<CompetitorDto[]> {
     return this.invoke<CompetitorDto[]>(() =>
       getApiV1ProjectsByNameCompetitors({ client: this.heyClient, path: { name: project } }),
@@ -2621,13 +2665,13 @@ export class ApiClient {
 
   // ── Analytics ───────────────────────────────────────────────────────────
 
-  /** `queryClass` reads branded or non-brand answers only; omitted pools both (server default). */
-  async getAnalyticsMetrics(project: string, window?: string, queryClass?: 'all' | 'branded' | 'non-brand'): Promise<BrandMetricsDto> {
+  /** `queryClass` reads branded or non-brand answers only; omitted pools both (server default). `topic` narrows to one topic's queries. */
+  async getAnalyticsMetrics(project: string, window?: string, queryClass?: 'all' | 'branded' | 'non-brand', topic?: string): Promise<BrandMetricsDto> {
     return this.invoke<BrandMetricsDto>(() =>
       getApiV1ProjectsByNameAnalyticsMetrics({
         client: this.heyClient,
         path: { name: project },
-        query: { window, queryClass } as never,
+        query: { window, queryClass, topic } as never,
       }),
     )
   }
@@ -5475,10 +5519,12 @@ export class ApiClient {
       since?: string
       until?: string
       lastRuns?: number
-      groupBy?: 'provider'
+      groupBy?: 'provider' | 'topic'
       month?: string
       shareOfVoice?: boolean
       queryClass?: 'branded' | 'non-brand'
+      /** A topic id or name, or "Unassigned": narrows every figure to its current queries. */
+      topic?: string
     } = {},
   ): Promise<VisibilityStatsDto> {
     return this.invoke<VisibilityStatsDto>(() =>
@@ -5493,6 +5539,7 @@ export class ApiClient {
           month: opts.month,
           shareOfVoice: opts.shareOfVoice ? '1' : undefined,
           queryClass: opts.queryClass,
+          topic: opts.topic,
         } as never,
       }),
     )

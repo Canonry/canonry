@@ -283,6 +283,19 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.totals.mentioned).toBe(1)
   })
 
+  it('visibility-stats by topic counts the real run only (probe excluded from every topic row)', async () => {
+    const { body } = await get<{
+      window: { runCount: number }
+      byTopic: { rows: Array<{ name: string; total: number; checked: number; cited: number; mentioned: number }> }
+    }>(`/api/v1/projects/probe-excl/visibility-stats?groupBy=topic`)
+    // No topics yet, so the one tracked query is in the Unassigned row. A
+    // leaked probe would add a not-cited, not-mentioned answer to it.
+    expect(body.window.runCount).toBe(1)
+    const rows = body.byTopic.rows
+    expect(rows.map(row => row.name)).toEqual(['Unassigned'])
+    expect(rows[0]).toMatchObject({ total: 1, checked: 1, cited: 1, mentioned: 1 })
+  })
+
   it('analytics/gaps anchors to the real run (cited), not the probe (not-cited)', async () => {
     const { body } = await get<{
       runId: string | null

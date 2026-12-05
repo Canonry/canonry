@@ -28,6 +28,7 @@ import { requireAdminSession, requireScope } from './auth.js'
 import { compileSnapshotMentionResolver, writeAuditLog, notProbeRun, resolveProject } from './helpers.js'
 import { redactNotificationDiff } from './notification-redaction.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { buildQueryAttribution, resolveCurrentQuery } from './visibility-attribution.js'
 
 export async function historyRoutes(app: FastifyInstance) {
   app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/results/clear', async request => {
@@ -354,18 +355,13 @@ export async function historyRoutes(app: FastifyInstance) {
     // are recovered via the audit-log-replay backfill in
     // `cnry repair snapshot-attribution`.
     //
-    // Map each query's id AND its text → the query row, so a snapshot
-    // whose query_id matches OR (query_id is NULL and query_text matches)
-    // lands on the right query in the timeline.
-    const queryByText = new Map<string, typeof projectQueries[number]>()
-    for (const q of projectQueries) queryByText.set(q.query, q)
+    // `resolveCurrentQuery` attributes a snapshot the way every history
+    // read does: by query_id, else by its stored text exactly, else by that
+    // text with case ignored when exactly one tracked query has it (a query
+    // removed and added back in another case keeps its earlier answers).
+    const attribution = buildQueryAttribution(projectQueries)
     function resolveSnapQueryId(snap: typeof allSnapshots[number]): string | null {
-      if (snap.queryId) return snap.queryId
-      if (snap.queryText) {
-        const match = queryByText.get(snap.queryText)
-        if (match) return match.id
-      }
-      return null
+      return resolveCurrentQuery(attribution, snap)?.id ?? null
     }
 
     type ResolvedTimelineSnapshot = typeof allSnapshots[number] & { resolvedQueryId: string }

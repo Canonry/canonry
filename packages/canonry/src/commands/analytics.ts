@@ -7,7 +7,7 @@ function getClient() {
 }
 
 export const ANALYTICS_USAGE =
-  'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--format json]'
+  'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--topic <name>] [--format json]'
 
 /** `--query-class` → the metrics and sources class filter. Undefined when the flag is absent. */
 export function parseAnalyticsQueryClass(value: string | undefined): QueryClassFilter | undefined {
@@ -24,7 +24,7 @@ export function parseAnalyticsQueryClass(value: string | undefined): QueryClassF
 export async function showAnalytics(
   project: string,
   /** `queryClass` applies to metrics and sources; gaps has no class split. */
-  options: { feature?: string; window?: string; queryClass?: QueryClassFilter; format?: string },
+  options: { feature?: string; window?: string; queryClass?: QueryClassFilter; topic?: string; format?: string },
 ): Promise<void> {
   const client = getClient()
   const features = options.feature ? [options.feature] : ['metrics', 'gaps', 'sources']
@@ -34,7 +34,7 @@ export async function showAnalytics(
   for (const feature of features) {
     switch (feature) {
       case 'metrics': {
-        const data = await client.getAnalyticsMetrics(project, options.window, options.queryClass)
+        const data = await client.getAnalyticsMetrics(project, options.window, options.queryClass, options.topic)
         results.metrics = data
         if (!isMachineFormat(options.format)) printMetrics(data)
         break
@@ -104,6 +104,7 @@ const METRICS_QUERY_CLASS_LABEL: Record<QueryClassFilter, string> = {
 function printMetrics(data: BrandMetricsDto): void {
   const queryClass = (data as { queryClass?: QueryClassFilter }).queryClass ?? 'all'
   console.log(`\nCitation Rate Trends (${data.window}, ${METRICS_QUERY_CLASS_LABEL[queryClass]})`)
+  if (data.topic) console.log(`Topic: ${data.topic.name} (its current queries only)`)
   console.log('─'.repeat(50))
 
   // BEFORE the first number, not after the last one. This is the note that
