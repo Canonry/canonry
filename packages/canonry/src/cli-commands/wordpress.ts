@@ -33,6 +33,25 @@ function resolveNoindex(input: CliCommandInput, command: string, usage: string):
   return undefined
 }
 
+function resolveFeaturedMedia(input: CliCommandInput, command: string, usage: string): number | undefined {
+  const raw = getString(input.values, 'featured-media')
+  if (raw === undefined) return undefined
+  if (!/^\d+$/u.test(raw)) {
+    throw usageError(`Error: --featured-media must be a non-negative integer\nUsage: ${usage}`, {
+      message: '--featured-media must be a non-negative integer',
+      details: { command, usage, option: 'featured-media', value: raw },
+    })
+  }
+  const parsed = Number(raw)
+  if (!Number.isSafeInteger(parsed)) {
+    throw usageError(`Error: --featured-media must be a non-negative integer\nUsage: ${usage}`, {
+      message: '--featured-media must be a non-negative integer',
+      details: { command, usage, option: 'featured-media', value: raw },
+    })
+  }
+  return parsed
+}
+
 function resolveContent(
   input: CliCommandInput,
   command: string,
@@ -170,18 +189,19 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'create-page'],
-    usage: 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]',
+    usage: 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]',
     options: {
       title: stringOption(),
       slug: stringOption(),
       content: stringOption(),
       'content-file': stringOption(),
       status: stringOption(),
+      'featured-media': stringOption(),
       ...envOptions,
     },
     run: async (input) => {
       const { wordpressCreatePage } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]'
+      const usage = 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]'
       const project = requireProject(input, 'wordpress.create-page', usage)
       await wordpressCreatePage(project, {
         title: requireStringOption(input, 'title', {
@@ -196,6 +216,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
         }),
         content: resolveContent(input, 'wordpress.create-page', usage, { required: true })!,
         status: getString(input.values, 'status'),
+        featuredMedia: resolveFeaturedMedia(input, 'wordpress.create-page', usage),
         env: resolveEnv(input, 'wordpress.create-page', usage),
         format: input.format,
       })
@@ -203,18 +224,19 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'update-page'],
-    usage: 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]',
+    usage: 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]',
     options: {
       title: stringOption(),
       slug: stringOption(),
       content: stringOption(),
       'content-file': stringOption(),
       status: stringOption(),
+      'featured-media': stringOption(),
       ...envOptions,
     },
     run: async (input) => {
       const { wordpressUpdatePage } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]'
+      const usage = 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]'
       const project = requireProject(input, 'wordpress.update-page', usage)
       const currentSlug = requirePositional(input, 1, {
         command: 'wordpress.update-page',
@@ -227,6 +249,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
         slug: getString(input.values, 'slug'),
         content: resolveContent(input, 'wordpress.update-page', usage),
         status: getString(input.values, 'status'),
+        featuredMedia: resolveFeaturedMedia(input, 'wordpress.update-page', usage),
         env: resolveEnv(input, 'wordpress.update-page', usage),
         format: input.format,
       })

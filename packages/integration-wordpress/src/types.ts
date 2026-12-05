@@ -41,6 +41,7 @@ export interface WordpressRestPage {
   modified_gmt?: string
   title?: { rendered?: string }
   content?: { rendered?: string; raw?: string }
+  featured_media?: number
   meta?: Record<string, unknown>
 }
 

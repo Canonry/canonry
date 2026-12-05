@@ -601,4 +601,133 @@ describe('wordpress CLI commands', () => {
     const error = parseJsonOutput(result.stderr) as { error: { message: string } }
     expect(error.error.message).toContain('does not expose writable SEO meta fields')
   })
+
+  it('updates a page featured image via --featured-media and rejects invalid values', async () => {
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+    let featuredMedia = 4329
+
+    const site = await startWordpressSite((request, response) => {
+      const page = {
+        id: 1306,
+        slug: 'contact',
+        status: 'publish',
+        link: `${site.url}/contact/`,
+        modified: '2026-12-05T12:00:00Z',
+        title: { rendered: 'Contact' },
+        content: { raw: '<p>Contact</p>' },
+        featured_media: featuredMedia,
+        meta: {},
+      }
+      if (request.path === '/wp-json/wp/v2/pages/1306' && request.method === 'POST') {
+        const parsed = JSON.parse(request.body) as { featured_media?: number }
+        if (typeof parsed.featured_media === 'number') featuredMedia = parsed.featured_media
+        return sendJson(response, { ...page, featured_media: featuredMedia })
+      }
+      if (request.path === '/wp-json/wp/v2/pages' && request.method === 'POST') {
+        const parsed = JSON.parse(request.body) as { featured_media?: number }
+        if (typeof parsed.featured_media === 'number') featuredMedia = parsed.featured_media
+        return sendJson(response, { ...page, status: 'draft', featured_media: featuredMedia })
+      }
+      if (request.path.startsWith('/wp-json/wp/v2/pages?slug=contact')) return sendJson(response, [page])
+      if (request.path === '/contact/') {
+        return response.writeHead(200).end('<html><head><title>Contact</title></head><body>Contact</body></html>')
+      }
+      response.writeHead(404).end('Not found')
+    })
+    closeSite = site.close
+
+    const now = new Date().toISOString()
+    const harness = await startHarness({
+      wordpress: {
+        connections: [
+          {
+            projectName: 'test-proj',
+            url: site.url,
+            username: 'admin',
+            appPassword: 'app-pass',
+            defaultEnv: 'live',
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      },
+    })
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+
+    const updated = await invokeCli([
+      'wordpress',
+      'update-page',
+      'test-proj',
+      'contact',
+      '--featured-media',
+      '1964',
+      '--live',
+      '--format',
+      'json',
+    ])
+    expect(updated.exitCode).toBeUndefined()
+    const body = parseJsonOutput(updated.stdout) as { slug: string; featuredMedia?: number }
+    expect(body.slug).toBe('contact')
+    expect(body.featuredMedia).toBe(1964)
+    const postRequests = () => site.requests.filter((request) => request.method === 'POST')
+    expect(JSON.parse(postRequests()[0]!.body)).toEqual({ featured_media: 1964 })
+
+    // Clearing via 0 must work in both JSON and human-readable output (no falsy-0 trap).
+    const cleared = await invokeCli([
+      'wordpress',
+      'update-page',
+      'test-proj',
+      'contact',
+      '--featured-media',
+      '0',
+      '--live',
+    ])
+    expect(cleared.exitCode).toBeUndefined()
+    expect(cleared.stdout).toContain('Featured media:  0')
+    expect(JSON.parse(postRequests()[1]!.body)).toEqual({ featured_media: 0 })
+
+    // create-page --featured-media must map to featured_media without leaking format or featuredMedia.
+    const created = await invokeCli([
+      'wordpress',
+      'create-page',
+      'test-proj',
+      '--title',
+      'Contact',
+      '--slug',
+      'contact',
+      '--content',
+      '<p>Contact</p>',
+      '--featured-media',
+      '1964',
+      '--live',
+      '--format',
+      'json',
+    ])
+    expect(created.exitCode).toBeUndefined()
+    expect(parseJsonOutput(created.stdout)).toMatchObject({ slug: 'contact', featuredMedia: 1964 })
+    expect(JSON.parse(postRequests()[2]!.body)).toEqual({
+      title: 'Contact',
+      slug: 'contact',
+      content: '<p>Contact</p>',
+      status: 'draft',
+      featured_media: 1964,
+    })
+
+    const postsBeforeInvalid = postRequests().length
+    for (const bad of ['--featured-media=-5', '--featured-media=1964abc', '--featured-media=', '--featured-media=1.5']) {
+      const invalid = await invokeCli([
+        'wordpress',
+        'update-page',
+        'test-proj',
+        'contact',
+        bad,
+        '--format',
+        'json',
+      ])
+      expect(invalid.exitCode).toBe(1)
+      expect(invalid.stderr).toContain('--featured-media must be a non-negative integer')
+    }
+    expect(postRequests()).toHaveLength(postsBeforeInvalid)
+  })
 })
