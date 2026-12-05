@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { availableReleaseNotes, type ReleaseAudience } from '../src/lib/release-notes.js'
+import { availableReleaseNotes, filterReleaseNotes, type ReleaseAudience } from '../src/lib/release-notes.js'
 
 const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false, canWrite: true, showFeedback: true }
 const discord = {
@@ -86,14 +86,22 @@ it('shows the scan diagnostics note to hosted read-only viewers starting with it
       {
         version: '7.135.0',
         highlights: [
-          expect.objectContaining({ title: 'Sticky Activity date bar and unified Landing pages' }),
-          expect.objectContaining({ title: 'Clearer SEO rank progress and query views' }),
+          expect.objectContaining({ title: 'Activity: sticky date bar and Landing pages', bullets: expect.arrayContaining([expect.stringContaining('Landing pages')]) }),
+          expect.objectContaining({ title: 'SEO: clearer rank progress and query views', bullets: expect.arrayContaining([expect.stringContaining('AI Visibility')]) }),
         ],
       },
       { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
       overview,
     ])
   }
+})
+
+it('filters release notes by title, bullets, command, and version only when allowed', () => {
+  const all = availableReleaseNotes('7.135.0', operator)
+  expect(filterReleaseNotes(all, 'landing pages').map(item => item.version)).toEqual(['7.135.0'])
+  expect(filterReleaseNotes(all, 'canonry serve').map(item => item.version)).toEqual(['7.128.0'])
+  expect(filterReleaseNotes(all, '7.126').map(item => item.version)).toEqual(['7.126.0'])
+  expect(filterReleaseNotes(all, '7.126', { includeVersion: false })).toEqual([])
 })
 
 it('excludes future, malformed or inapplicable release highlights', () => {
