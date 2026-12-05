@@ -1,4 +1,5 @@
 import type { DiscoverySessionDto } from '@canonry/canonry-contracts'
+import { z } from 'zod'
 
 /**
  * Discovery quality eval: the live half of the discovery regression harness.
@@ -91,6 +92,28 @@ export interface DiscoveryEvalBaseline {
   capturedAt: string
   scorecards: DiscoveryEvalScorecard[]
 }
+
+/**
+ * A baseline file as `--update-baseline` writes it. `discover eval` checks one
+ * it reads against this, so a hand-edited or truncated file refuses with
+ * VALIDATION_ERROR instead of failing partway through the comparison.
+ */
+export const discoveryEvalBaselineSchema: z.ZodType<DiscoveryEvalBaseline> = z.object({
+  capturedAt: z.string(),
+  scorecards: z.array(z.object({
+    shape: z.string(),
+    seedCountRaw: z.number(),
+    canonicalCount: z.number(),
+    canonicalCountTruncated: z.boolean(),
+    retention: z.number(),
+    brandShare: z.number(),
+    groundingShare: z.number(),
+    bandPairFraction: z.number().nullable(),
+    probeCount: z.number(),
+    warning: z.string().nullable(),
+    durationSeconds: z.number().nullable(),
+  })),
+})
 
 export interface DiscoveryEvalVerdict {
   pass: boolean

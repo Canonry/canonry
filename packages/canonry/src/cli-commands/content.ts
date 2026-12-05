@@ -1,7 +1,7 @@
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import { requireProject, requirePositional, parseIntegerOption, getString } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
-import { winnabilityClassSchema } from '@canonry/canonry-contracts'
+import { shellQuote, winnabilityClassSchema } from '@canonry/canonry-contracts'
 
 export const CONTENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
@@ -118,7 +118,7 @@ export const CONTENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const targetRef = requirePositional(input, 1, {
         command: 'content brief',
         usage,
-        message: 'targetRef is required (from `canonry content targets`)',
+        message: `targetRef is required (from \`canonry content targets ${shellQuote(project)}\`)`,
       })
       await generateContentBrief(project, targetRef, {
         provider: typeof input.values.provider === 'string' ? input.values.provider : undefined,

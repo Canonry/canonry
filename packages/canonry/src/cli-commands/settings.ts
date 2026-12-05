@@ -12,7 +12,7 @@ import {
 } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 
-const PROVIDER_USAGE = 'canonry settings provider <name> [--api-key <key>] [--base-url <url> | --reset-base-url] [--model <model> | --reset-model] [--remove-key] [--max-concurrent <n>] [--max-per-minute <n>] [--max-per-day <n>] [--reset-quota <field>] [--reset-limits] [--if-revision <revision>] [--format json]'
+const PROVIDER_USAGE = 'canonry settings provider <name> (--api-key <key> | --remove-key | --base-url <url> | --reset-base-url | --model <model> | --reset-model | --max-concurrent <n> | --max-per-minute <n> | --max-per-day <n> | --reset-quota <field> | --reset-limits)... [--if-revision <revision>] [--format json]'
 const PROVIDER_TEST_USAGE = 'canonry settings provider test <name> [--format json]'
 
 export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
@@ -62,6 +62,7 @@ export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['settings', 'provider'],
     usage: PROVIDER_USAGE,
+    help: 'Change at least one setting. A setting and its reset flag, such as --model and --reset-model, cannot be combined.',
     options: {
       'api-key': stringOption(),
       'base-url': stringOption(),

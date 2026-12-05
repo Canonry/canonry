@@ -157,7 +157,7 @@ export async function executeGbpSync(
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gbp')
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(
-        new Error('No GBP connection found or connection is incomplete. Run "canonry gbp connect" first.'),
+        new Error('No GBP connection found or connection is incomplete. Run "canonry gbp connect <project>" first.'),
         OutcomeReasonCodes.NOT_CONNECTED,
       )
     }
@@ -596,7 +596,7 @@ async function refreshSelectedLocationProfiles(
     const missing = accountRows.filter((row) => !remoteByName.has(row.locationName))
     if (missing.length > 0) {
       throw withOutcomeReason(
-        new Error(`Selected GBP location(s) no longer appear under ${accountName}: ${missing.map((row) => row.locationName).join(', ')}. Run "canonry gbp locations discover" to refresh the selection.`),
+        new Error(`Selected GBP location(s) no longer appear under ${accountName}: ${missing.map((row) => row.locationName).join(', ')}. Run "canonry gbp locations discover <project>" to refresh the selection.`),
         OutcomeReasonCodes.PROPERTY_NOT_FOUND,
       )
     }

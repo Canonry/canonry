@@ -1,4 +1,4 @@
-import { CitationStates, citationStateToCited, isCitationStateMeasured, type CitationState } from '@canonry/canonry-contracts'
+import { CitationStates, citationStateToCited, isCitationStateMeasured, shellQuote, type CitationState } from '@canonry/canonry-contracts'
 import { createApiClient, type TimelineDto } from '../client.js'
 import { emitJsonl } from '../cli-output.js'
 
@@ -48,7 +48,7 @@ export async function showEvidence(project: string, format?: string): Promise<vo
   }
 
   if (timeline.length === 0) {
-    console.log('No query evidence yet. Trigger a run first with "canonry run".')
+    console.log(`No query evidence yet. Trigger a run first with "canonry run ${shellQuote(project)}".`)
     return
   }
 

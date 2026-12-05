@@ -286,10 +286,12 @@ Run statuses: `queued` → `running` → `completed` / `failed` / `partial`
 `--wait` exit code (`run <project>`, `--all-locations`, and `--all`): the run detail, location table, or JSON prints in full first, then the exit code reports the final status.
 
 - `failed` → exit `2`: every provider call failed (for example an invalid API key), so fix the cause and retry. stderr carries `{ "error": { "code": "RUN_FAILED", "message", "details": { "waitedRunCount", "failedRuns": [{ "runId", "project", "location"?, "error" }] } } }`; stdout is unchanged.
-- `--all --wait` and `--all-locations --wait` exit `2` when any waited run failed. A project whose trigger returned an `error` row has no run to wait on and does not count.
+- `--all --wait` and `--all-locations --wait` exit `2` when any waited run failed.
 - `completed`, `partial`, and `cancelled` → exit `0`. A partial run kept its answers, so finish it with `cnry run fill` instead of re-running the sweep. A cancelled run was stopped by an operator.
 - A batch-pending run (see Batch mode below) still reads `running`, so `--wait` stops there and exits `0`.
 - Without `--wait` the command exits `0` once the run is queued; read the outcome with `cnry run show <id>`.
+
+`cnry run --all`, with or without `--wait`, prints every project's row first, then exits as `cnry run <project>` with the same flags would for each project, taking the most severe code. A project whose run could not start keeps its `error` row and counts with its own code: `1` for a refusal such as `NO_QUERIES` or `RUN_IN_PROGRESS`, `2` for `NO_PROVIDER` or a server that is down. When no waited run failed, stderr carries `{ "error": { "code": "RUNS_NOT_STARTED", "message", "details": { "projectCount", "notStarted": [{ "project", "code", "exitCode", "error" }] } } }`; when one did, it is `RUN_FAILED` with `details.notStarted` added. Exit `0` means every project started a run and, under `--wait`, that none of them failed.
 
 A provider that failed on its account in each of its last 10 runs that called it, with a rejected key or denied access (`PROVIDER_AUTH`) or no credit left (`PROVIDER_BILLING`), is held back. A narrower run (`--provider`, a probe) neither resets nor extends the other providers' counts.
 
@@ -771,7 +773,7 @@ cnry measurement-plan show <project> --revision 2       # one historical revisio
 cnry measurement-plan versions <project>
 cnry measurement-plan visibility <project> --format json # stored AI Visibility for Simple or Advanced
 cnry measurement-plan visibility <project> selection.json --format json # filter the report
-cnry measurement-plan publish <project> plan.yaml       # legacy schema v1 only; refuses over an active v2 plan (use: measurement-plan advanced <project> draft-action)
+cnry measurement-plan publish <project> plan.yaml       # legacy schema v1 only; refuses over an active v2 plan (use: measurement-plan advanced <project> draft-action <action.json>)
 cnry measurement-plan report <project> --revision 2     # stored evidence only; never starts provider work; a schema v2 revision reads non-brand unless --query-class branded|all; a schema v1 revision reads every answer and refuses --query-class non-brand or branded
 cnry measurement-plan retire <project> <stable-key>
 ```
@@ -1112,7 +1114,7 @@ cnry bing status <project>                    # connection status
 cnry bing sites <project>                     # list verified sites
 cnry bing set-site <project> <url>            # set active site URL
 cnry bing coverage <project>                  # URL coverage data
-cnry bing refresh <project>                  # force-fetch fresh Bing coverage data
+cnry bing refresh <project>                   # re-inspect every URL Bing inspected before, then print coverage
 cnry bing inspect <project> <url>             # inspect specific URL
 cnry bing inspect-sitemap <project>           # discover sitemap URLs and inspect each via Bing
 cnry bing inspect-sitemap <project> --sitemap-url <url> --wait  # explicit sitemap, wait for run

@@ -57,7 +57,7 @@ export async function executeInspectSitemap(
 
     if (!conn.propertyId) {
       throw withOutcomeReason(
-        new Error('No GSC property selected. Use "canonry google properties" to list available sites, then set one.'),
+        new Error('No GSC property selected. List the sites with "canonry google properties <project>", then pick one with "canonry google set-property <project> <url>".'),
         OutcomeReasonCodes.PROPERTY_NOT_FOUND,
       )
     }
