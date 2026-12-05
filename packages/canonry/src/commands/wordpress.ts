@@ -101,6 +101,9 @@ function printPageDetail(page: WordpressPageDetailDto): void {
   console.log(`Env:      ${page.env}`)
   console.log(`Modified: ${page.modifiedAt ?? '-'}`)
   console.log(`Link:     ${page.link ?? '-'}`)
+  if (page.featuredMedia !== undefined && page.featuredMedia !== null) {
+    console.log(`Featured media:  ${page.featuredMedia}`)
+  }
   console.log(`SEO title:       ${page.seo.title ?? '-'}`)
   console.log(`SEO description: ${page.seo.description ?? '-'}`)
   console.log(`Noindex:         ${page.seo.noindex == null ? '-' : page.seo.noindex ? 'yes' : 'no'}`)
@@ -254,12 +257,21 @@ export async function wordpressPage(project: string, slug: string, opts: { env?:
 
 export async function wordpressCreatePage(
   project: string,
-  body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv; format?: string },
+  body: {
+    title: string
+    slug: string
+    content: string
+    status?: string
+    featuredMedia?: number
+    env?: WordpressEnv
+    format?: string
+  },
 ): Promise<void> {
   const client = getClient()
-  const result = await client.wordpressCreatePage(project, body)
+  const { format, ...payload } = body
+  const result = await client.wordpressCreatePage(project, payload)
 
-  if (isMachineFormat(body.format)) {
+  if (isMachineFormat(format)) {
     printJson(result)
     return
   }
@@ -270,12 +282,22 @@ export async function wordpressCreatePage(
 
 export async function wordpressUpdatePage(
   project: string,
-  body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv; format?: string },
+  body: {
+    currentSlug: string
+    title?: string
+    slug?: string
+    content?: string
+    status?: string
+    featuredMedia?: number
+    env?: WordpressEnv
+    format?: string
+  },
 ): Promise<void> {
   const client = getClient()
-  const result = await client.wordpressUpdatePage(project, body)
+  const { format, ...payload } = body
+  const result = await client.wordpressUpdatePage(project, payload)
 
-  if (isMachineFormat(body.format)) {
+  if (isMachineFormat(format)) {
     printJson(result)
     return
   }

@@ -5115,7 +5115,7 @@ export class ApiClient {
 
   async wordpressCreatePage(
     project: string,
-    body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv },
+    body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number; env?: WordpressEnv },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       postApiV1ProjectsByNameWordpressPages({
@@ -5128,7 +5128,15 @@ export class ApiClient {
 
   async wordpressUpdatePage(
     project: string,
-    body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv },
+    body: {
+      currentSlug: string
+      title?: string
+      slug?: string
+      content?: string
+      status?: string
+      featuredMedia?: number
+      env?: WordpressEnv
+    },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       putApiV1ProjectsByNameWordpressPage({
