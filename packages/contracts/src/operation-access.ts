@@ -110,6 +110,8 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/agent-readiness/runs/{runId}/page-health-preview',
   'POST /api/v1/projects/{name}/competitor-changes/preview',
   'POST /api/v1/projects/{name}/queries/replace-preview',
+  // Builds the change and a review token from the stored workspace; only the commit writes.
+  'POST /api/v1/projects/{name}/query-tracking/preview',
   'GET /api/v1/projects/{name}/ga/acquisition',
   'GET /api/v1/projects/{name}/traffic/referral-assessment',
   'GET /api/v1/projects/{name}/traffic/samples',
