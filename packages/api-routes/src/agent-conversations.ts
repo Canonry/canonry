@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { and, desc, eq, like } from 'drizzle-orm'
 import { agentConversations, agentMemory, agentSessions, agentToolEvents, llmUsageEvents, parseJsonColumn, type DatabaseClient } from '@canonry/canonry-db'
 import { agentBusy, agentConversationCreateSchema, agentConversationListQuerySchema, agentConversationTitle, alreadyExists, notFound, validationError, type AgentConversation, type AgentConversationSummary } from '@canonry/canonry-contracts'
-import { requireInstanceAdministrator } from './auth.js'
+import { narrowKeyRefused, requireInstanceAdministrator } from './auth.js'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 
 type ActiveRow = typeof agentSessions.$inferSelect
@@ -68,7 +68,7 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
     return detail(project.id, project.name, request.params.id)
   })
 
-  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/agent/conversations', async request => {
+  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/agent/conversations', { config: { projectBoundRefusal: narrowKeyRefused } }, async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const parsed = agentConversationCreateSchema.safeParse(request.body)
@@ -101,7 +101,7 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
     return detail(project.id, project.name, id)
   })
 
-  app.post<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id/resume', async request => {
+  app.post<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id/resume', { config: { projectBoundRefusal: narrowKeyRefused } }, async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const { id } = request.params
@@ -122,7 +122,7 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
     return detail(project.id, project.name, id)
   })
 
-  app.delete<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id', async request => {
+  app.delete<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id', { config: { projectBoundRefusal: narrowKeyRefused } }, async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const { id } = request.params

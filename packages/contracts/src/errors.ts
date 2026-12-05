@@ -1,3 +1,5 @@
+import { shellQuote } from './shell.js'
+
 export type ErrorCode =
   | 'NOT_FOUND'
   | 'ALREADY_EXISTS'
@@ -85,8 +87,8 @@ export function validationError(message: string, details?: Record<string, unknow
  * a scheduled refresh can tell "nothing to sync" apart from a real failure
  * without matching on message text.
  */
-export function integrationNotConnected(message: string): AppError {
-  return new AppError('INTEGRATION_NOT_CONNECTED', message, 400)
+export function integrationNotConnected(message: string, details?: Record<string, unknown>): AppError {
+  return new AppError('INTEGRATION_NOT_CONNECTED', message, 400, details)
 }
 
 export function authRequired(message = 'Authentication required'): AppError {
@@ -105,8 +107,13 @@ export function storedOnlyRefused(message = 'Stored-only mode refuses live or wr
   return new AppError('STORED_ONLY_REFUSED', message, 403, details)
 }
 
-export function quotaExceeded(metric: string, details?: Record<string, unknown>): AppError {
-  return new AppError('QUOTA_EXCEEDED', `Quota exceeded for ${metric}`, 429, details)
+/**
+ * A limit refused the request. Pass `message` when the limit is local and
+ * known (a read already running, an interval not yet over), so the caller
+ * reads which one and when to retry instead of a bare "quota exceeded".
+ */
+export function quotaExceeded(metric: string, details?: Record<string, unknown>, message?: string): AppError {
+  return new AppError('QUOTA_EXCEEDED', message ?? `Quota exceeded for ${metric}`, 429, details)
 }
 
 export function researchDailyLimitExceeded(
@@ -140,12 +147,32 @@ export function providerAuthError(message: string, details?: Record<string, unkn
   return new AppError('PROVIDER_AUTH', message, 502, details)
 }
 
+/**
+ * How to make an answer provider runnable: save its key in Settings, or with
+ * the CLI. Every refusal whose cause is a missing provider ends with it.
+ */
+export const PROVIDER_SETUP_STEPS = 'Add a provider key in Settings. From the CLI: `canonry settings provider <name> --api-key <key>`.'
+
 export function noProvider(projectName: string, details?: Record<string, unknown>): AppError {
   return new AppError(
     'NO_PROVIDER',
-    `No runnable answer provider is configured for '${projectName}'. Configure a provider before starting a run.`,
+    `No runnable answer provider is configured for '${projectName}'. ${PROVIDER_SETUP_STEPS}`,
     503,
-    { projectName, ...details },
+    { reason: 'provider-not-configured', projectName, remediation: PROVIDER_SETUP_STEPS, ...details },
+  )
+}
+
+/**
+ * A snapshot with no provider selected found none configured that runs one:
+ * the same cause, code and status as a run with no provider, without the
+ * project a snapshot does not have.
+ */
+export function noSnapshotProvider(): AppError {
+  return new AppError(
+    'NO_PROVIDER',
+    `No answer provider that runs snapshots is configured. ${PROVIDER_SETUP_STEPS}`,
+    503,
+    { reason: 'provider-not-configured', remediation: PROVIDER_SETUP_STEPS },
   )
 }
 
@@ -169,13 +196,164 @@ export function noQueries(projectName: string): AppError {
   )
 }
 
+/**
+ * How to get past a run that is still queued or running: wait for it, or
+ * cancel it where the CLI can. The plain step comes first, since the
+ * dashboard shows this message too; the CLI command follows, with the
+ * project name shell-quoted so it copies as one argument.
+ */
+function activeRunRemediation(projectName: string, kind: string, activeRunId?: string): string {
+  const project = shellQuote(projectName)
+  if (kind === 'research') {
+    return activeRunId
+      ? `Wait for it to finish, then retry. From the CLI: \`canonry research show ${project} ${shellQuote(activeRunId)}\`.`
+      : `Wait for it to finish, then retry. From the CLI: \`canonry research list ${project}\`.`
+  }
+  return activeRunId
+    ? `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run show ${shellQuote(activeRunId)}\`, or \`canonry run cancel ${project} ${shellQuote(activeRunId)}\`.`
+    : `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run cancel ${project}\`.`
+}
+
 export function runInProgress(projectName: string, kind = 'answer-visibility', activeRunId?: string): AppError {
+  const remediation = activeRunRemediation(projectName, kind, activeRunId)
   return new AppError(
     'RUN_IN_PROGRESS',
-    `A '${kind}' run is already in progress for '${projectName}'`,
+    `A '${kind}' run${activeRunId ? ` (${activeRunId})` : ''} is already in progress for '${projectName}'. ${remediation}`,
     409,
-    { projectName, kind, ...(activeRunId ? { activeRunId } : {}) },
+    { projectName, kind, ...(activeRunId ? { activeRunId } : {}), reason: 'run-in-progress', remediation },
   )
+}
+
+/**
+ * A query edit refused because a sweep without a measurement plan is queued
+ * or running: it reads the tracked queries as they are, so they are locked
+ * until it ends. The caller never asked for a run, so the message says what
+ * is locked and why rather than only that a run exists.
+ */
+export function trackedQueriesLockedByRun(projectName: string, activeRunId: string): AppError {
+  const remediation = activeRunRemediation(projectName, 'answer-visibility', activeRunId)
+  return new AppError(
+    'RUN_IN_PROGRESS',
+    `Tracked queries for '${projectName}' can't change while sweep ${activeRunId} is queued or running. ${remediation}`,
+    409,
+    { projectName, kind: 'answer-visibility', activeRunId, reason: 'queries-locked-by-run', remediation },
+  )
+}
+
+/** What a Google OAuth client is needed for: the source to connect next, or null when the caller is already connecting. */
+export type GoogleOAuthTarget = 'gsc' | 'ga4' | 'gbp' | null
+
+const GOOGLE_OAUTH_CONNECT: Record<Exclude<GoogleOAuthTarget, null>, { dashboard: string; cli: string }> = {
+  gsc: { dashboard: 'connect Search Console from the project', cli: '`canonry google connect <project>`' },
+  ga4: { dashboard: 'connect Google Analytics from the project', cli: '`canonry google connect <project> --type ga4`' },
+  gbp: { dashboard: 'connect Business Profile from the project', cli: '`canonry gbp connect <project>`' },
+}
+
+/**
+ * `--target server` sets the client on the server the CLI talks to, local or
+ * remote, and takes effect without a restart. The command's default writes
+ * only this machine's config file, which a remote server never reads.
+ */
+const SET_GOOGLE_CLIENT_COMMAND = '`canonry settings google --client-id <id> --client-secret <secret> --target server`'
+
+/**
+ * The setup steps for an instance with no Google OAuth client: set it in
+ * Settings, then connect the source the caller was after. Pass null where
+ * the caller is already connecting and only needs to retry (Google Ads and
+ * Tag Manager fall back to this client).
+ */
+export function googleOAuthSetupSteps(target: GoogleOAuthTarget = 'gsc'): string {
+  if (!target) return `Set the Google OAuth client in Settings, then retry. From the CLI: ${SET_GOOGLE_CLIENT_COMMAND}.`
+  const connect = GOOGLE_OAUTH_CONNECT[target]
+  return `Set the Google OAuth client in Settings, then ${connect.dashboard}. From the CLI: ${SET_GOOGLE_CLIENT_COMMAND}, then ${connect.cli}.`
+}
+
+/** Google OAuth client credentials are missing from this instance's config. */
+export function googleOAuthNotConfigured(target?: GoogleOAuthTarget): AppError {
+  const remediation = googleOAuthSetupSteps(target)
+  return validationError(`Google OAuth is not configured on this instance. ${remediation}`, {
+    reason: 'google-oauth-not-configured',
+    remediation,
+  })
+}
+
+/** A source a refusal can send the caller to connect. */
+export type ConnectableIntegration =
+  | 'gsc'
+  | 'ga4'
+  | 'gbp'
+  | 'bing'
+  | 'openai-ads'
+  | 'wordpress'
+  | 'traffic-cloud-run'
+  | 'traffic-wordpress'
+  | 'traffic-vercel'
+  | 'traffic-cloudflare'
+  | 'cdp'
+
+const SERVER_TRAFFIC_TAB = "the project's Server traffic tab"
+
+/**
+ * How each source is connected: the dashboard action, or null where only the
+ * CLI connects it (OpenAI Ads, WordPress publishing), and the CLI command with
+ * every required option, for a project argument that is already shell-quoted.
+ */
+const CONNECT_STEPS: Record<ConnectableIntegration, { dashboard: string | null; cli: (project: string) => string }> = {
+  gsc: { dashboard: 'Connect Google Search Console from the project', cli: project => `\`canonry google connect ${project}\`` },
+  ga4: {
+    dashboard: 'Connect Google Analytics 4 from the project',
+    cli: project => `\`canonry ga connect ${project} --property-id <id> --key-file <path>\` with a service account key, or \`canonry google connect ${project} --type ga4\`, then \`canonry ga connect ${project} --property-id <id>\``,
+  },
+  gbp: { dashboard: 'Connect Google Business Profile from the project', cli: project => `\`canonry gbp connect ${project}\`` },
+  bing: { dashboard: 'Connect Bing Webmaster Tools from the project', cli: project => `\`canonry bing connect ${project} --api-key <key>\`` },
+  'openai-ads': { dashboard: null, cli: project => `\`canonry ads connect ${project} --api-key <sdk-key>\`` },
+  wordpress: { dashboard: null, cli: project => `\`canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>\`` },
+  'traffic-cloud-run': { dashboard: `Connect Cloud Run from ${SERVER_TRAFFIC_TAB}`, cli: project => `\`canonry traffic connect cloud-run ${project} --gcp-project <id>\`` },
+  'traffic-wordpress': {
+    dashboard: `Connect WordPress from ${SERVER_TRAFFIC_TAB}`,
+    cli: project => `\`canonry traffic connect wordpress ${project} --url <wp-site-url> --username <wp-user> --app-password-file <path>\``,
+  },
+  'traffic-vercel': {
+    dashboard: `Connect Vercel from ${SERVER_TRAFFIC_TAB}`,
+    cli: project => `\`canonry traffic connect vercel ${project} --project-id <prj> --team-id <team> --token-file <path>\``,
+  },
+  'traffic-cloudflare': {
+    dashboard: `Follow the Cloudflare steps in ${SERVER_TRAFFIC_TAB}`,
+    cli: project => `\`canonry traffic connect cloudflare ${project} --zone-id <id> --account-id <id>\``,
+  },
+  // Chrome serves the whole instance, and the CLI saves its endpoint to the
+  // config file, which the running server reads when it starts.
+  cdp: { dashboard: 'Connect Chrome in Settings', cli: () => '`canonry cdp connect`, then restart the server' },
+}
+
+/**
+ * The next step for a source that is not connected: the dashboard action
+ * where one exists, then the CLI command with the project filled in
+ * (shell-quoted), or `<project>` where the refusing code does not know it.
+ * `reconnect` words it for a connection that exists but must be made again
+ * (a revoked grant, a missing scope).
+ */
+export function connectSteps(integration: ConnectableIntegration, projectName?: string, options: { reconnect?: boolean } = {}): string {
+  const step = CONNECT_STEPS[integration]
+  const command = step.cli(projectName === undefined ? '<project>' : shellQuote(projectName))
+  if (!step.dashboard) return `${options.reconnect ? 'Reconnect' : 'Connect'} it from the CLI: ${command}.`
+  const dashboard = options.reconnect ? step.dashboard.replace(/^Connect /, 'Reconnect ') : step.dashboard
+  return `${dashboard}. From the CLI: ${command}.`
+}
+
+/**
+ * A refusal whose cause is a source that is not connected. The caller keeps
+ * its own error factory, so the code it answered with before stays the same;
+ * the message ends with how to connect it, and `details` says the same.
+ */
+export function notConnectedRefusal(
+  factory: (message: string, details: Record<string, unknown>) => AppError,
+  cause: string,
+  integration: ConnectableIntegration,
+  projectName?: string,
+): AppError {
+  const remediation = connectSteps(integration, projectName)
+  return factory(`${cause} ${remediation}`, { reason: 'integration-not-connected', integration, remediation })
 }
 
 export function operationInProgress(

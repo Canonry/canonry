@@ -104,7 +104,7 @@ describe('query mutations — jsonl degrades to the json document', () => {
       expect(out).toBe([
         'Added 1 query to "demo".',
         '  -          unclassed',
-        '  - = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (canonry query workspace shows the class per Property).',
+        '  - = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (`canonry query workspace <project>` shows the class per Property).',
       ].join('\n'))
     })
 

@@ -717,7 +717,7 @@ function writeDiscoveryInsight(
       recommendation: {
         action: 'review-discovered-basket',
         target: input.sessionId,
-        reason: `Run \`canonry discover show ${input.sessionId} --format json\` to inspect the per-query breakdown, then \`canonry discover promote <project> ${input.sessionId}\` to merge cited + aspirational findings into the project. Top competitors: ${topCompetitors.map(c => c.domain).join(', ') || 'none'} | Buckets: cited=${buckets.cited} aspirational=${buckets.aspirational} wasted=${buckets['wasted-surface']}`,
+        reason: `Run \`canonry discover show <project> ${input.sessionId} --format json\` to inspect the per-query breakdown, then \`canonry discover promote <project> ${input.sessionId}\` to merge cited + aspirational findings into the project. Top competitors: ${topCompetitors.map(c => c.domain).join(', ') || 'none'} | Buckets: cited=${buckets.cited} aspirational=${buckets.aspirational} wasted=${buckets['wasted-surface']}`,
       },
       cause: {
         cause: `Discovery session ${input.sessionId} probed ${totalProbes} representative queries via ${input.seedProvider}`,

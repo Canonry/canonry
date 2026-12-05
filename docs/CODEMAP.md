@@ -83,6 +83,7 @@ bundled into this one.
 | `src/mcp/*` | Shared MCP tools and stdio adapter. Read `tool-registry.ts`, `toolkits.ts`, and `dynamic-catalog.ts`. The HTTP transport lives in `src/mcp-http.ts`. |
 | `src/gsc-sitemap-submission.ts` | GSC sitemap helpers (`dedupeGscSitemapUrls`, `resolveDiscoveredGscSitemapUrls`, `submitGscSitemapBatches`) — dedupe + index expansion (4× parallel) + 50-url batched submit |
 | `src/cli.ts` / `src/cli-commands.ts` / `src/commands/*` | CLI dispatch and command implementations. Cloudflare traffic connect writes secret-free direct-push or Queue-pull artifacts; auto-deploy requires explicit route acknowledgement and local credential ownership. |
+| `src/cli-format.ts` / `src/cli-output.ts` | Output format: JSON off a terminal, text at one, `--format` then `CANONRY_FORMAT` override; `readGlobalOption` (argv read as parseArgs reads it, for code that runs before parsing); `printJson` (compact off a terminal), `printJsonLine`, `emitJsonl` and `emitJsonlPage` (a header line and its rows), which apply `--fields` (`withFieldSelection`) |
 | `src/client.ts` | `ApiClient` + `createApiClient()` |
 | `assets/` | Bundled SPA output (do not edit by hand; `build-web.ts` regenerates) |
 | `AGENTS.md` | Per-package agent rules and key files |

@@ -1,8 +1,8 @@
 import type { BingSearchComparisonDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
-import { describeError, formatPercent, formatRunErrorOneLine } from '@canonry/canonry-contracts'
+import { describeError, formatPercent, formatRunErrorOneLine, shellQuote } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
-import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { type CliExitCode, CliError, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, usageError } from '../cli-error.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -75,7 +75,7 @@ export async function bingConnect(project: string, opts?: { apiKey?: string; use
   const result = await client.bingConnect(project, apiKey ? { apiKey } : { useSavedKey: true })
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -98,7 +98,7 @@ export async function bingDisconnect(project: string, format?: string): Promise<
   await client.bingDisconnect(project)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, disconnected: true }, null, 2))
+    printJson({ project, disconnected: true })
     return
   }
 
@@ -110,13 +110,13 @@ export async function bingStatus(project: string, format?: string): Promise<void
   const result = await client.bingStatus(project)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
   if (!result.connected) {
     console.log(`No Bing connection for project "${project}".`)
-    console.log('Run "canonry bing connect <project>" to connect.')
+    console.log(`Run "canonry bing connect ${shellQuote(project)} --api-key <key>" to connect.`)
     return
   }
 
@@ -131,7 +131,7 @@ export async function bingSites(project: string, format?: string): Promise<void>
   const result = await client.bingSites(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (format === 'jsonl') {
     emitJsonl(result.sites.map((site) => ({ project, ...site })))
@@ -159,7 +159,7 @@ export async function bingSetSite(project: string, siteUrl: string, format?: str
   await client.bingSetSite(project, siteUrl)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, siteUrl }, null, 2))
+    printJson({ project, siteUrl })
     return
   }
 
@@ -177,7 +177,7 @@ export async function bingCoverage(project: string, format?: string): Promise<vo
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -231,7 +231,7 @@ export async function bingCoverageHistory(project: string, opts: { limit?: numbe
   const rows = await client.bingCoverageHistory(project, { limit: opts.limit })
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -239,7 +239,7 @@ export async function bingCoverageHistory(project: string, opts: { limit?: numbe
   }
 
   if (rows.length === 0) {
-    console.log('No coverage history found. Run "canonry bing coverage" or "canonry bing refresh" first to capture a snapshot.')
+    console.log(`No coverage history found. Run "canonry bing coverage ${shellQuote(project)}" or "canonry bing refresh ${shellQuote(project)}" first to capture a snapshot.`)
     return
   }
 
@@ -266,7 +266,7 @@ export async function bingInspect(project: string, url: string, format?: string)
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -301,7 +301,7 @@ export async function bingInspections(project: string, opts: { url?: string; for
   }>
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -326,6 +326,24 @@ export async function bingInspections(project: string, opts: { url?: string; for
   }
 }
 
+/** A URL `bing refresh` could not re-inspect, with what `bing inspect` would have exited with. */
+type FailedReinspection = { url: string; code: string; exitCode: CliExitCode; error: string }
+
+/** One clause per distinct reason, so a reason every URL shares is said once. */
+function failedReinspectionsSentence(failed: readonly FailedReinspection[], total: number): string {
+  const urlsByError = new Map<string, string[]>()
+  for (const f of failed) urlsByError.set(f.error, [...(urlsByError.get(f.error) ?? []), f.url])
+  const reasons = [...urlsByError].map(([error, urls]) => (urls.length === 1 ? `${urls[0]}: ${error}` : `${urls.length} URLs: ${error}`))
+  return `${failed.length} of ${total} URL${total === 1 ? '' : 's'} failed to re-inspect: ${reasons.join('; ')}`
+}
+
+/**
+ * Re-inspects every URL Bing has inspected before, then prints coverage. A URL
+ * that fails counts as `bing inspect <project> <url>` would exit for it, and
+ * once coverage is printed the command exits with the most severe of those
+ * codes (`BING_REFRESH_INCOMPLETE`): 2 if any failure may pass on a retry,
+ * otherwise 1. Exit 0 means every URL was re-inspected.
+ */
 export async function bingRefresh(project: string, format?: string): Promise<void> {
   const client = getClient()
 
@@ -335,7 +353,7 @@ export async function bingRefresh(project: string, format?: string): Promise<voi
 
   if (uniqueUrls.length === 0) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({ refreshed: 0, message: 'No previously inspected URLs to refresh.' }, null, 2))
+      printJson({ refreshed: 0, message: 'No previously inspected URLs to refresh.' })
       return
     }
     console.log('No previously inspected URLs to refresh. Run "canonry bing inspect <project> <url>" first.')
@@ -348,18 +366,18 @@ export async function bingRefresh(project: string, format?: string): Promise<voi
 
   // Re-inspect each URL with concurrency limit (same as UI refresh)
   const CONCURRENCY = 10
-  const errors: string[] = []
+  const failed: FailedReinspection[] = []
 
   for (let i = 0; i < uniqueUrls.length; i += CONCURRENCY) {
     const batch = uniqueUrls.slice(i, i + CONCURRENCY)
     const results = await Promise.allSettled(
       batch.map((url) => client.bingInspectUrl(project, url)),
     )
-    for (const r of results) {
+    results.forEach((r, j) => {
       if (r.status === 'rejected') {
-        errors.push(describeError(r.reason))
+        failed.push({ url: batch[j]!, code: errorCodeFor(r.reason), exitCode: exitCodeFor(r.reason), error: describeError(r.reason) })
       }
-    }
+    })
     if (!isMachineFormat(format)) {
       process.stderr.write('.')
     }
@@ -368,12 +386,18 @@ export async function bingRefresh(project: string, format?: string): Promise<voi
   if (!isMachineFormat(format)) {
     process.stderr.write('\n')
   }
-  if (errors.length > 0) {
-    process.stderr.write(`${errors.length} URL(s) failed to re-inspect.\n`)
-  }
 
   // Display updated coverage (same as `canonry bing coverage`)
   await bingCoverage(project, format)
+
+  if (failed.length > 0) {
+    throw new CliError({
+      code: 'BING_REFRESH_INCOMPLETE',
+      message: failedReinspectionsSentence(failed, uniqueUrls.length),
+      exitCode: mostSevereExitCode(failed.map(f => f.exitCode)),
+      details: { project, total: uniqueUrls.length, failed },
+    })
+  }
 }
 
 export async function bingRequestIndexing(project: string, opts: {
@@ -403,7 +427,7 @@ export async function bingRequestIndexing(project: string, opts: {
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -435,7 +459,7 @@ export async function bingInspectSitemap(project: string, opts: {
   }) as { id: string; status: string; kind: string }
 
   if (!opts.wait && isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -458,7 +482,7 @@ export async function bingInspectSitemap(project: string, opts: {
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(current, null, 2))
+      printJson(current)
       return
     }
 
@@ -482,7 +506,7 @@ export async function bingPerformance(project: string, format?: string): Promise
   }>
 
   if (format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (format === 'jsonl') {
     // Emit every row (no 50-row human truncation) — agents read the full set.
@@ -524,9 +548,9 @@ function windowLabel(window: { startDate: string | null; endDate: string | null 
   return window.startDate && window.endDate ? `${window.startDate} to ${window.endDate}` : 'no stored data yet'
 }
 
-function printJson(format: string | undefined, payload: unknown, jsonlRows?: unknown[]): boolean {
+function printFormatted(format: string | undefined, payload: unknown, jsonlRows?: unknown[]): boolean {
   if (format === 'json') {
-    console.log(JSON.stringify(payload, null, 2))
+    printJson(payload)
     return true
   }
   if (format === 'jsonl') {
@@ -539,7 +563,7 @@ function printJson(format: string | undefined, payload: unknown, jsonlRows?: unk
 export async function bingSubmitSitemap(project: string, sitemapUrl: string, opts: { format?: string }): Promise<void> {
   const result = await getClient().bingSubmitSitemap(project, sitemapUrl)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`Bing accepted ${result.sitemapUrl}. A new sitemap shows in "canonry sitemaps ${project}" after the next Bing sync.`)
@@ -550,10 +574,10 @@ export async function bingSync(project: string, opts: { wait?: boolean; format?:
   const run = await client.bingSync(project)
   if (!opts.wait) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(run, null, 2))
+      printJson(run)
       return
     }
-    console.log(`Bing data sync started (run ${run.id}). Check it with "canonry runs get ${run.id}".`)
+    console.log(`Bing data sync started (run ${run.id}). Check it with "canonry run show ${run.id}".`)
     return
   }
   const current = await waitForRunStatus(client, run.id, {
@@ -569,7 +593,7 @@ export async function bingSync(project: string, opts: { wait?: boolean; format?:
     details: { project },
   })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(current, null, 2))
+    printJson(current)
     return
   }
   console.log(current.status === 'partial'
@@ -601,7 +625,7 @@ function trafficComparisonLines(comparison: BingTrafficResponseDto['periodCompar
 export async function bingTraffic(project: string, opts: { startDate?: string; endDate?: string; days?: string; window?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingTraffic(project, { startDate: opts.startDate, endDate: opts.endDate, days: opts.days, window: windowOption(opts.window) })
-  if (printJson(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
   if (result.rows.length === 0) {
     console.log('No stored Bing traffic. Run "canonry bing sync <project>" first.')
     return
@@ -624,7 +648,7 @@ export async function bingQueries(project: string, opts: {
     query: opts.query, match: opts.exact ? 'exact' : undefined, groupBy: opts.groupBy, limit: opts.limit, offset: opts.offset,
   })
   const rows = result.groupBy === 'week' ? result.weekly : result.rows
-  if (printJson(opts.format, result, rows.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, rows.map((row) => ({ project, ...row })))) return
   printWeeklyTable('query', result.groupBy, result.rows.map(({ query, ...rest }) => ({ key: query, ...rest })), result.weekly, result)
 }
 
@@ -637,7 +661,7 @@ export async function bingPages(project: string, opts: {
     page: opts.page, match: opts.exact ? 'exact' : undefined, groupBy: opts.groupBy, limit: opts.limit, offset: opts.offset,
   })
   const rows = result.groupBy === 'week' ? result.weekly : result.rows
-  if (printJson(opts.format, result, rows.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, rows.map((row) => ({ project, ...row })))) return
   printWeeklyTable('page', result.groupBy, result.rows.map(({ page, ...rest }) => ({ key: page, ...rest })), result.weekly, result)
 }
 
@@ -693,7 +717,7 @@ function printWeeklyTable(
 export async function bingCrawlStats(project: string, opts: { startDate?: string; endDate?: string; days?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingCrawlStats(project, { startDate: opts.startDate, endDate: opts.endDate, days: opts.days })
-  if (printJson(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
   if (result.rows.length === 0) {
     console.log('No stored Bing crawl stats. Run "canonry bing sync <project>" first.')
     return
@@ -708,7 +732,7 @@ export async function bingCrawlStats(project: string, opts: { startDate?: string
 export async function bingSitemaps(project: string, format?: string): Promise<void> {
   const client = getClient()
   const result = await client.bingSitemaps(project)
-  if (printJson(format, result, result.sitemaps.map((row) => ({ project, ...row })))) return
+  if (printFormatted(format, result, result.sitemaps.map((row) => ({ project, ...row })))) return
   if (result.sitemaps.length === 0) {
     console.log('Bing has no sitemaps stored for this project. Run "canonry bing sync <project>", or submit one in Bing Webmaster Tools.')
     return
@@ -738,7 +762,7 @@ function describeSnapshot(kind: string, payload: unknown): string {
 export async function bingSite(project: string, opts: { kind?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingSite(project, { kind: opts.kind })
-  if (printJson(opts.format, result, result.snapshots.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, result.snapshots.map((row) => ({ project, ...row })))) return
   if (result.snapshots.length === 0) {
     console.log('No stored Bing site settings. Run "canonry bing sync <project>" first.')
     return
@@ -756,10 +780,10 @@ export async function bingSite(project: string, opts: { kind?: string; format?: 
 export async function bingKeywordDemand(project: string, opts: { query?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingKeywordDemand(project, { query: opts.query })
-  if (printJson(opts.format, result, (opts.query ? result.history : result.rows).map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, (opts.query ? result.history : result.rows).map((row) => ({ project, ...row })))) return
   if (opts.query) {
     if (result.history.length === 0) {
-      console.log(`No stored Bing demand for "${opts.query}". It is read during "canonry bing sync" for tracked queries.`)
+      console.log(`No stored Bing demand for "${opts.query}". It is read during "canonry bing sync ${shellQuote(project)}" for tracked queries.`)
       return
     }
     console.log(`Weekly Bing searches for "${opts.query}" (${result.market.country}, ${result.market.language}):\n`)
@@ -781,14 +805,14 @@ export async function bingKeywordDemand(project: string, opts: { query?: string;
 export async function bingQueryPages(project: string, searchQuery: string, format?: string): Promise<void> {
   const client = getClient()
   const result = await client.bingQueryPages(project, searchQuery)
-  if (printJson(format, result, result.rows.map((row) => ({ project, query: searchQuery, ...row })))) return
+  if (printFormatted(format, result, result.rows.map((row) => ({ project, query: searchQuery, ...row })))) return
   printStatsRows(`Pages Bing showed for "${searchQuery}" (per week, live from Bing):`, 'PAGE', result.rows)
 }
 
 export async function bingPageQueries(project: string, page: string, format?: string): Promise<void> {
   const client = getClient()
   const result = await client.bingPageQueries(project, page)
-  if (printJson(format, result, result.rows.map((row) => ({ project, page, ...row })))) return
+  if (printFormatted(format, result, result.rows.map((row) => ({ project, page, ...row })))) return
   printStatsRows(`Queries ${page} showed for on Bing (per week, live from Bing):`, 'QUERY', result.rows)
 }
 
@@ -807,7 +831,7 @@ function printStatsRows(title: string, keyLabel: string, rows: Array<{ date: str
 export async function bingQueryHistory(project: string, opts: { query: string; page?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingQueryHistory(project, { query: opts.query, page: opts.page })
-  if (printJson(opts.format, result, result.rows.map((row) => ({ project, query: opts.query, page: opts.page ?? null, ...row })))) return
+  if (printFormatted(opts.format, result, result.rows.map((row) => ({ project, query: opts.query, page: opts.page ?? null, ...row })))) return
   if (result.rows.length === 0) {
     console.log('Bing returned no rows.')
     return
@@ -822,7 +846,7 @@ export async function bingQueryHistory(project: string, opts: { query: string; p
 export async function bingUrlTraffic(project: string, opts: { url: string; children?: boolean; page?: number; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingUrlTraffic(project, { url: opts.url, children: opts.children ? 'true' : undefined, page: opts.page === undefined ? undefined : String(opts.page) })
-  if (printJson(opts.format, result, [result.url, ...result.children].map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, [result.url, ...result.children].map((row) => ({ project, ...row })))) return
   console.log(`${result.url.url}: ${result.url.clicks} clicks, ${result.url.impressions} impressions on Bing`)
   if (opts.children) {
     if (result.children.length === 0) console.log('  Bing listed no URLs under it.')
@@ -833,7 +857,7 @@ export async function bingUrlTraffic(project: string, opts: { url: string; child
 export async function bingUrlChildren(project: string, opts: { url: string; page?: number; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingUrlChildren(project, { url: opts.url, page: opts.page === undefined ? undefined : String(opts.page) })
-  if (printJson(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
   if (result.rows.length === 0) {
     console.log('Bing listed no URLs under this one.')
     return
@@ -846,9 +870,9 @@ export async function bingUrlChildren(project: string, opts: { url: string; page
 export async function bingLinks(project: string, opts: { url?: string; page?: number; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingLinks(project, { url: opts.url, page: opts.page === undefined ? undefined : String(opts.page) })
-  if (printJson(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, result.rows.map((row) => ({ project, ...row })))) return
   if (result.rows.length === 0) {
-    console.log('Bing reported no inbound links. Bing often returns none for smaller sites; Common Crawl backlinks ("canonry backlinks") cover more.')
+    console.log(`Bing reported no inbound links. Bing often returns none for smaller sites; Common Crawl backlinks ("canonry backlinks list ${shellQuote(project)}") cover more.`)
     return
   }
   console.log(opts.url ? `External pages linking to ${opts.url} (page ${result.page + 1} of ${result.totalPages}):\n` : `Pages with inbound links (page ${result.page + 1} of ${result.totalPages}):\n`)
@@ -860,7 +884,7 @@ export async function bingLinks(project: string, opts: { url?: string; page?: nu
 export async function bingFetchedUrls(project: string, opts: { url?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingFetchedUrls(project, { url: opts.url })
-  if (printJson(opts.format, result, opts.url ? [result.details] : result.rows.map((row) => ({ project, ...row })))) return
+  if (printFormatted(opts.format, result, opts.url ? [result.details] : result.rows.map((row) => ({ project, ...row })))) return
   if (opts.url) {
     if (!result.details) {
       console.log('Bing has no Fetch as Bingbot result for this URL.')
@@ -880,7 +904,7 @@ export async function bingFetchedUrls(project: string, opts: { url?: string; for
 export async function bingKeywords(project: string, opts: { keyword: string; country?: string; language?: string; startDate?: string; endDate?: string; format?: string }): Promise<void> {
   const client = getClient()
   const result = await client.bingKeywords(project, opts)
-  if (printJson(opts.format, result, result.related.map((row) => ({ project, keyword: opts.keyword, ...row })))) return
+  if (printFormatted(opts.format, result, result.related.map((row) => ({ project, keyword: opts.keyword, ...row })))) return
   console.log(`"${result.keyword}" on Bing (${result.market.country}, ${result.market.language}), ${result.window.startDate} to ${result.window.endDate}:`)
   console.log(result.volume ? `  ${result.volume.impressions} exact-match searches, ${result.volume.broadImpressions} broad-match` : '  Bing has no volume for this keyword.')
   if (result.history.length > 0) {

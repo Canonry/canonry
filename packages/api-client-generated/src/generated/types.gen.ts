@@ -26464,6 +26464,10 @@ export type PostApiV1ProjectsByNameQueriesGenerateData = {
 
 export type PostApiV1ProjectsByNameQueriesGenerateErrors = {
     /**
+     * Invalid request, an unknown provider, or a provider that is not configured. The message names the command that adds one.
+     */
+    400: ErrorEnvelope;
+    /**
      * Query generation is not available.
      */
     501: ErrorEnvelope;
@@ -28996,6 +29000,10 @@ export type PostApiV1SnapshotErrors = {
      * Snapshot reporting is not supported.
      */
     501: ErrorEnvelope;
+    /**
+     * No answer provider that runs snapshots is configured. The message names the command that adds one.
+     */
+    503: ErrorEnvelope;
 };
 
 export type PostApiV1SnapshotError = PostApiV1SnapshotErrors[keyof PostApiV1SnapshotErrors];
@@ -29757,7 +29765,7 @@ export type PostApiV1CdpScreenshotData = {
 
 export type PostApiV1CdpScreenshotErrors = {
     /**
-     * Invalid CDP screenshot request.
+     * Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.
      */
     400: ErrorEnvelope;
     /**

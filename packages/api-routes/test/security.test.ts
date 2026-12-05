@@ -473,15 +473,21 @@ test('per-project model overrides need settings.write, but ordinary project writ
 
   const writeRaw = seedKey('delegate-write', ['read', 'write'])
   const settingsRaw = seedKey('delegate-settings', ['read', 'write', 'settings.write'])
+  const creatorRaw = seedKey('delegate-creator', ['read', 'write', 'projects.write'])
   const writeHeaders = { authorization: `Bearer ${writeRaw}` }
   const settingsHeaders = { authorization: `Bearer ${settingsRaw}` }
   const baseProject = { displayName: 'Model Gate', canonicalDomain: 'example.com', country: 'US', language: 'en' }
 
   await app.ready()
   try {
-    // A plain project create with no overrides is ungated.
-    const created = await app.inject({
+    // Creating a project takes projects.write, never settings.write: with no
+    // overrides nothing else is asked. A plain write key may not create.
+    const refusedCreate = await app.inject({
       method: 'PUT', url: '/api/v1/projects/model-gate', headers: writeHeaders, payload: baseProject,
+    })
+    expect(refusedCreate.statusCode).toBe(403)
+    const created = await app.inject({
+      method: 'PUT', url: '/api/v1/projects/model-gate', headers: { authorization: `Bearer ${creatorRaw}` }, payload: baseProject,
     })
     expect(created.statusCode).toBe(201)
     expect(created.json().providerModels).toEqual({})
@@ -604,7 +610,20 @@ test.each([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE])(
       payload: {},
     })
     expect(unrelated.statusCode).toBe(403)
-    expect(JSON.parse(unrelated.body).error.message).toContain('only perform operations explicitly granted by its scopes')
+    expect(JSON.parse(unrelated.body).error).toMatchObject({
+      code: 'FORBIDDEN',
+      message: expect.stringContaining(`This credential holds only "${adsScope}", which does not cover this operation.`),
+      details: { reason: 'scope-not-granted', grantedScopes: [adsScope], requiredScope: null },
+    })
+
+    // No key bound to a project may create one, so this key is told that rather than to get
+    // projects.write: a key bound to this project that holds projects.write is refused too.
+    const create = await app.inject({ method: 'POST', url: '/api/v1/projects', headers, payload: { name: 'another', canonicalDomain: 'another.example', country: 'US', language: 'en' } })
+    expect(create.statusCode).toBe(403)
+    expect(JSON.parse(create.body).error).toEqual({
+      code: 'FORBIDDEN',
+      message: 'This API key is limited to one project, and cannot create projects for this install.',
+    })
 
     const adsWrite = await app.inject({
       method: 'POST',
@@ -805,7 +824,8 @@ test('a plain write key can narrow the engine set on a project carrying an overr
   }
 
   const writeHeaders = { authorization: `Bearer ${seedKey('delegate-write', ['read', 'write'])}` }
-  const settingsHeaders = { authorization: `Bearer ${seedKey('delegate-settings', ['read', 'write', 'settings.write'])}` }
+  // It creates the project too, so it also holds projects.write.
+  const settingsHeaders = { authorization: `Bearer ${seedKey('delegate-settings', ['read', 'write', 'settings.write', 'projects.write'])}` }
   const base = { displayName: 'Narrow', canonicalDomain: 'example.com', country: 'US', language: 'en' }
 
   await app.ready()

@@ -11,6 +11,7 @@ import type {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -24,10 +25,6 @@ async function loadYamlModule(): Promise<YamlModule | null> {
   return (await import('yaml' as string).catch(() => null)) as YamlModule | null
 }
 
-
-function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2))
-}
 
 function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): void {
   if (!status) {
@@ -48,7 +45,7 @@ function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): 
 function printWordpressStatus(project: string, status: WordpressStatusDto): void {
   if (!status.connected) {
     console.log(`No WordPress connection for project "${project}".`)
-    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user>" to connect.`)
+    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>" to connect.`)
     return
   }
 
@@ -88,6 +85,8 @@ function printSchemaBlocks(blocks: WordpressSchemaBlockDto[]): void {
   console.log(`Detected ${blocks.length} JSON-LD block(s):\n`)
   for (const [index, block] of blocks.entries()) {
     console.log(`  [${index + 1}] ${block.type}`)
+    // Part of the text report, for a person to read wherever it is printed;
+    // not a JSON document, so printJson's compact-when-piped rule does not apply.
     console.log(JSON.stringify(block.json, null, 2))
     if (index < blocks.length - 1) {
       console.log()

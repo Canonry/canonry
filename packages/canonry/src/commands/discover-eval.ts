@@ -1,17 +1,20 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import type { DiscoverySessionDto } from '@canonry/canonry-contracts'
-import { CliError, EXIT_USER_ERROR } from '../cli-error.js'
+import { CliError, EXIT_USER_ERROR, parseCliInput } from '../cli-error.js'
+import { readInputDocument } from '../cli-input.js'
 import { createApiClient } from '../client.js'
 import {
   DISCOVERY_EVAL_PANEL,
   compareToBaseline,
+  discoveryEvalBaselineSchema,
   scoreSession,
   type DiscoveryEvalBaseline,
   type DiscoveryEvalScorecard,
   type DiscoveryEvalShape,
   type DiscoveryEvalVerdict,
 } from '../discovery-eval.js'
+import { printJson } from '../cli-output.js'
 
 /**
  * `canonry discover eval` — the live half of the discovery quality-regression
@@ -148,6 +151,22 @@ function renderHuman(scorecards: readonly DiscoveryEvalScorecard[], verdict: Dis
   }
 }
 
+/**
+ * The baseline to compare against. A missing file keeps its own code; one that
+ * cannot be read, is not JSON, or is not a baseline refuses with exit 1.
+ */
+function readBaseline(baselinePath: string): DiscoveryEvalBaseline {
+  if (!fs.existsSync(baselinePath)) {
+    throw new CliError({
+      code: 'EVAL_NO_BASELINE',
+      message: `no baseline at ${baselinePath}; run with --update-baseline to capture one`,
+      exitCode: EXIT_USER_ERROR,
+    })
+  }
+  const what = 'The discovery eval baseline'
+  return parseCliInput(discoveryEvalBaselineSchema, readInputDocument(baselinePath, what, 'json'), what, { source: baselinePath })
+}
+
 export async function discoverEvalWithClient(client: DiscoverEvalClient, opts: DiscoverEvalOptions): Promise<void> {
   const selected =
     opts.shapes && opts.shapes.length > 0
@@ -161,14 +180,18 @@ export async function discoverEvalWithClient(client: DiscoverEvalClient, opts: D
     })
   }
 
-  const scorecards = await runDiscoveryEvalPanel(client, selected, opts)
   const baselinePath = path.resolve(opts.baseline ?? DEFAULT_BASELINE_PATH)
+  // The panel spends on real providers, so a baseline that is missing or does
+  // not read is refused before it runs, not after.
+  const baseline = opts.updateBaseline ? undefined : readBaseline(baselinePath)
+  const scorecards = await runDiscoveryEvalPanel(client, selected, opts)
 
-  if (opts.updateBaseline) {
-    const baseline: DiscoveryEvalBaseline = { capturedAt: new Date().toISOString(), scorecards }
-    fs.writeFileSync(baselinePath, JSON.stringify(baseline, null, 2) + '\n')
+  if (baseline === undefined) {
+    // --update-baseline: this run becomes the baseline.
+    const written: DiscoveryEvalBaseline = { capturedAt: new Date().toISOString(), scorecards }
+    fs.writeFileSync(baselinePath, JSON.stringify(written, null, 2) + '\n')
     if (opts.format === 'json' || opts.format === 'jsonl') {
-      console.log(JSON.stringify({ scorecards, baselineWritten: baselinePath }, null, 2))
+      printJson({ scorecards, baselineWritten: baselinePath })
     } else {
       renderHuman(scorecards, null)
       console.log(`Baseline written: ${baselinePath}`)
@@ -176,18 +199,10 @@ export async function discoverEvalWithClient(client: DiscoverEvalClient, opts: D
     return
   }
 
-  if (!fs.existsSync(baselinePath)) {
-    throw new CliError({
-      code: 'EVAL_NO_BASELINE',
-      message: `no baseline at ${baselinePath}; run with --update-baseline to capture one`,
-      exitCode: EXIT_USER_ERROR,
-    })
-  }
-  const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8')) as DiscoveryEvalBaseline
   const verdict = compareToBaseline(scorecards, baseline)
 
   if (opts.format === 'json' || opts.format === 'jsonl') {
-    console.log(JSON.stringify({ scorecards, verdict, baseline: { capturedAt: baseline.capturedAt } }, null, 2))
+    printJson({ scorecards, verdict, baseline: { capturedAt: baseline.capturedAt } })
   } else {
     renderHuman(scorecards, verdict)
   }

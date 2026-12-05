@@ -14,6 +14,7 @@ import {
   normalizeCompetitorAliases,
   normalizeCompetitorDomain,
   notFound,
+  shellQuote,
   validationError,
   type CompetitorAutoAlias,
   type CompetitorDto,
@@ -386,7 +387,7 @@ export async function competitorRoutes(app: FastifyInstance, opts: CompetitorRou
       if (curated.length > 0) {
         const remove = target.market
           ? `Change a market competitor's plan names in a measurement draft (markets: ${target.market.marketKeys.join(', ')}).`
-          : `Remove a curated alias with: canonry competitor aliases ${project.name} ${target.domain} --remove <name>`
+          : `Remove a curated alias with \`canonry competitor aliases ${shellQuote(project.name)} ${target.domain} --remove <name>\`.`
         throw validationError(
           `${curated.map(name => `"${name}"`).join(', ')} ${curated.length === 1 ? 'is a curated alias' : 'are curated aliases'} of ${target.domain}; blocking only stops auto-detection. ${remove}`,
           { domain: target.domain, curated },

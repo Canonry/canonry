@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { notFound, validationError } from '@canonry/canonry-contracts'
 import { CliError } from '../src/cli-error.js'
 
 const mocks = vi.hoisted(() => ({
@@ -12,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   showFirstRunNotice: vi.fn(),
 }))
 
-vi.mock('../src/cli-dispatch.js', () => ({
+vi.mock('../src/cli-dispatch.js', async () => ({
+  ...(await vi.importActual<typeof import('../src/cli-dispatch.js')>('../src/cli-dispatch.js')),
   dispatchRegisteredCommand: mocks.dispatch,
 }))
 
@@ -28,6 +30,14 @@ vi.mock('../src/telemetry.js', () => ({
   getOrCreateAnonymousId: mocks.getOrCreateAnonymousId,
   showFirstRunNotice: mocks.showFirstRunNotice,
   detectAndTrackUpgrade: vi.fn(),
+}))
+
+// The real autosync runs in the background and reads the clock, which would
+// take a mocked Date.now value meant for the command's duration whenever this
+// machine's installed skills are due a re-check.
+vi.mock('../src/skills-autosync.js', () => ({
+  autoSyncSkills: vi.fn().mockResolvedValue(null),
+  formatAutoSyncNotice: vi.fn().mockReturnValue(null),
 }))
 
 vi.mock('../src/update-check.js', () => ({
@@ -88,7 +98,8 @@ describe('CLI command lifecycle telemetry', () => {
 
     await expect(runCli(['wordpress', 'schema', 'deploy'])).resolves.toBe(0)
 
-    expect(mocks.showFirstRunNotice).toHaveBeenCalledOnce()
+    // The shared test setup pins CANONRY_FORMAT=text.
+    expect(mocks.showFirstRunNotice).toHaveBeenCalledExactlyOnceWith('text')
     expect(mocks.getOrCreateAnonymousId).toHaveBeenCalledOnce()
     expect(mocks.showFirstRunNotice.mock.invocationCallOrder[0])
       .toBeLessThan(mocks.getOrCreateAnonymousId.mock.invocationCallOrder[0]!)
@@ -145,6 +156,28 @@ describe('CLI command lifecycle telemetry', () => {
       mocks.buildSetupState.mockReturnValue(beforeState)
       await runCli([command])
       expect(mocks.trackFinished).toHaveBeenCalledWith(expect.objectContaining({ command, success: false, errorCode: code }))
+    }
+  })
+
+  it('names a batch command that failed for some of its items instead of filing it as CLI_ERROR', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const [command, code, exitCode] of [['run', 'RUNS_NOT_STARTED', 1], ['run', 'RUNS_NOT_STARTED', 2], ['bing', 'BING_REFRESH_INCOMPLETE', 2]] as const) {
+      mocks.trackFinished.mockReset()
+      mocks.dispatch.mockRejectedValueOnce(new CliError({ code, message: 'x', exitCode }))
+      mocks.buildSetupState.mockReturnValue(beforeState)
+      await expect(runCli([command])).resolves.toBe(exitCode)
+      expect(mocks.trackFinished).toHaveBeenCalledWith(expect.objectContaining({ command, success: false, errorCode: code }))
+    }
+  })
+
+  it('reports the code of a contracts AppError a command threw, and its exit code', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const [error, code] of [[validationError('bad input'), 'VALIDATION_ERROR'], [notFound('Project', 'demo'), 'NOT_FOUND']] as const) {
+      mocks.trackFinished.mockReset()
+      mocks.dispatch.mockRejectedValueOnce(error)
+      mocks.buildSetupState.mockReturnValue(beforeState)
+      await expect(runCli(['run', 'demo'])).resolves.toBe(1)
+      expect(mocks.trackFinished).toHaveBeenCalledWith(expect.objectContaining({ command: 'run', success: false, errorCode: code }))
     }
   })
 
@@ -231,6 +264,28 @@ describe('CLI command lifecycle telemetry', () => {
     expect(mocks.buildSetupState).not.toHaveBeenCalled()
     expect(mocks.showFirstRunNotice).not.toHaveBeenCalled()
     expect(mocks.getOrCreateAnonymousId).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [['status', 'demo', '--format', 'json'], 'json'],
+    [['status', 'demo', '--format', 'jsonl'], 'jsonl'],
+    [['status', 'demo', '--format', 'text'], 'text'],
+    // No flag and no CANONRY_FORMAT off a terminal: the call is JSON, and so is its notice.
+    [['status', 'demo'], 'json'],
+  ] as const)('prints the first-run notice in the call\'s format: %j', async (args, format) => {
+    mocks.isFirstRun.mockReturnValue(true)
+    mocks.dispatch.mockResolvedValueOnce(true)
+    vi.stubEnv('CANONRY_FORMAT', undefined)
+    const stdoutTTY = process.stdout.isTTY
+    process.stdout.isTTY = false
+    try {
+      await expect(runCli([...args])).resolves.toBe(0)
+    } finally {
+      process.stdout.isTTY = stdoutTTY
+      vi.unstubAllEnvs()
+    }
+
+    expect(mocks.showFirstRunNotice).toHaveBeenCalledExactlyOnceWith(format)
   })
 
   it('hands a provider-less Agent Readiness result to AI Visibility on stderr, even for JSON and with telemetry off', async () => {

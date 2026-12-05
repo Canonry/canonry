@@ -8,6 +8,7 @@ import {
   formatMicros,
   formatRunErrorOneLine,
   resolveProviderInput,
+  shellQuote,
   type ProviderAccountStreak,
   type ProviderBatchSummaryDto,
   type ProviderDispatchMode,
@@ -19,8 +20,8 @@ import {
   type RunErrorDto,
   type RunUsageSummaryRow,
 } from '@canonry/canonry-contracts'
-import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { type CliExitCode, CliError, EXIT_SYSTEM_ERROR, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, systemError } from '../cli-error.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { SNAPSHOT_CELL_LEGEND, citationGlyph, mentionGlyph } from '../snapshot-cell.js'
 
 function getClient() {
@@ -35,7 +36,7 @@ export async function previewRun(project: string, format?: string): Promise<void
     return
   }
   if (format === 'json') {
-    console.log(JSON.stringify(preview, null, 2))
+    printJson(preview)
     return
   }
   const reasons: Record<NonNullable<RunPreviewDto['blockedReason']>, string> = {
@@ -57,11 +58,6 @@ export async function previewRun(project: string, format?: string): Promise<void
 
 const TERMINAL_STATUSES = new Set(['completed', 'partial', 'failed', 'cancelled'])
 
-/** A project name as a shell argument the operator can paste, quoted when it has a space. */
-function shellArg(value: string): string {
-  return /^[\w.-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-}
-
 /** One provider held back because it keeps failing on its account, as the CLI prints it. */
 export function providerAccountStreakLine(provider: string, streak: ProviderAccountStreak): string {
   return `${provider} (${streak.code}): failed on its account in each of its last ${streak.consecutiveRuns} runs; `
@@ -77,7 +73,8 @@ function providersThatKeepFailing(count: number): string {
 /** What to do about held-back providers, for a project the operator can name. */
 function providerAccountFixLine(project: string): string {
   return 'Fix the key, access or billing in the provider\'s console. Saving a new key, model or endpoint '
-    + `(canonry settings provider <name>) retries at once; canonry run ${shellArg(project)} --force calls every provider now.`
+    + '(`canonry settings provider <name> --api-key <key>`, or `--model <model>` or `--base-url <url>` in place of the key) retries at once; '
+    + `\`canonry run ${shellQuote(project)} --force\` calls every provider now.`
 }
 
 /**
@@ -129,6 +126,20 @@ function printSkippedProviders(project: string, skipped: RunDto['skippedProvider
 type WaitedRun = { runId: string; status: string; project?: string; location?: string | null; error?: RunErrorDto | null }
 
 /**
+ * A project `run --all` started no run for: the code and exit code its start
+ * failed with, which `run <project>` with the same flags would have exited with.
+ */
+type NotStartedProject = { project: string; code: string; exitCode: CliExitCode; error: string }
+
+/** The projects `run --all` started no run for, out of how many it tried. */
+type NotStarted = { projectCount: number; projects: readonly NotStartedProject[] }
+
+function notStartedSentence({ projectCount, projects }: NotStarted): string {
+  return `Could not start a run for ${projects.length} of ${projectCount} project${projectCount === 1 ? '' : 's'}: `
+    + projects.map(p => `${p.project}: ${p.error}`).join('; ')
+}
+
+/**
  * The exit code of `--wait`, decided after the full output is printed so
  * stdout never changes. A `failed` run exits 2: every provider call failed,
  * so the sweep is worth retrying once the cause is fixed. `partial` saved its
@@ -136,7 +147,7 @@ type WaitedRun = { runId: string; status: string; project?: string; location?: s
  * decision, and a run still waiting on a provider batch reads `running`, so
  * each of those exits 0.
  */
-function throwIfWaitedRunFailed(waited: readonly WaitedRun[]): void {
+function throwIfWaitedRunFailed(waited: readonly WaitedRun[], notStarted?: NotStarted): void {
   const failed = waited.filter(r => r.status === RunStatuses.failed)
   if (failed.length === 0) return
   const reason = (r: WaitedRun) => (r.error ? formatRunErrorOneLine(r.error) : null)
@@ -144,9 +155,12 @@ function throwIfWaitedRunFailed(waited: readonly WaitedRun[]): void {
   const message = waited.length === 1
     ? `Run ${failed[0]!.runId} failed${reason(failed[0]!) ? `: ${reason(failed[0]!)}` : ''}`
     : `${failed.length} of ${waited.length} runs failed: ${failed.map(r => `${label(r)}${reason(r) ? `: ${reason(r)}` : ''}`).join('; ')}`
+  // `run --all` also names the projects it started no run for. A failed run
+  // already exits 2, the most severe code, so it keeps its code.
+  const alsoNotStarted = notStarted && notStarted.projects.length > 0 ? notStarted : null
   throw new CliError({
     code: 'RUN_FAILED',
-    message,
+    message: alsoNotStarted ? `${message.replace(/\.$/, '')}. ${notStartedSentence(alsoNotStarted)}` : message,
     exitCode: EXIT_SYSTEM_ERROR,
     details: {
       waitedRunCount: waited.length,
@@ -156,7 +170,28 @@ function throwIfWaitedRunFailed(waited: readonly WaitedRun[]): void {
         ...(r.location ? { location: r.location } : {}),
         error: reason(r),
       })),
+      ...(alsoNotStarted ? { notStarted: alsoNotStarted.projects } : {}),
     },
+  })
+}
+
+/**
+ * The exit code of `run --all`, decided once every project's row is printed,
+ * so stdout never changes. Each project counts as `run <project>` with the
+ * same flags would exit: a start that was refused or failed exits with its own
+ * code (1 refused, 2 a server or network failure), and under `--wait` a run
+ * that ended `failed` exits 2. The command exits with the most severe of them,
+ * so exit 0 means every project started a run, and with `--wait` that none of
+ * those runs failed.
+ */
+function throwIfRunAllFailed(notStarted: NotStarted, waited: readonly WaitedRun[] | null): void {
+  if (waited) throwIfWaitedRunFailed(waited, notStarted)
+  if (notStarted.projects.length === 0) return
+  throw new CliError({
+    code: 'RUNS_NOT_STARTED',
+    message: notStartedSentence(notStarted),
+    exitCode: mostSevereExitCode(notStarted.projects.map(p => p.exitCode)),
+    details: { projectCount: notStarted.projectCount, notStarted: notStarted.projects },
   })
 }
 
@@ -208,13 +243,13 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
         const finals = await Promise.all(
           locationRuns.map(async r => (!r.id || r.status === 'conflict' ? null : pollRun(client, r.id, false))),
         )
-        console.log(JSON.stringify(locationRuns.map((r, i) => finals[i] ? { ...r, ...finals[i] } : r), null, 2))
+        printJson(locationRuns.map((r, i) => finals[i] ? { ...r, ...finals[i] } : r))
         throwIfWaitedRunFailed(locationRuns.flatMap((r, i) => {
           const final = finals[i]
           return final ? [{ runId: final.id, status: final.status, project, location: r.location ?? null, error: final.error }] : []
         }))
       } else {
-        console.log(JSON.stringify(locationRuns, null, 2))
+        printJson(locationRuns)
       }
       return
     }
@@ -271,7 +306,7 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
     if (showProgress) process.stderr.write(`Run ${run.id} started`)
     const result = await pollRun(client, run.id, showProgress)
     if (isMachineFormat(opts?.format)) {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
     } else {
       process.stderr.write('\n')
       printRunDetail(result)
@@ -286,7 +321,7 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
     // If it's already finished or failed to start, don't poll
     const result = run.id ? await client.getRun(run.id) : run as unknown as RunDetailDto
     if (isMachineFormat(opts?.format)) {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
     } else {
       printRunDetail(result)
     }
@@ -295,7 +330,7 @@ export async function triggerRun(project: string, opts?: { provider?: string; qu
   }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -317,7 +352,7 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
 
   if (projects.length === 0) {
     if (isMachineFormat(opts?.format)) {
-      console.log('[]')
+      printJson([])
     } else {
       console.log('No projects found.')
     }
@@ -349,6 +384,7 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
   // a corresponding LOCATION column. Both are additive — existing JSON
   // consumers that ignore unknown fields keep working.
   const results: Array<{ project: string; runId: string; status: string; location: string | null; error?: string }> = []
+  const notStartedProjects: NotStartedProject[] = []
 
   for (const p of projects) {
     // Per-project body: drop `allLocations` when the project has no
@@ -387,6 +423,7 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
     } catch (err) {
       const msg = describeError(err)
       results.push({ project: p.name, runId: '', status: 'error', location: null, error: msg })
+      notStartedProjects.push({ project: p.name, code: errorCodeFor(err), exitCode: exitCodeFor(err), error: msg })
     }
   }
 
@@ -408,14 +445,18 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
     }
   }
   // Only the runs that were dispatched: a project whose trigger failed has no
-  // run to wait on and keeps its `error` row, exactly as without --wait.
-  const waited: WaitedRun[] = results
-    .filter(r => r.runId)
-    .map(r => ({ runId: r.runId, status: r.status, project: r.project, location: r.location, error: errors.get(r.runId) }))
+  // run to wait on. It keeps its `error` row, and its start failure counts
+  // toward the exit code with or without --wait.
+  const waited: WaitedRun[] | null = opts?.wait
+    ? results
+      .filter(r => r.runId)
+      .map(r => ({ runId: r.runId, status: r.status, project: r.project, location: r.location, error: errors.get(r.runId) }))
+    : null
+  const notStarted: NotStarted = { projectCount: projects.length, projects: notStartedProjects }
 
   if (isMachineFormat(opts?.format)) {
-    console.log(JSON.stringify(results, null, 2))
-    if (opts?.wait) throwIfWaitedRunFailed(waited)
+    printJson(results)
+    throwIfRunAllFailed(notStarted, waited)
     return
   }
 
@@ -448,7 +489,7 @@ export async function triggerRunAll(opts?: { provider?: string; wait?: boolean; 
     const waiting = batchWaits.get(r.runId)
     if (waiting) console.log(`  ${r.location ? `${r.project} (${r.location})` : r.project}: ${waiting}`)
   }
-  if (opts?.wait) throwIfWaitedRunFailed(waited)
+  throwIfRunAllFailed(notStarted, waited)
 }
 
 export async function cancelRun(project: string, runId?: string, format?: string): Promise<void> {
@@ -500,7 +541,7 @@ export async function cancelRun(project: string, runId?: string, format?: string
   const result = await client.cancelRun(targetId) as { id: string; status: string }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -512,7 +553,7 @@ export async function showRun(id: string, format?: string): Promise<void> {
   const run = await client.getRun(id)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -527,7 +568,7 @@ export async function listRuns(
   const runs = await client.listRuns(project, opts?.limit, opts?.kind, opts?.status, opts?.excludeKind, opts?.excludeKinds, opts?.since, opts?.until)
 
   if (opts?.format === 'json') {
-    console.log(JSON.stringify(runs, null, 2))
+    printJson(runs)
     return
   } else if (opts?.format === 'jsonl') {
     // Prepend `project` (the line loses it when lifted out of the per-project
@@ -568,7 +609,7 @@ async function pollRun(client: ApiClient, runId: string, showProgress = true): P
   for (;;) {
     await new Promise(r => setTimeout(r, 2000))
     if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for run ${runId} after ${POLL_TIMEOUT_MS / 1000}s`)
+      throw systemError(`Timed out waiting for run ${runId} after ${POLL_TIMEOUT_MS / 1000}s`, { details: { runId } })
     }
     const run = await client.getRun(runId)
     if (showProgress) process.stderr.write('.')
@@ -721,7 +762,7 @@ function printCompleteness(completeness: RunCompletenessDto): void {
 export async function showRunCompleteness(runId: string, format?: string): Promise<void> {
   const completeness = await getClient().getRunCompleteness(runId)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(completeness, null, 2))
+    printJson(completeness)
     return
   }
   printCompleteness(completeness)
@@ -740,7 +781,7 @@ export async function fillRun(runId: string, opts: { providers?: string[]; dryRu
 
   if (!opts.wait || response.outcome !== 'queued' || !response.fill) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(response, null, 2))
+      printJson(response)
       return
     }
     if (response.outcome === 'already-complete') console.log(`Run ${runId} is already complete: nothing to fill.`)
@@ -777,7 +818,7 @@ export async function fillRun(runId: string, opts: { providers?: string[]; dryRu
   }
   if (!isMachineFormat(opts.format)) process.stderr.write('\n')
 
-  if (isMachineFormat(opts.format)) console.log(JSON.stringify(completeness, null, 2))
+  if (isMachineFormat(opts.format)) printJson(completeness)
   else printCompleteness(completeness)
 
   if (completeness.status !== 'completed') {

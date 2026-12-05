@@ -1,5 +1,5 @@
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { isMachineFormat, CliError } from '../cli-error.js'
 import { READ_ONLY_SCOPE, formatIsoDate, type ApiKeyDto, type CreateApiKeyRequest } from '@canonry/canonry-contracts'
 
@@ -16,7 +16,7 @@ export async function listApiKeys(format?: string): Promise<void> {
   const { keys } = await client.listApiKeys()
 
   if (format === 'json') {
-    console.log(JSON.stringify({ keys }, null, 2))
+    printJson({ keys })
     return
   } else if (format === 'jsonl') {
     // Each key row already self-identifies (id, prefix, scopes) and carries no
@@ -106,7 +106,7 @@ export async function createApiKey(opts: {
   if (isMachineFormat(opts.format)) {
     // The plaintext `key` is included here by design — JSON output is the
     // machine contract, and an agent minting a key needs the token back.
-    console.log(JSON.stringify(created, null, 2))
+    printJson(created)
     return
   }
 
@@ -125,7 +125,7 @@ export async function showApiKeySelf(format?: string): Promise<void> {
   const key = await client.getApiKeySelf()
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(key, null, 2))
+    printJson(key)
     return
   }
 
@@ -142,7 +142,7 @@ export async function revokeApiKey(id: string, format?: string): Promise<void> {
   const key = await client.revokeApiKey(id)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(key, null, 2))
+    printJson(key)
     return
   }
 

@@ -247,7 +247,30 @@ describe('legacy query catalog mutation guard', () => {
     })
 
     expect(response.statusCode).toBe(400)
-    expect(response.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    // The refusal names the query and what holds it. A v1 plan holds every
+    // query it measures and the query workspace refuses it, so the way out is
+    // a republished (v2) setup, then the change in Queries; each CLI step
+    // names the file it reads.
+    const remediation = "The published plan uses schema v1, which holds every query it measures, so republish the setup first: choose Republish setup under Advanced measurement in the project's Settings, publish it, then make this change in Queries. "
+      + 'From the CLI: republish with `canonry measurement-plan advanced legacy draft-action <action.json>` (the create, compile-preview and publish actions, in turn), '
+      + 'then preview and commit the change with `canonry measurement-plan advanced legacy query-preview <change.json>` and `canonry measurement-plan advanced legacy query-commit <change.json>`. '
+      + 'The change file holds the removals or edits and expectedWorkspaceVersion (the workspaceVersion from `canonry measurement-plan advanced legacy query-workspace`); for the commit, add the previewToken and reviewedAt the preview returns.'
+    expect(response.json()).toEqual({ error: {
+      code: 'VALIDATION_ERROR',
+      message: `This query is assigned to the published measurement plan: "Frozen legacy wording". ${remediation}`,
+      details: {
+        displayToOperator: true,
+        reason: 'query-assigned-to-measurement',
+        queries: [{ queryId, query: 'Frozen legacy wording', heldBy: ['plan'] }],
+        heldCount: 1,
+        planSchemaVersion: 1,
+        remediation,
+      },
+    } })
+    // The query workspace that a v2 plan would use refuses this plan, which is why the step is to republish first.
+    const workspace = await app.inject({ method: 'GET', url: '/api/v1/projects/legacy/query-tracking' })
+    expect(workspace.statusCode).toBe(400)
+    expect(workspace.json().error.message).toMatch(/requires a schema-v2 measurement plan/)
     expect(db.select().from(queries).where(eq(queries.id, queryId)).get()).toMatchObject({ query: 'Frozen legacy wording' })
     expect(db.select().from(querySnapshots).where(eq(querySnapshots.id, snapshotId)).get())
       .toMatchObject({ queryId, queryText: 'Wording captured with the answer' })
@@ -308,8 +331,9 @@ describe('legacy query catalog mutation guard', () => {
     const projectId = seedProject(db, 'late-plan')
     const assignedId = seedQuery(db, projectId, 'homes near harbor', 'q-nearby')
     const unassignedId = seedQuery(db, projectId, 'catalog-only question', 'catalog-only')
+    const runId = crypto.randomUUID()
     db.insert(runs).values({
-      id: crypto.randomUUID(),
+      id: runId,
       projectId,
       kind: 'answer-visibility',
       status: RunStatuses.queued,
@@ -326,7 +350,18 @@ describe('legacy query catalog mutation guard', () => {
     })
 
     expect(response.statusCode).toBe(409)
-    expect(response.json()).toMatchObject({ error: { code: 'RUN_IN_PROGRESS' } })
+    // The caller never asked for a run: the refusal says the queries are locked by one, and how to get past it.
+    expect(response.json()).toEqual({ error: {
+      code: 'RUN_IN_PROGRESS',
+      message: `Tracked queries for 'late-plan' can't change while sweep ${runId} is queued or running. Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run show ${runId}\`, or \`canonry run cancel late-plan ${runId}\`.`,
+      details: {
+        projectName: 'late-plan',
+        kind: 'answer-visibility',
+        activeRunId: runId,
+        reason: 'queries-locked-by-run',
+        remediation: `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run show ${runId}\`, or \`canonry run cancel late-plan ${runId}\`.`,
+      },
+    } })
     expect(db.select().from(queries).where(eq(queries.id, unassignedId)).get()).toBeDefined()
   })
 
@@ -346,6 +381,14 @@ describe('legacy query catalog mutation guard', () => {
     })
 
     expect(response.statusCode).toBe(400)
+    // Only the assigned query is named: the unassigned one in the same request is not what blocks it.
+    // A v2 plan changes in the query workspace, which rewrites the query and the plan together.
+    expect(response.json().error).toMatchObject({
+      message: 'This query is assigned to the published measurement plan: "homes near harbor". Make this change in Queries, which updates the query and the plan together. '
+        + 'From the CLI: preview and commit the change with `canonry measurement-plan advanced alias-delete query-preview <change.json>` and `canonry measurement-plan advanced alias-delete query-commit <change.json>`. '
+        + 'The change file holds the removals or edits and expectedWorkspaceVersion (the workspaceVersion from `canonry measurement-plan advanced alias-delete query-workspace`); for the commit, add the previewToken and reviewedAt the preview returns.',
+      details: { queries: [{ queryId: assignedId, query: 'homes near harbor', heldBy: ['plan'] }], heldCount: 1, planSchemaVersion: 2 },
+    })
     expect(db.select().from(queries).where(eq(queries.id, assignedId)).get()).toBeDefined()
     expect(db.select().from(queries).where(eq(queries.id, unassignedId)).get()).toBeDefined()
     expect(db.select().from(querySnapshots).where(eq(querySnapshots.id, snapshotId)).get())
@@ -384,6 +427,12 @@ describe('legacy query catalog mutation guard', () => {
       url: `/api/v1/projects/draft/queries/${assignedId}`,
     })
     expect(protectedDelete.statusCode).toBe(400)
+    expect(protectedDelete.json().error).toMatchObject({
+      message: 'This query is assigned to the measurement draft: "Draft-managed wording". Remove its assignments from the measurement draft, or discard the draft, then retry: '
+        + "choose Continue setup under Advanced measurement in the project's Settings. "
+        + 'From the CLI: `canonry measurement-plan advanced draft draft-action <action.json>` with the remove-assignment or discard action and the etag that `canonry measurement-plan advanced draft draft` returns.',
+      details: { reason: 'query-assigned-to-measurement', queries: [{ queryId: assignedId, query: 'Draft-managed wording', heldBy: ['draft'] }], planSchemaVersion: null },
+    })
     expect(db.select().from(queries).where(eq(queries.id, assignedId)).get()).toBeDefined()
 
     const cleanup = await app.inject({
@@ -392,6 +441,26 @@ describe('legacy query catalog mutation guard', () => {
     })
     expect(cleanup.statusCode).toBe(204)
     expect(db.select().from(queries).where(eq(queries.id, unassignedId)).get()).toBeUndefined()
+  })
+
+  it('names Republish setup for a draft opened over a schema v1 plan, the button the dashboard shows there', async () => {
+    const { app, db } = buildApp()
+    const projectId = seedProject(db, 'legacy-draft')
+    const planQueryId = seedQuery(db, projectId, 'Frozen legacy wording', 'legacy-assigned')
+    // Added after the v1 publish, so only the draft holds it.
+    const draftQueryId = seedQuery(db, projectId, 'Drafted later', 'drafted-later')
+    activateV1Plan(db, projectId, planQueryId)
+    seedDraft(db, projectId, draftQueryId)
+    await app.ready()
+
+    const response = await app.inject({ method: 'DELETE', url: `/api/v1/projects/legacy-draft/queries/${draftQueryId}` })
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toMatchObject({
+      message: 'This query is assigned to the measurement draft: "Drafted later". Remove its assignments from the measurement draft, or discard the draft, then retry: '
+        + "choose Republish setup under Advanced measurement in the project's Settings. "
+        + 'From the CLI: `canonry measurement-plan advanced legacy-draft draft-action <action.json>` with the remove-assignment or discard action and the etag that `canonry measurement-plan advanced legacy-draft draft` returns.',
+      details: { queries: [{ queryId: draftQueryId, query: 'Drafted later', heldBy: ['draft'] }], planSchemaVersion: 1 },
+    })
   })
 
   it.each(['/api/v1/apply', '/api/v1/apply/preview'])('%s rolls back earlier config writes when the incoming query set would change an active plan', async url => {

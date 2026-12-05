@@ -32,7 +32,9 @@ the same discovery output. The catalog includes access, flags, dry-run support a
 supported rolling windows. Contextual help prints `Access: stored`, `Access: live`
 or `Access: write`; live means the command calls a provider now, while write means
 it changes server or local state. `--trace` reports the response access header for
-API calls. Help is local and does not contact the server.
+API calls. Help is local and does not contact the server. `--help`, `-h`, `--version`
+and `-v` count only before `--`; after it they are the command's text, so
+`cnry search <project> -- -v` searches for `-v`.
 
 ## Server Management
 
@@ -286,10 +288,12 @@ Run statuses: `queued` → `running` → `completed` / `failed` / `partial`
 `--wait` exit code (`run <project>`, `--all-locations`, and `--all`): the run detail, location table, or JSON prints in full first, then the exit code reports the final status.
 
 - `failed` → exit `2`: every provider call failed (for example an invalid API key), so fix the cause and retry. stderr carries `{ "error": { "code": "RUN_FAILED", "message", "details": { "waitedRunCount", "failedRuns": [{ "runId", "project", "location"?, "error" }] } } }`; stdout is unchanged.
-- `--all --wait` and `--all-locations --wait` exit `2` when any waited run failed. A project whose trigger returned an `error` row has no run to wait on and does not count.
+- `--all --wait` and `--all-locations --wait` exit `2` when any waited run failed.
 - `completed`, `partial`, and `cancelled` → exit `0`. A partial run kept its answers, so finish it with `cnry run fill` instead of re-running the sweep. A cancelled run was stopped by an operator.
 - A batch-pending run (see Batch mode below) still reads `running`, so `--wait` stops there and exits `0`.
 - Without `--wait` the command exits `0` once the run is queued; read the outcome with `cnry run show <id>`.
+
+`cnry run --all`, with or without `--wait`, prints every project's row first, then exits as `cnry run <project>` with the same flags would for each project, taking the most severe code. A project whose run could not start keeps its `error` row and counts with its own code: `1` for a refusal such as `NO_QUERIES` or `RUN_IN_PROGRESS`, `2` for `NO_PROVIDER` or a server that is down. When no waited run failed, stderr carries `{ "error": { "code": "RUNS_NOT_STARTED", "message", "details": { "projectCount", "notStarted": [{ "project", "code", "exitCode", "error" }] } } }`; when one did, it is `RUN_FAILED` with `details.notStarted` added. Exit `0` means every project started a run and, under `--wait`, that none of them failed.
 
 A provider that failed on its account in each of its last 10 runs that called it, with a rejected key or denied access (`PROVIDER_AUTH`) or no credit left (`PROVIDER_BILLING`), is held back. A narrower run (`--provider`, a probe) neither resets nor extends the other providers' counts.
 
@@ -771,7 +775,7 @@ cnry measurement-plan show <project> --revision 2       # one historical revisio
 cnry measurement-plan versions <project>
 cnry measurement-plan visibility <project> --format json # stored AI Visibility for Simple or Advanced
 cnry measurement-plan visibility <project> selection.json --format json # filter the report
-cnry measurement-plan publish <project> plan.yaml       # legacy schema v1 only; refuses over an active v2 plan (use: measurement-plan advanced <project> draft-action)
+cnry measurement-plan publish <project> plan.yaml       # legacy schema v1 only; refuses over an active v2 plan (use: measurement-plan advanced <project> draft-action <action.json>)
 cnry measurement-plan report <project> --revision 2     # stored evidence only; never starts provider work; a schema v2 revision reads non-brand unless --query-class branded|all; a schema v1 revision reads every answer and refuses --query-class non-brand or branded
 cnry measurement-plan retire <project> <stable-key>
 ```
@@ -1112,7 +1116,7 @@ cnry bing status <project>                    # connection status
 cnry bing sites <project>                     # list verified sites
 cnry bing set-site <project> <url>            # set active site URL
 cnry bing coverage <project>                  # URL coverage data
-cnry bing refresh <project>                  # force-fetch fresh Bing coverage data
+cnry bing refresh <project>                   # re-inspect every URL Bing inspected before, then print coverage
 cnry bing inspect <project> <url>             # inspect specific URL
 cnry bing inspect-sitemap <project>           # discover sitemap URLs and inspect each via Bing
 cnry bing inspect-sitemap <project> --sitemap-url <url> --wait  # explicit sitemap, wait for run
@@ -1153,7 +1157,7 @@ Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bi
 ## WordPress Integration
 
 ```bash
-cnry wordpress connect <project> --url <url> --user <user>   # connect (prompts for app password)
+cnry wordpress connect <project> --url <url> --user <user> --app-password <password>   # connect
 cnry wordpress disconnect <project>                          # disconnect
 cnry wordpress status <project>                              # connection status
 cnry wordpress pages <project> [--live|--staging]            # list pages
@@ -1172,7 +1176,7 @@ cnry wordpress staging status <project>                      # staging config st
 cnry wordpress staging push <project>                        # manual staging push handoff
 cnry wordpress llms-txt <project>                            # read /llms.txt
 cnry wordpress set-llms-txt <project>                        # manual llms.txt handoff
-cnry wordpress onboard <project> --url <url> --user <user>  # full onboarding workflow
+cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # full onboarding workflow
 ```
 
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
@@ -2046,11 +2050,17 @@ cnry agent detach <project> --format json              # JSON output
 
 Every command takes `--format`:
 
-- **`text`** (default) — human-readable, decorated. Not a stable parse target.
-- **`json`** — one pretty-printed JSON document (the full envelope). Stable contract.
+- **`json`** — one JSON document (the full envelope). Stable contract. **The default when stdout is not a terminal** (an agent's shell tool, a pipe, a script), printed compact on one line; at a terminal it is indented.
 - **`jsonl`** — newline-delimited JSON: the command's **primary collection**, one self-contained record per line. The agent-friendly machine format — no envelope key to guess (`.checks` vs `.results` vs `.rows`), no `jq` flattening, greppable line by line.
+- **`text`** — human-readable, decorated. **The default at a terminal.** Not a stable parse target.
+
+`--format` always wins (the last one, as with any option; `--format=json` works too, before the command or after it). Without it, `CANONRY_FORMAT=json|jsonl|text` sets the format (an unknown value is a usage error), for example to get JSON from an agent that runs commands inside a terminal. Errors follow the same format: in `json`/`jsonl` they go to stderr as one line, `{"error":{"code","message","details"}}`, and stdout stays empty. Exceptions that print text unless `--format` is passed, errors and notices included: help (`--help --format json` prints the command catalog, and a value help cannot print is a usage error), `init` (it may read piped answers, and the dashboard it starts keeps init's text), `serve` and `demo` (startup banner with the one-time setup link), `export` (a YAML config), `mcp config` (a paste-ready snippet) and `get` (a bare value for shell capture, so `x=$(cnry get <project> <path>)` gets no quotes). Under `--format jsonl` a command with no list to stream prints its JSON document on one line, at a terminal too. `results export` takes only `--format json|csv`, for the file it writes; its receipt follows the output default whichever file it writes.
+
+**`--fields` prints only the fields you name.** `cnry runs demo --fields id,status,createdAt`, `cnry visibility-stats demo --fields queries.query,queries.mentioned,queries.checked`. A path is dotted, and lists are transparent: a path applies to every element, so `queries.query` keeps `query` in each entry. A path that ends on an object keeps all of it. As with `--format`, the last `--fields` wins, `--fields=id,status` works before the command or after it, and nothing after `--` counts (`cnry search demo -- --fields` searches for `--fields`). `--fields` works only on commands that read stored data (`stored` in help); a live read or a write refuses it before it runs, since a field checked after the call could cost the call or lose a result shown once, such as a new key. So does a read that writes a file first (`results export` to a file; `--output -` prints instead). `measurement-plan advanced` takes the access of the operation you name, so `overview` accepts `--fields` and `query-commit` refuses it. `--fields` asks for JSON, so it prints JSON at a terminal and with `CANONRY_FORMAT=text` too; `--format jsonl` (or `CANONRY_FORMAT=jsonl`) keeps the line form, and `--format text` with `--fields` is a usage error. What says whether a list is complete always stays: a JSON document keeps its totals (`total`, `totalMatching`, `totalRows`, `totalVisitors` and the like), `returned`, `offset`, its next-page fields (`nextCursor`, `nextOffset`, `nextPageToken`, `nextAttemptCursor`) and its cut flags and counts (`truncated`, `rowsCapped`, `resultsTruncated`, `truncatedDomainCount` and the like) when it has them, at the top and around any list you select however deep (`evidence.items.url` keeps `evidence.nextCursor`), plus a page record beside a selected list, such as `eventRows`; in `jsonl`, a stream that opens with a header line keeps the header's `kind` and those paging fields, a field counts if the header or any row has it, and each row keeps only what you asked for. A field no record has exits 1 with `CLI_USAGE_ERROR`, nothing on stdout, and `details.available` listing the fields that exist there; a field only some rows carry is fine, a field on an empty list cannot be checked and passes, and a path into a string or a number (`id.x`) is refused. Errors are never trimmed. A command that prints no JSON it can trim (`results export --output -`, which prints the export file as it is, and `--version`) prints its full output and a `{"notice":{"code":"FIELDS_NOT_APPLIED"}}` line on stderr. `cnry help --fields groups.root` trims the command catalog the same way; under `--format jsonl` or `CANONRY_FORMAT=jsonl` help prints one line per command, and `--fields id,access` keeps those of each.
 
 **Update notice.** When a newer canonry is published, the CLI writes one line to **stderr** before the command runs (stdout is never touched): `[canonry] UPDATE_AVAILABLE: ...` in text mode, or `{"notice":{"code":"UPDATE_AVAILABLE","current":"…","latest":"…","installMethod":"npm|homebrew|docker","upgradeCommand":"…","url":"…"}}` with `--format json|jsonl`. Tell the operator, or run the `upgradeCommand` (it already matches how canonry was installed) and restart `canonry serve`. `cnry doctor --check canonry.version.current` reports the same for the running server (`version.outdated` warns). Silence with `CANONRY_DISABLE_UPDATE_CHECK=1`. Over MCP the same notice arrives in the initialize instructions and as `updateAvailable` in `canonry_help`.
+
+**Telemetry notice.** Before the first anonymous telemetry event, the CLI writes a one-time notice to **stderr** (stdout is never touched), and `init` writes it too: three text lines in text mode, or `{"notice":{"code":"TELEMETRY_ENABLED","message":"…","disableCommand":"canonry telemetry disable","url":"https://canonry.ai/telemetry"}}` with `--format json|jsonl`. Tell the operator; `canonry telemetry disable` turns telemetry off.
 
 `jsonl` is supported by every **collection** command — one whose primary output is a list: `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `notify list/events`, `google` reads (`performance`, `performance-daily`, `query-totals`, `inspections`, `coverage-history`, `deindexed`, `status`, `properties`, `list-sitemaps`), `bing` reads (`coverage-history`, `inspections`, `performance`, `sites`, `traffic`, `queries`, `pages`, `crawl-stats`, `sitemaps`, `site`, `keyword-demand`, `query-pages`, `page-queries`, `query-history`, `url-traffic`, `url-children`, `links`, `fetched-urls`, `keywords`), `ga` reads (`ai-referral-daily`, `ai-referral-history`, `social-referral-history`, `session-history`, `coverage`, `search-landing-pages`), `google-ads` customer/snapshot reads, `gtm` account/container/workspace/snapshot reads, conversion-tracking contracts and integrity findings, `ads geo search` and `ads conversions` reads, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps/map`, `backlinks list/releases`, `project list/locations`, `key list`, `agent memory list`, `agent providers`, `sources` (streams the ranked cited-domain list), and `doctor`. (`content brief` is an object command — `jsonl` degrades to its JSON document.)
 
@@ -2060,7 +2070,7 @@ Each `jsonl` line re-injects the envelope context it would otherwise lose, so a 
 - `ga *-history` also stamps `window`; `ga search-landing-pages` stamps `window`/`windowStart`/`windowEnd`; `traffic events` stamps `windowStart`/`windowEnd`; `backlinks list` stamps `release`/`targetDomain`; `discover show` stamps `sessionId`; `content targets` stamps `latestRunId`; `project locations` stamps `isDefault`;
 - global lists whose rows already self-identify (`project list`, `notify events`, `backlinks releases`) emit bare rows.
 
-Empty collection → **no output** (the exit code still conveys success, so "no records" stays distinct from "failure"). On failure a command prints its records (if any), then exits non-zero — branch on the **exit code**, never on parsing stderr. JSON field names and the `{ "error": { "code", "message" } }` envelope are a public contract.
+Empty collection → **no output** (the exit code still conveys success, so "no records" stays distinct from "failure"). On failure a command prints its records (if any), then exits non-zero — branch on the **exit code**, never on parsing stderr. JSON field names and the `{ "error": { "code", "message" } }` envelope are a public contract. When Canonry knows why it refused a request, `details.reason` names the cause (a stable code such as `seo-budget-exhausted`, `seo-run-cost-cap` or `queries-locked-by-run`) and `details.remediation` gives the next step; the message ends with the same step, so text output carries it too. Do what it says before retrying.
 
 **Composite** commands return a single aggregate object (not a list), so there is nothing to stream — on them `--format jsonl` **degrades to the same JSON document** as `--format json`; it never falls through to decorated human text. So `--format jsonl` is safe to pass to *any* command: collection commands stream their records, every other command emits its JSON document. Composite shapes are below.
 

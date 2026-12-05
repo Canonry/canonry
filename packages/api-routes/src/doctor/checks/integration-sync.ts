@@ -9,6 +9,7 @@ import {
   serializeRunError,
   truncateUtf16,
   type RunKind,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import { gbpLocations } from '@canonry/canonry-db'
 import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
@@ -136,7 +137,7 @@ const SPECS: readonly SyncFailureSpec[] = [
     label: 'Google Ads',
     kind: RunKinds['google-ads-sync'],
     connection: googleMarketingConnection('googleAds'),
-    syncCommand: name => `canonry google-ads sync ${name}`,
+    syncCommand: name => `canonry google-ads sync ${shellQuote(name)}`,
     causeCheckIds: ['google-ads.auth.connection', 'google-ads.auth.scopes', 'google-ads.account.context', 'google-ads.api.reachable'],
   },
   {
@@ -144,16 +145,16 @@ const SPECS: readonly SyncFailureSpec[] = [
     label: 'Google Tag Manager',
     kind: RunKinds['gtm-sync'],
     connection: googleMarketingConnection('gtm'),
-    syncCommand: name => `canonry gtm sync ${name}`,
+    syncCommand: name => `canonry gtm sync ${shellQuote(name)}`,
     causeCheckIds: ['gtm.auth.connection', 'gtm.auth.scopes', 'gtm.container.context', 'gtm.api.reachable'],
-    notFoundRemediation: name => `The selected account or container no longer exists, or this login can no longer see it. List what it can see with \`canonry gtm accounts ${name}\`, then choose again with \`canonry gtm select ${name} --account <id> --container <id>\`.`,
+    notFoundRemediation: name => `The selected account or container no longer exists, or this login can no longer see it. List what it can see with \`canonry gtm accounts ${shellQuote(name)}\`, then choose again with \`canonry gtm select ${shellQuote(name)} --account <id> --container <id>\`.`,
   },
   {
     prefix: 'gbp',
     label: 'Google Business Profile',
     kind: RunKinds['gbp-sync'],
     connection: gbpConnection,
-    syncCommand: name => `canonry gbp sync ${name}`,
+    syncCommand: name => `canonry gbp sync ${shellQuote(name)}`,
     causeCheckIds: ['gbp.auth.connection', 'gbp.auth.scopes', 'gbp.account.access', 'gbp.api.reachable'],
     // `gbp_locations` does not record when a location was selected, so the
     // runs from before the selection are recognized by the error they stored.
@@ -164,7 +165,7 @@ const SPECS: readonly SyncFailureSpec[] = [
     label: 'GA4',
     kind: RunKinds['ga-sync'],
     connection: gaConnection,
-    syncCommand: name => `canonry ga sync ${name}`,
+    syncCommand: name => `canonry ga sync ${shellQuote(name)}`,
     causeCheckIds: ['ga.auth.connection', 'ga.api.reachable'],
   },
   {
@@ -172,7 +173,7 @@ const SPECS: readonly SyncFailureSpec[] = [
     label: 'Bing data',
     kind: RunKinds['bing-sync'],
     connection: bingConnection,
-    syncCommand: name => `canonry bing sync ${name}`,
+    syncCommand: name => `canonry bing sync ${shellQuote(name)}`,
     causeCheckIds: ['bing.auth.connection', 'bing.auth.site-access'],
   },
   {
@@ -180,7 +181,7 @@ const SPECS: readonly SyncFailureSpec[] = [
     label: 'Search Console',
     kind: RunKinds['gsc-sync'],
     connection: gscConnection,
-    syncCommand: name => `canonry google sync ${name}`,
+    syncCommand: name => `canonry google sync ${shellQuote(name)}`,
     causeCheckIds: ['google.auth.connection', 'google.auth.property-access', 'google.auth.scopes', 'gsc.api.reachable'],
   },
 ]

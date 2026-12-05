@@ -3,7 +3,9 @@ import { parseAllDocuments } from 'yaml'
 import type { ProjectConfig } from '@canonry/canonry-contracts'
 import { createApiClient, type ApplyPreviewDto, type ApplyResultDto } from '../client.js'
 import { CliError, isEndpointMissing, isMachineFormat } from '../cli-error.js'
+import { readInputText } from '../cli-input.js'
 import { describeError } from '@canonry/canonry-contracts'
+import { printJson } from '../cli-output.js'
 
 
 
@@ -53,10 +55,10 @@ function describeApplyError(error: unknown): string {
 
 export async function applyConfigFile(filePath: string, options: { dryRun?: boolean } = {}): Promise<ApplyFileResult | ApplyPreviewFileResult> {
   if (!fs.existsSync(filePath)) {
-    throw new Error(`File not found: ${filePath}`)
+    throw new CliError({ code: 'APPLY_FILE_NOT_FOUND', message: `File not found: ${filePath}`, details: { filePath } })
   }
 
-  const content = fs.readFileSync(filePath, 'utf-8')
+  const content = readInputText(filePath, `The config file ${filePath}`)
   const docs = parseAllDocuments(content)
 
   const client = createApiClient()
@@ -155,7 +157,7 @@ export async function applyConfigs(filePaths: string[], format?: string, options
       changedCount: files.reduce((count, file) => count + file.previews.filter(preview => preview.changed).length, 0),
       errorCount: files.reduce((count, file) => count + file.errors.length, 0),
     }
-    if (isMachineFormat(format)) console.log(JSON.stringify(summary, null, 2))
+    if (isMachineFormat(format)) printJson(summary)
     else if (summary.errorCount === 0) console.log('No DB writes performed. Re-run without --dry-run to apply.')
     if (summary.errorCount > 0) {
       throw new CliError({ code: 'APPLY_FAILED', message: `${summary.errorCount} document(s) failed during apply`, displayMessage: files.flatMap(file => file.errors).join('\n'), details: summary })
@@ -202,6 +204,6 @@ export async function applyConfigs(filePaths: string[], format?: string, options
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(summary, null, 2))
+    printJson(summary)
   }
 }

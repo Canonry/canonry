@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import { queryTextMatcher, uniqueQueryTexts, untrackedQueryTexts } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { readInputText } from '../cli-input.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -17,11 +18,11 @@ export async function addKeywords(project: string, keywords: string[], format?: 
   const addedCount = untrackedQueryTexts(tracked, keywords).length
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       keywords,
       addedCount,
-    }, null, 2))
+    })
     return
   }
 
@@ -35,11 +36,11 @@ export async function replaceKeywords(project: string, keywords: string[], forma
   const replacedCount = uniqueQueryTexts(keywords).length
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       keywords,
       replacedCount,
-    }, null, 2))
+    })
     return
   }
 
@@ -55,12 +56,12 @@ export async function removeKeywords(project: string, keywords: string[], format
   await client.deleteKeywords(project, keywords)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       keywords,
       removedKeywords,
       removedCount: removedKeywords.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -77,7 +78,7 @@ export async function listKeywords(project: string, format?: string): Promise<vo
   }>
 
   if (format === 'json') {
-    console.log(JSON.stringify(kws, null, 2))
+    printJson(kws)
     return
   } else if (format === 'jsonl') {
     // One self-contained key phrase per line. Prepend `project` so a line
@@ -111,7 +112,7 @@ export async function importKeywords(project: string, filePath: string, format?:
     })
   }
 
-  const content = fs.readFileSync(filePath, 'utf-8')
+  const content = readInputText(filePath, `The keyword import file ${filePath}`)
   const keywords = content
     .split('\n')
     .map(line => line.trim())
@@ -119,12 +120,12 @@ export async function importKeywords(project: string, filePath: string, format?:
 
   if (keywords.length === 0) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         project,
         filePath,
         keywords: [],
         importedCount: 0,
-      }, null, 2))
+      })
       return
     }
 
@@ -140,12 +141,12 @@ export async function importKeywords(project: string, filePath: string, format?:
   const importedCount = untrackedQueryTexts(tracked, keywords).length
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       filePath,
       keywords,
       importedCount,
-    }, null, 2))
+    })
     return
   }
 
@@ -184,13 +185,13 @@ export async function generateKeywords(
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       provider: result.provider,
       keywords: result.keywords,
       generatedCount: result.keywords.length,
       saved,
       savedCount,
-    }, null, 2))
+    })
   }
 }

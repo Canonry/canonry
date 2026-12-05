@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import { queryTextMatcher, reportedQueryClasses, uniqueQueryTexts, untrackedQueryTexts, type QueryClass } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { readInputText } from '../cli-input.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -11,7 +12,7 @@ function getClient() {
 /** Shown where the server reports no class. The CLI never fills one in. */
 const NO_CLASS = '-'
 const CLASS_COLUMN_WIDTH = 'non-brand'.length
-const NO_CLASS_NOTE = `${NO_CLASS} = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (canonry query workspace shows the class per Property).`
+const NO_CLASS_NOTE = `${NO_CLASS} = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (\`canonry query workspace <project>\` shows the class per Property).`
 const CLASS_NOT_REPORTED_NOTE = `${NO_CLASS} = class not reported: this server version does not send a query class. Upgrade the server to see it.`
 
 function classCell(queryClass: QueryClass | null | undefined): string {
@@ -43,12 +44,12 @@ export async function addQueries(project: string, queries: string[], format?: st
   const addedCount = added.size
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
       addedCount,
       queryClasses,
-    }, null, 2))
+    })
     return
   }
 
@@ -72,7 +73,7 @@ export async function replaceQueries(
   if (opts?.dryRun) {
     const preview = await client.previewReplaceQueries(project, queries)
     if (isJson) {
-      console.log(JSON.stringify({ dryRun: true, ...preview }, null, 2))
+      printJson({ dryRun: true, ...preview })
       return
     }
     const { diff, snapshotImpact } = preview
@@ -101,11 +102,11 @@ export async function replaceQueries(
   const replacedCount = uniqueQueryTexts(queries).length
 
   if (isJson) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
       replacedCount,
-    }, null, 2))
+    })
     return
   }
 
@@ -121,12 +122,12 @@ export async function removeQueries(project: string, queries: string[], format?:
   await client.deleteQueries(project, queries)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
       removedQueries,
       removedCount: removedQueries.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -139,7 +140,7 @@ export async function listQueries(project: string, format?: string): Promise<voi
   const qs = await client.listQueries(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(qs, null, 2))
+    printJson(qs)
     return
   } else if (format === 'jsonl') {
     // One self-contained query per line. Each line carries `project` so a line
@@ -175,7 +176,7 @@ export async function importQueries(project: string, filePath: string, format?: 
     })
   }
 
-  const content = fs.readFileSync(filePath, 'utf-8')
+  const content = readInputText(filePath, `The query import file ${filePath}`)
   const queries = content
     .split('\n')
     .map(line => line.trim())
@@ -183,12 +184,12 @@ export async function importQueries(project: string, filePath: string, format?: 
 
   if (queries.length === 0) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         project,
         filePath,
         queries: [],
         importedCount: 0,
-      }, null, 2))
+      })
       return
     }
 
@@ -204,12 +205,12 @@ export async function importQueries(project: string, filePath: string, format?: 
   const importedCount = untrackedQueryTexts(tracked, queries).length
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       filePath,
       queries,
       importedCount,
-    }, null, 2))
+    })
     return
   }
 
@@ -248,13 +249,13 @@ export async function generateQueries(
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       provider: result.provider,
       queries: result.queries,
       generatedCount: result.queries.length,
       saved,
       savedCount,
-    }, null, 2))
+    })
   }
 }

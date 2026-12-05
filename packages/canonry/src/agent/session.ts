@@ -3,7 +3,7 @@ import path from 'node:path'
 import { Agent } from '@earendil-works/pi-agent-core'
 import type { AgentOptions, AgentTool } from '@earendil-works/pi-agent-core'
 import type { Model } from '@earendil-works/pi-ai'
-import { describeError } from '@canonry/canonry-contracts'
+import { describeError, missingDependency, type AppError } from '@canonry/canonry-contracts'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import type { ApiClient } from '../client.js'
 import type { CanonryConfig } from '../config.js'
@@ -139,13 +139,23 @@ export function appendSystemPromptExtras(
   return `${base.trimEnd()}\n\n---\n\n${extras.join('\n\n')}`
 }
 
-export function missingProviderMessage(): string {
+function missingProviderMessage(): string {
   const configHints = agentProvidersByPriority().join(', ')
   const envHints = agentProvidersByPriority().map(agentProviderApiKeyEnvVar).join(' / ')
   return (
     `No agent LLM provider configured. Add an API key for one of: ${configHints} in ` +
     `~/.canonry/config.yaml, or export ${envHints}.`
   )
+}
+
+/**
+ * No agent LLM provider has a key, so Aero cannot take a turn. 422
+ * MISSING_DEPENDENCY like the refusal for a pinned provider with no key: the
+ * operator adds one, and the CLI exits 1. As a plain Error it reached an
+ * agent prompt as a 500 that hid the cause.
+ */
+export function missingAgentProvider(): AppError {
+  return missingDependency(missingProviderMessage(), { reason: 'agent-provider-not-configured' })
 }
 
 /**
@@ -232,7 +242,7 @@ export function createAeroSession(opts: AeroSessionOptions): Agent {
   const systemPrompt = opts.systemPromptOverride ?? loadAeroSystemPrompt()
 
   const provider = opts.provider ?? detectAgentProvider(opts.config)
-  if (!provider) throw new Error(missingProviderMessage())
+  if (!provider) throw missingAgentProvider()
 
   const model = resolveAeroModel(provider, opts.modelId)
   const thinkingLevel = resolveAgentReasoning(process.env, opts.config, provider, model.id)
@@ -306,7 +316,7 @@ export function resolveSessionProviderAndModel(
 ): { provider: SupportedAgentProvider; modelId: string } {
   const pinned = resolveConfiguredAgentProvider(config)
   const provider = opts?.provider ?? pinned ?? detectAgentProvider(config)
-  if (!provider) throw new Error(missingProviderMessage())
+  if (!provider) throw missingAgentProvider()
   // `agent.model` belongs to `agent.provider`. Applying it to a provider the
   // caller asked for instead would send one host's slug to another, so it
   // counts only when the pin is what actually won.

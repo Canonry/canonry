@@ -9,7 +9,7 @@ import type {
   TrackedQueryInput,
   SnapshotRequestInput,
 } from '@canonry/canonry-contracts'
-import { snapshotRequestSchema } from '@canonry/canonry-contracts'
+import { noSnapshotProvider, snapshotRequestSchema } from '@canonry/canonry-contracts'
 import { localAdapter } from '@canonry/canonry-provider-local'
 import { formatSnapshotMarkdown, formatSnapshotText } from '../src/commands/snapshot.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
@@ -260,6 +260,16 @@ describe('SnapshotService', () => {
     expect(runAgentReadinessAuditMock).not.toHaveBeenCalled()
     expect(generate).not.toHaveBeenCalled()
     expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('refuses a snapshot with no provider configured as NO_PROVIDER, naming the command that adds one, before external work', async () => {
+    const refusal = new SnapshotService(new ProviderRegistry()).createReport(snapshotRequestSchema.parse({
+      companyName: 'Acme', domain: 'acme.example.com', queries: ['widgets'],
+    }))
+    await expect(refusal).rejects.toMatchObject({ code: 'NO_PROVIDER', statusCode: 503, message: noSnapshotProvider().message })
+    await expect(refusal).rejects.toThrow('From the CLI: `canonry settings provider <name> --api-key <key>`.')
+    expect(fetchSiteTextMock).not.toHaveBeenCalled()
+    expect(runAgentReadinessAuditMock).not.toHaveBeenCalled()
   })
 
   it('requires manual queries for browser-only selection even with an API provider configured', async () => {

@@ -4,6 +4,8 @@ import type { ParseArgsOptionsConfig } from 'node:util'
 import { OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 import { CliError, EXIT_USER_ERROR, type CliFormat, usageError } from './cli-error.js'
 import { resolveCliAccessForInvocation } from './cli-access.js'
+import { CLI_OUTPUT_FORMATS, helpFlagPassed, isCliOutputFormat, readGlobalOption } from './cli-format.js'
+import { withOutputFormat } from './cli-output.js'
 
 type CliValue = string | boolean | string[] | boolean[] | undefined
 
@@ -46,11 +48,34 @@ export type CliCommandSpec = {
   /** Resolve access for flags that change a command from a write to a stored preview. */
   accessFor?: (input: CliAccessContext) => OperationAccess
   /**
+   * True when this call writes a local file (an export to `--output`).
+   * `--fields` is checked when JSON prints, which is after the file is
+   * written, so such a call refuses `--fields` before it runs: a typo must
+   * never cost a file. `test/cli-fields-file-writes.test.ts` keeps every
+   * stored command that writes files declaring it.
+   */
+  writesLocalFile?: (input: CliAccessContext) => boolean
+  /**
    * Path of the canonical command this spec is a deprecated name for. A
    * deprecated alias runs the canonical implementation with the same flags,
    * output and exit codes; help names the canonical command instead.
    */
   deprecatedAliasOf?: readonly string[]
+  /**
+   * Keep text output unless `--format` is passed. For a command whose text
+   * output is a document or a running process (a YAML config, a paste-ready
+   * snippet, a server banner with its one-time setup link, `init` reading
+   * piped answers), the agent default (JSON off a terminal, `CANONRY_FORMAT`)
+   * would change what it produces, not only how it is printed.
+   */
+  textByDefault?: boolean
+  /**
+   * The values `--format` takes when it names the file the command writes
+   * rather than its output (`results export`: json, csv). Such a command's
+   * output, its receipt and errors included, follows the default format, so
+   * `--format json` and `--format csv` print the same receipt.
+   */
+  fileFormats?: readonly string[]
   run: (input: CliCommandInput) => Promise<void> | void
 }
 
@@ -90,8 +115,16 @@ function matchesPath(args: readonly string[], path: readonly string[]): boolean 
   return path.every((segment, index) => args[index] === segment)
 }
 
+/** The registered command argv names: the longest path that matches its first words. */
+export function findCommandSpec(args: readonly string[], specs: readonly CliCommandSpec[]): CliCommandSpec | undefined {
+  return [...specs]
+    .sort((a, b) => b.path.length - a.path.length)
+    .find(candidate => matchesPath(args, candidate.path))
+}
+
 export const CLI_GLOBAL_OPTIONS: ParseArgsOptionsConfig = {
   format: { type: 'string' },
+  fields: { type: 'string' },
   'dry-run': { type: 'boolean' },
   trace: { type: 'boolean' },
   access: { type: 'string' },
@@ -103,11 +136,8 @@ export function commandOptions(spec: CliCommandSpec): ParseArgsOptionsConfig {
 }
 
 export function accessFilterFromArgs(args: readonly string[]): string | undefined {
-  const index = args.findIndex(arg => arg === '--access' || arg.startsWith('--access='))
-  if (index < 0) return undefined
-  const arg = args[index]!
-  const value = arg.startsWith('--access=') ? arg.slice('--access='.length) : args[index + 1]
-  if (!value || value.startsWith('--')) throw usageError('--access requires stored, live, or write', { details: { option: 'access' } })
+  const value = readGlobalOption(args, 'access')
+  if (value === null || value === '') throw usageError('--access requires stored, live, or write', { details: { option: 'access' } })
   return value
 }
 
@@ -117,10 +147,31 @@ function validateAccessFilter(value: string | undefined): asserts value is Opera
   }
 }
 
-function toFormat(value: CliValue, fallbackFormat: CliFormat): CliFormat {
-  if (value === 'json') return 'json'
-  if (value === 'jsonl') return 'jsonl'
-  return fallbackFormat
+/**
+ * An explicit `--format` wins, unless it names the file the command writes.
+ * `--fields` asks for JSON, so it beats a command's text default; otherwise
+ * the call's format, or text for a command that keeps it.
+ */
+function commandFormat(spec: CliCommandSpec, values: CliValues, fallbackFormat: CliFormat): CliFormat {
+  if (!spec.fileFormats && isCliOutputFormat(values.format)) return values.format
+  if (values.fields !== undefined) return fallbackFormat === 'text' ? 'json' : fallbackFormat
+  return spec.textByDefault ? 'text' : fallbackFormat
+}
+
+/** The values a command's `--format` takes: its file formats, or text, json and jsonl. */
+export function acceptedFormats(spec: CliCommandSpec | undefined): readonly string[] {
+  return spec?.fileFormats ?? CLI_OUTPUT_FORMATS
+}
+
+function assertKnownFormat(spec: CliCommandSpec, value: CliValue): void {
+  if (value === undefined) return
+  const accepted = acceptedFormats(spec)
+  if (typeof value === 'string' && accepted.includes(value)) return
+  const message = `--format must be one of ${accepted.join(', ')}`
+  throw usageError(`Error: ${message} (got "${String(value)}")\nUsage: ${commandUsage(spec)}`, {
+    message,
+    details: { command: commandId(spec), usage: commandUsage(spec), format: value },
+  })
 }
 
 export function printGroupHelp(group: string, specs: readonly CliCommandSpec[], accessFilter?: OperationAccess): void {
@@ -160,15 +211,24 @@ export function printGroupHelp(group: string, specs: readonly CliCommandSpec[], 
   console.log()
 }
 
+/** argv without its help flags. A --help or -h after `--` is the command's text and stays. */
+function withoutHelpFlags(args: readonly string[]): string[] {
+  const terminator = args.indexOf('--')
+  const options = terminator < 0 ? args : args.slice(0, terminator)
+  const rest = terminator < 0 ? [] : args.slice(terminator)
+  return [...options.filter(arg => arg !== '--help' && arg !== '-h'), ...rest]
+}
+
 export async function dispatchRegisteredCommand(
   args: readonly string[],
   fallbackFormat: CliFormat,
   specs: readonly CliCommandSpec[],
 ): Promise<boolean> {
-  // Handle `canonry <command> --help` — show contextual help
-  if (args.length >= 1 && (args.includes('--help') || args.includes('-h'))) {
+  // Handle `canonry <command> --help` — show contextual help. A --help or -h
+  // after `--` is the command's text, not a help request.
+  if (args.length >= 1 && helpFlagPassed(args)) {
     // Strip --help/-h from args for path matching
-    const argsWithoutHelp = args.filter(a => a !== '--help' && a !== '-h')
+    const argsWithoutHelp = withoutHelpFlags(args)
     const accessValue = accessFilterFromArgs(argsWithoutHelp)
     validateAccessFilter(accessValue)
 
@@ -181,9 +241,7 @@ export async function dispatchRegisteredCommand(
 
     // Try longest-path match first so `canonry run show --help` shows the
     // specific subcommand usage, not the group help.
-    const exactMatch = [...specs]
-      .sort((a, b) => b.path.length - a.path.length)
-      .find(candidate => matchesPath(argsWithoutHelp, candidate.path))
+    const exactMatch = findCommandSpec(argsWithoutHelp, specs)
 
     if (exactMatch && exactMatch.path.length > 1) {
       // Specific subcommand — show its usage
@@ -212,9 +270,7 @@ export async function dispatchRegisteredCommand(
     }
   }
 
-  const spec = [...specs]
-    .sort((a, b) => b.path.length - a.path.length)
-    .find(candidate => matchesPath(args, candidate.path))
+  const spec = findCommandSpec(args, specs)
 
   if (!spec) {
     const root = args[0]
@@ -254,6 +310,8 @@ export async function dispatchRegisteredCommand(
     })
   }
 
+  assertKnownFormat(spec, values.format)
+
   if (values.access !== undefined && spec.path[0] !== 'help') {
     throw usageError('--access is supported only with help or --help', {
       message: '--access is supported only with help or --help',
@@ -284,6 +342,27 @@ export async function dispatchRegisteredCommand(
     }
   }
 
+  // --fields can only be checked against the response, so on a write or a
+  // provider call a typo would surface after the work was done, and a field
+  // error must never cost the result (a key shown once, a paid read).
+  if (values.fields !== undefined && access !== OperationAccesses.stored) {
+    const what = access === OperationAccesses.write ? 'changes state' : 'calls a provider'
+    const message = `--fields works only on commands that read stored data; "${spec.path.join(' ')}" ${what}, so it prints its whole result. Drop --fields.`
+    throw usageError(`Error: ${message}`, {
+      message,
+      details: { option: 'fields', command: commandId(spec), access },
+    })
+  }
+  // A local file is a side effect too: the receipt printed after it is the
+  // only JSON there is to trim, and a typo found then would follow a write.
+  if (values.fields !== undefined && spec.writesLocalFile?.({ positionals, values, dryRun: dryRunRequested })) {
+    const message = `--fields works only on output a command prints; "${spec.path.join(' ')}" writes a file first, so a field typo would be found after the file was written. Drop --fields.`
+    throw usageError(`Error: ${message}`, {
+      message,
+      details: { option: 'fields', command: commandId(spec), writesLocalFile: true },
+    })
+  }
+
   if (dryRunRequested && !spec.supportsDryRun) {
     throw usageError(
       `Command "${spec.path.join(' ')}" does not support --dry-run. Either drop the flag, or run a different command that supports preview mode (e.g. ` +
@@ -295,19 +374,20 @@ export async function dispatchRegisteredCommand(
     )
   }
 
+  const format = commandFormat(spec, values, fallbackFormat)
   if (spec.windows || spec.windowAliases) {
-    const selection = readWindowOptions({ positionals, values, format: toFormat(values.format, fallbackFormat), dryRun: dryRunRequested }, { allowed: spec.windows, aliases: spec.windowAliases, command: commandId(spec), usage: commandUsage(spec) })
+    const selection = readWindowOptions({ positionals, values, format, dryRun: dryRunRequested }, { allowed: spec.windows, aliases: spec.windowAliases, command: commandId(spec), usage: commandUsage(spec) })
     values.window = selection.window
     values.start = selection.startDate
     values.end = selection.endDate
   }
 
-  await spec.run({
+  await withOutputFormat(format, () => spec.run({
     positionals,
     values,
-    format: toFormat(values.format, fallbackFormat),
+    format,
     dryRun: dryRunRequested,
-  })
+  }))
 
   return true
 }

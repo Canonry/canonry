@@ -17,6 +17,7 @@ import {
   isSweepProvider,
   ProviderWorkflows,
   adapterConnectionName,
+  noSnapshotProvider,
   validationError,
 } from '@canonry/canonry-contracts'
 import type {
@@ -97,7 +98,7 @@ export class SnapshotService {
       if (input.providers !== undefined || input.providerMode !== undefined) {
         throw validationError(`No configured snapshot providers match the selection (providerMode: ${mode})`)
       }
-      throw new Error('No providers configured. Add at least one provider API key before running canonry snapshot.')
+      throw noSnapshotProvider()
     }
 
     // Profiling and assessment need plain text generation; an answer service
