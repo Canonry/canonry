@@ -16,7 +16,10 @@ const USAGE =
 function parseQueryClass(value: string | undefined): 'branded' | 'non-brand' | undefined {
   if (value === undefined || value === '') return undefined
   if (value !== 'branded' && value !== 'non-brand') {
-    throw new Error(`--query-class must be "branded" or "non-brand" (got "${value}")`)
+    throw usageError(`Error: --query-class must be "branded" or "non-brand" (got "${value}")`, {
+      message: `--query-class must be "branded" or "non-brand" (got "${value}")`,
+      details: { command: 'visibility-stats', option: 'query-class', value },
+    })
   }
   return value
 }

@@ -45,7 +45,7 @@ function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): 
 function printWordpressStatus(project: string, status: WordpressStatusDto): void {
   if (!status.connected) {
     console.log(`No WordPress connection for project "${project}".`)
-    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user>" to connect.`)
+    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>" to connect.`)
     return
   }
 

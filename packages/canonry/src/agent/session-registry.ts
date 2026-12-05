@@ -19,7 +19,7 @@ import {
   createAeroSession,
   detectAgentProvider,
   loadAeroSystemPrompt,
-  missingProviderMessage,
+  missingAgentProvider,
   resolveAeroModel,
   resolveConfiguredAgentProvider,
   resolveSessionProviderAndModel,
@@ -643,7 +643,7 @@ export class SessionRegistry {
       ?? pinned
       ?? stored
       ?? detectAgentProvider(this.opts.config)
-    if (!provider) throw new Error(missingProviderMessage())
+    if (!provider) throw missingAgentProvider()
     // A stored model the installed catalog no longer has (pi-ai drops retired
     // ids, e.g. glm-5.1 in 0.87) falls back to the provider default instead of
     // failing every turn. Only the stored value: a request or pin is kept, so
@@ -1052,7 +1052,7 @@ export class SessionRegistry {
   private providerRecovery(reason: AgentProviderBackgroundPause['reason']): string {
     const action = reason === ProviderErrorCodes.PROVIDER_BILLING
       ? 'Restore credit or billing access in the provider account.'
-      : 'Repair the provider key or account access; run canonry settings reload-providers if you changed config.yaml.'
+      : 'Repair the provider key or account access; run `canonry settings reload-providers` if you changed config.yaml.'
     return `${action} Then send Aero a prompt to retry now. Automatic work can resume after the pause expires.`
   }
 

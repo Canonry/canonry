@@ -1,5 +1,5 @@
 import { and, desc, eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses, RunKinds, RunStatuses, formatIsoDateInTimeZone, truncateUtf16, type RunKind } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, RunKinds, RunStatuses, formatIsoDateInTimeZone, truncateUtf16, type RunKind, shellQuote } from '@canonry/canonry-contracts'
 import { gaDailyTotals, gscDailyTotals, gscDataWatermarks, runs } from '@canonry/canonry-db'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
 import { readSyncRunState } from './sync-run-state.js'
@@ -170,7 +170,7 @@ function grade(ctx: DoctorContext, spec: FreshnessSpec, newestDate: string | und
       // longer than any schedule would leave them.
       ...(age >= spec.staleDays && (syncAge === null || syncAge >= NOT_SYNCING_URGENT_DAYS) ? { urgent: true } : {}),
       summary: `No ${spec.label} sync has completed in ${syncAge === null ? 'any recorded run' : `${syncAge} days`}, and stored data ends ${newestDate}.`,
-      remediation: `Run \`${sync}\`, or set a data-refresh schedule: \`canonry schedule set ${projectName} --kind data-refresh --preset daily\`.`,
+      remediation: `Run \`${sync}\`, or set a data-refresh schedule: \`canonry schedule set ${shellQuote(projectName)} --kind data-refresh --preset daily\`.`,
       details,
     }
   }
@@ -194,7 +194,7 @@ const GA_SPEC: FreshnessSpec = {
   agingDays: GA_DATA_AGING_DAYS,
   staleDays: GA_DATA_STALE_DAYS,
   syncKind: RunKinds['ga-sync'],
-  syncCommand: name => `canonry ga sync ${name}`,
+  syncCommand: name => `canonry ga sync ${shellQuote(name)}`,
   quietExplanation: 'GA4 omits days with no sessions, so a genuinely quiet period clears itself on the next visit.',
   brokenExplanation: 'If the site did have visitors, check that the GA4 tag or its Tag Manager container is still on the live site.',
 }
@@ -206,7 +206,7 @@ const GSC_SPEC: FreshnessSpec = {
   staleDays: GSC_DATA_STALE_DAYS,
   timeZone: GSC_REPORTING_TIME_ZONE,
   syncKind: RunKinds['gsc-sync'],
-  syncCommand: name => `canonry google sync ${name}`,
+  syncCommand: name => `canonry google sync ${shellQuote(name)}`,
   quietExplanation: 'Search Console omits days with no impressions and reports two to three days behind, so a quiet period clears itself.',
   brokenExplanation: 'If the site did have impressions, check that the property still lists this site and the connected account still has access.',
 }

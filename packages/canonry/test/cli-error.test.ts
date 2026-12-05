@@ -1,5 +1,6 @@
 import { vi, describe, it, expect, afterEach } from 'vitest'
-import { systemError, CliError, EXIT_SYSTEM_ERROR, printCliError } from '../src/cli-error.js'
+import { validationError, providerError } from '@canonry/canonry-contracts'
+import { systemError, CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, errorCodeFor, exitCodeFor, mostSevereExitCode, printCliError } from '../src/cli-error.js'
 import { runCli } from '../src/cli.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
@@ -25,6 +26,32 @@ describe('systemError()', () => {
     })
     expect(err.displayMessage).toBe('Connection timed out. Please try again.')
     expect(err.details).toEqual({ url: 'https://api.example.com' })
+  })
+})
+
+describe('errorCodeFor()', () => {
+  it('reports the code a CliError or contracts AppError carries, and CLI_ERROR for anything else', () => {
+    expect(errorCodeFor(new CliError({ code: 'NO_QUERIES', message: 'x' }))).toBe('NO_QUERIES')
+    expect(errorCodeFor(validationError('bad input'))).toBe('VALIDATION_ERROR')
+    expect(errorCodeFor(new Error('socket hang up'))).toBe('CLI_ERROR')
+    expect(errorCodeFor('a thrown string')).toBe('CLI_ERROR')
+  })
+})
+
+describe('mostSevereExitCode()', () => {
+  it('is 2 when any item failed for a reason a retry may fix, wherever it sits', () => {
+    expect(mostSevereExitCode([EXIT_SYSTEM_ERROR])).toBe(2)
+    expect(mostSevereExitCode([EXIT_USER_ERROR, EXIT_USER_ERROR, EXIT_SYSTEM_ERROR])).toBe(2)
+    expect(mostSevereExitCode([EXIT_SYSTEM_ERROR, EXIT_USER_ERROR])).toBe(2)
+  })
+
+  it('is 1 when every failure was a refusal', () => {
+    expect(mostSevereExitCode([EXIT_USER_ERROR])).toBe(1)
+    expect(mostSevereExitCode([EXIT_USER_ERROR, EXIT_USER_ERROR])).toBe(1)
+  })
+
+  it('ranks the exit codes exitCodeFor gives: a 5xx AppError outranks a 4xx one', () => {
+    expect(mostSevereExitCode([exitCodeFor(validationError('bad input')), exitCodeFor(providerError('openai is down'))])).toBe(2)
   })
 })
 

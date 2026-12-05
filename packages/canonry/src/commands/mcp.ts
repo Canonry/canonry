@@ -9,6 +9,7 @@ import {
   type McpClientFormat,
 } from '../mcp-clients.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
+import { readInputText } from '../cli-input.js'
 import { describeError } from '@canonry/canonry-contracts'
 import { printJson } from '../cli-output.js'
 
@@ -112,7 +113,7 @@ export function renderClientSnippet(client: McpClientDefinition, serverName: str
 
 function readJsonConfig(configPath: string): Record<string, unknown> {
   if (!fs.existsSync(configPath)) return {}
-  const raw = fs.readFileSync(configPath, 'utf-8').trim()
+  const raw = readInputText(configPath, `The MCP client config ${configPath}`).trim()
   if (!raw) return {}
   try {
     const parsed = JSON.parse(raw) as unknown

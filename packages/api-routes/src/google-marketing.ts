@@ -1486,6 +1486,9 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
           authorizationUrl = await adapter.authorizationUrl({ provider, redirectUri, state, scopes })
           new URL(authorizationUrl)
         } catch (err) {
+          // A refusal the adapter classified, such as no Google OAuth client on
+          // this instance, keeps its own code; only Google's failures are 502s.
+          if (err instanceof AppError) throw err
           throw discoveryFailure(app, 'Google Marketing OAuth start', err)
         }
 

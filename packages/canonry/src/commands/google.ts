@@ -8,7 +8,7 @@ import type {
 import { type ApiClient, createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
-import { formatPercent } from '@canonry/canonry-contracts'
+import { formatPercent, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -280,7 +280,7 @@ export async function googlePerformanceDaily(project: string, opts: {
   }
 
   if (data.daily.length === 0) {
-    console.log('No GSC data found in this window. Run "canonry google sync" first.')
+    console.log(`No GSC data found in this window. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -429,7 +429,7 @@ export async function googleTopPages(project: string, opts: {
   }
 
   if (data.rows.length === 0) {
-    console.log('No GSC page data found in this window. Run "canonry google sync" first.')
+    console.log(`No GSC page data found in this window. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -456,7 +456,7 @@ export async function googleTopPages(project: string, opts: {
     console.log('  Google withholds rare queries and repeats an impression per page.')
   } else {
     console.log('Property total: not available for this window.')
-    console.log('  Adding up the page rows would not give it. Run "canonry google sync" to fetch it.')
+    console.log(`  Adding up the page rows would not give it. Run "canonry google sync ${shellQuote(project)}" to fetch it.`)
   }
 }
 
@@ -496,7 +496,7 @@ export async function googleQueryTotals(project: string, opts: {
       )
       return
     }
-    console.log('No GSC query data found in this window. Run "canonry google sync" first.')
+    console.log(`No GSC query data found in this window. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -524,10 +524,10 @@ export async function googleQueryTotals(project: string, opts: {
   if (showSource) {
     console.log('  Rows marked page-summed or mixed use the legacy page table for some days. Their impressions')
     console.log('  over-count, because one search showing several of your pages was stored once per page.')
-    console.log('  Run "canonry google sync" over the window to replace them with Google\'s per-query totals.')
+    console.log(`  Run "canonry google sync ${shellQuote(project)}" over the window to replace them with Google's per-query totals.`)
   }
   console.log('  These are the queries Google names. Google leaves rare queries out, so the rows do not add up')
-  console.log('  to the property total. Use "canonry google performance-daily" for that.')
+  console.log(`  to the property total. Use "canonry google performance-daily ${shellQuote(project)}" for that.`)
 }
 
 export async function googlePerformance(project: string, opts: {
@@ -595,7 +595,7 @@ export async function googlePerformance(project: string, opts: {
       )
       return
     }
-    console.log('No GSC data found. Run "canonry google sync" first.')
+    console.log(`No GSC data found. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 

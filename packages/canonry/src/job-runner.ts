@@ -7,7 +7,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } fr
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { recordSentimentCompletion, parseJsonColumn, providerBatches, providerBatchRequests, runFills, runs, queries, competitors, projects, querySnapshots, siteCrawlAttempts, usageCounters } from '@canonry/canonry-db'
 import type { PricingTier, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchResultLine, ProviderBatchStatus, ProviderBatchSubmitResult, ProviderDispatchMode, ProviderErrorCode, ProviderName, LocationContext, MeasurementRunManifestV1, RawQueryResult, RunCompletionOrigin, RunFillStatus, RunProviderErrorDto, RunStatus, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
+import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
 import { CITED_URL_CAPTURE_VERSION, ONBOARDING_FLOW_VERSION, RunKinds, RunStatuses, RunTriggers, competitorIdentityAliases, competitorLabelFromDomain, computeCompetitorOverlap, extractRecommendedCompetitors, type CompetitorIdentityInput, bucketOnboardingCount, buildSimpleMeasurementDefinition, classifyProviderErrorMessage, mostActionableProviderErrorCode, withSkippedProviders, buildProviderRunError, buildRunErrorFromMessages, determineAnswerMentioned, isSearchLocationIgnored, isBrowserProvider, normalizeMeasurementExecutionQueryText, parseMeasurementRunManifestV1, providerSupportsLocationContext, serializeRunError, describeError } from '@canonry/canonry-contracts'
 import { answerIdentityChanged, answerIdentityFrom, backfillProjectAnswerMentions, captureSimpleMeasurementDefinition, createRunCompetitorResolver, measurementRunSlotState, measurementSlotKey, newerFullSweep, readAnswerIdentity, readMarketCompetitorNames, type AnswerIdentityFingerprint, type RunCompetitors } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry, RegisteredProvider } from './provider-registry.js'
@@ -517,8 +517,19 @@ type RunAbortReason =
   | 'run_not_found'
   | 'run_not_executable'
 
-function classifyRunAbortReason(message: string): RunAbortReason | undefined {
-  if (/^No providers configured\b/.test(message)) return 'no_provider'
+function classifyRunAbortReason(err: unknown, message: string): RunAbortReason | undefined {
+  // A missing provider is read from its code, so its message can carry the next step.
+  if (err instanceof AppError && err.code === 'NO_PROVIDER') return 'no_provider'
+  return classifyStoredRunAbortReason(message)
+}
+
+/**
+ * The same reasons read back from a stored run error, which keeps only the
+ * message: the failure streak skips runs that never reached a provider.
+ */
+function classifyStoredRunAbortReason(message: string): RunAbortReason | undefined {
+  // `noProvider`'s cause, and the wording runs stored before it named the next step.
+  if (/^No (?:runnable answer provider is configured|providers configured)\b/.test(message)) return 'no_provider'
   if (/^Project [^ ]+ not found$/.test(message)) return 'project_not_found'
   if (/^Daily quota exceeded\b/.test(message)) return 'quota_exceeded'
   if (/^Run [^ ]+ not found$/.test(message)) return 'run_not_found'
@@ -920,7 +931,7 @@ export class JobRunner {
       }
 
       if (activeProviders.length === 0) {
-        throw new Error('No providers configured. Add at least one provider API key.')
+        throw noProvider(project.name)
       }
 
       // Providers that keep failing on their accounts, decided when the run
@@ -1463,7 +1474,7 @@ export class JobRunner {
       // Emit `run.aborted` with a reason instead — the run is still marked
       // failed in the DB above so the user sees it, but the telemetry stream
       // stays clean for monitoring real audit failures.
-      const abortReason = classifyRunAbortReason(errorMessage)
+      const abortReason = classifyRunAbortReason(err, errorMessage)
       const phases = buildPhases({ startTime, providerCallStart, providerCallEnd })
       if (abortReason) {
         const domainHash = hashDomain(executionContext.canonicalDomain ?? null)
@@ -3094,7 +3105,7 @@ export class JobRunner {
       let streak = 0
       for (const row of recent) {
         if (row.status === 'completed') break
-        if (row.status === 'failed' && row.error && classifyRunAbortReason(row.error)) continue
+        if (row.status === 'failed' && row.error && classifyStoredRunAbortReason(row.error)) continue
         streak++
       }
       return streak

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { auditLog, runs, seoBudgets, seoJobs } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
@@ -51,12 +51,25 @@ describe('scheduled SEO refresh', () => {
     const h = harness()
     await saveProfile(h, 'main')
     h.state.policy.projectMonthlyLimitMicros = 50
-
-    const [outcome] = startScheduledSeoRefreshes(h.db, runtimeOptions(h), { projectId: 'alpha', scheduleId: 'sched-1', occurrence: '2026-11-02T07:00' })
-    expect(outcome).toMatchObject({ profileId: 'main', status: 'skipped', reason: 'SEO refresh is unavailable under the current policy.' })
+    // The budget period, and so the reset the reason names, comes from the clock.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-11-02T07:00:00.000Z'))
+    let outcomes: ReturnType<typeof startScheduledSeoRefreshes>
+    try {
+      outcomes = startScheduledSeoRefreshes(h.db, runtimeOptions(h), { projectId: 'alpha', scheduleId: 'sched-1', occurrence: '2026-11-02T07:00' })
+    } finally {
+      vi.useRealTimers()
+    }
+    const [outcome] = outcomes
+    // The reason names the limit that refused, when it resets and what to do, not just "the policy".
+    expect(outcome).toMatchObject({
+      profileId: 'main',
+      status: 'skipped',
+      reason: "This refresh's estimated cost is more than is left of this project's monthly SEO budget. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-12-01T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
+    })
     const [run] = seoRuns(h)
     expect(run).toMatchObject({ id: outcome!.runId, status: RunStatuses.failed, trigger: RunTriggers.scheduled, startedAt: null })
-    expect(run!.error).toBe('Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy.')
+    expect(run!.error).toBe(`Scheduled SEO refresh for profile "main" did not start: ${outcome!.reason}`)
     // The reason is the only record of which profile a run that never started was for.
     expect(skippedRefreshProfile(run!.error)).toBe('main')
     expect(h.db.select().from(seoJobs).all()).toEqual([])

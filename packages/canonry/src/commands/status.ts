@@ -1,6 +1,6 @@
 import { HostedMcpStatuses, HostedMcpUnavailableReasons, type InstanceStatusDto, type LatestProjectRunDto, type McpHealth, type ProjectDto, type RunDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { isEndpointMissing, isMachineFormat } from '../cli-error.js'
+import { isEndpointMissing, isMachineFormat, usageError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 import { runAdmissionLines } from './run.js'
 
@@ -54,7 +54,12 @@ export async function showStatus(project: string | undefined, format?: string, o
     }
     return
   }
-  if (!project) throw new Error('A project is required unless --all is used.')
+  if (!project) {
+    throw usageError('Error: a project is required unless --all is used.\nUsage: canonry status <project>|--all [--problems] [--format json|jsonl]', {
+      message: 'a project is required unless --all is used',
+      details: { command: 'status', usage: 'canonry status <project>|--all [--problems] [--format json|jsonl]' },
+    })
+  }
   const projectData: ProjectDto = await client.getProject(project)
   const latest = await getLatestRunSummary(client, project)
   let storedStatus: InstanceStatusDto | null = null

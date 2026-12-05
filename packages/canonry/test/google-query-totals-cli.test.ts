@@ -163,7 +163,7 @@ describe('canonry google query-totals', () => {
     expect(rowFor('red widget')?.trimEnd().endsWith(' page-summed')).toBe(true)
     expect(rowFor('green widget')?.trimEnd().endsWith(' google')).toBe(true)
     expect(text).toContain('legacy page table')
-    expect(text).toContain('canonry google sync')
+    expect(text).toContain(`canonry google sync ${PROJECT}`)
   })
 
   it('reports an offset past the end instead of suggesting sync', async () => {
@@ -177,7 +177,7 @@ describe('canonry google query-totals', () => {
   it('suggests sync when the window has no query data', async () => {
     mockGscQueryTotals.mockResolvedValue(envelope({ rows: [], totalMatching: 0 }))
     const text = (await captureLog(() => googleQueryTotals(PROJECT, {}))).join('\n')
-    expect(text).toBe('No GSC query data found in this window. Run "canonry google sync" first.')
+    expect(text).toBe(`No GSC query data found in this window. Run "canonry google sync ${PROJECT}" first.`)
   })
 
   it('gives a paging hint when the page is truncated', async () => {

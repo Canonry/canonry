@@ -7,14 +7,23 @@ import { usageError } from '../cli-error.js'
 
 const AGENT_ASK_SCOPES: readonly AgentAskScope[] = ['all', 'read-only']
 
+/** The flags each conversation action reads: `list` pages, `new` takes an optional id, the rest need one. */
+const CONVERSATION_ACTION_FLAGS: Record<ConversationAction, string> = {
+  list: '[--offset <n>] [--limit <n>]',
+  new: '[--id <conversation-id>]',
+  show: '--id <conversation-id>',
+  resume: '--id <conversation-id>',
+  delete: '--id <conversation-id>',
+}
+
 export const AGENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   ...(['list', 'new', 'show', 'resume', 'delete'] as const).map((action: ConversationAction): CliCommandSpec => ({
     path: ['agent', 'conversations', action],
-    usage: `canonry agent conversations ${action} <project> [--id <conversation-id>] [--offset <n>] [--limit <n>] [--format json]`,
+    usage: `canonry agent conversations ${action} <project> ${CONVERSATION_ACTION_FLAGS[action]} [--format json]`,
     options: { id: stringOption(), offset: stringOption(), limit: stringOption() },
     run: async input => {
       const { agentConversations } = await import('../commands/agent-conversations.js')
-      const usage = `canonry agent conversations ${action} <project>`
+      const usage = `canonry agent conversations ${action} <project> ${CONVERSATION_ACTION_FLAGS[action]}`
       const project = requireProject(input, `agent.conversations.${action}`, usage)
       const id = action === 'new' || action === 'list' ? getString(input.values, 'id')
         : requireStringOption(input, 'id', { command: `agent.conversations.${action}`, usage, message: '--id is required' })

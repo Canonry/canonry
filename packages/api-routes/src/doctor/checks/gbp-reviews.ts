@@ -1,12 +1,12 @@
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import { gbpLocations, gbpReviewRatings, notifications, reviewWebhookDeliveries } from '@canonry/canonry-db'
-import { CheckCategories, CheckScopes, CheckStatuses, ReviewDeliveryStates, businessProfileReviewsCover, googleBusinessReviewUrl } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, ReviewDeliveryStates, businessProfileReviewsCover, googleBusinessReviewUrl, shellQuote } from '@canonry/canonry-contracts'
 import { redactNotificationUrl } from '../../notification-redaction.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
 
 const REVIEW_EVENTS = new Set(['review.negative', 'review.rating-dropped'])
 
-const V4_ACCESS_REMEDIATION = 'Business Profile reviews use the legacy My Business API (mybusiness.googleapis.com), which Google enables per Cloud project only on request; the API Library and `gcloud services enable` cannot turn it on. Open the enable link in the API access approval email as the approved account, or reply to the access-request thread asking Google to enable mybusiness.googleapis.com for your project number, then run `canonry gbp sync`.'
+const V4_ACCESS_REMEDIATION = 'Business Profile reviews use the legacy My Business API (mybusiness.googleapis.com), which Google enables per Cloud project only on request; the API Library and `gcloud services enable` cannot turn it on. Open the enable link in the API access approval email as the approved account, or reply to the access-request thread asking Google to enable mybusiness.googleapis.com for your project number, then run `canonry gbp sync <project>`.'
 
 type Coverage = 'full' | 'partial' | 'none'
 
@@ -45,7 +45,7 @@ const reviewsAccessCheck: CheckDefinition = {
         status: CheckStatuses.skipped,
         code: 'gbp.reviews.no-gbp-connection',
         summary: 'No Google Business Profile connection; review alerts do not apply.',
-        remediation: `Connect GBP first: \`canonry gbp connect ${project.name}\`.`,
+        remediation: `Connect GBP first: \`canonry gbp connect ${shellQuote(project.name)}\`.`,
       }
     }
 
@@ -63,7 +63,7 @@ const reviewsAccessCheck: CheckDefinition = {
         status: CheckStatuses.skipped,
         code: 'gbp.reviews.no-locations',
         summary: 'No selected GBP locations.',
-        remediation: `Discover and select locations: \`canonry gbp locations discover ${project.name}\`.`,
+        remediation: `Discover and select locations: \`canonry gbp locations discover ${shellQuote(project.name)}\`.`,
       }
     }
     if (!locations.some((loc) => loc.reviewsCheckedAt)) {
@@ -71,7 +71,7 @@ const reviewsAccessCheck: CheckDefinition = {
         status: CheckStatuses.skipped,
         code: 'gbp.reviews.not-checked',
         summary: 'Review access has not been checked yet.',
-        remediation: `Run \`canonry gbp sync ${project.name}\`.`,
+        remediation: `Run \`canonry gbp sync ${shellQuote(project.name)}\`.`,
       }
     }
 

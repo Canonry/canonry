@@ -17,6 +17,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
+import { readInputText } from '../cli-input.js'
 import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
 import type { CompetitorChangePreviewResponse, CompetitorShareImpact, CompetitorLandscapeQuery, CompetitorLandscapeResponse, CompetitorSuggestionsQuery, CompetitorSuggestionsResponse, ModelEvidenceState } from '@canonry/canonry-contracts'
 
@@ -108,7 +109,7 @@ export async function importCompetitors(project: string, filePath: string, forma
   if (!fs.existsSync(filePath)) {
     throw new CliError({ code: 'COMPETITOR_IMPORT_FILE_NOT_FOUND', message: `File not found: ${filePath}`, details: { filePath } })
   }
-  const content = fs.readFileSync(filePath, 'utf8')
+  const content = readInputText(filePath, `The competitor import file ${filePath}`)
   let entries: unknown
   if (filePath.toLowerCase().endsWith('.json')) {
     try { entries = JSON.parse(content) } catch {

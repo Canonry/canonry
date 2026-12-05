@@ -1,6 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import { parse } from 'yaml'
 import {
   MeasurementEvidenceShapes,
   MentionIdentities,
@@ -43,21 +41,22 @@ import {
   queryTrackingCommitRequestSchema,
 } from '@canonry/canonry-contracts'
 import { z } from 'zod'
-import { isMachineFormat, systemError } from '../cli-error.js'
+import { CliError, isMachineFormat, parseCliInput, systemError } from '../cli-error.js'
+import { readInputDocument, readInputText } from '../cli-input.js'
 import { emitJsonlPage, printJson } from '../cli-output.js'
 import { createApiClient } from '../client.js'
 import { measurementDraftOperationSchema, runMeasurementDraftAction } from '../measurement-draft-actions.js'
 
 function readPlan(source: string): MeasurementPlanInput {
-  const content = source === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(source, 'utf8')
-  const parsed: unknown = source.endsWith('.json') ? JSON.parse(content) : parse(content)
-  return measurementPlanInputSchema.parse(parsed)
+  const what = 'The measurement plan'
+  const document = readInputDocument(source, what, source.endsWith('.json') ? 'json' : 'yaml')
+  return parseCliInput(measurementPlanInputSchema, document, what, { source })
 }
 
 function readDiscoveryRule(source: string): MeasurementDiscoveryRule {
-  const content = source === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(source, 'utf8')
-  const parsed: unknown = source.endsWith('.json') ? JSON.parse(content) : parse(content)
-  return measurementDiscoveryRuleSchema.parse(parsed)
+  const what = 'The discovery rule'
+  const document = readInputDocument(source, what, source.endsWith('.json') ? 'json' : 'yaml')
+  return parseCliInput(measurementDiscoveryRuleSchema, document, what, { source })
 }
 
 /**
@@ -110,8 +109,8 @@ export type AdvancedMeasurementOperation = (typeof ADVANCED_MEASUREMENT_OPERATIO
 export const ADVANCED_MEASUREMENT_OPERATION_ACCESS: Readonly<Record<AdvancedMeasurementOperation, OperationAccess>> = Object.freeze({
   'visibility': OperationAccesses.stored,
   'query-workspace': OperationAccesses.stored,
-  // The API classifies its POST route as a write today, though the route stores nothing.
-  'query-preview': OperationAccesses.write,
+  // Reviews a change against the stored workspace; only query-commit writes.
+  'query-preview': OperationAccesses.stored,
   'query-commit': OperationAccesses.write,
   'setup': OperationAccesses.stored,
   'overview': OperationAccesses.stored,
@@ -157,10 +156,9 @@ const advancedDeactivateInputSchema = z.object({
   idempotencyKey: advancedIdempotencyKeySchema,
 }).strict()
 
-function readAdvancedMeasurementInput(source?: string): unknown {
+function readAdvancedMeasurementInput(operation: AdvancedMeasurementOperation, source?: string): unknown {
   if (source === undefined) return {}
-  const content = source === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(source, 'utf8')
-  return JSON.parse(content) as unknown
+  return readInputDocument(source, `The ${operation} input`, 'json')
 }
 
 const advancedMeasurementCollectionKeys = {
@@ -202,109 +200,112 @@ export async function runAdvancedMeasurementOperation(
   source?: string,
   format?: string,
 ): Promise<void> {
-  const input = readAdvancedMeasurementInput(source)
+  const input = readAdvancedMeasurementInput(operation, source)
+  /** The input checked against the operation's schema; a mismatch refuses with exit 1. */
+  const check = <TSchema extends z.ZodType>(schema: TSchema): z.output<TSchema> =>
+    parseCliInput(schema, input, `The ${operation} input`, { operation, ...(source === undefined ? {} : { source }) })
   const client = createApiClient()
   let result: unknown
 
   switch (operation) {
     case 'visibility':
-      result = await client.getVisibilityReport(project, visibilityReportRequestSchema.parse(input))
+      result = await client.getVisibilityReport(project, check(visibilityReportRequestSchema))
       break
     case 'query-workspace':
-      advancedEmptyInputSchema.parse(input)
+      check(advancedEmptyInputSchema)
       result = await client.getQueryTrackingWorkspace(project)
       break
     case 'query-preview':
-      result = await client.previewQueryTracking(project, queryTrackingPreviewRequestSchema.parse(input))
+      result = await client.previewQueryTracking(project, check(queryTrackingPreviewRequestSchema))
       break
     case 'query-commit':
-      result = await client.commitQueryTracking(project, queryTrackingCommitRequestSchema.parse(input))
+      result = await client.commitQueryTracking(project, check(queryTrackingCommitRequestSchema))
       break
     case 'setup':
-      advancedEmptyInputSchema.parse(input)
+      check(advancedEmptyInputSchema)
       result = await client.getMeasurementSetup(project)
       break
     case 'overview': {
-      const query = measurementOverviewQuerySchema.parse(input)
+      const query = check(measurementOverviewQuerySchema)
       result = await client.getMeasurementOverview(project, { ...query, compact: typeof input === 'object' && input !== null && 'compact' in input ? query.compact : true })
       break
     }
     case 'portfolio-summary': {
-      const query = measurementPortfolioSummaryQuerySchema.parse(input)
+      const query = check(measurementPortfolioSummaryQuerySchema)
       result = await client.getMeasurementPortfolioSummary(project, { ...query, compact: typeof input === 'object' && input !== null && 'compact' in input ? query.compact : true })
       break
     }
     case 'property-questions':
-      result = await client.getMeasurementPropertyQuestions(project, measurementPropertyQuestionsQuerySchema.parse(input))
+      result = await client.getMeasurementPropertyQuestions(project, check(measurementPropertyQuestionsQuerySchema))
       break
     case 'question-result':
-      result = await client.getMeasurementQuestionResult(project, measurementQuestionResultQuerySchema.parse(input))
+      result = await client.getMeasurementQuestionResult(project, check(measurementQuestionResultQuerySchema))
       break
     case 'property-competitors':
-      result = await client.getMeasurementPropertyCompetitors(project, measurementPropertyCompetitorsQuerySchema.parse(input))
+      result = await client.getMeasurementPropertyCompetitors(project, check(measurementPropertyCompetitorsQuerySchema))
       break
     case 'changes':
-      result = await client.getMeasurementChanges(project, measurementChangesQuerySchema.parse(input))
+      result = await client.getMeasurementChanges(project, check(measurementChangesQuerySchema))
       break
     case 'data-quality':
-      result = await client.getMeasurementDataQuality(project, measurementDataQualityQuerySchema.parse(input))
+      result = await client.getMeasurementDataQuality(project, check(measurementDataQualityQuerySchema))
       break
     case 'draft':
-      advancedEmptyInputSchema.parse(input)
+      check(advancedEmptyInputSchema)
       result = await client.getMeasurementPlanDraft(project)
       break
     case 'draft-targets':
-      result = await client.getMeasurementDraftTargets(project, measurementDraftCollectionQuerySchema.parse(input))
+      result = await client.getMeasurementDraftTargets(project, check(measurementDraftCollectionQuerySchema))
       break
     case 'draft-assignments':
-      result = await client.getMeasurementDraftAssignments(project, measurementDraftCollectionQuerySchema.parse(input))
+      result = await client.getMeasurementDraftAssignments(project, check(measurementDraftCollectionQuerySchema))
       break
     case 'draft-groups':
-      result = await client.getMeasurementDraftGroups(project, measurementDraftCollectionQuerySchema.parse(input))
+      result = await client.getMeasurementDraftGroups(project, check(measurementDraftCollectionQuerySchema))
       break
     case 'draft-action':
-      result = await runMeasurementDraftAction(client, project, measurementDraftOperationSchema.parse(input))
+      result = await runMeasurementDraftAction(client, project, check(measurementDraftOperationSchema))
       break
     case 'deactivate': {
-      const parsed = advancedDeactivateInputSchema.parse(input)
+      const parsed = check(advancedDeactivateInputSchema)
       result = await client.deactivateMeasurementPlan(project, parsed.request, parsed.idempotencyKey)
       break
     }
     case 'query-sets':
-      advancedEmptyInputSchema.parse(input)
+      check(advancedEmptyInputSchema)
       result = await client.listMeasurementQuerySets(project)
       break
     case 'query-set-get': {
-      const parsed = advancedQuerySetInputSchema.parse(input)
+      const parsed = check(advancedQuerySetInputSchema)
       result = await client.getMeasurementQuerySet(project, parsed.setId)
       break
     }
     case 'query-set-upsert': {
-      const parsed = advancedQuerySetUpsertInputSchema.parse(input)
+      const parsed = check(advancedQuerySetUpsertInputSchema)
       result = await client.upsertMeasurementQuerySet(project, parsed.setId, parsed.request)
       break
     }
     case 'query-set-delete': {
-      const parsed = advancedQuerySetInputSchema.parse(input)
+      const parsed = check(advancedQuerySetInputSchema)
       result = await client.deleteMeasurementQuerySet(project, parsed.setId)
       break
     }
     case 'query-templates':
-      advancedEmptyInputSchema.parse(input)
+      check(advancedEmptyInputSchema)
       result = await client.listMeasurementQueryTemplates(project)
       break
     case 'query-template-upsert': {
-      const parsed = advancedQueryTemplateUpsertInputSchema.parse(input)
+      const parsed = check(advancedQueryTemplateUpsertInputSchema)
       result = await client.upsertMeasurementQueryTemplate(project, parsed.templateId, parsed.request)
       break
     }
     case 'query-template-delete': {
-      const parsed = advancedQueryTemplateInputSchema.parse(input)
+      const parsed = check(advancedQueryTemplateInputSchema)
       result = await client.deleteMeasurementQueryTemplate(project, parsed.templateId)
       break
     }
     case 'query-template-apply': {
-      const parsed = advancedQueryTemplateApplyInputSchema.parse(input)
+      const parsed = check(advancedQueryTemplateApplyInputSchema)
       result = await client.applyMeasurementQueryTemplate(project, parsed.templateId, parsed.request, parsed.idempotencyKey)
       break
     }
@@ -350,7 +351,11 @@ async function measurementAssignmentRequest(project: string, opts: MeasurementAs
   const client = createApiClient()
   const current = await client.getMeasurementPlanDraft(project)
   if (!current.draft || !current.etag) {
-    throw new Error(`Project "${project}" has no Advanced Measurement draft. Start setup in the dashboard or create a draft first.`)
+    throw new CliError({
+      code: 'MEASUREMENT_DRAFT_REQUIRED',
+      message: `Project "${project}" has no Advanced Measurement draft. Start setup in the dashboard or create a draft first.`,
+      details: { project },
+    })
   }
   const targetKeys = opts.allProperties
     ? current.draft.authoring.targets
@@ -408,7 +413,7 @@ export async function replaceMeasurementPlanAssignments(
 }
 
 function readGroupMembershipCsv(source: string): string {
-  return source === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(source, 'utf8')
+  return readInputText(source, 'The group membership CSV')
 }
 
 export async function previewMeasurementPlanGroups(project: string, source: string): Promise<void> {
@@ -434,15 +439,19 @@ export async function applyMeasurementPlanGroups(
   const csv = readGroupMembershipCsv(source)
   const preview = await client.previewMeasurementDraftGroupMembership(project, { csv })
   if (preview.counts.needsAttention > 0 && !opts.acknowledgeSkipped) {
-    throw new Error(
-      `${preview.counts.needsAttention} CSV rows need attention. Correct them or add --acknowledge-skipped `
-      + 'to apply only the selected matched rows.',
-    )
+    throw new CliError({
+      code: 'MEASUREMENT_CSV_ROWS_NEED_ATTENTION',
+      message: `${preview.counts.needsAttention} CSV rows need attention. Correct them or add --acknowledge-skipped `
+        + 'to apply only the selected matched rows.',
+      details: { project, needsAttention: preview.counts.needsAttention },
+    })
   }
   const acceptedRows = opts.acceptAllMatched
     ? preview.rows.filter(row => row.status === 'matched').map(row => row.dataRow)
     : opts.acceptedRows ?? []
-  if (acceptedRows.length === 0) throw new Error('No matched CSV rows were selected for apply.')
+  if (acceptedRows.length === 0) {
+    throw new CliError({ code: 'MEASUREMENT_CSV_NO_ROWS_SELECTED', message: 'No matched CSV rows were selected for apply.', details: { project } })
+  }
   const result = await client.applyMeasurementDraftGroupMembership(project, {
     csv,
     sourceChecksum: preview.sourceChecksum,
@@ -458,11 +467,11 @@ export async function discoverMeasurementTargets(
   ruleSource: string,
   maxUrls?: number,
 ): Promise<void> {
-  const request: MeasurementDiscoveryRequest = measurementDiscoveryRequestSchema.parse({
+  const request: MeasurementDiscoveryRequest = parseCliInput(measurementDiscoveryRequestSchema, {
     sitemapUrl,
     rule: readDiscoveryRule(ruleSource),
     ...(maxUrls === undefined ? {} : { maxUrls }),
-  })
+  }, 'The discovery request')
   printJson(await createApiClient().discoverMeasurementTargets(project, request))
 }
 
