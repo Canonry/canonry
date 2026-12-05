@@ -31,7 +31,7 @@ are recorded in [UPSTREAM.md](../.agents/skills/test-audit/UPSTREAM.md).
 
 ## Test Runner
 
-Canonry uses **Vitest**. `vitest.config.ts` defines the workspace projects. `vitest.package.config.ts` supports package tests.
+Canonry uses **Vitest**. `vitest.config.ts` defines the workspace projects. `vitest.package.config.ts` supports package tests: most packages' `pnpm test` runs its default export, and each package and app with tests keeps a `vitest.config.ts` that calls its `packageTestConfig()`. Vitest 5 reads a config only from the directory it starts in, so that file is what gives a run started inside a package the shared setup (throwaway home and config directories, telemetry off, network blocked). `test/package-vitest-configs.test.ts` fails when a package or app with tests could start without it.
 
 ```typescript
 import { test, expect, describe, it, beforeEach, afterEach } from 'vitest'

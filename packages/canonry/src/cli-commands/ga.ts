@@ -50,12 +50,8 @@ export const GA_CLI_COMMANDS: readonly CliCommandSpec[] = [
     run: async (input) => {
       const { gaConnect } = await import('../commands/ga.js')
       const project = requireProject(input, 'ga.connect', 'canonry ga connect <project> --property-id <id> [--key-file <path>]')
-      const propertyId = getString(input.values, 'property-id')
-      if (!propertyId) {
-        throw new Error('--property-id is required')
-      }
       await gaConnect(project, {
-        propertyId,
+        propertyId: getString(input.values, 'property-id'),
         keyFile: getString(input.values, 'key-file'),
         keyJson: getString(input.values, 'key-json'),
         format: input.format,

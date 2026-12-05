@@ -30,7 +30,7 @@ function nextStepsFor(cleared: boolean, namedAccounts: boolean): string[] {
   if (namedAccounts) {
     return [
       'This install signs in with named accounts, so the shared dashboard password is not used and clearing it does not change who can sign in.',
-      'To restore an account, run "canonry user list", then "canonry user delete <name>" and "canonry user create".',
+      'To restore an account, run "canonry user list", then "canonry user delete <name>" and "canonry user create --name <name> --role <admin|viewer>".',
     ]
   }
   if (!cleared) {

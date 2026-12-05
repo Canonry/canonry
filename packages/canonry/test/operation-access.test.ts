@@ -252,6 +252,7 @@ describe('CLI and MCP operation access metadata', () => {
     expect(operationAccess('POST', '/api/v1/apply/preview')).toBe('live')
     expect(operationAccess('POST', '/api/v1/projects/{name}/competitor-changes/preview')).toBe('stored')
     expect(operationAccess('POST', '/api/v1/projects/{name}/queries/replace-preview')).toBe('stored')
+    expect(operationAccess('POST', '/api/v1/projects/{name}/query-tracking/preview')).toBe('stored')
     expect(operationAccess('GET', '/api/v1/projects/{name}/competitor-suggestions')).toBe('stored')
     expect(operationAccess('PATCH', '/api/v1/projects/{name}')).toBe('write')
     expect(operationAccess('GET', '/api/v1/doctor')).toBe('live')

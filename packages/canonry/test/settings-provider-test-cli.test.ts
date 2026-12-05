@@ -74,7 +74,7 @@ describe('canonry settings provider test', () => {
       `  Checked: ${tested.checkedAt} (1s)`,
     ])
     if (exitCode === 2) {
-      expect(output.stderr).toContain('Error: the Gemini connection test failed. Fix the saved key or endpoint with "canonry settings provider gemini", then test again.')
+      expect(output.stderr).toContain('Error: the Gemini connection test failed. Fix the saved key with "canonry settings provider gemini --api-key <key>" (or the endpoint with --base-url <url>), then test again.')
     } else {
       expect(output.stderr).toBe('')
     }

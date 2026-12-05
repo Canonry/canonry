@@ -8,6 +8,7 @@ import {
   describeError,
   FeatureNames,
   GBP_NO_SELECTED_LOCATIONS_ERROR,
+  googleOAuthSetupSteps,
   OutcomeReasonCodes,
   OutcomeStatuses,
   resolveNegativeReviewMaxStars,
@@ -147,7 +148,7 @@ export async function executeGbpSync(
   try {
     const { clientId, clientSecret } = getGoogleAuthConfig(opts.config)
     if (!clientId || !clientSecret) {
-      throw withOutcomeReason(new Error('Google OAuth is not configured in the local Canonry config'), OutcomeReasonCodes.NOT_CONNECTED)
+      throw withOutcomeReason(new Error(`Google OAuth is not configured in the local Canonry config. ${googleOAuthSetupSteps('gbp')}`), OutcomeReasonCodes.NOT_CONNECTED)
     }
 
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
@@ -156,7 +157,7 @@ export async function executeGbpSync(
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gbp')
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(
-        new Error('No GBP connection found or connection is incomplete. Run "canonry gbp connect" first.'),
+        new Error('No GBP connection found or connection is incomplete. Run "canonry gbp connect <project>" first.'),
         OutcomeReasonCodes.NOT_CONNECTED,
       )
     }
@@ -595,7 +596,7 @@ async function refreshSelectedLocationProfiles(
     const missing = accountRows.filter((row) => !remoteByName.has(row.locationName))
     if (missing.length > 0) {
       throw withOutcomeReason(
-        new Error(`Selected GBP location(s) no longer appear under ${accountName}: ${missing.map((row) => row.locationName).join(', ')}. Run "canonry gbp locations discover" to refresh the selection.`),
+        new Error(`Selected GBP location(s) no longer appear under ${accountName}: ${missing.map((row) => row.locationName).join(', ')}. Run "canonry gbp locations discover <project>" to refresh the selection.`),
         OutcomeReasonCodes.PROPERTY_NOT_FOUND,
       )
     }

@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
-import { validationError, integrationNotConnected, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { validationError, integrationNotConnected, notConnectedRefusal, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
 import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress } from '@canonry/canonry-contracts'
 import { isInstanceAdministrator, requireInstanceAdministrator } from './auth.js'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
@@ -121,17 +121,22 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
   function requireConnection(store: BingConnectionStore, domain: string): BingConnectionRecord {
     const conn = store.getConnection(domain)
     if (!conn) {
-      throw integrationNotConnected('No Bing connection found for this domain. Run "canonry bing connect <project>" first.')
+      // Keyed by domain, so the project name is not known here.
+      throw notConnectedRefusal(integrationNotConnected, 'No Bing connection found for this domain.', 'bing')
     }
     return conn
   }
 
-  const NO_SITE_MESSAGE = 'No Bing site configured. Run "canonry bing set-site <project> <url>" first.'
+  /** No site chosen for the connection; keyed by domain, so the project name is not known here. */
+  function bingSiteNotSet() {
+    const remediation = "Pick the site in the project's Bing section and choose Set Site. From the CLI: `canonry bing sites <project>` lists them, then `canonry bing set-site <project> <url>`."
+    return validationError(`No Bing site configured. ${remediation}`, { reason: 'bing-site-not-set', remediation })
+  }
 
   /** The project's Bing key and selected site; every route that calls Bing for a site goes through here. */
   function requireSite(domain: string): { apiKey: string; siteUrl: string } {
     const conn = requireConnection(requireConnectionStore(), domain)
-    if (!conn.siteUrl) throw validationError(NO_SITE_MESSAGE)
+    if (!conn.siteUrl) throw bingSiteNotSet()
     return { apiKey: conn.apiKey, siteUrl: conn.siteUrl }
   }
 
@@ -528,7 +533,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     const conn = outcome.guard(OutcomeReasonCodes.NOT_CONNECTED, () => requireConnection(store, project.canonicalDomain))
 
     if (!conn.siteUrl) {
-      throw outcome.refuse(OutcomeReasonCodes.PROPERTY_NOT_FOUND, validationError(NO_SITE_MESSAGE))
+      throw outcome.refuse(OutcomeReasonCodes.PROPERTY_NOT_FOUND, bingSiteNotSet())
     }
 
     const { url } = request.body ?? {}
@@ -720,7 +725,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       }
 
       if (unindexedUrls.length === 0) {
-        throw validationError('No unindexed or unknown URLs found. Run "canonry bing inspect <project> <url>" first.')
+        const remediation = `If no URL has been inspected yet, inspect URLs from the project's Bing section first. From the CLI: \`canonry bing inspect ${shellQuote(project.name)} <url>\`.`
+        throw validationError(`No unindexed or unknown URLs found. ${remediation}`, { reason: 'no-unindexed-urls', remediation })
       }
 
       urlsToSubmit = unindexedUrls

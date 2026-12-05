@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { measurementPlanDrafts, measurementPlans, measurementPlanVersions, queries, querySnapshots, runs } from '@canonry/canonry-db'
-import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion, runInProgress, validationError } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, normalizeQueryText, parseStoredMeasurementPlanAnyVersion, shellQuote, trackedQueriesLockedByRun, validationError } from '@canonry/canonry-contracts'
 import { parseStoredAuthoring } from './measurement-draft-repo.js'
 
 /**
@@ -79,7 +79,13 @@ export function assertQueryCatalogMutationAllowed(
 ): void {
   if (affectedQueryIds.length === 0 && !addsQueries) return
 
-  const protectedIds = new Set<string>()
+  const heldBy = new Map<string, Set<'plan' | 'draft'>>()
+  const protect = (queryId: string, holder: 'plan' | 'draft') => {
+    const holders = heldBy.get(queryId) ?? new Set<'plan' | 'draft'>()
+    holders.add(holder)
+    heldBy.set(queryId, holders)
+  }
+  let planSchemaVersion: number | null = null
   const activePlan = tx.select({ activeVersionId: measurementPlans.activeVersionId })
     .from(measurementPlans)
     .where(eq(measurementPlans.projectId, scope.projectId))
@@ -103,13 +109,14 @@ export function assertQueryCatalogMutationAllowed(
     } catch {
       throw validationError('Tracked queries cannot be changed because the active measurement plan is unavailable. Reload and try again.')
     }
-    for (const snapshot of plan.querySnapshots) protectedIds.add(snapshot.queryId)
+    planSchemaVersion = plan.schemaVersion
+    for (const snapshot of plan.querySnapshots) protect(snapshot.queryId, 'plan')
     if (plan.schemaVersion === 1) {
       for (const selection of plan.targetQuerySelections) {
-        for (const queryId of selection.queryIds) protectedIds.add(queryId)
+        for (const queryId of selection.queryIds) protect(queryId, 'plan')
       }
     } else {
-      for (const assignment of plan.assignments) protectedIds.add(assignment.queryId)
+      for (const assignment of plan.assignments) protect(assignment.queryId, 'plan')
     }
   }
 
@@ -124,15 +131,11 @@ export function assertQueryCatalogMutationAllowed(
     } catch {
       throw validationError('Tracked queries cannot be changed because the measurement draft is unavailable. Reload and try again.')
     }
-    for (const assignment of authoring.assignments) protectedIds.add(assignment.queryId)
+    for (const assignment of authoring.assignments) protect(assignment.queryId, 'draft')
   }
 
-  if (affectedQueryIds.some(queryId => protectedIds.has(queryId))) {
-    throw validationError(
-      'This query is assigned to a measurement plan or draft. Use Queries to change its assignments first.',
-      { displayToOperator: true },
-    )
-  }
+  const held = [...new Set(affectedQueryIds)].filter(queryId => heldBy.has(queryId))
+  if (held.length > 0) throw queriesHeldByMeasurement(tx, scope, held, heldBy, planSchemaVersion)
 
   assertNoActivePlanlessSweep(tx, scope)
 }
@@ -150,7 +153,86 @@ export function assertNoActivePlanlessSweep(
     inArray(runs.status, [RunStatuses.queued, RunStatuses.running]),
     isNull(runs.measurementPlanVersionId),
   )).get()
-  if (activeRun) throw runInProgress(scope.projectName, RunKinds['answer-visibility'], activeRun.id)
+  if (activeRun) throw trackedQueriesLockedByRun(scope.projectName, activeRun.id)
+}
+
+/** How many held queries a refusal names in its message; `details.queries` lists up to `HELD_QUERY_DETAIL_LIMIT`. */
+const HELD_QUERY_MESSAGE_LIMIT = 3
+const HELD_QUERY_DETAIL_LIMIT = 50
+
+/**
+ * Where a held query can change, and how, by what holds it.
+ *
+ * A schema v2 plan changes in the query workspace (the Queries tab, or
+ * query-preview then query-commit), which rewrites the query and the plan
+ * together: the catalog edit that was refused would only be refused again,
+ * so the step is to make the change there. A draft holds its own
+ * assignments until they are removed or the draft is discarded, after which
+ * the edit can be retried. A schema v1 plan holds every query it measures,
+ * and the query workspace refuses a v1 plan, so its setup is republished as
+ * schema v2 first; republishing v1 again would hold the same queries.
+ *
+ * Every CLI step names its input: the workspace operations read a change
+ * file, and the draft operations an action file, so an agent can run them
+ * as written.
+ */
+function heldQueryRemediation(
+  projectName: string,
+  heldCount: number,
+  holders: ReadonlySet<'plan' | 'draft'>,
+  planSchemaVersion: number | null,
+): string {
+  const project = shellQuote(projectName)
+  const advanced = (operation: string, input?: string) => `\`canonry measurement-plan advanced ${project} ${operation}${input ? ` ${input}` : ''}\``
+  const workspaceChange = `preview and commit the change with ${advanced('query-preview', '<change.json>')} and ${advanced('query-commit', '<change.json>')}. `
+    + `The change file holds the removals or edits and expectedWorkspaceVersion (the workspaceVersion from ${advanced('query-workspace')}); `
+    + 'for the commit, add the previewToken and reviewedAt the preview returns.'
+  if (holders.has('plan') && planSchemaVersion === 1) {
+    return 'The published plan uses schema v1, which holds every query it measures, so republish the setup first: '
+      + "choose Republish setup under Advanced measurement in the project's Settings, publish it, then make this change in Queries. "
+      + `From the CLI: republish with ${advanced('draft-action', '<action.json>')} (the create, compile-preview and publish actions, in turn), then ${workspaceChange}`
+  }
+  if (holders.has('plan')) {
+    return `Make this change in Queries, which updates the query and the plan together. From the CLI: ${workspaceChange}`
+  }
+  // The dashboard labels the way into an open draft by the active plan: Republish setup over a v1 plan, Continue setup otherwise.
+  const openDraft = planSchemaVersion === 1 ? 'Republish setup' : 'Continue setup'
+  return `Remove ${heldCount === 1 ? 'its' : 'their'} assignments from the measurement draft, or discard the draft, then retry: `
+    + `choose ${openDraft} under Advanced measurement in the project's Settings. `
+    + `From the CLI: ${advanced('draft-action', '<action.json>')} with the remove-assignment or discard action and the etag that ${advanced('draft')} returns.`
+}
+
+/**
+ * The refusal for a catalog edit that would change queries the published
+ * plan or its draft still references: it names the queries, which reference
+ * holds them, and where the change can be made instead.
+ */
+function queriesHeldByMeasurement(
+  tx: Pick<DatabaseClient, 'select'>,
+  scope: QueryCatalogMutationScope,
+  held: readonly string[],
+  heldBy: ReadonlyMap<string, ReadonlySet<'plan' | 'draft'>>,
+  planSchemaVersion: number | null,
+) {
+  const textById = new Map(tx.select({ id: queries.id, text: queries.query }).from(queries)
+    .where(and(eq(queries.projectId, scope.projectId), inArray(queries.id, held.slice(0, HELD_QUERY_DETAIL_LIMIT)))).all()
+    .map(row => [row.id, row.text]))
+  const named = held.slice(0, HELD_QUERY_MESSAGE_LIMIT).map(queryId => `"${textById.get(queryId) ?? queryId}"`)
+  const more = held.length - named.length
+  const holders = new Set(held.flatMap(queryId => [...heldBy.get(queryId)!]))
+  const where = holders.size === 2 ? 'the published measurement plan and its draft' : holders.has('plan') ? 'the published measurement plan' : 'the measurement draft'
+  const remediation = heldQueryRemediation(scope.projectName, held.length, holders, planSchemaVersion)
+  return validationError(
+    `${held.length === 1 ? 'This query is' : `${held.length} of these queries are`} assigned to ${where}: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}. ${remediation}`,
+    {
+      displayToOperator: true,
+      reason: 'query-assigned-to-measurement',
+      queries: held.slice(0, HELD_QUERY_DETAIL_LIMIT).map(queryId => ({ queryId, query: textById.get(queryId) ?? null, heldBy: [...heldBy.get(queryId)!].sort() })),
+      heldCount: held.length,
+      planSchemaVersion,
+      remediation,
+    },
+  )
 }
 
 /** Check the legacy replacement inside the same transaction as its writes. */
