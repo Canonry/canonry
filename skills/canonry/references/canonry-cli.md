@@ -1153,7 +1153,7 @@ Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bi
 ## WordPress Integration
 
 ```bash
-cnry wordpress connect <project> --url <url> --user <user>   # connect (prompts for app password)
+cnry wordpress connect <project> --url <url> --user <user> --app-password <password>   # connect
 cnry wordpress disconnect <project>                          # disconnect
 cnry wordpress status <project>                              # connection status
 cnry wordpress pages <project> [--live|--staging]            # list pages
@@ -1172,7 +1172,7 @@ cnry wordpress staging status <project>                      # staging config st
 cnry wordpress staging push <project>                        # manual staging push handoff
 cnry wordpress llms-txt <project>                            # read /llms.txt
 cnry wordpress set-llms-txt <project>                        # manual llms.txt handoff
-cnry wordpress onboard <project> --url <url> --user <user>  # full onboarding workflow
+cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # full onboarding workflow
 ```
 
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
@@ -2060,7 +2060,7 @@ Each `jsonl` line re-injects the envelope context it would otherwise lose, so a 
 - `ga *-history` also stamps `window`; `ga search-landing-pages` stamps `window`/`windowStart`/`windowEnd`; `traffic events` stamps `windowStart`/`windowEnd`; `backlinks list` stamps `release`/`targetDomain`; `discover show` stamps `sessionId`; `content targets` stamps `latestRunId`; `project locations` stamps `isDefault`;
 - global lists whose rows already self-identify (`project list`, `notify events`, `backlinks releases`) emit bare rows.
 
-Empty collection → **no output** (the exit code still conveys success, so "no records" stays distinct from "failure"). On failure a command prints its records (if any), then exits non-zero — branch on the **exit code**, never on parsing stderr. JSON field names and the `{ "error": { "code", "message" } }` envelope are a public contract.
+Empty collection → **no output** (the exit code still conveys success, so "no records" stays distinct from "failure"). On failure a command prints its records (if any), then exits non-zero — branch on the **exit code**, never on parsing stderr. JSON field names and the `{ "error": { "code", "message" } }` envelope are a public contract. When Canonry knows why it refused a request, `details.reason` names the cause (a stable code such as `seo-budget-exhausted`, `seo-run-cost-cap` or `queries-locked-by-run`) and `details.remediation` gives the next step; the message ends with the same step, so text output carries it too. Do what it says before retrying.
 
 **Composite** commands return a single aggregate object (not a list), so there is nothing to stream — on them `--format jsonl` **degrades to the same JSON document** as `--format json`; it never falls through to decorated human text. So `--format jsonl` is safe to pass to *any* command: collection commands stream their records, every other command emits its JSON document. Composite shapes are below.
 

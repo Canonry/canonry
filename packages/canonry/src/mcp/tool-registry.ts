@@ -661,12 +661,15 @@ async function syncGscFromMcp(client: ApiClient, input: GscSyncInput) {
   try {
     run = await client.gscSync(project, { days, full })
   } catch (error) {
-    // The route's message names a CLI command; an MCP caller connects with a tool.
+    // The route's message names a CLI command; an MCP caller connects with a
+    // tool. `details.remediation` carries the same step as the message, so the
+    // tool step replaces the route's CLI step there too.
     if (error instanceof CliError && error.code === 'INTEGRATION_NOT_CONNECTED') {
+      const remediation = 'Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.'
       throw new CliError({
         code: error.code,
-        message: `Search Console is not connected for project "${project}". Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.`,
-        details: { ...error.details, project },
+        message: `Search Console is not connected for project "${project}". ${remediation}`,
+        details: { ...error.details, project, remediation },
       })
     }
     throw error

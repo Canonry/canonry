@@ -30,6 +30,14 @@ vi.mock('../src/telemetry.js', () => ({
   detectAndTrackUpgrade: vi.fn(),
 }))
 
+// The real autosync runs in the background and reads the clock, which would
+// take a mocked Date.now value meant for the command's duration whenever this
+// machine's installed skills are due a re-check.
+vi.mock('../src/skills-autosync.js', () => ({
+  autoSyncSkills: vi.fn().mockResolvedValue(null),
+  formatAutoSyncNotice: vi.fn().mockReturnValue(null),
+}))
+
 vi.mock('../src/update-check.js', () => ({
   checkLatestVersionForCli: vi.fn().mockResolvedValue(null),
   readCachedUpdateAvailable: vi.fn().mockReturnValue(null),

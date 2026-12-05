@@ -5,6 +5,7 @@ import {
   describeError,
   describeFetchError,
   isFetchTransportError,
+  shellQuote,
 } from '@canonry/canonry-contracts'
 import {
   GA4_DATA_API_BASE,
@@ -94,7 +95,7 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
       status: CheckStatuses.fail,
       code: 'ga.auth.no-property-selected',
       summary: 'GA4 OAuth connection has no property selected.',
-      remediation: `Run \`canonry google connect ${projectName} --type ga4\` to select a property.`,
+      remediation: `Run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to select a property.`,
     }
   }
   if (!conn.refreshToken) {
@@ -102,7 +103,7 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
       status: CheckStatuses.fail,
       code: 'ga.auth.no-refresh-token',
       summary: 'GA4 OAuth connection has no refresh token stored.',
-      remediation: `Run \`canonry google connect ${projectName} --type ga4\` to re-authorize and capture a refresh token.`,
+      remediation: `Run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to re-authorize and capture a refresh token.`,
       details: { propertyId: conn.propertyId },
     }
   }
@@ -128,7 +129,7 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
       status: CheckStatuses.fail,
       code: 'ga.auth.refresh-failed',
       summary: 'GA4 OAuth refresh token rejected by Google.',
-      remediation: `Run \`canonry google connect ${projectName} --type ga4\` to re-authorize.`,
+      remediation: `Run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to re-authorize.`,
       details: { propertyId: conn.propertyId, error: message, authMethod: 'oauth' },
     }
   }
@@ -145,7 +146,7 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
       summary: 'GA4 OAuth token cannot reach the configured property.',
       remediation:
         `Verify the authorized Google account has access to property ${conn.propertyId}, ` +
-        `or run \`canonry google connect ${projectName} --type ga4\` to re-authorize.`,
+        `or run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to re-authorize.`,
       details: { propertyId: conn.propertyId, error: message, authMethod: 'oauth' },
     }
   }
@@ -194,7 +195,7 @@ const ga4ConnectionCheck: CheckDefinition = {
       code: 'ga.auth.no-connection',
       summary: 'No GA4 connection configured for this project.',
       remediation:
-        `Run \`canonry google connect ${ctx.project.name} --type ga4\` to authorize via OAuth, ` +
+        `Run \`canonry google connect ${shellQuote(ctx.project.name)} --type ga4\` to authorize via OAuth, ` +
         'or set up a service account in ~/.canonry/config.yaml under `ga4.connections`.',
     }
   },

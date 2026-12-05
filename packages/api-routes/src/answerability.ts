@@ -16,6 +16,7 @@ import {
   answerabilityQuerySchema,
   answerabilitySignalSchema,
   isCalendarDate,
+  shellQuote,
   truncateUtf16,
   validationError,
   type AnswerabilityDto,
@@ -235,11 +236,11 @@ export const ANSWERABILITY_NEXT_STEPS = {
     refresh: () => `Sync Bing (canonry_bing_sync, ${APPROVAL}).`,
   },
   'server-traffic': {
-    setUp: (project: string) => `Connect a traffic source (canonry_traffic_connect_cloud_run, canonry_traffic_connect_vercel or canonry_traffic_connect_wordpress; Cloudflare only from the CLI: canonry traffic connect cloudflare ${project}).`,
+    setUp: (project: string) => `Connect a traffic source (canonry_traffic_connect_cloud_run, canonry_traffic_connect_vercel or canonry_traffic_connect_wordpress; Cloudflare only from the CLI: \`canonry traffic connect cloudflare ${shellQuote(project)} --zone-id <id> --account-id <id>\`).`,
     refresh: () => `Sync the source (canonry_traffic_sync, ${APPROVAL}).`,
   },
   'business-profile': {
-    setUp: (project: string) => `Connect Business Profile (canonry gbp connect ${project}), then select locations (canonry_gbp_location_select).`,
+    setUp: (project: string) => `Connect Business Profile (\`canonry gbp connect ${shellQuote(project)}\`), then select locations (canonry_gbp_location_select).`,
     refresh: () => `Sync Business Profile (canonry_gbp_sync, ${APPROVAL}).`,
   },
   'agent-readiness': {
@@ -251,19 +252,19 @@ export const ANSWERABILITY_NEXT_STEPS = {
     refresh: () => 'Refresh SEO evidence (canonry_seo_refresh_intent, then canonry_seo_sync; paid, ' + APPROVAL + ').',
   },
   backlinks: {
-    setUp: () => 'Sync a Common Crawl release for the install (canonry backlinks sync, a large download).',
-    refresh: (project: string) => `Extract this project's backlinks (canonry backlinks extract ${project}).`,
+    setUp: () => 'Sync a Common Crawl release for the install (`canonry backlinks sync`, a large download).',
+    refresh: (project: string) => `Extract this project's backlinks (\`canonry backlinks extract ${shellQuote(project)}\`).`,
   },
   'chatgpt-ads': {
-    setUp: (project: string) => `Connect the ad account (canonry ads connect ${project}).`,
+    setUp: (project: string) => `Connect the ad account with its Ads Manager SDK key (\`canonry ads connect ${shellQuote(project)} --api-key <sdk-key>\`).`,
     refresh: () => `Sync ads (canonry_ads_sync, ${APPROVAL}).`,
   },
   'google-ads': {
-    setUp: (project: string) => `Connect Google Ads on the project's Conversions page, then select a customer (canonry google-ads select ${project}).`,
+    setUp: (project: string) => `Connect Google Ads on the project's Conversions page, then select a customer (\`canonry google-ads select ${shellQuote(project)} --customer <customer-id>\`).`,
     refresh: () => `Sync Google Ads (canonry_google_ads_sync, ${APPROVAL}).`,
   },
   'tag-manager': {
-    setUp: (project: string) => `Connect Tag Manager on the project's Conversions page, then select a container (canonry gtm select ${project}).`,
+    setUp: (project: string) => `Connect Tag Manager on the project's Conversions page, then select a container (\`canonry gtm select ${shellQuote(project)} --account <account-id> --container <container-id>\`).`,
     refresh: () => `Sync Tag Manager (canonry_gtm_sync, ${APPROVAL}).`,
   },
 } as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string }>

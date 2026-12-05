@@ -2815,7 +2815,9 @@ describe('ads routes', () => {
     expect(res.json()).toMatchObject({
       error: {
         code: 'INTEGRATION_NOT_CONNECTED',
-        message: 'No ads connection for this project. Run "canonry ads connect" first.',
+        // No dashboard connects OpenAI Ads, so the step is the CLI command alone, with every required input.
+        message: 'No ads connection for this project. Connect it from the CLI: `canonry ads connect acme --api-key <sdk-key>`.',
+        details: { reason: 'integration-not-connected', integration: 'openai-ads', remediation: 'Connect it from the CLI: `canonry ads connect acme --api-key <sdk-key>`.' },
       },
     })
 
