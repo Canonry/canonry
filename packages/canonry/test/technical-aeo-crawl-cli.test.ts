@@ -204,7 +204,9 @@ describe('Agent Readiness full-crawl CLI', () => {
         format: 'json',
         dryRun: false,
       })
-      expect(log).toHaveBeenCalledWith(JSON.stringify(progress, null, 2))
+      expect(log).toHaveBeenCalledTimes(1)
+      // Off a terminal printJson writes the document compact, on one line.
+      expect(log).toHaveBeenCalledWith(JSON.stringify(progress))
     } finally {
       log.mockRestore()
     }

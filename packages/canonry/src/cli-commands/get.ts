@@ -9,6 +9,9 @@ export const GET_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['get'],
     usage: USAGE,
+    // Promises bare scalars for shell capture (`x=$(cnry get p a.b)`), which
+    // JSON would wrap in quotes.
+    textByDefault: true,
     accessFor: ({ values }) => getString(values, 'from') === 'doctor' ? OperationAccesses.live : OperationAccesses.stored,
     options: {
       from: stringOption(),

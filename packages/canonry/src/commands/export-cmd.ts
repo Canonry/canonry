@@ -2,6 +2,7 @@ import { stringify } from 'yaml'
 import { createApiClient, type ApiClient, type ExportDto } from '../client.js'
 import { isEndpointMissing, isMachineFormat } from '../cli-error.js'
 import { isRedactedNotificationUrl } from '@canonry/canonry-contracts'
+import { printJson } from '../cli-output.js'
 
 export async function exportProject(
   project: string,
@@ -23,7 +24,7 @@ export async function exportProject(
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
 

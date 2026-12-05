@@ -1,7 +1,7 @@
 import { answerabilityQuerySchema, type AnswerabilityDto, type AnswerabilitySignalDto, type AnswerabilityState } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 export const ANSWERABILITY_USAGE = 'canonry answerability <project> [--from YYYY-MM-DD --to YYYY-MM-DD] [--signal <id>]... [--format json|jsonl]'
 
@@ -60,7 +60,7 @@ export async function showAnswerability(project: string, options: { from?: strin
     return
   }
   if (isMachineFormat(options.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   printAnswerability(result)

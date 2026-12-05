@@ -7,6 +7,7 @@ import { CliError, isMachineFormat } from '../cli-error.js'
 import { describeError } from '@canonry/canonry-contracts'
 import { operatorHttpUrl } from '../operator-url.js'
 import { resolveServePort } from '../serve-endpoint.js'
+import { printJson } from '../cli-output.js'
 
 function getPidPath(): string {
   return path.join(getConfigDir(), 'canonry.pid')
@@ -187,14 +188,14 @@ async function reportRunningDaemon(pid: number, opts: ServeForwardOpts, format: 
   const url = operatorHttpUrl(endpoint.host, String(endpoint.port))
   if (!await answersCanonryHealth(`${url}/health`)) return false
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       started: false,
       alreadyRunning: true,
       pid,
       host: endpoint.host,
       port: endpoint.port,
       url,
-    }, null, 2))
+    })
   } else {
     console.log(`Canonry is already running (PID: ${pid}), listening on ${url}`)
   }
@@ -311,13 +312,13 @@ export async function startDaemon(opts: ServeForwardOpts & { format?: CliFormat 
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       started: true,
       pid: child.pid,
       host,
       port: Number.parseInt(port, 10),
       url,
-    }, null, 2))
+    })
     return
   }
 
@@ -329,10 +330,10 @@ export function stopDaemon(format: CliFormat = 'text'): void {
 
   if (!fs.existsSync(pidPath)) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         stopped: false,
         reason: 'not_running',
-      }, null, 2))
+      })
       return
     }
     console.log('Canonry is not running (no PID file found)')
@@ -343,11 +344,11 @@ export function stopDaemon(format: CliFormat = 'text'): void {
 
   if (isNaN(pid)) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         stopped: false,
         reason: 'invalid_pid',
         cleaned: true,
-      }, null, 2))
+      })
     } else {
       console.error('Invalid PID file. Removing it.')
     }
@@ -357,12 +358,12 @@ export function stopDaemon(format: CliFormat = 'text'): void {
 
   if (!isProcessAlive(pid)) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         stopped: false,
         reason: 'stale_pid',
         pid,
         cleaned: true,
-      }, null, 2))
+      })
     } else {
       console.log(`Canonry is not running (stale PID: ${pid}). Cleaning up.`)
     }
@@ -374,10 +375,10 @@ export function stopDaemon(format: CliFormat = 'text'): void {
     process.kill(pid, 'SIGTERM')
     fs.unlinkSync(pidPath)
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         stopped: true,
         pid,
-      }, null, 2))
+      })
       return
     }
     console.log(`Canonry stopped (PID: ${pid})`)

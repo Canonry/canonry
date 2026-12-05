@@ -7,7 +7,7 @@ import type {
 } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { formatPercent, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
@@ -89,12 +89,12 @@ export async function googleConnect(project: string, opts: { type: string; publi
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       type: opts.type,
       authUrl,
       redirectUri: redirectUri ?? null,
-    }, null, 2))
+    })
     return
   }
 
@@ -127,7 +127,7 @@ export async function googleDisconnect(project: string, opts: { type: string; fo
   await client.googleDisconnect(project, opts.type)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ project, type: opts.type, disconnected: true }, null, 2))
+    printJson({ project, type: opts.type, disconnected: true })
     return
   }
 
@@ -145,7 +145,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
   }>
 
   if (format === 'json') {
-    console.log(JSON.stringify({ connections }, null, 2))
+    printJson({ connections })
     return
   } else if (format === 'jsonl') {
     emitJsonl(connections.map((conn) => ({ project, ...conn })))
@@ -175,7 +175,7 @@ export async function googleProperties(project: string, format?: string): Promis
   const { sites } = await client.googleProperties(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify({ sites }, null, 2))
+    printJson({ sites })
     return
   } else if (format === 'jsonl') {
     emitJsonl(sites.map((site) => ({ project, ...site })))
@@ -202,7 +202,7 @@ export async function googleSetProperty(project: string, propertyUrl: string, fo
   await client.googleSetProperty(project, 'gsc', propertyUrl)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, type: 'gsc', propertyUrl }, null, 2))
+    printJson({ project, type: 'gsc', propertyUrl })
     return
   }
 
@@ -224,7 +224,7 @@ export async function googleSync(project: string, opts: {
   }
 
   if (!opts.wait && isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -247,7 +247,7 @@ export async function googleSync(project: string, opts: {
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({ ...run, status: current.status }, null, 2))
+      printJson({ ...run, status: current.status })
       return
     }
 
@@ -270,7 +270,7 @@ export async function googlePerformanceDaily(project: string, opts: {
   const data = await client.gscPerformanceDaily(project, Object.keys(params).length > 0 ? params : undefined)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     // Carry the envelope's window onto every record — a bare daily row cannot
@@ -421,7 +421,7 @@ export async function googleTopPages(project: string, opts: {
   const data = await client.gscTopPages(project, Object.keys(params).length > 0 ? params : undefined)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(data.rows.map((row) => ({ project, ...row })))
@@ -480,7 +480,7 @@ export async function googleQueryTotals(project: string, opts: {
   const { rows, totalMatching, truncated, window } = data
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, window, ...row })))
@@ -570,7 +570,7 @@ export async function googlePerformance(project: string, opts: {
   const { rows, totalMatching, truncated, latestAvailableDate } = data
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -636,7 +636,7 @@ export async function googleInspect(project: string, url: string, format?: strin
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -668,7 +668,7 @@ export async function googleInspections(project: string, opts: { url?: string; f
   }>
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -697,7 +697,7 @@ export async function googleCoverage(project: string, format?: string): Promise<
   const result = await client.gscCoverage(project)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -756,7 +756,7 @@ export async function googleSetSitemap(project: string, sitemapUrl: string, form
   await client.googleSetSitemap(project, 'gsc', sitemapUrl)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, type: 'gsc', sitemapUrl }, null, 2))
+    printJson({ project, type: 'gsc', sitemapUrl })
     return
   }
 
@@ -777,7 +777,7 @@ export async function googleListSitemaps(project: string, opts: { format?: strin
   }
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(result.sitemaps.map((s) => ({ project, ...s })))
@@ -874,7 +874,7 @@ export async function googleSubmitSitemaps(project: string, opts: GscSitemapSubm
       : undefined,
   })
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   if (opts.format === 'jsonl') {
@@ -906,7 +906,7 @@ export async function googleInspectSitemap(project: string, opts: {
   }) as { id: string; status: string; kind: string }
 
   if (!opts.wait && isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -929,7 +929,7 @@ export async function googleInspectSitemap(project: string, opts: {
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({ ...run, status: current.status }, null, 2))
+      printJson({ ...run, status: current.status })
       return
     }
 
@@ -952,7 +952,7 @@ export async function googleCoverageHistory(project: string, opts: { limit?: num
   }>
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -990,7 +990,7 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
   }
 
   if (!opts.wait && isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -1022,13 +1022,13 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({
+      printJson({
         ...result,
         run: {
           ...result.run,
           status: current.status,
         },
-      }, null, 2))
+      })
       return
     }
 
@@ -1137,7 +1137,7 @@ export async function googleRequestIndexing(project: string, opts: {
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ ...result, ...(opts.wait ? { indexingConfirmed } : {}) }, null, 2))
+    printJson({ ...result, ...(opts.wait ? { indexingConfirmed } : {}) })
     return
   }
 
@@ -1204,7 +1204,7 @@ export async function googleDeindexed(project: string, format?: string): Promise
   }>
 
   if (format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))

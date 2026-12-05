@@ -29,7 +29,7 @@ import {
   formatPercent,
 } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 /**
  * The CLI/MCP shared boundary for Google Marketing. `ApiClient` implements
@@ -67,7 +67,7 @@ export interface GoogleMarketingCliClient {
 
 function printMachine(value: unknown, format: string | undefined): boolean {
   if (!isMachineFormat(format)) return false
-  console.log(JSON.stringify(value, null, 2))
+  printJson(value)
   return true
 }
 

@@ -5,6 +5,7 @@ import { createApiClient, type ApplyPreviewDto, type ApplyResultDto } from '../c
 import { CliError, isEndpointMissing, isMachineFormat } from '../cli-error.js'
 import { readInputText } from '../cli-input.js'
 import { describeError } from '@canonry/canonry-contracts'
+import { printJson } from '../cli-output.js'
 
 
 
@@ -151,7 +152,7 @@ export async function applyConfigs(filePaths: string[], format?: string, options
       changedCount: files.reduce((count, file) => count + file.previews.filter(preview => preview.changed).length, 0),
       errorCount: files.reduce((count, file) => count + file.errors.length, 0),
     }
-    if (isMachineFormat(format)) console.log(JSON.stringify(summary, null, 2))
+    if (isMachineFormat(format)) printJson(summary)
     else if (summary.errorCount === 0) console.log('No DB writes performed. Re-run without --dry-run to apply.')
     if (summary.errorCount > 0) {
       throw new CliError({ code: 'APPLY_FAILED', message: `${summary.errorCount} document(s) failed during apply`, displayMessage: files.flatMap(file => file.errors).join('\n'), details: summary })
@@ -198,6 +199,6 @@ export async function applyConfigs(filePaths: string[], format?: string, options
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(summary, null, 2))
+    printJson(summary)
   }
 }

@@ -15,7 +15,8 @@ import { buildSetupState } from './setup-state.js'
 import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
 import { CliError, exitCodeFor, printCliError, usageError } from './cli-error.js'
-import { accessFilterFromArgs, dispatchRegisteredCommand } from './cli-dispatch.js'
+import { acceptedFormats, accessFilterFromArgs, dispatchRegisteredCommand, findCommandSpec } from './cli-dispatch.js'
+import { CLI_FORMAT_ENV, CLI_OUTPUT_FORMATS, globalFlagPassed, helpFlagPassed, isCliOutputFormat, readGlobalOption, resolveCliFormat, versionFlagPassed } from './cli-format.js'
 import type { CliCommandSpec } from './cli-dispatch.js'
 import { REGISTERED_CLI_COMMANDS } from './cli-commands.js'
 import { resolveCliAccess } from './cli-access.js'
@@ -30,48 +31,49 @@ import { createRequire } from 'node:module'
 const _require = createRequire(import.meta.url)
 const { version: VERSION } = _require('../package.json') as { version: string }
 
-/** Extract --format flag from args. Returns 'json', 'jsonl', or 'text' (default). */
-function extractFormat(cmdArgs: string[]): CliFormat {
-  const idx = cmdArgs.indexOf('--format')
-  const value = idx !== -1 ? cmdArgs[idx + 1] : cmdArgs.find(arg => arg.startsWith('--format='))?.slice('--format='.length)
-  if (value === 'json') return 'json'
-  if (value === 'jsonl') return 'jsonl'
-  return 'text'
-}
 
-/** Move global flags placed before the command to the position the dispatcher parses. */
+const LEADING_GLOBAL_FLAGS = ['--stored-only', '--dry-run', '--trace']
+const LEADING_GLOBAL_VALUE_OPTIONS = ['--format', '--access']
+
+/**
+ * Move global options placed before the command to where the dispatcher parses
+ * them: after the command and its arguments, ahead of any `--` end-of-options
+ * marker. `--format json` and `--format=json` both move; a value option with
+ * no usable value stays put, for the format reader to refuse.
+ */
 function normalizeLeadingGlobalOptions(args: readonly string[]): string[] {
   const leading: string[] = []
   let index = 0
   while (index < args.length) {
-    const arg = args[index]
-    if (arg === '--stored-only' || arg === '--dry-run' || arg === '--trace') {
+    const arg = args[index]!
+    if (LEADING_GLOBAL_FLAGS.includes(arg) || LEADING_GLOBAL_VALUE_OPTIONS.some(option => arg.startsWith(`${option}=`))) {
       leading.push(arg)
       index += 1
       continue
     }
-    if (arg === '--format' || arg === '--access') {
+    if (LEADING_GLOBAL_VALUE_OPTIONS.includes(arg)) {
       const value = args[index + 1]
-      if (value === undefined) break
+      if (value === undefined || (value.length > 1 && value.startsWith('-'))) break
       leading.push(arg, value)
       index += 2
       continue
     }
     break
   }
-  return leading.length === 0 ? [...args] : [...args.slice(index), ...leading]
+  if (leading.length === 0) return [...args]
+  const rest = args.slice(index)
+  const terminator = rest.indexOf('--')
+  return terminator < 0 ? [...rest, ...leading] : [...rest.slice(0, terminator), ...leading, ...rest.slice(terminator)]
 }
 
 function storedOnlyRequested(args: readonly string[]): boolean {
-  return args.includes('--stored-only') || ['1', 'true'].includes((process.env.CANONRY_STORED_ONLY ?? '').toLowerCase())
+  return globalFlagPassed(args, 'stored-only') || ['1', 'true'].includes((process.env.CANONRY_STORED_ONLY ?? '').toLowerCase())
 }
 
 function storedOnlyEarlyRefusal(args: readonly string[]): CliError | null {
   if (!storedOnlyRequested(args)) return null
-  if (args.includes('--help') || args.includes('-h') || args.includes('--version') || args.includes('-v')) return null
-  const spec = [...REGISTERED_CLI_COMMANDS]
-    .sort((a, b) => b.path.length - a.path.length)
-    .find(candidate => candidate.path.every((segment, index) => args[index] === segment))
+  if (helpFlagPassed(args) || versionFlagPassed(args)) return null
+  const spec = findCommandSpec(args, REGISTERED_CLI_COMMANDS)
   if (!spec) return null
   const access = resolveCliAccess(spec)
   if (spec.accessFor) return null
@@ -93,12 +95,7 @@ function resolveCommandIdentifier(
   args: readonly string[],
   specs: readonly CliCommandSpec[],
 ): string {
-  const spec = [...specs]
-    .sort((a, b) => b.path.length - a.path.length)
-    .find(candidate =>
-      candidate.path.every((segment, index) => args[index] === segment),
-    )
-  return spec?.path.join('.') ?? 'unknown'
+  return findCommandSpec(args, specs)?.path.join('.') ?? 'unknown'
 }
 
 const TELEMETRY_ERROR_CODES = new Set([
@@ -163,13 +160,60 @@ function telemetryErrorCode(err: unknown): string {
   return err instanceof CliError && typeof err.details?.httpStatus === 'number' ? 'API_ERROR' : 'CLI_ERROR'
 }
 
+/**
+ * The format help prints in: text unless --format names text, json or jsonl.
+ * Help and --version run no command, so no command's format check sees the
+ * value; a value neither can print (yaml, csv) is refused here, as a command
+ * refuses one, instead of printing text and exiting 0.
+ */
+function helpFormatOf(formatFlag: string | undefined): CliFormat {
+  if (formatFlag === undefined) return 'text'
+  if (isCliOutputFormat(formatFlag)) return formatFlag
+  const message = `--format must be one of ${CLI_OUTPUT_FORMATS.join(', ')}`
+  throw usageError(`Error: ${message} (got "${formatFlag}")`, { message, details: { format: formatFlag } })
+}
+
+/** `--format` passed with no value; parseArgs refuses it too, but help and --version never parse. */
+function formatValueMissing(accepted: readonly string[]): CliError {
+  const message = `--format needs a value: ${accepted.join(', ')}`
+  return usageError(`Error: ${message}`, { message, details: { option: 'format' } })
+}
+
 export async function runCli(args = process.argv.slice(2)): Promise<number> {
   args = normalizeLeadingGlobalOptions(args)
   const storedOnlyMode = storedOnlyRequested(args)
-  const format = extractFormat(args)
+  // JSON off a terminal, text at one; --format, then CANONRY_FORMAT, override
+  // it (cli-format.ts). The format is the call's, not only its stdout's: the
+  // errors and notices on stderr follow it. Help, --version and a command that
+  // keeps text (textByDefault) print text unless --format asks otherwise, and a
+  // command whose --format names the file it writes (fileFormats) prints in the
+  // default format whatever that file is.
+  const formatOption = readGlobalOption(args, 'format')
+  const spec = findCommandSpec(args, REGISTERED_CLI_COMMANDS)
+  // A --help, -h, --version or -v after `--` is the command's text, not a flag.
+  const printsHelpOrVersion = args.length === 0 || args[0] === 'help' || helpFlagPassed(args) || versionFlagPassed(args)
+  const stdoutIsTTY = Boolean(process.stdout.isTTY)
+  const textByDefault = printsHelpOrVersion || spec?.textByDefault === true
+  let format: CliFormat
+  try {
+    format = resolveCliFormat({
+      flag: spec?.fileFormats && !printsHelpOrVersion ? undefined : formatOption ?? undefined,
+      env: process.env[CLI_FORMAT_ENV],
+      stdoutIsTTY,
+      textByDefault,
+    }).format
+  } catch (error) {
+    printCliError(error, resolveCliFormat({ stdoutIsTTY, textByDefault }).format)
+    return exitCodeFor(error)
+  }
+  if (formatOption === null) {
+    const error = formatValueMissing(printsHelpOrVersion ? CLI_OUTPUT_FORMATS : acceptedFormats(spec))
+    printCliError(error, format)
+    return error.exitCode
+  }
   if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
     try {
-      printCliCatalog(REGISTERED_CLI_COMMANDS, format, undefined, accessFilterFromArgs(args))
+      printCliCatalog(REGISTERED_CLI_COMMANDS, helpFormatOf(formatOption), undefined, accessFilterFromArgs(args))
       return 0
     } catch (error) {
       printCliError(error, format)
@@ -177,7 +221,14 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
     }
   }
 
-  if (args.includes('--version') || args.includes('-v')) {
+  if (versionFlagPassed(args)) {
+    try {
+      // The version prints bare whatever the format; a --format value it could not print is still refused.
+      helpFormatOf(formatOption)
+    } catch (error) {
+      printCliError(error, format)
+      return exitCodeFor(error)
+    }
     console.log(VERSION)
     return 0
   }
@@ -189,10 +240,10 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   }
 
   const command = args[0]!
-  const isHelpRequest = command === 'help' || args.includes('--help') || args.includes('-h')
+  const isHelpRequest = command === 'help' || helpFlagPassed(args)
   if (isHelpRequest) {
     try {
-      if (!await dispatchRegisteredCommand(args, format, REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
+      if (!await dispatchRegisteredCommand(args, helpFormatOf(formatOption), REGISTERED_CLI_COMMANDS)) throw usageError(`Unknown command group: ${command}`)
       return 0
     } catch (error) {
       printCliError(error, format)
@@ -218,7 +269,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
   // Skip for the `telemetry` command itself — the user may be about to disable it,
   // and we should not create an anonymousId before they get the chance to opt out.
   if (!storedOnlyMode && !isHelpRequest && command !== 'telemetry' && command !== 'init' && isTelemetryEnabled() && isFirstRun()) {
-    showFirstRunNotice()
+    showFirstRunNotice(format)
     getOrCreateAnonymousId()
   }
 
@@ -305,7 +356,7 @@ export async function runCli(args = process.argv.slice(2)): Promise<number> {
       // Init's dashboard handoff, honored only after init's own lifecycle
       // event is on the wire so serve's unbounded runtime cannot pollute
       // init's duration bucket.
-      await runPendingServeHandoff(format as CliFormat)
+      await runPendingServeHandoff()
       return 0
     }
     throw usageError(`Error: unknown command: ${command}\nRun "cnry --help" for usage.`, {

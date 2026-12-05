@@ -1,7 +1,7 @@
 import { formatPercent, queryClassFilterSchema, type QueryClassFilter, type RankedSourceList, type SourceBreakdownDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -79,7 +79,7 @@ export async function showSources(project: string, options: SourcesOptions): Pro
 
   // json emits the whole DTO directly (clean parity with the API response).
   if (isMachineFormat(options.format)) {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
 

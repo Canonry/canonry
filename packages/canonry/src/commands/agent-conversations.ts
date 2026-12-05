@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, type CliFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 export type ConversationAction = 'list' | 'new' | 'show' | 'resume' | 'delete'
 export async function agentConversations(opts: { project: string; action: ConversationAction; id?: string; offset?: number; limit?: number; format: CliFormat }): Promise<void> {
@@ -14,7 +15,7 @@ export async function agentConversations(opts: { project: string; action: Conver
       case 'delete': return client.deleteAgentConversation(opts.project, opts.id!)
     }
   })()
-  if (isMachineFormat(opts.format)) { console.log(JSON.stringify(result, null, 2)); return }
+  if (isMachineFormat(opts.format)) { printJson(result); return }
   if ('conversations' in result) {
     if (!result.conversations.length) console.log('No Aero conversations yet.')
     for (const conversation of result.conversations) console.log(`${conversation.active ? '* ' : '  '}${conversation.id}  ${conversation.title}  ${conversation.updatedAt}`)

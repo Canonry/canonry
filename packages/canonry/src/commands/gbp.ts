@@ -5,6 +5,7 @@ import { formatGbpMetricLabel, formatPercent } from '@canonry/canonry-contracts'
 import type { GbpLocationDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -40,7 +41,7 @@ export async function gbpConnect(
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ project, type: 'gbp', authUrl, redirectUri: redirectUri ?? null }, null, 2))
+    printJson({ project, type: 'gbp', authUrl, redirectUri: redirectUri ?? null })
     return
   }
 
@@ -57,7 +58,7 @@ export async function gbpDisconnect(project: string, opts: { format?: string }):
   const client = getClient()
   await client.disconnectGbp(project)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ project, disconnected: true }, null, 2))
+    printJson({ project, disconnected: true })
     return
   }
   console.log(`Disconnected GBP from project "${project}" and removed all discovered locations.`)
@@ -74,7 +75,7 @@ export async function gbpLocationsList(
   )
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   console.log(formatLocationsTable(response))
@@ -88,7 +89,7 @@ export async function gbpAccounts(
   const response = await client.listGbpAccounts(project)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   console.log(formatAccountsTable(response))
@@ -126,7 +127,7 @@ export async function gbpLocationsDiscover(
   const response = await client.discoverGbpLocations(project, body)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   console.log(`\nDiscovered ${response.totalDiscovered} location(s); ${response.totalSelected} selected for sync.`)
@@ -140,7 +141,7 @@ export async function gbpLocationSelect(
   const client = getClient()
   const updated = await client.setGbpLocationSelection(project, opts.location, true)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(updated, null, 2))
+    printJson(updated)
     return
   }
   console.log(`Selected ${opts.location} ("${updated.displayName}") for sync.`)
@@ -160,7 +161,7 @@ export async function gbpLocationDeselect(
   const client = getClient()
   const updated = await client.setGbpLocationSelection(project, opts.location, false)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(updated, null, 2))
+    printJson(updated)
     return
   }
   console.log(
@@ -182,7 +183,7 @@ export async function gbpSync(
 
   if (!opts.wait) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({ runId, status }, null, 2))
+      printJson({ runId, status })
       return
     }
     console.log(`GBP sync started (run ${runId}). Use \`canonry run show ${runId}\` to check status, or pass --wait.`)
@@ -204,7 +205,7 @@ export async function gbpSync(
   if (!isMachineFormat(opts.format)) process.stderr.write('\n')
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ runId, status: final }, null, 2))
+    printJson({ runId, status: final })
     return
   }
   console.log(`GBP sync ${final} (run ${runId}).`)
@@ -217,7 +218,7 @@ export async function gbpMetrics(
   const client = getClient()
   const response = await client.listGbpMetrics(project, { locationName: opts.location, metric: opts.metric })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.metrics.length === 0) {
@@ -240,7 +241,7 @@ export async function gbpKeywords(
   const client = getClient()
   const response = await client.listGbpKeywords(project, { locationName: opts.location })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.keywords.length === 0) {
@@ -261,7 +262,7 @@ export async function gbpPlaceActions(
   const client = getClient()
   const response = await client.listGbpPlaceActions(project, { locationName: opts.location })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.placeActions.length === 0) {
@@ -282,7 +283,7 @@ export async function gbpLodging(
   const client = getClient()
   const response = await client.listGbpLodging(project, { locationName: opts.location })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.lodging.length === 0) {
@@ -303,7 +304,7 @@ export async function gbpAttributes(
   const client = getClient()
   const response = await client.listGbpAttributes(project, { locationName: opts.location })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.attributes.length === 0) {
@@ -332,7 +333,7 @@ export async function gbpPlaces(
   const client = getClient()
   const response = await client.listGbpPlaces(project, { locationName: opts.location })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.places.length === 0) {
@@ -357,7 +358,7 @@ export async function gbpReviews(
     ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
   })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   if (response.locations.length === 0 && response.reviews.length === 0) {
@@ -409,7 +410,7 @@ export async function gbpSummary(
   const client = getClient()
   const s: GbpSummaryDto = await client.getGbpSummary(project, { locationName: opts.location })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(s, null, 2))
+    printJson(s)
     return
   }
   const scopeLabel = s.scope.locationName ?? `${s.scope.locationCount} selected location(s)`
@@ -482,5 +483,5 @@ export async function gbpLocalPosts(project: string, action: string, opts: {acco
     if (!parsed.success) throw validationError('Invalid GBP package/attempt request.')
     result = await client.createGbpLocalPost(project,parsed.data)
   } else throw validationError('Unknown GBP Local Posts action.')
-  console.log(JSON.stringify(result,null,2))
+  printJson(result)
 }

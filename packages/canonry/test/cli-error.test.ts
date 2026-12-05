@@ -4,7 +4,8 @@ import { systemError, CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, errorCodeFor
 import { runCli } from '../src/cli.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
-vi.mock('../src/cli-dispatch.js', () => ({
+vi.mock('../src/cli-dispatch.js', async () => ({
+  ...(await vi.importActual<typeof import('../src/cli-dispatch.js')>('../src/cli-dispatch.js')),
   dispatchRegisteredCommand: vi.fn(),
 }))
 
@@ -72,11 +73,10 @@ describe('printCliError() machine formats', () => {
     })
   })
 
-  it('json keeps the pretty-printed (multi-line) envelope', () => {
-    const err = new CliError({ code: 'DOCTOR_CHECKS_FAILED', message: '1 check failed' })
+  it('json writes the envelope on one line too: stderr is one record per line, like the notices beside it', () => {
+    const err = new CliError({ code: 'DOCTOR_CHECKS_FAILED', message: '1 check failed', details: { failed: ['google.auth.scopes'] } })
     const out = capture(() => printCliError(err, 'json'))
-    expect(out).toContain('\n')
-    expect(JSON.parse(out)).toEqual({ error: { code: 'DOCTOR_CHECKS_FAILED', message: '1 check failed' } })
+    expect(out).toBe('{"error":{"code":"DOCTOR_CHECKS_FAILED","message":"1 check failed","details":{"failed":["google.auth.scopes"]}}}')
   })
 })
 

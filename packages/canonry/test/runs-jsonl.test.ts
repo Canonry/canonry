@@ -90,7 +90,7 @@ describe('listRuns --format jsonl', () => {
     expect(cap.lines()).toHaveLength(0)
   })
 
-  it('leaves the --format json branch unchanged (full envelope, pretty-printed)', async () => {
+  it('prints the full envelope as one JSON document for --format json', async () => {
     mockListRuns.mockResolvedValue(runRows)
     const logs: string[] = []
     const origLog = console.log
@@ -100,9 +100,8 @@ describe('listRuns --format jsonl', () => {
     } finally {
       console.log = origLog
     }
-    expect(JSON.parse(logs.join(''))).toEqual(runRows)
-    // The json branch pretty-prints with 2-space indentation, unchanged.
-    expect(logs.join('')).toBe(JSON.stringify(runRows, null, 2))
+    // Off a terminal printJson writes the document compact, on one line.
+    expect(logs).toEqual([JSON.stringify(runRows)])
   })
 })
 

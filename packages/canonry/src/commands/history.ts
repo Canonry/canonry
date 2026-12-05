@@ -1,6 +1,6 @@
 import { createApiClient } from '../client.js'
 import { CliError, exitCodeFor, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import type { AuditHistoryOptions, AuditLogEntry } from '@canonry/canonry-contracts'
 import { auditHistoryQuerySchema, formatValidationIssues, resultsClearRequestSchema, describeError } from '@canonry/canonry-contracts'
 
@@ -27,7 +27,7 @@ export async function showHistory(project: string | undefined, format?: string, 
       : await client.getGlobalHistory(opts)
 
     if (format === 'json') {
-      console.log(JSON.stringify(entries, null, 2))
+      printJson(entries)
       return
     }
 
@@ -78,7 +78,7 @@ export async function clearResults(project: string, opts: { runIds: string[]; re
   if (!request.success) throw new CliError({ code: 'INVALID_ARGUMENT', message: request.error.issues.map(issue => issue.message).join(' '), exitCode: 1 })
   const result = await getClient().clearResults(project, request.data)
   if (opts.format === 'jsonl') emitJsonl([result])
-  else if (opts.format === 'json') console.log(JSON.stringify(result, null, 2))
+  else if (opts.format === 'json') printJson(result)
   else {
     console.log(`${result.dryRun ? 'Would clear' : 'Cleared'} ${result.runIds.length} visibility runs and ${result.researchRunIds.length} research batches.`)
     console.log(`${result.querySnapshots} saved visibility answers; ${result.researchQueries} research queries.`)
