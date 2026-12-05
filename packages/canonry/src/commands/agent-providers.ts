@@ -1,6 +1,6 @@
 import type { CliFormat } from '../cli-error.js'
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 export interface AgentProvidersOptions {
   project: string
@@ -20,7 +20,7 @@ export async function agentProviders(opts: AgentProvidersOptions): Promise<void>
   const res = await client.listAgentProviders(opts.project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   } else if (format === 'jsonl') {
     // One provider per line. Prepend the project and the default-provider flag

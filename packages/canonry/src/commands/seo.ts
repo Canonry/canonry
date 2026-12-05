@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { SeoMarketRankingOutcomes, formatNumber, marketRankingBands, seoProfileInputSchema, type SeoCompetitorQuery, type SeoEvidenceQuery, type SeoKeywordGapQuery, type SeoMarketRankingCounts, type SeoMarketRankingQuery, type SeoMarketRankingRow, type SeoMarketRankingSummaryQuery, type SeoRun, type SeoSyncInput } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError, type CliFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
 import { SeoTrendKinds, seoReconcileInputSchema, type SeoTrendsQuery, type TrendChange } from '@canonry/canonry-contracts'
 
 export async function showSeoOperatorTask(id: string, format: CliFormat): Promise<void> {
@@ -26,7 +26,8 @@ export async function reconcileSeoTask(id: string, source: string, format: CliFo
 
 function printSeoJson(value: unknown, format: CliFormat): boolean {
   if (!isMachineFormat(format)) return false
-  console.log(JSON.stringify(value, null, format === 'jsonl' ? 0 : 2))
+  if (format === 'jsonl') printJsonLine(value)
+  else printJson(value)
   return true
 }
 

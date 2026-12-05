@@ -29,7 +29,7 @@ import {
 } from '../cloudflare-worker-deploy.js'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { loadConfigRaw } from '../config.js'
 
 export const DEFAULT_CLOUDFLARE_QUEUE_RETENTION_SECONDS = 345_600
@@ -372,7 +372,7 @@ export async function trafficConnectCloudflare(project: string, opts: {
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(summary, null, 2))
+    printJson(summary)
     return
   }
 
@@ -426,7 +426,7 @@ export async function trafficActivate(project: string, opts: {
   const source = await client.trafficActivate(project, opts.sourceId)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(source, null, 2))
+    printJson(source)
     return
   }
 
@@ -519,7 +519,7 @@ export async function trafficConnectWordpress(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -577,7 +577,7 @@ export async function trafficConnectCloudRun(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -672,7 +672,7 @@ export async function trafficConnectVercel(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -703,7 +703,7 @@ export async function trafficBackfill(project: string, opts: {
 
   if (!opts.wait) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(submitted, null, 2))
+      printJson(submitted)
       return
     }
     console.log(`Backfill submitted for "${project}" (source ${opts.source}).`)
@@ -740,7 +740,7 @@ export async function trafficBackfill(project: string, opts: {
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ ...submitted, finalStatus: final.status, finalRun: final }, null, 2))
+    printJson({ ...submitted, finalStatus: final.status, finalRun: final })
     return
   }
 
@@ -778,7 +778,7 @@ export async function trafficSync(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -871,7 +871,7 @@ export async function trafficDeclareGap(project: string, opts: {
   const updated = await client.trafficDeclareGap(project, opts.source, source.skippedThroughAt)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(updated, null, 2))
+    printJson(updated)
     return
   }
 
@@ -899,7 +899,7 @@ export async function trafficReset(project: string, opts: {
   const updated = await client.trafficReset(project, opts.source)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(updated, null, 2))
+    printJson(updated)
     return
   }
 
@@ -930,7 +930,7 @@ export async function trafficSources(project: string, opts: { format?: string })
   const result: TrafficSourceListResponse = await client.trafficListSources(project)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     // One self-contained source per line; `project` is prepended so a line
@@ -961,7 +961,7 @@ export async function trafficAnalytics(project: string, opts: { period?: string 
   }
   const result = await createApiClient().getTrafficAnalytics(project, period)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   const activity = result.activity
@@ -1008,7 +1008,7 @@ export async function trafficStatus(project: string, opts: { format?: string }):
   const details = result.sources
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     // One self-contained per-source status (totals24h + latestRun) per line;
@@ -1126,7 +1126,7 @@ export async function trafficSamples(project: string, opts: Omit<TrafficSamplesQ
   const result = await createApiClient().trafficListSamples(project, parsed.data)
   if (isMachineFormat(format)) {
     if (format === 'jsonl') emitJsonl(result.samples.map(sample => ({ project, windowStart: result.windowStart, windowEnd: result.windowEnd, ...sample })))
-    else console.log(JSON.stringify(result, null, 2))
+    else printJson(result)
     return
   }
   console.log(`Stored traffic samples for "${project}": ${result.samples.length} of ${result.totalRows} matching sample rows. Sampled tail, not visits; use traffic events for totals.`)
@@ -1163,7 +1163,7 @@ export async function trafficUnrecognized(project: string, opts: TrafficUnrecogn
   const result = await createApiClient().trafficUnrecognizedAgents(project, parsed.data)
   if (isMachineFormat(format)) {
     if (format === 'jsonl') emitJsonl(result.agents.map(agent => ({ project, windowStart: result.windowStart, windowEnd: result.windowEnd, ...agent })))
-    else console.log(JSON.stringify(result, null, 2))
+    else printJson(result)
     return
   }
   if (result.agents.length === 0) {
@@ -1249,7 +1249,7 @@ export async function trafficEvents(project: string, opts: {
   const result: TrafficEventsResponse = await client.trafficListEvents(project, params)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     // One self-contained record per line. Each row loses the envelope's window
@@ -1330,7 +1330,7 @@ export async function trafficReferralAssessment(project: string, options: Partia
   const parsed = referralAssessmentQuerySchema.safeParse(query)
   if (!parsed.success) throw new CliError({ code: 'TRAFFIC_INVALID_ASSESSMENT', message: formatValidationIssues(parsed.error.issues) })
   const result = await createApiClient().trafficReferralAssessment(project, parsed.data)
-  if (isMachineFormat(format)) { console.log(JSON.stringify(result, null, 2)); return }
+  if (isMachineFormat(format)) { printJson(result); return }
   console.log(`AI referral assessment for "${project}" · ${result.window.startDate} to ${result.window.endDate} UTC`)
   console.log(`  Raw stored hits: ${result.totals.raw.total}`)
   console.log(`  Countable stored hits: ${result.totals.countable.total}`)

@@ -41,7 +41,7 @@ import {
 import { z } from 'zod'
 import { CliError, isMachineFormat, parseCliInput, systemError } from '../cli-error.js'
 import { readInputDocument, readInputText } from '../cli-input.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { createApiClient } from '../client.js'
 import { measurementDraftOperationSchema, runMeasurementDraftAction } from '../measurement-draft-actions.js'
 
@@ -271,32 +271,32 @@ export async function runAdvancedMeasurementOperation(
   }
 
   if (format === 'jsonl' && emitAdvancedMeasurementJsonl(operation, result)) return
-  console.log(JSON.stringify(result ?? null, null, 2))
+  printJson(result ?? null)
 }
 
 export async function showMeasurementPlan(project: string, revision?: number): Promise<void> {
   const client = createApiClient()
-  console.log(JSON.stringify(revision === undefined
+  printJson(revision === undefined
     ? await client.getMeasurementPlan(project)
-    : await client.getMeasurementPlanVersion(project, revision), null, 2))
+    : await client.getMeasurementPlanVersion(project, revision))
 }
 
 export async function listMeasurementPlanVersions(project: string): Promise<void> {
-  console.log(JSON.stringify(await createApiClient().listMeasurementPlanVersions(project), null, 2))
+  printJson(await createApiClient().listMeasurementPlanVersions(project))
 }
 
 export async function publishMeasurementPlan(project: string, source: string): Promise<void> {
   const client = createApiClient()
   const plan = readPlan(source)
   const current = await client.getMeasurementPlan(project)
-  console.log(JSON.stringify(await client.publishMeasurementPlan(project, {
+  printJson(await client.publishMeasurementPlan(project, {
     expectedActiveRevision: current.active?.revision ?? null,
     plan,
-  }), null, 2))
+  }))
 }
 
 export async function retireMeasurementPlanSegment(project: string, stableKey: string): Promise<void> {
-  console.log(JSON.stringify(await createApiClient().retireMeasurementPlanSegment(project, stableKey), null, 2))
+  printJson(await createApiClient().retireMeasurementPlanSegment(project, stableKey))
 }
 
 export interface MeasurementAssignmentApplyOptions {
@@ -336,7 +336,7 @@ export async function previewMeasurementPlanAssignments(
   opts: MeasurementAssignmentApplyOptions,
 ): Promise<void> {
   const { client, request } = await measurementAssignmentRequest(project, opts)
-  console.log(JSON.stringify(await client.previewMeasurementDraftAssignments(project, request), null, 2))
+  printJson(await client.previewMeasurementDraftAssignments(project, request))
 }
 
 /** Preview the exact resolved audience and execution impact before one ETag-bound write. */
@@ -352,7 +352,7 @@ export async function applyMeasurementPlanAssignments(
     crypto.randomUUID(),
     preview.draftEtag,
   )
-  console.log(JSON.stringify({ preview, result }, null, 2))
+  printJson({ preview, result })
 }
 
 /** Preview first, then atomically replace the named questions at that ETag. */
@@ -368,7 +368,7 @@ export async function replaceMeasurementPlanAssignments(
     crypto.randomUUID(),
     preview.draftEtag,
   )
-  console.log(JSON.stringify({ preview, result }, null, 2))
+  printJson({ preview, result })
 }
 
 function readGroupMembershipCsv(source: string): string {
@@ -379,7 +379,7 @@ export async function previewMeasurementPlanGroups(project: string, source: stri
   const preview = await createApiClient().previewMeasurementDraftGroupMembership(project, {
     csv: readGroupMembershipCsv(source),
   })
-  console.log(JSON.stringify(preview, null, 2))
+  printJson(preview)
 }
 
 export interface MeasurementGroupApplyOptions {
@@ -417,7 +417,7 @@ export async function applyMeasurementPlanGroups(
     previewChecksum: preview.previewChecksum,
     acceptedRows,
   }, crypto.randomUUID(), preview.draftEtag)
-  console.log(JSON.stringify({ preview, result }, null, 2))
+  printJson({ preview, result })
 }
 
 export async function discoverMeasurementTargets(
@@ -431,7 +431,7 @@ export async function discoverMeasurementTargets(
     rule: readDiscoveryRule(ruleSource),
     ...(maxUrls === undefined ? {} : { maxUrls }),
   }, 'The discovery request')
-  console.log(JSON.stringify(await createApiClient().discoverMeasurementTargets(project, request), null, 2))
+  printJson(await createApiClient().discoverMeasurementTargets(project, request))
 }
 
 export async function showMeasurementReport(
@@ -439,7 +439,7 @@ export async function showMeasurementReport(
   revision: number,
   queryClass?: MeasurementQueryClassFilter,
 ): Promise<void> {
-  console.log(JSON.stringify(await createApiClient().getMeasurementReport(project, revision, undefined, queryClass), null, 2))
+  printJson(await createApiClient().getMeasurementReport(project, revision, undefined, queryClass))
 }
 
 /**
@@ -522,7 +522,7 @@ export async function showMeasurementProperty(project: string, opts: Measurement
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   printMeasurementProperty(response)
@@ -632,7 +632,7 @@ export async function showMeasurementPropertyEvidence(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(response, null, 2))
+    printJson(response)
     return
   }
   printMeasurementPropertyEvidence(response)

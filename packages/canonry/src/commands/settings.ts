@@ -4,6 +4,7 @@ import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
 import { setGoogleAuthConfig } from '../google-config.js'
 import { formatDurationSeconds, ProviderConnectionTestStatuses } from '@canonry/canonry-contracts'
 import type { ProviderConnectionLastTestDto, ProviderConnectionSettingsDto, ProviderConnectionTestStatus, ProviderSettingsUpdateRequest } from '@canonry/canonry-contracts'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -15,7 +16,7 @@ export async function setProvider(name: string, opts: ProviderSettingsUpdateRequ
   const result = await client.updateProvider(name, payload)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -58,7 +59,7 @@ function printConnection(connection: ProviderConnectionSettingsDto): void {
 
 export async function showProviderSettings(name: string, format?: string): Promise<void> {
   const connection = await getClient().getProviderSettings(name)
-  if (isMachineFormat(format)) console.log(JSON.stringify(connection, null, 2))
+  if (isMachineFormat(format)) printJson(connection)
   else printConnection(connection)
 }
 
@@ -66,7 +67,7 @@ export async function disconnectProvider(name: string, opts: { confirm?: boolean
   const client = getClient()
   const preview = await client.getProviderSettings(name)
   if (!opts.confirm) {
-    if (isMachineFormat(opts.format)) console.log(JSON.stringify(preview, null, 2))
+    if (isMachineFormat(opts.format)) printJson(preview)
     else {
       printConnection(preview)
       console.log('\nDisconnect removes the saved connection. Project selections and history are retained; the vendor key is not revoked.')
@@ -75,7 +76,7 @@ export async function disconnectProvider(name: string, opts: { confirm?: boolean
     return
   }
   const result = await client.disconnectProvider(name, { expectedImpactRevision: opts.expectedImpactRevision ?? preview.impactRevision })
-  if (isMachineFormat(opts.format)) console.log(JSON.stringify(result, null, 2))
+  if (isMachineFormat(opts.format)) printJson(result)
   else console.log(`Provider ${result.displayName} disconnected. Project selections and history were retained.`)
 }
 
@@ -84,7 +85,7 @@ export async function showSettings(format?: string): Promise<void> {
   const settings = await client.getSettings()
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(settings, null, 2))
+    printJson(settings)
     return
   }
 
@@ -129,7 +130,7 @@ export async function showSettings(format?: string): Promise<void> {
 export async function reloadProviders(format?: string): Promise<void> {
   const result = await getClient().reloadProviders()
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log('Saved provider configuration is now active on the server.')
@@ -156,7 +157,7 @@ function lastTestLine(name: string, lastTest: ProviderConnectionLastTestDto | nu
 export async function testProvider(name: string, format?: string): Promise<void> {
   const result = await getClient().testProvider(name)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
   } else {
     console.log(`${result.displayName}: ${testStatusLabel(result.status)}`)
     if (result.model) console.log(`  Model:   ${result.model}`)
@@ -190,7 +191,7 @@ export async function setGoogleAuth(opts: {
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(result, null, 2))
+      printJson(result)
       return
     }
 
@@ -206,11 +207,11 @@ export async function setGoogleAuth(opts: {
   saveConfigPatch(config)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       configured: true,
       configPath: getConfigPath(),
       restartRequired: true,
-    }, null, 2))
+    })
     return
   }
 

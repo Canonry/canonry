@@ -1,7 +1,7 @@
 import { HostedMcpStatuses, HostedMcpUnavailableReasons, type InstanceStatusDto, type LatestProjectRunDto, type McpHealth, type ProjectDto, type RunDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isEndpointMissing, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { runAdmissionLines } from './run.js'
 
 function getClient() {
@@ -39,7 +39,7 @@ export async function showStatus(project: string | undefined, format?: string, o
       return
     }
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify(status, null, 2))
+      printJson(status)
       return
     }
     printHostedMcpStatus(status.mcp)
@@ -88,7 +88,7 @@ export async function showStatus(project: string | undefined, format?: string, o
       ...(storedStatus?.mcp ? { mcp: storedStatus.mcp } : {}),
     }
     if (format === 'jsonl') emitJsonl([result])
-    else console.log(JSON.stringify(result, null, 2))
+    else printJson(result)
     return
   }
 
