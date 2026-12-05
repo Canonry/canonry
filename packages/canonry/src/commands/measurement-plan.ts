@@ -2,6 +2,8 @@ import crypto from 'node:crypto'
 import {
   MeasurementEvidenceShapes,
   MentionIdentities,
+  OperationAccesses,
+  type OperationAccess,
   formatPercent,
   measurementChangesQuerySchema,
   measurementDataQualityQuerySchema,
@@ -41,7 +43,7 @@ import {
 import { z } from 'zod'
 import { CliError, isMachineFormat, parseCliInput, systemError } from '../cli-error.js'
 import { readInputDocument, readInputText } from '../cli-input.js'
-import { emitJsonl, printJson } from '../cli-output.js'
+import { emitJsonlPage, printJson } from '../cli-output.js'
 import { createApiClient } from '../client.js'
 import { measurementDraftOperationSchema, runMeasurementDraftAction } from '../measurement-draft-actions.js'
 
@@ -93,6 +95,46 @@ export const ADVANCED_MEASUREMENT_OPERATIONS = [
 ] as const
 
 export type AdvancedMeasurementOperation = (typeof ADVANCED_MEASUREMENT_OPERATIONS)[number]
+
+/**
+ * Each Advanced operation's CLI access: the most any API call it makes does,
+ * as the API classifies the route. `measurement-plan advanced` resolves its
+ * access from this per call, so a stored read such as `overview` is not
+ * refused as a write by `--fields` or `--stored-only`. `draft-action` runs
+ * whichever action its input names, previews included, and the input is read
+ * only when the command runs, so it carries the most any action does.
+ * `test/measurement-plan-access.test.ts` checks every entry against the
+ * routes the client sends.
+ */
+export const ADVANCED_MEASUREMENT_OPERATION_ACCESS: Readonly<Record<AdvancedMeasurementOperation, OperationAccess>> = Object.freeze({
+  'visibility': OperationAccesses.stored,
+  'query-workspace': OperationAccesses.stored,
+  // Reviews a change against the stored workspace; only query-commit writes.
+  'query-preview': OperationAccesses.stored,
+  'query-commit': OperationAccesses.write,
+  'setup': OperationAccesses.stored,
+  'overview': OperationAccesses.stored,
+  'portfolio-summary': OperationAccesses.stored,
+  'property-questions': OperationAccesses.stored,
+  'question-result': OperationAccesses.stored,
+  'property-competitors': OperationAccesses.stored,
+  'changes': OperationAccesses.stored,
+  'data-quality': OperationAccesses.stored,
+  'draft': OperationAccesses.stored,
+  'draft-targets': OperationAccesses.stored,
+  'draft-assignments': OperationAccesses.stored,
+  'draft-groups': OperationAccesses.stored,
+  'draft-action': OperationAccesses.write,
+  'deactivate': OperationAccesses.write,
+  'query-sets': OperationAccesses.stored,
+  'query-set-get': OperationAccesses.stored,
+  'query-set-upsert': OperationAccesses.write,
+  'query-set-delete': OperationAccesses.write,
+  'query-templates': OperationAccesses.stored,
+  'query-template-upsert': OperationAccesses.write,
+  'query-template-delete': OperationAccesses.write,
+  'query-template-apply': OperationAccesses.write,
+})
 
 const advancedIdempotencyKeySchema = z.string().trim().min(1)
 const advancedResourceIdSchema = z.string().trim().min(1)
@@ -147,8 +189,7 @@ function emitAdvancedMeasurementJsonl(operation: AdvancedMeasurementOperation, r
   for (const [key, value] of Object.entries(envelope)) {
     if (key !== collectionKey) context[key] = value
   }
-  emitJsonl([{ kind: 'measurement-advanced-header', operation, ...context }])
-  emitJsonl(candidateRows.map(row => row as unknown))
+  emitJsonlPage({ kind: 'measurement-advanced-header', operation, ...context }, candidateRows)
   return true
 }
 
@@ -619,7 +660,7 @@ export async function showMeasurementPropertyEvidence(
     // with no evidence, drops the run and cursor a consumer needs to page, and
     // — now that a row can be a URL or a whole answer — cannot say what it is
     // streaming. The header line carries all three; the rows follow unchanged.
-    emitJsonl([{
+    emitJsonlPage({
       kind: 'measurement-property-evidence-header' as const,
       shape: page.shape,
       property: response.property,
@@ -627,8 +668,7 @@ export async function showMeasurementPropertyEvidence(
       measurement: response.measurement,
       totalEstimate: page.totalEstimate ?? null,
       nextCursor: page.nextCursor ?? null,
-    }])
-    emitJsonl(page.items)
+    }, page.items)
     return
   }
   if (opts.format === 'json') {

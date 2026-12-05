@@ -68,6 +68,8 @@ it('rejects with the API failure when called directly', async () => {
   const failure = new CliError({ code: 'FORBIDDEN', message: 'forbidden', exitCode: 1 })
   client.listAgentConversations.mockRejectedValue(failure)
   const stdout = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const stderr = vi.spyOn(console, 'error').mockImplementation(() => {})
   await expect(agentConversations({ project: 'demo', action: 'list', format: 'json' })).rejects.toBe(failure)
   expect(stdout).not.toHaveBeenCalled()
+  expect(stderr).not.toHaveBeenCalled()
 })
