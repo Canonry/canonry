@@ -31,7 +31,7 @@ import {
   buildRedactedNotificationUrl,
 } from '@canonry/canonry-contracts'
 import type { CompetitorAliasRejection, CompetitorAutoAliasDrop, CompetitorAutoAliasMode, ConfigNotification, LocationContext, MeasurementConfig, ProjectConfigExport, ProjectCreateRequest, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap, ProviderModels } from '@canonry/canonry-contracts'
-import { projectCreationRefused, requireAdminSession, requireScope, requireSecretExportScope } from './auth.js'
+import { projectCreationRefused, requireProjectCreation, requireScope, requireSecretExportScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { competitorIdentityChanged, competitorIdentityColumns, competitorNames, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
@@ -95,9 +95,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
   // POST /projects — create only. The launchpad cannot race a CLI/API create
   // and overwrite the project the other caller already configured.
   app.post<{ Body: ProjectCreateRequest }>('/projects', { config: { writeScope: PROJECTS_WRITE_SCOPE, projectBoundRefusal: projectCreationRefused } }, async (request, reply) => {
-    requireAdminSession(request)
-    if (request.principal?.projectId) throw projectCreationRefused()
-    requireScope(request, PROJECTS_WRITE_SCOPE)
+    requireProjectCreation(request)
 
     const parsedBody = projectCreateRequestSchema.safeParse(request.body)
     if (!parsedBody.success) {
@@ -465,6 +463,8 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
     const body = parsedBody.data
 
     const existing = app.db.select().from(projects).where(eq(projects.name, name)).get()
+    // A new name creates a project: the same gate as POST /projects.
+    if (!existing) requireProjectCreation(request)
     const prepared = prepareProjectUpdate(request, body, existing)
 
     if (existing) {

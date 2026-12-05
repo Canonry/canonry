@@ -473,15 +473,21 @@ test('per-project model overrides need settings.write, but ordinary project writ
 
   const writeRaw = seedKey('delegate-write', ['read', 'write'])
   const settingsRaw = seedKey('delegate-settings', ['read', 'write', 'settings.write'])
+  const creatorRaw = seedKey('delegate-creator', ['read', 'write', 'projects.write'])
   const writeHeaders = { authorization: `Bearer ${writeRaw}` }
   const settingsHeaders = { authorization: `Bearer ${settingsRaw}` }
   const baseProject = { displayName: 'Model Gate', canonicalDomain: 'example.com', country: 'US', language: 'en' }
 
   await app.ready()
   try {
-    // A plain project create with no overrides is ungated.
-    const created = await app.inject({
+    // Creating a project takes projects.write, never settings.write: with no
+    // overrides nothing else is asked. A plain write key may not create.
+    const refusedCreate = await app.inject({
       method: 'PUT', url: '/api/v1/projects/model-gate', headers: writeHeaders, payload: baseProject,
+    })
+    expect(refusedCreate.statusCode).toBe(403)
+    const created = await app.inject({
+      method: 'PUT', url: '/api/v1/projects/model-gate', headers: { authorization: `Bearer ${creatorRaw}` }, payload: baseProject,
     })
     expect(created.statusCode).toBe(201)
     expect(created.json().providerModels).toEqual({})
@@ -818,7 +824,8 @@ test('a plain write key can narrow the engine set on a project carrying an overr
   }
 
   const writeHeaders = { authorization: `Bearer ${seedKey('delegate-write', ['read', 'write'])}` }
-  const settingsHeaders = { authorization: `Bearer ${seedKey('delegate-settings', ['read', 'write', 'settings.write'])}` }
+  // It creates the project too, so it also holds projects.write.
+  const settingsHeaders = { authorization: `Bearer ${seedKey('delegate-settings', ['read', 'write', 'settings.write', 'projects.write'])}` }
   const base = { displayName: 'Narrow', canonicalDomain: 'example.com', country: 'US', language: 'en' }
 
   await app.ready()
