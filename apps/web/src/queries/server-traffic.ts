@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
 import type { TrafficEventKind, TrafficSeriesGranularity, TrafficSourceStatus } from '@canonry/canonry-contracts'
 import { TrafficSourceStatuses } from '@canonry/canonry-contracts'
@@ -118,7 +118,7 @@ export function useServerTrafficSource(project: string | null, sourceId: string 
 export function useServerTrafficEvents(
   project: string | null,
   filters: ServerTrafficEventsFilters,
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; keepPreviousData?: boolean } = {},
 ) {
   // CRITICAL: memoize the query params on `filters.sinceMinutes`, NOT
   // on every render. `paramsForFilters` computes `since` via
@@ -146,6 +146,7 @@ export function useServerTrafficEvents(
     }),
     enabled: Boolean(project) && options.enabled !== false,
     staleTime: TRAFFIC_STALE_MS,
+    ...(options.keepPreviousData ? { placeholderData: keepPreviousData } : {}),
   })
 }
 

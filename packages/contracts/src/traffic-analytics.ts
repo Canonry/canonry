@@ -9,7 +9,7 @@ export const TRAFFIC_ANALYTICS_DEFAULT_PERIOD_DAYS: TrafficAnalyticsPeriodDays =
 
 export const trafficAnalyticsPeriodSchema = z
   .union(TRAFFIC_ANALYTICS_PERIOD_OPTIONS.map(value => z.literal(value)))
-  .describe('Traffic activity window in days (7, 14, 30, or 90). Defaults to 30 when omitted.')
+  .describe('Traffic activity window in days (7, 14, 30, 90, or 180). Defaults to 30 when omitted.')
 
 /** Missing values use the default; unsupported values fail before reading evidence. */
 export function parseTrafficAnalyticsPeriod(value: string | number | undefined | null): TrafficAnalyticsPeriodDays {

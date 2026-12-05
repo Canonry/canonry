@@ -165,7 +165,7 @@ import {
 import type { CanonryMcpTier } from './toolkits.js'
 import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchema } from '@canonry/canonry-contracts'
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
-import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
+import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
 
 export type McpToolAccess = 'read' | 'write'
 
@@ -1516,6 +1516,7 @@ const sentimentBackfillInputSchema = sentimentBackfillRequestSchema.extend({ pro
 const seoIdInputSchema = projectInputSchema.extend({ id: z.string().min(1) })
 const seoEvidenceInputSchema = seoEvidenceQuerySchema.extend({ project: projectNameSchema })
 const seoTrendsInputSchema = seoTrendsQuerySchema.extend({ project: projectNameSchema })
+const seoRankedKeywordInputSchema = seoRankedKeywordQuerySchema.extend({ project: projectNameSchema })
 const seoCompetitorInputSchema = seoCompetitorQuerySchema.extend({ project: projectNameSchema })
 const seoKeywordGapInputSchema = seoKeywordGapQuerySchema.extend({ project: projectNameSchema })
 const seoMarketRankingInputSchema = seoMarketRankingQuerySchema.extend({ project: projectNameSchema })
@@ -1666,9 +1667,9 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_ranked_keywords', title: 'SEO ranked keywords',
-    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence.",
+    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence. Returns Google searches the domain ranks for in the SEO database (independent of AI Visibility tracked queries; rows matching a tracked query set trackedInAiVisibility=true). Filter with q (search or URL substring) and band (top-3, 4-10, 11-20, 21-plus), sort before paging with sort, and pass includePages=true for the server-computed per-URL roll-up. Keep filters and sort fixed while paging.",
     access: 'read', tier: 'seo',
-    inputSchema: seoEvidenceInputSchema, outputSchema: seoRankedKeywordListSchema,
+    inputSchema: seoRankedKeywordInputSchema, outputSchema: seoRankedKeywordListSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/seo/ranked-keywords'],
     handler: (client, input) => { const { project, ...query } = input; return client.getSeoRankedKeywords(project, query) },
@@ -1684,7 +1685,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_keyword_gaps', title: 'SEO keyword gaps',
-    description: 'Read saved whole-domain organic search comparisons only. No provider calls. kind=shared includes all searches where both domains rank, including outranked; missing means the source database has a rival rank and no target rank; outranked means the rival ranks higher. rankGap is target rank minus rival rank and null without both. Preserve exact targets, locale, source date and runId while paging. Results are a bounded source sample, not all possible opportunities. Optional sort orders all filtered rows before paging; a leading minus descends, missing values stay last, and omission preserves source order. Preserve sort while paging.',
+    description: 'Read saved whole-domain organic search comparisons only. No provider calls. kind=shared includes all searches where both domains rank, including outranked; missing means the source database has a rival rank and no target rank; outranked means the rival ranks higher. rankGap is target rank minus rival rank and null without both. Preserve exact targets, locale, source date and runId while paging. Results are a bounded source sample, not all possible opportunities. Optional q filters by search term or competitor domain, and optional sort orders all filtered rows before paging; a leading minus descends, missing values stay last, and omission preserves source order. Preserve filters and sort while paging.',
     access: 'read', tier: 'seo',
     inputSchema: seoKeywordGapInputSchema, outputSchema: seoKeywordGapListSchema,
     annotations: readAnnotations(),

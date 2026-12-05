@@ -17,7 +17,7 @@ describe('traffic analytics period', () => {
   })
 
   it('accepts each supported period as a number or a query-string value', () => {
-    expect(TRAFFIC_ANALYTICS_PERIOD_OPTIONS).toEqual([7, 14, 30, 90])
+    expect(TRAFFIC_ANALYTICS_PERIOD_OPTIONS).toEqual([7, 14, 30, 90, 180])
     for (const period of TRAFFIC_ANALYTICS_PERIOD_OPTIONS) {
       expect(parseTrafficAnalyticsPeriod(period)).toBe(period)
       expect(parseTrafficAnalyticsPeriod(String(period))).toBe(period)
@@ -30,8 +30,8 @@ describe('traffic analytics period', () => {
       expect(() => parseTrafficAnalyticsPeriod(input)).toThrowError(
         expect.objectContaining({
           code: 'VALIDATION_ERROR',
-          message: `Invalid window "${input}". Must be one of: 7d, 14d, 30d, 90d.`,
-          details: { field: 'period', value: input, allowed: ['7d', '14d', '30d', '90d'] },
+          message: `Invalid window "${input}". Must be one of: 7d, 14d, 30d, 90d, 180d.`,
+          details: { field: 'period', value: input, allowed: ['7d', '14d', '30d', '90d', '180d'] },
         }),
       )
       expect(trafficAnalyticsPeriodSchema.safeParse(input).success).toBe(false)
