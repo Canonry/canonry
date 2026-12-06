@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError, batchItemErrorCode, bucketDuration, notConnectedRefusal, notFound, OutcomeReasonCodes, OutcomeStatuses, providerError, validationError, describeError } from '@canonry/canonry-contracts'
+import { AppError, batchItemErrorCode, bucketDuration, notConnectedRefusal, notFound, OutcomeReasonCodes, OutcomeStatuses, providerError, providerRateLimited, validationError, describeError } from '@canonry/canonry-contracts'
 import type {
   OutcomeReasonCode,
   WordpressBulkMetaEntryResultDto,
@@ -90,7 +90,10 @@ function toAppError(error: WordpressApiError): AppError {
       return validationError(error.message)
     case 'UPSTREAM_ERROR':
     default:
-      return providerError(error.message, { statusCode: error.statusCode })
+      // The site's rate limit carries the shared reason, as Google's and Bing's do.
+      return error.statusCode === 429
+        ? providerRateLimited(error.message, { statusCode: error.statusCode })
+        : providerError(error.message, { statusCode: error.statusCode })
   }
 }
 

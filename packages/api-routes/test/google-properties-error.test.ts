@@ -174,12 +174,30 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
     expect(body.error.details).toMatchObject({ reason: 'gsc-reconnect' })
   })
 
-  it('maps a Google 429 to 429 QUOTA_EXCEEDED (retryable)', async () => {
+  // Google's limit, not the caller's: a 502, so the CLI exits 2 (retry later).
+  // A 429 would read as QUOTA_EXCEEDED, exit 1: the caller's own mistake.
+  it('maps a Google 429 to 502 PROVIDER_ERROR with reason provider-rate-limited', async () => {
     state.listError = new GoogleApiError('Google API rate limit exceeded', 429)
     const res = await getProperties()
-    expect(res.statusCode).toBe(429)
-    const body = res.json() as { error: { code: string } }
-    expect(body.error.code).toBe('QUOTA_EXCEEDED')
+    expect(res.statusCode).toBe(502)
+    const body = res.json() as { error: { code: string; message: string; details?: Record<string, unknown> } }
+    expect(body.error.code).toBe('PROVIDER_ERROR')
+    expect(body.error.details).toEqual({ reason: 'provider-rate-limited', upstreamStatus: 429 })
+    expect(body.error.message).toMatch(/rate-limiting this connection/i)
+  })
+
+  // Google answers some throttles with 403. Read as an access problem, the
+  // operator was told to reconnect an account that works.
+  it('maps a Google 403 rateLimitExceeded to 502 PROVIDER_ERROR, not a reconnect', async () => {
+    state.listError = new GoogleApiError(
+      'GSC API error (403): {"error":{"code":403,"message":"User Rate Limit Exceeded","errors":[{"reason":"rateLimitExceeded"}]}}',
+      403,
+    )
+    const res = await getProperties()
+    expect(res.statusCode).toBe(502)
+    const body = res.json() as { error: { code: string; details?: Record<string, unknown> } }
+    expect(body.error.code).toBe('PROVIDER_ERROR')
+    expect(body.error.details).toEqual({ reason: 'provider-rate-limited', upstreamStatus: 403 })
   })
 
   it('maps a transient Google 5xx to 502 PROVIDER_ERROR (retryable)', async () => {
@@ -187,6 +205,17 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
     const res = await getProperties()
     expect(res.statusCode).toBe(502)
     expect((res.json() as { error: { code: string } }).error.code).toBe('PROVIDER_ERROR')
+  })
+
+  // The reason marks a limit answered below 500. A 5xx is an outage even when
+  // its text mentions a rate limit, so it keeps its upstream status and no reason.
+  it('keeps a 5xx that mentions a rate limit a plain PROVIDER_ERROR, without the reason', async () => {
+    state.listError = new GoogleApiError('GSC API error (503): rate limit exceeded on the backend', 503)
+    const res = await getProperties()
+    expect(res.statusCode).toBe(502)
+    const body = res.json() as { error: { code: string; details?: Record<string, unknown> } }
+    expect(body.error.code).toBe('PROVIDER_ERROR')
+    expect(body.error.details).toEqual({ upstreamStatus: 503 })
   })
 
   it('returns the property list unchanged on success', async () => {
@@ -244,11 +273,13 @@ describe('GET /projects/:name/google/properties — credential refresh failure m
     expect(body.error.details).toMatchObject({ reason: 'gsc-reconnect', upstreamStatus: 400 })
   })
 
-  it('maps an OAuth 429 refresh rate-limit to 429 QUOTA_EXCEEDED (retryable)', async () => {
+  it('maps an OAuth 429 refresh rate-limit to 502 PROVIDER_ERROR with reason provider-rate-limited', async () => {
     state.refreshError = new GoogleAuthError('Google OAuth rate limit exceeded', 429)
     const res = await getProperties()
-    expect(res.statusCode).toBe(429)
-    expect((res.json() as { error: { code: string } }).error.code).toBe('QUOTA_EXCEEDED')
+    expect(res.statusCode).toBe(502)
+    const body = res.json() as { error: { code: string; details?: Record<string, unknown> } }
+    expect(body.error.code).toBe('PROVIDER_ERROR')
+    expect(body.error.details).toEqual({ reason: 'provider-rate-limited', upstreamStatus: 429 })
   })
 
   it('maps a transient OAuth 5xx refresh failure (no statusCode) to 502 PROVIDER_ERROR (retryable)', async () => {

@@ -313,6 +313,36 @@ describe('WordPress routes', () => {
     expect(listPagesSpy).toHaveBeenCalledWith(expect.objectContaining({ projectName: 'test-project' }), 'staging')
   })
 
+  // The site's rate limit passes: the provider's 502 (CLI exit 2), carrying
+  // the same reason as Google's and Bing's.
+  it('reports the site rate-limiting a page listing as a provider rate limit', async () => {
+    const now = new Date().toISOString()
+    connections.set('test-project', {
+      projectName: 'test-project',
+      url: 'https://example.com',
+      username: 'admin',
+      appPassword: 'app-pass',
+      defaultEnv: 'live',
+      createdAt: now,
+      updatedAt: now,
+    })
+    const wordpressModule = await import('@canonry/canonry-integration-wordpress')
+    vi.spyOn(wordpressModule, 'listPages').mockRejectedValue(
+      new WordpressApiError('UPSTREAM_ERROR', 'WordPress API rate limit exceeded', 429),
+    )
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-project/wordpress/pages' })
+
+    expect(res.statusCode).toBe(502)
+    expect(res.json()).toEqual({
+      error: {
+        code: 'PROVIDER_ERROR',
+        message: 'WordPress API rate limit exceeded',
+        details: { reason: 'provider-rate-limited', statusCode: 429 },
+      },
+    })
+  })
+
   it('serializes unsupported SEO meta updates as validation errors', async () => {
     const now = new Date().toISOString()
     connections.set('test-project', {
