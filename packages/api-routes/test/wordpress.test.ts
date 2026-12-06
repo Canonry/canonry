@@ -7,7 +7,7 @@ import Fastify from 'fastify'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClient, migrate, projects } from '@canonry/canonry-db'
 import { WordpressApiError } from '@canonry/canonry-integration-wordpress'
-import { wordpressPageListDtoSchema, wordpressSchemaDeployResultDtoSchema } from '@canonry/canonry-contracts'
+import { wordpressMediaDtoSchema, wordpressPageListDtoSchema, wordpressSchemaDeployResultDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import type { WordpressConnectionStore } from '../src/wordpress.js'
 
@@ -999,5 +999,140 @@ describe('WordPress routes', () => {
     expect(body.results[0].status).toBe('manual')
     expect(body.results[0].manualAssist).toBeDefined()
     expect(body.results[0].manualAssist.manualRequired).toBe(true)
+  })
+
+  it('uploads WordPress media and rejects invalid base64, magic-byte mismatches, and unsupported mime types', async () => {
+    const now = new Date().toISOString()
+    connections.set('test-project', {
+      projectName: 'test-project',
+      url: 'https://example.com',
+      stagingUrl: 'https://staging.example.com',
+      username: 'admin',
+      appPassword: 'app-pass',
+      defaultEnv: 'live',
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+    const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+    const wordpressModule = await import('@canonry/canonry-integration-wordpress')
+    const uploadSpy = vi.spyOn(wordpressModule, 'uploadMedia').mockResolvedValue({
+      id: 777,
+      sourceUrl: 'https://staging.example.com/wp-content/uploads/2026/12/hero.png',
+      mimeType: 'image/png',
+      title: 'Hero Banner',
+      altText: 'Clinic exterior',
+      width: 1200,
+      height: 630,
+    })
+
+    const okRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/wordpress/media',
+      payload: {
+        env: 'staging',
+        filename: 'hero.png',
+        mimeType: 'image/png',
+        dataBase64: pngBytes.toString('base64'),
+        title: 'Hero Banner',
+        altText: 'Clinic exterior',
+      },
+    })
+
+    expect(okRes.statusCode).toBe(200)
+    const okBody = wordpressMediaDtoSchema.parse(okRes.json())
+    expect(okBody).toEqual({
+      id: 777,
+      sourceUrl: 'https://staging.example.com/wp-content/uploads/2026/12/hero.png',
+      mimeType: 'image/png',
+      title: 'Hero Banner',
+      altText: 'Clinic exterior',
+      width: 1200,
+      height: 630,
+    })
+    expect(uploadSpy).toHaveBeenCalledTimes(1)
+    expect(uploadSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ projectName: 'test-project' }),
+      expect.objectContaining({
+        filename: 'hero.png',
+        mimeType: 'image/png',
+        title: 'Hero Banner',
+        altText: 'Clinic exterior',
+      }),
+      'staging',
+    )
+    expect(Buffer.from(uploadSpy.mock.calls[0]![1].data)).toEqual(pngBytes)
+
+    uploadSpy.mockClear()
+
+    // Invalid base64 -> 400
+    const badBase64Res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/wordpress/media',
+      payload: {
+        filename: 'hero.png',
+        mimeType: 'image/png',
+        dataBase64: 'not-valid-base64!!!',
+      },
+    })
+    expect(badBase64Res.statusCode).toBe(400)
+    expect(badBase64Res.json().error.code).toBe('VALIDATION_ERROR')
+
+    // Magic-byte mismatch (JPEG bytes declared as image/png) -> 400
+    const mismatchRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/wordpress/media',
+      payload: {
+        filename: 'hero.png',
+        mimeType: 'image/png',
+        dataBase64: jpegBytes.toString('base64'),
+      },
+    })
+    expect(mismatchRes.statusCode).toBe(400)
+    expect(mismatchRes.json().error.code).toBe('VALIDATION_ERROR')
+
+    // Unsupported mimeType -> 400
+    const unsupportedMimeRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/wordpress/media',
+      payload: {
+        filename: 'icon.svg',
+        mimeType: 'image/svg+xml',
+        dataBase64: Buffer.from('<svg></svg>').toString('base64'),
+      },
+    })
+    expect(unsupportedMimeRes.statusCode).toBe(400)
+    expect(unsupportedMimeRes.json().error.code).toBe('VALIDATION_ERROR')
+
+    // Path traversal filename -> 400
+    const traversalRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/wordpress/media',
+      payload: {
+        filename: '../hero.png',
+        mimeType: 'image/png',
+        dataBase64: pngBytes.toString('base64'),
+      },
+    })
+    expect(traversalRes.statusCode).toBe(400)
+    expect(traversalRes.json().error.code).toBe('VALIDATION_ERROR')
+
+    // Large payload (> 1 MB, proving route bodyLimit exceeds Fastify's 1 MB default) that exceeds 10 MB binary limit -> 400
+    const overLimitBase64 = Buffer.alloc(10 * 1024 * 1024 + 3, 0).toString('base64')
+    const oversizedRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/wordpress/media',
+      payload: {
+        filename: 'huge.png',
+        mimeType: 'image/png',
+        dataBase64: overLimitBase64,
+      },
+    })
+    expect(oversizedRes.statusCode).toBe(400)
+    expect(oversizedRes.json().error.code).toBe('VALIDATION_ERROR')
+    expect(oversizedRes.json().error.message).toContain('10 MB')
+
+    expect(uploadSpy).not.toHaveBeenCalled()
   })
 })

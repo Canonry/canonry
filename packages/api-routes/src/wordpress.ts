@@ -1,5 +1,20 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError, batchItemErrorCode, bucketDuration, notConnectedRefusal, notFound, OutcomeReasonCodes, OutcomeStatuses, providerError, providerRateLimited, validationError, describeError } from '@canonry/canonry-contracts'
+import {
+  AppError,
+  asRecord,
+  batchItemErrorCode,
+  bucketDuration,
+  decodeWordpressMediaBase64,
+  describeError,
+  notConnectedRefusal,
+  notFound,
+  OutcomeReasonCodes,
+  OutcomeStatuses,
+  providerError,
+  providerRateLimited,
+  validateWordpressMediaBytes,
+  validationError,
+} from '@canonry/canonry-contracts'
 import type {
   OutcomeReasonCode,
   WordpressBulkMetaEntryResultDto,
@@ -26,6 +41,7 @@ import {
   runAudit,
   setSeoMeta,
   updatePageBySlug,
+  uploadMedia,
   verifyWordpressConnection,
   WordpressApiError,
 } from '@canonry/canonry-integration-wordpress'
@@ -44,6 +60,8 @@ interface IndexingErrorBody {
   message?: string
   error?: string
 }
+
+const WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT = 16 * 1024 * 1024
 
 export interface WordpressConnectionStore {
   getConnection: (projectName: string) => WordpressConnectionRecord | undefined
@@ -364,6 +382,67 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
     }
     return value
   }
+
+  app.post<{
+    Params: { name: string }
+    Body: unknown
+  }>('/projects/:name/wordpress/media', {
+    bodyLimit: WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT,
+  }, async (request) => {
+    return withWordpressErrorHandling(async () => withFeatureOutcome(app, { feature: 'wordpress', operation: 'publish' }, async (settle) => {
+      const store = requireStore()
+      const project = resolveProject(app.db, request.params.name)
+      const connection = requireConnection(store, project.name, settle)
+      const body = asRecord(request.body)
+      if (!body) {
+        throw validationError('Request body must be a JSON object')
+      }
+      const env = parseEnvInput(body.env)
+      const { filename, mimeType, dataBase64, title, altText } = body
+      if (typeof filename !== 'string' || !filename) {
+        throw validationError('filename is required')
+      }
+      if (typeof mimeType !== 'string' || !mimeType) {
+        throw validationError('mimeType is required')
+      }
+      if (typeof dataBase64 !== 'string' || !dataBase64) {
+        throw validationError('dataBase64 is required')
+      }
+      if (title !== undefined && typeof title !== 'string') {
+        throw validationError('title must be a string')
+      }
+      if (altText !== undefined && typeof altText !== 'string') {
+        throw validationError('altText must be a string')
+      }
+
+      const decoded = decodeWordpressMediaBase64(dataBase64)
+      if (!decoded.ok) {
+        throw validationError(decoded.message)
+      }
+      const validated = validateWordpressMediaBytes(decoded.bytes, { filename, mimeType })
+      if (!validated.ok) {
+        throw validationError(validated.message)
+      }
+
+      const uploaded = await uploadMedia(connection, {
+        filename: validated.filename,
+        mimeType: validated.mimeType,
+        data: decoded.bytes,
+        title,
+        altText,
+      }, env)
+
+      writeAuditLog(app.db, {
+        projectId: project.id,
+        actor: 'api',
+        action: 'wordpress.media-uploaded',
+        entityType: 'wordpress_media',
+        entityId: String(uploaded.id),
+      })
+      settle({ status: OutcomeStatuses.succeeded, counts: { items: 1, bytes: decoded.bytes.byteLength } })
+      return uploaded
+    }, wordpressFailureReason))
+  })
 
   app.post<{
     Params: { name: string }

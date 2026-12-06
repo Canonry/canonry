@@ -6605,6 +6605,37 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'post',
+    path: '/api/v1/projects/{name}/wordpress/media',
+    summary: 'Upload an image to the WordPress media library',
+    tags: ['wordpress'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['filename', 'mimeType', 'dataBase64'],
+            properties: {
+              env: { type: 'string', enum: ['live', 'staging'] },
+              filename: stringSchema,
+              mimeType: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] },
+              dataBase64: stringSchema,
+              title: stringSchema,
+              altText: stringSchema,
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('WordPress media uploaded.', 'WordpressMediaDto'),
+      400: errorResponse('Invalid media upload request.'),
+      404: errorResponse('Project or connection not found.'),
+    },
+  },
+  {
+    method: 'post',
     path: '/api/v1/projects/{name}/wordpress/pages',
     summary: 'Create a WordPress page',
     tags: ['wordpress'],

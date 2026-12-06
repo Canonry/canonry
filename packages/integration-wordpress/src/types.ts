@@ -1,4 +1,4 @@
-import type { BatchItemErrorCode, WordpressEnv } from '@canonry/canonry-contracts'
+import type { BatchItemErrorCode, WordpressEnv, WordpressMediaMimeType } from '@canonry/canonry-contracts'
 
 export interface WordpressConnectionRecord {
   projectName: string
@@ -51,6 +51,26 @@ export interface WordpressRestPage {
   content?: { rendered?: string; raw?: string }
   featured_media?: number
   meta?: Record<string, unknown>
+}
+
+export interface WordpressRestMedia {
+  id?: number
+  source_url?: string
+  mime_type?: string
+  title?: { rendered?: string; raw?: string } | string
+  alt_text?: string
+  media_details?: {
+    width?: number
+    height?: number
+  }
+}
+
+export interface WordpressUploadMediaInput {
+  filename: string
+  mimeType?: WordpressMediaMimeType
+  data: Uint8Array
+  title?: string
+  altText?: string
 }
 
 export class WordpressApiError extends Error {

@@ -263,6 +263,35 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['wordpress', 'upload-media'],
+    usage: 'canonry wordpress upload-media <project> --file <path> [--filename <name>] [--title <title>] [--alt <alt>] [--live|--staging] [--format json]',
+    options: {
+      file: stringOption(),
+      filename: stringOption(),
+      title: stringOption(),
+      alt: stringOption(),
+      ...envOptions,
+    },
+    run: async (input) => {
+      const { wordpressUploadMedia } = await import('../commands/wordpress.js')
+      const usage = 'canonry wordpress upload-media <project> --file <path> [--filename <name>] [--title <title>] [--alt <alt>] [--live|--staging] [--format json]'
+      const project = requireProject(input, 'wordpress.upload-media', usage)
+      const file = requireStringOption(input, 'file', {
+        command: 'wordpress.upload-media',
+        usage,
+        message: '--file is required',
+      })
+      await wordpressUploadMedia(project, {
+        file,
+        filename: getString(input.values, 'filename'),
+        title: getString(input.values, 'title'),
+        alt: getString(input.values, 'alt'),
+        env: resolveEnv(input, 'wordpress.upload-media', usage),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['wordpress', 'set-meta'],
     usage: `${SET_META_USAGE}\n       ${SET_META_FROM_USAGE}`,
     options: {
@@ -524,12 +553,12 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress'],
-    usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+    usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'wordpress',
-        usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'pages', 'page', 'create-page', 'update-page', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
+        usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+        available: ['connect', 'disconnect', 'status', 'pages', 'page', 'create-page', 'update-page', 'upload-media', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
       })
     },
   },
