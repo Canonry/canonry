@@ -51,6 +51,11 @@ const hostedFeedback = {
 }
 
 it('shows each note only to readers who can act on it', () => {
+  const metaAi = { version: '7.140.0', highlights: [expect.objectContaining({ title: 'Track Meta AI through cloro' })] }
+  expect(availableReleaseNotes('7.140.0', operator)[0]).toEqual(metaAi)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.140.0', reader)).not.toContainEqual(metaAi)
+  }
   const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
   expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {

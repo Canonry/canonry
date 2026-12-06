@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.140.0',
+    // Adding an engine to a project needs write authority and a self-hosted provider connection.
+    highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
+      title: 'Track Meta AI through cloro',
+      text: 'With a cloro connection, add the cloro:meta-ai engine to a project to record the answers Meta AI gives a logged-out visitor. A query that Meta AI does not answer stays unmeasured and is not billed.',
+    }],
+  },
+  {
     version: '7.135.0',
     // Every dashboard shows Activity and SEO, hosted and read-only views included.
     highlights: () => [{
