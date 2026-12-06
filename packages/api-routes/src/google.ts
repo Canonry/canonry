@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
   validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
-  forbidden, operationInProgress, quotaExceeded, providerError, escapeLikePattern, AppError,
+  forbidden, operationInProgress, quotaExceeded, providerError, providerRateLimited, isRateLimitError, escapeLikePattern, AppError,
   isSitemapOwnedByProperty,
   effectiveDomains,
   gbpWebsiteHost,
@@ -378,8 +378,9 @@ function parseGscApiDisabled(
  * refreshAccessToken / exchangeCode. Those set `.statusCode` only for the 429
  * rate-limit case; every other failure embeds the status in the message
  * ("Token refresh failed (400): …"). We deliberately do NOT widen `.statusCode`
- * at the throw site: the global error handler (index.ts) forwards any
- * non-AppError's `.statusCode` as the HTTP response, so populating it would flip
+ * at the throw site: the global error handler (`errorResponseFor` in
+ * error-response.ts) forwards a non-AppError's `.statusCode` as the HTTP
+ * response (only a rate limit becomes a 502), so populating it would flip
  * the UNWRAPPED GBP/GSC endpoints from a 500 to a raw upstream 4xx — and a
  * leaked 401 would force a dashboard logout, the very bug this path prevents.
  * Reading it back out here keeps the status confined to the wrapped GSC routes.
@@ -421,8 +422,11 @@ function gscOutcomeFailure(err: unknown): ReturnType<typeof classifyOutcomeError
  *     code 1 (user error). The dashboard renders these inline; it only forces
  *     logout on a genuine canonry 401, never on a FORBIDDEN carrying a provider
  *     message, so a Google permission error no longer boots the operator.
- *   - A transient upstream failure a retry MIGHT fix (rate limit, 5xx) →
- *     `quotaExceeded` (429) / `providerError` (502). Retryable → CLI exit 2.
+ *   - A transient upstream failure a retry MIGHT fix (a rate limit, a 5xx) →
+ *     `providerRateLimited` / `providerError`, both 502 PROVIDER_ERROR.
+ *     Retryable → CLI exit 2. A rate limit is tested before the 403 branch:
+ *     Google answers some (`rateLimitExceeded`, a quota) with 403, and those
+ *     are not an access problem to reconnect for.
  *
  * Crucially this NEVER returns 401: a leaked Google 401 would be
  * indistinguishable from a canonry session expiry and would log the operator
@@ -434,11 +438,14 @@ function gscErrorToAppError(err: unknown, context: string): AppError {
   if (err instanceof AppError) return err
 
   if (err instanceof GoogleApiError) {
-    if (err.status === 429) {
-      return quotaExceeded('Google Search Console API (rate limited; retries exhausted)')
+    const disabled = err.status === 403 ? parseGscApiDisabled(err.message) : null
+    if (!disabled && err.status < 500 && isRateLimitError(err)) {
+      return providerRateLimited(
+        `${context}: Google Search Console is rate-limiting this connection. Try again later.`,
+        { upstreamStatus: err.status },
+      )
     }
     if (err.status === 403) {
-      const disabled = parseGscApiDisabled(err.message)
       if (disabled) {
         const inProject = disabled.projectNumber ? ` (project ${disabled.projectNumber})` : ''
         return forbidden(
@@ -467,7 +474,12 @@ function gscErrorToAppError(err: unknown, context: string): AppError {
     // revoked refresh token) is a non-retryable reconnect signal; a 429 is a
     // rate limit; anything else is treated as a transient upstream error.
     const status = googleAuthErrorStatus(err)
-    if (status === 429) return quotaExceeded('Google OAuth token refresh (rate limited)')
+    if (status === 429) {
+      return providerRateLimited(
+        `${context}: Google is rate-limiting token refreshes for this connection. Try again later.`,
+        { upstreamStatus: 429 },
+      )
+    }
     if (status != null && status >= 400 && status < 500) {
       return forbidden(
         `${context}: the stored Google credentials are no longer valid (token refresh failed). `
@@ -2237,13 +2249,16 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       // means an approved project briefly exceeded its per-minute cap;
       // gbpFetchGet already retries those with exponential backoff per
       // Google's guidance, so seeing one here means the retries exhausted.
+      // The gate stays QUOTA_EXCEEDED (exit 1): waiting does not lift it.
+      // The per-minute cap is a provider throttle that passes (exit 2).
       if (err.quotaLimitValue === 0) {
         return quotaExceeded(
           'Google Business Profile API (0 QPM — access form pending approval). See https://support.google.com/business/contact/api_default',
         )
       }
-      return quotaExceeded(
+      return providerRateLimited(
         `Google Business Profile API rate limit exceeded${err.quotaLimitValue ? ` (${err.quotaLimitValue} QPM cap)` : ''}. Retries exhausted; try again shortly.`,
+        { upstreamStatus: err.status, ...(err.quotaLimitValue ? { quotaLimitValue: err.quotaLimitValue } : {}) },
       )
     }
     if (err.reason === 'API_DISABLED' || err.reason === 'CONSUMER_INVALID') {
