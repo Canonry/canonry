@@ -31,7 +31,7 @@ const OPENAI: ProviderAccountStreak = {
 }
 const CLAUDE: ProviderAccountStreak = { ...OPENAI, code: 'PROVIDER_AUTH' }
 const OPENAI_LINE = 'openai (PROVIDER_BILLING): failed on its account in each of its last 10 runs; called again after 2026-10-08T09:00:00.000Z'
-const FIX_LINE = "Fix the key, access or billing in the provider's console. Saving a new key, model or endpoint (canonry settings provider <name>) retries at once; canonry run 'acme co' --force calls every provider now."
+const FIX_LINE = "Fix the key, access or billing in the provider's console. Saving a new key, model or endpoint (`canonry settings provider <name> --api-key <key>`, or `--model <model>` or `--base-url <url>` in place of the key) retries at once; `canonry run 'acme co' --force` calls every provider now."
 
 const RUN: RunDetailDto = {
   id: 'run-10',

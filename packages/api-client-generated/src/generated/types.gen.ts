@@ -587,6 +587,11 @@ export type SeoOverview = {
         organicKeywords: number | null;
         inTop10: number | null;
         estimatedOrganicTraffic: number | null;
+        top1?: number | null;
+        top2To3?: number | null;
+        top4To10?: number | null;
+        top11To20?: number | null;
+        beyond20?: number | null;
         provenance: {
             provider: 'dataforseo' | 'cloro';
             dataset: string;
@@ -604,6 +609,49 @@ export type SeoOverview = {
     marketRankingCount: number;
     competitorCount: number;
     keywordGapCount: number;
+    rankedKeywordBands?: {
+        top3: number;
+        pos4To10: number;
+        pos11To20: number;
+        pos21Plus: number;
+        unranked: number;
+    };
+    keywordGapCounts?: {
+        missing: number;
+        outranked: number;
+        shared: number;
+    };
+    topRankedKeywords?: Array<{
+        keyword: string;
+        url: string | null;
+        rankOrganic: number | null;
+        searchVolume: number | null;
+        estimatedTraffic: number | null;
+        trackedInAiVisibility: boolean;
+    }>;
+    closeToPage1Keywords?: Array<{
+        keyword: string;
+        url: string | null;
+        rankOrganic: number | null;
+        searchVolume: number | null;
+        estimatedTraffic: number | null;
+        trackedInAiVisibility: boolean;
+    }>;
+    marketRankingSummary?: {
+        depth: number | null;
+        totals: {
+            queries: number;
+            page1: number;
+            ranks11To20: number;
+            ranks21Plus: number;
+            notRanked: number;
+            partlyChecked: number;
+            failed: number;
+            cancelled: number;
+            needsWork: number;
+            rivalAhead: number;
+        };
+    } | null;
 };
 
 export type SeoTrends = {
@@ -864,7 +912,25 @@ export type SeoRankedKeywordList = {
             collectedAt: string;
             sourceUpdatedAt: string | null;
         };
+        trackedInAiVisibility?: boolean;
     }>;
+    bandCounts?: {
+        top3: number;
+        pos4To10: number;
+        pos11To20: number;
+        pos21Plus: number;
+        unranked: number;
+    };
+    pages?: Array<{
+        url: string | null;
+        keywordCount: number;
+        top3Count: number;
+        top10Count: number;
+        bestRank: number | null;
+        totalEstimatedTraffic: number | null;
+        topKeyword: string;
+    }>;
+    totalPages?: number;
 };
 
 export type SeoMarketRankingList = {
@@ -3102,6 +3168,14 @@ export type ApplyPreviewDto = {
         managed: boolean;
         added: Array<string>;
         removed: Array<string>;
+        merged?: Array<{
+            query: string;
+            into: string;
+        }>;
+        respelled?: Array<{
+            from: string;
+            to: string;
+        }>;
         unchangedCount: number;
         snapshotsDetached: number;
     };
@@ -4830,6 +4904,14 @@ export type BingIndexingRequestResponseDto = {
         status: 'success' | 'error';
         submittedAt: string;
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
+        /**
+         * false when the provider never took this URL's request: Canonry held it back (a spent daily allowance, or a throttle cooldown on the account) or the provider turned it away as a rate limit, which it does before acting. Asking for that URL again cannot submit it twice. true on success, on a refusal, and on any failure the provider may have acted on (an upstream 5xx, no answer, or an unusable answer).
+         */
+        sent: boolean;
     }>;
     quota?: {
         dailyQuota: number;
@@ -8916,6 +8998,10 @@ export type GscSubmitSitemapsResponseDto = {
         status: 'accepted' | 'error';
         submittedAt?: string;
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
 };
 
@@ -9835,6 +9921,14 @@ export type IndexingRequestResponseDto = {
         notifiedAt: string;
         status: 'success' | 'error';
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
+        /**
+         * false when the provider never took this URL's request: Canonry held it back (a spent daily allowance, or a throttle cooldown on the account) or the provider turned it away as a rate limit, which it does before acting. Asking for that URL again cannot submit it twice. true on success, on a refusal, and on any failure the provider may have acted on (an upstream 5xx, no answer, or an unusable answer).
+         */
+        sent: boolean;
     }>;
 };
 
@@ -20429,6 +20523,7 @@ export type WordpressDiffDto = {
         link?: string | null;
         env: 'live' | 'staging';
         content: string;
+        featuredMedia?: number | null;
         seo: {
             title: string | null;
             description: string | null;
@@ -20454,6 +20549,7 @@ export type WordpressDiffDto = {
         link?: string | null;
         env: 'live' | 'staging';
         content: string;
+        featuredMedia?: number | null;
         seo: {
             title: string | null;
             description: string | null;
@@ -20515,6 +20611,7 @@ export type WordpressPageDetailDto = {
     link?: string | null;
     env: 'live' | 'staging';
     content: string;
+    featuredMedia?: number | null;
     seo: {
         title: string | null;
         description: string | null;
@@ -20563,6 +20660,10 @@ export type WordpressSchemaDeployResultDto = {
             nextSteps: Array<string>;
         };
         error?: string;
+        /**
+         * Set on every page not deployed: FORBIDDEN when WordPress stripped the schema (the user lacks unfiltered_html) or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write (the CLI exits 1); PROVIDER_ERROR when WordPress was rate limited, failed (5xx) or did not answer (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
 };
 
@@ -21256,6 +21357,22 @@ export type GetApiV1ProjectsByNameSeoRankedKeywordsData = {
          * Evidence page offset.
          */
         offset?: number;
+        /**
+         * Only rows whose search term or ranking URL contains this text, ignoring case.
+         */
+        q?: string;
+        /**
+         * Only rows in this organic position band.
+         */
+        band?: 'top-3' | '4-10' | '11-20' | '21-plus';
+        /**
+         * Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.
+         */
+        sort?: 'keyword' | '-keyword' | 'rank' | '-rank' | 'volume' | '-volume' | 'traffic' | '-traffic' | 'difficulty' | '-difficulty';
+        /**
+         * Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.
+         */
+        includePages?: boolean;
     };
     url: '/api/v1/projects/{name}/seo/ranked-keywords';
 };
@@ -21378,6 +21495,10 @@ export type GetApiV1ProjectsByNameSeoKeywordGapsData = {
          * shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.
          */
         kind?: 'shared' | 'missing' | 'outranked';
+        /**
+         * Only rows whose search term or comparison competitor domain contains this text, ignoring case.
+         */
+        q?: string;
         /**
          * Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.
          */
@@ -26456,6 +26577,10 @@ export type PostApiV1ProjectsByNameQueriesGenerateData = {
 
 export type PostApiV1ProjectsByNameQueriesGenerateErrors = {
     /**
+     * Invalid request, an unknown provider, or a provider that is not configured. The message names the command that adds one.
+     */
+    400: ErrorEnvelope;
+    /**
      * Query generation is not available.
      */
     501: ErrorEnvelope;
@@ -28988,6 +29113,10 @@ export type PostApiV1SnapshotErrors = {
      * Snapshot reporting is not supported.
      */
     501: ErrorEnvelope;
+    /**
+     * No answer provider that runs snapshots is configured. The message names the command that adds one.
+     */
+    503: ErrorEnvelope;
 };
 
 export type PostApiV1SnapshotError = PostApiV1SnapshotErrors[keyof PostApiV1SnapshotErrors];
@@ -29749,7 +29878,7 @@ export type PostApiV1CdpScreenshotData = {
 
 export type PostApiV1CdpScreenshotErrors = {
     /**
-     * Invalid CDP screenshot request.
+     * Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.
      */
     400: ErrorEnvelope;
     /**
@@ -34488,6 +34617,10 @@ export type PostApiV1ProjectsByNameBingInspectUrlErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * Bing throttled the inspection or failed on its own side; it may pass on a retry.
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameBingInspectUrlError = PostApiV1ProjectsByNameBingInspectUrlErrors[keyof PostApiV1ProjectsByNameBingInspectUrlErrors];
@@ -35630,6 +35763,7 @@ export type PostApiV1ProjectsByNameWordpressPagesData = {
         slug: string;
         content: string;
         status?: string;
+        featuredMedia?: number;
         env?: 'live' | 'staging';
     };
     path: {
@@ -35714,6 +35848,7 @@ export type PutApiV1ProjectsByNameWordpressPageData = {
         slug?: string;
         content?: string;
         status?: string;
+        featuredMedia?: number;
         env?: 'live' | 'staging';
     };
     path: {
@@ -37185,9 +37320,9 @@ export type GetApiV1ProjectsByNameTrafficAnalyticsData = {
     };
     query?: {
         /**
-         * Window in days: 7, 14, 30 or 90. Defaults to 30. Selects stored evidence only.
+         * Window in days: 7, 14, 30, 90 or 180. Defaults to 30. Selects stored evidence only.
          */
-        period?: 7 | 14 | 30 | 90;
+        period?: 7 | 14 | 30 | 90 | 180;
     };
     url: '/api/v1/projects/{name}/traffic/analytics';
 };

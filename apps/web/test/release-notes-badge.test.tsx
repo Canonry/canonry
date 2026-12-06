@@ -83,3 +83,45 @@ it('shows the feedback note’s command on its own line, and leaves it out for v
   expect(within(open()).queryByRole('heading', { name: 'Send feedback from your agent' })).toBeNull()
   expect(within(open()).getByRole('link', { name: 'Join our Discord' })).toBeTruthy()
 })
+
+it('supports browsing all releases, searching across earlier notes, rendering bullets, and linking to GitHub releases when allowed', () => {
+  const view = render(<ReleaseNotesBadge {...props} build={{ version: '7.135.0' }} />)
+  fireEvent.click(screen.getByRole('button', { name: unread }))
+  const notes = within(open())
+
+  // First visit opens on the latest release with its scannable bullets and GitHub changelog link.
+  expect(notes.getByText('v7.135.0')).toBeTruthy()
+  expect(notes.getByRole('heading', { name: 'Activity: sticky date bar and Landing pages' })).toBeTruthy()
+  expect(notes.getAllByRole('listitem')).toHaveLength(6)
+  expect(notes.queryByText('v7.128.0')).toBeNull()
+
+  const changelog = notes.getByRole<HTMLAnchorElement>('link', { name: 'Full changelog on GitHub' })
+  expect(changelog.href).toBe('https://github.com/Canonry/canonry/releases')
+  expect(changelog.target).toBe('_blank')
+  expect(changelog.relList.contains('noopener')).toBe(true)
+
+  // Expanding to All lists earlier releases in the scrollable history.
+  fireEvent.click(notes.getByRole('button', { name: 'All (6)' }))
+  expect(notes.getByText('v7.128.0')).toBeTruthy()
+  expect(notes.getByText('v7.117.0')).toBeTruthy()
+
+  // Searching filters across all available releases and resets cleanly on Clear search.
+  const search = notes.getByRole('searchbox', { name: 'Search release notes' })
+  fireEvent.change(search, { target: { value: 'canonry serve' } })
+  expect(notes.getByText('v7.128.0')).toBeTruthy()
+  expect(notes.queryByText('v7.135.0')).toBeNull()
+
+  fireEvent.change(search, { target: { value: 'nonexistent-query-xyz' } })
+  expect(notes.getByText('No updates match “nonexistent-query-xyz”.')).toBeTruthy()
+  fireEvent.click(notes.getByRole('button', { name: 'Reset search', exact: true }))
+  expect(notes.getByText('v7.135.0')).toBeTruthy()
+
+  // Hosted / whatsNewOnly dashboards omit version labels and the GitHub changelog link.
+  view.unmount()
+  localStorage.clear()
+  render(<ReleaseNotesBadge {...props} whatsNewOnly build={{ version: '7.135.0' }} />)
+  fireEvent.click(screen.getByRole('button', { name: unread }))
+  const hosted = within(open())
+  expect(hosted.queryByRole('link', { name: 'Full changelog on GitHub' })).toBeNull()
+  expect(hosted.queryByText(/v7\.135\.0/)).toBeNull()
+})

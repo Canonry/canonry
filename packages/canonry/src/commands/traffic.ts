@@ -15,7 +15,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
 } from '@canonry/canonry-contracts'
-import { AgentTrustLevels, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter } from '@canonry/canonry-contracts'
+import { AgentTrustLevels, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import { getCloudflareTrafficConnectionBySourceId } from '../cloudflare-traffic-config.js'
 import {
@@ -29,7 +29,7 @@ import {
 } from '../cloudflare-worker-deploy.js'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { loadConfigRaw } from '../config.js'
 
 export const DEFAULT_CLOUDFLARE_QUEUE_RETENTION_SECONDS = 345_600
@@ -46,6 +46,18 @@ function configString(value: unknown, fallback = '(unset)'): string {
 
 function errorMessage(error: unknown): string {
   return describeError(error)
+}
+
+/** Every traffic command that acts on one connected source refuses the same way without `--source`. */
+function requireTrafficSource(project: string, source: string | undefined): asserts source is string {
+  if (!source) {
+    throw new CliError({
+      code: 'TRAFFIC_SOURCE_REQUIRED',
+      message: '--source <id> is required',
+      displayMessage: `Error: --source <id> is required. List this project's sources with \`canonry traffic sources ${shellQuote(project)}\`.`,
+      details: { project },
+    })
+  }
 }
 
 function requireCloudflareQueueOption(
@@ -360,7 +372,7 @@ export async function trafficConnectCloudflare(project: string, opts: {
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(summary, null, 2))
+    printJson(summary)
     return
   }
 
@@ -400,20 +412,21 @@ export async function trafficConnectCloudflare(project: string, opts: {
 }
 
 export async function trafficActivate(project: string, opts: {
-  sourceId: string
+  sourceId?: string
   format?: string
 }, deps: {
   client?: {
     trafficActivate: (project: string, sourceId: string) => Promise<TrafficSourceDto>
   }
 } = {}): Promise<void> {
+  requireTrafficSource(project, opts.sourceId)
   const client = deps.client ?? getClient() as {
     trafficActivate: (project: string, sourceId: string) => Promise<TrafficSourceDto>
   }
   const source = await client.trafficActivate(project, opts.sourceId)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(source, null, 2))
+    printJson(source)
     return
   }
 
@@ -431,8 +444,8 @@ export async function trafficActivate(project: string, opts: {
 }
 
 export async function trafficConnectWordpress(project: string, opts: {
-  url: string
-  username: string
+  url?: string
+  username?: string
   /** Inline Application Password value. Mutually exclusive with `appPasswordFile`. */
   appPassword?: string
   /** Path to a file containing the Application Password. Preferred — keeps the secret out of shell history. */
@@ -506,7 +519,7 @@ export async function trafficConnectWordpress(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -521,7 +534,7 @@ export async function trafficConnectWordpress(project: string, opts: {
 }
 
 export async function trafficConnectCloudRun(project: string, opts: {
-  gcpProject: string
+  gcpProject?: string
   service?: string
   location?: string
   serviceAccountKey?: string
@@ -564,7 +577,7 @@ export async function trafficConnectCloudRun(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -580,8 +593,8 @@ export async function trafficConnectCloudRun(project: string, opts: {
 }
 
 export async function trafficConnectVercel(project: string, opts: {
-  projectId: string
-  teamId: string
+  projectId?: string
+  teamId?: string
   /** Inline Vercel personal access token value. Mutually exclusive with `tokenFile`. */
   token?: string
   /** Path to a file containing the Vercel personal access token. Preferred: keeps the secret out of shell history. */
@@ -659,7 +672,7 @@ export async function trafficConnectVercel(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -675,20 +688,13 @@ export async function trafficConnectVercel(project: string, opts: {
 }
 
 export async function trafficBackfill(project: string, opts: {
-  source: string
+  source?: string
   days?: number
   wait?: boolean
   pollIntervalMs?: number
   format?: string
 }): Promise<void> {
-  if (!opts.source) {
-    throw new CliError({
-      code: 'TRAFFIC_SOURCE_REQUIRED',
-      message: '--source <id> is required',
-      displayMessage: 'Error: --source <id> is required (run `canonry traffic sources` to list connected sources)',
-      details: { project },
-    })
-  }
+  requireTrafficSource(project, opts.source)
 
   const client = getClient()
   const submitted: TrafficBackfillResponse = await client.trafficBackfill(project, opts.source, {
@@ -697,7 +703,7 @@ export async function trafficBackfill(project: string, opts: {
 
   if (!opts.wait) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(submitted, null, 2))
+      printJson(submitted)
       return
     }
     console.log(`Backfill submitted for "${project}" (source ${opts.source}).`)
@@ -706,7 +712,7 @@ export async function trafficBackfill(project: string, opts: {
     console.log(`  Days applied:  ${submitted.daysApplied} (requested ${submitted.daysRequested})`)
     console.log(`  Status:        ${submitted.status}`)
     console.log('')
-    console.log(`Poll: canonry runs get ${submitted.runId}`)
+    console.log(`Poll: canonry run show ${submitted.runId}`)
     return
   }
 
@@ -728,13 +734,13 @@ export async function trafficBackfill(project: string, opts: {
     throw new CliError({
       code: 'TRAFFIC_BACKFILL_TIMEOUT',
       message: `Backfill did not complete within 5 minutes (run ${submitted.runId} still running)`,
-      displayMessage: `Error: backfill run ${submitted.runId} did not finish within 5 minutes — check status with "canonry runs get ${submitted.runId}"`,
+      displayMessage: `Error: backfill run ${submitted.runId} did not finish within 5 minutes — check status with "canonry run show ${submitted.runId}"`,
       details: { project, runId: submitted.runId },
     })
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ ...submitted, finalStatus: final.status, finalRun: final }, null, 2))
+    printJson({ ...submitted, finalStatus: final.status, finalRun: final })
     return
   }
 
@@ -760,18 +766,11 @@ export async function trafficBackfill(project: string, opts: {
 }
 
 export async function trafficSync(project: string, opts: {
-  source: string
+  source?: string
   sinceMinutes?: number
   format?: string
 }): Promise<void> {
-  if (!opts.source) {
-    throw new CliError({
-      code: 'TRAFFIC_SOURCE_REQUIRED',
-      message: '--source <id> is required',
-      displayMessage: 'Error: --source <id> is required (run `canonry traffic connect cloud-run` first if you have not connected a source)',
-      details: { project },
-    })
-  }
+  requireTrafficSource(project, opts.source)
 
   const client = getClient()
   const result: TrafficSyncResponse = await client.trafficSync(project, opts.source, {
@@ -779,7 +778,7 @@ export async function trafficSync(project: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -845,9 +844,10 @@ export function describeQueueDrain(drain: CloudflareQueueDrainSummary): string {
  * recorded in between. For WordPress, this is the only way to clear one.
  */
 export async function trafficDeclareGap(project: string, opts: {
-  source: string
+  source?: string
   format?: string
 }): Promise<void> {
+  requireTrafficSource(project, opts.source)
   const client = getClient()
   const { sources } = await client.trafficListSources(project)
   const source = sources.find(entry => entry.id === opts.source)
@@ -871,7 +871,7 @@ export async function trafficDeclareGap(project: string, opts: {
   const updated = await client.trafficDeclareGap(project, opts.source, source.skippedThroughAt)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(updated, null, 2))
+    printJson(updated)
     return
   }
 
@@ -880,18 +880,11 @@ export async function trafficDeclareGap(project: string, opts: {
 }
 
 export async function trafficReset(project: string, opts: {
-  source: string
+  source?: string
   advanceToNow?: boolean
   format?: string
 }): Promise<void> {
-  if (!opts.source) {
-    throw new CliError({
-      code: 'TRAFFIC_SOURCE_REQUIRED',
-      message: '--source <id> is required',
-      displayMessage: 'Error: --source <id> is required (run `canonry traffic sources` to list connected sources)',
-      details: { project },
-    })
-  }
+  requireTrafficSource(project, opts.source)
   if (!opts.advanceToNow) {
     throw new CliError({
       code: 'TRAFFIC_RESET_REQUIRES_FLAG',
@@ -906,7 +899,7 @@ export async function trafficReset(project: string, opts: {
   const updated = await client.trafficReset(project, opts.source)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(updated, null, 2))
+    printJson(updated)
     return
   }
 
@@ -937,7 +930,7 @@ export async function trafficSources(project: string, opts: { format?: string })
   const result: TrafficSourceListResponse = await client.trafficListSources(project)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     // One self-contained source per line; `project` is prepended so a line
@@ -964,11 +957,11 @@ export async function trafficAnalytics(project: string, opts: { period?: string 
   try {
     period = parseTrafficAnalyticsPeriod(opts.period)
   } catch (error) {
-    throw usageError(`Error: ${describeError(error)}\n\nUsage: canonry traffic analytics <project> [--period 7|14|30|90] [--format json]`)
+    throw usageError(`Error: ${describeError(error)}\n\nUsage: canonry traffic analytics <project> [--window ${WINDOW_SETS.trafficAnalytics.join('|')}] [--format json]`)
   }
   const result = await createApiClient().getTrafficAnalytics(project, period)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   const activity = result.activity
@@ -1015,7 +1008,7 @@ export async function trafficStatus(project: string, opts: { format?: string }):
   const details = result.sources
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     // One self-contained per-source status (totals24h + latestRun) per line;
@@ -1122,7 +1115,7 @@ export async function trafficSamples(project: string, opts: Omit<TrafficSamplesQ
   const result = await createApiClient().trafficListSamples(project, parsed.data)
   if (isMachineFormat(format)) {
     if (format === 'jsonl') emitJsonl(result.samples.map(sample => ({ project, windowStart: result.windowStart, windowEnd: result.windowEnd, ...sample })))
-    else console.log(JSON.stringify(result, null, 2))
+    else printJson(result)
     return
   }
   console.log(`Stored traffic samples for "${project}": ${result.samples.length} of ${result.totalRows} matching sample rows. Sampled tail, not visits; use traffic events for totals.`)
@@ -1159,7 +1152,7 @@ export async function trafficUnrecognized(project: string, opts: TrafficUnrecogn
   const result = await createApiClient().trafficUnrecognizedAgents(project, parsed.data)
   if (isMachineFormat(format)) {
     if (format === 'jsonl') emitJsonl(result.agents.map(agent => ({ project, windowStart: result.windowStart, windowEnd: result.windowEnd, ...agent })))
-    else console.log(JSON.stringify(result, null, 2))
+    else printJson(result)
     return
   }
   if (result.agents.length === 0) {
@@ -1245,7 +1238,7 @@ export async function trafficEvents(project: string, opts: {
   const result: TrafficEventsResponse = await client.trafficListEvents(project, params)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     // One self-contained record per line. Each row loses the envelope's window
@@ -1320,7 +1313,7 @@ export async function trafficReferralAssessment(project: string, options: Partia
   const parsed = referralAssessmentQuerySchema.safeParse(query)
   if (!parsed.success) throw new CliError({ code: 'TRAFFIC_INVALID_ASSESSMENT', message: formatValidationIssues(parsed.error.issues) })
   const result = await createApiClient().trafficReferralAssessment(project, parsed.data)
-  if (isMachineFormat(format)) { console.log(JSON.stringify(result, null, 2)); return }
+  if (isMachineFormat(format)) { printJson(result); return }
   console.log(`AI referral assessment for "${project}" · ${result.window.startDate} to ${result.window.endDate} UTC`)
   console.log(`  Raw stored hits: ${result.totals.raw.total}`)
   console.log(`  Countable stored hits: ${result.totals.countable.total}`)

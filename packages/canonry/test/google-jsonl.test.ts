@@ -348,17 +348,17 @@ describe('google jsonl output', () => {
       summary: { total: 2, accepted: 1, failed: 1 },
       results: [
         { sitemapUrl: 'https://x/sitemap.xml', status: 'accepted', submittedAt: '2026-07-27T00:00:00.000Z' },
-        { sitemapUrl: 'https://x/bad.xml', status: 'error', error: 'Google rejected the sitemap' },
+        { sitemapUrl: 'https://x/bad.xml', status: 'error', error: 'Google rejected the sitemap', code: 'VALIDATION_ERROR' },
       ],
     }
 
-    it('deduplicates explicit URLs and preserves the full response as JSON', async () => {
+    it('deduplicates explicit URLs and preserves the full response as JSON before reporting the failed sitemap', async () => {
       mockGscSubmitSitemaps.mockResolvedValue(submission)
       const cap = captureLog(() => googleSubmitSitemaps(PROJECT, {
         sitemapUrls: ['https://x/sitemap.xml', 'https://x/sitemap.xml'],
         format: 'json',
       }))
-      await cap.run
+      await expect(cap.run).rejects.toMatchObject({ code: 'GOOGLE_SUBMIT_SITEMAP_INCOMPLETE', exitCode: 1 })
       expect(mockGscSubmitSitemaps).toHaveBeenCalledWith(PROJECT, { sitemapUrls: ['https://x/sitemap.xml'] })
       expect(JSON.parse(cap.text())).toEqual(submission)
     })
@@ -474,11 +474,12 @@ describe('google jsonl output', () => {
       })
     })
 
-    it('emits one project-tagged result per line for jsonl', async () => {
+    it('emits one project-tagged result per line for jsonl, each failed one with its code', async () => {
       mockGscSubmitSitemaps.mockResolvedValue(submission)
       const cap = captureStdout(() => googleSubmitSitemaps(PROJECT, { sitemapUrls: ['https://x/sitemap.xml'], format: 'jsonl' }))
-      await cap.run
+      await expect(cap.run).rejects.toMatchObject({ code: 'GOOGLE_SUBMIT_SITEMAP_INCOMPLETE', exitCode: 1 })
       expect(cap.lines().map((line) => JSON.parse(line))).toEqual(submission.results.map((result) => ({ project: PROJECT, ...result })))
+      expect(JSON.parse(cap.lines()[1]!)).toMatchObject({ sitemapUrl: 'https://x/bad.xml', code: 'VALIDATION_ERROR' })
     })
 
     it('makes refetch and indexing expectations explicit in human output', async () => {

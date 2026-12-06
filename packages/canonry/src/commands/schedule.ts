@@ -2,14 +2,14 @@ import { schedulePreviewRequestSchema, formatZonedTimestamp, type SchedulePrevie
 import type { ScheduleDto, SiteAuditScheduleChecks } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 export async function previewSchedule(project: string, timing: Partial<SchedulePreviewRequest>, format?: string): Promise<void> {
   const parsed = schedulePreviewRequestSchema.safeParse(timing)
   if (!parsed.success) throw usageError('Invalid schedule timing', { message: parsed.error.issues.map(issue => issue.message).join('; ') })
   const preview = await getClient().previewSchedule(project, parsed.data)
   if (format === 'jsonl') { emitJsonl([preview]); return }
-  if (format === 'json') { console.log(JSON.stringify(preview, null, 2)); return }
+  if (format === 'json') { printJson(preview); return }
   console.log(`Next run: ${preview.nextRunAt ? formatZonedTimestamp(preview.nextRunAt, preview.timezone) : 'No future occurrence'}`)
   console.log('Preview only. No schedule was saved or enabled.')
 }
@@ -17,7 +17,7 @@ export async function previewSchedule(project: string, timing: Partial<ScheduleP
 export async function listSchedules(project: string, format?: string): Promise<void> {
   const schedules = await getClient().listSchedules(project)
   if (format === 'jsonl') { emitJsonl(schedules); return }
-  if (format === 'json') { console.log(JSON.stringify(schedules, null, 2)); return }
+  if (format === 'json') { printJson(schedules); return }
   if (!schedules.length) console.log(`No schedules configured for "${project}"`)
   for (const schedule of schedules) printSchedule(schedule)
 }
@@ -106,7 +106,7 @@ export async function setSchedule(project: string, opts: {
 
   const result: ScheduleDto = await client.putSchedule(project, body)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`Schedule set for "${project}" (kind: ${result.kind}):`)
@@ -118,7 +118,7 @@ export async function showSchedule(project: string, format?: string, kind?: stri
   const result: ScheduleDto = await client.getSchedule(project, kind)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -137,7 +137,7 @@ export async function enableSchedule(project: string, format?: string, kind?: st
 
   const result: ScheduleDto = await client.putSchedule(project, body)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`Schedule enabled for "${project}" (kind: ${result.kind})`)
@@ -155,7 +155,7 @@ export async function disableSchedule(project: string, format?: string, kind?: s
 
   const result: ScheduleDto = await client.putSchedule(project, body)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   console.log(`Schedule disabled for "${project}" (kind: ${result.kind})`)
@@ -166,7 +166,7 @@ export async function removeSchedule(project: string, format?: string, kind?: st
   await client.deleteSchedule(project, kind)
   const resolvedKind = kind ?? 'answer-visibility'
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, kind: resolvedKind, removed: true }, null, 2))
+    printJson({ project, kind: resolvedKind, removed: true })
     return
   }
   console.log(`Schedule removed for "${project}" (kind: ${resolvedKind})`)

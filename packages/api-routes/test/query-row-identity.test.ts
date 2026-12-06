@@ -204,9 +204,10 @@ describe('query row identity — PUT /projects/:name/queries (replace)', () => {
 describe('query row identity — pre-existing case-variant duplicate rows', () => {
   // The DB uniqueness is on the RAW text, so `Best AEO Agency` and
   // `best aeo agency` can coexist as rows from historical writes. A replace
-  // must collapse them onto ONE row without losing either row's snapshots
-  // (reparent, not detach) and without tripping UNIQUE(project_id, query)
-  // when the kept row is renamed onto the duplicate's exact raw text.
+  // must collapse them onto ONE row, the earliest stored as the startup
+  // merge keeps, without losing either row's snapshots (reparent, not
+  // detach) and without tripping UNIQUE(project_id, query) when the kept
+  // row is renamed onto the duplicate's exact raw text.
   function seedDuplicatePair(db: ReturnType<typeof createClient>) {
     const projectId = crypto.randomUUID()
     const now = new Date().toISOString()
@@ -216,8 +217,8 @@ describe('query row identity — pre-existing case-variant duplicate rows', () =
     }).run()
     const canonicalId = crypto.randomUUID()
     const duplicateId = crypto.randomUUID()
-    db.insert(queries).values({ id: canonicalId, projectId, query: 'Best AEO Agency', createdAt: now }).run()
-    db.insert(queries).values({ id: duplicateId, projectId, query: 'best aeo agency', createdAt: now }).run()
+    db.insert(queries).values({ id: canonicalId, projectId, query: 'Best AEO Agency', createdAt: '2026-01-01T00:00:00.000Z' }).run()
+    db.insert(queries).values({ id: duplicateId, projectId, query: 'best aeo agency', createdAt: '2026-01-02T00:00:00.000Z' }).run()
     const canonicalSnap = seedSnapshot(db, projectId, canonicalId, 'Best AEO Agency')
     const duplicateSnap = seedSnapshot(db, projectId, duplicateId, 'best aeo agency')
     return { projectId, canonicalId, duplicateId, canonicalSnap, duplicateSnap }

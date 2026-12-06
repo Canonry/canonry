@@ -6,13 +6,15 @@ import type {
   IndexingRequestResultDto,
 } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
+import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
-import { formatPercent } from '@canonry/canonry-contracts'
+import { emitJsonl, printJson } from '../cli-output.js'
+import { formatPercent, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
   resolveDiscoveredGscSitemapUrls,
+  sitemapSubmissionIncomplete,
   submitGscSitemapBatches,
 } from '../gsc-sitemap-submission.js'
 
@@ -89,12 +91,12 @@ export async function googleConnect(project: string, opts: { type: string; publi
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       type: opts.type,
       authUrl,
       redirectUri: redirectUri ?? null,
-    }, null, 2))
+    })
     return
   }
 
@@ -127,7 +129,7 @@ export async function googleDisconnect(project: string, opts: { type: string; fo
   await client.googleDisconnect(project, opts.type)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ project, type: opts.type, disconnected: true }, null, 2))
+    printJson({ project, type: opts.type, disconnected: true })
     return
   }
 
@@ -145,7 +147,7 @@ export async function googleStatus(project: string, format?: string): Promise<vo
   }>
 
   if (format === 'json') {
-    console.log(JSON.stringify({ connections }, null, 2))
+    printJson({ connections })
     return
   } else if (format === 'jsonl') {
     emitJsonl(connections.map((conn) => ({ project, ...conn })))
@@ -175,7 +177,7 @@ export async function googleProperties(project: string, format?: string): Promis
   const { sites } = await client.googleProperties(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify({ sites }, null, 2))
+    printJson({ sites })
     return
   } else if (format === 'jsonl') {
     emitJsonl(sites.map((site) => ({ project, ...site })))
@@ -202,7 +204,7 @@ export async function googleSetProperty(project: string, propertyUrl: string, fo
   await client.googleSetProperty(project, 'gsc', propertyUrl)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, type: 'gsc', propertyUrl }, null, 2))
+    printJson({ project, type: 'gsc', propertyUrl })
     return
   }
 
@@ -224,7 +226,7 @@ export async function googleSync(project: string, opts: {
   }
 
   if (!opts.wait && isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -247,7 +249,7 @@ export async function googleSync(project: string, opts: {
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({ ...run, status: current.status }, null, 2))
+      printJson({ ...run, status: current.status })
       return
     }
 
@@ -270,7 +272,7 @@ export async function googlePerformanceDaily(project: string, opts: {
   const data = await client.gscPerformanceDaily(project, Object.keys(params).length > 0 ? params : undefined)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     // Carry the envelope's window onto every record — a bare daily row cannot
@@ -280,7 +282,7 @@ export async function googlePerformanceDaily(project: string, opts: {
   }
 
   if (data.daily.length === 0) {
-    console.log('No GSC data found in this window. Run "canonry google sync" first.')
+    console.log(`No GSC data found in this window. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -421,7 +423,7 @@ export async function googleTopPages(project: string, opts: {
   const data = await client.gscTopPages(project, Object.keys(params).length > 0 ? params : undefined)
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(data.rows.map((row) => ({ project, ...row })))
@@ -429,7 +431,7 @@ export async function googleTopPages(project: string, opts: {
   }
 
   if (data.rows.length === 0) {
-    console.log('No GSC page data found in this window. Run "canonry google sync" first.')
+    console.log(`No GSC page data found in this window. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -456,7 +458,7 @@ export async function googleTopPages(project: string, opts: {
     console.log('  Google withholds rare queries and repeats an impression per page.')
   } else {
     console.log('Property total: not available for this window.')
-    console.log('  Adding up the page rows would not give it. Run "canonry google sync" to fetch it.')
+    console.log(`  Adding up the page rows would not give it. Run "canonry google sync ${shellQuote(project)}" to fetch it.`)
   }
 }
 
@@ -480,7 +482,7 @@ export async function googleQueryTotals(project: string, opts: {
   const { rows, totalMatching, truncated, window } = data
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, window, ...row })))
@@ -496,7 +498,7 @@ export async function googleQueryTotals(project: string, opts: {
       )
       return
     }
-    console.log('No GSC query data found in this window. Run "canonry google sync" first.')
+    console.log(`No GSC query data found in this window. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -524,10 +526,10 @@ export async function googleQueryTotals(project: string, opts: {
   if (showSource) {
     console.log('  Rows marked page-summed or mixed use the legacy page table for some days. Their impressions')
     console.log('  over-count, because one search showing several of your pages was stored once per page.')
-    console.log('  Run "canonry google sync" over the window to replace them with Google\'s per-query totals.')
+    console.log(`  Run "canonry google sync ${shellQuote(project)}" over the window to replace them with Google's per-query totals.`)
   }
   console.log('  These are the queries Google names. Google leaves rare queries out, so the rows do not add up')
-  console.log('  to the property total. Use "canonry google performance-daily" for that.')
+  console.log(`  to the property total. Use "canonry google performance-daily ${shellQuote(project)}" for that.`)
 }
 
 export async function googlePerformance(project: string, opts: {
@@ -570,7 +572,7 @@ export async function googlePerformance(project: string, opts: {
   const { rows, totalMatching, truncated, latestAvailableDate } = data
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -595,7 +597,7 @@ export async function googlePerformance(project: string, opts: {
       )
       return
     }
-    console.log('No GSC data found. Run "canonry google sync" first.')
+    console.log(`No GSC data found. Run "canonry google sync ${shellQuote(project)}" first.`)
     return
   }
 
@@ -636,7 +638,7 @@ export async function googleInspect(project: string, url: string, format?: strin
   }
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -668,7 +670,7 @@ export async function googleInspections(project: string, opts: { url?: string; f
   }>
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -697,7 +699,7 @@ export async function googleCoverage(project: string, format?: string): Promise<
   const result = await client.gscCoverage(project)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -756,7 +758,7 @@ export async function googleSetSitemap(project: string, sitemapUrl: string, form
   await client.googleSetSitemap(project, 'gsc', sitemapUrl)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, type: 'gsc', sitemapUrl }, null, 2))
+    printJson({ project, type: 'gsc', sitemapUrl })
     return
   }
 
@@ -777,7 +779,7 @@ export async function googleListSitemaps(project: string, opts: { format?: strin
   }
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(result.sitemaps.map((s) => ({ project, ...s })))
@@ -873,12 +875,16 @@ export async function googleSubmitSitemaps(project: string, opts: GscSitemapSubm
       ? (completedBatches, totalBatches) => process.stderr.write(`Submitted sitemap batch ${completedBatches}/${totalBatches}\n`)
       : undefined,
   })
+  // Printed first, so the accepted sitemaps are on record either way.
+  const incomplete = sitemapSubmissionIncomplete(project, result)
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
+    if (incomplete) throw incomplete
     return
   }
   if (opts.format === 'jsonl') {
     emitJsonl(result.results.map((entry) => ({ project, ...entry })))
+    if (incomplete) throw incomplete
     return
   }
 
@@ -888,11 +894,13 @@ export async function googleSubmitSitemaps(project: string, opts: GscSitemapSubm
       if (entry.submittedAt) console.log(`  Submitted at: ${entry.submittedAt}`)
     } else {
       console.error(`Failed to submit sitemap: ${entry.sitemapUrl}`)
+      console.error(`  Code: ${failedItemOutcome(entry.code, entry.error ?? '').code}`)
       if (entry.error) console.error(`  Error: ${entry.error}`)
     }
   }
   console.log(`Summary: ${result.summary.accepted} accepted, ${result.summary.failed} failed (${result.summary.total} total)`)
   console.log('Google accepting a sitemap for refetch does not guarantee indexing.')
+  if (incomplete) throw incomplete
 }
 
 export async function googleInspectSitemap(project: string, opts: {
@@ -906,7 +914,7 @@ export async function googleInspectSitemap(project: string, opts: {
   }) as { id: string; status: string; kind: string }
 
   if (!opts.wait && isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(run, null, 2))
+    printJson(run)
     return
   }
 
@@ -929,7 +937,7 @@ export async function googleInspectSitemap(project: string, opts: {
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({ ...run, status: current.status }, null, 2))
+      printJson({ ...run, status: current.status })
       return
     }
 
@@ -952,7 +960,7 @@ export async function googleCoverageHistory(project: string, opts: { limit?: num
   }>
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (opts.format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))
@@ -990,7 +998,7 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
   }
 
   if (!opts.wait && isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -1022,13 +1030,13 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
     })
 
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({
+      printJson({
         ...result,
         run: {
           ...result.run,
           status: current.status,
         },
-      }, null, 2))
+      })
       return
     }
 
@@ -1041,6 +1049,28 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
   }
 }
 
+type FailedIndexingRequest = FailedBatchItem & { url: string; sent?: boolean }
+
+/**
+ * Every URL Google did not take an indexing request for, with the code and
+ * exit code it counts as, and whether it was sent: `sent: false` means Google
+ * never took it, so asking again cannot submit it twice. A server older than
+ * the field sends none.
+ */
+function failedIndexingRequests(results: readonly IndexingRequestResultDto[]): FailedIndexingRequest[] {
+  return results.filter((r) => r.status === 'error').map((r) => {
+    const error = r.error ?? 'Google did not accept the indexing request'
+    return { url: r.url, ...failedItemOutcome(r.code, error), error, ...(typeof r.sent === 'boolean' ? { sent: r.sent } : {}) }
+  })
+}
+
+/**
+ * Requests indexing for each URL and prints what Google answered. When some
+ * requests failed it then exits with the most severe failed URL's code
+ * (`GOOGLE_REQUEST_INDEXING_INCOMPLETE`): 2 if any may pass on a retry,
+ * otherwise 1. With `--wait`, a confirmation timeout still reports
+ * `GOOGLE_INDEXING_CONFIRMATION_TIMEOUT`, carrying the failed URLs too.
+ */
 export async function googleRequestIndexing(project: string, opts: {
   url?: string
   allUnindexed?: boolean
@@ -1072,10 +1102,18 @@ export async function googleRequestIndexing(project: string, opts: {
     console.error()
   }
 
-  const result = await client.googleRequestIndexing(project, body) as {
-    summary: { total: number; succeeded: number; failed: number }
-    results: IndexingRequestResultDto[]
-  }
+  const result = await client.googleRequestIndexing(project, body)
+  const failed = failedIndexingRequests(result.results)
+  const incomplete = failed.length > 0
+    ? batchIncompleteError({
+      code: 'GOOGLE_REQUEST_INDEXING_INCOMPLETE',
+      project,
+      total: result.summary.total,
+      failed,
+      labelOf: (item) => item.url,
+      noun: ['indexing request', 'indexing requests'],
+    })
+    : undefined
 
   let indexingConfirmed = false
   const lastInspection = new Map<string, GscUrlInspectionDto>()
@@ -1124,20 +1162,27 @@ export async function googleRequestIndexing(project: string, opts: {
       throw new CliError({
         code: 'GOOGLE_INDEXING_CONFIRMATION_TIMEOUT',
         message:
-          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs, so this is expected and does not mean the submission failed. Re-check later with `canonry google gsc inspect <url>`.",
+          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs, so this is expected and does not mean the submission failed. Re-check later with `canonry google gsc inspect <url>`."
+          + (incomplete ? ` Separately, ${incomplete.message}.` : ''),
         displayMessage:
-          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs — this is not a failure. Re-check later with `canonry google gsc inspect <url>`.",
+          "Timed out waiting for Google to report verdict=PASS. Google typically takes hours to days to index new URLs — this is not a failure. Re-check later with `canonry google gsc inspect <url>`."
+          + (incomplete ? `\nError: ${incomplete.message}` : ''),
+        // The wait running out alone exits 1; a URL whose request failed
+        // outright counts too, so one worth retrying makes it 2.
+        exitCode: incomplete?.exitCode,
         details: {
           project,
           urls: successUrls,
           lastObserved: observed,
+          ...(incomplete ? { failed } : {}),
         },
       })
     }
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({ ...result, ...(opts.wait ? { indexingConfirmed } : {}) }, null, 2))
+    printJson({ ...result, ...(opts.wait ? { indexingConfirmed } : {}) })
+    if (incomplete) throw incomplete
     return
   }
 
@@ -1149,7 +1194,10 @@ export async function googleRequestIndexing(project: string, opts: {
       console.log()
     } else {
       console.error(`Failed: ${r.url}`)
+      console.error(`  Code: ${failedItemOutcome(r.code, r.error ?? '').code}`)
       console.error(`  Error: ${r.error}`)
+      const sentLine = itemSentLine(r.sent)
+      if (sentLine) console.error(sentLine)
       console.log()
     }
   }
@@ -1161,6 +1209,7 @@ export async function googleRequestIndexing(project: string, opts: {
   if (indexingConfirmed) {
     console.log('URL Inspection now reports verdict=PASS for the requested URLs (indexed in Google Search).')
   }
+  if (incomplete) throw incomplete
 }
 
 export async function googleRefresh(project: string, format?: string): Promise<void> {
@@ -1204,7 +1253,7 @@ export async function googleDeindexed(project: string, format?: string): Promise
   }>
 
   if (format === 'json') {
-    console.log(JSON.stringify(rows, null, 2))
+    printJson(rows)
     return
   } else if (format === 'jsonl') {
     emitJsonl(rows.map((row) => ({ project, ...row })))

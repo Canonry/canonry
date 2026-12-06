@@ -1,6 +1,6 @@
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 export async function listInsights(
   project: string,
@@ -16,7 +16,7 @@ export async function listInsights(
   })
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(insights, null, 2))
+    printJson(insights)
     return
   }
 
@@ -57,7 +57,7 @@ export async function dismissInsight(
   const result = await client.dismissInsight(project, id)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 

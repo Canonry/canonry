@@ -403,12 +403,82 @@ const seoPageShape = {
   runId: z.string().nullable(), total: z.number().int().nonnegative(),
   limit: z.number().int().min(1).max(100), offset: z.number().int().nonnegative(),
 }
+export const seoRankedKeywordRowSchema = seoRankedKeywordSchema.extend({
+  /** Whether this Google search also matches a tracked query in the project's AI Visibility basket. */
+  trackedInAiVisibility: z.boolean().optional(),
+}).strict()
+export type SeoRankedKeywordRow = z.infer<typeof seoRankedKeywordRowSchema>
+
+export const seoRankedKeywordBandSchema = z.enum(['top-3', '4-10', '11-20', '21-plus'])
+export const SeoRankedKeywordBands = seoRankedKeywordBandSchema.enum
+export type SeoRankedKeywordBand = z.infer<typeof seoRankedKeywordBandSchema>
+
+export const seoRankedKeywordSortSchema = z.enum(['keyword', '-keyword', 'rank', '-rank', 'volume', '-volume', 'traffic', '-traffic', 'difficulty', '-difficulty'])
+export const SeoRankedKeywordSorts = seoRankedKeywordSortSchema.enum
+export type SeoRankedKeywordSort = z.infer<typeof seoRankedKeywordSortSchema>
+
+export const seoRankedKeywordBandCountsSchema = z.object({
+  top3: z.number().int().nonnegative(),
+  pos4To10: z.number().int().nonnegative(),
+  pos11To20: z.number().int().nonnegative(),
+  pos21Plus: z.number().int().nonnegative(),
+  unranked: z.number().int().nonnegative(),
+}).strict()
+export type SeoRankedKeywordBandCounts = z.infer<typeof seoRankedKeywordBandCountsSchema>
+
+export const seoKeywordGapCountsSchema = z.object({
+  missing: z.number().int().nonnegative(),
+  outranked: z.number().int().nonnegative(),
+  shared: z.number().int().nonnegative(),
+}).strict()
+export type SeoKeywordGapCounts = z.infer<typeof seoKeywordGapCountsSchema>
+
+export const seoRankedKeywordPageSchema = z.object({
+  url: z.string().nullable(),
+  keywordCount: z.number().int().nonnegative(),
+  top3Count: z.number().int().nonnegative(),
+  top10Count: z.number().int().nonnegative(),
+  bestRank: z.number().int().positive().nullable(),
+  totalEstimatedTraffic: z.number().nonnegative().nullable(),
+  topKeyword: z.string(),
+}).strict()
+export type SeoRankedKeywordPage = z.infer<typeof seoRankedKeywordPageSchema>
+
+export const seoRankedKeywordPreviewSchema = z.object({
+  keyword: z.string(),
+  url: z.string().nullable(),
+  rankOrganic: z.number().int().positive().nullable(),
+  searchVolume: z.number().int().nonnegative().nullable(),
+  estimatedTraffic: z.number().nonnegative().nullable(),
+  trackedInAiVisibility: z.boolean(),
+}).strict()
+export type SeoRankedKeywordPreview = z.infer<typeof seoRankedKeywordPreviewSchema>
+
 export const seoKeywordMetricsListSchema = z.object({ ...seoPageShape, items: z.array(seoKeywordMetricsSchema) }).strict()
 export const seoDomainIntelligenceListSchema = z.object({ ...seoPageShape, items: z.array(seoDomainIntelligenceSchema) }).strict()
-export const seoRankedKeywordListSchema = z.object({ ...seoPageShape, items: z.array(seoRankedKeywordSchema) }).strict()
+export const seoRankedKeywordListSchema = z.object({
+  ...seoPageShape,
+  items: z.array(seoRankedKeywordRowSchema),
+  /** Disjoint rank-band counts across saved rows matching `q` (before applying `band`). */
+  bandCounts: seoRankedKeywordBandCountsSchema.optional(),
+  /** Server-aggregated per-URL roll-up when requested with `includePages=true`. */
+  pages: z.array(seoRankedKeywordPageSchema).optional(),
+  totalPages: z.number().int().nonnegative().optional(),
+}).strict()
 export type SeoKeywordMetricsList = z.infer<typeof seoKeywordMetricsListSchema>
 export type SeoDomainIntelligenceList = z.infer<typeof seoDomainIntelligenceListSchema>
 export type SeoRankedKeywordList = z.infer<typeof seoRankedKeywordListSchema>
+export const seoRankedKeywordQuerySchema = seoEvidenceQuerySchema.extend({
+  /** Case-insensitive text found in the search term or ranking URL. */
+  q: z.string().trim().min(1).max(200).optional(),
+  /** Restrict rows to one organic rank band. */
+  band: seoRankedKeywordBandSchema.optional(),
+  /** Sort all filtered rows before pagination; nulls stay last in either direction. */
+  sort: seoRankedKeywordSortSchema.optional(),
+  /** Include server-computed per-URL roll-up (`pages`, `totalPages`) over matching rows. */
+  includePages: z.boolean().optional(),
+}).strict()
+export type SeoRankedKeywordQuery = z.infer<typeof seoRankedKeywordQuerySchema>
 export const seoCompetitorListSchema = z.object({ ...seoPageShape, items: z.array(seoCompetitorSchema) }).strict()
 export type SeoCompetitorList = z.infer<typeof seoCompetitorListSchema>
 export const seoKeywordGapListSchema = z.object({ ...seoPageShape, items: z.array(seoKeywordGapSchema) }).strict()
@@ -425,6 +495,8 @@ export type SeoCompetitorQuery = z.infer<typeof seoCompetitorQuerySchema>
 export const seoKeywordGapQuerySchema = seoEvidenceQuerySchema.extend({
   /** Shared includes the outranked subset; missing and outranked select their exact category. */
   kind: seoKeywordGapKindSchema.optional(),
+  /** Case-insensitive text found in the search term or comparison competitor domain. */
+  q: z.string().trim().min(1).max(200).optional(),
   sort: seoKeywordGapSortSchema.optional(),
 }).strict()
 export type SeoKeywordGapQuery = z.infer<typeof seoKeywordGapQuerySchema>
@@ -517,6 +589,11 @@ export const seoOverviewSchema = z.object({
     organicKeywords: z.number().int().nonnegative().nullable(),
     inTop10: z.number().int().nonnegative().nullable(),
     estimatedOrganicTraffic: z.number().nonnegative().nullable(),
+    top1: z.number().int().nonnegative().nullable().optional(),
+    top2To3: z.number().int().nonnegative().nullable().optional(),
+    top4To10: z.number().int().nonnegative().nullable().optional(),
+    top11To20: z.number().int().nonnegative().nullable().optional(),
+    beyond20: z.number().int().nonnegative().nullable().optional(),
     provenance: seoProvenanceSchema,
   }).strict().nullable(),
   keywordMetricsCount: z.number().int().nonnegative(),
@@ -526,6 +603,19 @@ export const seoOverviewSchema = z.object({
   marketRankingCount: z.number().int().nonnegative(),
   competitorCount: z.number().int().nonnegative(),
   keywordGapCount: z.number().int().nonnegative(),
+  /** Disjoint organic rank-band counts across saved ranked-keywords rows in the evidence refresh. */
+  rankedKeywordBands: seoRankedKeywordBandCountsSchema.optional(),
+  /** Disjoint 3-way counts across saved keyword-gap rows in the evidence refresh. */
+  keywordGapCounts: seoKeywordGapCountsSchema.optional(),
+  /** Top saved Google searches ranking in positions 1–10, annotated with AI Visibility overlap. */
+  topRankedKeywords: z.array(seoRankedKeywordPreviewSchema).optional(),
+  /** Top saved Google searches ranking in positions 11–20 (close to page 1), annotated with AI Visibility overlap. */
+  closeToPage1Keywords: z.array(seoRankedKeywordPreviewSchema).optional(),
+  /** Outcome totals for market-rankings profiles so Overview can show current distribution in one read. */
+  marketRankingSummary: z.object({
+    depth: z.number().int().positive().nullable(),
+    totals: seoMarketRankingCountsSchema,
+  }).strict().nullable().optional(),
 }).strict()
 export type SeoOverview = z.infer<typeof seoOverviewSchema>
 

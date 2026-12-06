@@ -752,7 +752,9 @@ describe('GET /projects/:name/ads/live-delivery', () => {
       reason: 'min-interval',
       minIntervalMs: 60_000,
       retryAfterMs: 40_000,
+      remediation: 'Retry in 40 s.',
     })
+    expect((body.error as { message?: string }).message).toBe('Live OpenAI Ads delivery reads are limited to one every 60 s for each project and caller. Retry in 40 s.')
     expect(ctx.readerCalls.filter((call) => call.method === 'listCampaigns')).toHaveLength(1)
 
     vi.setSystemTime(new Date(Date.parse(NOW) + 60_001))
@@ -1113,7 +1115,8 @@ describe('GET /projects/:name/ads/live-delivery', () => {
     // Refused for being CONCURRENT. The interval is already gone, so no
     // retryAfterMs is claimed: how much longer the running walk needs is not
     // knowable from here.
-    expect(body.error.details).toEqual({ reason: 'read-in-flight', minIntervalMs: 60_000 })
+    expect(body.error.details).toEqual({ reason: 'read-in-flight', minIntervalMs: 60_000, remediation: 'Wait for it to finish, then retry.' })
+    expect((body.error as { message?: string }).message).toBe('A live OpenAI Ads delivery read for this project is still running. Wait for it to finish, then retry.')
 
     openGate()
     expect((await first).statusCode).toBe(200)

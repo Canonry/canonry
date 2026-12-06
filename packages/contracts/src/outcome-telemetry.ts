@@ -429,7 +429,15 @@ export function statusClassOf(status: number | undefined | null): StatusClass {
 const NETWORK_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE', 'EPROTO', 'UND_ERR_SOCKET'])
 const TIMEOUT_CODES = new Set(['ETIMEDOUT', 'ESOCKETTIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])
 
-function httpStatusOf(err: Record<string, unknown>): number | undefined {
+/**
+ * The HTTP status a thrown value carries, wherever its client put it: `status`
+ * (fetch-style errors), `statusCode` (`AppError`, WordPress), `response.status`
+ * (SDK errors) or `details.httpStatus` (`CliError`). Undefined when it carries
+ * none, which for a failed request means no HTTP answer arrived at all.
+ */
+export function httpStatusOf(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const err = error as Record<string, unknown>
   for (const value of [err.status, err.statusCode, (err.response as Record<string, unknown> | undefined)?.status, (err.details as Record<string, unknown> | undefined)?.httpStatus]) {
     if (typeof value === 'number' && value >= 100 && value <= 599) return value
   }

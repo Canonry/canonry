@@ -128,4 +128,45 @@ describe('useServerTrafficEvents', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(requests).toHaveLength(0)
   })
+
+  test('keeps previous data across window changes only when callers opt in', async () => {
+    let releaseSecond: ((value: Response) => void) | undefined
+    let count = 0
+    onTestFinished(mockFetch(url => {
+      requests.push(new URL(url))
+      count += 1
+      if (count === 1) return jsonResponse(response)
+      return new Promise<Response>(resolve => { releaseSecond = resolve })
+    }))
+
+    // Default: TrafficSourceDetailPage and other callers show pending state instead of stale rows.
+    const plain = renderHook(
+      ({ sinceMinutes }) => useServerTrafficEvents('demo', { ...filters, sinceMinutes }),
+      { wrapper: Wrapper, initialProps: { sinceMinutes: 10080 } },
+    )
+    await waitFor(() => expect(plain.result.current.isSuccess).toBe(true))
+    plain.rerender({ sinceMinutes: 1440 })
+    await waitFor(() => expect(releaseSecond).toBeTypeOf('function'))
+    expect(plain.result.current.isPlaceholderData).toBe(false)
+    expect(plain.result.current.data).toBeUndefined()
+    releaseSecond!(jsonResponse(response))
+    await waitFor(() => expect(plain.result.current.isSuccess).toBe(true))
+    plain.unmount()
+
+    // Opt-in: Activity history dims previous data in place while loading the new window.
+    count = 0
+    releaseSecond = undefined
+    queryClient.clear()
+    const sticky = renderHook(
+      ({ sinceMinutes }) => useServerTrafficEvents('demo', { ...filters, sinceMinutes }, { keepPreviousData: true }),
+      { wrapper: Wrapper, initialProps: { sinceMinutes: 10080 } },
+    )
+    await waitFor(() => expect(sticky.result.current.isSuccess).toBe(true))
+    sticky.rerender({ sinceMinutes: 1440 })
+    await waitFor(() => expect(releaseSecond).toBeTypeOf('function'))
+    expect(sticky.result.current.isPlaceholderData).toBe(true)
+    expect(sticky.result.current.data).toEqual(response)
+    releaseSecond!(jsonResponse(response))
+    await waitFor(() => expect(sticky.result.current.isPlaceholderData).toBe(false))
+  })
 })

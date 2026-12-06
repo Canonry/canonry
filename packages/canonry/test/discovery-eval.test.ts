@@ -241,11 +241,34 @@ describe('discoverEvalWithClient (stubbed client, no provider calls)', () => {
   })
 
   it('fails fast with a clear error when no baseline exists and --update-baseline was not passed', async () => {
-    const { client } = stubClient()
+    const { client, calls } = stubClient()
     await expect(
       discoverEvalWithClient(client as never, {
         baseline: '/nonexistent/dir/baseline.json', shapes: ['eval-b2b-saas'], pollIntervalMs: 1, now: () => 0,
       }),
     ).rejects.toMatchObject({ code: 'EVAL_NO_BASELINE' })
+    // Refused before the panel spent on a single provider call.
+    expect(calls.put).toHaveLength(0)
+    expect(calls.run).toHaveLength(0)
+  })
+
+  it('refuses a baseline that does not parse, or is not a baseline, with exit 1 before the panel runs', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-eval-test-'))
+    try {
+      for (const [content, message] of [
+        ['{"capturedAt": ', /^The discovery eval baseline is not valid JSON: /],
+        ['{"capturedAt": "2026-12-01T00:00:00.000Z", "scorecards": [{"shape": "eval-b2b-saas"}]}', /^The discovery eval baseline is not valid: scorecards\.0\./],
+      ] as const) {
+        const baseline = path.join(dir, 'baseline.json')
+        fs.writeFileSync(baseline, content)
+        const { client, calls } = stubClient()
+        await expect(
+          discoverEvalWithClient(client as never, { baseline, shapes: ['eval-b2b-saas'], pollIntervalMs: 1, now: () => 0 }),
+        ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', exitCode: 1, message: expect.stringMatching(message) })
+        expect(calls.run).toHaveLength(0)
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

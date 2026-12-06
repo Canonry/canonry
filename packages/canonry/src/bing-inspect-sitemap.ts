@@ -83,7 +83,7 @@ export async function executeBingInspectSitemap(
     const conn = opts.config.bing?.connections?.find((c) => c.domain === project.canonicalDomain)
     if (!conn) {
       throw withOutcomeReason(
-        new Error('No Bing connection found for this project. Run "canonry bing connect <project>" first.'),
+        new Error('No Bing connection found for this project. Run "canonry bing connect <project> --api-key <key>" first.'),
         OutcomeReasonCodes.NOT_CONNECTED,
       )
     }

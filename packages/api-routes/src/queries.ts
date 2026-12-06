@@ -1,13 +1,13 @@
 import { isProviderAvailable, isSweepProvider } from '@canonry/canonry-contracts'
 import { assertOpenRouterRouteScope } from './provider-models.js'
-import crypto from 'node:crypto'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { queries, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
-import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, type QueryDto } from '@canonry/canonry-contracts'
+import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, queryTextMatcher, uniqueQueryTexts, type QueryDto } from '@canonry/canonry-contracts'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 import { readQueryClasses } from './query-class-read.js'
-import { assertQueryCatalogMutationAllowed, assertQueryReplacementAllowed, changedQueryIdsForReplace, diffProjectQueries, preserveSnapshotQueryText, replaceProjectQueries } from './query-replace.js'
+import { assertQueryCatalogMutationAllowed, assertQueryReplacementAllowed, changedQueryIdsForReplace, diffStoredProjectQueries, preserveSnapshotQueryText, replaceProjectQueries } from './query-replace.js'
+import { appendProjectQueries, mergeCaseVariantQueriesEverywhere } from './query-identity.js'
 
 /**
  * Turn a raw provider failure into an error that keeps its KIND.
@@ -62,7 +62,34 @@ export interface QueryRoutesOptions {
   validProviderNames?: string[]
 }
 
+/** How often the merge pass for stored case-variant pairs runs after the one at startup. */
+export const CASE_VARIANT_MERGE_INTERVAL_MS = 60 * 60 * 1000
+
 export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions) {
+  // Pairs stored before one-query-per-text was enforced merge into one row
+  // at startup, then hourly, so a pair a running sweep held back merges once
+  // it finishes. Pairs that cannot merge: the
+  // `queries.identity.case-variants` doctor check.
+  let caseVariantMergeTimer: ReturnType<typeof setInterval> | undefined
+  const mergeCaseVariants = (): void => {
+    try {
+      const result = mergeCaseVariantQueriesEverywhere(app.db, (projectId, error) => {
+        app.log.error({ projectId, error: describeError(error) }, 'Case-variant query merge failed for a project')
+      })
+      if (result.merged > 0) app.log.info({ projects: result.projects, merged: result.merged }, 'Merged case-variant queries')
+    } catch (error) {
+      app.log.error({ error: describeError(error) }, 'Case-variant query merge pass failed')
+    }
+  }
+  app.addHook('onReady', async () => {
+    mergeCaseVariants()
+    caseVariantMergeTimer = setInterval(mergeCaseVariants, CASE_VARIANT_MERGE_INTERVAL_MS)
+    caseVariantMergeTimer.unref()
+  })
+  app.addHook('onClose', async () => {
+    if (caseVariantMergeTimer) clearInterval(caseVariantMergeTimer)
+  })
+
   // GET /projects/:name/queries
   app.get<{ Params: { name: string } }>('/projects/:name/queries', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
@@ -124,10 +151,7 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     // snapshots stay attached), same-normalized-text duplicates reparent onto
     // the kept row, and only genuinely removed rows detach their snapshots
     // (queryId → NULL; queryText preserves the snapshot's self-description).
-    const diff = diffProjectQueries(
-      currentRows.map(r => ({ id: r.id, text: r.query })),
-      body.queries,
-    )
+    const diff = diffStoredProjectQueries(app.db, project.id, body.queries)
     assertQueryCatalogMutationAllowed(
       app.db,
       { projectId: project.id, projectName: project.name },
@@ -137,6 +161,12 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     const removed = diff.removed.map(r => r.text)
     const added = diff.insertedTexts
     const unchanged = diff.kept.map(k => k.currentText)
+    // Rows that differ from a kept row only in case or spaces merge into it,
+    // with their snapshots; a kept row sent in another spelling takes it. The
+    // kept row is named by its stored spelling, as `respelled.from` names it.
+    const keptText = new Map(diff.kept.map(k => [k.id, k.currentText]))
+    const merged = diff.duplicates.map(d => ({ query: d.text, into: keptText.get(d.keptId) ?? d.text }))
+    const respelled = diff.kept.filter(k => k.currentText !== k.incomingText).map(k => ({ from: k.currentText, to: k.incomingText }))
 
     const removedIds = diff.removed.map(r => r.id)
     let snapshotsDetached = 0
@@ -159,8 +189,9 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     return reply.send({
       project: { id: project.id, name: project.name },
       current: currentTexts,
-      proposed: body.queries,
-      diff: { added, removed, unchanged },
+      // The basket the replace stores: each query once, trimmed, no blank.
+      proposed: uniqueQueryTexts(body.queries),
+      diff: { added, removed, unchanged, merged, respelled },
       snapshotImpact: { affectedQueries, snapshotsDetached },
     })
   })
@@ -176,14 +207,20 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     if (!body || !Array.isArray(body.queries) || body.queries.length === 0) {
       throw validationError('Body must contain a non-empty "queries" array')
     }
+    if (body.queries.some(query => typeof query !== 'string')) {
+      throw validationError('"queries" must contain only strings')
+    }
 
     app.db.transaction((tx) => {
       const existing = tx.select()
         .from(queries)
         .where(eq(queries.projectId, project.id))
         .all()
-      const toDelete = new Set(body.queries)
-      const idsToDelete = existing.filter(q => toDelete.has(q.query)).map(q => q.id)
+      // A query is named in any spelling, as an add names it, so "root
+      // canal" removes the stored "Root canal".
+      const named = queryTextMatcher(body.queries)
+      const removedRows = existing.filter(q => named(q.query))
+      const idsToDelete = removedRows.map(q => q.id)
       assertQueryCatalogMutationAllowed(
         tx,
         { projectId: project.id, projectName: project.name },
@@ -203,7 +240,7 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
           actor: 'api',
           action: 'queries.deleted',
           entityType: 'query',
-          diff: { deleted: body.queries.filter(q => existing.some(e => e.query === q)) },
+          diff: { deleted: removedRows.map(row => row.query) },
         }))
       }
     }, { behavior: 'immediate' })
@@ -259,37 +296,21 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     }
 
     const now = new Date().toISOString()
-    const existing = app.db
-      .select()
-      .from(queries)
-      .where(eq(queries.projectId, project.id))
-      .all()
-    const existingSet = new Set(existing.map(q => q.query))
-
-    const added: string[] = []
-    for (const q of body.queries) {
-      if (!existingSet.has(q)) {
-        app.db.insert(queries).values({
-          id: crypto.randomUUID(),
+    // A query differing from a tracked one only in case or surrounding spaces
+    // is that query: it is not stored again, and the list returned shows the
+    // spelling it is tracked under.
+    app.db.transaction((tx) => {
+      const { added, alreadyTracked } = appendProjectQueries(tx, project.id, body.queries, now, 'cli')
+      if (added.length > 0) {
+        writeAuditLog(tx, auditFromRequest(request, {
           projectId: project.id,
-          query: q,
-          provenance: 'cli',
-          createdAt: now,
-        }).run()
-        added.push(q)
-        existingSet.add(q)
+          actor: 'api',
+          action: 'queries.appended',
+          entityType: 'query',
+          diff: { added, ...(alreadyTracked.length > 0 ? { alreadyTracked } : {}) },
+        }))
       }
-    }
-
-    if (added.length > 0) {
-      writeAuditLog(app.db, auditFromRequest(request, {
-        projectId: project.id,
-        actor: 'api',
-        action: 'queries.appended',
-        entityType: 'query',
-        diff: { added },
-      }))
-    }
+    }, { behavior: 'immediate' })
 
     return reply.send(projectQueryDtos(app.db, project))
   })
@@ -392,14 +413,19 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     if (!body || !Array.isArray(body.keywords) || body.keywords.length === 0) {
       throw validationError('Body must contain a non-empty "keywords" array')
     }
+    if (body.keywords.some(keyword => typeof keyword !== 'string')) {
+      throw validationError('"keywords" must contain only strings')
+    }
 
     app.db.transaction((tx) => {
       const existing = tx.select()
         .from(queries)
         .where(eq(queries.projectId, project.id))
         .all()
-      const toDelete = new Set(body.keywords)
-      const idsToDelete = existing.filter(q => toDelete.has(q.query)).map(q => q.id)
+      // A phrase is named in any spelling, as `DELETE /queries` names it.
+      const named = queryTextMatcher(body.keywords)
+      const removedRows = existing.filter(q => named(q.query))
+      const idsToDelete = removedRows.map(q => q.id)
       assertQueryCatalogMutationAllowed(
         tx,
         { projectId: project.id, projectName: project.name },
@@ -417,7 +443,7 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
           actor: 'api',
           action: 'queries.deleted',
           entityType: 'query',
-          diff: { deleted: body.keywords.filter(keyword => existing.some(e => e.query === keyword)) },
+          diff: { deleted: removedRows.map(row => row.query) },
         }))
       }
     }, { behavior: 'immediate' })
@@ -438,37 +464,18 @@ export async function queryRoutes(app: FastifyInstance, opts: QueryRoutesOptions
     }
 
     const now = new Date().toISOString()
-    const existing = app.db
-      .select()
-      .from(queries)
-      .where(eq(queries.projectId, project.id))
-      .all()
-    const existingSet = new Set(existing.map(q => q.query))
-
-    const added: string[] = []
-    for (const keyword of body.keywords) {
-      if (!existingSet.has(keyword)) {
-        app.db.insert(queries).values({
-          id: crypto.randomUUID(),
+    app.db.transaction((tx) => {
+      const { added, alreadyTracked } = appendProjectQueries(tx, project.id, body.keywords, now, 'cli')
+      if (added.length > 0) {
+        writeAuditLog(tx, auditFromRequest(request, {
           projectId: project.id,
-          query: keyword,
-          provenance: 'cli',
-          createdAt: now,
-        }).run()
-        added.push(keyword)
-        existingSet.add(keyword)
+          actor: 'api',
+          action: 'queries.appended',
+          entityType: 'query',
+          diff: { added, ...(alreadyTracked.length > 0 ? { alreadyTracked } : {}) },
+        }))
       }
-    }
-
-    if (added.length > 0) {
-      writeAuditLog(app.db, auditFromRequest(request, {
-        projectId: project.id,
-        actor: 'api',
-        action: 'queries.appended',
-        entityType: 'query',
-        diff: { added },
-      }))
-    }
+    }, { behavior: 'immediate' })
 
     const rows = app.db.select().from(queries).where(eq(queries.projectId, project.id)).all()
     return reply.send(rows.map(r => ({ id: r.id, keyword: r.query, createdAt: r.createdAt })))

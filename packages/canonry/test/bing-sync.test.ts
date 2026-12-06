@@ -207,7 +207,7 @@ describe('executeBingSync', () => {
 
   it('marks the run partial when one section fails and keeps the rest', async () => {
     mockBing((method) => (method === 'GetCrawlStats'
-      ? { status: 400, body: '{"ErrorCode":2,"Message":"ERROR!!! InvalidParameter"}' }
+      ? { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' }
       : undefined))
     const runId = queueRun()
     await executeBingSync(db, runId, projectId, { config: buildConfig(), sleep: instantSleep })

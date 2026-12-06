@@ -1,7 +1,7 @@
-import type { CitationUrlsResponse, CitationVisibilityResponse } from '@canonry/canonry-contracts'
+import { shellQuote, type CitationUrlsResponse, type CitationVisibilityResponse } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { SNAPSHOT_CELL_LEGEND, citationGlyph, citedBase, mentionGlyph } from '../snapshot-cell.js'
 
 export async function showCitationVisibility(
@@ -12,13 +12,13 @@ export async function showCitationVisibility(
   const data = await client.getCitationVisibility(project)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
 
   if (data.status === 'no-data') {
     if (data.reason === 'no-queries') {
-      console.log('No queries configured. Add some with `canonry query add`.')
+      console.log(`No queries configured. Add some with \`canonry query add ${shellQuote(project)} <query>\`.`)
     } else {
       console.log('No citation data yet — run a sweep first (canonry run <project>).')
     }
@@ -140,7 +140,7 @@ export async function showCitationUrls(
     return
   }
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
 

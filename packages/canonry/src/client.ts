@@ -17,7 +17,7 @@ import { getApiV1ProjectsByNameGbpLocalPosts, getApiV1ProjectsByNameGbpLocalPost
 import type { TrafficSamplesQuery, TrafficSamplesResponse, TrafficUnrecognizedAgentsQuery, TrafficUnrecognizedAgentsResponse } from '@canonry/canonry-contracts'
 import type { SeoOperatorTask, SeoReconcileInput, SeoReconcileResult } from '@canonry/canonry-contracts'
 import { getApiV1SeoOperatorTasksById, postApiV1SeoOperatorTasksByIdReconcile } from '@canonry/canonry-api-client'
-import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileInput, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
+import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoRankedKeywordQuery, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileInput, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoContext, getApiV1ProjectsByNameSeoStatus, getApiV1ProjectsByNameSeoProfiles, getApiV1ProjectsByNameSeoProfilesById, putApiV1ProjectsByNameSeoProfilesById, postApiV1ProjectsByNameSeoRefreshIntents, postApiV1ProjectsByNameSeoSync, getApiV1ProjectsByNameSeoRuns, getApiV1ProjectsByNameSeoRunsById, postApiV1ProjectsByNameSeoRunsByIdCancel, getApiV1ProjectsByNameSeoOverview, getApiV1ProjectsByNameSeoKeywordMetrics, getApiV1ProjectsByNameSeoDomainIntelligence, getApiV1ProjectsByNameSeoRankedKeywords, getApiV1ProjectsByNameSeoCompetitors, getApiV1ProjectsByNameSeoKeywordGaps, getApiV1ProjectsByNameSeoMarketRankings, getApiV1ProjectsByNameSeoMarketRankingsSummary } from '@canonry/canonry-api-client'
 import type { SeoTrends, SeoTrendsQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoTrends } from '@canonry/canonry-api-client'
@@ -276,6 +276,8 @@ import type {
   GscSitemapListResponseDto,
   GscSubmitSitemapsRequestDto,
   GscSubmitSitemapsResponseDto,
+  IndexingRequestResponseDto,
+  BingIndexingRequestResponseDto,
   InsightDto,
   HealthSnapshotDto,
   CitationVisibilityResponse,
@@ -840,7 +842,19 @@ export interface QueriesReplacePreviewDto {
   project: { id: string; name: string }
   current: string[]
   proposed: string[]
-  diff: { added: string[]; removed: string[]; unchanged: string[] }
+  /**
+   * `merged`: stored queries that differ from a kept one only in case or
+   * spaces, which the replace folds into it with their snapshots.
+   * `respelled`: kept queries stored in the spelling sent. Both absent from
+   * an older server.
+   */
+  diff: {
+    added: string[]
+    removed: string[]
+    unchanged: string[]
+    merged?: Array<{ query: string; into: string }>
+    respelled?: Array<{ from: string; to: string }>
+  }
   snapshotImpact: { affectedQueries: number; snapshotsDetached: number }
 }
 
@@ -3856,8 +3870,8 @@ export class ApiClient {
 
   // ── Google Indexing API ────────────────────────────────────────────────
 
-  async googleRequestIndexing(project: string, body: { urls: string[]; allUnindexed?: boolean }): Promise<object> {
-    return this.invoke<object>(() =>
+  async googleRequestIndexing(project: string, body: { urls: string[]; allUnindexed?: boolean }): Promise<IndexingRequestResponseDto> {
+    return this.invoke<IndexingRequestResponseDto>(() =>
       postApiV1ProjectsByNameGoogleIndexingRequest({
         client: this.heyClient,
         path: { name: project },
@@ -3948,8 +3962,8 @@ export class ApiClient {
     )
   }
 
-  async bingRequestIndexing(project: string, body: { urls?: string[]; allUnindexed?: boolean }): Promise<object> {
-    return this.invoke<object>(() =>
+  async bingRequestIndexing(project: string, body: { urls?: string[]; allUnindexed?: boolean }): Promise<BingIndexingRequestResponseDto> {
+    return this.invoke<BingIndexingRequestResponseDto>(() =>
       postApiV1ProjectsByNameBingRequestIndexing({
         client: this.heyClient,
         path: { name: project },
@@ -4618,7 +4632,7 @@ export class ApiClient {
     }))
   }
 
-  async getSeoRankedKeywords(project: string, query?: SeoEvidenceQuery): Promise<SeoRankedKeywordList> {
+  async getSeoRankedKeywords(project: string, query?: SeoRankedKeywordQuery): Promise<SeoRankedKeywordList> {
     return this.invoke<SeoRankedKeywordList>(() => getApiV1ProjectsByNameSeoRankedKeywords({
       client: this.heyClient, path: { name: project }, query,
     }))
@@ -5103,7 +5117,7 @@ export class ApiClient {
 
   async wordpressCreatePage(
     project: string,
-    body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv },
+    body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number; env?: WordpressEnv },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       postApiV1ProjectsByNameWordpressPages({
@@ -5116,7 +5130,15 @@ export class ApiClient {
 
   async wordpressUpdatePage(
     project: string,
-    body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv },
+    body: {
+      currentSlug: string
+      title?: string
+      slug?: string
+      content?: string
+      status?: string
+      featuredMedia?: number
+      env?: WordpressEnv
+    },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       putApiV1ProjectsByNameWordpressPage({

@@ -2,7 +2,7 @@ import type { CheckResultDto, DoctorReportDto } from '@canonry/canonry-contracts
 import { CheckScopes, CheckStatuses } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, EXIT_USER_ERROR } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 interface DoctorOptions {
   project?: string
@@ -29,7 +29,7 @@ export async function doctorCommand(opts: DoctorOptions): Promise<void> {
   })
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(report, null, 2))
+    printJson(report)
   } else if (opts.format === 'jsonl') {
     // One self-contained check per line. Each line carries `project` (null for
     // global scope) so a line lifted out of context still says what it checked.
@@ -77,7 +77,7 @@ async function runDoctorAll(opts: DoctorOptions): Promise<void> {
   projects.forEach((p, i) => { byKey[p.name] = projectReports[i]! })
 
   if (opts.format === 'json') {
-    console.log(JSON.stringify(byKey, null, 2))
+    printJson(byKey)
   } else if (opts.format === 'jsonl') {
     // Flatten every scope into one stream; `project` (null for global) is the
     // discriminator so an agent never has to index back into a keyed envelope.

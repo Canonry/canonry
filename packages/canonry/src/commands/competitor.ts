@@ -17,7 +17,8 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { readInputText } from '../cli-input.js'
+import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
 import type { CompetitorChangePreviewResponse, CompetitorShareImpact, CompetitorLandscapeQuery, CompetitorLandscapeResponse, CompetitorSuggestionsQuery, CompetitorSuggestionsResponse, ModelEvidenceState } from '@canonry/canonry-contracts'
 
 function getClient() {
@@ -108,7 +109,7 @@ export async function importCompetitors(project: string, filePath: string, forma
   if (!fs.existsSync(filePath)) {
     throw new CliError({ code: 'COMPETITOR_IMPORT_FILE_NOT_FOUND', message: `File not found: ${filePath}`, details: { filePath } })
   }
-  const content = fs.readFileSync(filePath, 'utf8')
+  const content = readInputText(filePath, `The competitor import file ${filePath}`)
   let entries: unknown
   if (filePath.toLowerCase().endsWith('.json')) {
     try { entries = JSON.parse(content) } catch {
@@ -138,7 +139,7 @@ export async function importCompetitors(project: string, filePath: string, forma
   })
   const result = { project, domains, addedDomains, addedCount: addedDomains.length }
   if (format === 'jsonl') emitJsonl([result])
-  else if (format === 'json') console.log(JSON.stringify(result, null, 2))
+  else if (format === 'json') printJson(result)
   else console.log(`Imported ${addedDomains.length} new competitor(s) to "${project}".`)
 }
 
@@ -151,7 +152,7 @@ export async function addCompetitors(project: string, domains: string[], format?
   const client = getClient()
   if (dryRun) {
     const preview = await client.previewCompetitorChange(project, { change: CompetitorChangeKinds.add, competitors: aliases.length ? [{ domain: domains[0]!, aliases }] : domains })
-    if (isMachineFormat(format)) console.log(JSON.stringify({ dryRun: true, ...preview }, null, 2))
+    if (isMachineFormat(format)) printJson({ dryRun: true, ...preview })
     else printCompetitorPreviewImpact(preview.impact, preview)
     return
   }
@@ -174,14 +175,14 @@ export async function addCompetitors(project: string, domains: string[], format?
   const aliasRow = aliasTarget ? current.find(c => normalizeCompetitorDomain(c.domain) === aliasTarget) : undefined
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       domains: currentDomains,
       addedDomains,
       addedCount: addedDomains.length,
       // The aliased competitor as the API returns it (`CompetitorDto`).
       ...(aliasRow ? { competitor: aliasRow } : {}),
-    }, null, 2))
+    })
     return
   }
 
@@ -276,7 +277,7 @@ export async function competitorAliases(project: string, domain: string, options
       aliases: nextAliases,
       mode: 'set',
     })
-    if (isMachineFormat(options.format)) console.log(JSON.stringify({ dryRun: true, ...preview }, null, 2))
+    if (isMachineFormat(options.format)) printJson({ dryRun: true, ...preview })
     else printCompetitorPreviewImpact(preview.impact, preview)
     return
   }
@@ -342,7 +343,7 @@ export async function competitorAliases(project: string, domain: string, options
 
   await waitForCompetitorFields(client, project, timeout)
   if (isMachineFormat(options.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   printCompetitorNames(result)
@@ -419,7 +420,7 @@ export async function detectCompetitorAutoAliases(project: string, options: Comp
     : await client.previewCompetitorAutoAliases(project)
 
   if (options.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   if (options.format === 'jsonl') {
@@ -462,7 +463,7 @@ export async function removeCompetitors(project: string, domains: string[], form
   const client = getClient()
   if (dryRun) {
     const preview = await client.previewCompetitorChange(project, { change: CompetitorChangeKinds.remove, competitors: domains })
-    if (isMachineFormat(format)) console.log(JSON.stringify({ dryRun: true, ...preview }, null, 2))
+    if (isMachineFormat(format)) printJson({ dryRun: true, ...preview })
     else printCompetitorPreviewImpact(preview.impact, preview)
     return
   }
@@ -476,12 +477,12 @@ export async function removeCompetitors(project: string, domains: string[], form
   const removedDomains = existingDomains.filter(domain => requested.has(normalizeCompetitorDomain(domain)) && !currentSet.has(domain))
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       domains: current.map(c => c.domain),
       removedDomains,
       removedCount: removedDomains.length,
-    }, null, 2))
+    })
     return
   }
 
@@ -504,7 +505,7 @@ export async function listCompetitors(project: string, format?: string): Promise
   const comps = await client.listCompetitors(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(comps, null, 2))
+    printJson(comps)
     return
   } else if (format === 'jsonl') {
     // One self-contained competitor per line. Each carries `project` so a line
@@ -552,13 +553,13 @@ export async function showCompetitorLandscape(project: string, options: Competit
   })
 
   if (options.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
   // The response has several dependent row collections plus evidence metadata;
   // JSONL therefore emits one compact, self-contained document on one line.
   if (options.format === 'jsonl') {
-    console.log(JSON.stringify(data))
+    printJsonLine(data)
     return
   }
   printCompetitorLandscape(data)
@@ -580,7 +581,7 @@ export async function suggestCompetitors(project: string, options: CompetitorSug
   })
 
   if (options.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
   if (options.format === 'jsonl') {

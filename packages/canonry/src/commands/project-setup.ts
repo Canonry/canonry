@@ -18,6 +18,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 const TRACK_STATE_LABELS: Readonly<Record<SetupTrackState, string>> = {
   [SetupTrackStates.not_started]: 'Not started',
@@ -35,7 +36,7 @@ const TRACK_NAME_WIDTH = 'Agent Readiness'.length + 3
 export async function showProjectSetup(name: string, format?: string): Promise<void> {
   const setup = await createApiClient().getProjectSetup(name)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(setup, null, 2))
+    printJson(setup)
     return
   }
   for (const line of projectSetupLines(setup)) console.log(line)
@@ -189,7 +190,7 @@ function nextStep(setup: ProjectSetupDto): string {
     case ProjectSetupNextActions.publish_plan:
       return `publish the Advanced Measurement draft: cnry measurement-plan advanced ${project} draft-action <json>, with action "publish"`
     case ProjectSetupNextActions.run_ai_visibility:
-      return `run the AI Visibility check (cnry run preview ${project} shows what it will ask): cnry run ${project}`
+      return `run the AI Visibility check: cnry run ${project} (\`cnry run preview ${project}\` shows what it will ask)`
     case ProjectSetupNextActions.repair_ai_visibility:
       return aiVisibility.state === SetupTrackStates.failed && aiVisibility.runId
         ? `see why the check failed, then fix the engine: cnry run show ${shellQuote(aiVisibility.runId)}`

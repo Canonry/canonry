@@ -16,7 +16,7 @@ import {
   type ResearchRunSummaryDto,
 } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 /**
  * Statuses after which nothing more runs locally, so `--wait` returns: the
@@ -66,7 +66,7 @@ export async function researchRun(project: string, opts: ResearchRunOptions): Pr
       return
     }
     if (opts.format === 'json') {
-      console.log(JSON.stringify(started, null, 2))
+      printJson(started)
       return
     }
     printStarted(project, started)
@@ -106,7 +106,7 @@ export async function researchBatch(project: string, source: string, opts: { wai
   if (opts.format === 'jsonl') {
     emitJsonl(runs.map(run => ({ project, ...run })))
   } else if (opts.format === 'json') {
-    console.log(JSON.stringify({ runs }, null, 2))
+    printJson({ runs })
   } else {
     console.log(`Research saved for ${runs.length} destinations (${runs.reduce((count, run) => count + run.totalQueries, 0)} queries).`)
     for (const run of runs) {
@@ -121,7 +121,7 @@ export async function researchList(project: string, opts: { limit?: number; curs
   const result = await client.listResearchRuns(project, opts.limit === undefined && opts.cursor === undefined ? undefined : { limit: opts.limit, cursor: opts.cursor })
   const { runs } = result
   if (opts.format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   if (opts.format === 'jsonl') {
@@ -180,7 +180,7 @@ function printStarted(project: string, run: ResearchRunSummaryDto): void {
 
 function printDetail(project: string, detail: ResearchRunDetailDto, format?: string): void {
   if (format === 'json') {
-    console.log(JSON.stringify(detail, null, 2))
+    printJson(detail)
     return
   }
   if (format === 'jsonl') {

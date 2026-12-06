@@ -407,6 +407,35 @@ it.each(MODES)('%s reports a lost citation and a gained mention on one answer as
   ])
 })
 
+// Merging two spellings of a query moves both spellings' answers onto the
+// kept one, so the sweep before the merge holds two answers for one key. It
+// was cited, and mentioned, if either answer was; the order the two rows are
+// stored in never decides an alert.
+it.each([
+  { name: 'cited and named again: no change', citationState: CitationStates.cited, answerText: NAMES_BRAND, lost: false },
+  { name: 'neither now: both lost', citationState: CitationStates['not-cited'], answerText: NAMES_OTHER, lost: true },
+].flatMap(row => ['a', 'z'].map(order => ({ ...row, order }))))('reads a sweep that answered two merged spellings as one answer per engine: $name ($order)', async ({ citationState, answerText, lost, order }) => {
+  const { db, seed, complete, assertDelivered } = notificationHarness(false, [LOCATION], ALL_RUN_EVENTS)
+  // The kept spelling was cited and named the brand; the merged one was
+  // neither. Its id sorts before or after the kept answer's, so either is read last.
+  seed('previous', PREVIOUS_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, PREVIOUS_AT, { mention: { answerText: NAMES_BRAND } })
+  db.insert(querySnapshots).values({
+    id: `previous-${order}-merged-snapshot`, runId: 'previous', queryId: 'roof-query', queryText: 'Roof coating', provider: 'gemini',
+    location: LOCATION.label, citationState: CitationStates['not-cited'], answerText: NAMES_OTHER, citedDomains: [],
+    requestedContext: LOCATION, createdAt: PREVIOUS_AT,
+  }).run()
+  seed('current', CURRENT_AT, citationState, RunTriggers.manual, RunStatuses.completed, CURRENT_FINISHED_AT, { mention: { answerText } })
+  await complete()
+  const lostCitation = [{ query: 'roof coating', provider: 'gemini', location: 'florida', from: 'cited', to: 'not-cited' }]
+  assertDelivered(lost
+    ? [
+        expectedPayload('run.completed', FINISHED, lostCitation),
+        expectedPayload('citation.lost', FINISHED, lostCitation),
+        expectedPayload('mention.lost', FINISHED, LOST_MENTION),
+      ]
+    : [expectedPayload('run.completed', FINISHED, [])])
+})
+
 it('sends a mention event only to the webhooks that list it', async () => {
   const { db, projectId, seed, complete } = notificationHarness(false, [LOCATION], ['citation.lost', 'citation.gained'])
   db.insert(notifications).values({

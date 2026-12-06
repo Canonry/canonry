@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { WordpressConnectionRecord, WordpressFetch } from '../src/index.js'
 import {
   WordpressApiError,
+  createPage,
   deploySchemaFromProfile,
   diffPageAcrossEnvironments,
   getLlmsTxt,
@@ -11,6 +12,7 @@ import {
   stripCanonrySchema,
   injectCanonrySchema,
   listActivePlugins,
+  updatePageBySlug,
   verifyWordpressConnection,
 } from '../src/index.js'
 
@@ -468,7 +470,7 @@ describe('wordpress client', () => {
     ] })
     expect(Object.fromEntries(stored)).toEqual(expectedContents)
     for (const { id, slug } of pages) {
-      const getUrl = `https://staging.example.com/wp-json/wp/v2/pages?slug=${slug}&per_page=100&context=edit&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta`
+      const getUrl = `https://staging.example.com/wp-json/wp/v2/pages?slug=${slug}&per_page=100&context=edit&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media`
       const content = expectedContents[slug as keyof typeof expectedContents]
       expect(requests.filter(request => request.slug === slug)).toEqual([
         { slug, url: getUrl, method: 'GET', authorization: 'Basic YWRtaW46YXBwLXBhc3M=', contentType: null, body: null },
@@ -478,6 +480,73 @@ describe('wordpress client', () => {
       ])
     }
     expect(requests).toHaveLength(9)
+  })
+
+  it('codes every page whose schema is not live by why: stripped, missing, refused, throttled, down, or unsupported', async () => {
+    const ids: Record<string, number> = { ok: 1, stripped: 2 }
+    const stored = new Map<string, string>([['ok', '<p>ok</p>'], ['stripped', '<p>stripped</p>']])
+    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url)
+      const method = init?.method ?? 'GET'
+      if (method === 'POST') {
+        const slug = Object.keys(ids).find(candidate => url.pathname === `/wp-json/wp/v2/pages/${ids[candidate]}`)!
+        // WordPress keeps the write for `ok` and strips the <script> tags for `stripped`.
+        if (slug === 'ok') stored.set(slug, (JSON.parse(String(init?.body)) as { content: string }).content)
+        return jsonResponse({ id: ids[slug], slug, content: { raw: stored.get(slug) } })
+      }
+      const slug = url.searchParams.get('slug')!
+      if (slug === 'missing') return jsonResponse([])
+      if (slug === 'locked') return new Response('{"code":"rest_forbidden"}', { status: 403 })
+      if (slug === 'throttled') return new Response('Too Many Requests', { status: 429 })
+      if (slug === 'down') return new Response('Service Unavailable', { status: 503 })
+      return jsonResponse([{ id: ids[slug], slug, content: { raw: stored.get(slug) } }])
+    }
+
+    const result = await deploySchemaFromProfile(createConnection(), {
+      business: { name: 'Acme', url: 'https://example.com' },
+      pages: {
+        ok: ['Organization'],
+        stripped: ['Organization'],
+        missing: ['Organization'],
+        locked: ['Organization'],
+        throttled: ['Organization'],
+        down: ['Organization'],
+        unsupported: ['NotASchemaType'],
+      },
+    })
+
+    expect(result.results.map(entry => [entry.slug, entry.status, entry.code])).toEqual([
+      ['ok', 'deployed', undefined],
+      ['stripped', 'stripped', 'FORBIDDEN'],
+      ['missing', 'skipped', 'NOT_FOUND'],
+      ['locked', 'failed', 'FORBIDDEN'],
+      ['throttled', 'failed', 'PROVIDER_ERROR'],
+      ['down', 'failed', 'PROVIDER_ERROR'],
+      ['unsupported', 'failed', 'VALIDATION_ERROR'],
+    ])
+    expect(result.results.find(entry => entry.slug === 'ok')).not.toHaveProperty('code')
+  })
+
+  it('codes a failed page with the host\'s own mapping for the errors its fetch throws', async () => {
+    class HostRefusal extends Error {}
+    const seen: unknown[] = []
+    const result = await deploySchemaFromProfile({
+      ...createConnection(),
+      fetchImpl: async (url) => {
+        if (url.includes('slug=refused')) throw new HostRefusal('refused by the host')
+        throw new Error('socket hang up')
+      },
+      itemErrorCode: (error) => {
+        seen.push(error)
+        return error instanceof HostRefusal ? 'VALIDATION_ERROR' : 'PROVIDER_ERROR'
+      },
+    }, { business: { name: 'Acme', url: 'https://example.com' }, pages: { refused: ['Organization'], reset: ['Organization'] } })
+
+    expect(result.results.map(entry => [entry.slug, entry.status, entry.code, entry.error])).toEqual([
+      ['refused', 'failed', 'VALIDATION_ERROR', 'refused by the host'],
+      ['reset', 'failed', 'PROVIDER_ERROR', 'socket hang up'],
+    ])
+    expect(seen).toHaveLength(2)
   })
 
   it('paginates listActivePlugins across multiple pages', async () => {
@@ -680,7 +749,7 @@ describe('wordpress client', () => {
       { url: 'https://example.com/wp-json/wp/v2/users/me?_fields=id,slug', authorization: basic },
       { url: 'https://example.com/wp-json/wp/v2/pages?per_page=1&_fields=id%2Cstatus&context=view', authorization: basic },
       { url: 'https://example.com', authorization: null },
-      { url: 'https://example.com/wp-json/wp/v2/pages?slug=about&per_page=100&context=edit&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta', authorization: basic },
+      { url: 'https://example.com/wp-json/wp/v2/pages?slug=about&per_page=100&context=edit&_fields=id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media', authorization: basic },
       { url: 'https://cdn.example.net/about/', authorization: null },
       { url: 'https://example.com/llms.txt', authorization: null },
     ])
@@ -726,5 +795,88 @@ describe('wordpress client', () => {
     const detail = await getPageDetail(createConnection(), 'evil', 'live', [])
     expect(detail.slug).toBe('evil')
     expect(requestedUrls.some(u => u.includes('127.0.0.1'))).toBe(false)
+  })
+
+  it('maps featuredMedia to WordPress featured_media on create/update, reads it back, and rejects invalid ids', async () => {
+    const sentBodies: Array<{ url: string; body: unknown }> = []
+    let currentFeaturedMedia = 4329
+
+    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = init?.method ?? 'GET'
+      if (url.includes('/wp-json/wp/v2/plugins')) return jsonResponse([])
+      if (url.includes('/wp-json/wp/v2/pages?slug=contact')) {
+        return jsonResponse([
+          {
+            id: 1306,
+            slug: 'contact',
+            status: 'publish',
+            link: 'https://example.com/contact/',
+            modified: '2026-12-05T12:00:00Z',
+            title: { rendered: 'Contact' },
+            content: { raw: '<p>Contact</p>' },
+            featured_media: currentFeaturedMedia,
+            meta: {},
+          },
+        ])
+      }
+      if (url.endsWith('/wp-json/wp/v2/pages/1306') && method === 'POST') {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        sentBodies.push({ url, body: parsed })
+        if (typeof parsed.featured_media === 'number') currentFeaturedMedia = parsed.featured_media
+        return jsonResponse({ id: 1306, slug: 'contact', status: 'publish', featured_media: currentFeaturedMedia })
+      }
+      if (url.endsWith('/wp-json/wp/v2/pages') && method === 'POST') {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        sentBodies.push({ url, body: parsed })
+        if (typeof parsed.featured_media === 'number') currentFeaturedMedia = parsed.featured_media
+        return jsonResponse({ id: 1306, slug: 'contact', status: 'draft', featured_media: currentFeaturedMedia })
+      }
+      if (url === 'https://example.com/contact/') {
+        return new Response('<html><head><title>Contact</title></head><body>Contact</body></html>', { status: 200 })
+      }
+      throw new Error(`Unhandled URL: ${method} ${url}`)
+    }
+
+    const updated = await updatePageBySlug(createConnection(), 'contact', { featuredMedia: 1964 }, 'live')
+    expect(updated.featuredMedia).toBe(1964)
+    expect(sentBodies[0]?.body).toEqual({ featured_media: 1964 })
+
+    const cleared = await updatePageBySlug(createConnection(), 'contact', { featuredMedia: 0 }, 'live')
+    expect(cleared.featuredMedia).toBe(0)
+    expect(sentBodies[1]?.body).toEqual({ featured_media: 0 })
+
+    const created = await createPage(
+      createConnection(),
+      { title: 'Contact', slug: 'contact', content: '<p>Contact</p>', featuredMedia: 1964 },
+      'live',
+    )
+    expect(created.featuredMedia).toBe(1964)
+    expect(sentBodies[2]?.body).toEqual({
+      title: 'Contact',
+      slug: 'contact',
+      content: '<p>Contact</p>',
+      status: 'draft',
+      featured_media: 1964,
+    })
+
+    const withoutFeatured = await updatePageBySlug(createConnection(), 'contact', { title: 'Contact Us' }, 'live')
+    expect(withoutFeatured.featuredMedia).toBe(1964)
+    expect(sentBodies[3]?.body).toEqual({ title: 'Contact Us' })
+
+    const beforeInvalid = sentBodies.length
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        updatePageBySlug(createConnection(), 'contact', { featuredMedia: bad }, 'live'),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+    }
+    await expect(
+      createPage(
+        createConnection(),
+        { title: 'Contact', slug: 'contact', content: '<p>Contact</p>', featuredMedia: -1 },
+        'live',
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+    expect(sentBodies).toHaveLength(beforeInvalid)
   })
 })

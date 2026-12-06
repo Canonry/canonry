@@ -3,17 +3,26 @@ import path from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
 
 /**
- * Workspace-level vitest config — defines every package + app as a project
- * inline so we don't need a `vitest.config.ts` per package. Each project
- * inherits the shared `setupFiles` (telemetry-disable + non-localhost fetch
- * block) from `test-setup/vitest-defaults.ts`.
+ * Workspace-level vitest config — defines every package + app as an inline
+ * project, each with the shared `setupFiles` from
+ * `test-setup/vitest-defaults.ts` (throwaway home and config directories,
+ * telemetry off, network and DNS blocked).
  *
  * Projects can still be filtered: `pnpm test -- --project canonry`.
  *
+ * An inline project takes its Vite config from this file; Vitest 5 never reads
+ * a package's own `vitest.config.ts` or `vite.config.ts` for it. Every package
+ * and app with tests still keeps a `vitest.config.ts`, because Vitest looks
+ * for a config only in the directory it starts in: a run started inside a
+ * package by hand (`pnpm exec vitest run test/x.test.ts`) would otherwise load
+ * no setup and touch the real home directory. Those files call
+ * `packageTestConfig()` from `vitest.package.config.ts`, and
+ * `test/package-vitest-configs.test.ts` checks every starting point.
+ *
  * Special cases:
- *   - `apps/web` runs in a jsdom environment and relies on its own
- *     `apps/web/vite.config.ts` for the React + Tailwind plugins. Vitest
- *     auto-merges that file when `root` points at the package.
+ *   - `web` runs in a jsdom environment. Here it runs without
+ *     `apps/web/vite.config.ts` (React + Tailwind plugins); apps/web's own
+ *     `pnpm test` loads that file through `apps/web/vitest.config.ts`.
  *   - `integration-commoncrawl` only has `.test.ts` (no `.test.tsx`), but
  *     including the broader glob is harmless and keeps every project shape
  *     identical.

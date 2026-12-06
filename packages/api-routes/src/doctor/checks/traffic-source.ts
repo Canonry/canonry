@@ -13,6 +13,7 @@ import {
   cloudflareQueuePullTrafficSourceConfigSchema,
   describeError,
   formatCalendarDay,
+  shellQuote,
   type CloudflareQueueDrainStopReason,
 } from '@canonry/canonry-contracts'
 import {
@@ -67,11 +68,11 @@ function recentDataRemediation(sources: TrafficSourceProbe[], lastSyncedAt: stri
     return 'Confirm the Cloudflare Worker is deployed on the zone route and forwarding to canonry; reconnect Cloudflare to regenerate the Worker if needed.'
   }
   if (hasCloudflare && hasPullSource) {
-    return 'Run `canonry traffic sync <project>` for pull-based sources, and confirm the Cloudflare Worker is deployed on the zone route and forwarding to canonry.'
+    return 'Run `canonry traffic sync <project> --source <id>` for each pull-based source, and confirm the Cloudflare Worker is deployed on the zone route and forwarding to canonry.'
   }
   return lastSyncedAt
-    ? `Last sync: ${lastSyncedAt}. Run \`canonry traffic sync <project>\` to refresh, or check the source connection.`
-    : 'Run `canonry traffic sync <project>` to pull recent events.'
+    ? `Last sync: ${lastSyncedAt}. Run \`canonry traffic sync <project> --source <id>\` to refresh, or check the source connection.`
+    : 'Run `canonry traffic sync <project> --source <id>` to pull recent events.'
 }
 
 function skippedNoProject(): CheckOutput {
@@ -127,11 +128,18 @@ function unrecoveredAlert(
   const through = unrecovered.map(m => m.skippedThroughAt!).sort().at(-1)!
   const day = formatCalendarDay(through.slice(0, 10))
   const wordpress = unrecovered.filter(m => m.sourceType === TrafficSourceTypes.wordpress)
+  const project = shellQuote(projectName)
+  const declare = (source: string) => `\`cnry traffic declare-gap ${project} --source ${source}\``
+  const backfill = (source: string) => `\`cnry traffic backfill ${project} --source ${source} --days N\``
   const next = unrecovered.length === 1
     ? (wordpress.length === 1
-        ? `Record it as lost with \`cnry traffic declare-gap ${projectName} --source ${unrecovered[0]!.id}\`.`
-        : `Backfill it with \`cnry traffic backfill ${projectName} --source ${unrecovered[0]!.id} --days N\`.`)
-    : 'Record each WordPress gap with `cnry traffic declare-gap`, and backfill the others.'
+        ? `Record it as lost with ${declare(unrecovered[0]!.id)}.`
+        : `Backfill it with ${backfill(unrecovered[0]!.id)}.`)
+    : wordpress.length === unrecovered.length
+      ? `Record each as lost with ${declare('<id>')}.`
+      : wordpress.length === 0
+        ? `Backfill each with ${backfill('<id>')}.`
+        : `Record each WordPress gap with ${declare('<id>')}, and backfill the others with ${backfill('<id>')}.`
   const names = unrecovered.map(m => m.displayName).join(', ')
   return {
     label: `Traffic gap before ${day}`,
@@ -149,7 +157,8 @@ function unrecoveredAlert(
 const CREDENTIALS_REJECTED = /\bHTTP 40[13]\b/
 
 /** What a person does about sources that keep failing, for the alert's next step. */
-function failingSourceNext(project: string, failing: readonly TrafficSourceProbe[]): string {
+function failingSourceNext(projectName: string, failing: readonly TrafficSourceProbe[]): string {
+  const project = shellQuote(projectName)
   if (failing.some((s) => s.lastError && CREDENTIALS_REJECTED.test(s.lastError))) {
     return 'The provider rejected the saved token or key, so every sync will fail until it is replaced. '
       + `Reconnect the source with a new one (\`cnry traffic sources ${project}\` shows its settings), `
@@ -860,13 +869,13 @@ function queueResidualCause(
     return {
       cause: 'The last sync failed before the Queue was empty.',
       remediation: `Fix the sync error, then run \`canonry traffic sync <project> --source <id>\`. ${readRuns}`,
-      next: `Fix the sync error, then run \`cnry traffic sync ${projectName} --source ${sourceId ?? '<id>'}\`.`,
+      next: `Fix the sync error, then run \`cnry traffic sync ${shellQuote(projectName)} --source ${sourceId ?? '<id>'}\`.`,
     }
   }
   return {
     cause: 'The last sync stopped before the Queue was empty.',
     remediation: `${readRuns} If it hit its time limit, shorten the traffic-sync schedule interval or raise \`CANONRY_CLOUDFLARE_QUEUE_SYNC_DEADLINE_MS\` (default 4 minutes per sync).`,
-    next: `See why the last sync stopped with \`cnry runs ${projectName} --kind traffic-sync\`.`,
+    next: `See why the last sync stopped with \`cnry runs ${shellQuote(projectName)} --kind traffic-sync\`.`,
   }
 }
 
@@ -966,11 +975,12 @@ const queueBacklogCheck: CheckDefinition = {
  * file is the one value the server never knows.
  */
 function cloudflareReconnectCommand(projectName: string, source: TrafficSourceProbe): string {
-  const base = `cnry traffic connect cloudflare ${projectName}`
+  const project = shellQuote(projectName)
+  const base = `cnry traffic connect cloudflare ${project}`
   if (!isCloudflareQueuePull(source)) return `\`${base}\``
   const parsed = cloudflareQueuePullTrafficSourceConfigSchema.safeParse(source.configJson)
   if (!parsed.success) {
-    return `\`${base} --delivery-mode queue-pull\` with its Queue options (\`cnry traffic sources ${projectName}\`)`
+    return `\`${base} --delivery-mode queue-pull\` with its Queue options (\`cnry traffic sources ${project}\`)`
   }
   const config = parsed.data
   const options = [

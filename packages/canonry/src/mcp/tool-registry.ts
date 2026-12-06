@@ -165,7 +165,7 @@ import {
 import type { CanonryMcpTier } from './toolkits.js'
 import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchema } from '@canonry/canonry-contracts'
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
-import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
+import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
 
 export type McpToolAccess = 'read' | 'write'
 
@@ -661,12 +661,15 @@ async function syncGscFromMcp(client: ApiClient, input: GscSyncInput) {
   try {
     run = await client.gscSync(project, { days, full })
   } catch (error) {
-    // The route's message names a CLI command; an MCP caller connects with a tool.
+    // The route's message names a CLI command; an MCP caller connects with a
+    // tool. `details.remediation` carries the same step as the message, so the
+    // tool step replaces the route's CLI step there too.
     if (error instanceof CliError && error.code === 'INTEGRATION_NOT_CONNECTED') {
+      const remediation = 'Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.'
       throw new CliError({
         code: error.code,
-        message: `Search Console is not connected for project "${project}". Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.`,
-        details: { ...error.details, project },
+        message: `Search Console is not connected for project "${project}". ${remediation}`,
+        details: { ...error.details, project, remediation },
       })
     }
     throw error
@@ -1513,6 +1516,7 @@ const sentimentBackfillInputSchema = sentimentBackfillRequestSchema.extend({ pro
 const seoIdInputSchema = projectInputSchema.extend({ id: z.string().min(1) })
 const seoEvidenceInputSchema = seoEvidenceQuerySchema.extend({ project: projectNameSchema })
 const seoTrendsInputSchema = seoTrendsQuerySchema.extend({ project: projectNameSchema })
+const seoRankedKeywordInputSchema = seoRankedKeywordQuerySchema.extend({ project: projectNameSchema })
 const seoCompetitorInputSchema = seoCompetitorQuerySchema.extend({ project: projectNameSchema })
 const seoKeywordGapInputSchema = seoKeywordGapQuerySchema.extend({ project: projectNameSchema })
 const seoMarketRankingInputSchema = seoMarketRankingQuerySchema.extend({ project: projectNameSchema })
@@ -1663,9 +1667,9 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_ranked_keywords', title: 'SEO ranked keywords',
-    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence.",
+    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence. Returns Google searches the domain ranks for in the SEO database (independent of AI Visibility tracked queries; rows matching a tracked query set trackedInAiVisibility=true). Filter with q (search or URL substring) and band (top-3, 4-10, 11-20, 21-plus), sort before paging with sort, and pass includePages=true for the server-computed per-URL roll-up. Keep filters and sort fixed while paging.",
     access: 'read', tier: 'seo',
-    inputSchema: seoEvidenceInputSchema, outputSchema: seoRankedKeywordListSchema,
+    inputSchema: seoRankedKeywordInputSchema, outputSchema: seoRankedKeywordListSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/seo/ranked-keywords'],
     handler: (client, input) => { const { project, ...query } = input; return client.getSeoRankedKeywords(project, query) },
@@ -1681,7 +1685,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_keyword_gaps', title: 'SEO keyword gaps',
-    description: 'Read saved whole-domain organic search comparisons only. No provider calls. kind=shared includes all searches where both domains rank, including outranked; missing means the source database has a rival rank and no target rank; outranked means the rival ranks higher. rankGap is target rank minus rival rank and null without both. Preserve exact targets, locale, source date and runId while paging. Results are a bounded source sample, not all possible opportunities. Optional sort orders all filtered rows before paging; a leading minus descends, missing values stay last, and omission preserves source order. Preserve sort while paging.',
+    description: 'Read saved whole-domain organic search comparisons only. No provider calls. kind=shared includes all searches where both domains rank, including outranked; missing means the source database has a rival rank and no target rank; outranked means the rival ranks higher. rankGap is target rank minus rival rank and null without both. Preserve exact targets, locale, source date and runId while paging. Results are a bounded source sample, not all possible opportunities. Optional q filters by search term or competitor domain, and optional sort orders all filtered rows before paging; a leading minus descends, missing values stay last, and omission preserves source order. Preserve filters and sort while paging.',
     access: 'read', tier: 'seo',
     inputSchema: seoKeywordGapInputSchema, outputSchema: seoKeywordGapListSchema,
     annotations: readAnnotations(),
@@ -1810,7 +1814,7 @@ const rawCanonryMcpTools = [
     name: 'canonry_query_tracking_preview',
     title: 'Preview query assignments',
     description: 'Preview manual, template or saved research additions and assignment removals against the exact workspace version. Returns a review token, deduplicated change and next-sweep workload. Does not publish or start provider work. This POST requires write access.',
-    access: 'write', tier: 'setup',
+    access: 'read', tier: 'setup',
     inputSchema: z.object({ project: projectNameSchema, request: queryTrackingPreviewRequestSchema }).strict(),
     annotations: readAnnotations(),
     openApiOperations: ['POST /api/v1/projects/{name}/query-tracking/preview'],
@@ -3100,7 +3104,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_sitemaps_submit',
     title: 'Submit GSC sitemaps',
-    description: 'Submit up to 50 explicit sitemap URLs, preferred sitemap indexes, or every standalone top-level file plus index child to Google Search Console for refetching. Parent indexes are not redundantly submitted in all-files mode. Google acceptance does not guarantee indexing.',
+    description: 'Submit up to 50 explicit sitemap URLs, preferred sitemap indexes, or every standalone top-level file plus index child to Google Search Console for refetching. Parent indexes are not redundantly submitted in all-files mode. Google acceptance does not guarantee indexing. Each failed sitemap carries a code: PROVIDER_ERROR (rate limited, a Google 5xx, or no answer) is worth retrying later; VALIDATION_ERROR, NOT_FOUND or FORBIDDEN needs a fix first.',
     access: 'write',
     tier: 'gsc',
     inputSchema: gscSitemapsSubmitInputSchema,
@@ -3545,7 +3549,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_analytics',
     title: 'Get traffic analytics',
-    description: 'Read complete stored server-traffic totals, daily history, crawler and AI-referral breakdowns, and prior-period changes for 7, 14, 30, or 90 days (default 30). Returns activity null when no traffic source is configured. Project-wide for Simple and Advanced portfolios; Property, Target, and market attribution are unavailable. Never starts provider work or a sync.',
+    description: 'Read complete stored server-traffic totals, daily history, crawler and AI-referral breakdowns, and prior-period changes for 7, 14, 30, 90, or 180 days (default 30). Returns activity null when no traffic source is configured. Project-wide for Simple and Advanced portfolios; Property, Target, and market attribution are unavailable. Never starts provider work or a sync.',
     access: 'read',
     tier: 'traffic',
     inputSchema: z.object({ project: projectNameSchema, period: trafficAnalyticsPeriodSchema.optional() }),

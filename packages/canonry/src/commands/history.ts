@@ -1,6 +1,6 @@
 import { createApiClient } from '../client.js'
-import { CliError, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { CliError, exitCodeFor, usageError } from '../cli-error.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import type { AuditHistoryOptions, AuditLogEntry } from '@canonry/canonry-contracts'
 import { auditHistoryQuerySchema, formatValidationIssues, resultsClearRequestSchema, describeError } from '@canonry/canonry-contracts'
 
@@ -27,7 +27,7 @@ export async function showHistory(project: string | undefined, format?: string, 
       : await client.getGlobalHistory(opts)
 
     if (format === 'json') {
-      console.log(JSON.stringify(entries, null, 2))
+      printJson(entries)
       return
     }
 
@@ -58,10 +58,13 @@ export async function showHistory(project: string | undefined, format?: string, 
   } catch (err: unknown) {
     if (err instanceof CliError) throw err
     const message = describeError(err)
+    // Not the client's refusal, which is rethrown above: a failure in Canonry
+    // itself, so exit 2 rather than the caller's exit 1.
     throw new CliError({
       code: 'HISTORY_FETCH_FAILED',
       message: project ? `Failed to fetch history for project "${project}"` : 'Failed to fetch instance history',
       displayMessage: `Failed to fetch history: ${message}`,
+      exitCode: exitCodeFor(err),
       details: {
         project: project ?? null,
         cause: message,
@@ -75,7 +78,7 @@ export async function clearResults(project: string, opts: { runIds: string[]; re
   if (!request.success) throw new CliError({ code: 'INVALID_ARGUMENT', message: request.error.issues.map(issue => issue.message).join(' '), exitCode: 1 })
   const result = await getClient().clearResults(project, request.data)
   if (opts.format === 'jsonl') emitJsonl([result])
-  else if (opts.format === 'json') console.log(JSON.stringify(result, null, 2))
+  else if (opts.format === 'json') printJson(result)
   else {
     console.log(`${result.dryRun ? 'Would clear' : 'Cleared'} ${result.runIds.length} visibility runs and ${result.researchRunIds.length} research batches.`)
     console.log(`${result.querySnapshots} saved visibility answers; ${result.researchQueries} research queries.`)

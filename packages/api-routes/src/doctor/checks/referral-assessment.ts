@@ -1,4 +1,4 @@
-import { CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, TrafficSourceStatuses, calendarMonthBounds, gradedReportMonths, reportMonthsForDoctor } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, TrafficSourceStatuses, calendarMonthBounds, gradedReportMonths, reportMonthsForDoctor, shellQuote } from '@canonry/canonry-contracts'
 import { trafficSources } from '@canonry/canonry-db'
 import { and, eq, ne } from 'drizzle-orm'
 import { buildReferralAssessment } from '../../referral-assessment.js'
@@ -47,7 +47,7 @@ export const REFERRAL_ASSESSMENT_CHECKS: readonly CheckDefinition[] = [{
       status: CheckStatuses.warn,
       code: 'report.ai-referral-bursts.bursts',
       summary: `${bursts.map(month => `${month.month}: ${month.suspected.total} suspected hits in ${month.candidateGroups} candidate group${month.candidateGroups === 1 ? '' : 's'}`).join('; ')}. Raw headlines are unchanged; review before quoting AI referral totals.`,
-      remediation: `Inspect canonry traffic referral-assessment ${ctx.project.name} --start-date ${first.month}-01 --end-date ${calendarMonthBounds(first.month).until.slice(0, 10)} --format json. A candidate group is one source, product, normalized path and UTC hour whose countable hits reach the threshold; it is not confirmed automation. Current records cannot verify complete server intervals or the GA reporting timezone. Keep raw counts and GA evidence separate; a high quotient does not confirm automation.`,
+      remediation: `Inspect \`canonry traffic referral-assessment ${shellQuote(ctx.project.name)} --start ${first.month}-01 --end ${calendarMonthBounds(first.month).until.slice(0, 10)} --format json\`. A candidate group is one source, product, normalized path and UTC hour whose countable hits reach the threshold; it is not confirmed automation. Current records cannot verify complete server intervals or the GA reporting timezone. Keep raw counts and GA evidence separate; a high quotient does not confirm automation.`,
       details: { months },
     }
   },

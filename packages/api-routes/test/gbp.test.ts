@@ -716,7 +716,8 @@ describe('GBP routes (Phase 1)', () => {
         expect(res.json()).toMatchObject({
           error: {
             code: 'INTEGRATION_NOT_CONNECTED',
-            message: 'No GBP connection found for this project. Run "canonry gbp connect" first.',
+            message: 'No GBP connection found for this project. Connect Google Business Profile from the project. From the CLI: `canonry gbp connect hotels`.',
+            details: { reason: 'integration-not-connected', integration: 'gbp', remediation: 'Connect Google Business Profile from the project. From the CLI: `canonry gbp connect hotels`.' },
           },
         })
       }

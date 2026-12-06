@@ -6,6 +6,7 @@ import {
   compileMeasurementPlan,
   compileMeasurementPlanPreview,
   effectiveBrandNames,
+  MEASUREMENT_PLAN_WRITE_SCOPE,
   MeasurementPlanValidationError,
   measurementPlanCounts,
   measurementPlanPublishRequestSchema,
@@ -34,7 +35,8 @@ import { beginMarketPinWrite, marketPinWriteAuditFields, notifyMarketPinWrite, t
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { storedPlanPinGroups } from './plan-competitors.js'
 
-export const MEASUREMENT_PLAN_WRITE_SCOPE = 'measurement-plan.write'
+// Defined in contracts beside the other scopes; re-exported for this package's routes.
+export { MEASUREMENT_PLAN_WRITE_SCOPE }
 
 export interface MeasurementPlanRoutesOptions extends MarketPinWriteHooks {
   getRunnableProviderNames?: () => readonly string[]
@@ -398,7 +400,7 @@ export async function measurementPlanRoutes(app: FastifyInstance, opts: Measurem
         throw validationError(
           `The active measurement plan is schema v${activeVersion.schemaVersion}; this legacy endpoint publishes only schema v1 and would downgrade it. `
           + 'Publish through the draft flow instead: POST /projects/:name/measurement-plan/draft/actions/publish '
-          + '(CLI: canonry measurement-plan advanced <project> draft-action; MCP: canonry_measurement_draft_action).',
+          + '(CLI: canonry measurement-plan advanced <project> draft-action <action.json>; MCP: canonry_measurement_draft_action).',
         )
       }
       // A lost-response retry is safe even when it carries the predecessor
