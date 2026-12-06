@@ -4619,6 +4619,9 @@ export const projectSearchDocs = sqliteTable('project_search_docs', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   docKind: text('doc_kind').notNull(),
   docId: text('doc_id').notNull(),
+  // Normalized lowercase provider for snapshot/insight/research docs so
+  // `?provider=` filters run inside SQL before BM25 sorting or snippet extraction.
+  provider: text('provider').notNull().default(''),
   // Populated only for snapshots inheriting `query_text` from `queries.query`
   // so `queries_search_au` updates them without referencing `query_snapshots`.
   queryId: text('query_id'),
@@ -4634,6 +4637,7 @@ export const projectSearchDocs = sqliteTable('project_search_docs', {
 }, (table) => [
   uniqueIndex('idx_project_search_docs_kind_id').on(table.docKind, table.docId),
   index('idx_project_search_docs_project_created').on(table.projectId, table.createdAt),
+  index('idx_project_search_docs_project_provider').on(table.projectId, table.provider),
   index('idx_project_search_docs_query_id').on(table.queryId).where(sql`query_id IS NOT NULL`),
 ])
 

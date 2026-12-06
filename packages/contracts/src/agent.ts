@@ -236,12 +236,20 @@ export type AgentConversationList = z.infer<typeof agentConversationListSchema>
 export type AgentConversationDelete = z.infer<typeof agentConversationDeleteSchema>
 
 /** A deterministic title: no provider call, and no proactive system prompt as a title. */
-export function agentConversationTitle(messages: Array<{ role: string; content?: unknown }>): string {
+export function agentConversationTitle(messages: unknown): string {
+  if (!Array.isArray(messages)) return 'New conversation'
   for (const message of messages) {
-    if (message.role !== 'user') continue
-    const content = message.content
+    if (!message || typeof message !== 'object') continue
+    const record = message as { role?: unknown; content?: unknown }
+    if (record.role !== 'user') continue
+    const content = record.content
     const text = typeof content === 'string' ? content : Array.isArray(content)
-      ? content.flatMap((block: unknown) => typeof block === 'object' && block !== null && 'type' in block && block.type === 'text' && 'text' in block && typeof block.text === 'string' ? [block.text] : []).join(' ')
+      ? content.flatMap((block: unknown) => {
+          if (typeof block === 'string') return [block]
+          return typeof block === 'object' && block !== null && 'type' in block && block.type === 'text' && 'text' in block && typeof block.text === 'string'
+            ? [block.text]
+            : []
+        }).join(' ')
       : ''
     const title = text.replace(/\s+/g, ' ').trim()
     if (title && !title.startsWith('[system]')) return title.length > 80 ? title.slice(0, 79) + '…' : title

@@ -16,9 +16,19 @@ export interface AgentConversationRuntime {
   reset(name: string): void
 }
 
+function parseStoredMessages(raw: string): ArchivedRow['messages'] {
+  const parsed: unknown = parseJsonColumn(raw, [])
+  return Array.isArray(parsed) ? (parsed as ArchivedRow['messages']) : []
+}
+
+function parseStoredFollowUpQueue(raw: string): ArchivedRow['followUpQueue'] {
+  const parsed: unknown = parseJsonColumn(raw, [])
+  return Array.isArray(parsed) ? (parsed as ArchivedRow['followUpQueue']) : []
+}
+
 function summary(row: ActiveRow | ArchivedRow, active: boolean): AgentConversationSummary {
   return {
-    id: row.id, active, title: 'title' in row ? row.title : agentConversationTitle(parseJsonColumn(row.messages, [])),
+    id: row.id, active, title: 'title' in row ? row.title : agentConversationTitle(parseStoredMessages(row.messages)),
     modelProvider: row.modelProvider, modelId: row.modelId, createdAt: row.createdAt, updatedAt: row.updatedAt,
   }
 }
@@ -29,14 +39,14 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
   const archivedRow = (projectId: string, id: string) => db.select().from(agentConversations).where(and(eq(agentConversations.projectId, projectId), eq(agentConversations.id, id))).get()
   const detail = (projectId: string, name: string, id: string): AgentConversation => {
     const current = activeRow(projectId)
-    if (current?.id === id) return { ...summary(current, true), messages: parseJsonColumn(current.messages, []), isStreaming: runtime.isBusy(name) }
+    if (current?.id === id) return { ...summary(current, true), messages: parseStoredMessages(current.messages), isStreaming: runtime.isBusy(name) }
     const archived = archivedRow(projectId, id)
     if (!archived) throw notFound('conversation', id)
-    return { ...summary(archived, false), messages: archived.messages, isStreaming: false }
+    return { ...summary(archived, false), messages: Array.isArray(archived.messages) ? archived.messages : [], isStreaming: false }
   }
   const archive = (tx: Pick<DatabaseClient, 'insert'>, row: ActiveRow) => {
-    const messages = parseJsonColumn<ArchivedRow['messages']>(row.messages, [])
-    tx.insert(agentConversations).values({ ...row, title: agentConversationTitle(messages), messages, followUpQueue: parseJsonColumn(row.followUpQueue, []) }).run()
+    const messages = parseStoredMessages(row.messages)
+    tx.insert(agentConversations).values({ ...row, title: agentConversationTitle(messages), messages, followUpQueue: parseStoredFollowUpQueue(row.followUpQueue) }).run()
   }
   const prepare = (name: string) => {
     if (runtime.isBusy(name)) throw agentBusy(name)

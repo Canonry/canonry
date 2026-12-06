@@ -63,7 +63,7 @@ export async function searchProject(
       case SearchHitKinds.snapshot: {
         const attribution = hit.measurement && hit.measurement.targets.length > 0
           ? hit.measurement.targets.map(t => `${t.label}: ${TARGET_CITATION_STATE_LABEL[t.citationState]}`).join('; ')
-          : CITATION_STATE_LABEL[hit.citationState]
+          : TARGET_CITATION_STATE_LABEL[hit.citationState]
         console.log(`  [snapshot] ${hit.query} (${hit.provider}, ${attribution}) — ${hit.matchedField}`)
         console.log(`    ${hit.snippet}`)
         console.log(`    run=${hit.runId}  at ${hit.createdAt}`)

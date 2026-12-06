@@ -749,7 +749,7 @@ export const projectSearchSnapshotHitSchema = z.object({
   query: z.string(),
   provider: z.string(),
   model: z.string().nullable(),
-  citationState: citationStateSchema,
+  citationState: projectSearchTargetCitationStateSchema,
   /** Per-Property attribution from the snapshot's frozen measurement plan revision, when plan-pinned. */
   measurement: projectSearchSnapshotMeasurementSchema.optional(),
   matchedField: z.enum(['answerText', 'citedDomains', 'citedUrls', 'searchQueries', 'query']),

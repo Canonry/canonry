@@ -9,6 +9,7 @@ import {
   agentSessions,
   createClient,
   gbpReviews,
+  hydrateProjectSearchSnippets,
   insights,
   migrate,
   MIGRATION_VERSIONS,
@@ -18,9 +19,11 @@ import {
   researchRunQueries,
   researchRuns,
   runs,
+  scanProjectSearchCandidates,
   searchAgentIndex,
   searchProjectIndex,
   socialMentions,
+  type ProjectSearchCandidate,
 } from '../src/index.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
@@ -495,5 +498,109 @@ describe('migration 226: project-search-fts', () => {
     assertFtsIntegrity(db)
     expect(searchAgentIndex(db, 'p-legacy', 'geothermal checklist', { kinds: ['session', 'conversation'], limit: 10 }).matches.map(m => m.docId))
       .toEqual(['sess-legacy-strings'])
+  })
+
+  it('backfills and maintains normalized provider in project_search_docs and pushes provider filtering into single-pass FTS5 scans', () => {
+    const { db } = tempDb('canonry-fts-provider-pushdown-')
+    migrate(db, MIGRATION_VERSIONS.filter(mv => mv.version < 226))
+
+    insertLegacyProject(db, {
+      id: 'p-prov',
+      name: 'prov',
+      displayName: 'Prov',
+      canonicalDomain: 'prov.example',
+      createdAt: NOW,
+      updatedAt: NOW,
+    })
+    insertLegacyRow(db, 'runs', {
+      id: 'r-prov',
+      project_id: 'p-prov',
+      kind: 'answer-visibility',
+      status: 'completed',
+      trigger: 'manual',
+      created_at: NOW,
+    })
+    insertLegacyRow(db, 'query_snapshots', {
+      id: 's-openai',
+      run_id: 'r-prov',
+      query_id: null,
+      query_text: 'telemetry platform',
+      provider: ' OpenAI ',
+      citation_state: 'cited',
+      answer_text: 'Telemetry overview from OpenAI.',
+      cited_domains: ['prov.example'],
+      competitor_overlap: [],
+      recommended_competitors: [],
+      created_at: NOW,
+    })
+    insertLegacyRow(db, 'insights', {
+      id: 'i-gemini',
+      project_id: 'p-prov',
+      run_id: 'r-prov',
+      type: 'gain',
+      severity: 'medium',
+      title: 'Telemetry citation gain',
+      query: 'telemetry platform',
+      provider: 'GEMINI',
+      recommendation: { action: 'Keep publishing telemetry benchmarks.' },
+      dismissed: 0,
+      created_at: NOW,
+    })
+    insertLegacyRow(db, 'research_runs', {
+      id: 'rr-claude',
+      project_id: 'p-prov',
+      status: 'completed',
+      provider: 'Claude',
+      resolved_model: 'claude-sonnet-4-6',
+      total_queries: 1,
+      completed_queries: 1,
+      created_at: NOW,
+    })
+    insertLegacyRow(db, 'research_run_queries', {
+      id: 'rq-claude',
+      research_run_id: 'rr-claude',
+      position: 0,
+      query_text: 'telemetry benchmarks',
+      status: 'completed',
+      resolved_model: 'claude-sonnet-4-6',
+      answer_text: 'Claude telemetry benchmark summary.',
+      created_at: NOW,
+    })
+
+    migrate(db)
+    assertFtsIntegrity(db)
+
+    // Backfilled provider values are normalized lowercase and filterable in SQL.
+    expect(searchProjectIndex(db, 'p-prov', 'telemetry', { limit: 10, provider: 'openai' }).matches.map(m => m.docId)).toEqual(['s-openai'])
+    expect(searchProjectIndex(db, 'p-prov', 'telemetry', { limit: 10, provider: 'gemini' }).matches.map(m => m.docId)).toEqual(['i-gemini'])
+    expect(searchProjectIndex(db, 'p-prov', 'telemetry', { limit: 10, provider: 'claude' }).matches.map(m => m.docId)).toEqual(['rq-claude'])
+    expect(searchProjectIndex(db, 'p-prov', 'telemetry', { limit: 10, provider: 'perplexity' }).matches).toEqual([])
+
+    // Live UPDATE OF provider refreshes project_search_docs.provider.
+    db.update(querySnapshots).set({ provider: 'perplexity' }).where(eq(querySnapshots.id, 's-openai')).run()
+    expect(searchProjectIndex(db, 'p-prov', 'telemetry', { limit: 10, provider: 'openai' }).matches).toEqual([])
+    expect(searchProjectIndex(db, 'p-prov', 'telemetry', { limit: 10, provider: 'perplexity' }).matches.map(m => m.docId)).toEqual(['s-openai'])
+
+    // Single-pass cursor supports early termination and hydrates exact winning snippets.
+    const collected: ProjectSearchCandidate[] = []
+    let batchCount = 0
+    scanProjectSearchCandidates(
+      db,
+      'p-prov',
+      'telemetry',
+      { batchSize: 1 },
+      (batch) => {
+        batchCount += 1
+        collected.push(...batch)
+        return collected.length < 2
+      },
+    )
+    expect(batchCount).toBe(2)
+    expect(collected).toHaveLength(2)
+    const snippets = hydrateProjectSearchSnippets(db, 'p-prov', 'telemetry', collected)
+    expect(snippets.size).toBe(2)
+    for (const candidate of collected) {
+      expect(snippets.get(candidate.docRowid)?.docId).toBe(candidate.docId)
+    }
   })
 })

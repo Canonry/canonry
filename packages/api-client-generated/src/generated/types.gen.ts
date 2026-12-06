@@ -16175,7 +16175,7 @@ export type ProjectSearchResponseDto = {
         query: string;
         provider: string;
         model: string | null;
-        citationState: 'cited' | 'not-cited' | 'not-measured';
+        citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
         measurement?: {
             revision: number;
             executionId: string;

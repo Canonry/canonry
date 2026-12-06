@@ -5736,6 +5736,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         doc_kind        TEXT NOT NULL,
         doc_id          TEXT NOT NULL,
+        provider        TEXT NOT NULL DEFAULT '',
         query_id        TEXT,
         query_text      TEXT NOT NULL DEFAULT '',
         title_text      TEXT NOT NULL DEFAULT '',
@@ -5749,6 +5750,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       )`,
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_project_search_docs_kind_id ON project_search_docs(doc_kind, doc_id)`,
       `CREATE INDEX IF NOT EXISTS idx_project_search_docs_project_created ON project_search_docs(project_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_project_search_docs_project_provider ON project_search_docs(project_id, provider)`,
       `CREATE INDEX IF NOT EXISTS idx_project_search_docs_query_id ON project_search_docs(query_id) WHERE query_id IS NOT NULL`,
       `CREATE VIRTUAL TABLE IF NOT EXISTS project_search_fts USING fts5(
         project_id,
@@ -5968,12 +5970,13 @@ function sqlInsightCauseText(expr: string): string {
 
 function sqlUpsertSnapshotSearchDoc(ref: 'NEW'): string {
   return `INSERT INTO project_search_docs (
-    project_id, doc_kind, doc_id, query_id, query_text, title_text, body_text,
+    project_id, doc_kind, doc_id, provider, query_id, query_text, title_text, body_text,
     cited_domains, cited_urls, search_queries, recommendation, cause, created_at
   ) VALUES (
     (SELECT r.project_id FROM runs r WHERE r.id = ${ref}.run_id),
     'snapshot',
     ${ref}.id,
+    LOWER(TRIM(COALESCE(${ref}.provider, ''))),
     CASE WHEN NULLIF(TRIM(${ref}.query_text), '') IS NULL THEN ${ref}.query_id ELSE NULL END,
     ${sqlSnapshotQueryText(`${ref}.query_text`, `${ref}.query_id`)},
     '',
@@ -5987,6 +5990,7 @@ function sqlUpsertSnapshotSearchDoc(ref: 'NEW'): string {
   )
   ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
     project_id = excluded.project_id,
+    provider = excluded.provider,
     query_id = excluded.query_id,
     query_text = excluded.query_text,
     body_text = excluded.body_text,
@@ -5998,12 +6002,13 @@ function sqlUpsertSnapshotSearchDoc(ref: 'NEW'): string {
 
 function sqlUpsertInsightSearchDoc(ref: 'NEW'): string {
   return `INSERT INTO project_search_docs (
-    project_id, doc_kind, doc_id, query_text, title_text, body_text,
+    project_id, doc_kind, doc_id, provider, query_text, title_text, body_text,
     cited_domains, cited_urls, search_queries, recommendation, cause, created_at
   ) VALUES (
     ${ref}.project_id,
     'insight',
     ${ref}.id,
+    LOWER(TRIM(COALESCE(${ref}.provider, ''))),
     COALESCE(${ref}.query, ''),
     COALESCE(${ref}.title, ''),
     '',
@@ -6016,6 +6021,7 @@ function sqlUpsertInsightSearchDoc(ref: 'NEW'): string {
   )
   ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
     project_id = excluded.project_id,
+    provider = excluded.provider,
     query_text = excluded.query_text,
     title_text = excluded.title_text,
     recommendation = excluded.recommendation,
@@ -6025,12 +6031,13 @@ function sqlUpsertInsightSearchDoc(ref: 'NEW'): string {
 
 function sqlUpsertResearchSearchDoc(ref: 'NEW'): string {
   return `INSERT INTO project_search_docs (
-    project_id, doc_kind, doc_id, query_text, title_text, body_text,
+    project_id, doc_kind, doc_id, provider, query_text, title_text, body_text,
     cited_domains, cited_urls, search_queries, recommendation, cause, created_at
   ) VALUES (
     (SELECT rr.project_id FROM research_runs rr WHERE rr.id = ${ref}.research_run_id),
     'research',
     ${ref}.id,
+    LOWER(TRIM(COALESCE((SELECT rr.provider FROM research_runs rr WHERE rr.id = ${ref}.research_run_id), ''))),
     COALESCE(${ref}.query_text, ''),
     '',
     COALESCE(${ref}.answer_text, ''),
@@ -6043,6 +6050,7 @@ function sqlUpsertResearchSearchDoc(ref: 'NEW'): string {
   )
   ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
     project_id = excluded.project_id,
+    provider = excluded.provider,
     query_text = excluded.query_text,
     body_text = excluded.body_text,
     cited_domains = excluded.cited_domains,
@@ -6157,7 +6165,7 @@ function installSearchTriggers(tx: MigrationDb): void {
         ${sqlUpsertSnapshotSearchDoc('NEW')}
       END`))
     tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS query_snapshots_search_au
-      AFTER UPDATE OF query_id, query_text, answer_text, cited_domains, cited_urls, raw_response, answer_evidence, created_at ON query_snapshots
+      AFTER UPDATE OF provider, query_id, query_text, answer_text, cited_domains, cited_urls, raw_response, answer_evidence, created_at ON query_snapshots
       WHEN EXISTS (SELECT 1 FROM runs r WHERE r.id = NEW.run_id)
       BEGIN
         ${sqlUpsertSnapshotSearchDoc('NEW')}
@@ -6180,7 +6188,7 @@ function installSearchTriggers(tx: MigrationDb): void {
         ${sqlUpsertInsightSearchDoc('NEW')}
       END`))
     tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS insights_search_au
-      AFTER UPDATE OF title, query, recommendation, cause, created_at ON insights
+      AFTER UPDATE OF provider, title, query, recommendation, cause, created_at ON insights
       BEGIN
         ${sqlUpsertInsightSearchDoc('NEW')}
       END`))
@@ -6289,13 +6297,14 @@ function backfillProjectSearchDocs(tx: MigrationDb): void {
   if (tableExists(tx, 'query_snapshots') && tableExists(tx, 'runs') && tableExists(tx, 'queries')) {
     tx.run(sql.raw(`
       INSERT OR IGNORE INTO project_search_docs (
-        project_id, doc_kind, doc_id, query_id, query_text, title_text, body_text,
+        project_id, doc_kind, doc_id, provider, query_id, query_text, title_text, body_text,
         cited_domains, cited_urls, search_queries, recommendation, cause, created_at
       )
       SELECT
         r.project_id,
         'snapshot',
         qs.id,
+        LOWER(TRIM(COALESCE(qs.provider, ''))),
         CASE WHEN NULLIF(TRIM(qs.query_text), '') IS NULL THEN qs.query_id ELSE NULL END,
         ${sqlSnapshotQueryText('qs.query_text', 'qs.query_id')},
         '',
@@ -6313,13 +6322,14 @@ function backfillProjectSearchDocs(tx: MigrationDb): void {
   if (tableExists(tx, 'insights')) {
     tx.run(sql.raw(`
       INSERT OR IGNORE INTO project_search_docs (
-        project_id, doc_kind, doc_id, query_text, title_text, body_text,
+        project_id, doc_kind, doc_id, provider, query_text, title_text, body_text,
         cited_domains, cited_urls, search_queries, recommendation, cause, created_at
       )
       SELECT
         i.project_id,
         'insight',
         i.id,
+        LOWER(TRIM(COALESCE(i.provider, ''))),
         COALESCE(i.query, ''),
         COALESCE(i.title, ''),
         '',
@@ -6335,13 +6345,14 @@ function backfillProjectSearchDocs(tx: MigrationDb): void {
   if (tableExists(tx, 'research_run_queries') && tableExists(tx, 'research_runs')) {
     tx.run(sql.raw(`
       INSERT OR IGNORE INTO project_search_docs (
-        project_id, doc_kind, doc_id, query_text, title_text, body_text,
+        project_id, doc_kind, doc_id, provider, query_text, title_text, body_text,
         cited_domains, cited_urls, search_queries, recommendation, cause, created_at
       )
       SELECT
         rr.project_id,
         'research',
         rq.id,
+        LOWER(TRIM(COALESCE(rr.provider, ''))),
         COALESCE(rq.query_text, ''),
         '',
         COALESCE(rq.answer_text, ''),

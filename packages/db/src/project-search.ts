@@ -59,9 +59,27 @@ export interface ProjectSearchIndexResult {
 
 export interface SearchProjectIndexOptions {
   limit: number
-  /** Zero-based offset for batched post-index filtering (e.g. review dedup, Advanced portfolio scope). */
+  /** Zero-based offset for direct paginated FTS5 reads. */
   offset?: number
   kinds?: readonly ProjectSearchDocKind[]
+  /** Optional provider filter pushed down into SQL (`d.provider = ?`). */
+  provider?: string
+}
+
+export interface ProjectSearchCandidate {
+  docRowid: number
+  docKind: ProjectSearchDocKind
+  docId: string
+  createdAt: string
+  rank: number
+}
+
+export interface ScanProjectSearchCandidatesOptions {
+  kinds?: readonly ProjectSearchDocKind[]
+  /** Optional provider filter pushed down into SQL (`d.provider = ?`). */
+  provider?: string
+  /** Batch size pulled from the single open SQLite cursor per callback. */
+  batchSize?: number
 }
 
 const SNIPPET_OPEN = '\uE000'
@@ -70,6 +88,7 @@ const CONTENT_COLUMN_FILTER = '{query_text title_text body_text cited_domains ci
 const HIGHLIGHT_SPAN = new RegExp(`${SNIPPET_OPEN}([^${SNIPPET_CLOSE}]+)${SNIPPET_CLOSE}`, 'gu')
 
 interface RawFtsRow {
+  docRowid: number
   docKind: string
   docId: string
   createdAt: string
@@ -182,6 +201,144 @@ function resolveReviewField(row: RawFtsRow): { matchedField: ProjectSearchReview
   )
 }
 
+function mapRawFtsRow(row: RawFtsRow): ProjectSearchMatch | null {
+  if (row.docKind === 'snapshot') {
+    const { matchedField, snippet } = resolveSnapshotField(row)
+    return { docKind: 'snapshot', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt }
+  }
+  if (row.docKind === 'insight') {
+    const { matchedField, snippet } = resolveInsightField(row)
+    return { docKind: 'insight', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt }
+  }
+  if (row.docKind === 'research') {
+    const { matchedField, snippet } = resolveResearchField(row)
+    return { docKind: 'research', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt }
+  }
+  if (row.docKind === 'social') {
+    const { matchedField, snippet } = resolveSocialField(row)
+    return { docKind: 'social', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt }
+  }
+  if (row.docKind === 'review') {
+    const { matchedField, snippet } = resolveReviewField(row)
+    return { docKind: 'review', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt }
+  }
+  return null
+}
+
+/**
+ * Single-pass streaming candidate scan over `project_search_fts` using one open
+ * SQLite cursor (`stmt.iterate()`), with ZERO `snippet()` calls and ZERO
+ * repeated `OFFSET` re-scans. Callers apply post-index filters (GBP review
+ * dedup, Advanced Property attribution, query-class scope) per batch and return
+ * `false` as soon as enough eligible winners are collected, then call
+ * `hydrateProjectSearchSnippets` for only the winning rowids.
+ */
+export function scanProjectSearchCandidates(
+  db: DatabaseClient,
+  projectId: string,
+  rawQuery: string,
+  opts: ScanProjectSearchCandidatesOptions,
+  onBatch: (batch: readonly ProjectSearchCandidate[]) => boolean,
+): void {
+  const ftsQuery = buildScopedFtsQuery(projectId, rawQuery, CONTENT_COLUMN_FILTER)
+  if (!ftsQuery) return
+  if (opts.kinds && opts.kinds.length === 0) return
+
+  const batchSize = Math.max(1, Math.trunc(opts.batchSize ?? 50))
+  const params: unknown[] = [ftsQuery, projectId]
+  let kindClause = ''
+  if (opts.kinds && opts.kinds.length > 0) {
+    kindClause = `AND d.doc_kind IN (${opts.kinds.map(() => '?').join(', ')})`
+    params.push(...opts.kinds)
+  }
+  let providerClause = ''
+  const normalizedProvider = opts.provider?.trim().toLocaleLowerCase('en')
+  if (normalizedProvider) {
+    providerClause = 'AND d.provider = ?'
+    params.push(normalizedProvider)
+  }
+
+  const stmt = db.$client.prepare(`
+    SELECT
+      d.doc_rowid AS docRowid,
+      d.doc_kind AS docKind,
+      d.doc_id AS docId,
+      d.created_at AS createdAt,
+      bm25(project_search_fts, 0.0, 0.0, 0.0, 4.0, 4.0, 1.0, 3.0, 2.0, 2.0, 2.5, 2.0) AS rank
+    FROM project_search_fts
+    JOIN project_search_docs d ON d.doc_rowid = project_search_fts.rowid
+    WHERE project_search_fts MATCH ?
+      AND d.project_id = ?
+      ${kindClause}
+      ${providerClause}
+    ORDER BY rank ASC, d.created_at DESC, d.doc_id ASC
+  `)
+
+  const iter = stmt.iterate(...params) as IterableIterator<ProjectSearchCandidate>
+  let batch: ProjectSearchCandidate[] = []
+  try {
+    for (const row of iter) {
+      batch.push(row)
+      if (batch.length >= batchSize) {
+        const keepGoing = onBatch(batch)
+        batch = []
+        if (!keepGoing) return
+      }
+    }
+    if (batch.length > 0) {
+      onBatch(batch)
+    }
+  } finally {
+    iter.return?.()
+  }
+}
+
+/**
+ * Computes FTS5 `snippet()` highlights and `matchedField` for ONLY the final
+ * winning `docRowid`s (at most `limit`, <= 50) in a single query.
+ */
+export function hydrateProjectSearchSnippets(
+  db: DatabaseClient,
+  projectId: string,
+  rawQuery: string,
+  candidates: readonly ProjectSearchCandidate[],
+): Map<number, ProjectSearchMatch> {
+  const result = new Map<number, ProjectSearchMatch>()
+  if (candidates.length === 0) return result
+  const ftsQuery = buildScopedFtsQuery(projectId, rawQuery, CONTENT_COLUMN_FILTER)
+  if (!ftsQuery) return result
+
+  const rowids = candidates.map(c => c.docRowid)
+  const rows = db.all(sql`
+    SELECT
+      d.doc_rowid AS docRowid,
+      d.doc_kind AS docKind,
+      d.doc_id AS docId,
+      d.created_at AS createdAt,
+      d.query_text AS queryText,
+      bm25(project_search_fts, 0.0, 0.0, 0.0, 4.0, 4.0, 1.0, 3.0, 2.0, 2.0, 2.5, 2.0) AS rank,
+      snippet(project_search_fts, 3, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 32) AS querySnippet,
+      snippet(project_search_fts, 4, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 32) AS titleSnippet,
+      snippet(project_search_fts, 5, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 28) AS bodySnippet,
+      snippet(project_search_fts, 6, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 32) AS citedDomainsSnippet,
+      snippet(project_search_fts, 7, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 32) AS citedUrlsSnippet,
+      snippet(project_search_fts, 8, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 32) AS searchQueriesSnippet,
+      snippet(project_search_fts, 9, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 28) AS recommendationSnippet,
+      snippet(project_search_fts, 10, ${SNIPPET_OPEN}, ${SNIPPET_CLOSE}, '…', 28) AS causeSnippet
+    FROM project_search_fts
+    JOIN project_search_docs d ON d.doc_rowid = project_search_fts.rowid
+    WHERE project_search_fts MATCH ${ftsQuery}
+      AND d.project_id = ${projectId}
+      AND d.doc_rowid IN (${sql.join(rowids.map(id => sql`${id}`), sql`, `)})
+  `) as RawFtsRow[]
+
+  for (const row of rows) {
+    const mapped = mapRawFtsRow(row)
+    if (mapped) result.set(row.docRowid, mapped)
+  }
+  return result
+}
+
 /**
  * Full-text search across a project's indexed evidence (`snapshot`, `insight`,
  * `research`, `social`, `review`) using SQLite FTS5 (`project_search_fts`),
@@ -207,6 +364,10 @@ export function searchProjectIndex(
   const kindFilter = opts.kinds && opts.kinds.length > 0
     ? sql`AND d.doc_kind IN (${sql.join(opts.kinds.map(kind => sql`${kind}`), sql`, `)})`
     : sql``
+  const normalizedProvider = opts.provider?.trim().toLocaleLowerCase('en')
+  const providerFilter = normalizedProvider
+    ? sql`AND d.provider = ${normalizedProvider}`
+    : sql``
 
   // Column weights follow the exact declaration order of `project_search_fts`:
   //   0: project_id (0.0 — postings filter only, zero ranking contribution)
@@ -222,6 +383,7 @@ export function searchProjectIndex(
   //  10: cause (2.0)
   const rows = db.all(sql`
     SELECT
+      d.doc_rowid AS docRowid,
       d.doc_kind AS docKind,
       d.doc_id AS docId,
       d.created_at AS createdAt,
@@ -240,6 +402,7 @@ export function searchProjectIndex(
     WHERE project_search_fts MATCH ${ftsQuery}
       AND d.project_id = ${projectId}
       ${kindFilter}
+      ${providerFilter}
     ORDER BY rank ASC, d.created_at DESC, d.doc_id ASC
     LIMIT ${limit + 1}
     OFFSET ${offset}
@@ -250,22 +413,8 @@ export function searchProjectIndex(
   const matches: ProjectSearchMatch[] = []
 
   for (const row of trimmed) {
-    if (row.docKind === 'snapshot') {
-      const { matchedField, snippet } = resolveSnapshotField(row)
-      matches.push({ docKind: 'snapshot', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt })
-    } else if (row.docKind === 'insight') {
-      const { matchedField, snippet } = resolveInsightField(row)
-      matches.push({ docKind: 'insight', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt })
-    } else if (row.docKind === 'research') {
-      const { matchedField, snippet } = resolveResearchField(row)
-      matches.push({ docKind: 'research', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt })
-    } else if (row.docKind === 'social') {
-      const { matchedField, snippet } = resolveSocialField(row)
-      matches.push({ docKind: 'social', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt })
-    } else if (row.docKind === 'review') {
-      const { matchedField, snippet } = resolveReviewField(row)
-      matches.push({ docKind: 'review', docId: row.docId, matchedField, snippet, rank: row.rank, createdAt: row.createdAt })
-    }
+    const mapped = mapRawFtsRow(row)
+    if (mapped) matches.push(mapped)
   }
 
   return { matches, truncated }

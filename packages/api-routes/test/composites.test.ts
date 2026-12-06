@@ -1876,4 +1876,325 @@ describe('GET /api/v1/projects/:name/search', () => {
 
     await app.close()
   })
+
+  it('reports unchecked instead of false not-cited for partial captures matching Property attribution', async () => {
+    const { app, db, tmpDir } = buildApp()
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+    const now = '2026-07-12T10:00:00.000Z'
+    const projectId = crypto.randomUUID()
+    db.insert(projects).values({
+      id: projectId,
+      name: 'partial-capture',
+      displayName: 'Partial Capture',
+      canonicalDomain: 'northstar.example',
+      ownedDomains: ['northstar.example'],
+      aliases: ['Northstar'],
+      country: 'US',
+      language: 'en',
+      createdAt: now,
+      updatedAt: now,
+    }).run()
+
+    const plan = measurementPlanV2Fixture()
+    const versionId = publishPlanV2(db, projectId, plan, now)
+    const runId = crypto.randomUUID()
+    // OpenAI partially captured Harbor's URL (so Harbor is cited, Bayside is unchecked);
+    // Gemini partially captured no URLs (so both Harbor and Bayside are unchecked).
+    seedPlanV2Sweep(db, {
+      projectId,
+      runId,
+      versionId,
+      plan,
+      createdAt: now,
+      answer: ({ executionId, provider }) => (executionId === 'exec-brand'
+        ? {
+            answerText: 'Northstar official brand review overview.',
+            citedUrls: [],
+            captureStatus: 'complete',
+            citationState: 'not-cited',
+          }
+        : {
+            answerText: 'Harbor Homes is a coastal builder near the harbor.',
+            citedUrls: provider === 'openai' ? ['https://northstar.example/locations/harbor'] : [],
+            captureStatus: 'partial',
+            citationState: provider === 'openai' ? 'cited' : 'not-cited',
+          }),
+    })
+
+    const stored = buildStoredMeasurementReport(db, projectId, 1, runId, 'non-brand')
+    expect(stored.kind).toBe('report')
+    if (stored.kind === 'report') {
+      const harborReport = stored.report.targets.find(t => t.id === 'harbor')!
+      const baysideReport = stored.report.targets.find(t => t.id === 'bayside')!
+      // All slots have partial capture, so the Property report marks citation coverage evidence-incomplete (never 0/2).
+      expect(harborReport.citationCoverage).toEqual({ numerator: null, denominator: null, rate: null, reason: 'evidence-incomplete' })
+      expect(baysideReport.citationCoverage).toEqual({ numerator: null, denominator: null, rate: null, reason: 'evidence-incomplete' })
+    }
+    await app.ready()
+
+    // Scoped to Bayside: both partial captures must report `unchecked` (never false `not-cited`).
+    const baysideRes = await app.inject({ method: 'GET', url: '/api/v1/projects/partial-capture/search?q=homes+near+harbor&targetKey=bayside' })
+    expect(baysideRes.statusCode).toBe(200)
+    const baysideBody = baysideRes.json() as ProjectSearchResponseDto
+    expect(baysideBody.totalHits).toBe(2)
+    for (const hit of baysideBody.hits) {
+      expect(hit.kind).toBe('snapshot')
+      if (hit.kind === 'snapshot') {
+        expect(hit.citationState).toBe('unchecked')
+        expect(hit.measurement?.targets).toEqual([
+          expect.objectContaining({ targetKey: 'bayside', citationState: 'unchecked' }),
+        ])
+      }
+    }
+
+    // Scoped to Harbor: OpenAI survives as `cited`; Gemini reports `unchecked`.
+    const harborRes = await app.inject({ method: 'GET', url: '/api/v1/projects/partial-capture/search?q=homes+near+harbor&targetKey=harbor' })
+    expect(harborRes.statusCode).toBe(200)
+    const harborBody = harborRes.json() as ProjectSearchResponseDto
+    expect(harborBody.totalHits).toBe(2)
+    const harborStates = new Map(
+      harborBody.hits.flatMap(h => (h.kind === 'snapshot' ? [[h.provider, h.citationState] as const] : [])),
+    )
+    expect(harborStates.get('openai')).toBe('cited')
+    expect(harborStates.get('gemini')).toBe('unchecked')
+
+    // Unscoped: OpenAI is `cited` (Harbor cited, Bayside unchecked); Gemini is `unchecked` (both unchecked).
+    const unscopedRes = await app.inject({ method: 'GET', url: '/api/v1/projects/partial-capture/search?q=homes+near+harbor' })
+    expect(unscopedRes.statusCode).toBe(200)
+    const unscopedBody = unscopedRes.json() as ProjectSearchResponseDto
+    expect(unscopedBody.totalHits).toBe(2)
+    for (const hit of unscopedBody.hits) {
+      expect(hit.kind).toBe('snapshot')
+      if (hit.kind === 'snapshot') {
+        if (hit.provider === 'openai') {
+          expect(hit.citationState).toBe('cited')
+          expect(hit.measurement?.targets).toEqual([
+            expect.objectContaining({ targetKey: 'bayside', citationState: 'unchecked' }),
+            expect.objectContaining({ targetKey: 'harbor', citationState: 'cited' }),
+          ])
+        } else {
+          expect(hit.citationState).toBe('unchecked')
+          expect(hit.measurement?.targets).toEqual([
+            expect.objectContaining({ targetKey: 'bayside', citationState: 'unchecked' }),
+            expect.objectContaining({ targetKey: 'harbor', citationState: 'unchecked' }),
+          ])
+        }
+      }
+    }
+
+    await app.close()
+  })
+
+  it('isolates a corrupt Gemini snapshot so valid OpenAI siblings keep attribution in scoped searches', async () => {
+    const { app, db, tmpDir } = buildApp()
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+    const now = '2026-07-13T10:00:00.000Z'
+    const projectId = crypto.randomUUID()
+    db.insert(projects).values({
+      id: projectId,
+      name: 'corrupt-sibling',
+      displayName: 'Corrupt Sibling',
+      canonicalDomain: 'northstar.example',
+      ownedDomains: ['northstar.example'],
+      aliases: ['Northstar'],
+      country: 'US',
+      language: 'en',
+      createdAt: now,
+      updatedAt: now,
+    }).run()
+
+    const plan = measurementPlanV2Fixture()
+    const versionId = publishPlanV2(db, projectId, plan, now)
+    const runId = crypto.randomUUID()
+    seedPlanV2Sweep(db, {
+      projectId,
+      runId,
+      versionId,
+      plan,
+      createdAt: now,
+      answer: ({ executionId }) => (executionId === 'exec-brand'
+        ? {
+            answerText: 'Northstar official brand review overview.',
+            citedUrls: ['https://northstar.example/about'],
+            citationState: 'cited',
+          }
+        : {
+            answerText: 'Harbor Homes builds near the harbor.',
+            citedUrls: ['https://northstar.example/locations/harbor'],
+            citationState: 'cited',
+          }),
+    })
+    // Corrupt ONLY the Gemini row's query_text so plan provenance validation throws for Gemini.
+    db.$client.prepare(`UPDATE query_snapshots SET query_text = 'corrupted provenance text' WHERE run_id = ? AND provider = 'gemini'`).run(runId)
+    await app.ready()
+
+    // Scoped search still returns the valid OpenAI hit with Harbor attribution and drops only the corrupt Gemini row.
+    const scoped = await app.inject({ method: 'GET', url: '/api/v1/projects/corrupt-sibling/search?q=harbor&targetKey=harbor' })
+    expect(scoped.statusCode).toBe(200)
+    const scopedBody = scoped.json() as ProjectSearchResponseDto
+    expect(scopedBody.totalHits).toBe(1)
+    expect(scopedBody.hits[0]).toMatchObject({
+      kind: 'snapshot',
+      provider: 'openai',
+      citationState: 'cited',
+      measurement: {
+        revision: 1,
+        executionId: 'exec-nearby',
+        targets: [expect.objectContaining({ targetKey: 'harbor', citationState: 'cited' })],
+      },
+    })
+
+    // Unscoped search returns 200: OpenAI keeps attribution while Gemini degrades cleanly without attribution.
+    const unscoped = await app.inject({ method: 'GET', url: '/api/v1/projects/corrupt-sibling/search?q=Harbor+Homes' })
+    expect(unscoped.statusCode).toBe(200)
+    const unscopedBody = unscoped.json() as ProjectSearchResponseDto
+    const openaiHit = unscopedBody.hits.find(h => h.kind === 'snapshot' && h.provider === 'openai')
+    const geminiHit = unscopedBody.hits.find(h => h.kind === 'snapshot' && h.provider === 'gemini')
+    expect(openaiHit).toMatchObject({ kind: 'snapshot', provider: 'openai', measurement: { executionId: 'exec-nearby' } })
+    expect(geminiHit).toBeDefined()
+    if (geminiHit?.kind === 'snapshot') {
+      expect(geminiHit.measurement).toBeUndefined()
+    }
+
+    await app.close()
+  })
+
+  it('tolerates malformed JSON in unrelated snapshot and research columns without HTTP 500', async () => {
+    const { app, db, projectId } = seedProjectWithRuns()
+    const now = '2026-07-14T10:00:00.000Z'
+    const runId = crypto.randomUUID()
+    const snapId = crypto.randomUUID()
+    const researchRunId = crypto.randomUUID()
+    const researchQueryId = crypto.randomUUID()
+
+    db.insert(runs).values({ id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: now }).run()
+    db.insert(querySnapshots).values({
+      id: snapId,
+      runId,
+      queryId: null,
+      queryText: 'resilient json probe',
+      provider: 'openai',
+      model: 'gpt-5',
+      citationState: 'cited',
+      answerText: 'Resilient solarshield answer survives corrupt sibling columns.',
+      citedDomains: ['example.com'],
+      competitorOverlap: [],
+      recommendedCompetitors: [],
+      createdAt: now,
+    }).run()
+    db.insert(researchRuns).values({
+      id: researchRunId,
+      projectId,
+      status: 'completed',
+      provider: 'openai',
+      resolvedModel: 'gpt-5',
+      totalQueries: 1,
+      completedQueries: 1,
+      createdAt: now,
+    }).run()
+    db.insert(researchRunQueries).values({
+      id: researchQueryId,
+      researchRunId,
+      position: 0,
+      queryText: 'solarshield research check',
+      status: 'completed',
+      resolvedModel: 'gpt-5',
+      answerText: 'Research solarshield answer survives corrupt scope JSON.',
+      createdAt: now,
+    }).run()
+
+    // Corrupt unrelated + nullable JSON columns directly in SQLite.
+    db.$client.prepare(`
+      UPDATE query_snapshots
+         SET cited_domains = '{broken',
+             cited_urls = '{broken',
+             competitor_overlap = '{broken',
+             recommended_competitors = '{broken',
+             answer_evidence = '{broken',
+             usage = '{broken',
+             requested_context = '{broken',
+             supported_context = '{broken',
+             wrong_subject_target_keys = '{broken'
+       WHERE id = ?
+    `).run(snapId)
+    db.$client.prepare(`UPDATE research_runs SET scope = '{broken' WHERE id = ?`).run(researchRunId)
+    await app.ready()
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=solarshield&kinds=all' })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as ProjectSearchResponseDto
+    expect(body.hits.map(h => `${h.kind}:${h.id}`).sort()).toEqual([
+      `research:${researchQueryId}`,
+      `snapshot:${snapId}`,
+    ])
+
+    await app.close()
+  })
+
+  it('pushes provider filtering into SQL and streams candidates linearly over 4,000 matching snapshots', async () => {
+    const { app, db, tmpDir } = buildApp()
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+    const now = '2026-07-15T10:00:00.000Z'
+    const projectId = crypto.randomUUID()
+    const runId = crypto.randomUUID()
+    db.insert(projects).values({
+      id: projectId,
+      name: 'perf-4k',
+      displayName: 'Perf 4K',
+      canonicalDomain: 'perf4k.example',
+      aliases: ['PerfFourKBrand'],
+      country: 'US',
+      language: 'en',
+      createdAt: now,
+      updatedAt: now,
+    }).run()
+    db.insert(runs).values({ id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: now }).run()
+
+    const insertSnap = db.$client.prepare(`
+      INSERT INTO query_snapshots (
+        id, run_id, query_text, provider, model, citation_state, answer_text,
+        cited_domains, competitor_overlap, recommended_competitors, created_at
+      ) VALUES (?, ?, ?, 'openai', 'gpt-5', 'not-cited', ?, '[]', '[]', '[]', ?)
+    `)
+    db.$client.transaction(() => {
+      for (let i = 0; i < 4000; i++) {
+        insertSnap.run(
+          `snap-4k-${i}`,
+          runId,
+          `grid telemetry benchmark ${i}`,
+          `Telemetry sample ${i} for non-brand energy storage evaluation.`,
+          now,
+        )
+      }
+    })()
+    await app.ready()
+
+    // 1. Unmatched provider over 4,000 matching snapshots runs in SQL without scanning or computing snippets.
+    const unmatchedStart = performance.now()
+    const unmatched = await app.inject({ method: 'GET', url: '/api/v1/projects/perf-4k/search?q=telemetry&provider=claude' })
+    const unmatchedMs = performance.now() - unmatchedStart
+    expect(unmatched.statusCode).toBe(200)
+    expect(unmatched.json()).toEqual({ query: 'telemetry', totalHits: 0, truncated: false, hits: [] })
+    expect(unmatchedMs).toBeLessThan(150)
+
+    // 2. Matching provider stops immediately after `limit + 1` winners and hydrates only 25 snippets.
+    const matchedStart = performance.now()
+    const matched = await app.inject({ method: 'GET', url: '/api/v1/projects/perf-4k/search?q=telemetry&provider=openai&limit=25' })
+    const matchedMs = performance.now() - matchedStart
+    expect(matched.statusCode).toBe(200)
+    const matchedBody = matched.json() as ProjectSearchResponseDto
+    expect(matchedBody.totalHits).toBe(25)
+    expect(matchedBody.truncated).toBe(true)
+    expect(matchedMs).toBeLessThan(200)
+
+    // 3. Unmatched JS post-filter (branded class across 4,000 non-brand snapshots) scans linearly in a single cursor pass.
+    const postFilterStart = performance.now()
+    const postFiltered = await app.inject({ method: 'GET', url: '/api/v1/projects/perf-4k/search?q=telemetry&queryClass=branded' })
+    const postFilterMs = performance.now() - postFilterStart
+    expect(postFiltered.statusCode).toBe(200)
+    expect(postFiltered.json()).toEqual({ query: 'telemetry', totalHits: 0, truncated: false, hits: [] })
+    expect(postFilterMs).toBeLessThan(500)
+
+    await app.close()
+  })
 })
