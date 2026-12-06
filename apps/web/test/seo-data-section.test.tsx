@@ -134,6 +134,7 @@ async function mount(profileId: string | null = 'simple', runId?: string, extra:
       seoProfileId: text(search.seoProfileId), seoRunId: text(search.seoRunId), seoView: text(search.seoView),
       seoRegion: text(search.seoRegion), seoMarket: text(search.seoMarket),
       seoShow: text(search.seoShow), seoSort: text(search.seoSort), seoQ: text(search.seoQ),
+      seoBand: text(search.seoBand), seoGapKind: text(search.seoGapKind),
       seoTrendDays: seoTrendDaysSchema.safeParse(Number(search.seoTrendDays)).data,
       seoTrendMetric: seoTrendMetricSchema.safeParse(search.seoTrendMetric).data,
       seoTrendKeyword: seoTrendKeywordSchema.safeParse(search.seoTrendKeyword).data,
@@ -201,7 +202,8 @@ test('SEO opens on comparable ranking trends and keeps detail reads pinned to th
   expect(within(timeline).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['0', 'Not recorded', '123'])
   fireEvent.click(screen.getByRole('tab', { name: /Estimated organic traffic 98.4/ }))
   expect(within(await screen.findByRole('table', { name: /Estimated organic traffic per refresh/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['61.5', 'Not recorded', '98.4'])
-  fireEvent.change(screen.getByRole('combobox', { name: 'SEO trend range' }), { target: { value: '30' } })
+  const rangeGroup = screen.getByRole('group', { name: 'SEO trend range' })
+  fireEvent.click(within(rangeGroup).getByRole('button', { name: '30d' }))
   await screen.findByText('One saved reading in this range. Choose a longer range to see a trend.')
   expect(screen.getByRole('button', { name: /^About this chart\..*Reading from Oct 20/ })).toBeTruthy()
   expect(within(screen.getByRole('table', { name: /Estimated organic traffic per refresh/ })).getByRole('cell').textContent).toEqual('98.4')
@@ -293,14 +295,15 @@ test('SEO picks an available organic trend and keeps the range picker when recen
   expect(screen.getByText(/^Last refresh/)).toBe(sync)
   fireEvent.click(screen.getByRole('tab', { name: /^Ranked searches/ }))
   await screen.findByRole('button', { name: /^About this chart\..*Data through Aug 20/ })
-  const range = screen.getByRole('combobox', { name: 'SEO trend range' })
-  range.focus()
-  fireEvent.change(range, { target: { value: '30' } })
+  const range = screen.getByRole('group', { name: 'SEO trend range' })
+  const btn30 = within(range).getByRole('button', { name: '30d' })
+  btn30.focus()
+  fireEvent.click(btn30)
   await screen.findByText('No comparable readings in this range. Choose a longer range.')
   expect(screen.queryByRole('button', { name: /Data through/ })).toBeNull()
-  expect(document.activeElement).toBe(range)
-  expect(screen.getByRole('combobox', { name: 'SEO trend range' })).toBe(range)
-  fireEvent.change(range, { target: { value: '180' } })
+  expect(document.activeElement).toBe(btn30)
+  expect(screen.getByRole('group', { name: 'SEO trend range' })).toBe(range)
+  fireEvent.click(within(range).getByRole('button', { name: '180d' }))
   const recovered = await screen.findByRole('table', { name: /Ranked searches per refresh/ })
   expect(within(recovered).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['488', '521', 'Not recorded'])
 })
@@ -1108,4 +1111,81 @@ test('market-rankings refresh history counts searches, and editing the profile k
   // Market-rankings setup (locations, depth, device) is not in the web editor yet.
   expect(within(created).queryByRole('checkbox', { name: 'Market rankings' })).toBeNull()
   expect(within(created).getByText('Set up market rankings with the CLI or API.')).toBeTruthy()
+})
+
+test('SEO overview shows rank distribution, ranked searches preview with AI Visibility badges, and By page / band filtering on Searches you rank for', async () => {
+  const reads: URL[] = []
+  const richOverview: SeoOverview = {
+    ...overview(simple),
+    competitorCount: 2,
+    keywordGapCount: 5,
+    summary: { ...overview(simple).summary!, top1: 5, top2To3: 15, top4To10: 40, top11To20: 30, beyond20: 110 },
+    rankedKeywordBands: { top3: 1, pos4To10: 1, pos11To20: 1, pos21Plus: 0, unranked: 0 },
+    keywordGapCounts: { missing: 3, outranked: 1, shared: 1 },
+    topRankedKeywords: [
+      { keyword: 'best aeo platform', url: 'https://example.com/platform', rankOrganic: 2, searchVolume: 900, estimatedTraffic: 120, trackedInAiVisibility: true },
+    ],
+    closeToPage1Keywords: [
+      { keyword: 'aeo guide', url: 'https://example.com/guide', rankOrganic: 12, searchVolume: 400, estimatedTraffic: 18, trackedInAiVisibility: false },
+    ],
+  }
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    reads.push(url)
+    if (url.pathname.endsWith('/context')) return json(context)
+    if (url.pathname.endsWith('/profiles')) return json({ profiles: [simple] })
+    if (url.pathname.endsWith('/overview')) return json(richOverview)
+    if (url.pathname.endsWith('/trends')) return trendEvidence(url)
+    if (url.pathname.endsWith('/ranked-keywords')) {
+      const band = url.searchParams.get('band')
+      const includePages = url.searchParams.get('includePages') === 'true'
+      const items = band === '11-20'
+        ? [{ ...ranked, keyword: 'aeo guide', url: 'https://example.com/guide', rankOrganic: 12, trackedInAiVisibility: false }]
+        : [{ ...ranked, keyword: 'best aeo platform', url: 'https://example.com/platform', rankOrganic: 2, trackedInAiVisibility: true }]
+      return json({
+        runId: saved.id, total: items.length, limit: 25, offset: 0, items,
+        bandCounts: { top3: 1, pos4To10: 0, pos11To20: 1, pos21Plus: 0, unranked: 0 },
+        ...(includePages ? { totalPages: 1, pages: [{ url: 'https://example.com/platform', keywordCount: 2, top3Count: 1, top10Count: 1, bestRank: 2, totalEstimatedTraffic: 120, topKeyword: 'best aeo platform' }] } : {}),
+      })
+    }
+    throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
+  })
+
+  await mount('simple')
+  // Overview surfaces server-computed whole-domain distribution bar (read-only) + ranked searches preview without extra fetches.
+  await screen.findByRole('heading', { name: 'Current Google rank distribution' })
+  expect(screen.getByRole('img', { name: /Domain Google rank distribution: Position 1: 5, Positions 2–3: 15, Positions 4–10: 40, Positions 11–20: 30, Positions 21\+: 110/ })).toBeTruthy()
+  // Whole-domain summary counts are not clickable filters into the bounded saved-searches list.
+  expect(screen.queryByRole('button', { name: /Position 1/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Positions 2–3/ })).toBeNull()
+  // Saved-search bands link with exact saved counts.
+  expect(screen.getByRole('button', { name: 'Top 3 (1)' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Positions 11–20 (1)' })).toBeTruthy()
+  const preview = screen.getByRole('table', { name: 'Searches you rank for preview' })
+  expect(within(preview).getByText('best aeo platform')).toBeTruthy()
+  expect(within(preview).getByText('AI Visibility')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Close to page 1 (11–20)' }))
+  expect(within(preview).getByText('aeo guide')).toBeTruthy()
+
+  // Clicking "View all" from Close to page 1 deep-links into Searches you rank for filtered to band=11-20.
+  fireEvent.click(screen.getByRole('button', { name: /View all 1 saved searches/ }))
+  const table = await screen.findByRole('table', { name: 'Searches you rank for, from the selected refresh' })
+  expect(within(table).getByText('aeo guide')).toBeTruthy()
+  expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('band')).toBe('11-20')
+
+  // Sorting preserves focus and sends server sort param.
+  const posBtn = within(table).getByRole('button', { name: 'Position', exact: true })
+  posBtn.focus()
+  fireEvent.click(posBtn)
+  await waitFor(() => expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('sort')).toBe('rank'))
+  expect(posBtn.closest('th')?.getAttribute('aria-sort')).toBe('ascending')
+  expect(document.activeElement).toBe(posBtn)
+
+  // Switching to By page requests includePages=true and clicking a page filters By search by that URL.
+  fireEvent.click(screen.getByRole('button', { name: 'By page', exact: true }))
+  const pagesTable = await screen.findByRole('table', { name: 'Ranking pages grouped from saved searches' })
+  expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('includePages')).toBe('true')
+  fireEvent.click(within(pagesTable).getByRole('button', { name: /example\.com\/platform/ }))
+  await waitFor(() => expect(reads.filter(url => url.pathname.endsWith('/ranked-keywords')).at(-1)!.searchParams.get('q')).toBe('https://example.com/platform'))
 })

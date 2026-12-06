@@ -21,6 +21,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { PACKAGE_VERSION } from '../package-version.js'
+import { printJson } from '../cli-output.js'
 
 export { CodingAgents, SkillsClients }
 export type { CodingAgent, SkillsClient }
@@ -467,14 +468,14 @@ export async function listSkills(opts: SkillsListOptions = {}): Promise<void> {
   const skills = getBundledSkills()
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       skills: skills.map(s => ({
         name: s.name,
         description: s.description,
         claudePath: `.claude/skills/${s.name}`,
         codexPath: `.codex/skills/${s.name}`,
       })),
-    }, null, 2))
+    })
     return
   }
 
@@ -490,7 +491,7 @@ export async function listSkills(opts: SkillsListOptions = {}): Promise<void> {
 
 export function emitInstallSummary(summary: SkillsInstallSummary, format?: string): void {
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(summary, null, 2))
+    printJson(summary)
     return
   }
   for (const r of summary.results) console.log(r.message)

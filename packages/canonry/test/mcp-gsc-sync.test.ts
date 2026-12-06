@@ -221,7 +221,14 @@ describe('canonry_gsc_sync through the real API route', () => {
       error: {
         code: 'INTEGRATION_NOT_CONNECTED',
         message: 'Search Console is not connected for project "harborline". Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.',
-        details: { httpStatus: 400, project: 'harborline' },
+        // The route's reason survives; its CLI step is replaced by the tool step the message gives.
+        details: {
+          httpStatus: 400,
+          project: 'harborline',
+          reason: 'integration-not-connected',
+          integration: 'gsc',
+          remediation: 'Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.',
+        },
       },
     })
     expect(db.select().from(runs).all()).toEqual([])

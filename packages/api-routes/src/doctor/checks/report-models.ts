@@ -1,5 +1,5 @@
 import { and, eq, gte, inArray, lte } from 'drizzle-orm'
-import { calendarMonthBounds, CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, gradedReportMonths, reportMonthsForDoctor, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { calendarMonthBounds, CheckCategories, CheckNotificationPolicies, CheckScopes, CheckStatuses, gradedReportMonths, reportMonthsForDoctor, RunKinds, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import { querySnapshots, runs } from '@canonry/canonry-db'
 import { notProbeRun } from '../../helpers.js'
 import { readVisibilityContinuity } from '../../visibility-stats.js'
@@ -59,7 +59,7 @@ export const reportModelsCheck: CheckDefinition = {
         : insufficient.length
           ? `No common query/provider evidence establishes model continuity for ${insufficient.map(frameLabel).join(', ')}.`
           : 'All compared providers have continuous snapshot model evidence.',
-      remediation: excluded.length || insufficient.length ? `Inspect canonry visibility-compare ${ctx.project.name} --from ${flagged.previousMonth} --to ${flagged.month} --format json; do not pool excluded providers into a trend.` : null,
+      remediation: excluded.length || insufficient.length ? `Inspect \`canonry visibility-compare ${shellQuote(ctx.project.name)} --from ${flagged.previousMonth} --to ${flagged.month} --format json\`; do not pool excluded providers into a trend.` : null,
       details: { months },
     }
   },

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { SeoRepository, auditLog, emptySeoResults, measurementPlans, measurementPlanVersions, projects, runs, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
-import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
+import { SeoRepository, auditLog, emptySeoResults, measurementPlans, measurementPlanVersions, projects, queries, runs, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
+import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, seoOverviewSchema, seoRankedKeywordListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
 import { createSeoHarness, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -30,6 +30,24 @@ function seedPlan(h: ReturnType<typeof harness>, plan: MeasurementPlanV2) {
 // Owning API boundary: mutations must reserve real durable capacity before any callback,
 // retries must not reserve twice, and stored reads must never dispatch or expose that ledger.
 describe('SEO durable API', () => {
+  it('refuses a profile over the per-run cost cap by naming the cap and the next step, not the amounts', async () => {
+    const h = harness(); h.state.policy.maxRunCostMicros = 50
+    const response = await h.app.inject({ method: 'PUT', url: `${base}/profiles/main`, payload: seoProfileFixture })
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: "This SEO profile's estimated cost (1 provider request) is over the host's per-run cost cap. Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.",
+      details: {
+        reason: 'seo-run-cost-cap',
+        limit: 'run-cost-cap',
+        taskCount: 1,
+        remediation: 'Edit the profile to narrow it (fewer targets, keywords or market searches, or a lower limit or depth), or contact the host operator to raise the cap. From the CLI: `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
+      },
+    })
+    // Neither the amounts nor the host config key reach the caller.
+    expect(response.body).not.toMatch(/\b(50|100)\b|seo\.policy|Micros/)
+  })
+
   it('reserves all ceilings atomically, replays accepted receipts, and keeps financial details out of customer reads', async () => {
     vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-22T12:00:00.000Z'))
     const h = harness(); h.state.policy.accountDailyLimitMicros = 150
@@ -55,6 +73,20 @@ describe('SEO durable API', () => {
     h.state.policy.maxRunCostMicros = 1000
     const refused = await sync(h, 'two')
     expect(refused.statusCode).toBe(400)
+    // It would pass the account's daily budget: the refusal names that budget,
+    // when it resets and what to do, and never the amounts.
+    expect(refused.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: "This refresh's estimated cost is more than is left of the SEO funding account's daily budget, which every project on this funding account shares. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
+      details: {
+        reason: 'seo-budget-exhausted',
+        limit: 'account-day',
+        period: '2026-10-22',
+        resetsAt: '2026-10-23T00:00:00.000Z',
+        remediation: 'Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-10-23T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.',
+      },
+    })
+    expect(refused.body).not.toMatch(/150|seo\.policy|Micros/)
     expect(h.db.select().from(seoJobs).all()).toHaveLength(1)
     expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([100, 100, 100])
     for (const suffix of ['context', 'status', 'profiles', 'overview?profileId=main', `runs/${run.id}`, 'keyword-metrics?profileId=main']) {
@@ -207,6 +239,16 @@ describe('SEO durable API', () => {
     expect(broad.statusCode).toBe(400)
     const stale = await h.app.inject({ method: 'PUT', url: `${base}/profiles/stale`, payload: { ...scoped, scope: { ...scoped.scope, expectedPlanRevision: 0 } } })
     expect(stale.statusCode).toBe(400)
+    expect(stale.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'This SEO profile is pinned to Advanced Measurement revision 0, but revision 1 is active. Edit the profile and save it again to use revision 1. From the CLI: set scope.expectedPlanRevision to 1 and run `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
+      details: {
+        reason: 'seo-plan-revision-stale',
+        pinnedPlanRevision: 0,
+        activePlanRevision: 1,
+        remediation: 'Edit the profile and save it again to use revision 1. From the CLI: set scope.expectedPlanRevision to 1 and run `canonry seo profile set <project> <profile-id> --file <profile.json>`.',
+      },
+    })
   })
 
   it.each(['property', 'group', 'market'] as const)('matches canonical Advanced %s host identity while preserving the exact provider hostname', async kind => {
@@ -392,7 +434,10 @@ describe('SEO durable API', () => {
       expect(nullPage).toMatchObject({ total: 3, items: [{ keyword: 'missing search', targetRankOrganic: null }] })
     }
     const overview = (await h.app.inject({ url: `${base}/overview?profileId=main` })).json()
-    expect(overview).toMatchObject({ latestRun: { id: next.json().id }, evidenceRunId: id, competitorCount: 3, keywordGapCount: 3 })
+    expect(overview).toMatchObject({ latestRun: { id: next.json().id }, evidenceRunId: id, competitorCount: 3, keywordGapCount: 3, keywordGapCounts: { missing: 1, outranked: 1, shared: 1 } })
+    const searchedGap = seoKeywordGapListSchema.parse((await h.app.inject({ url: `${base}/keyword-gaps?runId=${id}&q=outranked` })).json())
+    expect(searchedGap.total).toBe(1)
+    expect(searchedGap.items.map(row => row.keyword)).toEqual(['outranked search'])
     const detail = (await h.app.inject({ url: `${base}/runs/${id}` })).json()
     expect(detail.resultCounts).toMatchObject({ competitors: 3, keywordGaps: 3 })
     expect((await h.app.inject({ url: `${base}/keyword-gaps?kind=invalid` })).statusCode).toBe(400)
@@ -432,5 +477,93 @@ describe('SEO durable API', () => {
     expect(response.json().error.message).toContain(message)
     expect(h.db.select().from(seoJobs).all()).toEqual([])
     expect(h.requested).toEqual([])
+  })
+
+  it.each(['simple', 'advanced'] as const)('filters, sorts, aggregates pages, and marks AI Visibility tracked query overlap on ranked keywords (%s portfolio)', async mode => {
+    const h = harness()
+    const target = mode === 'advanced'
+      ? { kind: 'host' as const, value: 'northstar.com', includeSubdomains: false }
+      : { kind: 'domain' as const, value: 'alpha.com', includeSubdomains: true }
+    let scope: SeoProfileInput['scope'] = { kind: 'project' }
+    if (mode === 'advanced') {
+      const basePlan = measurementPlanV2Fixture()
+      seedPlan(h, measurementPlanV2Fixture({
+        targets: basePlan.targets.map(item => ({ ...item, urlMatchers: [{ kind: 'host', host: item.stableKey === 'harbor' ? 'northstar.com' : 'bay.northstar.com' }] })),
+        querySnapshots: [
+          { ...basePlan.querySnapshots[0]!, queryId: 'q-nearby', queryText: 'Best AEO Platform' },
+          { ...basePlan.querySnapshots[1]!, queryId: 'q-brand', queryText: 'AEO Consulting, Texas' },
+        ],
+        assignments: [
+          { targetKey: 'harbor', queryId: 'q-nearby', queryClass: 'non-brand', executionNodeKey: 'exec-nearby' },
+          { targetKey: 'harbor', queryId: 'q-brand', queryClass: 'non-brand', executionNodeKey: 'exec-brand' },
+        ],
+        reportingScopes: [
+          { stableKey: 'austin', label: 'Austin, Texas', kind: 'market', usageEdges: [{ executionNodeKey: 'exec-brand', targetKey: 'harbor', queryId: 'q-brand' }] },
+        ],
+      }))
+      scope = { kind: 'property', key: 'harbor', expectedPlanRevision: 1 }
+    } else {
+      h.db.update(projects).set({ locations: [{ label: 'Austin, Texas' }] }).where(eq(projects.id, 'alpha')).run()
+      h.db.insert(queries).values([
+        { id: 'q1', projectId: 'alpha', query: 'Best AEO Platform', createdAt: '2026-10-20T00:00:00.000Z' },
+        { id: 'q2', projectId: 'alpha', query: 'AEO Consulting, Texas', createdAt: '2026-10-20T00:00:00.000Z' },
+      ]).run()
+    }
+    const capabilities: SeoProfileInput['capabilities'] = mode === 'advanced'
+      ? [SeoCapabilities['ranked-keywords']]
+      : [SeoCapabilities['domain-intelligence'], SeoCapabilities['ranked-keywords']]
+    await save(h, { ...seoProfileFixture, capabilities, targets: [target], keywords: [], scope })
+    const id = (await sync(h, `ranked-${mode}`)).json<SeoRun>().id
+    const repo = new SeoRepository(h.db)
+    const provenance = { provider: 'dataforseo' as const, dataset: 'google-labs', engine: 'google' as const, locationCode: 2840, languageCode: 'en', device: 'unspecified' as const, collectedAt: '2026-10-27T12:00:00.000Z', sourceUpdatedAt: null }
+    for (let task = repo.claim(id, { ...h.state.policy, accountKey: h.state.accountKey }); task; task = repo.claim(id, { ...h.state.policy, accountKey: h.state.accountKey })) {
+      const results = emptySeoResults()
+      if (task.request.capability === SeoCapabilities['domain-intelligence']) {
+        results.domainIntelligence = [{ target, organicKeywords: 50, estimatedOrganicTraffic: 420, estimatedOrganicTrafficValueUsd: 90, top1: 3, top2To3: 4, top4To10: 8, top11To20: 10, provenance }]
+      } else {
+        results.rankedKeywords = [
+          { target, keyword: 'best aeo platform', url: 'https://alpha.com/platform', rankOrganic: 2, rankAbsolute: 3, searchVolume: 900, estimatedTraffic: 120, cpcUsd: 4.5, keywordDifficulty: 45, serpFeatures: [], provenance },
+          { target, keyword: 'aeo consulting', url: 'https://alpha.com/services', rankOrganic: 6, rankAbsolute: 7, searchVolume: 300, estimatedTraffic: 40, cpcUsd: 3.0, keywordDifficulty: 35, serpFeatures: [], provenance },
+          { target, keyword: 'aeo guide', url: 'https://alpha.com/platform', rankOrganic: 12, rankAbsolute: 14, searchVolume: 500, estimatedTraffic: 25, cpcUsd: 2.1, keywordDifficulty: 30, serpFeatures: [], provenance },
+          { target, keyword: 'untracked search', url: 'https://alpha.com/blog', rankOrganic: 24, rankAbsolute: 26, searchVolume: 100, estimatedTraffic: null, cpcUsd: null, keywordDifficulty: null, serpFeatures: [], provenance },
+        ]
+      }
+      repo.settle(task.id, { outcome: 'completed', tasks: [{ remoteTaskId: task.id, statusCode: 20000, costMicros: 10 }], results, error: null, fetchedAt: provenance.collectedAt }, task.leaseOwner!)
+    }
+
+    const overview = seoOverviewSchema.parse((await h.app.inject({ url: `${base}/overview?profileId=main` })).json())
+    expect(overview.rankedKeywordBands).toEqual({ top3: 1, pos4To10: 1, pos11To20: 1, pos21Plus: 1, unranked: 0 })
+    expect(overview.topRankedKeywords).toEqual([
+      { keyword: 'best aeo platform', url: 'https://alpha.com/platform', rankOrganic: 2, searchVolume: 900, estimatedTraffic: 120, trackedInAiVisibility: true },
+      { keyword: 'aeo consulting', url: 'https://alpha.com/services', rankOrganic: 6, searchVolume: 300, estimatedTraffic: 40, trackedInAiVisibility: true },
+    ])
+    expect(overview.closeToPage1Keywords).toEqual([
+      { keyword: 'aeo guide', url: 'https://alpha.com/platform', rankOrganic: 12, searchVolume: 500, estimatedTraffic: 25, trackedInAiVisibility: false },
+    ])
+    if (mode === 'simple') {
+      expect(overview.summary).toMatchObject({ organicKeywords: 50, inTop10: 15, top1: 3, top2To3: 4, top4To10: 8, top11To20: 10, beyond20: 25 })
+    }
+
+    // bandCounts runs after text search (`q`) and before band filtering so dropdown counts match what selecting each band returns.
+    const filtered = seoRankedKeywordListSchema.parse((await h.app.inject({ url: `${base}/ranked-keywords?profileId=main&band=11-20&q=aeo&sort=rank` })).json())
+    expect(filtered.total).toBe(1)
+    expect(filtered.bandCounts).toEqual({ top3: 1, pos4To10: 1, pos11To20: 1, pos21Plus: 0, unranked: 0 })
+    expect(filtered.items[0]).toMatchObject({ keyword: 'aeo guide', trackedInAiVisibility: false })
+    expect(filtered.pages).toBeUndefined()
+
+    const byPage = seoRankedKeywordListSchema.parse((await h.app.inject({ url: `${base}/ranked-keywords?profileId=main&includePages=true&sort=-rank` })).json())
+    expect(byPage.items.map(row => [row.keyword, row.trackedInAiVisibility])).toEqual([
+      ['untracked search', false],
+      ['aeo guide', false],
+      ['aeo consulting', true],
+      ['best aeo platform', true],
+    ])
+    expect(byPage.totalPages).toBe(3)
+    expect(byPage.pages).toEqual([
+      { url: 'https://alpha.com/platform', keywordCount: 2, top3Count: 1, top10Count: 1, bestRank: 2, totalEstimatedTraffic: 145, topKeyword: 'best aeo platform' },
+      { url: 'https://alpha.com/services', keywordCount: 1, top3Count: 0, top10Count: 1, bestRank: 6, totalEstimatedTraffic: 40, topKeyword: 'aeo consulting' },
+      { url: 'https://alpha.com/blog', keywordCount: 1, top3Count: 0, top10Count: 0, bestRank: 24, totalEstimatedTraffic: null, topKeyword: 'untracked search' },
+    ])
+    expect((await h.app.inject({ url: `${base}/ranked-keywords?profileId=main&band=invalid` })).statusCode).toBe(400)
   })
 })

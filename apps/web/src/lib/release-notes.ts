@@ -3,6 +3,8 @@ import { CANONRY_COMMUNITY_LINKS, compareSemver, isStrictSemver } from '@canonry
 interface ReleaseHighlight {
   title?: string
   text: string
+  /** Optional scannable bullet points rendered beneath `text`. */
+  bullets?: readonly string[]
   /** A terminal command shown on its own line, never inside `text`. */
   command?: string
   action?: { label: string; href: string; icon: 'Discord' }
@@ -34,11 +36,32 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.130.0',
+    version: '7.138.0',
     // Adding an engine to a project needs write authority and a self-hosted provider connection.
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
       title: 'Track Meta AI through cloro',
       text: 'With a cloro connection, add the cloro:meta-ai engine to a project to record the answers Meta AI gives a logged-out visitor. A query that Meta AI does not answer stays unmeasured and is not billed.',
+    }],
+  },
+  {
+    version: '7.135.0',
+    // Every dashboard shows Activity and SEO, hosted and read-only views included.
+    highlights: () => [{
+      title: 'Activity: sticky date bar and Landing pages',
+      text: 'Keep date controls visible while scrolling and inspect where page activity came from.',
+      bullets: [
+        'Date bar stays pinned as you scroll (7d, 30d, 90d, 180d).',
+        'Top landing pages is now Landing pages with 4 tabs: All traffic, AI visitors, Google organic search, and AI crawlers.',
+        'Click a channel total to jump to its pages, or expand a page to see its traffic sources.',
+      ],
+    }, {
+      title: 'SEO: clearer rank progress and query views',
+      text: 'Read Google rank progress and saved searches without confusing them with AI Visibility queries.',
+      bullets: [
+        'Overview groups rank distribution, saved searches, and search gaps together.',
+        'Filter Searches you rank for by position band, search text, or landing page.',
+        'Saved searches that match your AI Visibility tracked queries are marked AI Visibility.',
+      ],
     }],
   },
   {
@@ -108,5 +131,25 @@ export function availableReleaseNotes(current: string, audience: ReleaseAudience
     if (!/^\d+\.\d+\.0$/.test(version) || compareReleaseBoundaries(current, version) < 0) return []
     const visible = highlights(audience)
     return visible.length ? [{ version, highlights: visible }] : []
+  })
+}
+
+/** Case-insensitive search across release highlights (and version labels unless hidden in hosted mode). */
+export function filterReleaseNotes(
+  items: readonly ReleaseNotes[],
+  query: string,
+  options: { includeVersion?: boolean } = {},
+): ReleaseNotes[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return [...items]
+  const includeVersion = options.includeVersion !== false
+  return items.filter(release => {
+    if (includeVersion && (`v${release.version}`).toLowerCase().includes(needle)) return true
+    return release.highlights.some(highlight =>
+      (highlight.title?.toLowerCase().includes(needle) ?? false)
+      || highlight.text.toLowerCase().includes(needle)
+      || (highlight.bullets?.some(bullet => bullet.toLowerCase().includes(needle)) ?? false)
+      || (highlight.command?.toLowerCase().includes(needle) ?? false),
+    )
   })
 }

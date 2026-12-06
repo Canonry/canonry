@@ -77,6 +77,24 @@ describe('POST /api/v1/projects/:name/runs — queries scope', () => {
     expect(row!.queries).toEqual(['alpha', 'beta'])
   })
 
+  // A run names a tracked query the way an add does, in any case and with
+  // spaces around it. It stores the tracked spelling, which the worker reads.
+  it('scopes a query named in another spelling to the spelling it is tracked under', async () => {
+    await clearActiveRuns(db)
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/scope-proj/runs',
+      payload: { queries: ['ALPHA', ' Beta ', 'alpha'] },
+    })
+    expect(res.statusCode, res.payload).toBe(201)
+    const body = JSON.parse(res.payload)
+    expect(body.queries).toEqual(['alpha', 'beta'])
+
+    const row = db.select().from(runs).where(eq(runs.id, body.id)).get()
+    expect(row!.queries).toEqual(['alpha', 'beta'])
+  })
+
   it('leaves queries column null for a full sweep (no queries field)', async () => {
     await clearActiveRuns(db)
 

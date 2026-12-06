@@ -287,7 +287,7 @@ describe('GET /projects/:name/traffic/analytics', () => {
     expect(series.trends.aiUserFetchHits).toEqual({ slope: 0, intercept: 50, r2: 1, start: 50, end: 50, n: 29, startIndex: 1, endIndex: 29 })
   })
 
-  test.each([7, 14, 30, 90])('period=%s selects that exact window and its equal-length prior', async period => {
+  test.each([7, 14, 30, 90, 180])('period=%s selects that exact window and its equal-length prior', async period => {
     const projectId = seedProject('window')
     const sourceId = seedSource(projectId)
     seedReferral(projectId, sourceId, { tsHour: daysAgo(period * 2), status: 301 })

@@ -74,7 +74,8 @@ test('a planless run never calls a skipped provider and records why it has no an
       openai: {
         message: 'Not called: openai failed on its account (PROVIDER_BILLING) in each of its last 10 runs. '
           + 'It is called again after 2026-10-08T09:00:00.000Z, or as soon as a new key, model or endpoint is saved for it '
-          + '(canonry settings provider openai). Pass force (canonry run --force) to call it now.',
+          + '(`canonry settings provider openai --api-key <key>`, or `--model <model>` or `--base-url <url>` in place of the key). '
+          + 'Pass force to call it now (`canonry run <project> --force`).',
         code: 'PROVIDER_BILLING',
         skipped: true,
       },

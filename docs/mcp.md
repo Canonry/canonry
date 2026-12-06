@@ -696,7 +696,7 @@ Toolkits (loaded on demand):
 | `google-ads` | connected status, customer discovery, stored conversion-action and effective-goal snapshots, and bounded read-only sync | Discovering Ads customer options or reviewing conversion evidence |
 | `gtm` | account, container, and workspace discovery, sanitized live/draft graphs, and bounded read-only sync | Discovering GTM resource options or reviewing tag-graph evidence |
 | `conversion-tracking` | declared contracts and stored cross-provider integrity assessments with no live provider call | Checking whether stored Google Ads and GTM evidence agrees with a contract |
-| `traffic` | Complete 7/14/30/90-day stored totals and breakdowns (`canonry_traffic_analytics`), referral burst assessment (raw counts, candidate evidence, separate adjusted estimate, coverage limits), list sources, source detail (24h totals + latest run), windowed crawler/AI-referral events, stored AI visitor journeys, Cloud Run / WordPress / Vercel connect, sync, async backfill for Cloud Run/Vercel (replaces hourly rollups in a `--days` window with current classifier output; WordPress requires a retention-aware repair) | Confirming server-log evidence of crawler hits or AI-referral sessions (e.g. GPTBot, ChatGPT-User), reviewing candidate AI-referral bursts before quoting server-side AI referral totals, wiring up / syncing a Cloud Run, WordPress, or Vercel traffic source, or one-shot reclassifying supported historical logs after a classifier change |
+| `traffic` | Complete 7/14/30/90/180-day stored totals and breakdowns (`canonry_traffic_analytics`), referral burst assessment (raw counts, candidate evidence, separate adjusted estimate, coverage limits), list sources, source detail (24h totals + latest run), windowed crawler/AI-referral events, stored AI visitor journeys, Cloud Run / WordPress / Vercel connect, sync, async backfill for Cloud Run/Vercel (replaces hourly rollups in a `--days` window with current classifier output; WordPress requires a retention-aware repair) | Confirming server-log evidence of crawler hits or AI-referral sessions (e.g. GPTBot, ChatGPT-User), reviewing candidate AI-referral bursts before quoting server-side AI referral totals, wiring up / syncing a Cloud Run, WordPress, or Vercel traffic source, or one-shot reclassifying supported historical logs after a classifier change |
 | `agent` | Aero memory list/set/forget, agent clear, agent webhook detach | Reading or writing project-scoped Aero notes, clearing a stuck conversation, removing an agent webhook |
 | `discovery` | **Find queries:** start/inspect ICP discovery sessions, harvest candidate seeds, and optionally promote approved findings into tracking. **Research queries:** start one run with `canonry_research_run_start` or reviewed destinations with `canonry_research_batch_start`. Read results with `canonry_research_runs_list` and `canonry_research_run_get`. Research never adds tracked queries. | Expanding or auditing a project's tracked-query basket, or researching specific queries, models, and locations without changing tracking. |
 
@@ -724,14 +724,31 @@ Use `--eager` or `CANONRY_MCP_EAGER=1` to register the available stdio catalog a
 
 ### Read-only scope and toolkits
 
-`--read-only` filters out write tools before the catalog is built, so toolkits with no read tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
+`--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. So write tools go, and so do four POST previews (`canonry_apply_config_preview`, `canonry_competitors_change_preview`, `canonry_queries_replace_preview`, `canonry_query_tracking_preview`). They stay in the full catalog, and in the `stored-only` one unless the credential itself is read-only: a catalog built for a read-only credential never lists a tool the read-only gate refuses. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
+
+The catalog does not model the gates a route applies on its own. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
+
+- Administrator surfaces, which need the `*` key: `canonry_provider_settings_get`, `canonry_bing_sites`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
+- Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_ga_properties`, `canonry_discover_harvest`.
+- Business Profile post and review reads, which need `gbp.read`: `canonry_gbp_local_posts`, `canonry_gbp_local_post`, `canonry_gbp_local_post_attempt`, `canonry_gbp_reviews_live`.
+- Live Google Ads and Tag Manager reads, which need `google-marketing.read-live`: `canonry_google_ads_customers`, `canonry_gtm_accounts`, `canonry_gtm_containers`, `canonry_gtm_workspaces`.
+- The five OpenAI Ads paid reads, which need an ads grant (see the ads tools above): `canonry_ads_account`, `canonry_ads_geo_search`, `canonry_ads_conversion_pixels`, `canonry_ads_conversion_event_settings`, `canonry_ads_live_delivery`.
+
+The `stored-only` catalog for such a key lists five of them: `canonry_provider_settings_get`, `canonry_gbp_local_post_attempt`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
 
 ### Read-only API keys (auto-detection)
 
 The same startup probe preserves explicit narrow scopes such as `research.run`
-and filters the catalog to matching capabilities, not general writes.
+and filters the catalog to matching capabilities, not general writes. Such a
+key's catalog keeps every read tool, so two kinds of listed tool still answer
+`403`: the four POST previews above, which the server's narrow-credential gate
+refuses, and the tools listed above whose own route asks for a grant the key
+lacks (an ads grant passes the five ads paid reads). The query-tracking
+preview's route declares `embed.queries.write`, so an embedded dashboard's
+query key gets past that gate there, and the route's own check then refuses it
+unless the request comes from the dashboard.
 
-A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method (`403 FORBIDDEN`). To avoid advertising tools that would 403 at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
+A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method except the previews in `READ_SEMANTIC_OPERATIONS` (`403 FORBIDDEN`). To avoid advertising tools that the read-only gate would refuse at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
 
 ## Safety Rules
 
@@ -821,7 +838,7 @@ CLI and MCP return `{ targetRef, restored: true }`.
 ### Traffic analytics
 
 `canonry_traffic_analytics` reads all stored traffic rollups in a selected
-7/14/30/90-day window (default 30), with equal-length prior totals and separate
+7/14/30/90/180-day window (default 30), with equal-length prior totals and separate
 verification and arrival-class counts. `activity` is null without a
 non-archived traffic source. Zero counts mean no matching stored events;
 they do not certify source sync or measurement coverage. `coverageStart` is

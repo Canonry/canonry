@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import {
+  googleOAuthSetupSteps,
   GOOGLE_ADS_CAMPAIGN_METRICS_MAX_CAMPAIGNS,
   GOOGLE_ADS_CAMPAIGN_METRICS_MAX_DAYS,
   GOOGLE_ADS_CAMPAIGN_METRICS_MAX_ROWS,
@@ -686,7 +687,7 @@ class ConfigCredentialStore implements GoogleMarketingCredentialStore {
       : getGtmAuthConfig(this.#config)
     if (!auth.clientId || !auth.clientSecret) {
       throw new GoogleMarketingRuntimeError(
-        'Google OAuth client credentials are not configured',
+        `Google OAuth client credentials are not configured. ${googleOAuthSetupSteps(null)}`,
         'NOT_CONFIGURED',
       )
     }

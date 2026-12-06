@@ -108,7 +108,7 @@ describe('listQueries human output', () => {
       '  branded    demo shoes review',
       '  -          marathon training plan',
       '',
-      '  - = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (canonry query workspace shows the class per Property).',
+      '  - = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (`canonry query workspace <project>` shows the class per Property).',
     ])
   })
 

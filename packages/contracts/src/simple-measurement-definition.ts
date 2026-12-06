@@ -266,3 +266,42 @@ export function canonicalSimpleMeasurementDefinitionJson(definition: SimpleMeasu
       .sort((left, right) => compareText(left.queryId, right.queryId)),
   })
 }
+
+/** The two fields a stored answer names its query by. */
+export interface FrozenSimpleAnswerQuery {
+  queryId: string | null
+  queryText: string | null
+}
+
+/**
+ * Find the frozen query each stored answer of a Simple run measured.
+ *
+ * An answer names its query twice: by `queryId` and by the exact `queryText`
+ * it was sent with, both equal to a frozen query's when the run wrote it. The
+ * text never changes afterwards, but the id can: deleting a query sets it to
+ * null, and folding a case or spacing variant into the tracked spelling
+ * (`Root canal` / `root canal`) moves it to the kept row, which the frozen
+ * definition may hold under another text or not at all. So the id decides
+ * while the frozen query it names has the answer's text (or the answer has
+ * none); otherwise the one frozen query with exactly that text does. With
+ * neither, the id's frozen query is returned, if any, for the caller to
+ * reject as corrupt, so a mismatch no repair explains still fails loudly.
+ */
+export function frozenSimpleQueryResolver<Query extends { queryId: string; queryText: string }>(
+  frozenQueries: readonly Query[],
+): (answer: FrozenSimpleAnswerQuery) => Query | undefined {
+  const byId = new Map<string, Query>()
+  const byText = new Map<string, Query[]>()
+  for (const query of frozenQueries) {
+    if (!byId.has(query.queryId)) byId.set(query.queryId, query)
+    const named = byText.get(query.queryText)
+    if (named) named.push(query)
+    else byText.set(query.queryText, [query])
+  }
+  return (answer) => {
+    const identified = answer.queryId ? byId.get(answer.queryId) : undefined
+    if (identified && (answer.queryText === null || identified.queryText === answer.queryText)) return identified
+    const named = answer.queryText === null ? [] : byText.get(answer.queryText) ?? []
+    return named.length === 1 ? named[0] : identified
+  }
+}

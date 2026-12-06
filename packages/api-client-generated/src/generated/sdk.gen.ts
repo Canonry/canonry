@@ -172,7 +172,7 @@ export const getApiV1ProjectsByNameSeoDomainIntelligence = <ThrowOnError extends
 /**
  * Read stored ranked keywords
  *
- * Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.
+ * Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).
  */
 export const getApiV1ProjectsByNameSeoRankedKeywords = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameSeoRankedKeywordsData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameSeoRankedKeywordsResponses, GetApiV1ProjectsByNameSeoRankedKeywordsErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameSeoRankedKeywordsResponses, GetApiV1ProjectsByNameSeoRankedKeywordsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -275,7 +275,7 @@ export const getApiV1OpenapiJson = <ThrowOnError extends boolean = false>(option
 /**
  * Submit GSC sitemaps
  *
- * Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing.
+ * Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing. Answers 200 when some sitemaps fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.
  */
 export const postApiV1ProjectsByNameGoogleGscSitemapsSubmit = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameGoogleGscSitemapsSubmitData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameGoogleGscSitemapsSubmitResponses, PostApiV1ProjectsByNameGoogleGscSitemapsSubmitErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameGoogleGscSitemapsSubmitResponses, PostApiV1ProjectsByNameGoogleGscSitemapsSubmitErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1476,7 +1476,7 @@ export const deleteApiV1ProjectsByNameQueriesById = <ThrowOnError extends boolea
 /**
  * Preview the impact of replacing tracked queries
  *
- * Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, and the count of snapshots that would detach (queryId → NULL; queryText preserved).
+ * Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, the stored queries that differ from a kept one only in case or spaces and merge into it with their snapshots (`merged`), the kept queries stored in the spelling sent (`respelled`), and the count of snapshots that would detach (queryId → NULL; queryText preserved).
  */
 export const postApiV1ProjectsByNameQueriesReplacePreview = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameQueriesReplacePreviewData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameQueriesReplacePreviewResponses, PostApiV1ProjectsByNameQueriesReplacePreviewErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameQueriesReplacePreviewResponses, PostApiV1ProjectsByNameQueriesReplacePreviewErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -3099,6 +3099,8 @@ export const postApiV1ProjectsByNameGoogleGscInspectSitemap = <ThrowOnError exte
 
 /**
  * Request Google indexing notifications
+ *
+ * Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. Every item carries `sent`: false only when Google turned the request away as a rate limit, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Google may have acted on.
  */
 export const postApiV1ProjectsByNameGoogleIndexingRequest = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameGoogleIndexingRequestData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameGoogleIndexingRequestResponses, PostApiV1ProjectsByNameGoogleIndexingRequestErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameGoogleIndexingRequestResponses, PostApiV1ProjectsByNameGoogleIndexingRequestErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -3814,6 +3816,8 @@ export const postApiV1ProjectsByNameBingInspectSitemap = <ThrowOnError extends b
 
 /**
  * Submit URLs to Bing for indexing
+ *
+ * Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR. Every item carries `sent`: false when the URL never reached Bing (held back past the allowance or during a throttle cooldown) or Bing throttled it, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Bing may have acted on.
  */
 export const postApiV1ProjectsByNameBingRequestIndexing = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameBingRequestIndexingData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameBingRequestIndexingResponses, PostApiV1ProjectsByNameBingRequestIndexingErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameBingRequestIndexingResponses, PostApiV1ProjectsByNameBingRequestIndexingErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -4129,6 +4133,8 @@ export const postApiV1ProjectsByNameWordpressSchemaManual = <ThrowOnError extend
 
 /**
  * Deploy JSON-LD schema to WordPress pages
+ *
+ * Answers 200 when some pages are not deployed. Every page that is not deployed carries `code`: FORBIDDEN when WordPress stripped the schema or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write; PROVIDER_ERROR (rate limited, a WordPress 5xx, or no answer) is worth retrying later.
  */
 export const postApiV1ProjectsByNameWordpressSchemaDeploy = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameWordpressSchemaDeployData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameWordpressSchemaDeployResponses, PostApiV1ProjectsByNameWordpressSchemaDeployErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameWordpressSchemaDeployResponses, PostApiV1ProjectsByNameWordpressSchemaDeployErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

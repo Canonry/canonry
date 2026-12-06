@@ -1,9 +1,5 @@
-import { defineConfig } from 'vitest/config'
-import path from 'node:path'
+// Gives a Vitest run started in this directory, including by hand, the shared
+// test setup. See vitest.package.config.ts.
+import { packageTestConfig } from '../../vitest.package.config.ts'
 
-export default defineConfig({
-  test: {
-    include: ['test/**/*.test.ts', 'test/**/*.test.tsx'],
-    setupFiles: [path.resolve(import.meta.dirname, '../../test-setup/vitest-defaults.ts')],
-  },
-})
+export default packageTestConfig(import.meta.dirname)

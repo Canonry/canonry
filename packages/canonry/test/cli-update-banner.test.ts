@@ -1,7 +1,8 @@
 import { vi, describe, it, expect, afterEach, beforeEach } from 'vitest'
 
 // Dispatch is stubbed so runCli returns immediately without touching the API.
-vi.mock('../src/cli-dispatch.js', () => ({
+vi.mock('../src/cli-dispatch.js', async () => ({
+  ...(await vi.importActual<typeof import('../src/cli-dispatch.js')>('../src/cli-dispatch.js')),
   dispatchRegisteredCommand: vi.fn().mockResolvedValue(true),
 }))
 

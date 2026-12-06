@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, shellQuote } from '@canonry/canonry-contracts'
 import { adsConnections } from '@canonry/canonry-db'
 import { GSC_API_BASE, GOOGLE_TOKEN_URL, INDEXING_API_BASE, URL_INSPECTION_API } from '@canonry/canonry-integration-google'
 import { GA4_ADMIN_API_BASE, GA4_DATA_API_BASE } from '@canonry/canonry-integration-google-analytics'
@@ -63,7 +63,7 @@ async function grade(prefix: ApiHostPrefix, ctx: DoctorContext): Promise<CheckOu
       status: CheckStatuses.fail,
       code: `${id}.dns-blocked`,
       summary: `${dnsBlocked.host} resolved to ${dnsBlocked.addresses.join(', ') || 'no address'}; every ${prefix} sync fails before connecting.`,
-      remediation: `Allow ${dnsBlocked.host} in this server's DNS filter or remove its hosts-file entry, then re-run \`canonry doctor --project ${ctx.project.name} --check ${checkId}\` and \`canonry ${syncCommand(prefix)} ${ctx.project.name}\`.`,
+      remediation: `Allow ${dnsBlocked.host} in this server's DNS filter or remove its hosts-file entry, then re-run \`canonry doctor --project ${shellQuote(ctx.project.name)} --check ${checkId}\` and \`canonry ${syncCommand(prefix)} ${shellQuote(ctx.project.name)}\`.`,
       details,
     }
   }

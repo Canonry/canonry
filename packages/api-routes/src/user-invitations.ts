@@ -44,11 +44,17 @@ export function invitationStatus(row: InvitationRow, now: number): UserInvitatio
   return UserInvitationStatuses.pending
 }
 
-/** Invitations, like accounts, belong to the whole install. */
+/**
+ * Invitations, like accounts, belong to the whole install. The write routes
+ * declare this refusal (`projectBoundRefusal`), so the auth hook gives a
+ * narrow project-bound key this answer instead of a scope it lacks.
+ */
+function installInvitationsRefused() {
+  return forbidden('This API key is limited to one project, and invitations are shared by the whole install.')
+}
+
 function authorize(request: FastifyRequest, scope: string): void {
-  if (request.principal?.projectId) {
-    throw forbidden('This API key is limited to one project, and invitations are shared by the whole install.')
-  }
+  if (request.principal?.projectId) throw installInvitationsRefused()
   requireAdminSession(request)
   requireBroadInstanceKey(request)
   requireScope(request, scope)
@@ -77,7 +83,7 @@ export async function userInvitationRoutes(app: FastifyInstance) {
     return { invitations: rows.map(toDto) }
   })
 
-  app.post('/users/invitations', async (request, reply) => {
+  app.post('/users/invitations', { config: { projectBoundRefusal: installInvitationsRefused } }, async (request, reply) => {
     authorize(request, USERS_WRITE_SCOPE)
     const parsed = createUserInvitationRequestSchema.safeParse(request.body)
     if (!parsed.success) throw validationError('That invitation could not be created.', { issues: parsed.error.issues })
@@ -127,7 +133,7 @@ export async function userInvitationRoutes(app: FastifyInstance) {
     return reply.status(201).send(toDto(row))
   })
 
-  app.delete<{ Params: { id: string } }>('/users/invitations/:id', async (request) => {
+  app.delete<{ Params: { id: string } }>('/users/invitations/:id', { config: { projectBoundRefusal: installInvitationsRefused } }, async (request) => {
     authorize(request, USERS_WRITE_SCOPE)
     const row = app.db.select().from(userInvitations).where(eq(userInvitations.id, request.params.id)).get()
     if (!row) throw notFound('Invitation', request.params.id)

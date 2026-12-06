@@ -1,7 +1,7 @@
 /** Frozen source selection; this module never reads live project identity or calls a provider. */
 import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm'
 import {
-  effectiveBrandNames, measurementV2UsageEdgeKey, parseStoredMeasurementPlanAnyVersion,
+  effectiveBrandNames, frozenSimpleQueryResolver, measurementV2UsageEdgeKey, parseStoredMeasurementPlanAnyVersion,
   simpleMeasurementDefinitionSchema, validationError,
   type LocationContext, type MeasurementPlanV2, type MeasurementV2Assignment, type MeasurementV2ExecutionNode,
   type MeasurementV2Target, type MeasurementV2UsageEdge, type SimpleMeasurementDefinition,
@@ -294,15 +294,10 @@ export function matchesSentimentEdge(edge: SentimentSourceEdge, filters: Sentime
 
 const simpleSlotKey = (queryId: string | undefined, provider: string) => `${queryId}\0${provider}`
 
-/** Deleted live queries retain snapshot-time text; only an unambiguous frozen match is usable. */
+/**
+ * Deleted and merged live queries retain snapshot-time text, so an answer lands
+ * in the frozen slot its own text names; only an unambiguous frozen match is usable.
+ */
 function simpleSourceQueries(definition: SimpleMeasurementDefinition) {
-  type Query = SimpleMeasurementDefinition['queries'][number]
-  const byId = new Map<string, Query>(), byText = new Map<string, Query[]>()
-  for (const query of definition.queries) { keep(byId, query.queryId, query); append(byText, query.queryText, query) }
-  return (snapshot: { queryId: string | null; queryText: string | null }): Query | undefined => {
-    const identified = snapshot.queryId ? byId.get(snapshot.queryId) : undefined
-    if (identified) return identified
-    const matches = snapshot.queryText === null ? [] : byText.get(snapshot.queryText) ?? []
-    return matches.length === 1 ? matches[0] : undefined
-  }
+  return frozenSimpleQueryResolver(definition.queries)
 }

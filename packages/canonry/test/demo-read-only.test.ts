@@ -22,7 +22,10 @@ const cliMocks = vi.hoisted(() => ({
   detectAndTrackUpgrade: vi.fn(),
 }))
 
-vi.mock('../src/cli-dispatch.js', () => ({ dispatchRegisteredCommand: cliMocks.dispatch }))
+vi.mock('../src/cli-dispatch.js', async () => ({
+  ...(await vi.importActual<typeof import('../src/cli-dispatch.js')>('../src/cli-dispatch.js')),
+  dispatchRegisteredCommand: cliMocks.dispatch,
+}))
 vi.mock('../src/skills-autosync.js', () => ({
   autoSyncSkills: cliMocks.autoSyncSkills,
   formatAutoSyncNotice: cliMocks.formatAutoSyncNotice,

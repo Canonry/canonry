@@ -17,6 +17,8 @@ import {
   seoKeywordGapKindSchema,
   seoKeywordGapSortSchema,
   seoCompetitorSortSchema,
+  seoRankedKeywordBandSchema,
+  seoRankedKeywordSortSchema,
   seoMarketRankingFilterSchema,
   seoMarketRankingSortSchema,
   legacyAgentReadinessPath,
@@ -1038,8 +1040,14 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/seo/ranked-keywords',
     summary: 'Read stored ranked keywords', tags: ['seo'],
-    description: "Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.",
-    parameters: [nameParameter, ...seoEvidenceParameters],
+    description: "Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).",
+    parameters: [
+      nameParameter, ...seoEvidenceParameters,
+      { name: 'q', in: 'query', description: 'Only rows whose search term or ranking URL contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } },
+      { name: 'band', in: 'query', description: 'Only rows in this organic position band.', schema: { type: 'string', enum: [...seoRankedKeywordBandSchema.options] } },
+      { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoRankedKeywordSortSchema.options] } },
+      { name: 'includePages', in: 'query', description: 'Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.', schema: { type: 'boolean' } },
+    ],
     responses: {
       200: jsonResponse('SEO response.', 'SeoRankedKeywordList'),
       400: errorResponse('Invalid scope or input.'),
@@ -1064,7 +1072,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get', path: '/api/v1/projects/{name}/seo/keyword-gaps',
     summary: 'Read stored organic keyword comparisons', tags: ['seo'],
     description: 'Stored whole-domain comparisons only; never calls a provider. Missing means the source database has a competitor ranking and no target ranking, not absence from Google. Shared includes outranked searches where both domains rank; outranked selects only those with the competitor ahead. Filters apply before pagination; total counts saved rows, not the full provider keyword universe. A signed rankGap is target position minus competitor position and is null when the target is missing.',
-    parameters: [nameParameter, ...seoEvidenceParameters, { name: 'kind', in: 'query', description: 'shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.', schema: { type: 'string', enum: [...seoKeywordGapKindSchema.options] } }, { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoKeywordGapSortSchema.options] } }],
+    parameters: [nameParameter, ...seoEvidenceParameters, { name: 'kind', in: 'query', description: 'shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.', schema: { type: 'string', enum: [...seoKeywordGapKindSchema.options] } }, { name: 'q', in: 'query', description: 'Only rows whose search term or comparison competitor domain contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } }, { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoKeywordGapSortSchema.options] } }],
     responses: {
       200: jsonResponse('Saved keyword comparison evidence.', 'SeoKeywordGapList'),
       400: errorResponse('Invalid scope or input.'),
@@ -1182,7 +1190,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/google/gsc/sitemaps/submit',
     summary: 'Submit GSC sitemaps',
-    description: 'Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing.',
+    description: "Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing. Answers 200 when some sitemaps fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.",
     tags: ['google'],
     parameters: [nameParameter],
     requestBody: {
@@ -2418,7 +2426,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/queries/replace-preview',
     summary: 'Preview the impact of replacing tracked queries',
-    description: 'Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, and the count of snapshots that would detach (queryId → NULL; queryText preserved).',
+    description: 'Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, the stored queries that differ from a kept one only in case or spaces and merge into it with their snapshots (`merged`), the kept queries stored in the spelling sent (`respelled`), and the count of snapshots that would detach (queryId → NULL; queryText preserved).',
     tags: ['queries'],
     parameters: [nameParameter],
     requestBody: {
@@ -2464,6 +2472,7 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Query suggestions returned.', 'QueryGenerateResponse'),
+      400: errorResponse('Invalid request, an unknown provider, or a provider that is not configured. The message names the command that adds one.'),
       501: errorResponse('Query generation is not available.'),
     },
   },
@@ -3800,6 +3809,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Snapshot report returned.', 'SnapshotReportDto'),
       400: errorResponse('Invalid snapshot input.'),
       501: errorResponse('Snapshot reporting is not supported.'),
+      503: errorResponse('No answer provider that runs snapshots is configured. The message names the command that adds one.'),
     },
   },
   {
@@ -4210,7 +4220,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       // TODO: Add `CdpScreenshotResultDto` Zod schema in contracts.
       200: rawJsonResponse('CDP screenshot results returned.', looseObjectSchema),
-      400: errorResponse('Invalid CDP screenshot request.'),
+      400: errorResponse('Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.'),
       501: errorResponse('CDP screenshot support is not available.'),
     },
   },
@@ -5042,6 +5052,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/google/indexing/request',
     summary: 'Request Google indexing notifications',
+    description: "Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. Every item carries `sent`: false only when Google turned the request away as a rate limit, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Google may have acted on.",
     tags: ['google'],
     parameters: [nameParameter],
     requestBody: {
@@ -6215,6 +6226,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing inspection result returned.', 'BingUrlInspectionDto'),
       400: errorResponse('Invalid inspection request.'),
       404: errorResponse('Project or connection not found.'),
+      502: errorResponse('Bing throttled the inspection or failed on its own side; it may pass on a retry.'),
     },
   },
   {
@@ -6246,6 +6258,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/bing/request-indexing',
     summary: 'Submit URLs to Bing for indexing',
+    description: "Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR. Every item carries `sent`: false when the URL never reached Bing (held back past the allowance or during a throttle cooldown) or Bing throttled it, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Bing may have acted on.",
     tags: ['bing'],
     parameters: [nameParameter],
     requestBody: {
@@ -6613,6 +6626,7 @@ const routeCatalog: OpenApiOperation[] = [
               slug: stringSchema,
               content: stringSchema,
               status: stringSchema,
+              featuredMedia: { type: 'integer', minimum: 0 },
               env: { type: 'string', enum: ['live', 'staging'] },
             },
           },
@@ -6644,6 +6658,7 @@ const routeCatalog: OpenApiOperation[] = [
               slug: stringSchema,
               content: stringSchema,
               status: stringSchema,
+              featuredMedia: { type: 'integer', minimum: 0 },
               env: { type: 'string', enum: ['live', 'staging'] },
             },
           },
@@ -6771,6 +6786,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/wordpress/schema/deploy',
     summary: 'Deploy JSON-LD schema to WordPress pages',
+    description: "Answers 200 when some pages are not deployed. Every page that is not deployed carries `code`: FORBIDDEN when WordPress stripped the schema or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write; PROVIDER_ERROR (rate limited, a WordPress 5xx, or no answer) is worth retrying later.",
     tags: ['wordpress'],
     parameters: [nameParameter],
     requestBody: {
@@ -7313,8 +7329,8 @@ const routeCatalog: OpenApiOperation[] = [
     parameters: [nameParameter, {
       name: 'period',
       in: 'query',
-      description: 'Window in days: 7, 14, 30 or 90. Defaults to 30. Selects stored evidence only.',
-      schema: { type: 'integer', enum: [7, 14, 30, 90] },
+      description: 'Window in days: 7, 14, 30, 90 or 180. Defaults to 30. Selects stored evidence only.',
+      schema: { type: 'integer', enum: [7, 14, 30, 90, 180] },
     }],
     responses: {
       200: jsonResponse('Traffic analytics returned.', 'TrafficAnalyticsResponse'),
@@ -9163,6 +9179,7 @@ export const canonryLocalRouteCatalog: OpenApiOperation[] = [
       400: errorResponse('Missing or empty prompt.'),
       404: errorResponse('Project not found.'),
       409: errorResponse('Another Aero turn is already in flight.'),
+      422: errorResponse('No agent LLM provider has a key. The message names where to add one.'),
     },
   },
 ]

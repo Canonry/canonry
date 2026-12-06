@@ -1,8 +1,10 @@
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TRAFFIC_ANALYTICS_PERIOD_OPTIONS } from '@canonry/canonry-contracts'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
+import { CANONRY_MCP_TOOLKITS } from '../src/mcp/toolkits.js'
 import { TRAFFIC_ANALYTICS_FIXTURE } from './traffic-analytics-fixture.js'
 
 const cleanups: Array<() => Promise<void>> = []
@@ -59,6 +61,27 @@ describe('traffic analytics MCP transport', () => {
     const result = await client.callTool({ name: 'canonry_traffic_analytics', arguments: { project: 'simple', period: 6 } })
     expect(result.isError).toBe(true)
     expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('traffic analytics window wording', () => {
+  /** The first list of two or more numbers in a description: "7, 14, or 30" or "7/14/30". */
+  function listedWindows(text: string | undefined): number[] {
+    const list = /\d+(?:(?:,\s*(?:or\s+)?|\s+or\s+|\/)\d+)+/.exec(text ?? '')
+    return list ? list[0].split(/\D+/).map(Number) : []
+  }
+
+  // These descriptions are written by hand, so each is pinned to the window set
+  // the route accepts: a new window has to reach every one of them.
+  it('names exactly the windows the route accepts in every description an agent reads', async () => {
+    const { client } = await connect()
+    const tool = (await client.listTools()).tools.find(entry => entry.name === 'canonry_traffic_analytics')
+    const period = (tool?.inputSchema.properties as Record<string, { description?: string }> | undefined)?.period
+    const toolkit = CANONRY_MCP_TOOLKITS.find(entry => entry.name === 'traffic')
+    const windows = [...TRAFFIC_ANALYTICS_PERIOD_OPTIONS]
+    expect(listedWindows(tool?.description)).toEqual(windows)
+    expect(listedWindows(period?.description)).toEqual(windows)
+    expect(listedWindows(toolkit?.description)).toEqual(windows)
   })
 })
 

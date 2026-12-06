@@ -1,6 +1,7 @@
-import type { MeasurementEvidenceShape, MeasurementQueryClassFilter } from '@canonry/canonry-contracts'
+import { OperationAccesses, type MeasurementEvidenceShape, type MeasurementQueryClassFilter } from '@canonry/canonry-contracts'
 import {
   ADVANCED_MEASUREMENT_OPERATIONS,
+  ADVANCED_MEASUREMENT_OPERATION_ACCESS,
   applyMeasurementPlanAssignments,
   applyMeasurementPlanGroups,
   discoverMeasurementTargets,
@@ -112,7 +113,7 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
     await showMeasurementPlan(requireProject(input, 'measurement-plan.show', 'canonry measurement-plan show <project> [--revision N]'), revision)
   } },
   { path: ['measurement-plan', 'versions'], usage: 'canonry measurement-plan versions <project> [--format json]', run: input => listMeasurementPlanVersions(requireProject(input, 'measurement-plan.versions', 'canonry measurement-plan versions <project>')) },
-  { path: ['measurement-plan', 'publish'], usage: 'canonry measurement-plan publish <project> <yaml|json|-> [--format json] (legacy schema v1 only; refuses over an active v2 plan; for Advanced Measurement use: canonry measurement-plan advanced <project> draft-action)', run: input => {
+  { path: ['measurement-plan', 'publish'], usage: 'canonry measurement-plan publish <project> <yaml|json|-> [--format json] (legacy schema v1 only; refuses over an active v2 plan; for Advanced Measurement use: canonry measurement-plan advanced <project> draft-action <action.json>)', run: input => {
     const project = requireProject(input, 'measurement-plan.publish', 'canonry measurement-plan publish <project> <yaml|json|->')
     const source = input.positionals[1]
     if (!source) throw usageError('plan file path or - is required')
@@ -127,6 +128,12 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['measurement-plan', 'advanced'],
     usage: 'canonry measurement-plan advanced <project> <operation> [<json|->] [--format json|jsonl]',
+    // The operation decides: `overview` is a stored read, `query-commit` a
+    // write. An unknown one is refused by run, so it is held to write here.
+    accessFor: ({ positionals }) => {
+      const operation = ADVANCED_MEASUREMENT_OPERATIONS.find(candidate => candidate === positionals[1])
+      return operation ? ADVANCED_MEASUREMENT_OPERATION_ACCESS[operation] : OperationAccesses.write
+    },
     run: input => {
       const usage = 'canonry measurement-plan advanced <project> <operation> [<json|->] [--format json|jsonl]'
       const project = requireProject(input, 'measurement-plan.advanced', usage)
@@ -136,30 +143,30 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['measurement-plan', 'assignments', 'preview'],
-    usage: 'canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] [--format json]',
+    usage: 'canonry measurement-plan assignments preview <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] [--format json]\n       canonry measurement-plan assignments preview <project> --all-properties --query-id ID [--query-id ID ...] [--format json]',
     options: ASSIGNMENT_AUDIENCE_OPTIONS,
     run: input => {
-      const usage = 'canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...]'
+      const usage = 'canonry measurement-plan assignments preview <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...]\n       canonry measurement-plan assignments preview <project> --all-properties --query-id ID [--query-id ID ...]'
       const { project, options } = assignmentAudience(input, 'measurement-plan.assignments.preview', usage)
       return previewMeasurementPlanAssignments(project, options)
     },
   },
   {
     path: ['measurement-plan', 'assignments', 'apply'],
-    usage: 'canonry measurement-plan assignments apply <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] [--format json]',
+    usage: 'canonry measurement-plan assignments apply <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] [--format json]\n       canonry measurement-plan assignments apply <project> --all-properties --query-id ID [--query-id ID ...] [--format json]',
     options: ASSIGNMENT_AUDIENCE_OPTIONS,
     run: input => {
-      const usage = 'canonry measurement-plan assignments apply <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...]'
+      const usage = 'canonry measurement-plan assignments apply <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...]\n       canonry measurement-plan assignments apply <project> --all-properties --query-id ID [--query-id ID ...]'
       const { project, options } = assignmentAudience(input, 'measurement-plan.assignments.apply', usage)
       return applyMeasurementPlanAssignments(project, options)
     },
   },
   {
     path: ['measurement-plan', 'assignments', 'replace'],
-    usage: 'canonry measurement-plan assignments replace <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] --confirm [--format json]',
+    usage: 'canonry measurement-plan assignments replace <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] --confirm [--format json]\n       canonry measurement-plan assignments replace <project> --all-properties --query-id ID [--query-id ID ...] --confirm [--format json]',
     options: { ...ASSIGNMENT_AUDIENCE_OPTIONS, confirm: { type: 'boolean' } },
     run: input => {
-      const usage = 'canonry measurement-plan assignments replace <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--query-id ID ...] --confirm'
+      const usage = 'canonry measurement-plan assignments replace <project> (--group KEY | --target-key KEY)... --query-id ID [--query-id ID ...] --confirm\n       canonry measurement-plan assignments replace <project> --all-properties --query-id ID [--query-id ID ...] --confirm'
       if (!getBoolean(input.values, 'confirm')) throw usageError(`Error: --confirm is required\nUsage: ${usage}`)
       const { project, options } = assignmentAudience(input, 'measurement-plan.assignments.replace', usage)
       return replaceMeasurementPlanAssignments(project, options)
@@ -178,7 +185,7 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['measurement-plan', 'groups', 'apply'],
-    usage: 'canonry measurement-plan groups apply <project> <csv|-> --confirm [--accept-row N ... | --accept-all-matched] [--acknowledge-skipped] [--format json]',
+    usage: 'canonry measurement-plan groups apply <project> <csv|-> --confirm (--accept-row N ... | --accept-all-matched) [--acknowledge-skipped] [--format json]',
     options: {
       confirm: { type: 'boolean' },
       'accept-row': multiStringOption(),
@@ -186,7 +193,7 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
       'acknowledge-skipped': { type: 'boolean' },
     },
     run: input => {
-      const usage = 'canonry measurement-plan groups apply <project> <csv|-> --confirm [--accept-row N ... | --accept-all-matched] [--acknowledge-skipped]'
+      const usage = 'canonry measurement-plan groups apply <project> <csv|-> --confirm (--accept-row N ... | --accept-all-matched) [--acknowledge-skipped]'
       const project = requireProject(input, 'measurement-plan.groups.apply', usage)
       const source = input.positionals[1]
       if (!source) throw usageError(`Error: CSV file path or - is required\nUsage: ${usage}`)

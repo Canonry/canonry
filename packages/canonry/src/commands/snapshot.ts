@@ -5,6 +5,7 @@ import { factorStatusFromScore } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { writeSnapshotPdf } from '../snapshot-pdf.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -59,7 +60,7 @@ export async function createSnapshotReport(
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(report, null, 2))
+    printJson(report)
     if (savedMdPath) process.stderr.write(`Saved markdown: ${savedMdPath}\n`)
     if (savedPdfPath) process.stderr.write(`Saved PDF: ${savedPdfPath}\n`)
     return
