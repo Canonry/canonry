@@ -1,5 +1,6 @@
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, requireProject, requirePositional, getString, parseIntegerOption, stringOption } from '../cli-command-helpers.js'
+import { usageError } from '../cli-error.js'
 
 const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
 
@@ -95,13 +96,15 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['search'],
-    usage: 'canonry search <project> <query> [--limit <n>] [--format json]',
+    usage: 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review>] [--limit <n>] [--format json]',
     options: {
       limit: { type: 'string' },
+      kinds: { type: 'string' },
     },
     run: async (input) => {
       const { searchProject } = await import('../commands/search.js')
-      const usage = 'canonry search <project> <query> [--limit <n>] [--format json]'
+      const { searchHitKindSchema } = await import('@canonry/canonry-contracts')
+      const usage = 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review>] [--limit <n>] [--format json]'
       const project = requireProject(input, 'search', usage)
       const query = requirePositional(input, 1, { command: 'search', usage, message: 'query is required' })
       const limit = parseIntegerOption(input, 'limit', {
@@ -109,7 +112,27 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         usage,
         message: '--limit must be an integer',
       })
-      await searchProject(project, { query, limit, format: input.format })
+      const rawKinds = getString(input.values, 'kinds')
+      let kinds: Array<import('@canonry/canonry-contracts').SearchHitKind> | undefined
+      if (rawKinds !== undefined) {
+        const parsedKinds: Array<import('@canonry/canonry-contracts').SearchHitKind> = []
+        for (const token of rawKinds.split(',').map(part => part.trim()).filter(Boolean)) {
+          const parsed = searchHitKindSchema.safeParse(token)
+          if (!parsed.success) {
+            throw usageError(`Error: invalid --kinds value "${token}" (valid: ${searchHitKindSchema.options.join(', ')})\nUsage: ${usage}`, {
+              message: `invalid --kinds value "${token}"`,
+            })
+          }
+          if (!parsedKinds.includes(parsed.data)) parsedKinds.push(parsed.data)
+        }
+        if (parsedKinds.length === 0) {
+          throw usageError(`Error: --kinds must specify at least one kind (${searchHitKindSchema.options.join(', ')})\nUsage: ${usage}`, {
+            message: '--kinds must specify at least one kind',
+          })
+        }
+        kinds = parsedKinds
+      }
+      await searchProject(project, { query, limit, kinds, format: input.format })
     },
   },
   {

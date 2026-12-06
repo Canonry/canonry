@@ -5,9 +5,11 @@ import { citationStateSchema, latestProjectRunDtoSchema } from './run.js'
 import type { LatestProjectRunDto } from './run.js'
 import { projectDtoSchema } from './project.js'
 import type { ProjectDto } from './project.js'
+import { gbpReviewOriginSchema } from './gbp.js'
 import { insightSeveritySchema } from './intelligence.js'
 import type { HealthSnapshotDto, InsightDto } from './intelligence.js'
 import { queryClassSchema } from './query-class.js'
+import { socialMonitorPlatformSchema } from './social-monitoring.js'
 import { visibilityReportPopulationClassSchema, visibilityReportRateSchema, visibilityReportSelectionSchema } from './visibility-report.js'
 
 // One-call summary for "how is project X doing?". The shape stays stable so
@@ -711,7 +713,8 @@ export const projectOverviewDtoSchema = z.object({
   contextLabel: z.string(),
 }) satisfies z.ZodType<ProjectOverviewDto>
 
-export const searchHitKindSchema = z.enum(['snapshot', 'insight'])
+export const searchHitKindSchema = z.enum(['snapshot', 'insight', 'research', 'social', 'review'])
+export const SearchHitKinds = searchHitKindSchema.enum
 export type SearchHitKind = z.infer<typeof searchHitKindSchema>
 
 export const projectSearchSnapshotHitSchema = z.object({
@@ -762,9 +765,58 @@ export const projectSearchInsightHitSchema = z.object({
 
 export type ProjectSearchInsightHitDto = z.infer<typeof projectSearchInsightHitSchema>
 
+export const projectSearchResearchHitSchema = z.object({
+  kind: z.literal('research'),
+  id: z.string(),
+  researchRunId: z.string(),
+  query: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  citationState: citationStateSchema.nullable(),
+  matchedField: z.enum(['answerText', 'citedDomains', 'searchQueries', 'query']),
+  snippet: z.string(),
+  createdAt: z.string(),
+})
+
+export type ProjectSearchResearchHitDto = z.infer<typeof projectSearchResearchHitSchema>
+
+export const projectSearchSocialHitSchema = z.object({
+  kind: z.literal('social'),
+  id: z.string(),
+  runId: z.string(),
+  platform: socialMonitorPlatformSchema,
+  externalUrl: z.string(),
+  authorHandle: z.string().nullable(),
+  title: z.string().nullable(),
+  community: z.string().nullable(),
+  matchedField: z.enum(['title', 'contentText', 'matchedQuery', 'linkedUrls', 'community', 'author']),
+  snippet: z.string(),
+  postedAt: z.string(),
+  createdAt: z.string(),
+})
+
+export type ProjectSearchSocialHitDto = z.infer<typeof projectSearchSocialHitSchema>
+
+export const projectSearchReviewHitSchema = z.object({
+  kind: z.literal('review'),
+  id: z.string(),
+  locationName: z.string(),
+  origin: gbpReviewOriginSchema,
+  starRating: z.number().int().min(1).max(5).nullable(),
+  reviewerName: z.string().nullable(),
+  matchedField: z.enum(['comment', 'reply', 'reviewer']),
+  snippet: z.string(),
+  createdAt: z.string(),
+})
+
+export type ProjectSearchReviewHitDto = z.infer<typeof projectSearchReviewHitSchema>
+
 export const projectSearchHitSchema = z.discriminatedUnion('kind', [
   projectSearchSnapshotHitSchema,
   projectSearchInsightHitSchema,
+  projectSearchResearchHitSchema,
+  projectSearchSocialHitSchema,
+  projectSearchReviewHitSchema,
 ])
 
 export type ProjectSearchHitDto = z.infer<typeof projectSearchHitSchema>

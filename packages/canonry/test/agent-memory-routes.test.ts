@@ -248,4 +248,33 @@ describe('agent memory HTTP routes', () => {
     const body = res.json() as { entries: Array<{ key: string }> }
     expect(body.entries.map((e) => e.key)).not.toContain('other-only')
   })
+
+  it('GET ?q= performs BM25-ranked FTS5 recall over notes and compaction summaries, respects limit, and rejects short queries', async () => {
+    const demoId = db.select({ id: projects.id }).from(projects).get()!.id
+    const otherId = insertProject(db, 'other')
+
+    upsertMemoryEntry(db, { projectId: demoId, key: 'pricing-tiers', value: 'Enterprise pricing starts at $499/mo.', source: MemorySources.user })
+    upsertMemoryEntry(db, { projectId: demoId, key: 'general-log', value: 'Reviewed onboarding docs, crawl budgets, sitemap health, and one brief note on pricing.', source: MemorySources.aero })
+    upsertMemoryEntry(db, { projectId: demoId, key: 'brand-tone', value: 'Avoid exclamation marks in headings.', source: MemorySources.user })
+    writeCompactionNote(db, { projectId: demoId, sessionId: 'sess-old', summary: 'Discussed annual pricing discounts for multi-location clients.', removedCount: 6 })
+    upsertMemoryEntry(db, { projectId: otherId, key: 'other-pricing', value: 'Pricing for another project.', source: MemorySources.user })
+
+    const res = await app.inject({ method: 'GET', url: '/projects/demo/agent/memory?q=pricing' })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as { entries: Array<{ key: string; source: string }> }
+    expect(body.entries.map((e) => e.key)).toHaveLength(3)
+    // Key-matched note ranks ahead of incidental mention; compaction note included; other project excluded.
+    expect(body.entries[0]?.key).toBe('pricing-tiers')
+    expect(body.entries.some((e) => e.source === MemorySources.compaction)).toBe(true)
+    expect(body.entries.map((e) => e.key)).not.toContain('other-pricing')
+    expect(body.entries.map((e) => e.key)).not.toContain('brand-tone')
+
+    const limited = await app.inject({ method: 'GET', url: '/projects/demo/agent/memory?q=pricing&limit=1' })
+    expect(limited.statusCode).toBe(200)
+    expect((limited.json() as { entries: unknown[] }).entries).toHaveLength(1)
+
+    const tooShort = await app.inject({ method: 'GET', url: '/projects/demo/agent/memory?q=a' })
+    expect(tooShort.statusCode).toBe(400)
+    expect((tooShort.json() as { error: { code: string } }).error.code).toBe('VALIDATION_ERROR')
+  })
 })

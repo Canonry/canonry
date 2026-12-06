@@ -5,9 +5,14 @@ import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  agentMemory,
+  agentSessions,
   bingCoverageSnapshots,
   competitors,
   createClient,
+  gbpLocations,
+  gbpReviewRatings,
+  gbpReviews,
   migrate,
   insights,
   gscCoverageSnapshots,
@@ -17,7 +22,10 @@ import {
   queries,
   projects,
   querySnapshots,
+  researchRunQueries,
+  researchRuns,
   runs,
+  socialMentions,
 } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
@@ -1251,6 +1259,346 @@ describe('GET /api/v1/projects/:name/search', () => {
     const body = JSON.parse(res.payload) as ProjectSearchResponseDto
     expect(body.hits).toHaveLength(1)
     expect(body.truncated).toBe(true)
+
+    await app.close()
+  })
+
+  it('ranks stronger title/query matches ahead of newer incidental body mentions via BM25', async () => {
+    const { app, db, projectId, previousRunId, latestRunId, queryA } = seedProjectWithRuns()
+    const focusedSnapshotId = crypto.randomUUID()
+    const noisySnapshotId = crypto.randomUUID()
+    const filler = Array.from({ length: 40 }, (_, i) => `filler sentence number ${i} about unrelated industry context`).join('. ')
+    db.insert(querySnapshots).values([
+      {
+        id: focusedSnapshotId,
+        runId: previousRunId,
+        queryId: null,
+        queryText: 'zephyr pricing guide',
+        provider: 'gemini',
+        citationState: 'cited',
+        answerMentioned: true,
+        answerText: 'Zephyr pricing tiers start at $49 per month.',
+        citedDomains: ['zephyr.example'],
+        competitorOverlap: [],
+        recommendedCompetitors: [],
+        createdAt: '2026-04-10T00:00:00.000Z',
+      },
+      {
+        id: noisySnapshotId,
+        runId: latestRunId,
+        queryId: queryA,
+        queryText: 'answer engine optimization',
+        provider: 'openai',
+        citationState: 'not-cited',
+        answerMentioned: false,
+        answerText: `${filler}. One passing mention of zephyr at the end.`,
+        citedDomains: [],
+        competitorOverlap: [],
+        recommendedCompetitors: [],
+        createdAt: '2026-04-25T00:00:00.000Z',
+      },
+    ]).run()
+    db.insert(insights).values({
+      id: crypto.randomUUID(),
+      projectId,
+      runId: previousRunId,
+      type: 'opportunity',
+      severity: 'medium',
+      title: 'Zephyr comparison opportunity',
+      query: 'zephyr pricing guide',
+      provider: 'gemini',
+      recommendation: null,
+      cause: null,
+      dismissed: false,
+      createdAt: '2026-04-11T00:00:00.000Z',
+    }).run()
+    await app.ready()
+
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=zephyr' })
+    expect(res.statusCode).toBe(200)
+    const body = res.json() as ProjectSearchResponseDto
+    expect(body.hits.length).toBe(3)
+    // The newer noisy snapshot with a single buried body mention must rank last,
+    // behind the older high-signal snapshot and insight whose query/title/domain match.
+    expect(body.hits.at(-1)?.id).toBe(noisySnapshotId)
+
+    await app.close()
+  })
+
+  it('supports multi-word queries, stemming, diacritics, and quoted phrases', async () => {
+    const { app, db, latestRunId } = seedProjectWithRuns()
+    const snapId = crypto.randomUUID()
+    db.insert(querySnapshots).values({
+      id: snapId,
+      runId: latestRunId,
+      queryId: null,
+      queryText: 'best specialty café roasters',
+      provider: 'gemini',
+      citationState: 'cited',
+      answerMentioned: true,
+      answerText: 'Local roasters offer direct-trade beans with a freshness warranty for specialty cafés.',
+      citedDomains: ['roasters.example'],
+      competitorOverlap: [],
+      recommendedCompetitors: [],
+      createdAt: '2026-04-19T12:00:00.000Z',
+    }).run()
+    await app.ready()
+
+    // Non-adjacent multi-word + diacritic folding (`cafe` ↔ `café`) + stemming (`roaster` ↔ `roasters`).
+    const multi = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=cafe%20warranty%20roaster' })
+    expect(multi.statusCode).toBe(200)
+    expect((multi.json() as ProjectSearchResponseDto).hits.map(h => h.id)).toContain(snapId)
+
+    // Quoted phrase matches adjacent words but rejects reversed order.
+    const exactPhrase = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=%22freshness%20warranty%22' })
+    expect(exactPhrase.statusCode).toBe(200)
+    expect((exactPhrase.json() as ProjectSearchResponseDto).hits.map(h => h.id)).toContain(snapId)
+
+    const wrongOrder = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=%22warranty%20freshness%22' })
+    expect(wrongOrder.statusCode).toBe(200)
+    expect((wrongOrder.json() as ProjectSearchResponseDto).hits.map(h => h.id)).not.toContain(snapId)
+
+    await app.close()
+  })
+
+  it('finds Custom portfolio snapshots without a legacy queryId and indexes extracted searchQueries without raw JSON noise', async () => {
+    const { app, db, latestRunId } = seedProjectWithRuns()
+    const customSnapshotId = crypto.randomUUID()
+    db.insert(querySnapshots).values({
+      id: customSnapshotId,
+      runId: latestRunId,
+      queryId: null,
+      queryText: 'oceanfront resort packages',
+      measurementExecutionId: 'exec-custom-1',
+      provider: 'openai',
+      citationState: 'cited',
+      answerMentioned: true,
+      answerText: 'Harbor Resorts offers oceanfront packages.',
+      citedDomains: ['harbor.example'],
+      competitorOverlap: [],
+      recommendedCompetitors: [],
+      rawResponse: JSON.stringify({
+        searchQueries: ['all inclusive coastal resorts'],
+        apiResponse: { internalOpaqueField: 'raw-json-secret-marker' },
+      }),
+      createdAt: '2026-04-19T13:00:00.000Z',
+    }).run()
+    await app.ready()
+
+    const bySearchQuery = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=coastal%20resorts' })
+    expect(bySearchQuery.statusCode).toBe(200)
+    const body = bySearchQuery.json() as ProjectSearchResponseDto
+    expect(body.hits).toEqual([
+      expect.objectContaining({
+        kind: 'snapshot',
+        id: customSnapshotId,
+        query: 'oceanfront resort packages',
+        matchedField: 'searchQueries',
+        snippet: expect.stringContaining('all inclusive coastal resorts'),
+      }),
+    ])
+
+    // Raw JSON metadata outside `searchQueries` must not produce spurious hits.
+    const byRawNoise = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=raw-json-secret-marker' })
+    expect(byRawNoise.statusCode).toBe(200)
+    expect((byRawNoise.json() as ProjectSearchResponseDto).totalHits).toBe(0)
+
+    await app.close()
+  })
+
+  it('sanitizes FTS5 operators and punctuation and searches insight recommendation and cause cleanly', async () => {
+    const { app, db, projectId, latestRunId } = seedProjectWithRuns()
+    const insightId = crypto.randomUUID()
+    db.insert(insights).values({
+      id: insightId,
+      projectId,
+      runId: latestRunId,
+      type: 'persistent-gap',
+      severity: 'high',
+      title: 'Documentation gap',
+      query: 'aeo monitoring',
+      provider: 'openai',
+      recommendation: { action: 'Publish schema guide', target: '/docs/schema', reason: 'Unlocks rich citation snippets.' },
+      cause: { cause: 'Missing structured markup', competitorDomain: 'contender.example', details: 'Competitor publishes JSON-LD examples.' },
+      dismissed: false,
+      createdAt: '2026-04-19T14:00:00.000Z',
+    }).run()
+    await app.ready()
+
+    const rec = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=schema%20guide' })
+    expect(rec.statusCode).toBe(200)
+    expect((rec.json() as ProjectSearchResponseDto).hits).toContainEqual(
+      expect.objectContaining({
+        kind: 'insight',
+        id: insightId,
+        matchedField: 'recommendation',
+        snippet: expect.stringContaining('Publish schema guide'),
+      }),
+    )
+
+    const cause = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=contender.example' })
+    expect(cause.statusCode).toBe(200)
+    expect((cause.json() as ProjectSearchResponseDto).hits).toContainEqual(
+      expect.objectContaining({
+        kind: 'insight',
+        id: insightId,
+        matchedField: 'cause',
+        snippet: expect.stringContaining('contender.example'),
+      }),
+    )
+
+    // FTS5 syntax characters, reserved keywords, and unbalanced quotes must never throw 500.
+    for (const tricky of ['AND OR NOT', 'foo:bar*baz', '"unbalanced quote', 'https://example.com/a?x=1&y=2', '---']) {
+      const res = await app.inject({ method: 'GET', url: `/api/v1/projects/demo/search?q=${encodeURIComponent(tricky)}` })
+      expect(res.statusCode, `query ${tricky} should not fail`).toBe(200)
+    }
+
+    await app.close()
+  })
+
+  it('searches research, social mentions, and deduplicated GBP reviews with ?kinds filtering and never exposes Aero memory/transcripts', async () => {
+    const { app, db, projectId } = seedProjectWithRuns()
+    const socialRunId = crypto.randomUUID()
+    const researchRunId = crypto.randomUUID()
+    const researchQueryId = crypto.randomUUID()
+    const socialId = crypto.randomUUID()
+    const gbpReviewId = crypto.randomUUID()
+    const placesDupReviewId = crypto.randomUUID()
+    const now = '2026-04-20T10:00:00.000Z'
+
+    db.insert(runs).values({ id: socialRunId, projectId, kind: 'social-monitor', status: 'completed', trigger: 'manual', createdAt: now }).run()
+    db.insert(researchRuns).values({ id: researchRunId, projectId, status: 'completed', provider: 'openai', resolvedModel: 'gpt-5', totalQueries: 1, completedQueries: 1, createdAt: now }).run()
+    db.insert(researchRunQueries).values({
+      id: researchQueryId,
+      researchRunId,
+      position: 0,
+      queryText: 'solar inverter reliability',
+      status: 'completed',
+      resolvedModel: 'gpt-5',
+      answerText: 'Microgrid buyers highlight copperbus reliability and ten-year coverage.',
+      citedDomains: ['copperbus.example'],
+      searchQueries: ['copperbus inverter specs'],
+      citationState: 'cited',
+      createdAt: now,
+    }).run()
+    db.insert(socialMentions).values({
+      id: socialId,
+      projectId,
+      runId: socialRunId,
+      platform: 'reddit',
+      externalId: 't3_copper1',
+      externalUrl: 'https://reddit.com/r/solar/comments/copper1',
+      matchedQuery: 'copperbus review',
+      authorHandle: 'u/grid_builder',
+      contentTitle: 'Field report on copperbus installations',
+      contentText: 'Zero downtime after two winters.',
+      linkedUrls: ['https://example.com/copperbus-guide'],
+      community: 'r/solar',
+      hashtags: ['#copperbus'],
+      postedAt: now,
+      createdAt: now,
+    }).run()
+    db.insert(gbpLocations).values({
+      id: crypto.randomUUID(),
+      projectId,
+      accountName: 'accounts/1',
+      locationName: 'accounts/1/locations/1',
+      displayName: 'Main Showroom',
+      selected: true,
+      reviewsAccess: 'ok',
+      syncedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    }).run()
+    db.insert(gbpReviewRatings).values({
+      id: crypto.randomUUID(),
+      projectId,
+      locationName: 'accounts/1/locations/1',
+      origin: 'gbp',
+      rating: 4.8,
+      reviewCount: 25,
+      firstObservedAt: now,
+      observedAt: now,
+    }).run()
+    // Seed both a GBP v4 review and a Places duplicate for the same covered location.
+    db.insert(gbpReviews).values([
+      {
+        id: gbpReviewId,
+        projectId,
+        locationName: 'accounts/1/locations/1',
+        origin: 'gbp',
+        reviewName: 'accounts/1/locations/1/reviews/r1',
+        starRating: 5,
+        comment: 'The copperbus demo unit was spotless.',
+        reviewerName: 'Alex Rivera',
+        createTime: now,
+        updateTime: now,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      },
+      {
+        id: placesDupReviewId,
+        projectId,
+        locationName: 'accounts/1/locations/1',
+        origin: 'places',
+        reviewName: 'places/1/reviews/r1',
+        starRating: 5,
+        comment: 'The copperbus demo unit was spotless.',
+        reviewerName: 'Alex Rivera',
+        createTime: now,
+        updateTime: now,
+        firstSeenAt: now,
+        lastSeenAt: now,
+      },
+    ]).run()
+    // Admin-only Aero state containing the same term + a secret term must never appear in /search.
+    db.insert(agentMemory).values({
+      id: crypto.randomUUID(),
+      projectId,
+      key: 'copperbus-internal',
+      value: 'aero-admin-only-secret-phrase',
+      source: 'user',
+      createdAt: now,
+      updatedAt: now,
+    }).run()
+    db.insert(agentSessions).values({
+      id: crypto.randomUUID(),
+      projectId,
+      systemPrompt: 'sys',
+      modelProvider: 'openai',
+      modelId: 'gpt-5',
+      messages: JSON.stringify([{ role: 'user', content: 'Discuss aero-admin-only-secret-phrase' }]),
+      followUpQueue: '[]',
+      createdAt: now,
+      updatedAt: now,
+    }).run()
+    await app.ready()
+
+    const allKinds = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=copperbus' })
+    expect(allKinds.statusCode).toBe(200)
+    const body = allKinds.json() as ProjectSearchResponseDto
+    expect(body.hits.map(h => `${h.kind}:${h.id}`).sort()).toEqual([
+      `research:${researchQueryId}`,
+      `review:${gbpReviewId}`,
+      `social:${socialId}`,
+    ].sort())
+    // Duplicate Places copy for a v4-covered location was filtered out.
+    expect(body.hits.some(h => h.id === placesDupReviewId)).toBe(false)
+
+    // `?kinds=` narrows returned hit kinds cleanly.
+    const socialOnly = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=copperbus&kinds=social,review' })
+    expect(socialOnly.statusCode).toBe(200)
+    expect((socialOnly.json() as ProjectSearchResponseDto).hits.map(h => h.kind).sort()).toEqual(['review', 'social'])
+
+    // Unknown kind is rejected with 400 VALIDATION_ERROR.
+    const badKind = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=copperbus&kinds=memory' })
+    expect(badKind.statusCode).toBe(400)
+    expect((badKind.json() as { error: { code: string } }).error.code).toBe('VALIDATION_ERROR')
+
+    // Admin-only Aero memory/transcript text never leaks into /search.
+    const adminSecret = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/search?q=aero-admin-only-secret-phrase' })
+    expect(adminSecret.statusCode).toBe(200)
+    expect((adminSecret.json() as ProjectSearchResponseDto).totalHits).toBe(0)
 
     await app.close()
   })

@@ -1,9 +1,9 @@
-import { eq, and, desc, sql, like, or, inArray } from 'drizzle-orm'
+import { eq, and, desc, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   bingCoverageSnapshots,
   competitors,
-  filterTrackedSnapshots,
+  gbpReviews,
   groupRunsByCreatedAt,
   gscCoverageSnapshots,
   gscUrlInspections,
@@ -15,7 +15,11 @@ import {
   projects,
   querySnapshots,
   readNegativeReviewMaxStars,
+  researchRunQueries,
+  researchRuns,
   runs,
+  searchProjectIndex,
+  socialMentions,
 } from '@canonry/canonry-db'
 import { SentimentService, type SentimentServiceOptions } from './sentiment-service.js'
 import { buildMentionShareInputs } from './mention-share-inputs.js'
@@ -32,10 +36,12 @@ import {
   RunKinds,
   RunStatuses,
   RunTriggers,
+  SearchHitKinds,
+  searchHitKindSchema,
+  type SearchHitKind,
   type AttentionItemDto,
   type CitationState,
   type MentionIdentity,
-  type RetrievalStatus,
   type RunKind,
   type HealthSnapshotDto,
   type InsightDto,
@@ -51,14 +57,11 @@ import {
   type ProjectOverviewTransitionsDto,
   type SuggestedQueriesSummaryDto,
   type ProjectSearchHitDto,
-  type ProjectSearchInsightHitDto,
   type ProjectSearchResponseDto,
-  type ProjectSearchSnapshotHitDto,
   type RunDetailDto,
   type RunHistoryPointDto,
   type ScoreSummaryDto,
   answerProseForMentions,
-  escapeLikePattern,
   extractDomainsFromText,
   normalizeQueryText,
   summarizeObservedQueryCounts,
@@ -94,10 +97,10 @@ import {
   mergeGscQueryTotalsWithFallback, readGscQueryDailyFallbackRows, readGscQueryDailyRows,
   readLatestGscDataDate, resolveGscWindowDays,
 } from './gsc-totals.js'
+import { withoutRepeatedPlacesReviews } from './google.js'
 
 const TOP_INSIGHT_LIMIT = 5
 const SEARCH_HIT_HARD_LIMIT = 50
-const SEARCH_SNIPPET_RADIUS = 80
 
 // Run kinds that count as upstream-data syncs for the "stale visibility"
 // dashboard hint. Allowlist style so future non-sync kinds (e.g. discovery)
@@ -116,9 +119,6 @@ const INTEGRATION_SYNC_KINDS: ReadonlySet<string> = new Set<RunKind>([
   RunKinds['google-ads-sync'],
   RunKinds['gtm-sync'],
 ])
-
-type SnapshotMatchedField = ProjectSearchSnapshotHitDto['matchedField']
-type InsightMatchedField = ProjectSearchInsightHitDto['matchedField']
 
 export async function compositeRoutes(app: FastifyInstance, options: {
   sentiment?: SentimentServiceOptions
@@ -429,12 +429,13 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     return reply.send(result)
   })
 
-  // GET /projects/:name/search?q=... — composite search across query
-  // snapshots and intelligence insights so agents can answer "find anything
-  // mentioning X" in one call instead of paginating snapshots.
+  // GET /projects/:name/search?q=... — FTS5 full-text search across project
+  // evidence (snapshots, insights, research, social mentions, GBP reviews),
+  // ranked by weighted BM25 relevance so agents can answer "find anything
+  // mentioning X" in one call instead of paginating.
   app.get<{
     Params: { name: string }
-    Querystring: { q?: string; limit?: string }
+    Querystring: { q?: string; limit?: string; kinds?: string }
   }>('/projects/:name/search', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const rawQuery = (request.query.q ?? '').trim()
@@ -442,80 +443,221 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       throw validationError('"q" must be at least 2 characters')
     }
     const limit = clampSearchLimit(request.query.limit)
-    const escaped = escapeLikePattern(rawQuery)
-    const pattern = `%${escaped}%`
+    const kinds = parseSearchKinds(request.query.kinds)
+    // When GBP reviews are eligible, fetch a small buffer so dropping repeated
+    // Places copies (already covered by Business Profile v4) still fills `limit`.
+    const includesReviews = kinds === undefined || kinds.includes(SearchHitKinds.review)
+    const fetchLimit = includesReviews ? Math.min(limit + 10, SEARCH_HIT_HARD_LIMIT + 10) : limit
+    const { matches, truncated: indexTruncated } = searchProjectIndex(app.db, project.id, rawQuery, {
+      limit: fetchLimit,
+      kinds,
+    })
 
-    // INNER JOIN already excludes orphan snapshots at the SQL level, but
-    // drizzle still types queryId as `string | null`. Wrap so TS narrows.
-    const snapshotMatches = filterTrackedSnapshots(app.db
-      .select({
-        id: querySnapshots.id,
-        runId: querySnapshots.runId,
-        queryId: querySnapshots.queryId,
-        queryText: queries.query,
-        provider: querySnapshots.provider,
-        model: querySnapshots.model,
-        citationState: querySnapshots.citationState,
-        retrievalStatus: querySnapshots.retrievalStatus,
-        answerText: querySnapshots.answerText,
-        citedDomains: querySnapshots.citedDomains,
-        citedUrls: querySnapshots.citedUrls,
-        rawResponse: querySnapshots.rawResponse,
-        createdAt: querySnapshots.createdAt,
-      })
-      .from(querySnapshots)
-      .innerJoin(queries, eq(querySnapshots.queryId, queries.id))
-      .where(
-        and(
-          eq(queries.projectId, project.id),
-          or(
-            sql`${querySnapshots.answerText} LIKE ${pattern} ESCAPE '\\'`,
-            sql`${querySnapshots.citedDomains} LIKE ${pattern} ESCAPE '\\'`,
-            sql`${querySnapshots.citedUrls} LIKE ${pattern} ESCAPE '\\'`,
-            sql`${querySnapshots.rawResponse} LIKE ${pattern} ESCAPE '\\'`,
-            like(queries.query, pattern),
-          ),
-        ),
-      )
-      .orderBy(desc(querySnapshots.createdAt))
-      .limit(limit + 1)
-      .all())
+    const snapshotIds = matches.filter(m => m.docKind === SearchHitKinds.snapshot).map(m => m.docId)
+    const insightIds = matches.filter(m => m.docKind === SearchHitKinds.insight).map(m => m.docId)
+    const researchIds = matches.filter(m => m.docKind === SearchHitKinds.research).map(m => m.docId)
+    const socialIds = matches.filter(m => m.docKind === SearchHitKinds.social).map(m => m.docId)
+    const reviewIds = matches.filter(m => m.docKind === SearchHitKinds.review).map(m => m.docId)
 
-    const insightMatches = app.db
-      .select()
-      .from(insights)
-      .where(
-        and(
-          eq(insights.projectId, project.id),
-          or(
-            like(insights.title, pattern),
-            like(insights.query, pattern),
-            sql`${insights.recommendation} LIKE ${pattern} ESCAPE '\\'`,
-            sql`${insights.cause} LIKE ${pattern} ESCAPE '\\'`,
-          ),
-        ),
-      )
-      .orderBy(desc(insights.createdAt))
-      .limit(limit + 1)
-      .all()
+    const snapshotsById = new Map(
+      snapshotIds.length === 0
+        ? []
+        : app.db
+            .select({
+              id: querySnapshots.id,
+              runId: querySnapshots.runId,
+              queryText: querySnapshots.queryText,
+              trackedQuery: queries.query,
+              provider: querySnapshots.provider,
+              model: querySnapshots.model,
+              citationState: querySnapshots.citationState,
+              retrievalStatus: querySnapshots.retrievalStatus,
+              createdAt: querySnapshots.createdAt,
+            })
+            .from(querySnapshots)
+            .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
+            .where(inArray(querySnapshots.id, snapshotIds))
+            .all()
+            .map(row => [row.id, row] as const),
+    )
 
-    const hits: ProjectSearchHitDto[] = []
-    for (const row of snapshotMatches) {
-      hits.push(buildSnapshotHit(row, rawQuery))
+    const insightsById = new Map(
+      insightIds.length === 0
+        ? []
+        : app.db
+            .select({
+              id: insights.id,
+              runId: insights.runId,
+              type: insights.type,
+              severity: insights.severity,
+              title: insights.title,
+              query: insights.query,
+              provider: insights.provider,
+              dismissed: insights.dismissed,
+              createdAt: insights.createdAt,
+            })
+            .from(insights)
+            .where(inArray(insights.id, insightIds))
+            .all()
+            .map(row => [row.id, row] as const),
+    )
+
+    const researchById = new Map(
+      researchIds.length === 0
+        ? []
+        : app.db
+            .select({
+              id: researchRunQueries.id,
+              researchRunId: researchRunQueries.researchRunId,
+              queryText: researchRunQueries.queryText,
+              provider: researchRuns.provider,
+              resolvedModel: researchRunQueries.resolvedModel,
+              citationState: researchRunQueries.citationState,
+              createdAt: researchRunQueries.createdAt,
+            })
+            .from(researchRunQueries)
+            .innerJoin(researchRuns, eq(researchRunQueries.researchRunId, researchRuns.id))
+            .where(inArray(researchRunQueries.id, researchIds))
+            .all()
+            .map(row => [row.id, row] as const),
+    )
+
+    const socialById = new Map(
+      socialIds.length === 0
+        ? []
+        : app.db
+            .select({
+              id: socialMentions.id,
+              runId: socialMentions.runId,
+              platform: socialMentions.platform,
+              externalUrl: socialMentions.externalUrl,
+              authorHandle: socialMentions.authorHandle,
+              contentTitle: socialMentions.contentTitle,
+              community: socialMentions.community,
+              postedAt: socialMentions.postedAt,
+              createdAt: socialMentions.createdAt,
+            })
+            .from(socialMentions)
+            .where(inArray(socialMentions.id, socialIds))
+            .all()
+            .map(row => [row.id, row] as const),
+    )
+
+    const reviewRows = reviewIds.length === 0
+      ? []
+      : withoutRepeatedPlacesReviews(
+          app.db,
+          project.id,
+          app.db
+            .select({
+              id: gbpReviews.id,
+              locationName: gbpReviews.locationName,
+              origin: gbpReviews.origin,
+              starRating: gbpReviews.starRating,
+              reviewerName: gbpReviews.reviewerName,
+              createTime: gbpReviews.createTime,
+              updateTime: gbpReviews.updateTime,
+            })
+            .from(gbpReviews)
+            .where(inArray(gbpReviews.id, reviewIds))
+            .all(),
+        )
+    const reviewsById = new Map(reviewRows.map(row => [row.id, row] as const))
+
+    // Preserve the FTS5 BM25 relevance order returned by `searchProjectIndex`.
+    const hydrated: ProjectSearchHitDto[] = []
+    for (const match of matches) {
+      if (match.docKind === SearchHitKinds.snapshot) {
+        const row = snapshotsById.get(match.docId)
+        if (!row) continue
+        hydrated.push({
+          kind: SearchHitKinds.snapshot,
+          id: row.id,
+          runId: row.runId,
+          query: row.queryText?.trim() || row.trackedQuery || '',
+          provider: row.provider,
+          model: row.model,
+          citationState: readCitationState(row),
+          matchedField: match.matchedField,
+          snippet: match.snippet,
+          createdAt: row.createdAt,
+        })
+      } else if (match.docKind === SearchHitKinds.insight) {
+        const row = insightsById.get(match.docId)
+        if (!row) continue
+        hydrated.push({
+          kind: SearchHitKinds.insight,
+          id: row.id,
+          runId: row.runId ?? null,
+          type: row.type as InsightDto['type'],
+          severity: row.severity as InsightDto['severity'],
+          title: row.title,
+          query: row.query,
+          provider: row.provider,
+          matchedField: match.matchedField,
+          snippet: match.snippet,
+          dismissed: row.dismissed,
+          createdAt: row.createdAt,
+        })
+      } else if (match.docKind === SearchHitKinds.research) {
+        const row = researchById.get(match.docId)
+        if (!row) continue
+        hydrated.push({
+          kind: SearchHitKinds.research,
+          id: row.id,
+          researchRunId: row.researchRunId,
+          query: row.queryText,
+          provider: row.provider,
+          model: row.resolvedModel,
+          citationState: row.citationState
+            ? readCitationState({ provider: row.provider, citationState: row.citationState as CitationState })
+            : null,
+          matchedField: match.matchedField,
+          snippet: match.snippet,
+          createdAt: row.createdAt,
+        })
+      } else if (match.docKind === SearchHitKinds.social) {
+        const row = socialById.get(match.docId)
+        if (!row) continue
+        hydrated.push({
+          kind: SearchHitKinds.social,
+          id: row.id,
+          runId: row.runId,
+          platform: row.platform,
+          externalUrl: row.externalUrl,
+          authorHandle: row.authorHandle,
+          title: row.contentTitle,
+          community: row.community,
+          matchedField: match.matchedField,
+          snippet: match.snippet,
+          postedAt: row.postedAt,
+          createdAt: row.createdAt,
+        })
+      } else {
+        const row = reviewsById.get(match.docId)
+        if (!row) continue
+        hydrated.push({
+          kind: SearchHitKinds.review,
+          id: row.id,
+          locationName: row.locationName,
+          origin: row.origin,
+          starRating: row.starRating,
+          reviewerName: row.reviewerName,
+          matchedField: match.matchedField,
+          snippet: match.snippet,
+          createdAt: row.updateTime,
+        })
+      }
     }
-    for (const row of insightMatches) {
-      hits.push(buildInsightHit(row, rawQuery))
-    }
 
-    hits.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    const truncated = hits.length > limit
-    const trimmed = truncated ? hits.slice(0, limit) : hits
+    const truncated = hydrated.length > limit || indexTruncated
+    const hits = hydrated.length > limit ? hydrated.slice(0, limit) : hydrated
 
     const response: ProjectSearchResponseDto = {
       query: rawQuery,
-      totalHits: trimmed.length,
+      totalHits: hits.length,
       truncated,
-      hits: trimmed,
+      hits,
     }
     return reply.send(response)
   })
@@ -549,6 +691,30 @@ function clampSearchLimit(raw: string | undefined): number {
   if (parsed < 1) return 1
   if (parsed > SEARCH_HIT_HARD_LIMIT) return SEARCH_HIT_HARD_LIMIT
   return parsed
+}
+
+function parseSearchKinds(raw: string | undefined): SearchHitKind[] | undefined {
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const kinds: SearchHitKind[] = []
+  const seen = new Set<SearchHitKind>()
+  for (const part of trimmed.split(',')) {
+    const token = part.trim()
+    if (!token) continue
+    const parsed = searchHitKindSchema.safeParse(token)
+    if (!parsed.success) {
+      throw validationError(`Invalid search kind "${token}". Valid kinds: ${searchHitKindSchema.options.join(', ')}`)
+    }
+    if (!seen.has(parsed.data)) {
+      seen.add(parsed.data)
+      kinds.push(parsed.data)
+    }
+  }
+  if (kinds.length === 0) {
+    throw validationError(`"kinds" must name at least one valid kind: ${searchHitKindSchema.options.join(', ')}`)
+  }
+  return kinds
 }
 
 // Run summary used inside the overview composite. Snapshots are intentionally
@@ -1108,112 +1274,4 @@ function formatProject(row: typeof projects.$inferSelect, negativeReviewMaxStars
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
-}
-
-function buildSnapshotHit(
-  row: {
-    id: string
-    runId: string
-    queryId: string
-    queryText: string | null
-    provider: string
-    model: string | null
-    citationState: CitationState
-    retrievalStatus: RetrievalStatus | null
-    answerText: string | null
-    citedDomains: string[]
-    citedUrls: string[] | null
-    rawResponse: string | null
-    createdAt: string
-  },
-  searchTerm: string,
-): ProjectSearchSnapshotHitDto {
-  const lower = searchTerm.toLowerCase()
-  const query = row.queryText ?? ''
-  const answer = row.answerText ?? ''
-  const citedJoined = row.citedDomains.join(',')
-  const citedUrlsJoined = row.citedUrls?.join(',') ?? ''
-  const raw = row.rawResponse ?? ''
-  let matchedField: SnapshotMatchedField
-  let snippet: string
-  if (answer.toLowerCase().includes(lower)) {
-    matchedField = 'answerText'
-    snippet = makeSnippet(answer, searchTerm)
-  } else if (citedJoined.toLowerCase().includes(lower)) {
-    matchedField = 'citedDomains'
-    snippet = makeSnippet(citedJoined, searchTerm)
-  } else if (citedUrlsJoined.toLowerCase().includes(lower)) {
-    matchedField = 'citedUrls'
-    snippet = makeSnippet(citedUrlsJoined, searchTerm)
-  } else if (raw.toLowerCase().includes(lower)) {
-    matchedField = 'searchQueries'
-    snippet = makeSnippet(raw, searchTerm)
-  } else {
-    matchedField = 'query'
-    snippet = query
-  }
-  return {
-    kind: 'snapshot',
-    id: row.id,
-    runId: row.runId,
-    query,
-    provider: row.provider,
-    model: row.model,
-    citationState: readCitationState(row),
-    matchedField,
-    snippet,
-    createdAt: row.createdAt,
-  }
-}
-
-function buildInsightHit(row: typeof insights.$inferSelect, searchTerm: string): ProjectSearchInsightHitDto {
-  const lower = searchTerm.toLowerCase()
-  const recommendation = row.recommendation ? `${row.recommendation.action}${row.recommendation.target ? ` ${row.recommendation.target}` : ''} ${row.recommendation.reason}` : ''
-  const cause = row.cause ? `${row.cause.cause}${row.cause.competitorDomain ? ` ${row.cause.competitorDomain}` : ''}${row.cause.details ? ` ${row.cause.details}` : ''}` : ''
-  let matchedField: InsightMatchedField
-  let snippet: string
-  if (row.title.toLowerCase().includes(lower)) {
-    matchedField = 'title'
-    snippet = makeSnippet(row.title, searchTerm)
-  } else if (row.query.toLowerCase().includes(lower)) {
-    matchedField = 'query'
-    snippet = row.query
-  } else if (recommendation.toLowerCase().includes(lower)) {
-    matchedField = 'recommendation'
-    snippet = makeSnippet(recommendation, searchTerm)
-  } else {
-    matchedField = 'cause'
-    snippet = makeSnippet(cause, searchTerm)
-  }
-  return {
-    kind: 'insight',
-    id: row.id,
-    runId: row.runId ?? null,
-    type: row.type as InsightDto['type'],
-    severity: row.severity as InsightDto['severity'],
-    title: row.title,
-    query: row.query,
-    provider: row.provider,
-    matchedField,
-    snippet,
-    dismissed: row.dismissed,
-    createdAt: row.createdAt,
-  }
-}
-
-function makeSnippet(text: string, query: string): string {
-  if (!text) return ''
-  const needle = query.toLowerCase()
-  const haystack = text.toLowerCase()
-  const idx = haystack.indexOf(needle)
-  if (idx < 0) {
-    return text.length <= SEARCH_SNIPPET_RADIUS * 2
-      ? text
-      : `${text.slice(0, SEARCH_SNIPPET_RADIUS * 2)}…`
-  }
-  const start = Math.max(0, idx - SEARCH_SNIPPET_RADIUS)
-  const end = Math.min(text.length, idx + query.length + SEARCH_SNIPPET_RADIUS)
-  const prefix = start === 0 ? '' : '…'
-  const suffix = end === text.length ? '' : '…'
-  return `${prefix}${text.slice(start, end)}${suffix}`
 }

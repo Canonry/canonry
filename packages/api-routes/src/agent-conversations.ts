@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
-import { and, desc, eq, like } from 'drizzle-orm'
-import { agentConversations, agentMemory, agentSessions, agentToolEvents, llmUsageEvents, parseJsonColumn, type DatabaseClient } from '@canonry/canonry-db'
+import { and, desc, eq, inArray, like } from 'drizzle-orm'
+import { agentConversations, agentMemory, agentSessions, agentToolEvents, llmUsageEvents, parseJsonColumn, searchAgentIndex, type DatabaseClient } from '@canonry/canonry-db'
 import { agentBusy, agentConversationCreateSchema, agentConversationListQuerySchema, agentConversationTitle, alreadyExists, notFound, validationError, type AgentConversation, type AgentConversationSummary } from '@canonry/canonry-contracts'
 import { narrowKeyRefused, requireInstanceAdministrator } from './auth.js'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
@@ -43,13 +43,55 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
     runtime.prepareConversationChange(name)
   }
 
-  app.get<{ Params: { name: string }; Querystring: { offset?: string; limit?: string } }>('/projects/:name/agent/conversations', async request => {
+  app.get<{ Params: { name: string }; Querystring: { offset?: string; limit?: string; q?: string } }>('/projects/:name/agent/conversations', async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const parsed = agentConversationListQuerySchema.safeParse(request.query)
     if (!parsed.success) throw validationError(parsed.error.message)
-    const { offset, limit } = parsed.data
+    const { offset, limit, q } = parsed.data
     const current = activeRow(project.id)
+
+    if (q !== undefined) {
+      const { matches, hasMore } = searchAgentIndex(db, project.id, q, {
+        kinds: ['session', 'conversation'],
+        limit,
+        offset,
+      })
+      const archivedIds = matches.filter(m => m.docKind === 'conversation').map(m => m.docId)
+      const archivedById = new Map(
+        archivedIds.length === 0
+          ? []
+          : db.select({
+              id: agentConversations.id,
+              title: agentConversations.title,
+              modelProvider: agentConversations.modelProvider,
+              modelId: agentConversations.modelId,
+              createdAt: agentConversations.createdAt,
+              updatedAt: agentConversations.updatedAt,
+            })
+              .from(agentConversations)
+              .where(and(eq(agentConversations.projectId, project.id), inArray(agentConversations.id, archivedIds)))
+              .all()
+              .map(row => [row.id, row] as const),
+      )
+      const conversations: AgentConversationSummary[] = []
+      for (const match of matches) {
+        if (match.docKind === 'session') {
+          if (current && current.id === match.docId) {
+            conversations.push(summary(current, true))
+          }
+        } else {
+          const archived = archivedById.get(match.docId)
+          if (archived) conversations.push({ ...archived, active: false })
+        }
+      }
+      return {
+        conversations,
+        currentConversationId: current?.id ?? null,
+        nextOffset: hasMore ? offset + limit : null,
+      }
+    }
+
     // Summaries do not load archived transcript payloads.
     const rows = db.select({ id: agentConversations.id, title: agentConversations.title, modelProvider: agentConversations.modelProvider,
       modelId: agentConversations.modelId, createdAt: agentConversations.createdAt, updatedAt: agentConversations.updatedAt })

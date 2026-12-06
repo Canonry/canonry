@@ -4654,9 +4654,9 @@ export const getApiV1ProjectsByNameOverview = <ThrowOnError extends boolean = fa
 });
 
 /**
- * Search query snapshots and insights for text
+ * Full-text search across project evidence
  *
- * Returns the most recent snapshots and insights whose answer text, cited domains, captured cited URLs, raw response, or insight title/query/recommendation/cause matches the query. Use to find anything mentioning a competitor, term, or URL without paginating snapshots.
+ * SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios), intelligence insights, ad-hoc research queries, social mentions, and Google Business Profile reviews. Filter by comma-separated `kinds` (snapshot,insight,research,social,review); omitted searches all kinds.
  */
 export const getApiV1ProjectsByNameSearch = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameSearchData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameSearchResponses, GetApiV1ProjectsByNameSearchErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameSearchResponses, GetApiV1ProjectsByNameSearchErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -5705,9 +5705,9 @@ export const getApiV1ProjectsByNameTechnicalAeoRunsByRunIdPageHealthPreview = <T
 });
 
 /**
- * List Aero conversation history
+ * List or search Aero conversation history
  *
- * Instance administrators only. Shared project notes survive conversation changes. A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.
+ * Instance administrators only. Shared project notes survive conversation changes. Pass optional `q` (>= 2 chars) to FTS5 full-text search conversation titles and user/assistant message text across active and archived conversations (BM25-ranked). A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.
  */
 export const getApiV1ProjectsByNameAgentConversations = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameAgentConversationsData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameAgentConversationsResponses, GetApiV1ProjectsByNameAgentConversationsErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameAgentConversationsResponses, GetApiV1ProjectsByNameAgentConversationsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -5801,9 +5801,9 @@ export const deleteApiV1ProjectsByNameAgentMemory = <ThrowOnError extends boolea
 });
 
 /**
- * List durable Aero memory entries for a project
+ * List or search durable Aero memory entries for a project
  *
- * Returns the project-scoped agent_memory rows newest-first. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.
+ * Returns the project-scoped agent_memory rows newest-first, or BM25-ranked FTS5 matches when optional `q` (>= 2 chars) is provided. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.
  */
 export const getApiV1ProjectsByNameAgentMemory = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameAgentMemoryData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameAgentMemoryResponses, GetApiV1ProjectsByNameAgentMemoryErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameAgentMemoryResponses, GetApiV1ProjectsByNameAgentMemoryErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

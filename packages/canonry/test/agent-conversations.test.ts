@@ -203,7 +203,21 @@ it('MCP tools use the public client across HTTP and preserve API response shapes
   expect(created).toMatchObject({ id, active: true, messages: [] })
   const list = await tool('canonry_agent_conversations_list').handler(client, { project: 'demo', limit: 1 })
   expect(list).toEqual((await app.inject(`${url}?limit=1`)).json())
+  // FTS5 search finds archived conversation (`legacy`) via MCP & HTTP and excludes non-matching active conversation (`id`).
+  const searched = await tool('canonry_agent_conversations_list').handler(client, { project: 'demo', q: 'London' })
+  expect(searched).toMatchObject({
+    currentConversationId: id,
+    conversations: [expect.objectContaining({ id: 'legacy', active: false })],
+    nextOffset: null,
+  })
+  expect((await app.inject(`${url}?q=a`)).statusCode).toBe(400)
   expect(await tool('canonry_agent_conversations_get').handler(client, { project: 'demo', id: 'legacy' })).toMatchObject({ id: 'legacy', messages })
   expect(await tool('canonry_agent_conversations_resume').handler(client, { project: 'demo', id: 'legacy' })).toMatchObject({ id: 'legacy', active: true })
+  // Resumed conversation is now searchable as the active session.
+  const activeSearch = await tool('canonry_agent_conversations_list').handler(client, { project: 'demo', q: 'London' })
+  expect(activeSearch).toMatchObject({
+    currentConversationId: 'legacy',
+    conversations: [expect.objectContaining({ id: 'legacy', active: true })],
+  })
   expect(await tool('canonry_agent_conversations_delete').handler(client, { project: 'demo', id })).toEqual({ id, status: 'deleted' })
 })

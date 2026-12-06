@@ -2994,8 +2994,6 @@ function parseReviewNegativeFlag(value: string | undefined): boolean {
   throw validationError('"negative" must be "true" or "false"')
 }
 
-type StoredReview = typeof gbpReviews.$inferSelect
-
 /**
  * The stored reviews a read lists. Business Profile v4 returns every review on
  * a listing and the Places fallback at most five, and both stay stored because
@@ -3004,7 +3002,9 @@ type StoredReview = typeof gbpReviews.$inferSelect
  * does, a Places row is left out only when it repeats a stored v4 review, so
  * one review never counts twice.
  */
-function withoutRepeatedPlacesReviews(db: DatabaseClient, projectId: string, rows: StoredReview[]): StoredReview[] {
+export function withoutRepeatedPlacesReviews<
+  T extends { locationName: string; origin: string; reviewerName: string | null; createTime: string | null },
+>(db: DatabaseClient, projectId: string, rows: T[]): T[] {
   if (!rows.some((r) => r.origin === 'places')) return rows
   const v4Locations = new Set(db.select({ locationName: gbpReviewRatings.locationName }).from(gbpReviewRatings)
     .where(and(eq(gbpReviewRatings.projectId, projectId), eq(gbpReviewRatings.origin, 'gbp')))

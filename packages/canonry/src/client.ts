@@ -321,6 +321,7 @@ import type {
   QueryDto,
   ProjectOverviewDto,
   ProjectSearchResponseDto,
+  SearchHitKind,
   DoctorReportDto,
   InstanceStatusDto,
   TrafficAnalyticsResponse,
@@ -1307,7 +1308,7 @@ export class ApiClient {
   // endpoint. The SSE `POST /agent/prompt` is intentionally not here — it
   // stays on `streamPost()` below since the SDK can't represent SSE cleanly.
 
-  async listAgentConversations(project: string, query?: { offset?: number; limit?: number }): Promise<AgentConversationList> {
+  async listAgentConversations(project: string, query?: { offset?: number; limit?: number; q?: string }): Promise<AgentConversationList> {
     return this.invoke<AgentConversationList>(() => getApiV1ProjectsByNameAgentConversations({ client: this.heyClient, path: { name: project }, query }))
   }
 
@@ -1345,9 +1346,12 @@ export class ApiClient {
     )
   }
 
-  async listAgentMemory(project: string): Promise<AgentMemoryListResponse> {
+  async listAgentMemory(project: string, opts?: { q?: string; limit?: number }): Promise<AgentMemoryListResponse> {
+    const query = opts && (opts.q !== undefined || opts.limit !== undefined)
+      ? { ...(opts.q !== undefined ? { q: opts.q } : {}), ...(opts.limit !== undefined ? { limit: opts.limit } : {}) }
+      : undefined
     return this.invoke<AgentMemoryListResponse>(() =>
-      getApiV1ProjectsByNameAgentMemory({ client: this.heyClient, path: { name: project } }),
+      getApiV1ProjectsByNameAgentMemory({ client: this.heyClient, path: { name: project }, ...(query ? { query } : {}) }),
     )
   }
 
@@ -1512,12 +1516,17 @@ export class ApiClient {
     )
   }
 
-  async searchProject(project: string, opts: { q: string; limit?: number }): Promise<ProjectSearchResponseDto> {
+  async searchProject(project: string, opts: { q: string; limit?: number; kinds?: readonly SearchHitKind[] }): Promise<ProjectSearchResponseDto> {
+    const kinds = opts.kinds && opts.kinds.length > 0 ? opts.kinds.join(',') : undefined
     return this.invoke<ProjectSearchResponseDto>(() =>
       getApiV1ProjectsByNameSearch({
         client: this.heyClient,
         path: { name: project },
-        query: { q: opts.q, limit: opts.limit !== undefined ? String(opts.limit) : undefined } as never,
+        query: {
+          q: opts.q,
+          ...(opts.limit !== undefined ? { limit: String(opts.limit) } : {}),
+          ...(kinds !== undefined ? { kinds } : {}),
+        },
       }),
     )
   }

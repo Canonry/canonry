@@ -8,7 +8,7 @@ import {
   sentimentEvidencePageReadSchema, sentimentComparisonReadSchema, sentimentBackfillPreviewReadSchema, sentimentJobsReadSchema,
   sentimentJobReadSchema, sentimentSummaryIncludeSchema, sentimentEvidenceOutcomeFilterSchema, queryClassSchema, SENTIMENT_ATTEMPT_PAGE_DEFAULT, SENTIMENT_QUERY_PAGE_DEFAULT, SENTIMENT_QUERY_PAGE_MAX,
 } from '@canonry/canonry-contracts'
-import { agentConversationCreateSchema, reportedQueryClasses } from '@canonry/canonry-contracts'
+import { agentConversationCreateSchema, reportedQueryClasses, searchHitKindSchema } from '@canonry/canonry-contracts'
 import { metricsWindowSchema, trendSurfaceSchema } from '@canonry/canonry-contracts'
 import { PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, WINDOW_SETS } from '@canonry/canonry-contracts'
 import { insightSeveritySchema } from '@canonry/canonry-contracts'
@@ -1997,17 +1997,18 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_search',
     title: 'Search project (composite)',
-    description: 'Search query snapshots and intelligence insights for the given text. Looks at snapshot answer text, cited domains, raw provider responses, and insight title/query/recommendation/cause. Returns ranked hits with snippets — use it instead of paginating snapshots when you need to find a competitor mention or term. A snapshot hit\'s `citationState: not-measured` means its engine returns no sources.',
+    description: 'Full-text search (SQLite FTS5, BM25-ranked) across project evidence: query snapshots (Simple and Custom portfolios), intelligence insights, ad-hoc research queries, social mentions, and Google Business Profile reviews. Supports multi-word queries, stemming, diacritics, and "quoted phrases". Pass optional `kinds` to narrow hit types. Returns ranked hits with snippets — use it instead of paginating when you need to find a competitor mention, topic, review theme, or URL. A snapshot or research hit\'s `citationState: not-measured` means its engine returns no sources.',
     access: 'read',
     tier: 'core',
     inputSchema: z.object({
       project: projectNameSchema,
-      q: z.string().min(2).describe('Search term, at least 2 characters.'),
+      q: z.string().min(2).describe('Search query, at least 2 characters.'),
       limit: z.number().int().positive().max(50).optional().describe('Max combined hits (1-50, default 25).'),
+      kinds: z.array(searchHitKindSchema).min(1).optional().describe('Optional hit kinds to include: snapshot, insight, research, social, review.'),
     }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/search'],
-    handler: (client, input) => client.searchProject(input.project, { q: input.q, limit: input.limit }),
+    handler: (client, input) => client.searchProject(input.project, { q: input.q, limit: input.limit, kinds: input.kinds }),
   }),
   defineTool({
     name: 'canonry_doctor',
@@ -4407,14 +4408,17 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_memory_list',
-    title: 'List agent memory',
-    description: 'Read project-scoped durable notes Aero has stored via canonry_memory_set (plus compaction summaries). Returns entries newest-first. The N most-recent entries are also injected into the system prompt at session start, so you usually do not need to call this — reach for it when you need older context or the full note value.',
+    title: 'List or search agent memory',
+    description: 'Read or full-text search project-scoped durable notes Aero has stored via canonry_memory_set (plus compaction summaries). Without `q`, returns entries newest-first. Pass `q` (>= 2 chars) to BM25-ranked FTS5 search older notes and compaction summaries by topic — use this when recalling context outside the N most-recent entries hydrated into the system prompt.',
     access: 'read',
     tier: 'agent',
-    inputSchema: projectInputSchema,
+    inputSchema: projectInputSchema.extend({
+      q: z.string().trim().min(2).optional().describe('Optional full-text search query (>= 2 chars) across note keys and values.'),
+      limit: z.number().int().min(1).max(100).optional().describe('Optional maximum entries to return (1-100).'),
+    }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/agent/memory'],
-    handler: (client, input) => client.listAgentMemory(input.project),
+    handler: (client, input) => client.listAgentMemory(input.project, { q: input.q, limit: input.limit }),
   }),
   defineTool({
     name: 'canonry_memory_set',
@@ -4439,12 +4443,16 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.forgetAgentMemory(input.project, input.key),
   }),
   defineTool({
-    name: 'canonry_agent_conversations_list', title: 'List Aero conversations',
-    description: 'List Aero conversations. Instance administrators only. New and resume preserve the previous conversation; shared project notes are retained. Creation requires a UUID that must be reused on retries.',
-    access: 'read', tier: 'agent', inputSchema: projectInputSchema.extend({ offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }),
+    name: 'canonry_agent_conversations_list', title: 'List or search Aero conversations',
+    description: 'List or full-text search Aero conversations. Instance administrators only. Pass optional `q` (>= 2 chars) to FTS5 search conversation titles and user/assistant messages across active and archived conversations (BM25-ranked). New and resume preserve the previous conversation; shared project notes are retained. Creation requires a UUID that must be reused on retries.',
+    access: 'read', tier: 'agent', inputSchema: projectInputSchema.extend({
+      q: z.string().trim().min(2).optional().describe('Optional full-text search query (>= 2 chars) over conversation titles and message text.'),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/agent/conversations'],
-    handler: (client, input) => client.listAgentConversations(input.project, { offset: input.offset, limit: input.limit }),
+    handler: (client, input) => client.listAgentConversations(input.project, { offset: input.offset, limit: input.limit, q: input.q }),
   }),
   defineTool({
     name: 'canonry_agent_conversations_get', title: 'Read an Aero conversation',

@@ -4,11 +4,11 @@ import { isMachineFormat, type CliFormat } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
 
 export type ConversationAction = 'list' | 'new' | 'show' | 'resume' | 'delete'
-export async function agentConversations(opts: { project: string; action: ConversationAction; id?: string; offset?: number; limit?: number; format: CliFormat }): Promise<void> {
+export async function agentConversations(opts: { project: string; action: ConversationAction; id?: string; offset?: number; limit?: number; q?: string; format: CliFormat }): Promise<void> {
   const client = createApiClient()
   const result = await (() => {
     switch (opts.action) {
-      case 'list': return client.listAgentConversations(opts.project, { offset: opts.offset, limit: opts.limit })
+      case 'list': return client.listAgentConversations(opts.project, { offset: opts.offset, limit: opts.limit, q: opts.q })
       case 'new': return client.createAgentConversation(opts.project, opts.id ?? randomUUID())
       case 'show': return client.getAgentConversation(opts.project, opts.id!)
       case 'resume': return client.resumeAgentConversation(opts.project, opts.id!)

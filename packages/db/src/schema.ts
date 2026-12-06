@@ -4604,4 +4604,57 @@ export const socialConnections = sqliteTable('social_connections', {
   uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
 ])
 
+/**
+ * Projected full-text search documents backing the `project_search_fts` FTS5
+ * virtual table (created and trigger-synced by migration 226).
+ *
+ * Uses an explicit `INTEGER PRIMARY KEY` (`doc_rowid`) so `VACUUM` never
+ * renumbers the external-content FTS5 `content_rowid`, and keeps O(log N)
+ * trigger updates/deletes via `UNIQUE(doc_kind, doc_id)`. Holds clean projected
+ * fields for project-readable evidence: `snapshot` (Simple and Custom
+ * portfolios), `insight`, `research`, `social`, and `review`.
+ */
+export const projectSearchDocs = sqliteTable('project_search_docs', {
+  docRowid: integer('doc_rowid').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  docKind: text('doc_kind').notNull(),
+  docId: text('doc_id').notNull(),
+  // Populated only for snapshots inheriting `query_text` from `queries.query`
+  // so `queries_search_au` updates them without referencing `query_snapshots`.
+  queryId: text('query_id'),
+  queryText: text('query_text').notNull().default(''),
+  titleText: text('title_text').notNull().default(''),
+  bodyText: text('body_text').notNull().default(''),
+  citedDomains: text('cited_domains').notNull().default(''),
+  citedUrls: text('cited_urls').notNull().default(''),
+  searchQueries: text('search_queries').notNull().default(''),
+  recommendation: text('recommendation').notNull().default(''),
+  cause: text('cause').notNull().default(''),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_project_search_docs_kind_id').on(table.docKind, table.docId),
+  index('idx_project_search_docs_project_created').on(table.projectId, table.createdAt),
+  index('idx_project_search_docs_query_id').on(table.queryId).where(sql`query_id IS NOT NULL`),
+])
+
+/**
+ * Administrator-only projected full-text search documents backing the
+ * `agent_search_fts` FTS5 virtual table (migration 226). Kept strictly
+ * separate from `project_search_docs` so Aero memory notes (`memory`) and
+ * active/archived transcripts (`session` / `conversation`) are never exposed
+ * through project-wide `/search`.
+ */
+export const agentSearchDocs = sqliteTable('agent_search_docs', {
+  docRowid: integer('doc_rowid').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  docKind: text('doc_kind').notNull(),
+  docId: text('doc_id').notNull(),
+  titleText: text('title_text').notNull().default(''),
+  bodyText: text('body_text').notNull().default(''),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_agent_search_docs_kind_id').on(table.docKind, table.docId),
+  index('idx_agent_search_docs_project_updated').on(table.projectId, table.updatedAt),
+])
+
 export { seoProfiles, seoJobs, seoTasks, seoBudgets } from './seo-schema.js'

@@ -7663,18 +7663,19 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/projects/{name}/search',
-    summary: 'Search query snapshots and insights for text',
+    summary: 'Full-text search across project evidence',
     description:
-      'Returns the most recent snapshots and insights whose answer text, cited domains, captured cited URLs, raw response, or insight title/query/recommendation/cause matches the query. Use to find anything mentioning a competitor, term, or URL without paginating snapshots.',
+      'SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios), intelligence insights, ad-hoc research queries, social mentions, and Google Business Profile reviews. Filter by comma-separated `kinds` (snapshot,insight,research,social,review); omitted searches all kinds.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,
-      { name: 'q', in: 'query', required: true, description: 'Search term (>= 2 chars).', schema: stringSchema },
+      { name: 'q', in: 'query', required: true, description: 'Search query (>= 2 chars; supports multi-word, stemming, diacritics, and "quoted phrases").', schema: stringSchema },
       { name: 'limit', in: 'query', description: 'Max combined hits (1-50, default 25).', schema: stringSchema },
+      { name: 'kinds', in: 'query', description: 'Optional comma-separated hit kinds to include: snapshot,insight,research,social,review.', schema: stringSchema },
     ],
     responses: {
       200: jsonResponse('Search hits returned.', 'ProjectSearchResponseDto'),
-      400: errorResponse('Query string missing or too short.'),
+      400: errorResponse('Query string missing/too short or invalid kind.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -9042,9 +9043,9 @@ const routeCatalog: OpenApiOperation[] = [
 export const canonryLocalRouteCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/agent/conversations',
-    summary: 'List Aero conversation history',
-    description: 'Instance administrators only. Shared project notes survive conversation changes. A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.',
-    tags: ['agent'], parameters: [nameParameter, { name: 'offset', in: 'query', description: 'Archived conversations to skip.', schema: { type: 'integer', minimum: 0 } }, { name: 'limit', in: 'query', description: 'Archive page size (1–100, default 50).', schema: { type: 'integer', minimum: 1, maximum: 100 } }],
+    summary: 'List or search Aero conversation history',
+    description: 'Instance administrators only. Shared project notes survive conversation changes. Pass optional `q` (>= 2 chars) to FTS5 full-text search conversation titles and user/assistant message text across active and archived conversations (BM25-ranked). A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.',
+    tags: ['agent'], parameters: [nameParameter, { name: 'offset', in: 'query', description: 'Conversations to skip.', schema: { type: 'integer', minimum: 0 } }, { name: 'limit', in: 'query', description: 'Page size (1–100, default 50).', schema: { type: 'integer', minimum: 1, maximum: 100 } }, { name: 'q', in: 'query', description: 'Optional full-text search query (>= 2 chars) over conversation titles and message text.', schema: { type: 'string', minLength: 2 } }],
     responses: { 200: jsonResponse('Conversation result.', 'AgentConversationList'), 400: errorResponse('Invalid request.'), 403: errorResponse('Instance administrator required.'), 404: errorResponse('Project or conversation not found.'), 409: errorResponse('Aero is busy or the ID is already in use.') },
   },
   {
@@ -9107,14 +9108,19 @@ export const canonryLocalRouteCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/projects/{name}/agent/memory',
-    summary: 'List durable Aero memory entries for a project',
+    summary: 'List or search durable Aero memory entries for a project',
     description:
-      'Returns the project-scoped agent_memory rows newest-first. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.',
+      'Returns the project-scoped agent_memory rows newest-first, or BM25-ranked FTS5 matches when optional `q` (>= 2 chars) is provided. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.',
     tags: ['agent'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      { name: 'q', in: 'query', description: 'Optional full-text search query (>= 2 chars) over note keys and values.', schema: { type: 'string', minLength: 2 } },
+      { name: 'limit', in: 'query', description: 'Optional maximum entries to return (1–100).', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+    ],
     responses: {
       // TODO: Add `AgentMemoryListResponse` Zod schema in contracts.
       200: rawJsonResponse('Memory entries returned.', looseObjectSchema),
+      400: errorResponse('Invalid query parameter.'),
       404: errorResponse('Project not found.'),
     },
   },

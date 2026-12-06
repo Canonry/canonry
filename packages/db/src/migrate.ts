@@ -5719,7 +5719,694 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `ALTER TABLE projects ADD COLUMN social_platforms TEXT NOT NULL DEFAULT '[]'`,
     ],
   },
+  {
+    version: 226,
+    name: 'project-search-fts',
+    // Full-text search index (SQLite FTS5) for `/projects/:name/search` over
+    // `query_snapshots` (Simple and Custom portfolios, plus archived snapshots)
+    // and `insights`. `project_search_docs` gives the external-content FTS5
+    // virtual table an explicit `INTEGER PRIMARY KEY` (`doc_rowid`) that VACUUM
+    // never renumbers, an O(log N) `(doc_kind, doc_id)` lookup for triggers,
+    // and clean projected fields (extracted `searchQueries` rather than raw
+    // JSON `raw_response`, flattened recommendation/cause prose). Triggers keep
+    // it synchronized across all writers, including a rolled-back older binary.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS project_search_docs (
+        doc_rowid       INTEGER PRIMARY KEY,
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        doc_kind        TEXT NOT NULL,
+        doc_id          TEXT NOT NULL,
+        query_id        TEXT,
+        query_text      TEXT NOT NULL DEFAULT '',
+        title_text      TEXT NOT NULL DEFAULT '',
+        body_text       TEXT NOT NULL DEFAULT '',
+        cited_domains   TEXT NOT NULL DEFAULT '',
+        cited_urls      TEXT NOT NULL DEFAULT '',
+        search_queries  TEXT NOT NULL DEFAULT '',
+        recommendation  TEXT NOT NULL DEFAULT '',
+        cause           TEXT NOT NULL DEFAULT '',
+        created_at      TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_project_search_docs_kind_id ON project_search_docs(doc_kind, doc_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_project_search_docs_project_created ON project_search_docs(project_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_project_search_docs_query_id ON project_search_docs(query_id) WHERE query_id IS NOT NULL`,
+      `CREATE VIRTUAL TABLE IF NOT EXISTS project_search_fts USING fts5(
+        project_id,
+        doc_kind UNINDEXED,
+        doc_id UNINDEXED,
+        query_text,
+        title_text,
+        body_text,
+        cited_domains,
+        cited_urls,
+        search_queries,
+        recommendation,
+        cause,
+        content='project_search_docs',
+        content_rowid='doc_rowid',
+        tokenize='porter unicode61 remove_diacritics 2'
+      )`,
+      `CREATE TRIGGER IF NOT EXISTS project_search_docs_ai AFTER INSERT ON project_search_docs
+      BEGIN
+        INSERT INTO project_search_fts(
+          rowid, project_id, doc_kind, doc_id, query_text, title_text, body_text,
+          cited_domains, cited_urls, search_queries, recommendation, cause
+        ) VALUES (
+          NEW.doc_rowid, NEW.project_id, NEW.doc_kind, NEW.doc_id, NEW.query_text,
+          NEW.title_text, NEW.body_text, NEW.cited_domains, NEW.cited_urls,
+          NEW.search_queries, NEW.recommendation, NEW.cause
+        );
+      END`,
+      `CREATE TRIGGER IF NOT EXISTS project_search_docs_ad AFTER DELETE ON project_search_docs
+      BEGIN
+        INSERT INTO project_search_fts(
+          project_search_fts, rowid, project_id, doc_kind, doc_id, query_text, title_text, body_text,
+          cited_domains, cited_urls, search_queries, recommendation, cause
+        ) VALUES (
+          'delete', OLD.doc_rowid, OLD.project_id, OLD.doc_kind, OLD.doc_id, OLD.query_text,
+          OLD.title_text, OLD.body_text, OLD.cited_domains, OLD.cited_urls,
+          OLD.search_queries, OLD.recommendation, OLD.cause
+        );
+      END`,
+      `CREATE TRIGGER IF NOT EXISTS project_search_docs_au AFTER UPDATE ON project_search_docs
+      BEGIN
+        INSERT INTO project_search_fts(
+          project_search_fts, rowid, project_id, doc_kind, doc_id, query_text, title_text, body_text,
+          cited_domains, cited_urls, search_queries, recommendation, cause
+        ) VALUES (
+          'delete', OLD.doc_rowid, OLD.project_id, OLD.doc_kind, OLD.doc_id, OLD.query_text,
+          OLD.title_text, OLD.body_text, OLD.cited_domains, OLD.cited_urls,
+          OLD.search_queries, OLD.recommendation, OLD.cause
+        );
+        INSERT INTO project_search_fts(
+          rowid, project_id, doc_kind, doc_id, query_text, title_text, body_text,
+          cited_domains, cited_urls, search_queries, recommendation, cause
+        ) VALUES (
+          NEW.doc_rowid, NEW.project_id, NEW.doc_kind, NEW.doc_id, NEW.query_text,
+          NEW.title_text, NEW.body_text, NEW.cited_domains, NEW.cited_urls,
+          NEW.search_queries, NEW.recommendation, NEW.cause
+        );
+      END`,
+      `CREATE TABLE IF NOT EXISTS agent_search_docs (
+        doc_rowid   INTEGER PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        doc_kind    TEXT NOT NULL,
+        doc_id      TEXT NOT NULL,
+        title_text  TEXT NOT NULL DEFAULT '',
+        body_text   TEXT NOT NULL DEFAULT '',
+        updated_at  TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_search_docs_kind_id ON agent_search_docs(doc_kind, doc_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_agent_search_docs_project_updated ON agent_search_docs(project_id, updated_at)`,
+      `CREATE VIRTUAL TABLE IF NOT EXISTS agent_search_fts USING fts5(
+        project_id,
+        doc_kind UNINDEXED,
+        doc_id UNINDEXED,
+        title_text,
+        body_text,
+        content='agent_search_docs',
+        content_rowid='doc_rowid',
+        tokenize='porter unicode61 remove_diacritics 2'
+      )`,
+      `CREATE TRIGGER IF NOT EXISTS agent_search_docs_ai AFTER INSERT ON agent_search_docs
+      BEGIN
+        INSERT INTO agent_search_fts(rowid, project_id, doc_kind, doc_id, title_text, body_text)
+        VALUES (NEW.doc_rowid, NEW.project_id, NEW.doc_kind, NEW.doc_id, NEW.title_text, NEW.body_text);
+      END`,
+      `CREATE TRIGGER IF NOT EXISTS agent_search_docs_ad AFTER DELETE ON agent_search_docs
+      BEGIN
+        INSERT INTO agent_search_fts(agent_search_fts, rowid, project_id, doc_kind, doc_id, title_text, body_text)
+        VALUES ('delete', OLD.doc_rowid, OLD.project_id, OLD.doc_kind, OLD.doc_id, OLD.title_text, OLD.body_text);
+      END`,
+      `CREATE TRIGGER IF NOT EXISTS agent_search_docs_au AFTER UPDATE ON agent_search_docs
+      BEGIN
+        INSERT INTO agent_search_fts(agent_search_fts, rowid, project_id, doc_kind, doc_id, title_text, body_text)
+        VALUES ('delete', OLD.doc_rowid, OLD.project_id, OLD.doc_kind, OLD.doc_id, OLD.title_text, OLD.body_text);
+        INSERT INTO agent_search_fts(rowid, project_id, doc_kind, doc_id, title_text, body_text)
+        VALUES (NEW.doc_rowid, NEW.project_id, NEW.doc_kind, NEW.doc_id, NEW.title_text, NEW.body_text);
+      END`,
+    ],
+    run: (tx) => {
+      installSearchTriggers(tx)
+      backfillProjectSearchDocs(tx)
+      backfillAgentSearchDocs(tx)
+    },
+  },
 ]
+
+function sqlJsonStringArrayText(expr: string): string {
+  return `CASE WHEN json_valid(${expr}) AND json_type(${expr}) = 'array' THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${expr}) WHERE type = 'text'), '') ELSE '' END`
+}
+
+function sqlSnapshotSearchQueriesText(rawExpr: string, evidenceExpr: string): string {
+  return `CASE
+    WHEN json_valid(${rawExpr}) AND json_type(${rawExpr}, '$.searchQueries') = 'array' AND json_array_length(${rawExpr}, '$.searchQueries') > 0
+      THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${rawExpr}, '$.searchQueries') WHERE type = 'text'), '')
+    WHEN json_valid(${evidenceExpr}) AND json_type(${evidenceExpr}, '$.searchQueries') = 'array'
+      THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${evidenceExpr}, '$.searchQueries') WHERE type = 'text'), '')
+    ELSE ''
+  END`
+}
+
+function sqlResearchSearchQueriesText(searchQueriesExpr: string, evidenceExpr: string): string {
+  return `CASE
+    WHEN json_valid(${searchQueriesExpr}) AND json_type(${searchQueriesExpr}) = 'array' AND json_array_length(${searchQueriesExpr}) > 0
+      THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${searchQueriesExpr}) WHERE type = 'text'), '')
+    WHEN json_valid(${evidenceExpr}) AND json_type(${evidenceExpr}, '$.searchQueries') = 'array'
+      THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${evidenceExpr}, '$.searchQueries') WHERE type = 'text'), '')
+    ELSE ''
+  END`
+}
+
+function sqlSocialCommunityText(communityExpr: string, hashtagsExpr: string): string {
+  return `TRIM(
+    COALESCE(${communityExpr}, '') ||
+    CASE
+      WHEN json_valid(${hashtagsExpr}) AND json_type(${hashtagsExpr}) = 'array' AND json_array_length(${hashtagsExpr}) > 0
+        THEN ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(${hashtagsExpr}) WHERE type = 'text'), '')
+      ELSE ''
+    END
+  )`
+}
+
+function sqlSocialAuthorText(handleExpr: string, nameExpr: string): string {
+  return `TRIM(COALESCE(${handleExpr}, '') || CASE WHEN COALESCE(${nameExpr}, '') <> '' THEN ' ' || ${nameExpr} ELSE '' END)`
+}
+
+function sqlAgentMessagesText(messagesExpr: string): string {
+  return `CASE
+    WHEN json_valid(${messagesExpr}) AND json_type(${messagesExpr}) = 'array'
+      THEN COALESCE((
+        SELECT group_concat(
+          NULLIF(TRIM(CASE
+            WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content')
+            WHEN json_type(m.value, '$.content') = 'array' THEN COALESCE((
+              SELECT group_concat(json_extract(b.value, '$.text'), ' ')
+              FROM json_each(m.value, '$.content') AS b
+              WHERE json_extract(b.value, '$.type') = 'text'
+                AND json_type(b.value, '$.text') = 'text'
+            ), '')
+            ELSE ''
+          END), ''),
+          ' '
+        )
+        FROM json_each(${messagesExpr}) AS m
+        WHERE json_extract(m.value, '$.role') IN ('user', 'assistant')
+      ), '')
+    ELSE ''
+  END`
+}
+
+function sqlSnapshotQueryText(queryTextExpr: string, queryIdExpr: string): string {
+  return `COALESCE(NULLIF(TRIM(${queryTextExpr}), ''), (SELECT q.query FROM queries q WHERE q.id = ${queryIdExpr}), '')`
+}
+
+function sqlInsightRecommendationText(expr: string): string {
+  return `CASE
+    WHEN json_valid(${expr}) AND json_type(${expr}) = 'object'
+      THEN TRIM(
+        COALESCE(json_extract(${expr}, '$.action'), '') ||
+        CASE WHEN COALESCE(json_extract(${expr}, '$.target'), '') <> '' THEN ' ' || json_extract(${expr}, '$.target') ELSE '' END ||
+        CASE WHEN COALESCE(json_extract(${expr}, '$.reason'), '') <> '' THEN ' ' || json_extract(${expr}, '$.reason') ELSE '' END
+      )
+    ELSE COALESCE(${expr}, '')
+  END`
+}
+
+function sqlInsightCauseText(expr: string): string {
+  return `CASE
+    WHEN json_valid(${expr}) AND json_type(${expr}) = 'object'
+      THEN TRIM(
+        COALESCE(json_extract(${expr}, '$.cause'), '') ||
+        CASE WHEN COALESCE(json_extract(${expr}, '$.competitorDomain'), '') <> '' THEN ' ' || json_extract(${expr}, '$.competitorDomain') ELSE '' END ||
+        CASE WHEN COALESCE(json_extract(${expr}, '$.details'), '') <> '' THEN ' ' || json_extract(${expr}, '$.details') ELSE '' END
+      )
+    ELSE COALESCE(${expr}, '')
+  END`
+}
+
+function sqlUpsertSnapshotSearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO project_search_docs (
+    project_id, doc_kind, doc_id, query_id, query_text, title_text, body_text,
+    cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+  ) VALUES (
+    (SELECT r.project_id FROM runs r WHERE r.id = ${ref}.run_id),
+    'snapshot',
+    ${ref}.id,
+    CASE WHEN NULLIF(TRIM(${ref}.query_text), '') IS NULL THEN ${ref}.query_id ELSE NULL END,
+    ${sqlSnapshotQueryText(`${ref}.query_text`, `${ref}.query_id`)},
+    '',
+    COALESCE(${ref}.answer_text, ''),
+    ${sqlJsonStringArrayText(`${ref}.cited_domains`)},
+    ${sqlJsonStringArrayText(`${ref}.cited_urls`)},
+    ${sqlSnapshotSearchQueriesText(`${ref}.raw_response`, `${ref}.answer_evidence`)},
+    '',
+    '',
+    ${ref}.created_at
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    query_id = excluded.query_id,
+    query_text = excluded.query_text,
+    body_text = excluded.body_text,
+    cited_domains = excluded.cited_domains,
+    cited_urls = excluded.cited_urls,
+    search_queries = excluded.search_queries,
+    created_at = excluded.created_at;`
+}
+
+function sqlUpsertInsightSearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO project_search_docs (
+    project_id, doc_kind, doc_id, query_text, title_text, body_text,
+    cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+  ) VALUES (
+    ${ref}.project_id,
+    'insight',
+    ${ref}.id,
+    COALESCE(${ref}.query, ''),
+    COALESCE(${ref}.title, ''),
+    '',
+    '',
+    '',
+    '',
+    ${sqlInsightRecommendationText(`${ref}.recommendation`)},
+    ${sqlInsightCauseText(`${ref}.cause`)},
+    ${ref}.created_at
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    query_text = excluded.query_text,
+    title_text = excluded.title_text,
+    recommendation = excluded.recommendation,
+    cause = excluded.cause,
+    created_at = excluded.created_at;`
+}
+
+function sqlUpsertResearchSearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO project_search_docs (
+    project_id, doc_kind, doc_id, query_text, title_text, body_text,
+    cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+  ) VALUES (
+    (SELECT rr.project_id FROM research_runs rr WHERE rr.id = ${ref}.research_run_id),
+    'research',
+    ${ref}.id,
+    COALESCE(${ref}.query_text, ''),
+    '',
+    COALESCE(${ref}.answer_text, ''),
+    ${sqlJsonStringArrayText(`${ref}.cited_domains`)},
+    '',
+    ${sqlResearchSearchQueriesText(`${ref}.search_queries`, `${ref}.answer_evidence`)},
+    '',
+    '',
+    ${ref}.created_at
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    query_text = excluded.query_text,
+    body_text = excluded.body_text,
+    cited_domains = excluded.cited_domains,
+    search_queries = excluded.search_queries,
+    created_at = excluded.created_at;`
+}
+
+function sqlUpsertSocialSearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO project_search_docs (
+    project_id, doc_kind, doc_id, query_text, title_text, body_text,
+    cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+  ) VALUES (
+    ${ref}.project_id,
+    'social',
+    ${ref}.id,
+    COALESCE(${ref}.matched_query, ''),
+    COALESCE(${ref}.content_title, ''),
+    COALESCE(${ref}.content_text, ''),
+    ${sqlSocialCommunityText(`${ref}.community`, `${ref}.hashtags`)},
+    ${sqlJsonStringArrayText(`${ref}.linked_urls`)},
+    '',
+    '',
+    ${sqlSocialAuthorText(`${ref}.author_handle`, `${ref}.author_name`)},
+    ${ref}.created_at
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    query_text = excluded.query_text,
+    title_text = excluded.title_text,
+    body_text = excluded.body_text,
+    cited_domains = excluded.cited_domains,
+    cited_urls = excluded.cited_urls,
+    cause = excluded.cause,
+    created_at = excluded.created_at;`
+}
+
+function sqlUpsertReviewSearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO project_search_docs (
+    project_id, doc_kind, doc_id, query_text, title_text, body_text,
+    cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+  ) VALUES (
+    ${ref}.project_id,
+    'review',
+    ${ref}.id,
+    '',
+    COALESCE(${ref}.reviewer_name, ''),
+    COALESCE(${ref}.comment, ''),
+    '',
+    '',
+    '',
+    COALESCE(${ref}.reply_comment, ''),
+    '',
+    ${ref}.update_time
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    title_text = excluded.title_text,
+    body_text = excluded.body_text,
+    recommendation = excluded.recommendation,
+    created_at = excluded.created_at;`
+}
+
+function sqlUpsertAgentMemorySearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO agent_search_docs (
+    project_id, doc_kind, doc_id, title_text, body_text, updated_at
+  ) VALUES (
+    ${ref}.project_id, 'memory', ${ref}.id, COALESCE(${ref}.key, ''), COALESCE(${ref}.value, ''), ${ref}.updated_at
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    title_text = excluded.title_text,
+    body_text = excluded.body_text,
+    updated_at = excluded.updated_at;`
+}
+
+function sqlUpsertAgentSessionSearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO agent_search_docs (
+    project_id, doc_kind, doc_id, title_text, body_text, updated_at
+  ) VALUES (
+    ${ref}.project_id, 'session', ${ref}.id, '', ${sqlAgentMessagesText(`${ref}.messages`)}, ${ref}.updated_at
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    body_text = excluded.body_text,
+    updated_at = excluded.updated_at;`
+}
+
+function sqlUpsertAgentConversationSearchDoc(ref: 'NEW'): string {
+  return `INSERT INTO agent_search_docs (
+    project_id, doc_kind, doc_id, title_text, body_text, updated_at
+  ) VALUES (
+    ${ref}.project_id, 'conversation', ${ref}.id, COALESCE(${ref}.title, ''), ${sqlAgentMessagesText(`${ref}.messages`)}, ${ref}.updated_at
+  )
+  ON CONFLICT(doc_kind, doc_id) DO UPDATE SET
+    project_id = excluded.project_id,
+    title_text = excluded.title_text,
+    body_text = excluded.body_text,
+    updated_at = excluded.updated_at;`
+}
+
+/**
+ * v226: install source-table sync triggers for `project_search_docs` and
+ * `agent_search_docs`. Guarded by `tableExists` so partial legacy databases
+ * stamped past earlier migrations (e.g. a v46 fixture without `agent_memory`
+ * or `agent_sessions`) upgrade cleanly without failing on absent tables.
+ */
+function installSearchTriggers(tx: MigrationDb): void {
+  if (tableExists(tx, 'query_snapshots') && tableExists(tx, 'runs') && tableExists(tx, 'queries')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS query_snapshots_search_ai AFTER INSERT ON query_snapshots
+      WHEN EXISTS (SELECT 1 FROM runs r WHERE r.id = NEW.run_id)
+      BEGIN
+        ${sqlUpsertSnapshotSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS query_snapshots_search_au
+      AFTER UPDATE OF query_id, query_text, answer_text, cited_domains, cited_urls, raw_response, answer_evidence, created_at ON query_snapshots
+      WHEN EXISTS (SELECT 1 FROM runs r WHERE r.id = NEW.run_id)
+      BEGIN
+        ${sqlUpsertSnapshotSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS query_snapshots_search_ad AFTER DELETE ON query_snapshots
+      BEGIN
+        DELETE FROM project_search_docs WHERE doc_kind = 'snapshot' AND doc_id = OLD.id;
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS queries_search_au AFTER UPDATE OF query ON queries
+      BEGIN
+        UPDATE project_search_docs
+           SET query_text = NEW.query
+         WHERE doc_kind = 'snapshot'
+           AND query_id = NEW.id;
+      END`))
+  }
+  if (tableExists(tx, 'insights')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS insights_search_ai AFTER INSERT ON insights
+      BEGIN
+        ${sqlUpsertInsightSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS insights_search_au
+      AFTER UPDATE OF title, query, recommendation, cause, created_at ON insights
+      BEGIN
+        ${sqlUpsertInsightSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS insights_search_ad AFTER DELETE ON insights
+      BEGIN
+        DELETE FROM project_search_docs WHERE doc_kind = 'insight' AND doc_id = OLD.id;
+      END`))
+  }
+  if (tableExists(tx, 'research_run_queries') && tableExists(tx, 'research_runs')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS research_run_queries_search_ai AFTER INSERT ON research_run_queries
+      WHEN EXISTS (SELECT 1 FROM research_runs rr WHERE rr.id = NEW.research_run_id)
+      BEGIN
+        ${sqlUpsertResearchSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS research_run_queries_search_au
+      AFTER UPDATE OF query_text, answer_text, cited_domains, search_queries, answer_evidence, created_at ON research_run_queries
+      WHEN EXISTS (SELECT 1 FROM research_runs rr WHERE rr.id = NEW.research_run_id)
+      BEGIN
+        ${sqlUpsertResearchSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS research_run_queries_search_ad AFTER DELETE ON research_run_queries
+      BEGIN
+        DELETE FROM project_search_docs WHERE doc_kind = 'research' AND doc_id = OLD.id;
+      END`))
+  }
+  if (tableExists(tx, 'social_mentions')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS social_mentions_search_ai AFTER INSERT ON social_mentions
+      BEGIN
+        ${sqlUpsertSocialSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS social_mentions_search_au
+      AFTER UPDATE OF matched_query, author_handle, author_name, content_title, content_text, linked_urls, community, hashtags, created_at ON social_mentions
+      BEGIN
+        ${sqlUpsertSocialSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS social_mentions_search_ad AFTER DELETE ON social_mentions
+      BEGIN
+        DELETE FROM project_search_docs WHERE doc_kind = 'social' AND doc_id = OLD.id;
+      END`))
+  }
+  if (tableExists(tx, 'gbp_reviews')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS gbp_reviews_search_ai AFTER INSERT ON gbp_reviews
+      BEGIN
+        ${sqlUpsertReviewSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS gbp_reviews_search_au
+      AFTER UPDATE OF comment, reply_comment, reviewer_name, update_time ON gbp_reviews
+      BEGIN
+        ${sqlUpsertReviewSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS gbp_reviews_search_ad AFTER DELETE ON gbp_reviews
+      BEGIN
+        DELETE FROM project_search_docs WHERE doc_kind = 'review' AND doc_id = OLD.id;
+      END`))
+  }
+  if (tableExists(tx, 'agent_memory')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_memory_search_ai AFTER INSERT ON agent_memory
+      BEGIN
+        ${sqlUpsertAgentMemorySearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_memory_search_au AFTER UPDATE OF key, value, updated_at ON agent_memory
+      BEGIN
+        ${sqlUpsertAgentMemorySearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_memory_search_ad AFTER DELETE ON agent_memory
+      BEGIN
+        DELETE FROM agent_search_docs WHERE doc_kind = 'memory' AND doc_id = OLD.id;
+      END`))
+  }
+  if (tableExists(tx, 'agent_sessions')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_sessions_search_ai AFTER INSERT ON agent_sessions
+      BEGIN
+        ${sqlUpsertAgentSessionSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_sessions_search_au AFTER UPDATE OF messages, updated_at ON agent_sessions
+      BEGIN
+        ${sqlUpsertAgentSessionSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_sessions_search_ad AFTER DELETE ON agent_sessions
+      BEGIN
+        DELETE FROM agent_search_docs WHERE doc_kind = 'session' AND doc_id = OLD.id;
+      END`))
+  }
+  if (tableExists(tx, 'agent_conversations')) {
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_conversations_search_ai AFTER INSERT ON agent_conversations
+      BEGIN
+        ${sqlUpsertAgentConversationSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_conversations_search_au AFTER UPDATE OF title, messages, updated_at ON agent_conversations
+      BEGIN
+        ${sqlUpsertAgentConversationSearchDoc('NEW')}
+      END`))
+    tx.run(sql.raw(`CREATE TRIGGER IF NOT EXISTS agent_conversations_search_ad AFTER DELETE ON agent_conversations
+      BEGIN
+        DELETE FROM agent_search_docs WHERE doc_kind = 'conversation' AND doc_id = OLD.id;
+      END`))
+  }
+}
+
+/**
+ * v226: populate `project_search_docs` (and via its `AFTER INSERT` trigger,
+ * `project_search_fts`) from pre-existing snapshots, insights, research
+ * queries, social mentions, and GBP reviews. Idempotent via `INSERT OR IGNORE`.
+ */
+function backfillProjectSearchDocs(tx: MigrationDb): void {
+  if (tableExists(tx, 'query_snapshots') && tableExists(tx, 'runs') && tableExists(tx, 'queries')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO project_search_docs (
+        project_id, doc_kind, doc_id, query_id, query_text, title_text, body_text,
+        cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+      )
+      SELECT
+        r.project_id,
+        'snapshot',
+        qs.id,
+        CASE WHEN NULLIF(TRIM(qs.query_text), '') IS NULL THEN qs.query_id ELSE NULL END,
+        ${sqlSnapshotQueryText('qs.query_text', 'qs.query_id')},
+        '',
+        COALESCE(qs.answer_text, ''),
+        ${sqlJsonStringArrayText('qs.cited_domains')},
+        ${sqlJsonStringArrayText('qs.cited_urls')},
+        ${sqlSnapshotSearchQueriesText('qs.raw_response', 'qs.answer_evidence')},
+        '',
+        '',
+        qs.created_at
+      FROM query_snapshots qs
+      INNER JOIN runs r ON r.id = qs.run_id
+    `))
+  }
+  if (tableExists(tx, 'insights')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO project_search_docs (
+        project_id, doc_kind, doc_id, query_text, title_text, body_text,
+        cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+      )
+      SELECT
+        i.project_id,
+        'insight',
+        i.id,
+        COALESCE(i.query, ''),
+        COALESCE(i.title, ''),
+        '',
+        '',
+        '',
+        '',
+        ${sqlInsightRecommendationText('i.recommendation')},
+        ${sqlInsightCauseText('i.cause')},
+        i.created_at
+      FROM insights i
+    `))
+  }
+  if (tableExists(tx, 'research_run_queries') && tableExists(tx, 'research_runs')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO project_search_docs (
+        project_id, doc_kind, doc_id, query_text, title_text, body_text,
+        cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+      )
+      SELECT
+        rr.project_id,
+        'research',
+        rq.id,
+        COALESCE(rq.query_text, ''),
+        '',
+        COALESCE(rq.answer_text, ''),
+        ${sqlJsonStringArrayText('rq.cited_domains')},
+        '',
+        ${sqlResearchSearchQueriesText('rq.search_queries', 'rq.answer_evidence')},
+        '',
+        '',
+        rq.created_at
+      FROM research_run_queries rq
+      INNER JOIN research_runs rr ON rr.id = rq.research_run_id
+    `))
+  }
+  if (tableExists(tx, 'social_mentions')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO project_search_docs (
+        project_id, doc_kind, doc_id, query_text, title_text, body_text,
+        cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+      )
+      SELECT
+        sm.project_id,
+        'social',
+        sm.id,
+        COALESCE(sm.matched_query, ''),
+        COALESCE(sm.content_title, ''),
+        COALESCE(sm.content_text, ''),
+        ${sqlSocialCommunityText('sm.community', 'sm.hashtags')},
+        ${sqlJsonStringArrayText('sm.linked_urls')},
+        '',
+        '',
+        ${sqlSocialAuthorText('sm.author_handle', 'sm.author_name')},
+        sm.created_at
+      FROM social_mentions sm
+    `))
+  }
+  if (tableExists(tx, 'gbp_reviews')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO project_search_docs (
+        project_id, doc_kind, doc_id, query_text, title_text, body_text,
+        cited_domains, cited_urls, search_queries, recommendation, cause, created_at
+      )
+      SELECT
+        gr.project_id,
+        'review',
+        gr.id,
+        '',
+        COALESCE(gr.reviewer_name, ''),
+        COALESCE(gr.comment, ''),
+        '',
+        '',
+        '',
+        COALESCE(gr.reply_comment, ''),
+        '',
+        gr.update_time
+      FROM gbp_reviews gr
+    `))
+  }
+}
+
+/**
+ * v226: populate admin-only `agent_search_docs` (and `agent_search_fts`) from
+ * pre-existing Aero memory notes, active sessions, and archived conversations.
+ */
+function backfillAgentSearchDocs(tx: MigrationDb): void {
+  if (tableExists(tx, 'agent_memory')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO agent_search_docs (project_id, doc_kind, doc_id, title_text, body_text, updated_at)
+      SELECT project_id, 'memory', id, COALESCE(key, ''), COALESCE(value, ''), updated_at
+      FROM agent_memory
+    `))
+  }
+  if (tableExists(tx, 'agent_sessions')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO agent_search_docs (project_id, doc_kind, doc_id, title_text, body_text, updated_at)
+      SELECT project_id, 'session', id, '', ${sqlAgentMessagesText('messages')}, updated_at
+      FROM agent_sessions
+    `))
+  }
+  if (tableExists(tx, 'agent_conversations')) {
+    tx.run(sql.raw(`
+      INSERT OR IGNORE INTO agent_search_docs (project_id, doc_kind, doc_id, title_text, body_text, updated_at)
+      SELECT project_id, 'conversation', id, COALESCE(title, ''), ${sqlAgentMessagesText('messages')}, updated_at
+      FROM agent_conversations
+    `))
+  }
+}
 
 /** v222: the hourly tables holding a hosted browser agent's hours, counted or judged likely fake. */
 const V222_BROWSER_AGENT_HOURLY_TABLES = ['ai_user_fetch_events_hourly', 'ai_user_fetch_likely_fake_hourly'] as const

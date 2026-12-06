@@ -16192,6 +16192,40 @@ export type ProjectSearchResponseDto = {
         snippet: string;
         dismissed: boolean;
         createdAt: string;
+    } | {
+        kind: 'research';
+        id: string;
+        researchRunId: string;
+        query: string;
+        provider: string;
+        model: string;
+        citationState: 'cited' | 'not-cited' | 'not-measured' | null;
+        matchedField: 'answerText' | 'citedDomains' | 'searchQueries' | 'query';
+        snippet: string;
+        createdAt: string;
+    } | {
+        kind: 'social';
+        id: string;
+        runId: string;
+        platform: 'x' | 'reddit' | 'linkedin';
+        externalUrl: string;
+        authorHandle: string | null;
+        title: string | null;
+        community: string | null;
+        matchedField: 'title' | 'contentText' | 'matchedQuery' | 'linkedUrls' | 'community' | 'author';
+        snippet: string;
+        postedAt: string;
+        createdAt: string;
+    } | {
+        kind: 'review';
+        id: string;
+        locationName: string;
+        origin: 'gbp' | 'places';
+        starRating: number | null;
+        reviewerName: string | null;
+        matchedField: 'comment' | 'reply' | 'reviewer';
+        snippet: string;
+        createdAt: string;
     }>;
 };
 
@@ -37989,20 +38023,24 @@ export type GetApiV1ProjectsByNameSearchData = {
     };
     query: {
         /**
-         * Search term (>= 2 chars).
+         * Search query (>= 2 chars; supports multi-word, stemming, diacritics, and "quoted phrases").
          */
         q: string;
         /**
          * Max combined hits (1-50, default 25).
          */
         limit?: string;
+        /**
+         * Optional comma-separated hit kinds to include: snapshot,insight,research,social,review.
+         */
+        kinds?: string;
     };
     url: '/api/v1/projects/{name}/search';
 };
 
 export type GetApiV1ProjectsByNameSearchErrors = {
     /**
-     * Query string missing or too short.
+     * Query string missing/too short or invalid kind.
      */
     400: ErrorEnvelope;
     /**
@@ -42073,13 +42111,17 @@ export type GetApiV1ProjectsByNameAgentConversationsData = {
     };
     query?: {
         /**
-         * Archived conversations to skip.
+         * Conversations to skip.
          */
         offset?: number;
         /**
-         * Archive page size (1–100, default 50).
+         * Page size (1–100, default 50).
          */
         limit?: number;
+        /**
+         * Optional full-text search query (>= 2 chars) over conversation titles and message text.
+         */
+        q?: string;
     };
     url: '/api/v1/projects/{name}/agent/conversations';
 };
@@ -42407,11 +42449,24 @@ export type GetApiV1ProjectsByNameAgentMemoryData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Optional full-text search query (>= 2 chars) over note keys and values.
+         */
+        q?: string;
+        /**
+         * Optional maximum entries to return (1–100).
+         */
+        limit?: number;
+    };
     url: '/api/v1/projects/{name}/agent/memory';
 };
 
 export type GetApiV1ProjectsByNameAgentMemoryErrors = {
+    /**
+     * Invalid query parameter.
+     */
+    400: ErrorEnvelope;
     /**
      * Project not found.
      */
