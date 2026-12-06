@@ -5860,9 +5860,9 @@ function sqlJsonStringArrayText(expr: string): string {
 
 function sqlSnapshotSearchQueriesText(rawExpr: string, evidenceExpr: string): string {
   return `CASE
-    WHEN json_valid(${rawExpr}) AND json_type(${rawExpr}, '$.searchQueries') = 'array' AND json_array_length(${rawExpr}, '$.searchQueries') > 0
+    WHEN json_valid(${rawExpr}) AND json_type(${rawExpr}) = 'object' AND json_type(${rawExpr}, '$.searchQueries') = 'array' AND json_array_length(${rawExpr}, '$.searchQueries') > 0
       THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${rawExpr}, '$.searchQueries') WHERE type = 'text'), '')
-    WHEN json_valid(${evidenceExpr}) AND json_type(${evidenceExpr}, '$.searchQueries') = 'array'
+    WHEN json_valid(${evidenceExpr}) AND json_type(${evidenceExpr}) = 'object' AND json_type(${evidenceExpr}, '$.searchQueries') = 'array'
       THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${evidenceExpr}, '$.searchQueries') WHERE type = 'text'), '')
     ELSE ''
   END`
@@ -5872,7 +5872,7 @@ function sqlResearchSearchQueriesText(searchQueriesExpr: string, evidenceExpr: s
   return `CASE
     WHEN json_valid(${searchQueriesExpr}) AND json_type(${searchQueriesExpr}) = 'array' AND json_array_length(${searchQueriesExpr}) > 0
       THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${searchQueriesExpr}) WHERE type = 'text'), '')
-    WHEN json_valid(${evidenceExpr}) AND json_type(${evidenceExpr}, '$.searchQueries') = 'array'
+    WHEN json_valid(${evidenceExpr}) AND json_type(${evidenceExpr}) = 'object' AND json_type(${evidenceExpr}, '$.searchQueries') = 'array'
       THEN COALESCE((SELECT group_concat(value, ', ') FROM json_each(${evidenceExpr}, '$.searchQueries') WHERE type = 'text'), '')
     ELSE ''
   END`
@@ -5894,24 +5894,45 @@ function sqlSocialAuthorText(handleExpr: string, nameExpr: string): string {
 }
 
 function sqlAgentMessagesText(messagesExpr: string): string {
+  // Guard every `json_extract` / `json_type` / `json_each` on nested elements
+  // inside `CASE WHEN <alias>.type = 'object'` (never a `WHERE` predicate that
+  // SQLite's planner could reorder). Legacy transcripts can store plain strings
+  // or non-object scalars in `messages` or `content` arrays; passing a plain
+  // string `value` from `json_each` into `json_extract` throws `malformed JSON`.
   return `CASE
     WHEN json_valid(${messagesExpr}) AND json_type(${messagesExpr}) = 'array'
       THEN COALESCE((
         SELECT group_concat(
           NULLIF(TRIM(CASE
-            WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content')
-            WHEN json_type(m.value, '$.content') = 'array' THEN COALESCE((
-              SELECT group_concat(json_extract(b.value, '$.text'), ' ')
-              FROM json_each(m.value, '$.content') AS b
-              WHERE json_extract(b.value, '$.type') = 'text'
-                AND json_type(b.value, '$.text') = 'text'
-            ), '')
+            WHEN m.type = 'text' THEN m.value
+            WHEN m.type = 'object' THEN CASE
+              WHEN json_extract(m.value, '$.role') IN ('user', 'assistant') THEN CASE
+                WHEN json_type(m.value, '$.content') = 'text' THEN json_extract(m.value, '$.content')
+                WHEN json_type(m.value, '$.content') = 'array' THEN COALESCE((
+                  SELECT group_concat(
+                    NULLIF(TRIM(CASE
+                      WHEN b.type = 'text' THEN b.value
+                      WHEN b.type = 'object' THEN CASE
+                        WHEN json_extract(b.value, '$.type') = 'text'
+                          AND json_type(b.value, '$.text') = 'text'
+                          THEN json_extract(b.value, '$.text')
+                        ELSE ''
+                      END
+                      ELSE ''
+                    END), ''),
+                    ' '
+                  )
+                  FROM json_each(m.value, '$.content') AS b
+                ), '')
+                ELSE ''
+              END
+              ELSE ''
+            END
             ELSE ''
           END), ''),
           ' '
         )
         FROM json_each(${messagesExpr}) AS m
-        WHERE json_extract(m.value, '$.role') IN ('user', 'assistant')
       ), '')
     ELSE ''
   END`
@@ -5925,9 +5946,9 @@ function sqlInsightRecommendationText(expr: string): string {
   return `CASE
     WHEN json_valid(${expr}) AND json_type(${expr}) = 'object'
       THEN TRIM(
-        COALESCE(json_extract(${expr}, '$.action'), '') ||
-        CASE WHEN COALESCE(json_extract(${expr}, '$.target'), '') <> '' THEN ' ' || json_extract(${expr}, '$.target') ELSE '' END ||
-        CASE WHEN COALESCE(json_extract(${expr}, '$.reason'), '') <> '' THEN ' ' || json_extract(${expr}, '$.reason') ELSE '' END
+        CASE WHEN json_type(${expr}, '$.action') = 'text' THEN json_extract(${expr}, '$.action') ELSE '' END ||
+        CASE WHEN json_type(${expr}, '$.target') = 'text' AND json_extract(${expr}, '$.target') <> '' THEN ' ' || json_extract(${expr}, '$.target') ELSE '' END ||
+        CASE WHEN json_type(${expr}, '$.reason') = 'text' AND json_extract(${expr}, '$.reason') <> '' THEN ' ' || json_extract(${expr}, '$.reason') ELSE '' END
       )
     ELSE COALESCE(${expr}, '')
   END`
@@ -5937,9 +5958,9 @@ function sqlInsightCauseText(expr: string): string {
   return `CASE
     WHEN json_valid(${expr}) AND json_type(${expr}) = 'object'
       THEN TRIM(
-        COALESCE(json_extract(${expr}, '$.cause'), '') ||
-        CASE WHEN COALESCE(json_extract(${expr}, '$.competitorDomain'), '') <> '' THEN ' ' || json_extract(${expr}, '$.competitorDomain') ELSE '' END ||
-        CASE WHEN COALESCE(json_extract(${expr}, '$.details'), '') <> '' THEN ' ' || json_extract(${expr}, '$.details') ELSE '' END
+        CASE WHEN json_type(${expr}, '$.cause') = 'text' THEN json_extract(${expr}, '$.cause') ELSE '' END ||
+        CASE WHEN json_type(${expr}, '$.competitorDomain') = 'text' AND json_extract(${expr}, '$.competitorDomain') <> '' THEN ' ' || json_extract(${expr}, '$.competitorDomain') ELSE '' END ||
+        CASE WHEN json_type(${expr}, '$.details') = 'text' AND json_extract(${expr}, '$.details') <> '' THEN ' ' || json_extract(${expr}, '$.details') ELSE '' END
       )
     ELSE COALESCE(${expr}, '')
   END`

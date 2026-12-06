@@ -425,4 +425,75 @@ describe('migration 226: project-search-fts', () => {
     expect(searchProjectIndex(db, 'p-a', 'payback', { limit: 10 }).matches).toHaveLength(0)
     expect(searchAgentIndex(db, 'p-a', 'payback', { kinds: ['memory', 'session', 'conversation'], limit: 10 }).matches).toHaveLength(0)
   })
+
+  it('migrates and triggers cleanly when valid JSON transcripts contain legacy string elements or non-object scalars', () => {
+    const { db } = tempDb('canonry-fts-legacy-transcripts-')
+    migrate(db, MIGRATION_VERSIONS.filter(mv => mv.version < 226))
+
+    insertLegacyRow(db, 'projects', {
+      id: 'p-legacy',
+      name: 'legacy',
+      display_name: 'Legacy',
+      canonical_domain: 'legacy.example',
+      country: 'US',
+      language: 'en',
+      created_at: NOW,
+      updated_at: NOW,
+    })
+    // Valid JSON array holding legacy plain strings, numbers, nulls, nested arrays,
+    // mixed content block arrays, and toolResult blobs.
+    insertLegacyRow(db, 'agent_sessions', {
+      id: 'sess-legacy-strings',
+      project_id: 'p-legacy',
+      system_prompt: 'sys',
+      model_provider: 'openai',
+      model_id: 'gpt-5',
+      messages: [
+        'legacy plain transcript entry about solar rebates',
+        42,
+        null,
+        [],
+        { role: 'user', content: ['plain content block entry', 99, null, { type: 'text', text: 'structured user follow-up' }] },
+        { role: 'toolResult', content: [{ type: 'text', text: 'hidden-tool-secret' }] },
+      ],
+      follow_up_queue: [],
+      created_at: NOW,
+      updated_at: NOW,
+    })
+    // Valid JSON scalar string in messages column (non-array).
+    insertLegacyRow(db, 'agent_conversations', {
+      id: 'conv-legacy-scalar',
+      project_id: 'p-legacy',
+      title: 'Legacy scalar transcript',
+      system_prompt: 'sys',
+      model_provider: 'openai',
+      model_id: 'gpt-5',
+      messages: '"plain-json-scalar-transcript"',
+      follow_up_queue: [],
+      created_at: NOW,
+      updated_at: NOW,
+    })
+
+    // Upgrading through v226 must not abort with `malformed JSON`.
+    migrate(db)
+    assertFtsIntegrity(db)
+
+    expect(searchAgentIndex(db, 'p-legacy', 'solar rebates', { kinds: ['session', 'conversation'], limit: 10 }).matches.map(m => m.docId))
+      .toEqual(['sess-legacy-strings'])
+    expect(searchAgentIndex(db, 'p-legacy', 'plain content block', { kinds: ['session', 'conversation'], limit: 10 }).matches.map(m => m.docId))
+      .toEqual(['sess-legacy-strings'])
+    expect(searchAgentIndex(db, 'p-legacy', 'structured user', { kinds: ['session', 'conversation'], limit: 10 }).matches.map(m => m.docId))
+      .toEqual(['sess-legacy-strings'])
+    expect(searchAgentIndex(db, 'p-legacy', 'hidden-tool-secret', { kinds: ['session', 'conversation'], limit: 10 }).matches)
+      .toHaveLength(0)
+
+    // Live AFTER UPDATE trigger also tolerates legacy string elements cleanly.
+    db.update(agentSessions).set({
+      messages: JSON.stringify(['updated legacy geothermal transcript', 7, { role: 'assistant', content: ['geothermal checklist'] }]),
+      updatedAt: '2026-06-02T00:00:00.000Z',
+    }).where(eq(agentSessions.id, 'sess-legacy-strings')).run()
+    assertFtsIntegrity(db)
+    expect(searchAgentIndex(db, 'p-legacy', 'geothermal checklist', { kinds: ['session', 'conversation'], limit: 10 }).matches.map(m => m.docId))
+      .toEqual(['sess-legacy-strings'])
+  })
 })

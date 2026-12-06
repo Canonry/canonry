@@ -1,4 +1,4 @@
-import { eq, and, desc, inArray } from 'drizzle-orm'
+import { eq, and, desc, getTableColumns, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   bingCoverageSnapshots,
@@ -22,10 +22,14 @@ import {
   socialMentions,
 } from '@canonry/canonry-db'
 import { SentimentService, type SentimentServiceOptions } from './sentiment-service.js'
-import { buildMentionShareInputs } from './mention-share-inputs.js'
+import { buildMentionShareInputs, projectQueryClassifier } from './mention-share-inputs.js'
 import {
+  ALL_SEARCH_HIT_KINDS,
   CitationStates,
+  DEFAULT_SEARCH_HIT_KINDS,
   isCitationStateMeasured,
+  ProjectSearchTargetCitationStates,
+  queryClassSchema,
   readCitationState,
   competitorAutoAliasNames,
   formatPercent,
@@ -38,6 +42,7 @@ import {
   RunTriggers,
   SearchHitKinds,
   searchHitKindSchema,
+  type QueryClass,
   type SearchHitKind,
   type AttentionItemDto,
   type CitationState,
@@ -58,6 +63,7 @@ import {
   type SuggestedQueriesSummaryDto,
   type ProjectSearchHitDto,
   type ProjectSearchResponseDto,
+  type ProjectSearchTargetAttributionDto,
   type RunDetailDto,
   type RunHistoryPointDto,
   type ScoreSummaryDto,
@@ -97,7 +103,11 @@ import {
   mergeGscQueryTotalsWithFallback, readGscQueryDailyFallbackRows, readGscQueryDailyRows,
   readLatestGscDataDate, resolveGscWindowDays,
 } from './gsc-totals.js'
-import { withoutRepeatedPlacesReviews } from './google.js'
+import { createPlacesReviewFilter } from './google.js'
+import { activeMeasurementPlan } from './measurement-overview.js'
+import { createSnapshotPlanAttributor, type SnapshotPlanAttributionResult } from './measurement-report-adapter.js'
+
+const { rawResponse: _searchSnapshotRawResponseCol, ...searchSnapshotBaseColumns } = getTableColumns(querySnapshots)
 
 const TOP_INSIGHT_LIMIT = 5
 const SEARCH_HIT_HARD_LIMIT = 50
@@ -433,225 +443,337 @@ export async function compositeRoutes(app: FastifyInstance, options: {
   // evidence (snapshots, insights, research, social mentions, GBP reviews),
   // ranked by weighted BM25 relevance so agents can answer "find anything
   // mentioning X" in one call instead of paginating.
+  //
+  // Compatibility: when `kinds` is omitted, searches only `snapshot` and
+  // `insight` so existing clients never receive unfamiliar hit kinds. New
+  // clients opt into `research`, `social`, and `review` via `kinds=all` or an
+  // explicit comma-separated list.
   app.get<{
     Params: { name: string }
-    Querystring: { q?: string; limit?: string; kinds?: string }
+    Querystring: Record<string, unknown>
   }>('/projects/:name/search', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
-    const rawQuery = (request.query.q ?? '').trim()
+    const rawQuery = (singleQueryString(request.query.q, 'q') ?? '').trim()
     if (rawQuery.length < 2) {
       throw validationError('"q" must be at least 2 characters')
     }
-    const limit = clampSearchLimit(request.query.limit)
-    const kinds = parseSearchKinds(request.query.kinds)
-    // When GBP reviews are eligible, fetch a small buffer so dropping repeated
-    // Places copies (already covered by Business Profile v4) still fills `limit`.
-    const includesReviews = kinds === undefined || kinds.includes(SearchHitKinds.review)
-    const fetchLimit = includesReviews ? Math.min(limit + 10, SEARCH_HIT_HARD_LIMIT + 10) : limit
-    const { matches, truncated: indexTruncated } = searchProjectIndex(app.db, project.id, rawQuery, {
-      limit: fetchLimit,
-      kinds,
+    const limit = clampSearchLimit(singleQueryString(request.query.limit, 'limit'))
+    const requestedKinds = parseSearchKinds(singleQueryString(request.query.kinds, 'kinds'))
+    const targetKey = parseOptionalFilterString(request.query.targetKey, 'targetKey')
+    const marketKey = parseOptionalFilterString(request.query.marketKey, 'marketKey')
+    const providerFilter = parseOptionalFilterString(request.query.provider, 'provider')?.toLocaleLowerCase('en')
+    const queryClassFilter = parseSearchQueryClass(singleQueryString(request.query.queryClass, 'queryClass'))
+
+    const hasActiveV2Plan = queryClassFilter !== undefined
+      && activeMeasurementPlan(app.db, project.id)?.plan.schemaVersion === 2
+    const textClassifier = queryClassFilter !== undefined ? projectQueryClassifier(project) : null
+    if (queryClassFilter !== undefined && !hasActiveV2Plan && !textClassifier) {
+      throw validationError(`Query class "${queryClassFilter}" needs a brand name or alias on this project. Add one, or omit queryClass.`)
+    }
+
+    // Narrow FTS5 doc kinds to those that can possibly satisfy active scope filters.
+    const effectiveKinds = requestedKinds.filter(kind => {
+      if (targetKey !== undefined || marketKey !== undefined) {
+        return kind === SearchHitKinds.snapshot || kind === SearchHitKinds.research
+      }
+      if (providerFilter !== undefined || queryClassFilter !== undefined) {
+        return kind === SearchHitKinds.snapshot || kind === SearchHitKinds.insight || kind === SearchHitKinds.research
+      }
+      return true
     })
 
-    const snapshotIds = matches.filter(m => m.docKind === SearchHitKinds.snapshot).map(m => m.docId)
-    const insightIds = matches.filter(m => m.docKind === SearchHitKinds.insight).map(m => m.docId)
-    const researchIds = matches.filter(m => m.docKind === SearchHitKinds.research).map(m => m.docId)
-    const socialIds = matches.filter(m => m.docKind === SearchHitKinds.social).map(m => m.docId)
-    const reviewIds = matches.filter(m => m.docKind === SearchHitKinds.review).map(m => m.docId)
+    if (effectiveKinds.length === 0) {
+      const empty: ProjectSearchResponseDto = { query: rawQuery, totalHits: 0, truncated: false, hits: [] }
+      return reply.send(empty)
+    }
 
-    const snapshotsById = new Map(
-      snapshotIds.length === 0
+    const filterPlacesReviews = createPlacesReviewFilter(app.db, project.id)
+    const attributeSnapshots = createSnapshotPlanAttributor(app.db, project.id)
+    const batchSize = Math.max(limit * 2, 50)
+    const hydrated: ProjectSearchHitDto[] = []
+    let offset = 0
+    let exhausted = false
+
+    while (hydrated.length <= limit && !exhausted) {
+      const page = searchProjectIndex(app.db, project.id, rawQuery, {
+        limit: batchSize,
+        offset,
+        kinds: effectiveKinds,
+      })
+      if (page.matches.length === 0) break
+
+      const snapshotIds = page.matches.filter(m => m.docKind === SearchHitKinds.snapshot).map(m => m.docId)
+      const insightIds = page.matches.filter(m => m.docKind === SearchHitKinds.insight).map(m => m.docId)
+      const researchIds = page.matches.filter(m => m.docKind === SearchHitKinds.research).map(m => m.docId)
+      const socialIds = page.matches.filter(m => m.docKind === SearchHitKinds.social).map(m => m.docId)
+      const reviewIds = page.matches.filter(m => m.docKind === SearchHitKinds.review).map(m => m.docId)
+
+      const snapshotRows = snapshotIds.length === 0
         ? []
         : app.db
             .select({
-              id: querySnapshots.id,
-              runId: querySnapshots.runId,
-              queryText: querySnapshots.queryText,
+              ...searchSnapshotBaseColumns,
+              rawResponse: sql<string | null>`case when ${querySnapshots.citedUrls} is null and ${querySnapshots.captureStatus} is null then ${querySnapshots.rawResponse} else null end`,
               trackedQuery: queries.query,
-              provider: querySnapshots.provider,
-              model: querySnapshots.model,
-              citationState: querySnapshots.citationState,
-              retrievalStatus: querySnapshots.retrievalStatus,
-              createdAt: querySnapshots.createdAt,
             })
             .from(querySnapshots)
             .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
             .where(inArray(querySnapshots.id, snapshotIds))
             .all()
-            .map(row => [row.id, row] as const),
-    )
+      const snapshotsById = new Map(snapshotRows.map(row => [row.id, row] as const))
+      const planAttributionBySnapshotId: Map<string, SnapshotPlanAttributionResult> = snapshotRows.length === 0
+        ? new Map<string, SnapshotPlanAttributionResult>()
+        : attributeSnapshots(snapshotRows)
 
-    const insightsById = new Map(
-      insightIds.length === 0
+      const insightsById = new Map(
+        insightIds.length === 0
+          ? []
+          : app.db
+              .select({
+                id: insights.id,
+                runId: insights.runId,
+                type: insights.type,
+                severity: insights.severity,
+                title: insights.title,
+                query: insights.query,
+                provider: insights.provider,
+                dismissed: insights.dismissed,
+                createdAt: insights.createdAt,
+              })
+              .from(insights)
+              .where(inArray(insights.id, insightIds))
+              .all()
+              .map(row => [row.id, row] as const),
+      )
+
+      const researchById = new Map(
+        researchIds.length === 0
+          ? []
+          : app.db
+              .select({
+                id: researchRunQueries.id,
+                researchRunId: researchRunQueries.researchRunId,
+                queryText: researchRunQueries.queryText,
+                queryClass: researchRunQueries.queryClass,
+                provider: researchRuns.provider,
+                scope: researchRuns.scope,
+                resolvedModel: researchRunQueries.resolvedModel,
+                citationState: researchRunQueries.citationState,
+                createdAt: researchRunQueries.createdAt,
+              })
+              .from(researchRunQueries)
+              .innerJoin(researchRuns, eq(researchRunQueries.researchRunId, researchRuns.id))
+              .where(inArray(researchRunQueries.id, researchIds))
+              .all()
+              .map(row => [row.id, row] as const),
+      )
+
+      const socialById = new Map(
+        socialIds.length === 0
+          ? []
+          : app.db
+              .select({
+                id: socialMentions.id,
+                runId: socialMentions.runId,
+                platform: socialMentions.platform,
+                externalUrl: socialMentions.externalUrl,
+                authorHandle: socialMentions.authorHandle,
+                contentTitle: socialMentions.contentTitle,
+                community: socialMentions.community,
+                postedAt: socialMentions.postedAt,
+                createdAt: socialMentions.createdAt,
+              })
+              .from(socialMentions)
+              .where(inArray(socialMentions.id, socialIds))
+              .all()
+              .map(row => [row.id, row] as const),
+      )
+
+      const reviewRows = reviewIds.length === 0
         ? []
-        : app.db
-            .select({
-              id: insights.id,
-              runId: insights.runId,
-              type: insights.type,
-              severity: insights.severity,
-              title: insights.title,
-              query: insights.query,
-              provider: insights.provider,
-              dismissed: insights.dismissed,
-              createdAt: insights.createdAt,
-            })
-            .from(insights)
-            .where(inArray(insights.id, insightIds))
-            .all()
-            .map(row => [row.id, row] as const),
-    )
+        : filterPlacesReviews(
+            app.db
+              .select({
+                id: gbpReviews.id,
+                locationName: gbpReviews.locationName,
+                origin: gbpReviews.origin,
+                starRating: gbpReviews.starRating,
+                reviewerName: gbpReviews.reviewerName,
+                createTime: gbpReviews.createTime,
+                updateTime: gbpReviews.updateTime,
+              })
+              .from(gbpReviews)
+              .where(inArray(gbpReviews.id, reviewIds))
+              .all(),
+          )
+      const reviewsById = new Map(reviewRows.map(row => [row.id, row] as const))
 
-    const researchById = new Map(
-      researchIds.length === 0
-        ? []
-        : app.db
-            .select({
-              id: researchRunQueries.id,
-              researchRunId: researchRunQueries.researchRunId,
-              queryText: researchRunQueries.queryText,
-              provider: researchRuns.provider,
-              resolvedModel: researchRunQueries.resolvedModel,
-              citationState: researchRunQueries.citationState,
-              createdAt: researchRunQueries.createdAt,
-            })
-            .from(researchRunQueries)
-            .innerJoin(researchRuns, eq(researchRunQueries.researchRunId, researchRuns.id))
-            .where(inArray(researchRunQueries.id, researchIds))
-            .all()
-            .map(row => [row.id, row] as const),
-    )
+      // Preserve the FTS5 BM25 relevance order returned by `searchProjectIndex`.
+      for (const match of page.matches) {
+        if (hydrated.length > limit) break
 
-    const socialById = new Map(
-      socialIds.length === 0
-        ? []
-        : app.db
-            .select({
-              id: socialMentions.id,
-              runId: socialMentions.runId,
-              platform: socialMentions.platform,
-              externalUrl: socialMentions.externalUrl,
-              authorHandle: socialMentions.authorHandle,
-              contentTitle: socialMentions.contentTitle,
-              community: socialMentions.community,
-              postedAt: socialMentions.postedAt,
-              createdAt: socialMentions.createdAt,
-            })
-            .from(socialMentions)
-            .where(inArray(socialMentions.id, socialIds))
-            .all()
-            .map(row => [row.id, row] as const),
-    )
+        if (match.docKind === SearchHitKinds.snapshot) {
+          const row = snapshotsById.get(match.docId)
+          if (!row) continue
+          if (providerFilter !== undefined && row.provider.trim().toLocaleLowerCase('en') !== providerFilter) continue
+          const queryText = row.queryText?.trim() || row.trackedQuery || ''
+          const fallbackCitationState = readCitationState(row)
+          const planAttr = planAttributionBySnapshotId.get(row.id)
 
-    const reviewRows = reviewIds.length === 0
-      ? []
-      : withoutRepeatedPlacesReviews(
-          app.db,
-          project.id,
-          app.db
-            .select({
-              id: gbpReviews.id,
-              locationName: gbpReviews.locationName,
-              origin: gbpReviews.origin,
-              starRating: gbpReviews.starRating,
-              reviewerName: gbpReviews.reviewerName,
-              createTime: gbpReviews.createTime,
-              updateTime: gbpReviews.updateTime,
+          if (planAttr?.kind === 'excluded') {
+            if (targetKey !== undefined || marketKey !== undefined || queryClassFilter !== undefined) continue
+            hydrated.push({
+              kind: SearchHitKinds.snapshot,
+              id: row.id,
+              runId: row.runId,
+              query: queryText,
+              provider: row.provider,
+              model: row.model,
+              citationState: fallbackCitationState,
+              matchedField: match.matchedField,
+              snippet: match.snippet,
+              createdAt: row.createdAt,
             })
-            .from(gbpReviews)
-            .where(inArray(gbpReviews.id, reviewIds))
-            .all(),
-        )
-    const reviewsById = new Map(reviewRows.map(row => [row.id, row] as const))
+            continue
+          }
 
-    // Preserve the FTS5 BM25 relevance order returned by `searchProjectIndex`.
-    const hydrated: ProjectSearchHitDto[] = []
-    for (const match of matches) {
-      if (match.docKind === SearchHitKinds.snapshot) {
-        const row = snapshotsById.get(match.docId)
-        if (!row) continue
-        hydrated.push({
-          kind: SearchHitKinds.snapshot,
-          id: row.id,
-          runId: row.runId,
-          query: row.queryText?.trim() || row.trackedQuery || '',
-          provider: row.provider,
-          model: row.model,
-          citationState: readCitationState(row),
-          matchedField: match.matchedField,
-          snippet: match.snippet,
-          createdAt: row.createdAt,
-        })
-      } else if (match.docKind === SearchHitKinds.insight) {
-        const row = insightsById.get(match.docId)
-        if (!row) continue
-        hydrated.push({
-          kind: SearchHitKinds.insight,
-          id: row.id,
-          runId: row.runId ?? null,
-          type: row.type as InsightDto['type'],
-          severity: row.severity as InsightDto['severity'],
-          title: row.title,
-          query: row.query,
-          provider: row.provider,
-          matchedField: match.matchedField,
-          snippet: match.snippet,
-          dismissed: row.dismissed,
-          createdAt: row.createdAt,
-        })
-      } else if (match.docKind === SearchHitKinds.research) {
-        const row = researchById.get(match.docId)
-        if (!row) continue
-        hydrated.push({
-          kind: SearchHitKinds.research,
-          id: row.id,
-          researchRunId: row.researchRunId,
-          query: row.queryText,
-          provider: row.provider,
-          model: row.resolvedModel,
-          citationState: row.citationState
-            ? readCitationState({ provider: row.provider, citationState: row.citationState as CitationState })
-            : null,
-          matchedField: match.matchedField,
-          snippet: match.snippet,
-          createdAt: row.createdAt,
-        })
-      } else if (match.docKind === SearchHitKinds.social) {
-        const row = socialById.get(match.docId)
-        if (!row) continue
-        hydrated.push({
-          kind: SearchHitKinds.social,
-          id: row.id,
-          runId: row.runId,
-          platform: row.platform,
-          externalUrl: row.externalUrl,
-          authorHandle: row.authorHandle,
-          title: row.contentTitle,
-          community: row.community,
-          matchedField: match.matchedField,
-          snippet: match.snippet,
-          postedAt: row.postedAt,
-          createdAt: row.createdAt,
-        })
-      } else {
-        const row = reviewsById.get(match.docId)
-        if (!row) continue
-        hydrated.push({
-          kind: SearchHitKinds.review,
-          id: row.id,
-          locationName: row.locationName,
-          origin: row.origin,
-          starRating: row.starRating,
-          reviewerName: row.reviewerName,
-          matchedField: match.matchedField,
-          snippet: match.snippet,
-          createdAt: row.updateTime,
-        })
+          if (planAttr?.kind === 'attributed') {
+            let scopedTargets = planAttr.measurement.targets
+            if (targetKey !== undefined) {
+              scopedTargets = scopedTargets.filter(target => target.targetKey === targetKey)
+            }
+            if (marketKey !== undefined) {
+              scopedTargets = scopedTargets.filter(target => target.marketKeys.includes(marketKey))
+            }
+            if (queryClassFilter !== undefined) {
+              scopedTargets = scopedTargets.filter(target => target.queryClass === queryClassFilter)
+            }
+            if ((targetKey !== undefined || marketKey !== undefined || queryClassFilter !== undefined) && scopedTargets.length === 0) {
+              continue
+            }
+            const citationState = resolveAttributedSnapshotCitationState(scopedTargets, fallbackCitationState)
+            hydrated.push({
+              kind: SearchHitKinds.snapshot,
+              id: row.id,
+              runId: row.runId,
+              query: queryText,
+              provider: row.provider,
+              model: row.model,
+              citationState,
+              measurement: {
+                revision: planAttr.measurement.revision,
+                executionId: planAttr.measurement.executionId,
+                targets: scopedTargets,
+              },
+              matchedField: match.matchedField,
+              snippet: match.snippet,
+              createdAt: row.createdAt,
+            })
+            continue
+          }
+
+          // Simple / non-plan snapshot.
+          if (targetKey !== undefined || marketKey !== undefined) continue
+          if (queryClassFilter !== undefined) {
+            if (!textClassifier || !queryText || textClassifier(queryText) !== queryClassFilter) continue
+          }
+          hydrated.push({
+            kind: SearchHitKinds.snapshot,
+            id: row.id,
+            runId: row.runId,
+            query: queryText,
+            provider: row.provider,
+            model: row.model,
+            citationState: fallbackCitationState,
+            matchedField: match.matchedField,
+            snippet: match.snippet,
+            createdAt: row.createdAt,
+          })
+        } else if (match.docKind === SearchHitKinds.insight) {
+          const row = insightsById.get(match.docId)
+          if (!row) continue
+          if (providerFilter !== undefined && row.provider.trim().toLocaleLowerCase('en') !== providerFilter) continue
+          if (queryClassFilter !== undefined) {
+            if (!textClassifier || !row.query.trim() || textClassifier(row.query) !== queryClassFilter) continue
+          }
+          hydrated.push({
+            kind: SearchHitKinds.insight,
+            id: row.id,
+            runId: row.runId ?? null,
+            type: row.type as InsightDto['type'],
+            severity: row.severity as InsightDto['severity'],
+            title: row.title,
+            query: row.query,
+            provider: row.provider,
+            matchedField: match.matchedField,
+            snippet: match.snippet,
+            dismissed: row.dismissed,
+            createdAt: row.createdAt,
+          })
+        } else if (match.docKind === SearchHitKinds.research) {
+          const row = researchById.get(match.docId)
+          if (!row) continue
+          if (providerFilter !== undefined && row.provider.trim().toLocaleLowerCase('en') !== providerFilter) continue
+          if (targetKey !== undefined && (row.scope?.kind !== 'property' || row.scope.key !== targetKey)) continue
+          if (marketKey !== undefined && (row.scope?.kind !== 'market' || row.scope.key !== marketKey)) continue
+          if (queryClassFilter !== undefined) {
+            const effectiveClass = row.queryClass ?? (textClassifier && row.queryText.trim() ? textClassifier(row.queryText) : null)
+            if (effectiveClass !== queryClassFilter) continue
+          }
+          hydrated.push({
+            kind: SearchHitKinds.research,
+            id: row.id,
+            researchRunId: row.researchRunId,
+            query: row.queryText,
+            provider: row.provider,
+            model: row.resolvedModel,
+            citationState: row.citationState
+              ? readCitationState({ provider: row.provider, citationState: row.citationState as CitationState })
+              : null,
+            matchedField: match.matchedField,
+            snippet: match.snippet,
+            createdAt: row.createdAt,
+          })
+        } else if (match.docKind === SearchHitKinds.social) {
+          const row = socialById.get(match.docId)
+          if (!row) continue
+          hydrated.push({
+            kind: SearchHitKinds.social,
+            id: row.id,
+            runId: row.runId,
+            platform: row.platform,
+            externalUrl: row.externalUrl,
+            authorHandle: row.authorHandle,
+            title: row.contentTitle,
+            community: row.community,
+            matchedField: match.matchedField,
+            snippet: match.snippet,
+            postedAt: row.postedAt,
+            createdAt: row.createdAt,
+          })
+        } else {
+          const row = reviewsById.get(match.docId)
+          if (!row) continue
+          hydrated.push({
+            kind: SearchHitKinds.review,
+            id: row.id,
+            locationName: row.locationName,
+            origin: row.origin,
+            starRating: row.starRating,
+            reviewerName: row.reviewerName,
+            matchedField: match.matchedField,
+            snippet: match.snippet,
+            createdAt: row.updateTime,
+          })
+        }
       }
+
+      offset += page.matches.length
+      if (!page.truncated) exhausted = true
     }
 
-    const truncated = hydrated.length > limit || indexTruncated
-    const hits = hydrated.length > limit ? hydrated.slice(0, limit) : hydrated
+    const truncated = hydrated.length > limit
+    const hits = truncated ? hydrated.slice(0, limit) : hydrated
 
     const response: ProjectSearchResponseDto = {
       query: rawQuery,
@@ -693,18 +815,67 @@ function clampSearchLimit(raw: string | undefined): number {
   return parsed
 }
 
-function parseSearchKinds(raw: string | undefined): SearchHitKind[] | undefined {
+function singleQueryString(raw: unknown, name: string): string | undefined {
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'string') {
+    throw validationError(`"${name}" must be specified at most once`)
+  }
+  return raw
+}
+
+function parseOptionalFilterString(raw: unknown, name: string): string | undefined {
+  const value = singleQueryString(raw, name)
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function parseSearchQueryClass(raw: string | undefined): QueryClass | undefined {
   if (raw === undefined) return undefined
   const trimmed = raw.trim()
   if (!trimmed) return undefined
+  const parsed = queryClassSchema.safeParse(trimmed)
+  if (!parsed.success) {
+    throw validationError(`Invalid queryClass "${trimmed}". Valid values: ${queryClassSchema.options.join(', ')}`)
+  }
+  return parsed.data
+}
+
+function resolveAttributedSnapshotCitationState(
+  targets: readonly ProjectSearchTargetAttributionDto[],
+  fallback: CitationState,
+): CitationState {
+  if (targets.length === 0) return fallback
+  if (targets.every(t => t.citationState === ProjectSearchTargetCitationStates['not-measured'])) {
+    return CitationStates['not-measured']
+  }
+  if (targets.some(t => t.citationState === ProjectSearchTargetCitationStates.cited)) {
+    return CitationStates.cited
+  }
+  return CitationStates['not-cited']
+}
+
+function parseSearchKinds(raw: string | undefined): readonly SearchHitKind[] {
+  if (raw === undefined) return DEFAULT_SEARCH_HIT_KINDS
+  const trimmed = raw.trim()
+  if (!trimmed) return DEFAULT_SEARCH_HIT_KINDS
   const kinds: SearchHitKind[] = []
   const seen = new Set<SearchHitKind>()
   for (const part of trimmed.split(',')) {
     const token = part.trim()
     if (!token) continue
+    if (token === 'all') {
+      for (const kind of ALL_SEARCH_HIT_KINDS) {
+        if (!seen.has(kind)) {
+          seen.add(kind)
+          kinds.push(kind)
+        }
+      }
+      continue
+    }
     const parsed = searchHitKindSchema.safeParse(token)
     if (!parsed.success) {
-      throw validationError(`Invalid search kind "${token}". Valid kinds: ${searchHitKindSchema.options.join(', ')}`)
+      throw validationError(`Invalid search kind "${token}". Valid kinds: ${searchHitKindSchema.options.join(', ')}, all`)
     }
     if (!seen.has(parsed.data)) {
       seen.add(parsed.data)
@@ -712,7 +883,7 @@ function parseSearchKinds(raw: string | undefined): SearchHitKind[] | undefined 
     }
   }
   if (kinds.length === 0) {
-    throw validationError(`"kinds" must name at least one valid kind: ${searchHitKindSchema.options.join(', ')}`)
+    throw validationError(`"kinds" must name at least one valid kind: ${searchHitKindSchema.options.join(', ')}, all`)
   }
   return kinds
 }

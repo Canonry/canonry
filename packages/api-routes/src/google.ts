@@ -3002,32 +3002,53 @@ function parseReviewNegativeFlag(value: string | undefined): boolean {
  * does, a Places row is left out only when it repeats a stored v4 review, so
  * one review never counts twice.
  */
+/**
+ * Reusable per-project Places review dedup filter. Loads coverage + v4 copy
+ * identities lazily on the first Places review seen so callers batching over
+ * multiple candidate windows pay at most one lookup per request.
+ */
+export function createPlacesReviewFilter(
+  db: DatabaseClient,
+  projectId: string,
+): <T extends { locationName: string; origin: string; reviewerName: string | null; createTime: string | null }>(rows: T[]) => T[] {
+  let state: { covered: Set<string>; v4Copies: Set<string> } | null = null
+  const load = () => {
+    if (state !== null) return state
+    const v4Locations = new Set(db.select({ locationName: gbpReviewRatings.locationName }).from(gbpReviewRatings)
+      .where(and(eq(gbpReviewRatings.projectId, projectId), eq(gbpReviewRatings.origin, 'gbp')))
+      .all()
+      .map((row) => row.locationName))
+    const covered = new Set(db.select({ locationName: gbpLocations.locationName, reviewsAccess: gbpLocations.reviewsAccess })
+      .from(gbpLocations)
+      .where(eq(gbpLocations.projectId, projectId))
+      .all()
+      .filter((loc) => businessProfileReviewsCover(loc.reviewsAccess ?? null, v4Locations.has(loc.locationName)))
+      .map((loc) => loc.locationName))
+    const v4Copies = new Set(db.select({ locationName: gbpReviews.locationName, reviewerName: gbpReviews.reviewerName, createTime: gbpReviews.createTime })
+      .from(gbpReviews)
+      .where(and(eq(gbpReviews.projectId, projectId), eq(gbpReviews.origin, 'gbp')))
+      .all()
+      .map(reviewIdentity)
+      .filter((key): key is string => key !== null))
+    state = { covered, v4Copies }
+    return state
+  }
+  return (rows) => {
+    if (!rows.some((r) => r.origin === 'places')) return rows
+    const { covered, v4Copies } = load()
+    return rows.filter((r) => {
+      if (r.origin !== 'places') return true
+      if (covered.has(r.locationName)) return false
+      const identity = reviewIdentity(r)
+      return identity === null || !v4Copies.has(identity)
+    })
+  }
+}
+
 export function withoutRepeatedPlacesReviews<
   T extends { locationName: string; origin: string; reviewerName: string | null; createTime: string | null },
 >(db: DatabaseClient, projectId: string, rows: T[]): T[] {
-  if (!rows.some((r) => r.origin === 'places')) return rows
-  const v4Locations = new Set(db.select({ locationName: gbpReviewRatings.locationName }).from(gbpReviewRatings)
-    .where(and(eq(gbpReviewRatings.projectId, projectId), eq(gbpReviewRatings.origin, 'gbp')))
-    .all()
-    .map((row) => row.locationName))
-  const covered = new Set(db.select({ locationName: gbpLocations.locationName, reviewsAccess: gbpLocations.reviewsAccess })
-    .from(gbpLocations)
-    .where(eq(gbpLocations.projectId, projectId))
-    .all()
-    .filter((loc) => businessProfileReviewsCover(loc.reviewsAccess ?? null, v4Locations.has(loc.locationName)))
-    .map((loc) => loc.locationName))
-  const v4Copies = new Set(db.select({ locationName: gbpReviews.locationName, reviewerName: gbpReviews.reviewerName, createTime: gbpReviews.createTime })
-    .from(gbpReviews)
-    .where(and(eq(gbpReviews.projectId, projectId), eq(gbpReviews.origin, 'gbp')))
-    .all()
-    .map(reviewIdentity)
-    .filter((key): key is string => key !== null))
-  return rows.filter((r) => {
-    if (r.origin !== 'places') return true
-    if (covered.has(r.locationName)) return false
-    const identity = reviewIdentity(r)
-    return identity === null || !v4Copies.has(identity)
-  })
+  return createPlacesReviewFilter(db, projectId)(rows)
 }
 
 /**

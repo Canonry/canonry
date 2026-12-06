@@ -16176,6 +16176,18 @@ export type ProjectSearchResponseDto = {
         provider: string;
         model: string | null;
         citationState: 'cited' | 'not-cited' | 'not-measured';
+        measurement?: {
+            revision: number;
+            executionId: string;
+            targets: Array<{
+                targetKey: string;
+                label: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                marketKeys: Array<string>;
+                citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
+                mentioned: boolean | null;
+            }>;
+        };
         matchedField: 'answerText' | 'citedDomains' | 'citedUrls' | 'searchQueries' | 'query';
         snippet: string;
         createdAt: string;
@@ -38031,16 +38043,32 @@ export type GetApiV1ProjectsByNameSearchData = {
          */
         limit?: string;
         /**
-         * Optional comma-separated hit kinds to include: snapshot,insight,research,social,review.
+         * Optional comma-separated hit kinds (`snapshot,insight,research,social,review` or `all`). Defaults to `snapshot,insight` when omitted.
          */
         kinds?: string;
+        /**
+         * Optional Custom-portfolio Property/Target key to scope hits and attribute snapshot citationState to that Property.
+         */
+        targetKey?: string;
+        /**
+         * Optional Custom-portfolio reporting-scope market key.
+         */
+        marketKey?: string;
+        /**
+         * Optional provider filter (e.g. openai, gemini, claude, perplexity).
+         */
+        provider?: string;
+        /**
+         * Optional query class filter (`branded` or `non-brand`).
+         */
+        queryClass?: 'branded' | 'non-brand';
     };
     url: '/api/v1/projects/{name}/search';
 };
 
 export type GetApiV1ProjectsByNameSearchErrors = {
     /**
-     * Query string missing/too short or invalid kind.
+     * Query string missing/too short, repeated parameter, or invalid filter.
      */
     400: ErrorEnvelope;
     /**

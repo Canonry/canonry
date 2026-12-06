@@ -59,6 +59,8 @@ export interface ProjectSearchIndexResult {
 
 export interface SearchProjectIndexOptions {
   limit: number
+  /** Zero-based offset for batched post-index filtering (e.g. review dedup, Advanced portfolio scope). */
+  offset?: number
   kinds?: readonly ProjectSearchDocKind[]
 }
 
@@ -201,6 +203,7 @@ export function searchProjectIndex(
   }
 
   const limit = Math.max(1, Math.trunc(opts.limit))
+  const offset = Math.max(0, Math.trunc(opts.offset ?? 0))
   const kindFilter = opts.kinds && opts.kinds.length > 0
     ? sql`AND d.doc_kind IN (${sql.join(opts.kinds.map(kind => sql`${kind}`), sql`, `)})`
     : sql``
@@ -239,6 +242,7 @@ export function searchProjectIndex(
       ${kindFilter}
     ORDER BY rank ASC, d.created_at DESC, d.doc_id ASC
     LIMIT ${limit + 1}
+    OFFSET ${offset}
   `) as RawFtsRow[]
 
   const truncated = rows.length > limit

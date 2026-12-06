@@ -321,6 +321,7 @@ import type {
   QueryDto,
   ProjectOverviewDto,
   ProjectSearchResponseDto,
+  QueryClass,
   SearchHitKind,
   DoctorReportDto,
   InstanceStatusDto,
@@ -1516,7 +1517,18 @@ export class ApiClient {
     )
   }
 
-  async searchProject(project: string, opts: { q: string; limit?: number; kinds?: readonly SearchHitKind[] }): Promise<ProjectSearchResponseDto> {
+  async searchProject(
+    project: string,
+    opts: {
+      q: string
+      limit?: number
+      kinds?: readonly SearchHitKind[]
+      targetKey?: string
+      marketKey?: string
+      provider?: string
+      queryClass?: QueryClass
+    },
+  ): Promise<ProjectSearchResponseDto> {
     const kinds = opts.kinds && opts.kinds.length > 0 ? opts.kinds.join(',') : undefined
     return this.invoke<ProjectSearchResponseDto>(() =>
       getApiV1ProjectsByNameSearch({
@@ -1526,6 +1538,10 @@ export class ApiClient {
           q: opts.q,
           ...(opts.limit !== undefined ? { limit: String(opts.limit) } : {}),
           ...(kinds !== undefined ? { kinds } : {}),
+          ...(opts.targetKey !== undefined ? { targetKey: opts.targetKey } : {}),
+          ...(opts.marketKey !== undefined ? { marketKey: opts.marketKey } : {}),
+          ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
+          ...(opts.queryClass !== undefined ? { queryClass: opts.queryClass } : {}),
         },
       }),
     )

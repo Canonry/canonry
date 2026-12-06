@@ -716,6 +716,31 @@ export const projectOverviewDtoSchema = z.object({
 export const searchHitKindSchema = z.enum(['snapshot', 'insight', 'research', 'social', 'review'])
 export const SearchHitKinds = searchHitKindSchema.enum
 export type SearchHitKind = z.infer<typeof searchHitKindSchema>
+/** Default kinds returned when `?kinds=` is omitted so older clients only receive legacy hit kinds. */
+export const DEFAULT_SEARCH_HIT_KINDS: readonly SearchHitKind[] = [SearchHitKinds.snapshot, SearchHitKinds.insight]
+/** All indexed project search kinds; opted into explicitly by new clients or `?kinds=all`. */
+export const ALL_SEARCH_HIT_KINDS: readonly SearchHitKind[] = searchHitKindSchema.options
+
+export const projectSearchTargetCitationStateSchema = z.enum(['cited', 'not-cited', 'not-measured', 'unchecked'])
+export const ProjectSearchTargetCitationStates = projectSearchTargetCitationStateSchema.enum
+export type ProjectSearchTargetCitationState = z.infer<typeof projectSearchTargetCitationStateSchema>
+
+export const projectSearchTargetAttributionSchema = z.object({
+  targetKey: z.string(),
+  label: z.string(),
+  queryClass: queryClassSchema.nullable(),
+  marketKeys: z.array(z.string()),
+  citationState: projectSearchTargetCitationStateSchema,
+  mentioned: z.boolean().nullable(),
+})
+export type ProjectSearchTargetAttributionDto = z.infer<typeof projectSearchTargetAttributionSchema>
+
+export const projectSearchSnapshotMeasurementSchema = z.object({
+  revision: z.number().int().positive(),
+  executionId: z.string(),
+  targets: z.array(projectSearchTargetAttributionSchema),
+})
+export type ProjectSearchSnapshotMeasurementDto = z.infer<typeof projectSearchSnapshotMeasurementSchema>
 
 export const projectSearchSnapshotHitSchema = z.object({
   kind: z.literal('snapshot'),
@@ -725,6 +750,8 @@ export const projectSearchSnapshotHitSchema = z.object({
   provider: z.string(),
   model: z.string().nullable(),
   citationState: citationStateSchema,
+  /** Per-Property attribution from the snapshot's frozen measurement plan revision, when plan-pinned. */
+  measurement: projectSearchSnapshotMeasurementSchema.optional(),
   matchedField: z.enum(['answerText', 'citedDomains', 'citedUrls', 'searchQueries', 'query']),
   snippet: z.string(),
   createdAt: z.string(),

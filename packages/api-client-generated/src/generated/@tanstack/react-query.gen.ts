@@ -8768,7 +8768,7 @@ export const getApiV1ProjectsByNameSearchQueryKey = (options: Options<GetApiV1Pr
 /**
  * Full-text search across project evidence
  *
- * SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios), intelligence insights, ad-hoc research queries, social mentions, and Google Business Profile reviews. Filter by comma-separated `kinds` (snapshot,insight,research,social,review); omitted searches all kinds.
+ * SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Defaults to `snapshot,insight` when `kinds` is omitted for compatibility with existing clients; pass `kinds=all` or a comma-separated list to include `research`, `social`, and `review`. Supports Custom-portfolio scoping via `targetKey`, `marketKey`, `provider`, and `queryClass`.
  */
 export const getApiV1ProjectsByNameSearchOptions = (options: Options<GetApiV1ProjectsByNameSearchData>) => queryOptions<GetApiV1ProjectsByNameSearchResponse, GetApiV1ProjectsByNameSearchError, GetApiV1ProjectsByNameSearchResponse, ReturnType<typeof getApiV1ProjectsByNameSearchQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

@@ -96,15 +96,19 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['search'],
-    usage: 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review>] [--limit <n>] [--format json]',
+    usage: 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review|all>] [--target <key>] [--market <key>] [--provider <name>] [--query-class <branded|non-brand>] [--limit <n>] [--format json]',
     options: {
       limit: { type: 'string' },
       kinds: { type: 'string' },
+      target: { type: 'string' },
+      market: { type: 'string' },
+      provider: { type: 'string' },
+      'query-class': { type: 'string' },
     },
     run: async (input) => {
       const { searchProject } = await import('../commands/search.js')
-      const { searchHitKindSchema } = await import('@canonry/canonry-contracts')
-      const usage = 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review>] [--limit <n>] [--format json]'
+      const { ALL_SEARCH_HIT_KINDS, queryClassSchema, searchHitKindSchema } = await import('@canonry/canonry-contracts')
+      const usage = 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review|all>] [--target <key>] [--market <key>] [--provider <name>] [--query-class <branded|non-brand>] [--limit <n>] [--format json]'
       const project = requireProject(input, 'search', usage)
       const query = requirePositional(input, 1, { command: 'search', usage, message: 'query is required' })
       const limit = parseIntegerOption(input, 'limit', {
@@ -117,22 +121,51 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       if (rawKinds !== undefined) {
         const parsedKinds: Array<import('@canonry/canonry-contracts').SearchHitKind> = []
         for (const token of rawKinds.split(',').map(part => part.trim()).filter(Boolean)) {
+          if (token === 'all') {
+            for (const kind of ALL_SEARCH_HIT_KINDS) {
+              if (!parsedKinds.includes(kind)) parsedKinds.push(kind)
+            }
+            continue
+          }
           const parsed = searchHitKindSchema.safeParse(token)
           if (!parsed.success) {
-            throw usageError(`Error: invalid --kinds value "${token}" (valid: ${searchHitKindSchema.options.join(', ')})\nUsage: ${usage}`, {
+            throw usageError(`Error: invalid --kinds value "${token}" (valid: ${searchHitKindSchema.options.join(', ')}, all)\nUsage: ${usage}`, {
               message: `invalid --kinds value "${token}"`,
             })
           }
           if (!parsedKinds.includes(parsed.data)) parsedKinds.push(parsed.data)
         }
         if (parsedKinds.length === 0) {
-          throw usageError(`Error: --kinds must specify at least one kind (${searchHitKindSchema.options.join(', ')})\nUsage: ${usage}`, {
+          throw usageError(`Error: --kinds must specify at least one kind (${searchHitKindSchema.options.join(', ')}, all)\nUsage: ${usage}`, {
             message: '--kinds must specify at least one kind',
           })
         }
         kinds = parsedKinds
       }
-      await searchProject(project, { query, limit, kinds, format: input.format })
+      const rawQueryClass = getString(input.values, 'query-class')
+      let queryClass: import('@canonry/canonry-contracts').QueryClass | undefined
+      if (rawQueryClass !== undefined) {
+        const parsedClass = queryClassSchema.safeParse(rawQueryClass.trim())
+        if (!parsedClass.success) {
+          throw usageError(`Error: invalid --query-class "${rawQueryClass}" (valid: ${queryClassSchema.options.join(', ')})\nUsage: ${usage}`, {
+            message: `invalid --query-class "${rawQueryClass}"`,
+          })
+        }
+        queryClass = parsedClass.data
+      }
+      const targetKey = getString(input.values, 'target')?.trim() || undefined
+      const marketKey = getString(input.values, 'market')?.trim() || undefined
+      const provider = getString(input.values, 'provider')?.trim() || undefined
+      await searchProject(project, {
+        query,
+        limit,
+        ...(kinds !== undefined ? { kinds } : {}),
+        ...(targetKey !== undefined ? { targetKey } : {}),
+        ...(marketKey !== undefined ? { marketKey } : {}),
+        ...(provider !== undefined ? { provider } : {}),
+        ...(queryClass !== undefined ? { queryClass } : {}),
+        format: input.format,
+      })
     },
   },
   {
