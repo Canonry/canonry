@@ -3,7 +3,7 @@ import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, quotaExceeded, providerError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -42,7 +42,7 @@ import {
 import type { GoogleConnectionStore } from './google.js'
 import { connectionRoute } from './connection-telemetry.js'
 import { createRefusalBackoff, createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
-import { refreshAccessToken } from '@canonry/canonry-integration-google'
+import { GoogleAuthError, refreshAccessToken } from '@canonry/canonry-integration-google'
 
 function gaLog(level: 'info' | 'warn' | 'error', action: string, ctx?: Record<string, unknown>): void {
   const entry = { ts: new Date().toISOString(), level, module: 'GA4Routes', action, ...ctx }
@@ -536,6 +536,29 @@ async function refreshOAuthTokenIfNeeded(
 }
 
 /**
+ * Google rate-limiting a GA4 call or the token refresh before it. The limit is
+ * the provider's and passes, so it is a 502 PROVIDER_ERROR (CLI exit 2) with
+ * reason `provider-rate-limited`, never the caller's 400 or a reconnect 403.
+ * Null when the failure is anything else.
+ */
+function ga4RateLimit(err: unknown, context: string, details?: Record<string, unknown>): AppError | null {
+  if (err instanceof GA4ApiError && err.status < 500 && isRateLimitError(err)) {
+    return providerRateLimited(
+      `${context}: Google Analytics is rate-limiting this connection. Try again later.`,
+      { ...details, upstreamStatus: err.status },
+    )
+  }
+  // The refresh client keeps Google's 429 on `.statusCode`.
+  if (err instanceof GoogleAuthError && err.statusCode === 429) {
+    return providerRateLimited(
+      `${context}: Google is rate-limiting token refreshes for this connection. Try again later.`,
+      { ...details, upstreamStatus: 429 },
+    )
+  }
+  return null
+}
+
+/**
  * Map a GA4 client failure onto a Canonry error.
  *
  * Without this an upstream 401 propagates as-is and a web caller is treated as
@@ -546,10 +569,12 @@ async function refreshOAuthTokenIfNeeded(
 function ga4ErrorToAppError(err: unknown, context: string): AppError {
   if (err instanceof AppError) return err
 
+  // Before the 401/403 branch: a rate limit can arrive as a 403 with a quota
+  // message, and that is not a credential problem to reconnect for.
+  const limited = ga4RateLimit(err, context)
+  if (limited) return limited
+
   if (err instanceof GA4ApiError) {
-    if (err.status === 429) {
-      return quotaExceeded('Google Analytics Admin API (rate limited; retries exhausted)')
-    }
     if (err.status === 401 || err.status === 403) {
       // Deliberately NOT authRequired(): that is a 401 and logs the dashboard
       // caller out. The Canonry request authenticated fine; the stored Google
@@ -572,9 +597,13 @@ function ga4ErrorToAppError(err: unknown, context: string): AppError {
  *
  * Google refusing the property (403) stays refused until someone grants the
  * account access, so it is a 403 with its own reason a client can stop on,
- * not the 400 a malformed body gets. Anything else keeps the 400.
+ * not the 400 a malformed body gets. Google rate-limiting the check passes,
+ * so it is a provider rate limit (502), tested first because Google can send
+ * it as a 403. Anything else keeps the 400.
  */
 function ga4ConnectError(err: unknown, propertyId: string, principal: string, context: string): AppError {
+  const limited = ga4RateLimit(err, context, { propertyId })
+  if (limited) return limited
   if (err instanceof GA4ApiError && err.status === 403) {
     return forbidden(
       `Google refused access to GA4 property ${propertyId} for ${principal}. ` +

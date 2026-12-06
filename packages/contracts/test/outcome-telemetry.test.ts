@@ -10,6 +10,9 @@ import {
   integrationConnectionPropertiesSchema,
   integrationNotConnected,
   normalizeInstallRef,
+  providerError,
+  providerRateLimited,
+  quotaExceeded,
   statusClassOf,
   validationError,
 } from '../src/index.js'
@@ -216,6 +219,14 @@ describe('helpers', () => {
     expect(statusClassOf(503)).toBe('5xx')
     expect(statusClassOf(0)).toBe('network')
     expect(statusClassOf(undefined)).toBe('network')
+  })
+
+  // A provider's rate limit answers 502, which the status alone would file as
+  // HTTP_5XX. Canonry's own limit keeps its own reason.
+  it('files a provider rate limit as RATE_LIMITED, apart from an outage and from Canonry\'s own limits', () => {
+    expect(classifyOutcomeError(providerRateLimited('Bing is throttling the account this key belongs to.'))).toEqual({ reasonCode: 'RATE_LIMITED', errorName: 'AppError' })
+    expect(classifyOutcomeError(providerError('Bing could not read this query.')).reasonCode).toBe('HTTP_5XX')
+    expect(classifyOutcomeError(quotaExceeded('preview requests')).reasonCode).toBe('QUOTA_EXCEEDED')
   })
 
   it('classifies errors by code and status, never by message', () => {

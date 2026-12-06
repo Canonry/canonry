@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
+import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
 
 describe('describeError', () => {
   it('returns the message of an Error', () => {
@@ -325,5 +325,40 @@ describe('errors that name their cause and next step', () => {
     expect(quotaExceeded('provider requests').message).toBe('Quota exceeded for provider requests')
     const local = quotaExceeded('live reads', { reason: 'min-interval' }, 'Live reads are limited to one a minute. Retry in 5 s.')
     expect(local).toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429, message: 'Live reads are limited to one a minute. Retry in 5 s.', details: { reason: 'min-interval' } })
+  })
+})
+
+// A provider's rate limit passes, so it is a 502 PROVIDER_ERROR (CLI exit 2)
+// with a reason that tells it from an outage. Canonry's own limits on the
+// caller stay QUOTA_EXCEEDED (429, exit 1).
+describe('provider rate limits', () => {
+  it('providerRateLimited builds a 502 PROVIDER_ERROR that carries the reason and the caller\'s details', () => {
+    const error = providerRateLimited('Bing is throttling the account this key belongs to.', { upstreamStatus: 400 })
+    expect(error).toBeInstanceOf(AppError)
+    expect(error.statusCode).toBe(502)
+    expect(error.toJSON()).toEqual({
+      error: {
+        code: 'PROVIDER_ERROR',
+        message: 'Bing is throttling the account this key belongs to.',
+        details: { upstreamStatus: 400, reason: 'provider-rate-limited' },
+      },
+    })
+    expect(providerRateLimited('Try again later.').details).toEqual({ reason: 'provider-rate-limited' })
+  })
+
+  it('keeps its reason when the caller\'s details name another', () => {
+    expect(providerRateLimited('Try again later.', { reason: 'bing-throttled' }).details).toEqual({ reason: 'provider-rate-limited' })
+  })
+
+  it('isProviderRateLimited tells a provider rate limit from every other error', () => {
+    expect(isProviderRateLimited(providerRateLimited('Try again later.'))).toBe(true)
+    // The envelope's fields as a client holds them, with no AppError class.
+    expect(isProviderRateLimited({ code: 'PROVIDER_ERROR', details: { reason: 'provider-rate-limited' } })).toBe(true)
+    expect(isProviderRateLimited(providerError('Bing could not read this query.'))).toBe(false)
+    expect(isProviderRateLimited(quotaExceeded('preview requests'))).toBe(false)
+    expect(isProviderRateLimited({ code: 'QUOTA_EXCEEDED', details: { reason: 'provider-rate-limited' } })).toBe(false)
+    expect(isProviderRateLimited({ code: 'PROVIDER_ERROR', details: null })).toBe(false)
+    expect(isProviderRateLimited(null)).toBe(false)
+    expect(isProviderRateLimited('provider-rate-limited')).toBe(false)
   })
 })

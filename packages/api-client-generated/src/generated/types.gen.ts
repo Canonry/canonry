@@ -26584,6 +26584,10 @@ export type PostApiV1ProjectsByNameQueriesGenerateErrors = {
      * Query generation is not available.
      */
     501: ErrorEnvelope;
+    /**
+     * The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameQueriesGenerateError = PostApiV1ProjectsByNameQueriesGenerateErrors[keyof PostApiV1ProjectsByNameQueriesGenerateErrors];
@@ -26719,6 +26723,10 @@ export type PostApiV1ProjectsByNameKeywordsGenerateErrors = {
      * Legacy keyword generation is not available.
      */
     501: ErrorEnvelope;
+    /**
+     * The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameKeywordsGenerateError = PostApiV1ProjectsByNameKeywordsGenerateErrors[keyof PostApiV1ProjectsByNameKeywordsGenerateErrors];
@@ -31971,9 +31979,13 @@ export type PostApiV1ProjectsByNameGbpLocationsDiscoverErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * GBP API quota exceeded (access form may not be approved).
+     * Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).
      */
     429: ErrorEnvelope;
+    /**
+     * Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGbpLocationsDiscoverError = PostApiV1ProjectsByNameGbpLocationsDiscoverErrors[keyof PostApiV1ProjectsByNameGbpLocationsDiscoverErrors];
@@ -32231,9 +32243,13 @@ export type GetApiV1ProjectsByNameGbpAccountsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * GBP API quota exceeded (access form may not be approved).
+     * Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).
      */
     429: ErrorEnvelope;
+    /**
+     * Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.
+     */
+    502: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameGbpAccountsError = GetApiV1ProjectsByNameGbpAccountsErrors[keyof GetApiV1ProjectsByNameGbpAccountsErrors];
@@ -34838,11 +34854,7 @@ export type PostApiV1ProjectsByNameBingSitemapsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling this key.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused the sitemap.
+     * Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35233,11 +35245,7 @@ export type GetApiV1ProjectsByNameBingQueryPagesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35280,11 +35288,7 @@ export type GetApiV1ProjectsByNameBingPageQueriesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35331,11 +35335,7 @@ export type GetApiV1ProjectsByNameBingQueryHistoryErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35386,11 +35386,7 @@ export type GetApiV1ProjectsByNameBingUrlTrafficErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35437,11 +35433,7 @@ export type GetApiV1ProjectsByNameBingUrlChildrenErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35488,11 +35480,7 @@ export type GetApiV1ProjectsByNameBingLinksErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35535,11 +35523,7 @@ export type GetApiV1ProjectsByNameBingFetchedUrlsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35598,11 +35582,7 @@ export type GetApiV1ProjectsByNameBingKeywordsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };

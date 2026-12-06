@@ -133,6 +133,40 @@ export function providerError(message: string, details?: Record<string, unknown>
   return new AppError('PROVIDER_ERROR', message, 502, details)
 }
 
+/** The `details.reason` of a `PROVIDER_ERROR` that a third party's rate limit caused. */
+export const PROVIDER_RATE_LIMITED_REASON = 'provider-rate-limited'
+
+/**
+ * A third-party service (Google, Bing, an answer provider) turned away one of
+ * Canonry's own calls as a rate limit, after whatever retries its client makes.
+ *
+ * This is `PROVIDER_ERROR` (502), never `QUOTA_EXCEEDED` (429). The caller did
+ * nothing wrong and the limit passes, so the CLI exits 2 (worth retrying
+ * later), as it does for the same throttle on one item of a batch. A 429 would
+ * also tell an HTTP client that it was the one sending too fast.
+ * `QUOTA_EXCEEDED` is kept for Canonry's own limits on the caller (the request
+ * budget, sign-in attempts, daily caps) and for a provider gate that waiting
+ * does not lift. The reason lets a caller tell a throttle from an outage
+ * without reading the message.
+ */
+export function providerRateLimited(message: string, details?: Record<string, unknown>): AppError {
+  return providerError(message, { ...details, reason: PROVIDER_RATE_LIMITED_REASON })
+}
+
+/**
+ * True for the error `providerRateLimited` builds, in any shape that carries
+ * `code` and `details`: an `AppError`, a CLI error, or a client's copy of the
+ * API envelope.
+ */
+export function isProviderRateLimited(err: unknown): boolean {
+  if (err === null || typeof err !== 'object') return false
+  const { code, details } = err as { code?: unknown; details?: unknown }
+  return code === 'PROVIDER_ERROR'
+    && details !== null
+    && typeof details === 'object'
+    && (details as { reason?: unknown }).reason === PROVIDER_RATE_LIMITED_REASON
+}
+
 /**
  * An upstream answer provider rejected our credentials.
  *

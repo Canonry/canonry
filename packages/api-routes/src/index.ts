@@ -22,6 +22,7 @@ export {
   type SnapshotMentionIdentityRefresh,
 } from './sentiment-mention-identity.js'
 import { AppError, routeFamiliesOf, runtimeStateMissing, describeError, operationAccess, OperationAccesses, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, matchOperationTemplate, storedOnlyRefused } from '@canonry/canonry-contracts'
+import { errorResponseFor } from './error-response.js'
 import { authPlugin } from './auth.js'
 import { registerRequestContext, type RequestContextOptions } from './request-context.js'
 import { createOutcomeEmitter, type OutcomeTelemetryEvent, type OutcomeTelemetryInput } from './outcome-telemetry.js'
@@ -564,38 +565,10 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
 
   // Global error handler — serializes AppError consistently, prevents stack trace leaks
   app.setErrorHandler((error: FastifyError | AppError, _request, reply) => {
-    if (error instanceof AppError) {
-      return reply.status(error.statusCode).send(error.toJSON())
-    }
-
-    // Derive HTTP status from Fastify's statusCode or a generic .status property
-    // (e.g. GoogleApiError uses .status instead of .statusCode)
-    const httpStatus = error.statusCode
-      ?? (error as unknown as { status?: number }).status
-      ?? 500
-
-    // Client errors (4xx) — forward the message
-    if (httpStatus >= 400 && httpStatus < 500) {
-      return reply.status(httpStatus).send({
-        error: {
-          code: httpStatus === 401 ? 'AUTH_INVALID'
-            : httpStatus === 403 ? 'FORBIDDEN'
-            : httpStatus === 404 ? 'NOT_FOUND'
-            : httpStatus === 429 ? 'QUOTA_EXCEEDED'
-            : 'VALIDATION_ERROR',
-          message: error.message,
-        },
-      })
-    }
-
-    // Unexpected errors — log full detail, return safe message
-    app.log.error(error)
-    return reply.status(500).send({
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: 'An unexpected error occurred',
-      },
-    })
+    const response = errorResponseFor(error)
+    // Unexpected errors: log full detail, answer a safe message.
+    if (response.unexpected) app.log.error(error)
+    return reply.status(response.statusCode).send(response.body)
   })
 
   // Runtime-state guard — fail loud if the DB or config file the daemon

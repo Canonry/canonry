@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { describeError } from './errors.js'
+import { describeError, isProviderRateLimited } from './errors.js'
 import { notificationEventSchema } from './notification.js'
 import { PROVIDER_NAMES } from './provider.js'
 import { classifyProviderErrorMessage, type ProviderErrorCode } from './provider-errors.js'
@@ -465,6 +465,8 @@ export function classifyOutcomeError(err: unknown): { reasonCode: OutcomeReasonC
     || (code && TIMEOUT_CODES.has(code)) || (causeCode && TIMEOUT_CODES.has(causeCode))) return { reasonCode: 'TIMEOUT', errorName }
   if ((code && NETWORK_CODES.has(code)) || (causeCode && NETWORK_CODES.has(causeCode))) return { reasonCode: 'NETWORK', errorName }
   if (errorName === 'TypeError' && e.message === 'fetch failed') return { reasonCode: 'NETWORK', errorName }
+  // A provider's rate limit is a 502, so the status below would file it as HTTP_5XX.
+  if (isProviderRateLimited(e)) return { reasonCode: 'RATE_LIMITED', errorName }
   if (code === 'PROVIDER_AUTH' || code === 'AUTH_INVALID' || code === 'AUTH_REQUIRED') return { reasonCode: 'INVALID_CREDENTIALS', errorName }
   if (code === 'FORBIDDEN') return { reasonCode: 'PERMISSION_MISSING', errorName }
   if (code === 'PROVIDER_BILLING') return { reasonCode: 'BILLING', errorName }

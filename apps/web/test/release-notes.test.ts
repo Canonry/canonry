@@ -51,10 +51,10 @@ const hostedFeedback = {
 }
 
 it('shows each note only to readers who can act on it', () => {
-  const cloro = { version: '7.137.0', highlights: [expect.objectContaining({ title: 'Check market rankings with cloro' })] }
-  expect(availableReleaseNotes('7.137.0', operator)[0]).toEqual(cloro)
+  const cloro = { version: '7.138.0', highlights: [expect.objectContaining({ title: 'Check market rankings with cloro' })] }
+  expect(availableReleaseNotes('7.138.0', operator)[0]).toEqual(cloro)
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
-    expect(availableReleaseNotes('7.137.0', reader)).not.toContainEqual(cloro)
+    expect(availableReleaseNotes('7.138.0', reader)).not.toContainEqual(cloro)
   }
   const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
   expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)

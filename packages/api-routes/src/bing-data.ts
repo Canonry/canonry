@@ -22,7 +22,7 @@ import {
   linearTrend,
   normalizeQueryText,
   providerError,
-  quotaExceeded,
+  providerRateLimited,
   roundRatio,
   validationError,
   type BingCrawlStatsResponseDto,
@@ -195,8 +195,12 @@ function round(value: number | null): number | null {
 /** Map a Bing failure on a live call to an API error that says what happened upstream. */
 function bingReadError(err: unknown, what: string, verb = 'read'): unknown {
   if (!(err instanceof BingApiError)) return err
+  // A throttle passes, so it is PROVIDER_ERROR (exit 2), as on request-indexing.
   if (err.isThrottle || err.status === 429) {
-    return quotaExceeded('Bing Webmaster API', { reason: 'bing-throttled', detail: err.message })
+    return providerRateLimited(
+      `Bing is throttling the account this key belongs to, so it did not ${verb} ${what}. Try again later.`,
+      { detail: err.message },
+    )
   }
   if (err.bingErrorCode === BingErrorCodes.NotAuthorized) {
     return providerError(`Bing refused to ${verb} ${what}: this API key is not allowed to (owner-only).`, { bingErrorCode: BingErrorCodes.NotAuthorized })
