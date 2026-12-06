@@ -20592,6 +20592,16 @@ export type WordpressManualAssistDto = {
     nextSteps: Array<string>;
 };
 
+export type WordpressMediaDto = {
+    id: number;
+    sourceUrl: string;
+    mimeType: string;
+    title?: string;
+    altText?: string;
+    width?: number;
+    height?: number;
+};
+
 export type WordpressOnboardResultDto = {
     projectName: string;
     steps: Array<{
@@ -35862,6 +35872,47 @@ export type PutApiV1ProjectsByNameWordpressPageResponses = {
 };
 
 export type PutApiV1ProjectsByNameWordpressPageResponse = PutApiV1ProjectsByNameWordpressPageResponses[keyof PutApiV1ProjectsByNameWordpressPageResponses];
+
+export type PostApiV1ProjectsByNameWordpressMediaData = {
+    body: {
+        env?: 'live' | 'staging';
+        filename: string;
+        mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+        dataBase64: string;
+        title?: string;
+        altText?: string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/wordpress/media';
+};
+
+export type PostApiV1ProjectsByNameWordpressMediaErrors = {
+    /**
+     * Invalid media upload request.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or connection not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWordpressMediaError = PostApiV1ProjectsByNameWordpressMediaErrors[keyof PostApiV1ProjectsByNameWordpressMediaErrors];
+
+export type PostApiV1ProjectsByNameWordpressMediaResponses = {
+    /**
+     * WordPress media uploaded.
+     */
+    200: WordpressMediaDto;
+};
+
+export type PostApiV1ProjectsByNameWordpressMediaResponse = PostApiV1ProjectsByNameWordpressMediaResponses[keyof PostApiV1ProjectsByNameWordpressMediaResponses];
 
 export type PostApiV1ProjectsByNameWordpressPageMetaData = {
     body: {

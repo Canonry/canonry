@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.138.0',
+    version: '7.139.0',
     // Adding an SEO connection needs write authority and a self-hosted config.
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
       title: 'Check market rankings with cloro',

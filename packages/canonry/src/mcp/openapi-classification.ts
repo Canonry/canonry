@@ -450,6 +450,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/wordpress/status': 'deferred',
   'GET /api/v1/projects/{name}/wordpress/pages': 'deferred',
   'GET /api/v1/projects/{name}/wordpress/page': 'deferred',
+  'POST /api/v1/projects/{name}/wordpress/media': 'deferred',
   'POST /api/v1/projects/{name}/wordpress/pages': 'deferred',
   'PUT /api/v1/projects/{name}/wordpress/page': 'deferred',
   'POST /api/v1/projects/{name}/wordpress/page/meta': 'deferred',

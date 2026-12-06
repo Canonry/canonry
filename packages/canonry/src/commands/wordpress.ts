@@ -1,14 +1,16 @@
-import type {
-  WordpressAuditIssueDto,
-  WordpressDiffDto,
-  WordpressEnv,
-  WordpressManualAssistDto,
-  WordpressPageDetailDto,
-  WordpressPageSummaryDto,
-  WordpressSchemaBlockDto,
-  WordpressSchemaDeployEntryResultDto,
-  WordpressSiteStatusDto,
-  WordpressStatusDto,
+import {
+  WORDPRESS_MEDIA_MAX_BYTES,
+  validateWordpressMediaBytes,
+  type WordpressAuditIssueDto,
+  type WordpressDiffDto,
+  type WordpressEnv,
+  type WordpressManualAssistDto,
+  type WordpressPageDetailDto,
+  type WordpressPageSummaryDto,
+  type WordpressSchemaBlockDto,
+  type WordpressSchemaDeployEntryResultDto,
+  type WordpressSiteStatusDto,
+  type WordpressStatusDto,
 } from '@canonry/canonry-contracts'
 import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
 import { createApiClient } from '../client.js'
@@ -306,6 +308,101 @@ export async function wordpressUpdatePage(
 
   console.log(`Updated WordPress page "${body.currentSlug}" in ${result.env}.\n`)
   printPageDetail(result)
+}
+
+export async function wordpressUploadMedia(
+  project: string,
+  opts: {
+    file: string
+    filename?: string
+    title?: string
+    alt?: string
+    env?: WordpressEnv
+    format?: string
+  },
+): Promise<void> {
+  const fs = await import('node:fs/promises')
+  const path = await import('node:path')
+
+  const filePath = path.resolve(opts.file)
+  let stat: Awaited<ReturnType<typeof fs.stat>>
+  try {
+    stat = await fs.stat(filePath)
+  } catch {
+    throw new CliError({
+      code: 'FILE_READ_ERROR',
+      message: `Cannot read file: ${filePath}`,
+      displayMessage: `Error: cannot read file "${opts.file}". Check the path and permissions.`,
+      details: { path: filePath },
+    })
+  }
+
+  if (!stat.isFile()) {
+    throw new CliError({
+      code: 'FILE_READ_ERROR',
+      message: `Not a regular file: ${filePath}`,
+      displayMessage: `Error: "${opts.file}" is not a regular file.`,
+      details: { path: filePath },
+    })
+  }
+
+  if (stat.size === 0) {
+    throw new CliError({
+      code: 'INVALID_MEDIA_FILE',
+      message: `Media file is empty: ${filePath}`,
+      displayMessage: `Error: media file "${opts.file}" is empty.`,
+      details: { path: filePath },
+    })
+  }
+
+  if (stat.size > WORDPRESS_MEDIA_MAX_BYTES) {
+    throw new CliError({
+      code: 'FILE_TOO_LARGE',
+      message: `Media file exceeds maximum allowed size of 10 MB: ${filePath}`,
+      displayMessage: `Error: media file "${opts.file}" exceeds the maximum allowed size of 10 MB.`,
+      details: { path: filePath, size: stat.size, maxBytes: WORDPRESS_MEDIA_MAX_BYTES },
+    })
+  }
+
+  let bytes: Buffer
+  try {
+    bytes = await fs.readFile(filePath)
+  } catch {
+    throw new CliError({
+      code: 'FILE_READ_ERROR',
+      message: `Cannot read file: ${filePath}`,
+      displayMessage: `Error: cannot read file "${opts.file}". Check the path and permissions.`,
+      details: { path: filePath },
+    })
+  }
+
+  const filename = opts.filename !== undefined ? opts.filename : path.basename(filePath)
+  const validated = validateWordpressMediaBytes(bytes, { filename })
+  if (!validated.ok) {
+    throw new CliError({
+      code: 'INVALID_MEDIA_FILE',
+      message: validated.message,
+      displayMessage: `Error: ${validated.message}`,
+      details: { path: filePath, filename },
+    })
+  }
+
+  const client = getClient()
+  const result = await client.wordpressUploadMedia(project, {
+    filename: validated.filename,
+    mimeType: validated.mimeType,
+    dataBase64: bytes.toString('base64'),
+    title: opts.title,
+    altText: opts.alt,
+    env: opts.env,
+  })
+
+  if (isMachineFormat(opts.format)) {
+    printJson(result)
+    return
+  }
+
+  console.log(`Uploaded media #${result.id}: ${result.sourceUrl}`)
 }
 
 export async function wordpressSetMeta(

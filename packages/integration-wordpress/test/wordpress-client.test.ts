@@ -13,6 +13,7 @@ import {
   injectCanonrySchema,
   listActivePlugins,
   updatePageBySlug,
+  uploadMedia,
   verifyWordpressConnection,
 } from '../src/index.js'
 
@@ -878,5 +879,302 @@ describe('wordpress client', () => {
       ),
     ).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
     expect(sentBodies).toHaveLength(beforeInvalid)
+  })
+
+  it('uploads validated PNG and JPEG media with FormData, supports alt_text follow-up, and rejects invalid inputs', async () => {
+    const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+    const jpegBytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+    const webpBytes = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+    const gifBytes = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
+
+    const calls: Array<{ url: string; method: string; headers: Headers; body: BodyInit | null | undefined; redirect: RequestRedirect | undefined }> = []
+    let nextId = 500
+    let dropAltOnMultipart = false
+
+    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = init?.method ?? 'GET'
+      const headers = new Headers(init?.headers)
+      calls.push({ url, method, headers, body: init?.body, redirect: init?.redirect })
+
+      if (url === 'https://example.com/wp-json/wp/v2/media' && method === 'POST') {
+        expect(init?.body).toBeInstanceOf(FormData)
+        const form = init?.body as FormData
+        const file = form.get('file') as File
+        const id = ++nextId
+        const title = form.get('title')
+        const altText = dropAltOnMultipart ? '' : (form.get('alt_text') ?? '')
+        return jsonResponse({
+          id,
+          source_url: `https://example.com/wp-content/uploads/2026/12/${file.name}`,
+          mime_type: file.type,
+          title: { rendered: String(title ?? file.name), raw: String(title ?? file.name) },
+          alt_text: String(altText),
+          media_details: { width: 1200, height: 630 },
+        }, { status: 201 })
+      }
+
+      if (url === 'https://example.com/wp-json/wp/v2/media/502' && method === 'POST') {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as { alt_text?: string }
+        return jsonResponse({
+          id: 502,
+          source_url: 'https://example.com/wp-content/uploads/2026/12/photo.jpg',
+          mime_type: 'image/jpeg',
+          title: { raw: 'Clinic Photo' },
+          alt_text: parsed.alt_text ?? '',
+          media_details: { width: 800, height: 600 },
+        })
+      }
+
+      throw new Error(`Unhandled URL: ${method} ${url}`)
+    }
+
+    // Valid PNG upload: single POST when WP applies alt_text on multipart create.
+    const pngResult = await uploadMedia(createConnection(), {
+      filename: 'hero.png',
+      mimeType: 'image/png',
+      data: pngBytes,
+      title: 'Hero Image',
+      altText: 'Clinic reception desk',
+    }, 'live')
+
+    expect(pngResult).toEqual({
+      id: 501,
+      sourceUrl: 'https://example.com/wp-content/uploads/2026/12/hero.png',
+      mimeType: 'image/png',
+      title: 'Hero Image',
+      altText: 'Clinic reception desk',
+      width: 1200,
+      height: 630,
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.redirect).toBe('error')
+    expect(calls[0]?.headers.get('authorization')).toBe(`Basic ${Buffer.from('admin:app-pass').toString('base64')}`)
+    expect(calls[0]?.headers.get('content-type')).toBeNull()
+    const sentForm = calls[0]?.body as FormData
+    const sentFile = sentForm.get('file') as File
+    expect(sentFile.name).toBe('hero.png')
+    expect(sentFile.type).toBe('image/png')
+    expect(new Uint8Array(await sentFile.arrayBuffer())).toEqual(pngBytes)
+    expect(sentForm.get('title')).toBe('Hero Image')
+    expect(sentForm.get('alt_text')).toBe('Clinic reception desk')
+
+    // Valid JPEG upload where WP drops alt_text on multipart: issues follow-up POST to /media/502.
+    dropAltOnMultipart = true
+    const jpegResult = await uploadMedia(createConnection(), {
+      filename: 'photo.jpg',
+      mimeType: 'image/jpeg',
+      data: jpegBytes,
+      title: 'Clinic Photo',
+      altText: 'Treatment room',
+    }, 'live')
+    expect(jpegResult).toEqual({
+      id: 502,
+      sourceUrl: 'https://example.com/wp-content/uploads/2026/12/photo.jpg',
+      mimeType: 'image/jpeg',
+      title: 'Clinic Photo',
+      altText: 'Treatment room',
+      width: 800,
+      height: 600,
+    })
+    expect(calls).toHaveLength(3)
+    expect(calls[2]?.url).toBe('https://example.com/wp-json/wp/v2/media/502')
+    expect(JSON.parse(String(calls[2]?.body))).toEqual({ alt_text: 'Treatment room' })
+
+    // WebP and GIF magic bytes are also accepted.
+    dropAltOnMultipart = false
+    const webpResult = await uploadMedia(createConnection(), { filename: 'banner.webp', data: webpBytes }, 'live')
+    expect(webpResult.mimeType).toBe('image/webp')
+    const gifResult = await uploadMedia(createConnection(), { filename: 'anim.gif', data: gifBytes }, 'live')
+    expect(gifResult.mimeType).toBe('image/gif')
+
+    // Magic-byte mismatch, bad extension, path traversal, and oversized files refuse BEFORE hitting network.
+    const callsBeforeInvalid = calls.length
+    await expect(uploadMedia(createConnection(), {
+      filename: 'fake.png',
+      mimeType: 'image/png',
+      data: jpegBytes,
+    }, 'live')).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+
+    await expect(uploadMedia(createConnection(), {
+      filename: 'plain.png',
+      mimeType: 'image/png',
+      data: new TextEncoder().encode('not an image'),
+    }, 'live')).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+
+    await expect(uploadMedia(createConnection(), {
+      filename: '../escape.png',
+      mimeType: 'image/png',
+      data: pngBytes,
+    }, 'live')).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+
+    await expect(uploadMedia(createConnection(), {
+      filename: 'shell.php',
+      data: pngBytes,
+    }, 'live')).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+
+    await expect(uploadMedia(createConnection(), {
+      filename: 'huge.png',
+      mimeType: 'image/png',
+      data: new Uint8Array(10 * 1024 * 1024 + 1),
+    }, 'live')).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+
+    expect(calls).toHaveLength(callsBeforeInvalid)
+  })
+
+  it('refuses HTTP 4xx without retrying and fails closed on missing id, bad source_url, or wrong origin', async () => {
+    const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+    let postCount = 0
+
+    globalThis.fetch = async () => {
+      postCount += 1
+      return new Response(JSON.stringify({ code: 'rest_upload_user_quota_exceeded', message: 'Quota exceeded' }), { status: 400 })
+    }
+    await expect(uploadMedia(createConnection(), { filename: 'hero.png', data: pngBytes }, 'live')).rejects.toMatchObject({
+      code: 'UPSTREAM_ERROR',
+      statusCode: 400,
+    })
+    expect(postCount).toBe(1)
+
+    // Network uncertainty must not auto-retry POST.
+    postCount = 0
+    globalThis.fetch = async () => {
+      postCount += 1
+      throw new Error('socket hang up')
+    }
+    await expect(uploadMedia(createConnection(), { filename: 'hero.png', data: pngBytes }, 'live')).rejects.toThrow('socket hang up')
+    expect(postCount).toBe(1)
+
+    const badPayloads = [
+      { source_url: 'https://example.com/wp-content/uploads/hero.png', mime_type: 'image/png' }, // missing id
+      { id: 0, source_url: 'https://example.com/wp-content/uploads/hero.png', mime_type: 'image/png' }, // non-positive id
+      { id: 10, mime_type: 'image/png' }, // missing source_url
+      { id: 10, source_url: 'http://example.com/wp-content/uploads/hero.png', mime_type: 'image/png' }, // non-HTTPS downgrade
+      { id: 10, source_url: 'https://evil.example/wp-content/uploads/hero.png', mime_type: 'image/png' }, // wrong origin
+      { id: 10, source_url: 'https://127.0.0.1/wp-content/uploads/hero.png', mime_type: 'image/png' }, // loopback from remote site
+      { id: 10, source_url: 'https://localhost./wp-content/uploads/hero.png', mime_type: 'image/png' }, // trailing-dot loopback
+      { id: 10, source_url: 'https://[::ffff:127.0.0.1]/wp-content/uploads/hero.png', mime_type: 'image/png' }, // IPv4-mapped IPv6 loopback
+      { id: 10, source_url: 'https://example.com/wp-content/uploads/hero.png', mime_type: 'text/html' }, // non-image mime_type
+      { id: 10, source_url: 'https://example.com/wp-content/uploads/hero.png', mime_type: 'image/svg+xml' }, // SVG refused
+      { id: 10, source_url: 'https://example.com/wp-content/uploads/hero.png', mime_type: 'image/svg+xml; charset=utf-8' }, // parameterized SVG refused
+    ]
+    for (const payload of badPayloads) {
+      globalThis.fetch = async () => jsonResponse(payload, { status: 201 })
+      await expect(uploadMedia(createConnection(), { filename: 'hero.png', data: pngBytes }, 'live')).rejects.toMatchObject({
+        code: 'UPSTREAM_ERROR',
+        statusCode: 502,
+      })
+    }
+  })
+
+  it('rejects cross-origin redirected response.url, non-default port http->https upgrade, non-JSON 200 HTML, and loopback variants; preserves canonical www redirect and reports alt_text follow-up failure cleanly', async () => {
+    const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+    const jsonResponseAtUrl = (body: unknown, url: string, status = 201): Response => {
+      const res = jsonResponse(body, { status })
+      Object.defineProperty(res, 'url', { value: url })
+      return res
+    }
+
+    // Cross-origin redirect must be rejected even when source_url matches the redirected host.
+    globalThis.fetch = async () => jsonResponseAtUrl(
+      { id: 11, source_url: 'https://evil.example/evil.png', mime_type: 'image/png' },
+      'https://evil.example/wp-json/wp/v2/media',
+    )
+    await expect(uploadMedia(createConnection(), { filename: 'hero.png', data: pngBytes }, 'live')).rejects.toMatchObject({
+      code: 'UPSTREAM_ERROR',
+      statusCode: 502,
+    })
+
+    // Same-site canonical www./apex redirect on default port is allowed.
+    globalThis.fetch = async () => jsonResponseAtUrl(
+      { id: 12, source_url: 'https://www.example.com/wp-content/uploads/hero.png', mime_type: 'image/png' },
+      'https://www.example.com/wp-json/wp/v2/media',
+    )
+    const canonical = await uploadMedia(createConnection(), { filename: 'hero.png', data: pngBytes }, 'live')
+    expect(canonical).toEqual({
+      id: 12,
+      sourceUrl: 'https://www.example.com/wp-content/uploads/hero.png',
+      mimeType: 'image/png',
+    })
+
+    // Non-default port http://example.com:8080 must NOT match https://example.com/...
+    globalThis.fetch = async () => jsonResponseAtUrl(
+      { id: 13, source_url: 'https://example.com/wp-content/uploads/hero.png', mime_type: 'image/png' },
+      'http://example.com:8080/wp-json/wp/v2/media',
+    )
+    await expect(
+      uploadMedia(createConnection({ url: 'http://example.com:8080' }), { filename: 'hero.png', data: pngBytes }, 'live'),
+    ).rejects.toMatchObject({
+      code: 'UPSTREAM_ERROR',
+      statusCode: 502,
+    })
+
+    // Non-JSON 200 HTML response turns into WordpressApiError(UPSTREAM_ERROR, 502), not raw SyntaxError.
+    globalThis.fetch = async () => new Response('<html><body>Maintenance</body></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+    })
+    await expect(uploadMedia(createConnection(), { filename: 'hero.png', data: pngBytes }, 'live')).rejects.toMatchObject({
+      name: 'WordpressApiError',
+      code: 'UPSTREAM_ERROR',
+      statusCode: 502,
+    })
+
+    // alt_text follow-up failure reports the already-uploaded #id and sourceUrl without re-uploading.
+    const postUrls: string[] = []
+    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (init?.method === 'POST') postUrls.push(url)
+      if (url === 'https://example.com/wp-json/wp/v2/media') {
+        return jsonResponse({
+          id: 99,
+          source_url: 'https://example.com/wp-content/uploads/hero.png',
+          mime_type: 'image/png',
+          alt_text: '',
+        }, { status: 201 })
+      }
+      if (url === 'https://example.com/wp-json/wp/v2/media/99') {
+        return new Response('Forbidden', { status: 403 })
+      }
+      throw new Error(`Unhandled URL: ${url}`)
+    }
+    await expect(uploadMedia(createConnection(), {
+      filename: 'hero.png',
+      data: pngBytes,
+      altText: 'Clinic exterior',
+    }, 'live')).rejects.toMatchObject({
+      name: 'WordpressApiError',
+      code: 'AUTH_INVALID',
+      statusCode: 403,
+      message: expect.stringContaining('#99 (https://example.com/wp-content/uploads/hero.png)'),
+    })
+    expect(postUrls).toEqual([
+      'https://example.com/wp-json/wp/v2/media',
+      'https://example.com/wp-json/wp/v2/media/99',
+    ])
+
+    // IPv4-mapped IPv6 loopback and trailing-dot localhost. are also blocked on remote page.link SSRF.
+    const fetchedUrls: string[] = []
+    for (const loopbackLink of ['http://[::ffff:127.0.0.1]:4100/secret', 'http://localhost.:4100/secret']) {
+      globalThis.fetch = async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        fetchedUrls.push(url)
+        if (url.includes('/wp-json/wp/v2/pages?slug=loopback-test')) {
+          return jsonResponse([{
+            id: 43,
+            slug: 'loopback-test',
+            status: 'publish',
+            link: loopbackLink,
+            modified: '2026-12-06T00:00:00Z',
+            title: { rendered: 'Loopback Test' },
+            content: { rendered: '<p>Hi</p>' },
+          }])
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`)
+      }
+      const detail = await getPageDetail(createConnection(), 'loopback-test', 'live', [])
+      expect(detail.slug).toBe('loopback-test')
+    }
+    expect(fetchedUrls.some(url => url.includes('4100'))).toBe(false)
   })
 })

@@ -476,6 +476,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'wordpress.staging.status': 'live',
   'wordpress.status': 'live',
   'wordpress.update-page': 'write',
+  'wordpress.upload-media': 'write',
 })
 
 export function resolveCliAccess(spec: CliCommandSpec): OperationAccess {

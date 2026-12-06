@@ -147,6 +147,18 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
         throw new EgressRefusedError(`Refused to connect to ${url.host}: a redirect from a site that is not on loopback must not lead to loopback`, true)
       }
       mayRedirectToLoopback = !onLoopback.includes(false)
+      // Node's global FormData is a distinct class from npm undici's FormData;
+      // passing it straight to undiciFetch serializes it as "[object FormData]".
+      // Materialize lazily only after abort/target/loopback checks pass, and
+      // overwrite any conflicting Content-Type / stale Content-Length headers.
+      // Once materialized into Uint8Array, later 307/308 hops reuse the bytes.
+      if (typeof FormData !== 'undefined' && body instanceof FormData) {
+        const encoded = new Response(body)
+        const contentType = encoded.headers.get('content-type')
+        headers.delete('content-length')
+        if (contentType) headers.set('content-type', contentType)
+        body = new Uint8Array(await untilAborted(encoded.arrayBuffer(), signal))
+      }
       const response = await requestPinned(check.target, agentFor(check.target), { method, headers, body, signal })
       const location = isLocationRedirectStatus(response.status) ? response.headers.get('location') : null
       if (location === null) return response

@@ -1175,6 +1175,7 @@ cnry wordpress pages <project> [--live|--staging]            # list pages
 cnry wordpress page <project> <slug>                         # show page detail
 cnry wordpress create-page <project> --title <t> --slug <s> --content <c> [--featured-media <id>]  # create page
 cnry wordpress update-page <project> <slug> [--content <c>] [--featured-media <id>]                # update page (0 clears featured image)
+cnry wordpress upload-media <project> --file <path> [--filename <name>] [--title <t>] [--alt <a>]  # upload PNG/JPEG/WebP/GIF media (<= 10 MB)
 cnry wordpress set-meta <project> <slug> --title <t>        # set SEO meta (single page)
 cnry wordpress set-meta <project> --from <file>              # bulk set SEO meta from JSON
 cnry wordpress schema <project> <slug>                       # read page JSON-LD
