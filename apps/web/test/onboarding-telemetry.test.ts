@@ -84,6 +84,9 @@ describe('onboarding telemetry classification', () => {
     expect(onboardingErrorReason({ code: 'NETWORK' }, 'unknown')).toBe('network')
     // The generation route's own codes for a down or slow provider and an unrecognized failure.
     expect(onboardingErrorReason({ code: 'PROVIDER_ERROR' }, 'unknown')).toBe('provider_unavailable')
+    // A provider's rate limit is also PROVIDER_ERROR, told apart by its reason.
+    expect(onboardingErrorReason({ code: 'PROVIDER_ERROR', details: { reason: 'provider-rate-limited' } }, 'unknown')).toBe('rate_limited')
+    expect(onboardingErrorReason({ code: 'PROVIDER_ERROR', details: { reason: 'gsc-api-disabled' } }, 'unknown')).toBe('provider_unavailable')
     expect(onboardingErrorReason({ code: 'INTERNAL_ERROR' }, 'unknown')).toBe('internal_error')
     // A code we have never seen still falls back rather than guessing.
     expect(onboardingErrorReason({ code: 'SOMETHING_NEW' }, 'unknown')).toBe('unknown')

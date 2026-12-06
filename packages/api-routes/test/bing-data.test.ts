@@ -25,11 +25,12 @@ import { __resetBingThrottleCooldownForTest } from '@canonry/canonry-integration
 import { bingRoutes } from '../src/bing.js'
 import type { BingConnectionRecord, BingConnectionStore } from '../src/bing.js'
 import { resolveBingWindow } from '../src/bing-data.js'
+import { errorResponseFor } from '../src/error-response.js'
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../integration-bing/test/fixtures')
 const fixture = (name: string): string => fs.readFileSync(path.join(FIXTURES, name), 'utf8')
 
-function buildApp(onSyncRequested: (runId: string, projectId: string) => void) {
+function buildApp(onSyncRequested: (runId: string, projectId: string) => void, opts: { apiErrorEnvelope?: boolean } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-data-routes-test-'))
   const db = createClient(path.join(tmpDir, 'test.db'))
   migrate(db)
@@ -51,6 +52,13 @@ function buildApp(onSyncRequested: (runId: string, projectId: string) => void) {
   }
   const app = Fastify()
   app.decorate('db', db)
+  // The production handler, for a test that reads an error's details.
+  if (opts.apiErrorEnvelope) {
+    app.setErrorHandler((error, _request, reply) => {
+      const response = errorResponseFor(error)
+      return reply.status(response.statusCode).send(response.body)
+    })
+  }
   app.register(bingRoutes, { bingConnectionStore, onSyncRequested })
   return { app, db, tmpDir, connections }
 }
@@ -512,6 +520,70 @@ describe('Bing data routes', () => {
       const res = await get('/projects/test-project/bing/fetched-urls')
       expect(res.statusCode).toBe(502)
       expect(res.json<{ code: string; message: string }>()).toMatchObject({ code: 'PROVIDER_ERROR', message: expect.stringMatching(/owner-only/) })
+    })
+  })
+
+  // A throttle passes, so once the client's retries run out the API answers
+  // it as the provider's 502 with reason provider-rate-limited (CLI exit 2),
+  // not the QUOTA_EXCEEDED 429 (exit 1) it used to be.
+  describe('a throttle, as the API answers it', () => {
+    let enveloped: ReturnType<typeof buildApp>
+
+    beforeAll(async () => {
+      enveloped = buildApp(vi.fn(), { apiErrorEnvelope: true })
+      await enveloped.app.ready()
+      const now = new Date().toISOString()
+      enveloped.db.insert(projects).values({
+        id: crypto.randomUUID(), name: 'test-project', displayName: 'Test Project', canonicalDomain: 'example.com',
+        ownedDomains: '[]', country: 'US', language: 'en', tags: '[]', labels: '{}', providers: '[]',
+        locations: '[]', defaultLocation: null, configSource: 'cli', configRevision: 1, createdAt: now, updatedAt: now,
+      }).run()
+      enveloped.connections.set('example.com', { domain: 'example.com', apiKey: 'test-key', siteUrl: 'https://example.com/', createdAt: now, updatedAt: now })
+    })
+
+    afterAll(async () => {
+      await enveloped.app.close()
+      fs.rmSync(enveloped.tmpDir, { recursive: true, force: true })
+    })
+
+    it('answers a live read Bing throttled with its 400 ThrottleHost, after the client retried it', async () => {
+      let calls = 0
+      // Retry-After: 0 keeps the client's throttle retries instant.
+      globalThis.fetch = (async () => {
+        calls++
+        return new Response('{"ErrorCode":5,"Message":"ERROR!!! ThrottleHost"}', { status: 400, headers: { 'Retry-After': '0' } })
+      }) as typeof globalThis.fetch
+
+      const res = await enveloped.app.inject({ method: 'GET', url: '/projects/test-project/bing/fetched-urls' })
+
+      expect(res.statusCode).toBe(502)
+      expect(res.json()).toEqual({
+        error: {
+          code: 'PROVIDER_ERROR',
+          message: 'Bing is throttling the account this key belongs to, so it did not read Fetch as Bingbot history. Try again later.',
+          details: { reason: 'provider-rate-limited', detail: expect.stringContaining('ThrottleHost') },
+        },
+      })
+      expect(calls).toBeGreaterThan(1)
+    })
+
+    it('answers a sitemap submission Bing throttled with a 429 the same way', async () => {
+      globalThis.fetch = (async () => new Response('Too Many Requests', { status: 429, headers: { 'Retry-After': '0' } })) as typeof globalThis.fetch
+
+      const res = await enveloped.app.inject({
+        method: 'POST',
+        url: '/projects/test-project/bing/sitemaps',
+        payload: { sitemapUrl: 'https://example.com/sitemap.xml' },
+      })
+
+      expect(res.statusCode).toBe(502)
+      expect(res.json()).toMatchObject({
+        error: {
+          code: 'PROVIDER_ERROR',
+          message: 'Bing is throttling the account this key belongs to, so it did not accept the sitemap. Try again later.',
+          details: { reason: 'provider-rate-limited' },
+        },
+      })
     })
   })
 

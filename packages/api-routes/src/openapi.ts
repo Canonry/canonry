@@ -2474,6 +2474,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Query suggestions returned.', 'QueryGenerateResponse'),
       400: errorResponse('Invalid request, an unknown provider, or a provider that is not configured. The message names the command that adds one.'),
       501: errorResponse('Query generation is not available.'),
+      502: errorResponse('The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -2583,6 +2584,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Legacy keyword suggestions returned.', 'KeywordGenerateResponse'),
       501: errorResponse('Legacy keyword generation is not available.'),
+      502: errorResponse('The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -5100,7 +5102,8 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid discover request, unknown account, account-switch not opted into, or scope/API problem.'),
       403: errorResponse('The Google connection was rejected; reconnect Google Business Profile.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('GBP API quota exceeded (access form may not be approved).'),
+      429: errorResponse('Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).'),
+      502: errorResponse('Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.'),
     },
   },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Read one bounded page of Local Posts', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: 'pageToken', in: 'query', required: false, description: 'Opaque next-page token; omission starts the scan.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPostList'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
@@ -5119,7 +5122,8 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('No GBP connection or scope/API problem.'),
       403: errorResponse('The Google connection was rejected; reconnect Google Business Profile.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('GBP API quota exceeded (access form may not be approved).'),
+      429: errorResponse('Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).'),
+      502: errorResponse('Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.'),
     },
   },
   {
@@ -6320,8 +6324,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing accepted the sitemap.', 'BingSubmitSitemapResponseDto'),
       400: errorResponse('Invalid sitemap URL, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling this key.'),
-      502: errorResponse('Bing refused the sitemap.'),
+      502: errorResponse('Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6430,8 +6433,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Pages for the query returned.', 'BingQueryPagesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6444,8 +6446,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Queries for the page returned.', 'BingPageQueriesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6458,8 +6459,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Query history returned.', 'BingQueryHistoryResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6472,8 +6472,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('URL traffic returned.', 'BingUrlTrafficResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6486,8 +6485,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Child URL details returned.', 'BingUrlChildrenResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6500,8 +6498,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Inbound links returned.', 'BingLinksResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6514,8 +6511,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Fetch as Bingbot results returned.', 'BingFetchedUrlsResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6528,8 +6524,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Keyword research returned.', 'BingKeywordResearchResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {

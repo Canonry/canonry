@@ -1,4 +1,5 @@
 import {
+  isProviderRateLimited,
   RunKinds,
   runKindSchema,
   type OnboardingBlockReason,
@@ -73,6 +74,9 @@ export function onboardingErrorReason(
   error: unknown,
   fallback: OnboardingBlockReason,
 ): OnboardingBlockReason {
+  // A provider's rate limit is PROVIDER_ERROR with a reason, so it is read
+  // before the code, which alone would say the provider was unavailable.
+  if (isProviderRateLimited(error)) return 'rate_limited'
   const code = error && typeof error === 'object' && 'code' in error
     ? String(error.code)
     : ''

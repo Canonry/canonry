@@ -92,6 +92,25 @@ describe('ApiClient reliability metadata', () => {
     expect(error.details).toEqual({ reason: 'quota', httpStatus: 503 })
   })
 
+  // What the API answers for a provider's rate limit: the provider's 502, so
+  // the CLI exits 2 (try again later) and the reason reaches the agent.
+  it('exits 2 on a provider rate limit and keeps its reason', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      error: {
+        code: 'PROVIDER_ERROR',
+        message: 'Bing is throttling the account this key belongs to, so it did not read inbound link counts. Try again later.',
+        details: { reason: 'provider-rate-limited', detail: 'Bing API error (400): ThrottleHost' },
+      },
+    }), { status: 502, headers: { 'content-type': 'application/json' } })))
+    const client = new ApiClient('https://canonry.test', 'cnry_test', { skipProbe: true })
+
+    const error = await expectCliError(() => client.listProjects())
+
+    expect(error.code).toBe('PROVIDER_ERROR')
+    expect(error.exitCode).toBe(EXIT_SYSTEM_ERROR)
+    expect(error.details).toEqual({ reason: 'provider-rate-limited', detail: 'Bing API error (400): ThrottleHost', httpStatus: 502 })
+  })
+
   it('parses HTTP-date Retry-After values without producing negative metadata', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-09-11T12:00:00.000Z'))

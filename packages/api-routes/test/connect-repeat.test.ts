@@ -219,6 +219,33 @@ describe('GA4 connect, repeated', () => {
     expect(verify).toHaveBeenCalledTimes(5)
   })
 
+  // Google rate-limiting the check passes, so it is the provider's 502 (CLI
+  // exit 2), not the caller's 400, and never the "add a Viewer, retrying will
+  // not help" refusal a 403 rateLimitExceeded used to read as. Nothing replays
+  // it: every connect asks Google again.
+  it('reports Google rate-limiting the check as a provider rate limit, never a refusal, and checks again every time', async () => {
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    const verify = vi.spyOn(ga, 'verifyConnection')
+      .mockRejectedValueOnce(new ga.GA4ApiError('GA4 API rate limit exceeded', 429))
+      .mockRejectedValue(new ga.GA4ApiError('GA4 API authentication failed — check service account permissions. User Rate Limit Exceeded', 403))
+
+    const first = await gaConnect({ propertyId: '123', keyJson: KEY_JSON })
+    expect(first.statusCode).toBe(502)
+    expect(JSON.parse(first.payload).error).toEqual({
+      code: 'PROVIDER_ERROR',
+      message: 'Failed to verify GA4 credentials: Google Analytics is rate-limiting this connection. Try again later.',
+      details: { reason: 'provider-rate-limited', upstreamStatus: 429, propertyId: '123' },
+    })
+
+    const second = await gaConnect({ propertyId: '123', keyJson: KEY_JSON })
+    expect(second.statusCode).toBe(502)
+    expect(JSON.parse(second.payload).error.details).toEqual({ reason: 'provider-rate-limited', upstreamStatus: 403, propertyId: '123' })
+
+    for (let i = 0; i < 3; i++) expect((await gaConnect({ propertyId: '123', keyJson: KEY_JSON })).statusCode).toBe(502)
+    expect(verify).toHaveBeenCalledTimes(5)
+    expect(ctx.credentials.size).toBe(0)
+  })
+
   it('treats an unchanged repeat of a working connection as a no-op', async () => {
     const ga = await import('@canonry/canonry-integration-google-analytics')
     const verify = vi.spyOn(ga, 'verifyConnection').mockResolvedValue(true)
@@ -260,6 +287,75 @@ describe('GA4 connect, repeated', () => {
     ctx.google.set('example.com:ga4', { ...ctx.google.get('example.com:ga4')!, refreshToken: 'refresh-token-2' })
     await gaConnect({ propertyId: '123' })
     expect(verify).toHaveBeenCalledTimes(4)
+  })
+})
+
+// Google's rate limit passes, so every GA4 route answers it as the provider's
+// 502 with reason provider-rate-limited (CLI exit 2): never a 400 the caller
+// caused, and never a 403 that sends the operator to reconnect.
+describe('GA4 rate limits', () => {
+  function seedGa4OAuth(tokenExpiresAt: string) {
+    const now = new Date().toISOString()
+    ctx.google.set('example.com:ga4', {
+      domain: 'example.com',
+      connectionType: 'ga4',
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      tokenExpiresAt,
+      createdAt: now,
+      updatedAt: now,
+    })
+  }
+
+  function listGaProperties() {
+    return ctx.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/ga/properties' })
+  }
+
+  it('answers a rate-limited property listing as the provider\'s, and a real refusal with the reconnect it always was', async () => {
+    seedGa4OAuth(new Date(Date.now() + 60 * 60 * 1000).toISOString())
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    const list = vi.spyOn(ga, 'listProperties')
+      .mockRejectedValueOnce(new ga.GA4ApiError('Failed to list GA4 properties. Quota exceeded for quota metric', 429))
+      .mockRejectedValueOnce(new ga.GA4ApiError('Failed to list GA4 properties. User Rate Limit Exceeded', 403))
+      .mockRejectedValueOnce(new ga.GA4ApiError('Failed to list GA4 properties. The caller does not have permission', 403))
+
+    const limited = await listGaProperties()
+    expect(limited.statusCode).toBe(502)
+    expect(JSON.parse(limited.payload).error).toEqual({
+      code: 'PROVIDER_ERROR',
+      message: 'Failed to list GA4 properties: Google Analytics is rate-limiting this connection. Try again later.',
+      details: { reason: 'provider-rate-limited', upstreamStatus: 429 },
+    })
+
+    const limitedAs403 = await listGaProperties()
+    expect(limitedAs403.statusCode).toBe(502)
+    expect(JSON.parse(limitedAs403.payload).error.details).toEqual({ reason: 'provider-rate-limited', upstreamStatus: 403 })
+
+    const refused = await listGaProperties()
+    expect(refused.statusCode).toBe(403)
+    expect(JSON.parse(refused.payload).error.details).toMatchObject({ reason: 'ga4-upstream-auth', upstreamStatus: 403 })
+    expect(list).toHaveBeenCalledTimes(3)
+  })
+
+  it('answers a rate-limited token refresh as the provider\'s, on the property listing and on connect', async () => {
+    seedGa4OAuth(new Date(Date.now() - 60 * 1000).toISOString())
+    const google = await import('@canonry/canonry-integration-google')
+    const refresh = vi.spyOn(google, 'refreshAccessToken')
+      .mockRejectedValue(new google.GoogleAuthError('Google OAuth rate limit exceeded', 429))
+
+    const listed = await listGaProperties()
+    expect(listed.statusCode).toBe(502)
+    expect(JSON.parse(listed.payload).error).toEqual({
+      code: 'PROVIDER_ERROR',
+      message: 'Failed to list GA4 properties: Google is rate-limiting token refreshes for this connection. Try again later.',
+      details: { reason: 'provider-rate-limited', upstreamStatus: 429 },
+    })
+
+    const connected = await gaConnect({ propertyId: '123' })
+    expect(connected.statusCode).toBe(502)
+    expect(JSON.parse(connected.payload).error.details).toEqual({ reason: 'provider-rate-limited', upstreamStatus: 429, propertyId: '123' })
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(ctx.google.get('example.com:ga4')?.propertyId).toBeUndefined()
   })
 })
 

@@ -3,7 +3,7 @@ import { assertOpenRouterRouteScope } from './provider-models.js'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { queries, querySnapshots, type DatabaseClient } from '@canonry/canonry-db'
-import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, quotaExceeded, providerError, classifyProviderErrorMessage, describeError, queryTextMatcher, uniqueQueryTexts, type QueryDto } from '@canonry/canonry-contracts'
+import { AppError, keywordGenerateRequestSchema, queryGenerateRequestSchema, validationError, notImplemented, internalError, notFound, providerAuthError, providerError, providerRateLimited, classifyProviderErrorMessage, describeError, queryTextMatcher, uniqueQueryTexts, type QueryDto } from '@canonry/canonry-contracts'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 import { readQueryClasses } from './query-class-read.js'
 import { assertQueryCatalogMutationAllowed, assertQueryReplacementAllowed, changedQueryIdsForReplace, diffStoredProjectQueries, preserveSnapshotQueryText, replaceProjectQueries } from './query-replace.js'
@@ -29,8 +29,9 @@ function generationFailure(err: unknown, fallbackMessage: string): AppError {
     case 'PROVIDER_AUTH':
     case 'PROVIDER_BILLING':
       return providerAuthError(message)
+    // The provider's limit, not the caller's: it passes, so exit 2.
     case 'RATE_LIMITED':
-      return quotaExceeded('provider requests', { message })
+      return providerRateLimited(message)
     case 'PROVIDER_UNAVAILABLE':
     case 'NETWORK':
     case 'TIMEOUT':

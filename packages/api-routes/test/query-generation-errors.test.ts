@@ -57,9 +57,16 @@ async function generateWith(error: Error) {
 }
 
 describe('query generation preserves the provider failure kind', () => {
-  it('reports a rate limit as a quota failure, not an internal error', async () => {
+  // The provider's limit, not the caller's: a 502 the CLI exits 2 for, with a
+  // reason that tells it from an outage. QUOTA_EXCEEDED would say exit 1.
+  it('reports a provider rate limit as PROVIDER_ERROR with reason provider-rate-limited', async () => {
     const response = await generateWith(new Error('429 Too Many Requests: rate limit exceeded'))
-    expect(response.json().error.code).toBe('QUOTA_EXCEEDED')
+    expect(response.statusCode).toBe(502)
+    expect(response.json().error).toEqual({
+      code: 'PROVIDER_ERROR',
+      message: '429 Too Many Requests: rate limit exceeded',
+      details: { reason: 'provider-rate-limited' },
+    })
   })
 
   it('reports a bad provider key without signing the user out', async () => {
