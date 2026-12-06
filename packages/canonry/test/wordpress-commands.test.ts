@@ -15,6 +15,8 @@ interface WordpressSiteRequest {
   method: string
   path: string
   body: string
+  headers: http.IncomingHttpHeaders
+  rawBody: Buffer
 }
 
 /**
@@ -30,7 +32,14 @@ async function startWordpressSite(
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
-      const request = { method: req.method ?? '', path: req.url ?? '', body: Buffer.concat(chunks).toString('utf8') }
+      const rawBody = Buffer.concat(chunks)
+      const request: WordpressSiteRequest = {
+        method: req.method ?? '',
+        path: req.url ?? '',
+        body: rawBody.toString('utf8'),
+        headers: req.headers,
+        rawBody,
+      }
       requests.push(request)
       respond(request, res)
     })
@@ -744,5 +753,153 @@ describe('wordpress CLI commands', () => {
       expect(invalid.stderr).toContain('--featured-media must be a non-negative integer')
     }
     expect(postRequests()).toHaveLength(postsBeforeInvalid)
+  })
+
+  it('uploads media end-to-end via wordpress upload-media and refuses missing or invalid files before calling WordPress', async () => {
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ])
+    let uploadedCount = 0
+
+    const site = await startWordpressSite((request, response) => {
+      if (request.path === '/wp-json/wp/v2/media' && request.method === 'POST') {
+        uploadedCount += 1
+        const contentType = String(request.headers['content-type'] ?? '')
+        expect(contentType).toMatch(/^multipart\/form-data;\s*boundary=/i)
+        const filenameMatch = /filename="([^"]+)"/.exec(request.body)
+        const uploadedName = filenameMatch?.[1] ?? 'unknown.png'
+        const hasTitle = request.body.includes('name="title"\r\n\r\nHero Banner')
+        const hasAlt = request.body.includes('name="alt_text"\r\n\r\nClinic reception')
+        return sendJson(response, {
+          id: 900 + uploadedCount,
+          source_url: `${site.url}/wp-content/uploads/2026/12/${uploadedName}`,
+          mime_type: 'image/png',
+          title: { raw: hasTitle ? 'Hero Banner' : uploadedName },
+          alt_text: hasAlt ? 'Clinic reception' : '',
+          media_details: { width: 1200, height: 630 },
+        })
+      }
+      response.writeHead(404).end('Not found')
+    })
+    closeSite = site.close
+
+    const now = new Date().toISOString()
+    const harness = await startHarness({
+      wordpress: {
+        connections: [
+          {
+            projectName: 'test-proj',
+            url: site.url,
+            username: 'admin',
+            appPassword: 'app-pass',
+            defaultEnv: 'live',
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      },
+    })
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+
+    const pngFile = path.join(harness.tmpDir, 'hero.png')
+    fs.writeFileSync(pngFile, pngBytes)
+
+    const jsonResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      pngFile,
+      '--title',
+      'Hero Banner',
+      '--alt',
+      'Clinic reception',
+      '--live',
+      '--format',
+      'json',
+    ])
+
+    expect(jsonResult.exitCode).toBeUndefined()
+    expect(parseJsonOutput(jsonResult.stdout)).toEqual({
+      id: 901,
+      sourceUrl: `${site.url}/wp-content/uploads/2026/12/hero.png`,
+      mimeType: 'image/png',
+      title: 'Hero Banner',
+      altText: 'Clinic reception',
+      width: 1200,
+      height: 630,
+    })
+    expect(site.requests).toHaveLength(1)
+    expect(site.requests[0]?.rawBody.includes(pngBytes)).toBe(true)
+
+    // Text format + explicit --filename override
+    const textResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      pngFile,
+      '--filename',
+      'custom-hero.png',
+      '--live',
+      '--format',
+      'text',
+    ])
+    expect(textResult.exitCode).toBeUndefined()
+    expect(textResult.stdout.trim()).toBe(`Uploaded media #902: ${site.url}/wp-content/uploads/2026/12/custom-hero.png`)
+    expect(site.requests).toHaveLength(2)
+
+    // Missing file -> fails locally before hitting WordPress
+    const missingResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      path.join(harness.tmpDir, 'does-not-exist.png'),
+      '--format',
+      'json',
+    ])
+    expect(missingResult.exitCode).toBe(1)
+    const missingErr = parseJsonOutput(missingResult.stderr) as { error: { code: string } }
+    expect(missingErr.error.code).toBe('FILE_READ_ERROR')
+
+    // Bad file (non-image magic bytes disguised as .png) -> fails locally before hitting WordPress
+    const badFile = path.join(harness.tmpDir, 'disguised.png')
+    fs.writeFileSync(badFile, 'this is plain text, not a png', 'utf8')
+    const badResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      badFile,
+      '--format',
+      'json',
+    ])
+    expect(badResult.exitCode).toBe(1)
+    const badErr = parseJsonOutput(badResult.stderr) as { error: { code: string; message: string } }
+    expect(badErr.error.code).toBe('INVALID_MEDIA_FILE')
+    expect(badErr.error.message).toContain('magic bytes')
+
+    // Path traversal --filename -> fails locally before hitting WordPress
+    const traversalResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      pngFile,
+      '--filename',
+      '../evil.png',
+      '--format',
+      'json',
+    ])
+    expect(traversalResult.exitCode).toBe(1)
+    const traversalErr = parseJsonOutput(traversalResult.stderr) as { error: { code: string } }
+    expect(traversalErr.error.code).toBe('INVALID_MEDIA_FILE')
+
+    expect(site.requests).toHaveLength(2)
   })
 })

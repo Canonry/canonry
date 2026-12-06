@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.139.0',
+    version: '7.140.0',
     // Adding an engine to a project needs write authority and a self-hosted provider connection.
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
       title: 'Track Meta AI through cloro',

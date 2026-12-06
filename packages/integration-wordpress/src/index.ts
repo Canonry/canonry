@@ -2,8 +2,10 @@ export type {
   WordpressClientConnection,
   WordpressConnectionRecord,
   WordpressFetch,
+  WordpressRestMedia,
   WordpressRestPage,
   WordpressSiteContext,
+  WordpressUploadMediaInput,
 } from './types.js'
 export { WordpressApiError } from './types.js'
 export type { BulkMetaEntry, SeoWriteStrategy } from './wordpress-client.js'
@@ -45,5 +47,6 @@ export {
   setSeoMeta,
   stripCanonrySchema,
   updatePageBySlug,
+  uploadMedia,
   verifyWordpressConnection,
 } from './wordpress-client.js'

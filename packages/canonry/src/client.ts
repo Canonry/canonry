@@ -177,6 +177,8 @@ import type {
   WordpressEnv,
   WordpressLlmsTxtDto,
   WordpressManualAssistDto,
+  WordpressMediaDto,
+  WordpressMediaMimeType,
   WordpressOnboardResultDto,
   WordpressPageDetailDto,
   WordpressPageSummaryDto,
@@ -656,6 +658,7 @@ import {
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
+  postApiV1ProjectsByNameWordpressMedia,
   postApiV1ProjectsByNameWordpressPages,
   putApiV1ProjectsByNameWordpressPage,
   postApiV1ProjectsByNameWordpressPageMeta,
@@ -5111,6 +5114,26 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project },
         query: { slug, env },
+      }),
+    )
+  }
+
+  async wordpressUploadMedia(
+    project: string,
+    body: {
+      filename: string
+      mimeType: WordpressMediaMimeType
+      dataBase64: string
+      title?: string
+      altText?: string
+      env?: WordpressEnv
+    },
+  ): Promise<WordpressMediaDto> {
+    return this.invoke<WordpressMediaDto>(() =>
+      postApiV1ProjectsByNameWordpressMedia({
+        client: this.heyClient,
+        path: { name: project },
+        body,
       }),
     )
   }
