@@ -152,7 +152,7 @@ async function releaseOne({ provider, project, collection, home, cli, api, mcpTo
   await writeFile(draftBody, beforeMarker + '\n', { mode: 0o600 })
   await writeFile(revisedBody, afterMarker + '\n', { mode: 0o600 })
 
-  const create = ['webflow', 'create-item', project, '--reference', reference, '--title', title, '--slug', slug, '--body-file', draftBody]
+  const create = ['webflow', 'create-item', project, '--reference', reference, '--title', title + ' draft', '--slug', slug, '--body-file', draftBody]
   const draft = cli(create)
   const prior = cli(create)
   assert.equal(prior.itemId, draft.itemId)
@@ -163,13 +163,23 @@ async function releaseOne({ provider, project, collection, home, cli, api, mcpTo
   assert.equal(draft.adopted, false, 'A release smoke must own a newly created item')
   assert.equal(draft.collectionId, collection.id)
   const itemId = draft.itemId
+  assert.equal(prior.lastUpdated, draft.lastUpdated)
+  const changed = cli(['webflow', 'update-item', project, itemId, '--expected-updated', prior.lastUpdated, '--title', title])
+  assert.notEqual(changed.lastUpdated, prior.lastUpdated)
+  const preview = cli(['webflow', 'preview', project, itemId])
+  assert.equal(preview.lastUpdated, changed.lastUpdated)
+  assert.equal(preview.comparison, 'no_live_item')
   const staged = await provider.getItem(collection.id, itemId)
+  assert.equal(staged.isDraft, true)
+  assert.equal(staged.fieldData.name, title)
+  assert.equal(staged.lastUpdated, preview.lastUpdated)
   assert.equal(staged.lastPublished, null)
+  console.log('PASS one disposable item adopted at revision 1, edited and reviewed at revision 2')
   assert.equal(staged.fieldData.slug, slug)
   assert.equal(staged.cmsLocaleId ?? null, draft.cmsLocaleId ?? null)
   let removed = false
   try {
-    const first = cli(['webflow', 'publish-item', project, itemId, '--expected-updated', draft.lastUpdated, '--host', selection.host])
+    const first = cli(['webflow', 'publish-item', project, itemId, '--expected-updated', preview.lastUpdated, '--host', selection.host])
     printRelease('initial', first)
     if (!first.published) await printProviderReadback(provider, collection, staged)
     await confirmPublic(first, selection.host, beforeMarker, title)

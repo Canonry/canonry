@@ -312,6 +312,8 @@ Run `pnpm build:cli`. Supply `WEBFLOW_TEST_SITE_ID` and `WEBFLOW_TEST_TOKEN` fro
 WEBFLOW_SMOKE_PHASE=reads node --import tsx scripts/smoke-webflow.mjs
 ```
 
+For a clean package check, build the CLI, pack `packages/canonry` and install that tarball in a fresh npm directory. Set `WEBFLOW_SMOKE_PACKAGE_ROOT` to the absolute path of the installed `node_modules/@canonry/canonry` directory. Use only your own verified package. This runs the CLI, server and stdio MCP adapter from the installed build.
+
 Each phase runs in a temporary home and database with separate keys. The server starts under a base path. The harness checks Simple and Advanced projects, CLI JSON, API, hosted MCP, stdio MCP, denied keys and credential removal. Choose one phase per run.
 
 | Phase | Fixture and inputs |

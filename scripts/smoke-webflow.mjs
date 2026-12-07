@@ -29,7 +29,7 @@ if (!siteId || !token) throw new Error('Supply WEBFLOW_TEST_SITE_ID and WEBFLOW_
 const phase = process.env.WEBFLOW_SMOKE_PHASE ?? 'reads'
 const phases = ['reads', 'draft', 'metadata', 'schema', 'assets', 'release', 'controlled-diff']
 assert(phases.includes(phase), 'Select an available WEBFLOW_SMOKE_PHASE')
-const root = fileURLToPath(new URL('../packages/canonry/', import.meta.url))
+const root = process.env.WEBFLOW_SMOKE_PACKAGE_ROOT || fileURLToPath(new URL('../packages/canonry/', import.meta.url))
 const require = createRequire(join(root, 'package.json'))
 const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client')).href)
 const { StdioClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client/stdio')).href)
