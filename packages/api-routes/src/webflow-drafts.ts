@@ -112,12 +112,8 @@ function fieldsToWrite(scope: Scope, input: Change, reference?: string): WriteFi
     if (!field || field.isEditable === false || ['name', 'slug', referenceSlug, '__proto__', 'constructor', 'prototype'].includes(entry.slug)) {
       throw validationError('Use an editable custom field slug. Use the dedicated options for title and slug. The reference is immutable.', { field: entry.slug })
     }
-    if (entry.slug === scope.mapping.fields.structuredData?.slug && entry.value !== null) {
-      let parsed: unknown
-      if (typeof entry.value === 'string') {
-        try { parsed = JSON.parse(entry.value) } catch { /* invalid JSON is handled below */ }
-      }
-      if (!parsed || typeof parsed !== 'object') throw validationError('Structured data must be a JSON object or array.', { field: entry.slug })
+    if (entry.slug === scope.mapping.fields.structuredData?.slug) {
+      throw validationError('The mapped structured data field requires a validated JSON-LD operation.')
     }
     add(entry.slug, { slug: entry.slug, type: field.type }, customValue(field.type, entry.value))
   }

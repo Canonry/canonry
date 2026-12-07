@@ -104,6 +104,14 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
 }
 
 describe('mapped Webflow draft workflow', () => {
+  it('prevents unvalidated custom fields from reaching a mapped JSON-LD embed', async () => {
+    const { app, writes } = await setup()
+    const fields = [{ slug: 'schema', value: JSON.stringify({ headline: '</script><script>alert(1)</script>' }) }]
+    const response = await app.inject({ method: 'POST', url: route, payload: { ...request, fields } })
+    expect(response.statusCode).toBe(400)
+    expect(writes).toEqual([])
+  })
+
   it('creates one staged item on concurrent reuse, verifies the body, and adopts the same reference', async () => {
     const { app, writes } = await setup()
     const create = () => app.inject({ method: 'POST', url: route, payload: request })
