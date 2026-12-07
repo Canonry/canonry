@@ -488,7 +488,7 @@ export async function createWebflowReadService(
           if (field.type !== 'Image' || !field.slug) return []
           const parsed = webflowCmsImageValueSchema.safeParse(fieldData[field.slug])
           if (!parsed.success) return []
-          return [{ locator: 'fieldData/' + field.slug, assetId: parsed.data.fileId, url: evidenceImageUrl(parsed.data.url),
+          return [{ locator: 'fieldData/' + field.slug, assetId: null, fileId: parsed.data.fileId, url: evidenceImageUrl(parsed.data.url),
             alt: parsed.data.alt ?? null, altState: webflowAltState(parsed.data.alt) }]
         }) ?? []
         return { ...itemRow(version.item, summary.id, source, context, pages, detail ?? undefined), fieldData, references,

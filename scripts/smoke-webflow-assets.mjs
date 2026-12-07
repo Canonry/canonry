@@ -99,13 +99,31 @@ export async function smokeWebflowAssets({ siteId, token, home, cli, tool, stdio
       '--image', decorative + '=asset:' + asset.id, '--image-alt', cover + '=Cover placement', '--image-alt', decorative + '='])
     const observed = await provider.getItem(draft.collectionId, draft.itemId)
     assert.equal(observed.isDraft, true)
-    assert.equal(observed.fieldData[cover]?.fileId, asset.id)
-    assert.equal(observed.fieldData[cover]?.alt, 'Cover placement')
-    assert.equal(observed.fieldData[decorative]?.fileId, asset.id)
-    assert.equal(observed.fieldData[decorative]?.alt, '')
+    const coverField = observed.fieldData[cover]
+    const decorativeField = observed.fieldData[decorative]
+    assert.match(coverField.fileId, /^[a-f0-9]{24}$/i)
+    assert.equal(decorativeField.fileId, coverField.fileId)
+    assert.equal(coverField.alt, 'Cover placement')
+    assert.equal(decorativeField.alt, '')
+    // Webflow rehosts the library file under a CMS file ID. Compare with the
+    // exact library basename as well as the separately observed CMS fields.
+    const basename = url => decodeURIComponent(new URL(url).pathname.split('/').at(-1))
+    const sourceName = basename(asset.hostedUrl)
+    for (const [slug, field, altState] of [[cover, coverField, 'text'], [decorative, decorativeField, 'empty']]) {
+      const recorded = draft.imagePlacements.find(row => row.locator === 'fieldData/' + slug)
+      assert.equal(recorded.assetId, asset.id)
+      assert.equal(recorded.fileId, field.fileId)
+      assert.equal(recorded.url, field.url)
+      assert.equal(recorded.altState, altState)
+      assert.equal(recorded.libraryAlt, alt)
+      assert.equal(basename(field.url), field.fileId === asset.id ? sourceName : field.fileId + '_' + sourceName)
+    }
     for (const mcp of [stdio, hosted]) {
       const preview = await tool(mcp, 'preview', { project, itemId: draft.itemId })
-      assert(preview.imagePlacements.some(row => row.locator === 'fieldData/' + decorative && row.altState === 'empty'))
+      assert(preview.imagePlacements.some(row => row.locator === 'fieldData/' + decorative
+        && row.fileId === decorativeField.fileId && row.altState === 'empty' && row.url === decorativeField.url))
+      assert(preview.imagePlacements.some(row => row.locator === 'fieldData/' + cover
+        && row.fileId === coverField.fileId && row.alt === 'Cover placement' && row.url === coverField.url))
     }
     assert.equal((await provider.getAsset(asset.id)).altText, alt)
     console.log('PASS staged placements. One asset, independent cover and decorative alt.')

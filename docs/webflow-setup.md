@@ -80,6 +80,8 @@ Snapshot reads use only saved data. Search Console named page-query counts and p
 4. Use `upload-asset` to verify an image against downloaded bytes. The upload is public. Attach the asset to the staged item with `--image <field-slug>=asset:<asset-id>` and specify the placement alt text where needed.
 5. After reviewing the new revision, run `publish-item --expected-updated <revision> --host <site-host>`. Check the API’s `published` and public delivery’s `served` separately. Allow a bounded read-only recheck for delayed delivery. Use `unpublish-item` to remove public delivery while retaining the staged item.
 
+A verified image write receipt includes the original library `assetId` and the observed CMS placement `fileId`. Webflow can copy an image for each placement, so those IDs can differ. Preview and item reads leave the source `assetId` null when they cannot verify it. Use the observed `fileId` and placement alt for review. The library asset keeps its own alt value.
+
 Canonry can change CMS item fields, upload CMS images and save supported static metadata. Make primary-locale static copy and template layout edits in the Designer. `set-meta --dry-run` previews configuration and public observations. Applying it saves settings without publishing the site. [Webflow item publishing](https://developers.webflow.com/data/docs/working-with-the-cms/publishing) · [Webflow page localization](https://developers.webflow.com/data/docs/working-with-localization/localize-pages)
 
 ### Install the per-post JSON-LD embed once

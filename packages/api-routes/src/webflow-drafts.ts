@@ -11,14 +11,14 @@ import { webflowDraftCreateAttempts, type DatabaseClient } from '@canonry/canonr
 import { WebflowApiError, type WebflowAsset, type WebflowClient, type WebflowItem } from '@canonry/canonry-integration-webflow'
 import { convertWebflowDraftBody, equivalentWebflowRichText, projectDraftRichText } from './webflow-draft-rich-text.js'
 import { webflowContext } from './webflow-evidence.js'
-import { webflowHostedAssetUrl } from './webflow-asset-upload.js'
+import { matchesWebflowCmsImageCopy, webflowCmsImageUrl, webflowHostedAssetUrl } from './webflow-asset-upload.js'
 
 type Scope = Awaited<ReturnType<typeof getWebflowDraftScope>>
 type Change = Pick<WebflowUpdateDraft, 'title' | 'slug' | 'body' | 'summary' | 'publishedDate' | 'fields' | 'structuredData' | 'images'>
 type FieldValue = NonNullable<WebflowCreateDraft['fields']>[number]['value']
 type WriteField = {
   label: string; slug: string; type: string; value: FieldValue | WebflowCmsImageValue
-  asset?: { libraryAlt: string | null; coverWebp: boolean }
+  asset?: { id: string; libraryAlt: string | null; coverWebp: boolean }
 }
 type WriteContext = {
   db: DatabaseClient
@@ -155,7 +155,7 @@ async function fieldsToWrite(scope: Scope, input: Change, reference?: string): P
     }
     const entry = add(image.slug, { id: field.id, slug: image.slug, type: field.type },
       { fileId: asset.id, url: url.href, ...(alt !== undefined ? { alt } : {}) })
-    entry.asset = { libraryAlt, coverWebp: scope.mapping.fields.coverImage?.slug === image.slug && asset.contentType === 'image/webp' }
+    entry.asset = { id: asset.id, libraryAlt, coverWebp: scope.mapping.fields.coverImage?.slug === image.slug && asset.contentType === 'image/webp' }
   }
   return [...entries.values()]
 }
@@ -192,11 +192,13 @@ function createRecovery(context: WriteContext, desired: WebflowCreateDraft) {
   return unknownOutcome('Webflow draft creation could not be confirmed. Look up its reference before retrying.', { command })
 }
 
-function equalValue(field: WriteField, actual: unknown): boolean {
+function equalValue(scope: Scope, field: WriteField, actual: unknown): boolean {
   if (field.asset) {
     const expected = webflowCmsImageValueSchema.parse(field.value)
     const observed = webflowCmsImageValueSchema.safeParse(actual)
-    return observed.success && observed.data.fileId === expected.fileId
+    return observed.success && (!observed.data.url
+      || redactKnownSecrets(observed.data.url, [scope.token, encodeURIComponent(scope.token)]) === observed.data.url)
+      && matchesWebflowCmsImageCopy(observed.data, expected)
       && (observed.data.alt ?? null) === (expected.alt ?? null)
   }
   if (field.type === 'RichText' && typeof field.value === 'string') return equivalentWebflowRichText(field.value, actual)
@@ -212,9 +214,9 @@ function imagePlacements(scope: Scope, item: WebflowItem) {
     const value = webflowCmsImageValueSchema.safeParse(item.fieldData[field.slug])
     if (!value.success || redactKnownSecrets(value.data.fileId, [scope.token]) !== value.data.fileId) return []
     const alt = value.data.alt == null ? null : redactKnownSecrets(value.data.alt, [scope.token])
-    const candidate = webflowHostedAssetUrl(value.data.url, scope.site.id)
+    const candidate = webflowCmsImageUrl(value.data.url) ?? webflowHostedAssetUrl(value.data.url, scope.site.id)
     const url = candidate && redactKnownSecrets(candidate.href, [scope.token, encodeURIComponent(scope.token)]) === candidate.href ? candidate.href : null
-    return [{ locator: 'fieldData/' + field.slug, assetId: value.data.fileId, url, alt, altState: webflowAltState(alt) }]
+    return [{ locator: 'fieldData/' + field.slug, assetId: null, fileId: value.data.fileId, url, alt, altState: webflowAltState(alt) }]
   })
 }
 
@@ -222,14 +224,14 @@ function receipt(scope: Scope, item: WebflowItem, adopted: boolean, fields: Writ
   const applied: string[] = []
   const mismatched: string[] = []
   for (const field of fields) {
-    const target = equalValue(field, item.fieldData[field.slug]) ? applied : mismatched
+    const target = equalValue(scope, field, item.fieldData[field.slug]) ? applied : mismatched
     target.push(field.label)
   }
   if (!adopted && item.isDraft !== true) mismatched.push('isDraft')
   const placements = imagePlacements(scope, item)
   const imageEvidence = placements.map(placement => {
     const asset = fields.find(field => 'fieldData/' + field.slug === placement.locator)?.asset
-    return asset ? { ...placement, libraryAlt: asset.libraryAlt, libraryAltState: webflowAltState(asset.libraryAlt) } : placement
+    return asset ? { ...placement, assetId: asset.id, libraryAlt: asset.libraryAlt, libraryAltState: webflowAltState(asset.libraryAlt) } : placement
   })
   const warnings = fields.filter(field => field.asset?.coverWebp)
     .map(field => ({ code: 'webp-cover-image' as const, locator: 'fieldData/' + field.slug }))
@@ -401,7 +403,7 @@ export async function previewWebflowDraft(context: Pick<WriteContext, 'client' |
     ...richText,
     imagePlacements: [...imagePlacements(scope, staged), ...richText.images.map((image, index) => ({
       locator: 'fieldData/' + (body?.field ?? 'body') + '/images/' + index,
-      assetId: null, url: image.url, alt: image.alt, altState: webflowAltState(image.alt),
+      assetId: null, fileId: null, url: image.url, alt: image.alt, altState: webflowAltState(image.alt),
     }))],
     schemaReferences: schemaReferences(stagedText(staged, fields, ['structuredData'])?.value, token), html,
   }
