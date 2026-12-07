@@ -474,6 +474,8 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'webflow.items': 'live',
   'webflow.page': 'live',
   'webflow.pages': 'live',
+  'webflow.publish-item': 'write',
+  'webflow.unpublish-item': 'write',
   'webflow.disconnect': 'write',
   'wordpress': 'write',
   'wordpress.audit': 'live',

@@ -20,6 +20,7 @@ import { createWebflowClient, WebflowApiError } from '../packages/integration-we
 import { createGuardedFetch } from '../packages/api-routes/src/guarded-fetch.js'
 import { apiKeys, createClient } from '../packages/db/src/index.js'
 import { smokeWebflowDrafts } from './smoke-webflow-drafts.mjs'
+import { smokeWebflowRelease } from './smoke-webflow-release.mjs'
 import { seedSentimentSmoke } from './sentiment-smoke-seed.js'
 
 const { WEBFLOW_TEST_SITE_ID: siteId, WEBFLOW_TEST_TOKEN: token } = process.env
@@ -575,6 +576,15 @@ async function exercise() {
   }
   if (process.env.WEBFLOW_META_SMOKE_ALLOW_WRITE) await inspectPageMetadata(draftStdio, draftHosted)
   else await readInventory(draftStdio, draftHosted)
+
+  if (process.env.WEBFLOW_TEST_RELEASE === '1') {
+    stage = 'item-only staging release, public revision and unpublish'
+    const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
+    const status = await api('simple', 'status')
+    assert(status.mappedCollection, 'Release requires the disposable mapped collection')
+    await smokeWebflowRelease({ provider, siteId, project: 'simple', collection: { id: status.mappedCollection },
+      home, cli, api, mcpTool: tool, stdio: draftStdio, hosted: draftHosted })
+  }
   stage = 'project isolation after disconnect'
   await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })
   await restart()
@@ -616,7 +626,8 @@ try {
   await exercise()
 } catch (error) {
   // Raw provider, assertion and child-process errors can contain secrets and private site content.
-  console.error('Webflow smoke failed during', stage, error.code ?? error.name, error.stack?.split('\n').find(line => line.includes('smoke-webflow.mjs:'))?.trim())
+  console.error('Webflow smoke failed during', stage, error.code ?? error.name, error.stack?.split('\n').find(line =>
+    /smoke-webflow(?:-release|-drafts)?\.mjs:\d+/u.test(line))?.trim())
   process.exitCode = 1
 } finally {
   try { await stop() } finally { await rm(home, { recursive: true, force: true }) }

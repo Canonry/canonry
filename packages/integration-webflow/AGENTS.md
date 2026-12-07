@@ -30,3 +30,4 @@ Use the site-scoped page inventory to confirm page membership before updating
 settings. Omit `localeId` for primary settings. Send it only for the selected
 secondary locale. Keep SEO and Open Graph values and copy flags separate.
 Verify with the independent page metadata read. The PUT never publishes.
+Pass one CMS locale to `publishItem` for a translation. The default request targets the primary locale. Use `deleteLiveItem` to withdraw a live item and preserve its staged version.

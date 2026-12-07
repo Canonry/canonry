@@ -218,6 +218,10 @@ import type {
   WebflowMetaRequest,
   WebflowSeoPageDto,
   WebflowSeoPageQuery,
+  WebflowPublishItemDto,
+  WebflowPublishItemRequest,
+  WebflowUnpublishItemDto,
+  WebflowUnpublishItemRequest,
   WordpressStatusDto,
   GaConnectResponse,
   GA4PropertiesDto,
@@ -692,6 +696,8 @@ import {
   getApiV1ProjectsByNameWebflowStatus,
   getApiV1ProjectsByNameWebflowOnboard,
   postApiV1ProjectsByNameWebflowConnect,
+  postApiV1ProjectsByNameWebflowItemsByItemIdPublish,
+  postApiV1ProjectsByNameWebflowItemsByItemIdUnpublish,
   postApiV1ProjectsByNameWebflowOnboard,
   getApiV1ProjectsByNameWebflowChanges,
   getApiV1ProjectsByNameWebflowSeoContext,
@@ -5170,6 +5176,18 @@ export class ApiClient {
       postApiV1ProjectsByNameWebflowOnboard({
         client: this.heyClient, path: { name: project }, body: { ...options, apply: true },
       }),
+    )
+  }
+
+  async publishWebflowItem(project: string, itemId: string, body: WebflowPublishItemRequest): Promise<WebflowPublishItemDto> {
+    return this.invoke<WebflowPublishItemDto>(() =>
+      postApiV1ProjectsByNameWebflowItemsByItemIdPublish({ client: this.heyClient, path: { name: project, itemId }, body }),
+    )
+  }
+
+  async unpublishWebflowItem(project: string, itemId: string, body: WebflowUnpublishItemRequest): Promise<WebflowUnpublishItemDto> {
+    return this.invoke<WebflowUnpublishItemDto>(() =>
+      postApiV1ProjectsByNameWebflowItemsByItemIdUnpublish({ client: this.heyClient, path: { name: project, itemId }, body }),
     )
   }
 

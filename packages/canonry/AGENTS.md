@@ -965,6 +965,8 @@ the cooldown indicated by `retryAt`. `webflow seo-context` and
 `webflow changes` are stored reads and return the API's exact snapshot,
 provenance and pagination evidence. They never refresh provider data.
 
+`webflow publish-item` and `webflow unpublish-item` act on one mapped CMS item. Publish takes the reviewed staged timestamp. The JSON receipt reports API publication and public delivery separately.
+
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 
 - Cloudflare direct bearer/HMAC and Queue API tokens stay only in local config; generated source/TOML, stdout, API descriptions, and transcripts must never contain them.

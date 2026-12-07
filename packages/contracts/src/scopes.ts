@@ -65,6 +65,8 @@ export const WEBFLOW_WRITE_SCOPE = 'webflow.write'
 
 /** Collects authorized public Webflow evidence into local snapshots. */
 export const WEBFLOW_SYNC_SCOPE = 'webflow.sync'
+/** Releases and withdraws a single mapped Webflow CMS item. */
+export const WEBFLOW_PUBLISH_SCOPE = 'webflow.publish'
 
 /**
  * A scope grants write capability when it is the wildcard, the bare `write`,
@@ -80,12 +82,13 @@ function grantsWrite(scope: string): boolean {
     || scope === RESEARCH_RUN_SCOPE
     || scope === SEO_RUN_SCOPE
     || scope === WEBFLOW_SYNC_SCOPE
+    || scope === WEBFLOW_PUBLISH_SCOPE
 }
 
 /** Named mutation grants constrained to explicit routes; null means legacy broad access. */
 export function restrictedWriteScopes(scopes: readonly string[]): readonly string[] | null {
   const writes = scopes.filter(grantsWrite)
-  const restricted = new Set([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE])
+  const restricted = new Set([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE, WEBFLOW_PUBLISH_SCOPE])
   return writes.length > 0 && writes.every(scope => restricted.has(scope)) ? writes : null
 }
 
