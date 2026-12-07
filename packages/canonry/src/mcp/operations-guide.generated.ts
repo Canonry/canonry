@@ -29,7 +29,7 @@ export const OPERATIONS_GUIDE = {
         "canonry_webflow_seo_page",
         "canonry_webflow_sync"
       ],
-      "guidance": "Start with saved evidence when it covers the project, host, locale and dates. With live-read approval, inspect inventory, then compare editor, live CMS and public evidence for the exact page. Keep IDs, timestamps, freshness and gaps. Sync collects a local snapshot with separate approval and scope. Use the setup guide for controlled CMS drafts and publication."
+      "guidance": "Use saved evidence for the selected host and locale. With approval, inspect live inventory and compare editor, live CMS and public evidence. Keep IDs, dates and gaps. Sync needs separate approval."
     },
     "connections": {
       "keywords": [
@@ -80,7 +80,7 @@ export const OPERATIONS_GUIDE = {
       "playbooks": [
         "seo-analysis"
       ],
-      "guidance": "Use canonry_seo_trends for comparable saved refreshes and canonry_webflow_seo_context for saved Webflow evidence. For ranked-keyword profiles, select one search with keyword. Treat a missing sampled position as unavailable. Preserve target, scope, source, locale, observation dates and missing readings. For exact snapshots use canonry_seo_overview or canonry_seo_market_summary. Keep SEO estimates separate from Search Console and AI citation and mention coverage. For an approved new refresh, get a token from canonry_seo_refresh_intent. To retry the same submission, reuse its token and idempotency key. Keep credentials and billing details private."
+      "guidance": "Read comparable SEO trends or saved Webflow evidence. Select one keyword and preserve source, scope, locale, date and missing positions. Use SEO overview or market summary for exact snapshots. Keep estimates distinct from Search Console, citations and mentions. Get an intent token before an approved refresh. Reuse its token and idempotency key for the same submission."
     },
     "operations": {
       "keywords": [
@@ -201,7 +201,7 @@ export const OPERATIONS_GUIDE = {
       "playbooks": [
         "ai-traffic-tracking"
       ],
-      "guidance": "Read canonry_status first for the stored instance or project health view, then use specialist tools for detail. Use the Webflow toolkit for saved or live site evidence. Connecting, selecting resources, syncing, and live provider reads require scoped approval; never request credentials in chat."
+      "guidance": "Read stored health, then inspect the relevant integration. Use the Webflow toolkit for saved and live site evidence. Get scoped approval for live work and keep credentials out of chat."
     },
     "reports": {
       "keywords": [

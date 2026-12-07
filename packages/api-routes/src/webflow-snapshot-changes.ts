@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import {
   compareText,
   type WebflowSnapshotChangeDto,
@@ -16,23 +17,42 @@ const sections: ReadonlyArray<[WebflowSnapshotFieldChange['field'], (evidence: E
   ['canonicals', evidence => evidence.metadata.filter(row => row.kind === 'canonical')],
   ['links', evidence => evidence.links],
   ['images', evidence => evidence.images],
-  ['structuredData', evidence => evidence.schema],
 ]
 
 function values(section: Section) {
   return JSON.stringify(section.map(({ id: _id, location: _location, ...evidence }) => evidence))
 }
 
+function structuredDataChanged(before: Evidence['schema'], after: Evidence['schema']) {
+  const structure = (blocks: Evidence['schema']) => blocks.map(({ id: _id, location: _location, ...block }) => ({
+    ...block, entities: block.entities.map(({ factHashes: _factHashes, ...entity }) => entity),
+  }))
+  if (!isDeepStrictEqual(structure(before), structure(after))) return true
+
+  // Older snapshots preserved graph structure but had no observation of fact values.
+  return before.some((block, blockIndex) => block.entities.some(({ factHashes }, entityIndex) => {
+    const newer = after[blockIndex]?.entities[entityIndex]?.factHashes
+    return factHashes !== undefined && newer !== undefined && Object.entries(factHashes).some(([field, hash]) =>
+      Object.hasOwn(newer, field) && newer[field] !== hash)
+  }))
+}
+
 function changesToFields(previous: Observation, current: Observation): WebflowSnapshotFieldChange[] {
   if (!previous.publicEvidence || !current.publicEvidence || previous.coverage !== 'complete' || current.coverage !== 'complete') {
     return []
   }
-  return sections.flatMap(([field, select]) => {
+  const changes: WebflowSnapshotFieldChange[] = sections.flatMap(([field, select]) => {
     const before = select(previous.publicEvidence!)
     const after = select(current.publicEvidence!)
     if (values(before) === values(after)) return []
     return [{ field, oldEvidenceIds: before.map(row => row.id), newEvidenceIds: after.map(row => row.id) }]
   })
+  const before = previous.publicEvidence.schema
+  const after = current.publicEvidence.schema
+  if (structuredDataChanged(before, after)) {
+    changes.push({ field: 'structuredData', oldEvidenceIds: before.map(row => row.id), newEvidenceIds: after.map(row => row.id) })
+  }
+  return changes
 }
 
 function describeChange(previous: Observation | undefined, current: Observation | undefined): WebflowSnapshotChangeDto | null {

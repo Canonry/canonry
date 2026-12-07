@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { RunStatuses, type WebflowSnapshotObservationDto } from '@canonry/canonry-contracts'
 import { createClient, migrate, projects, WebflowSnapshotRepository } from '@canonry/canonry-db'
+import { extractWebflowHtml } from '../src/webflow-seo-extract.js'
 import { diffWebflowSnapshots } from '../src/webflow-snapshot-changes.js'
+import { projectWebflowPublicEvidence } from '../src/webflow-snapshot-evidence.js'
 
 const time = '2026-12-07T18:00:00.000Z'
 const later = '2026-12-07T18:03:00.000Z'
@@ -87,4 +90,71 @@ test('changes preserve evidence IDs, recognize a slug edit and require full cove
   expect(diffWebflowSnapshots(before, after, true)).toEqual(expect.arrayContaining([
     expect.objectContaining({ identity: 'locale-en-discontinued', kind: 'removed', oldObservationId: 'removed', newObservationId: null }),
   ]))
+})
+
+function schemaObservation(headline: string, id: string, options: { legacy?: boolean; omitHeadlineHash?: boolean; type?: string } = {}) {
+  const url = new URL(counted)
+  const token = 'synthetic-webflow-snapshot-secret'
+  const graph = JSON.stringify({ '@context': 'https://schema.org', '@type': options.type ?? 'BlogPosting', headline })
+  const html = '<script type="application/ld+json">' + graph + '</script>'
+  const contentHash = createHash('sha256').update(html).digest('hex')
+  const sections = extractWebflowHtml(html, url, new Set([url.hostname]), contentHash, null)
+  if (options.legacy) {
+    sections.schema = sections.schema.map(block => ({
+      ...block, entities: block.entities.map(({ factHashes: _factHashes, ...entity }) => entity),
+    }))
+  }
+  if (options.omitHeadlineHash) {
+    for (const block of sections.schema) {
+      for (const entity of block.entities) {
+        if (entity.factHashes) delete entity.factHashes.headline
+      }
+    }
+  }
+  const publicEvidence = projectWebflowPublicEvidence({
+    ...sections, findings: [],
+    transport: {
+      source: 'server-html', state: 'available', coverage: 'complete', requestedUrl: counted,
+      finalUrl: counted, observedAt: time, status: 200, contentType: 'text/html', contentHash, redirects: [],
+    },
+  }, counted, token)
+  return { ...observation(id), contentHash, publicEvidence }
+}
+
+test('replays public JSON-LD facts from storage and reports a fact-only change with evidence IDs', () => {
+  const repo = repository()
+  const save = (row: WebflowSnapshotObservationDto, now: string) => {
+    const claim = repo.claim({ scope, full: true, now })
+    const run = repo.checkpoint(claim, {
+      sourceRevision: 'provider-r1', nextCursor: null, catalogComplete: true, total: 1, observations: [row], now,
+    })
+    return repo.observations(scope, run.id)[0]!
+  }
+  const before = save(schemaObservation('First headline', 'before'), time)
+  const after = save(schemaObservation('Revised headline', 'after'), later)
+  const oldBlock = before.publicEvidence!.schema[0]!
+  const newBlock = after.publicEvidence!.schema[0]!
+
+  expect(oldBlock.entities[0]?.factHashes?.headline).toBe(createHash('sha256').update(JSON.stringify('First headline')).digest('hex'))
+  expect(JSON.stringify(after)).not.toContain('Revised headline')
+  expect(diffWebflowSnapshots([before], [after], true)).toEqual([
+    expect.objectContaining({ fields: [{ field: 'structuredData', oldEvidenceIds: [oldBlock.id], newEvidenceIds: [newBlock.id] }],
+      oldObservationId: 'before', newObservationId: 'after', urlChanged: false, publicationChanged: false }),
+  ])
+  expect(diffWebflowSnapshots([after], [schemaObservation('Revised headline', 'repeat')], true)).toEqual([])
+})
+
+test('legacy snapshots with unknown fact values still report observed graph structure changes', () => {
+  const legacy = schemaObservation('Original headline', 'legacy', { legacy: true })
+  const current = schemaObservation('Different headline', 'current')
+  const changedType = schemaObservation('Different headline', 'changed-type', { type: 'Article' })
+
+  expect(diffWebflowSnapshots([legacy], [current], true)).toEqual([])
+  expect(diffWebflowSnapshots([current], [legacy], true)).toEqual([])
+  const incompleteFacts = schemaObservation('Original headline', 'incomplete', { omitHeadlineHash: true })
+  expect(diffWebflowSnapshots([incompleteFacts], [current], true)).toEqual([])
+  expect(diffWebflowSnapshots([legacy], [changedType], true)).toEqual([
+    expect.objectContaining({ fields: [{ field: 'structuredData',
+      oldEvidenceIds: [legacy.publicEvidence.schema[0]!.id], newEvidenceIds: [changedType.publicEvidence.schema[0]!.id] }] }),
+  ])
 })

@@ -149,7 +149,7 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const project = readProject(input, 'webflow.schema-check', schemaUsage, 2)
       const itemId = requirePositional(input, 1, { command: 'webflow.schema-check', usage: schemaUsage, message: 'Webflow item ID is required' })
       const query = parseCliInput(webflowSchemaCheckQuerySchema, location(input.values), 'Webflow schema location')
-      return readWebflowEvidence(client => client.checkWebflowSchema(project, itemId, query))
+      return printWebflowResponse(client => client.checkWebflowSchema(project, itemId, query))
     },
   },
   {

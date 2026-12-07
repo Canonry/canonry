@@ -4,6 +4,7 @@ import {
   redactLogString,
   type WebflowInventoryUrlRow,
   type WebflowPublicHtmlDto,
+  type WebflowPublicSchemaEntity,
   type WebflowSeoSignalsDto,
   type WebflowSnapshotObservationDto,
 } from '@canonry/canonry-contracts'
@@ -11,6 +12,12 @@ import { randomUUID } from 'node:crypto'
 
 const MAX_PUBLIC_BYTES = 96 * 1024
 const MAX_SIGNALS_BYTES = 48 * 1024
+// Persist only the article and FAQ facts supported by the snapshot contract.
+const snapshotSchemaFacts = new Set([
+  '@id', '@type', 'url', 'mainEntityOfPage', 'headline', 'name', 'image', 'author', 'datePublished',
+  'dateModified', 'description', 'publisher', 'text', 'acceptedAnswer.text',
+])
+const schemaFactHash = /^[\da-f]{64}$/u
 const signingKey = /^(?:x-amz-|x-goog-|sig(?:nature)?$|policy$|key-pair-id$|awsaccesskeyid$)/i
 const signedQuery = /[?&](?:x-amz-[\w-]+|x-goog-[\w-]+|sig(?:nature)?|policy|key-pair-id|awsaccesskeyid)=/i
 
@@ -58,6 +65,13 @@ function text(value: string | null, token: string) {
   return containsCredential(redacted, token) ? '[REDACTED]' : redactLogString(redacted)
 }
 
+function projectSchemaFacts(factHashes: WebflowPublicSchemaEntity['factHashes']): Pick<WebflowPublicSchemaEntity, 'factHashes'> {
+  if (!factHashes) return {}
+  const supported = Object.entries(factHashes).filter(([name]) => snapshotSchemaFacts.has(name))
+  if (supported.some(([, hash]) => !schemaFactHash.test(hash))) return {}
+  return { factHashes: Object.fromEntries(supported) }
+}
+
 /** Only projected server HTML evidence crosses the persistence boundary. */
 export function projectWebflowPublicEvidence(input: WebflowPublicHtmlDto, authoredUrl: string, token: string): WebflowPublicHtmlDto {
   const safeUrl = (value: string | null) => value !== null && !containsCredential(value, token) ? snapshotUrl(value) : null
@@ -103,6 +117,7 @@ export function projectWebflowPublicEvidence(input: WebflowPublicHtmlDto, author
         pointer: text(entity.pointer, token) ?? '',
         entityId: text(authoredLink(entity.entityId, base), token),
         types: entity.types.map(part => text(part, token) ?? ''),
+        ...projectSchemaFacts(entity.factHashes),
         references: entity.references.flatMap(reference => {
           const id = text(authoredLink(reference.entityId, base), token)
           return id ? [{ pointer: text(reference.pointer, token) ?? '', entityId: id }] : []
