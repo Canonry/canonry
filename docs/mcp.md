@@ -731,6 +731,10 @@ Use `--eager` or `CANONRY_MCP_EAGER=1` to register the available stdio catalog a
 
 Preview static metadata with `canonry_webflow_page_meta_preview`. It reads current settings and public HTML evidence. Both use Canonry’s `webflow.write` grant. Apply explicitly approved rows with `canonry_webflow_page_meta_set` using `webflow.write` and a site token with `pages:write`. A configured read-back can succeed while public HTML still shows the old values. Neither tool publishes.
 
+### Publishing a Webflow item
+
+Use `canonry_webflow_publish_item` and `canonry_webflow_unpublish_item` only after approval and with `webflow.publish` or `*`. The release tool requires the staged preview timestamp and returns distinct API, public delivery, and indexing evidence.
+
 ### Read-only scope and toolkits
 
 `--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. The catalog excludes write tools and protected POST previews. The apply-config, competitor-change, query-replacement, and query-tracking previews remain available in stored-only mode with an authorized credential. The live Webflow page metadata preview requires an authorized full catalog. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
@@ -741,7 +745,6 @@ The catalog does not model the gates a route applies on its own. With an install
 - Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_ga_properties`, `canonry_discover_harvest`.
 - Business Profile post and review reads, which need `gbp.read`: `canonry_gbp_local_posts`, `canonry_gbp_local_post`, `canonry_gbp_local_post_attempt`, `canonry_gbp_reviews_live`.
 - Live Webflow reads require `webflow.read-live`, `webflow.write` or `*`. This applies to `canonry_webflow_status`, `canonry_webflow_onboard`, `canonry_webflow_pages`, `canonry_webflow_page`, `canonry_webflow_collections`, `canonry_webflow_items`, `canonry_webflow_item`, `canonry_webflow_assets`, `canonry_webflow_inventory`, `canonry_webflow_seo_page`, `canonry_webflow_preview`, `canonry_webflow_schema_check`.
-- Use `canonry_webflow_publish_item` and `canonry_webflow_unpublish_item` only after approval and with `webflow.publish` or `*`. The release tool requires the staged preview timestamp and returns distinct API, public delivery, and indexing evidence.
 - Live Google Ads and Tag Manager reads, which need `google-marketing.read-live`: `canonry_google_ads_customers`, `canonry_gtm_accounts`, `canonry_gtm_containers`, `canonry_gtm_workspaces`.
 - The five OpenAI Ads paid reads, which need an ads grant (see the ads tools above): `canonry_ads_account`, `canonry_ads_geo_search`, `canonry_ads_conversion_pixels`, `canonry_ads_conversion_event_settings`, `canonry_ads_live_delivery`.
 

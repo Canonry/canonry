@@ -18,13 +18,16 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createWebflowClient, WebflowApiError } from '../packages/integration-webflow/src/index.js'
 import { createGuardedFetch } from '../packages/api-routes/src/guarded-fetch.js'
-import { apiKeys, createClient } from '../packages/db/src/index.js'
+import { apiKeys, createClient, gscSearchData, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots } from '../packages/db/src/index.js'
 import { smokeWebflowDrafts } from './smoke-webflow-drafts.mjs'
 import { smokeWebflowRelease } from './smoke-webflow-release.mjs'
 import { seedSentimentSmoke } from './sentiment-smoke-seed.js'
 
 const { WEBFLOW_TEST_SITE_ID: siteId, WEBFLOW_TEST_TOKEN: token } = process.env
 if (!siteId || !token) throw new Error('Supply WEBFLOW_TEST_SITE_ID and WEBFLOW_TEST_TOKEN for an isolated Webflow site.')
+const phase = process.env.WEBFLOW_SMOKE_PHASE ?? 'reads'
+const phases = ['reads', 'draft', 'metadata', 'schema', 'release', 'controlled-diff']
+assert(phases.includes(phase), 'Select an available WEBFLOW_SMOKE_PHASE')
 const root = fileURLToPath(new URL('../packages/canonry/', import.meta.url))
 const require = createRequire(join(root, 'package.json'))
 const { Client, StreamableHTTPClientTransport } = await import(pathToFileURL(require.resolve('@modelcontextprotocol/client')).href)
@@ -36,7 +39,7 @@ const env = {
   PATH: process.env.PATH, HOME: home, CANONRY_CONFIG_DIR: home, CI: 'true',
   CANONRY_TELEMETRY_DISABLED: '1', CANONRY_NO_AUTO_SKILLS_SYNC: '1', CANONRY_DISABLE_UPDATE_CHECK: '1',
 }
-const keys = Object.fromEntries(['admin', 'read', 'scoped'].map(name => [name, 'cnry_' + randomBytes(24).toString('hex')]))
+const keys = Object.fromEntries(['admin', 'read', 'live', 'scoped'].map(name => [name, 'cnry_' + randomBytes(24).toString('hex')]))
 const clients = []
 let server
 let base
@@ -252,12 +255,13 @@ async function syncSnapshot(project, host, client) {
 
 // Restrict the isolated server, CLI and stdio MCP processes to loopback during replay.
 // Count attempts even when the application catches the resulting error.
-async function offlineReplay(stdio, hosted, inventory, pair, host) {
-  const before = await syncSnapshot('simple', host)
-  const after = await syncSnapshot('simple', host, hosted)
+async function offlineReplay(stdio, hosted, inventory, pair, host, controlled) {
+  const before = controlled?.before.snapshot ?? await syncSnapshot('simple', host)
+  const after = controlled?.after.snapshot ?? await syncSnapshot('simple', host, hosted)
   const other = await syncSnapshot('advanced', host, stdio)
   assert.notEqual(before, after)
-  const article = inventory.rows.find(row => row.kind === 'cms' && row.id === pair.live.id)
+  const article = controlled?.after ?? inventory.rows.find(row => row.kind === 'cms' && row.id === pair.live.id)
+  assert(article && article.url)
   const guard = join(home, 'loopback-only.mjs')
   const attempts = join(home, 'attempts')
   await writeFile(attempts, '')
@@ -305,7 +309,7 @@ async function offlineReplay(stdio, hosted, inventory, pair, host) {
     return record
   }
   const list = await compare('simple', 'seo-context', { snapshot: after, host, limit: 1 })
-  assert.equal(list.total, inventory.total)
+  if (!controlled) assert.equal(list.total, inventory.total)
   assert.ok(list.nextCursor)
   await api('advanced', 'seo-context?' + new URLSearchParams({ host, cursor: list.nextCursor }), keys.read, 404)
   await api('advanced', 'seo-context?snapshot=' + after, keys.read, 404)
@@ -315,17 +319,43 @@ async function offlineReplay(stdio, hosted, inventory, pair, host) {
   assert.equal(detail.urlMatch.state, 'exact')
   assert.equal(detail.rows.length, 1)
   const [saved] = detail.rows
-  assert.equal(saved.identity, article.identity)
+  assert.equal(controlled ? saved.resourceId : saved.identity, controlled ? article.itemId : article.identity)
   assert.equal(saved.authoredUrl, article.url)
   assert.equal(saved.publicEvidence.transport.status, 200)
-  assert.ok(saved.publicEvidence.headings.some(h => h.level === 1 && h.text === pair.live.name))
+  if (!controlled) assert(saved.publicEvidence.headings.some(h => h.level === 1 && h.text === pair.live.name))
   assert(!JSON.stringify(detail).includes('"fieldData"'))
-  if (pair.staged.name !== pair.live.name) assert(!JSON.stringify(detail).includes(pair.staged.name))
+  if (!controlled && pair.staged.name !== pair.live.name) assert(!JSON.stringify(detail).includes(pair.staged.name))
   const changes = await compare('simple', 'changes', { since: before, snapshot: after })
   assert.equal(changes.removalsMeasured, true)
-  assert.equal(changes.total, 0)
+  if (controlled) {
+    assert.equal(changes.total, 1)
+    const [change] = changes.rows
+    assert.equal(change.identity, saved.identity)
+    assert.equal(change.kind, 'changed')
+    assert.equal(change.oldUrl, change.newUrl)
+    assert.equal(change.publicationChanged, false)
+    const oldDetail = await compare('simple', 'seo-context', { snapshot: before, url: article.url, include: ['content'] })
+    const [old] = oldDetail.rows
+    const oldText = old.publicEvidence.content.find(row => row.text.includes(controlled.before.marker))
+    const newText = saved.publicEvidence.content.find(row => row.text.includes(controlled.after.marker))
+    assert(oldText && newText, 'Recover both controlled passages from stored evidence')
+    const textChange = change.fields.find(field => field.field === 'text')
+    assert(textChange?.oldEvidenceIds.includes(oldText.id) && textChange.newEvidenceIds.includes(newText.id))
+    assert.equal(change.oldObservationId, old.id)
+    assert.equal(change.newObservationId, saved.id)
+    assert(saved.signals.crawl.incoming.some(link => link.id === 'fixture-inbound' && link.anchors.includes('canned test link')))
+    assert.equal(saved.signals.crawl.coverage.sourceAt, controlled.sources.observedAt)
+    const query = saved.signals.search.rows.find(row => row.id === 'fixture-query')
+    assert.equal(query?.runId, 'fixture-gsc')
+    assert.equal(query?.date, controlled.sources.day)
+    assert.equal(query?.syncedAt, controlled.sources.observedAt)
+    assert.equal(saved.signals.analytics.coverage.state, 'unavailable')
+    console.log('PASS controlled offline diff with passage evidence IDs, fixture joins and unavailable analytics')
+  } else {
+    assert.equal(changes.total, 0)
+  }
   const advanced = await compare('advanced', 'seo-context', { snapshot: other, host, limit: 1 })
-  assert.equal(advanced.total, list.total)
+  if (!controlled) assert.equal(advanced.total, list.total)
   assert.notEqual(advanced.snapshot.projectId, list.snapshot.projectId)
   await stop()
   assert((await readFile(join(home, 'guard-loaded'), 'utf8')).length >= 6)
@@ -333,7 +363,7 @@ async function offlineReplay(stdio, hosted, inventory, pair, host) {
   delete env.NODE_OPTIONS
   delete env.CANONRY_STORED_ONLY
   await restart()
-  console.log('PASS three snapshots, offline inventory, article, empty diff and cross-project denial with zero external attempts')
+  console.log('PASS offline inventory and article replay, cross-project denial, and zero external network attempts')
 }
 
 // This mode changes configuration on two explicitly designated disposable pages.
@@ -527,6 +557,24 @@ async function readInventory(stdio, hosted) {
     assert.ok(!inventory.rows.some(row => row.id === page.id))
   }
   await api(project, 'pages', keys.read, 403)
+  await api(project, 'pages?limit=1', keys.live)
+  const localizedUrl = process.env.WEBFLOW_TEST_LOCALIZED_ARTICLE_URL
+  if (localizedUrl) {
+    const expectedLocale = process.env.WEBFLOW_TEST_LOCALIZED_SITE_LOCALE_ID
+    assert(expectedLocale, 'Name the localized fixture’s exact site locale ID')
+    const article = await api(project, 'seo-page?' + new URLSearchParams({ url: localizedUrl, localeId: expectedLocale, include: 'source,public,metadata,images,links' }), keys.live)
+    assert.equal(article.localeId, expectedLocale)
+    assert.equal(article.kind, 'cms')
+    assert.equal(article.url, localizedUrl)
+    assert.equal(article.publicHtml?.transport.status, 200)
+    const findingCode = process.env.WEBFLOW_TEST_SEO_FINDING_CODE
+    if (findingCode) {
+      const evidence = article.findings.find(row => row.code === findingCode)
+      assert(evidence?.evidenceIds.length, 'The controlled SEO issue must refer to recorded evidence IDs')
+    }
+    assert(article.source?.staged, 'Collect the localized staged source separately')
+    console.log('PASS scoped read-only token returned the localized CMS and public observation')
+  }
   await inspectSeo(stdio, hosted, inventory, pair, host)
   await offlineReplay(stdio, hosted, inventory, pair, host)
   console.log('PASS Webflow parity. Pages', pages.total, 'DOM nodes', nodes.length, 'assets', assets.total,
@@ -615,6 +663,82 @@ async function smokeSchema(stdio, hosted) {
   }
 }
 
+// Synthetic stored rows exercise joins on a brand-new public URL without running Google or a crawl.
+function seedControlledSources(url) {
+  const observedAt = new Date(Date.now() - 1000).toISOString()
+  const day = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const sourceUrl = new URL('/', url).href
+  const db = createClient(database)
+  try {
+    db.transaction(tx => {
+      for (const [id, kind] of [['fixture-gsc', 'gsc-sync'], ['fixture-crawl', 'site-audit']]) {
+        tx.insert(runs).values({ id, projectId: 'simple', kind, status: 'completed', trigger: 'manual', createdAt: observedAt, finishedAt: observedAt }).run()
+      }
+      tx.insert(gscSearchData).values({
+        id: 'fixture-query', projectId: 'simple', syncRunId: 'fixture-gsc', query: 'offline smoke fixture',
+        date: day, page: url, clicks: 2, impressions: 12, position: '4', createdAt: observedAt,
+      }).run()
+      const scope = { projectId: 'simple', runId: 'fixture-crawl', attemptId: 'fixture-attempt', createdAt: observedAt, updatedAt: observedAt }
+      tx.insert(siteCrawlAttempts).values({ id: scope.attemptId, projectId: scope.projectId, runId: scope.runId,
+        attemptNumber: 1, createdAt: observedAt, updatedAt: observedAt }).run()
+      tx.insert(siteCrawlSnapshots).values({ ...scope, id: 'fixture-graph', rootUrl: sourceUrl,
+        complete: true, detailsAvailable: true, pagesDiscovered: 2, pagesFetched: 2, pagesErrored: 0 }).run()
+      tx.insert(siteCrawlPages).values([
+        { ...scope, id: 'fixture-root', nodeKey: 'root', url: sourceUrl, path: '/', parentPath: '/', fetchState: 'html' },
+        { ...scope, id: 'fixture-post', nodeKey: 'post', url, path: new URL(url).pathname, parentPath: '/', fetchState: 'html', inboundOccurrences: 1 },
+      ]).run()
+      tx.insert(siteCrawlEdges).values({ ...scope, id: 'fixture-inbound', edgeKey: 'root-to-post',
+        sourceNodeKey: 'root', sourceUrl, targetNodeKey: 'post', targetUrl: url, occurrences: 1,
+        anchors: ['canned test link'], placementContentOccurrences: 1,
+      }).run()
+    })
+  } finally { db.$client.close() }
+  return { observedAt, day }
+}
+
+async function runStagedPhase(stdio, hosted) {
+  const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
+  const site = await provider.getSite()
+  const shortName = process.env.WEBFLOW_TEST_STAGING_SHORT_NAME
+  assert(shortName && site.id === siteId && site.shortName === shortName, 'Verify the exact disposable staging site before applying a mapping')
+  assert.equal(site.customDomains?.length ?? 0, 0, 'Selected staging site must not have custom domains')
+  assert(process.env.WEBFLOW_TEST_COLLECTION, 'Name the disposable collection')
+  if (phase === 'draft') assert.equal(process.env.WEBFLOW_TEST_ALLOW_DRAFT_WRITES, '1')
+  if (phase === 'schema') {
+    assert(['missing', 'matched'].includes(process.env.WEBFLOW_SCHEMA_SMOKE), 'Select the schema smoke fixture')
+    assert.equal(process.env.WEBFLOW_TEST_ALLOW_SCHEMA_WRITES, siteId)
+  }
+  if (phase === 'release' || phase === 'controlled-diff') {
+    assert.equal(process.env.WEBFLOW_TEST_RELEASE, '1')
+    assert.equal(process.env.WEBFLOW_TEST_STAGING_HOST, shortName + '.webflow.io')
+  }
+  await onboard(stdio, hosted)
+  const draftStdio = await mcp('stdio')
+  const draftHosted = await mcp('http')
+  if (phase === 'draft') {
+    stage = 'staged draft create, preview and revision guard'
+    await smokeWebflowDrafts({ siteId, token, base, adminKey: keys.admin, home, cli, tool, stdio: draftStdio, hosted: draftHosted })
+    return
+  }
+  if (phase === 'schema') return smokeSchema(draftStdio, draftHosted)
+
+  stage = 'item-only staging release, public revision and unpublish'
+  const status = await api('simple', 'status')
+  assert(status.mappedCollection, 'Release requires the disposable mapped collection')
+  const controlled = {}
+  const observeRevision = phase === 'controlled-diff' ? async revision => {
+    if (revision.name === 'before') controlled.sources = seedControlledSources(revision.url)
+    else assert.equal(revision.url, controlled.before.url)
+    controlled[revision.name] = { ...revision, snapshot: await syncSnapshot('simple', revision.host, draftHosted) }
+  } : undefined
+  await smokeWebflowRelease({ provider, siteId, project: 'simple', collection: { id: status.mappedCollection },
+    home, cli, api, mcpTool: tool, stdio: draftStdio, hosted: draftHosted, observeRevision })
+  if (observeRevision) {
+    assert(controlled.before && controlled.after, 'Capture both disposable public revisions')
+    await offlineReplay(draftStdio, draftHosted, null, null, controlled.after.host, controlled)
+  }
+}
+
 async function exercise() {
   stage = 'unconnected status'
   assert.equal(cli(['webflow', 'status', 'simple']).status, 'not_connected')
@@ -640,6 +764,7 @@ async function exercise() {
     stage = project + ' live status parity'
     const status = await api(project, 'status')
     assert.equal(status.connected, true)
+    assert.equal(status.mappedCollection, null)
     assert.deepEqual(stable(cli(['webflow', 'status', project])), stable(status))
     for (const client of [stdio, hosted]) {
       assert.deepEqual(stable(await tool(client, 'status', { project })), stable(status))
@@ -649,25 +774,9 @@ async function exercise() {
     assert.equal(report.checks.find(c => c.id === 'webflow.publish.connection')?.status, 'ok')
     console.log('PASS', project, 'CLI, API, stdio and hosted MCP status plus doctor')
   }
-  await onboard(stdio, hosted)
-  const draftStdio = await mcp('stdio')
-  const draftHosted = await mcp('http')
-  if (process.env.WEBFLOW_TEST_ALLOW_DRAFT_WRITES === '1') {
-    stage = 'staged draft create, preview and revision guard'
-    await smokeWebflowDrafts({ siteId, token, base, adminKey: keys.admin, home, cli, tool, stdio: draftStdio, hosted: draftHosted })
-  }
-  if (process.env.WEBFLOW_META_SMOKE_ALLOW_WRITE) await inspectPageMetadata(draftStdio, draftHosted)
-  else await readInventory(draftStdio, draftHosted)
-
-  if (process.env.WEBFLOW_TEST_RELEASE === '1') {
-    stage = 'item-only staging release, public revision and unpublish'
-    const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
-    const status = await api('simple', 'status')
-    assert(status.mappedCollection, 'Release requires the disposable mapped collection')
-    await smokeWebflowRelease({ provider, siteId, project: 'simple', collection: { id: status.mappedCollection },
-      home, cli, api, mcpTool: tool, stdio: draftStdio, hosted: draftHosted })
-  }
-  if (process.env.WEBFLOW_SCHEMA_SMOKE) await smokeSchema(draftStdio, draftHosted)
+  if (phase === 'reads') await readInventory(stdio, hosted)
+  else if (phase === 'metadata') await inspectPageMetadata(stdio, hosted)
+  else await runStagedPhase(stdio, hosted)
   stage = 'project isolation after disconnect'
   await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })
   await restart()
@@ -693,7 +802,7 @@ try {
   for (const [id, key] of Object.entries(keys)) {
     db.insert(apiKeys).values({
       id, name: id, keyPrefix: key.slice(0, 9), keyHash: createHash('sha256').update(key).digest('hex'),
-      scopes: id === 'admin' ? ['*'] : ['read'], projectId: id === 'scoped' ? 'simple' : null, createdAt: new Date().toISOString(),
+      scopes: id === 'admin' ? ['*'] : id === 'live' ? ['webflow.read-live'] : ['read'], projectId: id === 'scoped' ? 'simple' : null, createdAt: new Date().toISOString(),
     }).run()
   }
   const listener = createServer()

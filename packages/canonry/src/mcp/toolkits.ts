@@ -56,8 +56,8 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'webflow',
     title: 'Webflow site and CMS',
-    description: 'Inspect Webflow connection, CMS drafts and live page evidence, collect local snapshots with approval, and compare saved observations.',
-    whenToLoad: 'Load to map Webflow site URLs, read ordered page content or compare staged and live CMS fields, inspect page SEO and JSON-LD evidence, check the connection, or work with saved snapshots.',
+    description: 'Read site inventory and SEO evidence, collect and compare local snapshots, and manage approved CMS drafts and item releases.',
+    whenToLoad: 'Load for Webflow inventory, staged and live CMS comparison, public SEO and JSON-LD checks, offline snapshot changes, or approved edits and publication.',
   },
   {
     name: 'monitoring',

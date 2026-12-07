@@ -109,31 +109,37 @@ async function printProviderReadback(provider, collection, staged) {
   }))
 }
 
-async function confirmPublic(receipt, host, marker) {
+async function confirmPublic(receipt, host, marker, title) {
   assert.equal(receipt.published, true, 'Webflow API live revision must be confirmed')
   assert(receipt.url && new URL(receipt.url).hostname === host, 'Public check stayed on the dedicated staging host')
+  if (receipt.served) {
+    assert.equal(receipt.public?.status, 200)
+    assert.equal(receipt.public?.titleMatches, true)
+    assert.equal(receipt.public?.bodyMatches, true)
+  }
   for (let attempt = 0; attempt < 4; attempt++) {
     const observed = await readWebflowPublicHtml({ url: receipt.url, allowedHosts: [host] })
     const markerFound = observed.content.some(entry => entry.text.includes(marker))
+    const titleMatches = observed.metadata.some(entry => entry.kind === 'title' && entry.value?.trim() === title)
     console.log('Webflow public read-only check', JSON.stringify({
-      attempt: attempt + 1, status: observed.transport.status, state: observed.transport.state, markerFound,
+      attempt: attempt + 1, status: observed.transport.status, state: observed.transport.state, markerFound, titleMatches,
     }))
-    if (observed.transport.status === 200 && markerFound) return
+    if (observed.transport.status === 200 && markerFound && titleMatches) return
     await wait(1000)
   }
   assert.fail('Item release did not reach public staging in the read-only recheck window')
 }
 
 /** Caller owns a temporary Canonry home. This smoke only publishes its new, unique item. */
-export async function smokeWebflowRelease({ provider, siteId, project, collection, home, cli, api, mcpTool, stdio, hosted }) {
+export async function smokeWebflowRelease({ provider, siteId, project, collection, home, cli, api, mcpTool, stdio, hosted, observeRevision }) {
   if (process.env.WEBFLOW_TEST_RELEASE !== '1') return
   const selection = await verifiedSite(provider, siteId, collection)
   return withDesignerEdit(provider, selection, verified => releaseOne({
-    provider, project, collection, home, cli, api, mcpTool, stdio, hosted, selection: verified,
+    provider, project, collection, home, cli, api, mcpTool, stdio, hosted, observeRevision, selection: verified,
   }))
 }
 
-async function releaseOne({ provider, project, collection, home, cli, api, mcpTool, stdio, hosted, selection }) {
+async function releaseOne({ provider, project, collection, home, cli, api, mcpTool, stdio, hosted, observeRevision, selection }) {
   const beforeDesigner = await designerState(provider, selection)
   const nonce = randomBytes(12).toString('hex')
   const reference = 'canonry-release-smoke-' + nonce
@@ -146,9 +152,11 @@ async function releaseOne({ provider, project, collection, home, cli, api, mcpTo
   await writeFile(draftBody, beforeMarker + '\n', { mode: 0o600 })
   await writeFile(revisedBody, afterMarker + '\n', { mode: 0o600 })
 
-  const draft = cli([
-    'webflow', 'create-item', project, '--reference', reference, '--title', title, '--slug', slug, '--body-file', draftBody,
-  ])
+  const create = ['webflow', 'create-item', project, '--reference', reference, '--title', title, '--slug', slug, '--body-file', draftBody]
+  const draft = cli(create)
+  const prior = cli(create)
+  assert.equal(prior.itemId, draft.itemId)
+  assert.equal(prior.adopted, true)
   console.log('Webflow disposable draft', JSON.stringify({
     adopted: draft.adopted, matchingCollection: draft.collectionId === collection.id, hasRevision: Boolean(draft.lastUpdated),
   }))
@@ -164,7 +172,8 @@ async function releaseOne({ provider, project, collection, home, cli, api, mcpTo
     const first = cli(['webflow', 'publish-item', project, itemId, '--expected-updated', draft.lastUpdated, '--host', selection.host])
     printRelease('initial', first)
     if (!first.published) await printProviderReadback(provider, collection, staged)
-    await confirmPublic(first, selection.host, beforeMarker)
+    await confirmPublic(first, selection.host, beforeMarker, title)
+    await observeRevision?.({ name: 'before', url: first.url, itemId, marker: beforeMarker, host: selection.host })
     assert.deepEqual(await designerState(provider, selection), beforeDesigner)
 
     const stagedAfterPublish = cli(['webflow', 'preview', project, itemId])
@@ -176,7 +185,8 @@ async function releaseOne({ provider, project, collection, home, cli, api, mcpTo
     const second = await mcpTool(hosted, 'publish_item', { project, itemId, expectedUpdated: updated.lastUpdated, host: selection.host })
     printRelease('body revision', second)
     if (!second.published) await printProviderReadback(provider, collection, reviewed)
-    await confirmPublic(second, selection.host, afterMarker)
+    await confirmPublic(second, selection.host, afterMarker, title)
+    await observeRevision?.({ name: 'after', url: second.url, itemId, marker: afterMarker, host: selection.host })
     assert.deepEqual(await designerState(provider, selection), beforeDesigner)
 
     const receipt = await mcpTool(stdio, 'unpublish_item', { project, itemId, host: selection.host })

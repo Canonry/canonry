@@ -306,41 +306,26 @@ canonry citations visibility test               # view mention and citation resu
 
 ### Webflow
 
-Use a dedicated test site. Set `WEBFLOW_TEST_SITE_ID` and `WEBFLOW_TEST_TOKEN` in the environment.
-Run `pnpm build:cli` and then `node --import tsx scripts/smoke-webflow.mjs`.
-The script creates a temporary home, database and keys. It starts the built server under a base path,
-connects a simple and an advanced project, and compares live status over HTTP, CLI JSON, hosted MCP and stdio.
-It checks doctor, access denials, isolation after restart and credential removal. Onboarding uses `WEBFLOW_TEST_COLLECTION` (default `canonry-test-posts`).
-Use a disposable collection with Name, Slug, a Rich Text body and a Plain Text `canonry-reference` field.
-To test adding the missing reference field, explicitly set `WEBFLOW_TEST_ALLOW_FIELD_CREATION=1` for this run.
-The script compares field identities across two applies and checks the saved mapping after a restart.
+Run `pnpm build:cli`. Supply `WEBFLOW_TEST_SITE_ID` and `WEBFLOW_TEST_TOKEN` from the environment for a dedicated disposable site. Then run:
 
-For the inventory checks, use a site with a homepage, a CMS collection that contains a staged item,
-and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
-node order and CMS values with the corresponding Canonry reads. For SEO checks, publish the disposable collection template with Name bound to the H1 and Post Body bound to Rich Text on your Webflow staging domain. The script requires a published item, checks public HTML independently and compares all four transports. Change the staged title and slug without publishing and rerun to verify the public page retains the live title and URL.
+```bash
+WEBFLOW_SMOKE_PHASE=reads node --import tsx scripts/smoke-webflow.mjs
+```
 
-The smoke test also collects two full snapshots of the simple project and one of the advanced project.
-It restarts the test server and blocks external DNS and socket connections in the test processes.
-It verifies identical stored inventory, article evidence and changes through HTTP, CLI, stdio MCP and hosted MCP.
-Keep the public test site unchanged during the run. The two simple snapshots should produce an empty diff.
+Each phase runs in a temporary home and database with separate keys. The server starts under a base path. The harness checks Simple and Advanced projects, CLI JSON, API, hosted MCP, stdio MCP, denied keys and credential removal. Choose one phase per run.
 
-With a disposable site and collection, explicitly set `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1` and name `WEBFLOW_TEST_COLLECTION` and `WEBFLOW_TEST_STAGING_SHORT_NAME`. The harness checks that the site has no custom domains. The smoke checks concurrent creation through stdio and hosted MCP, one matching Webflow item, preview permissions, stale revisions, and the staged readback. It leaves a labeled test draft. Optionally set `WEBFLOW_TEST_PUBLISHED_ITEM_ID` to an already published disposable item in that collection. The harness stages an edit on that item, compares its unchanged live version, and restores the original staged title using its revision guard. The draft-only run leaves the live item unchanged.
+| Phase | Fixture and inputs |
+| --- | --- |
+| `reads` (default) | Use a read-only site token, homepage, published CMS item, draft revision and asset. Keep the site stable over the two Simple snapshots. To check a localized CMS article, set `WEBFLOW_TEST_LOCALIZED_ARTICLE_URL` and `WEBFLOW_TEST_LOCALIZED_SITE_LOCALE_ID`. If the fixture has a known SEO issue that cites evidence, also set `WEBFLOW_TEST_SEO_FINDING_CODE`. |
+| `draft` | Set `WEBFLOW_TEST_COLLECTION`, `WEBFLOW_TEST_STAGING_SHORT_NAME` and `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1`. The site must have no custom domains. An optional `WEBFLOW_TEST_PUBLISHED_ITEM_ID` checks that changing a staged title leaves its live version unchanged, then restores the original staged title. |
+| `metadata` | Set `WEBFLOW_META_SMOKE_ALLOW_WRITE` to the exact disposable site ID, `WEBFLOW_META_SMOKE_SHORT_NAME` to its short name, and `WEBFLOW_META_SMOKE_PAGE_IDS` to two comma-separated page IDs. The harness restores the original fields. |
+| `schema` | Set the collection and staging short name, `WEBFLOW_SCHEMA_SMOKE=missing` or `matched`, and `WEBFLOW_TEST_ALLOW_SCHEMA_WRITES` to the exact disposable site ID. The phase creates and publishes its own item, checks graph evidence, and unpublishes it in cleanup. |
+| `release` | Set the collection and staging short name, `WEBFLOW_TEST_RELEASE=1`, `WEBFLOW_TEST_STAGING_HOST` to the site's `.webflow.io` host, and `WEBFLOW_TEST_DESIGNER_PAGE_ID` to a published static page with a pending Designer edit. Set the distinct `WEBFLOW_TEST_DESIGNER_PENDING_TITLE` and `WEBFLOW_TEST_DESIGNER_PUBLIC_TITLE`. |
+| `controlled-diff` | Use the release inputs. The same two item-only publications produce the two snapshots, with no extra remote writes. The harness unpublishes the disposable item and verifies the exact diff offline. |
 
+For mutation phases, use a disposable collection with a Rich Text body and a Plain Text reference field. Set `WEBFLOW_TEST_ALLOW_FIELD_CREATION=1` only when you intend to exercise creation of a missing reference field. For publication, bind Name to the public title and H1, and Post Body to Rich Text. For the dedicated `/instructions` page, `WEBFLOW_TEST_TEMP_TITLE=1` can provide the pending Designer edit and restore the SEO and Open Graph metadata afterward. It requires `pages:write`.
 
-For a separate item release smoke, set `WEBFLOW_TEST_RELEASE=1` and `WEBFLOW_TEST_STAGING_HOST` to the dedicated site's `.webflow.io` hostname.
-Set `WEBFLOW_TEST_DESIGNER_PAGE_ID` to a previously published static page with a pending Designer SEO title edit.
-Set `WEBFLOW_TEST_DESIGNER_PENDING_TITLE` and `WEBFLOW_TEST_DESIGNER_PUBLIC_TITLE` to the two observed titles.
-For the dedicated `/instructions` page, `WEBFLOW_TEST_TEMP_TITLE=1` stages a temporary SEO title and verifies restoration of the SEO and Open Graph metadata. It needs `pages:write` and an existing staged SEO title that matches the public title.
-Use a site with zero custom domains and a published collection template that renders the item's title and mapped Rich Text.
-The script creates a new disposable draft, publishes it, publishes a body-only change, checks the pending Designer edit, and withdraws the test item.
-It records the API and public results separately and keeps the staged item for review.
-
-For a disposable collection only, set `WEBFLOW_TEST_ALLOW_SCHEMA_WRITES` to the confirmed test site ID,
-`WEBFLOW_TEST_STAGING_SHORT_NAME` to the verified staging short name and `WEBFLOW_TEST_COLLECTION` to its slug.
-Run the Webflow smoke script with `WEBFLOW_SCHEMA_SMOKE=missing` before binding the template, then
-`WEBFLOW_SCHEMA_SMOKE=matched` after binding the field inside a JSON-LD script. A new field can be absent
-from the live API until the collection schema is published from Designer. Confirm the test domain manually.
-The script checks that the site has no custom domains. It publishes and unpublishes only its new disposable item.
+Offline replay denies external DNS and socket access. The controlled check compares old and new text by evidence ID across all four transports, checks project isolation, and verifies query dates and incoming links using synthetic stored fixtures. Missing integrations remain unavailable. It starts no Google or crawl jobs. The release tests leave a staged item but never publish the site. Record only redacted receipts, fixture coverage and known gaps in the PR.
 
 ### General verification
 
