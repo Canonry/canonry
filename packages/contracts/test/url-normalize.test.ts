@@ -6,6 +6,7 @@ import {
   hostMatchesDomain,
   hostOf,
   normalizeUrlPath,
+  stripTrackingUrlQuery,
   normalizeHostname,
   redactUrlPrivateFields,
   registrableDomain,
@@ -331,4 +332,11 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
       'normalizeUrlPath output changed: bump URL_PATH_NORMALIZATION_VERSION so startup repairs stored GA paths',
     ).toEqual(golden)
   })
+})
+
+it('strips escaped tracking keys and empty segments while preserving meaningful raw query bytes', () => {
+  const query = (search: string) => stripTrackingUrlQuery(new URL('https://example.com/' + search))
+  expect(query('?&utm_source=x&&')).toBe('')
+  expect(query('?utm%5Fsource=x&ref%20id=a%2Bb&&x&x=&%75TM_medium=s')).toBe('?ref%20id=a%2Bb&x&x=')
+  expect(query('?bad%=50%&utm_source=x')).toBe('?bad%=50%')
 })

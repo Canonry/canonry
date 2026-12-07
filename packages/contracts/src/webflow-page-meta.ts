@@ -14,7 +14,7 @@ export const webflowMetaUpdateSchema = webflowMetaValuesSchema.extend({
   page: z.string().min(1).max(256),
   localeId: z.string().min(1).max(128).optional(),
   host: z.string().min(1).max(253).optional(),
-  expectedLastUpdated: z.iso.datetime().optional(),
+  expectedLastUpdated: z.iso.datetime({ offset: true }).optional(),
   body: z.string().max(4000).optional(),
 })
 export const webflowMetaRequestSchema = z.strictObject({ pages: z.array(webflowMetaUpdateSchema).min(1).max(25) })

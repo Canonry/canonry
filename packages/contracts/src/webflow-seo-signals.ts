@@ -9,12 +9,14 @@ import { stripTrackingUrlQuery } from './url-normalize.js'
 
 const signedParameter = /^(?:auth|sig(?:nature)?|policy|key-pair-id|awsaccesskeyid|x-amz-.+|x-goog-.+|preview_nonce)$/i
 
-export function isPrivateWebflowUrlKey(key: string): boolean {
+export function isPrivateWebflowUrlKey(key: string, value?: string): boolean {
+  // Public policy names are common. Treat opaque CDN policy payloads as credentials.
+  if (key.toLowerCase() === 'policy' && value && /^[a-z][a-z-]{0,31}$/i.test(value)) return false
   return signedParameter.test(key) || isSensitiveDiagnosticQueryKey(key)
 }
 
 export function hasPrivateWebflowUrlFields(url: URL): boolean {
-  return Boolean(url.username || url.password || [...url.searchParams.keys()].some(isPrivateWebflowUrlKey))
+  return Boolean(url.username || url.password || [...url.searchParams].some(([key, value]) => isPrivateWebflowUrlKey(key, value)))
 }
 
 /** Canonical join key for public URL evidence. Aliases and other hosts remain distinct. */

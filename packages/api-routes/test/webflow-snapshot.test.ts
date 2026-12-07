@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { RunStatuses, type WebflowSnapshotObservationDto } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, WebflowSnapshotRepository } from '@canonry/canonry-db'
+import { backlinkDomains, backlinkSummaries, createClient, migrate, projects, WebflowSnapshotRepository } from '@canonry/canonry-db'
 import { extractWebflowHtml } from '../src/webflow-seo-extract.js'
 import { diffWebflowSnapshots } from '../src/webflow-snapshot-changes.js'
-import { projectWebflowPublicEvidence } from '../src/webflow-snapshot-evidence.js'
+import { readWebflowSeoContext } from '../src/webflow-snapshot-reads.js'
+import { webflowSnapshotSourceRevision } from '../src/webflow-snapshot-source-revision.js'
+import { collectWebflowSnapshot } from '../src/webflow-sync.js'
+import { projectWebflowPublicEvidence, snapshotSignals, snapshotUrl } from '../src/webflow-snapshot-evidence.js'
 
 const time = '2026-12-07T18:00:00.000Z'
 const later = '2026-12-07T18:03:00.000Z'
@@ -23,7 +26,7 @@ afterEach(() => {
   folder = undefined
 })
 
-function repository() {
+function testDatabase() {
   folder = mkdtempSync(join(tmpdir(), 'webflow-snapshot-test-'))
   const db = createClient(join(folder, 'test.db'))
   migrate(db)
@@ -31,7 +34,11 @@ function repository() {
     id: scope.projectId, name: 'webflow-test', displayName: 'Test', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: time, updatedAt: time,
   }).run()
-  return new WebflowSnapshotRepository(db)
+  return db
+}
+
+function repository() {
+  return new WebflowSnapshotRepository(testDatabase())
 }
 
 function observation(id: string, identity = 'locale-en-product', authoredUrl = counted): WebflowSnapshotObservationDto {
@@ -168,4 +175,85 @@ test('legacy snapshots with unknown fact values still report observed graph stru
     expect.objectContaining({ fields: [{ field: 'structuredData',
       oldEvidenceIds: [legacy.publicEvidence.schema[0]!.id], newEvidenceIds: [changedType.publicEvidence.schema[0]!.id] }] }),
   ])
+})
+
+test('resumes an implicitly selected host and replays its terminal result without admitting a different host', () => {
+  const repo = repository()
+  const claim = repo.claim({ scope: { ...scope, host: null }, now: time })
+  const resume = claim.run.resumeKey
+  const checkpoint = { sourceRevision: 'r1', catalogComplete: true, total: 1, observations: [], host: scope.host, now: time }
+  repo.checkpoint(claim, { ...checkpoint, nextCursor: 'next' })
+  const wrongScope = { ...scope, host: 'other.example.test' }
+  expect(() => repo.claim({ scope: wrongScope, resume, now: time })).toThrow()
+  const resumed = repo.claim({ scope, resume, now: time })
+  repo.checkpoint(resumed, { ...checkpoint, nextCursor: null, observations: [observation('seen')] })
+  expect(repo.terminalResume({ scope, resume, now: later })?.id).toBe(claim.run.id)
+  expect(() => repo.terminalResume({ scope: wrongScope, resume, now: later })).toThrow()
+})
+
+test.each(['connection', 'analysis'])('releases ownership after an unexpected %s error without advancing the cursor', async failure => {
+  const repo = repository()
+  const now = new Date().toISOString()
+  const claim = repo.claim({ scope, now })
+  await expect(collectWebflowSnapshot({
+    repo, claim, token: 'secret',
+    inventory: async () => ({
+      section: 'urls', rows: [], total: 0, truncated: false, nextCursor: null,
+      projectName: 'webflow-test', siteId: scope.siteId, source: 'webflow-data-api', observedAt: time,
+      localeId: null, cmsLocaleId: null, host: scope.host, hostState: 'selected', revision: 'r1', coverage: 'complete', warnings: [],
+    }),
+    publicRead: async () => { throw new Error('unexpected read') },
+    captureAnalysis: () => { throw new Error('analysis') },
+    assertCurrentConnection: () => { if (failure === 'connection') throw new Error('connection') },
+  })).rejects.toThrow(failure)
+  const resumed = repo.claim({ scope, resume: claim.run.resumeKey, now })
+  expect(resumed.run).toMatchObject({ seen: 0, nextCursor: null, id: claim.run.id })
+})
+
+test('invalid percent escapes cannot hide an encoded credential or discard ordinary policy links', () => {
+  const token = 'sample-token'
+  expect(snapshotSignals({ text: '50% off %FF %2573ample-token' }, token)).toBeNull()
+  expect(snapshotSignals({ text: '50% off %3FX-Amz-Signature%3Dcanary' }, token)).toBeNull()
+  const publicData = { text: '50% off https://example.com/?policy=privacy' }
+  expect(snapshotSignals(publicData, token)).toEqual(publicData)
+  expect(snapshotUrl('https://example.com/?policy=privacy')).toBe('https://example.com/?policy=privacy')
+  const opaque = 'https://example.com/?Policy=' + 'abC123'.repeat(12)
+  expect(snapshotSignals({ url: opaque }, token)).toBeNull()
+  expect(snapshotUrl(opaque)).toBeNull()
+})
+
+test('missing analytics leaves complete HTML changes visible while truncated HTML stays incomparable', () => {
+  const before = schemaObservation('old', 'old')
+  const after = { ...schemaObservation('new', 'new'), coverage: 'partial' as const }
+  expect(diffWebflowSnapshots([before], [after], true)[0]?.fields.map(row => row.field)).toEqual(['structuredData'])
+  after.publicEvidence.transport.coverage = 'partial'
+  expect(diffWebflowSnapshots([before], [after], true)).toEqual([])
+})
+
+test('pins in-place backlink updates even with unchanged row counts and timestamps', () => {
+  const db = testDatabase()
+  const base = { projectId: scope.projectId, release: 'cc-main-2026-aug-sep-oct', targetDomain: 'example.test', createdAt: time }
+  db.insert(backlinkSummaries).values({ ...base, id: 'summary', queriedAt: time,
+    totalLinkingDomains: 1, totalHosts: 2, top10HostsShare: '1' }).run()
+  db.insert(backlinkDomains).values({ ...base, id: 'domains', numHosts: 2, linkingDomain: 'other.example' }).run()
+  const revision = () => webflowSnapshotSourceRevision(db, scope.projectId, later)
+  const original = revision()
+  db.update(backlinkSummaries).set({ totalHosts: 3 }).run()
+  const revised = revision()
+  expect(revised).not.toEqual(original)
+  db.update(backlinkDomains).set({ numHosts: 3 }).run()
+  expect(revision()).not.toEqual(revised)
+})
+
+test('redacted titles cannot make unrelated public pages look duplicated', () => {
+  const repo = repository()
+  const claim = repo.claim({ scope, now: time })
+  const observations = ['first', 'second'].map(identity => {
+    const row = schemaObservation('title', identity)
+    row.publicEvidence.metadata.push({ id: identity, location: null, kind: 'title', name: null, value: '[REDACTED]', resolvedUrl: null })
+    return { ...row, identity, authoredUrl: counted + '/' + identity }
+  })
+  repo.checkpoint(claim, { observations, sourceRevision: 'r1', total: 2, nextCursor: null, catalogComplete: true, now: later })
+  const result = readWebflowSeoContext(repo, scope, 'webflow-test', { include: ['metadata'] })
+  expect(result.rows.map(row => row.duplicates?.title)).toEqual([[], []])
 })

@@ -11,7 +11,7 @@ import { resolveProject, writeAuditLog } from './helpers.js'
 import { createWebflowDraft, previewWebflowDraft, updateWebflowDraft } from './webflow-drafts.js'
 import { createWebflowReadService } from './webflow-read-service.js'
 import { readWebflowSchemaCheck } from './webflow-schema-check.js'
-import { createGuardedWebflowClient, requireWebflowReadAccess, webflowProviderError, webflowStoreCall, type WebflowConnectionStore } from './webflow.js'
+import { createGuardedWebflowClient, requireWebflowReadAccess, recordWebflowWriteAcknowledgement, webflowProviderError, webflowStoreCall, type WebflowConnectionStore } from './webflow.js'
 
 function validated<T>(schema: ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value)
@@ -21,7 +21,7 @@ function validated<T>(schema: ZodType<T>, value: unknown): T {
 
 function serializedSafe<T>(value: T, token: string): T {
   const json = JSON.stringify(value)
-  const redacted = redactKnownSecrets(json, [token])
+  const redacted = redactKnownSecrets(json, [token, encodeURIComponent(token)])
   return redacted === json ? value : JSON.parse(redacted) as T
 }
 
@@ -29,6 +29,7 @@ export function createWebflowDraftRouteContext(app: FastifyInstance, store: Webf
   const project = resolveProject(app.db, projectName)
   const connection = webflowStoreCall(() => store?.get(project.name))
   if (!store || connection?.projectId !== project.id) throw integrationNotConnected('Connect Webflow for this project before editing or previewing drafts.')
+  const secrets = [connection.token, encodeURIComponent(connection.token)]
   const assertCurrent = () => {
     const latest = webflowStoreCall(() => store.get(project.name))
     if (resolveProject(app.db, project.name).id !== project.id || !sameWebflowConnection(connection, latest)
@@ -39,6 +40,10 @@ export function createWebflowDraftRouteContext(app: FastifyInstance, store: Webf
   }
   return {
     db: app.db, project, projectName: project.name, client: createGuardedWebflowClient(connection), connection, assertCurrent,
+    reportAcknowledgedWrite(itemId: string, operation: 'create' | 'update') {
+      recordWebflowWriteAcknowledgement(app.db, project.id, 'webflow.draft-' + operation + '-acknowledged',
+        'webflow_item', redactKnownSecrets(itemId, secrets))
+    },
     reportWrite(itemId: string, operation: 'created' | 'updated' | 'published' | 'unpublished') {
       const latest = assertCurrent()
       const now = new Date().toISOString()
@@ -47,7 +52,7 @@ export function createWebflowDraftRouteContext(app: FastifyInstance, store: Webf
         writeScopeLastUsedAt: { ...latest.writeScopeLastUsedAt, 'cms:write': now },
       }))
       writeAuditLog(app.db, { projectId: project.id, action: 'webflow.draft-' + operation, actor: 'api',
-        entityType: 'webflow_item', entityId: redactKnownSecrets(itemId, [connection.token]),
+        entityType: 'webflow_item', entityId: redactKnownSecrets(itemId, secrets),
       })
     },
     reportRead() {
@@ -64,7 +69,7 @@ export async function webflowDraftRoutes(app: FastifyInstance, opts: { webflowCo
     const context = active(projectName)
     const { token, siteId } = context.connection
     const json = JSON.stringify(input)
-    if (redactKnownSecrets(json, [token]) !== json) throw validationError('Draft requests must not contain credentials.')
+    if (redactKnownSecrets(json, [token, encodeURIComponent(token)]) !== json) throw validationError('Draft requests must not contain credentials.')
     try {
       return serializedSafe(await run(context), token)
     } catch (error) {

@@ -16,7 +16,7 @@ New public API/CLI capabilities should get MCP parity by default. If a capabilit
 
 Connected agents start with initialization guidance and `canonry_help`, not a
 skill installation. Call `canonry_help({intent: "status"})`, or use `diagnose`,
-`prospecting`, `measurement`, `integrations`, `reports`, `seo`, `operations`,
+`prospecting`, `measurement`, `integrations`, `reports`, `seo`, `webflow`, `operations`,
 `start`, or a short task description. Use `start` when the user is new or unsure
 what to ask: it routes to the first-run setup read and the `getting-started`
 playbook. The default response is a compact route, not the full catalog:
@@ -54,7 +54,7 @@ When a newer canonry is published, both stdio and hosted MCP tell the agent with
   "scope": "read-only",
   "workflow": "status",
   "next": ["canonry_projects_list", "canonry_project_overview"],
-  "workflows": ["seo", "operations", "status", "diagnose", "prospecting", "measurement", "integrations", "reports", "start"],
+  "workflows": ["seo", "webflow", "operations", "status", "diagnose", "prospecting", "measurement", "integrations", "reports", "start"],
   "approvalBoundary": ["provider reads", "sweeps", "writes"],
   "operationsGuideUrl": "https://github.com/Canonry/canonry/blob/main/docs/agent-operations/v1.md"
 }
@@ -743,12 +743,14 @@ With approval, `canonry_webflow_upload_asset` accepts a filename and base64 JPEG
 
 `--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. The catalog excludes write tools and protected POST previews. The apply-config, competitor-change, query-replacement, and query-tracking previews remain available in stored-only mode with an authorized credential. The live Webflow page metadata preview requires an authorized full catalog. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
 
-The catalog does not model the gates a route applies on its own. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
+The catalog offers live Webflow GET tools to credentials with `webflow.read-live`,
+`webflow.write` or `*`. Read credentials can use the saved Webflow evidence tools.
+
+Some authorization gates run when a tool is called. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
 
 - Administrator surfaces, which need the `*` key: `canonry_provider_settings_get`, `canonry_bing_sites`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
 - Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_ga_properties`, `canonry_discover_harvest`.
 - Business Profile post and review reads, which need `gbp.read`: `canonry_gbp_local_posts`, `canonry_gbp_local_post`, `canonry_gbp_local_post_attempt`, `canonry_gbp_reviews_live`.
-- Live Webflow reads require `webflow.read-live`, `webflow.write` or `*`. This applies to `canonry_webflow_status`, `canonry_webflow_onboard`, `canonry_webflow_pages`, `canonry_webflow_page`, `canonry_webflow_collections`, `canonry_webflow_items`, `canonry_webflow_item`, `canonry_webflow_assets`, `canonry_webflow_inventory`, `canonry_webflow_seo_page`, `canonry_webflow_preview`, `canonry_webflow_schema_check`.
 - Live Google Ads and Tag Manager reads, which need `google-marketing.read-live`: `canonry_google_ads_customers`, `canonry_gtm_accounts`, `canonry_gtm_containers`, `canonry_gtm_workspaces`.
 - The five OpenAI Ads paid reads, which need an ads grant (see the ads tools above): `canonry_ads_account`, `canonry_ads_geo_search`, `canonry_ads_conversion_pixels`, `canonry_ads_conversion_event_settings`, `canonry_ads_live_delivery`.
 
@@ -757,10 +759,9 @@ The `stored-only` catalog for such a key lists five of them: `canonry_provider_s
 ### Read-only API keys (auto-detection)
 
 The same startup probe preserves explicit narrow scopes such as `research.run`
-and filters the catalog to matching capabilities, not general writes. Such a
-key's catalog keeps every read tool, so two kinds of listed tool still answer
-`403`: the four POST previews above, which the server's narrow-credential gate
-refuses, and the tools listed above whose own route asks for a grant the key
+and filters the catalog by grant. Some listed tools still answer `403`:
+the four POST previews above, which the server's narrow-credential gate
+refuses, and the tools listed above whose routes require a grant the key
 lacks (an ads grant passes the five ads paid reads). The query-tracking
 preview's route declares `embed.queries.write`, so an embedded dashboard's
 query key gets past that gate there, and the route's own check then refuses it

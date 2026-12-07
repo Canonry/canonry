@@ -5,7 +5,7 @@ import { uploadWebflowImage } from '../src/webflow-asset-upload.js'
 
 const siteId = '6258612d1ee792848f805dcf'
 const assetId = '660d907ab9e91e3e9f56385e'
-const token = 'provider-webflow-key-canary'
+const token = 'provider-webflow+key/canary='
 const hostedUrl = `https://cdn.prod.website-files.com/${siteId}/${assetId}_sample.png`
 const key = `${siteId}/${assetId}_sample.png`
 const signedUrl = `https://s3.amazonaws.com/webflow-prod-assets/${key}`
@@ -13,9 +13,9 @@ const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 const formFields = { key, bucket: 'webflow-prod-assets', Policy: 'private-policy', 'X-Amz-Signature': 'private-signature', 'content-type': 'image/png' }
 const call = { fileName: 'sample.png', dataBase64: bytes.toString('base64'), alt: '' }
 
-function fixture({ uploadUrl = signedUrl, download = bytes, metadataKey = key }:
-{ uploadUrl?: string; download?: Buffer; metadataKey?: string } = {}) {
-  const fields = { ...formFields, key: metadataKey }
+function fixture({ uploadUrl = signedUrl, download = bytes, metadataKey = key, policy = formFields.Policy }:
+{ uploadUrl?: string; download?: Buffer; metadataKey?: string; policy?: string } = {}) {
+  const fields = { ...formFields, key: metadataKey, Policy: policy }
   let altText: string | null = null
   const official = vi.fn(async (input: string | URL, init?: RequestInit) => {
     const pathname = new URL(input).pathname
@@ -52,7 +52,7 @@ function fixture({ uploadUrl = signedUrl, download = bytes, metadataKey = key }:
     return new Response(new Uint8Array(download), { headers: { 'Content-Type': 'image/png' } })
   })
   const client = createWebflowClient({ siteId, token, fetchImpl: official })
-  const run = (input = call) => uploadWebflowImage({ client, siteId, token, input, transfer, assertCurrent() {} })
+  const run = (input = call) => uploadWebflowImage({ client, siteId, token, input, transfer, assertCurrent() {}, onMetadataCreated() {} })
   return { run, official, transfer }
 }
 
@@ -72,7 +72,8 @@ it('uploads the exact signed form then verifies original bytes and an explicitly
   expect(result).toMatchObject({ id: assetId, libraryAlt: '', libraryAltState: 'empty',
     size: bytes.length, width: 1, height: 1, format: 'png', hostedUrl })
   expect(transfer).toHaveBeenCalledTimes(2)
-  expect(JSON.stringify(result)).not.toMatch(/private-policy|private-signature|webflow-prod-assets|provider-webflow-key-canary/)
+  expect(JSON.stringify(result)).not.toMatch(/private-policy|private-signature|webflow-prod-assets/)
+  expect(JSON.stringify(result)).not.toContain(token)
 })
 
 it.each([
@@ -93,6 +94,12 @@ it('refuses an approved bucket root with an object key outside the connected sit
   await expect(run()).rejects.toMatchObject({
     details: { targetChecks: { approvedBucket: true, bucketRoot: true, siteScopedKey: false } },
   })
+  expect(transfer).not.toHaveBeenCalled()
+})
+
+it('refuses the percent-encoded site credential in a signed storage form', async () => {
+  const { run, transfer } = fixture({ policy: encodeURIComponent(token) })
+  await expect(run()).rejects.toMatchObject({ details: { targetChecks: { secretFree: false } } })
   expect(transfer).not.toHaveBeenCalled()
 })
 

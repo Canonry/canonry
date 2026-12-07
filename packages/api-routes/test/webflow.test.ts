@@ -5,7 +5,7 @@ import { Writable } from 'node:stream'
 import Fastify from 'fastify'
 import { afterEach, expect, test, vi } from 'vitest'
 import { WEBFLOW_LIVE_READ_SCOPE, WEBFLOW_PUBLISH_SCOPE, WEBFLOW_WRITE_SCOPE, type WebflowConnectionRecord } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { apiKeys, auditLog, createClient, migrate, projects } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
 
 const fetchWebflow = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
@@ -45,6 +45,7 @@ function record(projectId = PROJECT_ID, token = TOKEN): WebflowConnectionRecord 
 let cleanup: (() => Promise<void>) | undefined
 
 afterEach(async () => {
+  vi.useRealTimers()
   await cleanup?.()
   cleanup = undefined
   fetchWebflow.mockReset()
@@ -91,7 +92,7 @@ async function buildApp() {
     await app.close()
     rmSync(dir, { recursive: true, force: true })
   }
-  return { app, admin, credentials, seedKey, logs }
+  return { app, admin, credentials, seedKey, logs, db }
 }
 
 function providerSite(overrides: Record<string, unknown> = {}) {
@@ -155,6 +156,52 @@ test('connects with read scopes and returns domain and locale evidence without t
     [`/v2/sites/${SITE_ID}`, `Bearer ${TOKEN}`, 'error'],
     [`/v2/sites/${SITE_ID}/collections`, `Bearer ${TOKEN}`, 'error'],
   ])
+})
+
+test('rotates the snapshot connection identity on each site switch, including back to a previous site', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime('2026-01-02T00:00:00.000Z')
+  const { app, admin, credentials } = await buildApp()
+  credentials.set('test', record())
+  const otherSiteId = '111111111111111111111111'
+  fetchWebflow.mockImplementation(async url => {
+    if (url.pathname.endsWith('/collections')) return Response.json({ collections: [] })
+    return Response.json(providerSite({ id: url.pathname.split('/').at(-1) }))
+  })
+  const connect = async (siteId: string, token: string) => {
+    const response = await app.inject({ method: 'POST', url: BASE + '/connect', headers: admin, payload: { siteId, token } })
+    expect(response.statusCode).toBe(200)
+    return credentials.get('test')?.createdAt
+  }
+  const secondSite = await connect(otherSiteId, OTHER_TOKEN)
+  const reconnected = await connect(SITE_ID, TOKEN)
+  expect(new Set([NOW, secondSite, reconnected]).size).toBe(3)
+  expect(await connect(SITE_ID, OTHER_TOKEN)).toBe(reconnected)
+})
+
+test('audits created asset metadata when storage upload cannot be confirmed', async () => {
+  const { app, admin, credentials, db } = await buildApp()
+  credentials.set('test', record())
+  const id = '660d907ab9e91e3e9f56385e'
+  const publicId = `${SITE_ID}/${id}_sample.png`
+  const form = { key: publicId, bucket: 'webflow-prod-assets', Policy: 'private-storage-policy' }
+  fetchWebflow.mockImplementation(async (url, init) => {
+    if (url.hostname === 'api.webflow.com' && url.pathname === `/v2/sites/${SITE_ID}/assets` && init?.method === 'POST') {
+      return Response.json({ id, uploadUrl: 'https://s3.amazonaws.com/webflow-prod-assets', uploadDetails: form })
+    }
+    if (url.hostname === 's3.amazonaws.com' && init?.method === 'POST') return new Response(null, { status: 503 })
+    return new Response(null, { status: 404 })
+  })
+  const response = await app.inject({ method: 'POST', url: BASE + '/assets/upload', headers: admin, payload: {
+    fileName: 'sample.png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+  } })
+  expect(response.statusCode).toBe(502)
+  expect(response.json()).toMatchObject({ error: { code: 'UNKNOWN_OUTCOME', details: { assetId: id } } })
+  expect(response.body).not.toContain(form.Policy)
+  expect(db.select({ action: auditLog.action, id: auditLog.entityId }).from(auditLog).all()).toEqual([
+    { action: 'webflow.asset-metadata-created', id },
+  ])
+  expect(credentials.get('test')?.lastWriteAt).toBeNull()
 })
 
 test('a site without custom domains or CMS collections still reports usable authenticated reads', async () => {

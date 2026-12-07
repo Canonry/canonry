@@ -22,8 +22,9 @@ function cleanUrl(url: URL): string {
   clean.username = ''
   clean.password = ''
   clean.hash = ''
-  const sensitiveKeys = [...clean.searchParams.keys()].filter(isPrivateWebflowUrlKey)
-  for (const key of sensitiveKeys) clean.searchParams.delete(key)
+  for (const [key, value] of [...clean.searchParams]) {
+    if (isPrivateWebflowUrlKey(key, value)) clean.searchParams.delete(key)
+  }
   return clean.href
 }
 

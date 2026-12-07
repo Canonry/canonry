@@ -57,7 +57,7 @@ type ItemVersion =
   | { state: 'missing' | 'unavailable' | 'unpublished'; item: null; missingScope?: boolean }
 
 function contributesToWarning(error: unknown): error is WebflowApiError {
-  return error instanceof WebflowApiError && ['scope', 'not_found', 'conflict', 'upstream', 'rate_limited'].includes(error.kind)
+  return error instanceof WebflowApiError && ['scope', 'not_found', 'conflict', 'upstream'].includes(error.kind)
 }
 
 function warnProvider(warnings: WebflowReadWarning[], resource: string, error: WebflowApiError) {
@@ -69,8 +69,8 @@ function warnProvider(warnings: WebflowReadWarning[], resource: string, error: W
   })
 }
 
-async function providerRows<T>(
-  read: () => Promise<WebflowList<T>>, resource: string, warnings: WebflowReadWarning[], propagateRateLimit = false,
+async function listProviderRows<T>(
+  read: () => Promise<WebflowList<T>>, resource: string, warnings: WebflowReadWarning[],
 ): Promise<T[]> {
   try {
     const result = await read()
@@ -79,7 +79,7 @@ async function providerRows<T>(
     })
     return result.rows
   } catch (error) {
-    if (!contributesToWarning(error) || (propagateRateLimit && error.kind === 'rate_limited')) throw error
+    if (!contributesToWarning(error)) throw error
     warnProvider(warnings, resource, error)
     return []
   }
@@ -112,6 +112,20 @@ function evidenceImageUrl(value: string | undefined) {
   return url.href
 }
 
+function publicItemFields(item: WebflowItem, collection: WebflowCollection | null) {
+  const mediaFields = new Set(collection?.fields.filter(field => ['Image', 'MultiImage', 'File'].includes(field.type))
+    .map(field => field.slug))
+  function project(value: unknown, media: boolean): unknown {
+    if (typeof value === 'string') return media ? evidenceImageUrl(value) : value
+    if (!value || typeof value !== 'object') return value
+    if (Array.isArray(value)) return value.map(entry => project(entry, media))
+    // Collection metadata may be unavailable. Even then, never echo an opaque file URL.
+    if ('url' in value && typeof value.url === 'string') return { ...value, url: evidenceImageUrl(value.url) ?? undefined }
+    return value
+  }
+  return Object.fromEntries(Object.entries(item.fieldData).map(([key, value]) => [key, project(value, mediaFields.has(key))]))
+}
+
 function describeNode(node: WebflowPageContentNode): WebflowPageNodeDto {
   if (node.type !== 'text' || !node.text.html) return node
   const headingLevels = [...node.text.html.matchAll(/<h([1-6])(?=[\s>])/gi)].map((match) => Number(match[1]))
@@ -132,7 +146,7 @@ export async function createWebflowReadService(
   project: { id: string; name: string },
   siteId: string,
   client: WebflowClient,
-  options: { propagateRateLimit?: boolean; collectionMapping?: WebflowCollectionMapping } = {},
+  options: { collectionMapping?: WebflowCollectionMapping } = {},
 ) {
   const site = await client.getSite()
   if (site.id.toLowerCase() !== siteId.toLowerCase()) throw providerError('Webflow returned a different site ID')
@@ -150,9 +164,6 @@ export async function createWebflowReadService(
   }
   const identity = (kind: string, id: string, locale?: string | null) => webflowIdentity(project.id, siteId, kind, id, locale)
   const upstreamIncomplete = (warnings: WebflowReadWarning[]) => warnings.some(({ code }) => code === 'incompleteSource')
-  function listProviderRows<T>(read: () => Promise<WebflowList<T>>, resource: string, warnings: WebflowReadWarning[]) {
-    return providerRows(read, resource, warnings, options.propagateRateLimit)
-  }
   const selectContext = (query: ScopeQuery) => webflowContext(site, query.localeId, query.host)
 
   function metadata(context: Context, warnings: WebflowReadWarning[], revision: string | null, available: boolean): WebflowReadMetadata {
@@ -501,7 +512,8 @@ export async function createWebflowReadService(
       const context = selectContext(query)
       const warnings: WebflowReadWarning[] = []
       const { summary, staged, live, catalog } = await searchForItem(query, itemId, context, warnings)
-      if (!staged?.item && !live?.item && [staged?.state, live?.state].every(state => state === undefined || state === 'missing')) {
+      if (staged?.state === 'missing' && live?.state === 'unpublished'
+        || [staged?.state, live?.state].every(state => state === undefined || state === 'missing')) {
         throw notFound('Webflow item', itemId)
       }
       const [pages, detail] = await Promise.all([loadPages(context, warnings), loadCollection(summary, warnings)])
@@ -521,7 +533,7 @@ export async function createWebflowReadService(
           code: references.some(reference => reference.coverage === 'scope') ? 'missingScope' : 'incompleteSource',
           resource: 'references', detail: 'Some reference targets could not be resolved.',
         })
-        const fieldData = version.item.fieldData
+        const fieldData = publicItemFields(version.item, detail)
         const imagePlacements = detail?.fields.flatMap(field => {
           if (field.type !== 'Image' || !field.slug) return []
           const parsed = webflowCmsImageValueSchema.safeParse(fieldData[field.slug])

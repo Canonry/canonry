@@ -39468,11 +39468,11 @@ export type GetApiV1ProjectsByNameWebflowChangesData = {
          */
         name: string;
     };
-    query?: {
+    query: {
         /**
-         * Optional Webflow since filter.
+         * Required Webflow since filter.
          */
-        since?: string;
+        since: string;
         /**
          * Optional Webflow snapshot filter.
          */

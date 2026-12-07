@@ -20,3 +20,12 @@ it('refuses excessive nesting at conversion and fails closed on deeply nested sa
   expect(equivalentWebflowRichText(deep, deep)).toBe(false)
   expect(() => projectDraftRichText(deep, 'fixture-token')).toThrow(/nesting depth/)
 })
+
+it.each([
+  '<p><a href=" //other.example/page">Link</a></p>',
+  '<p><img src="&#32;//other.example/image.png" alt=""></p>',
+  '<p>Hi</p></div>',
+  '<p>Hi</p></script>',
+])('refuses malformed or protocol-relative input %s', content => {
+  expect(() => convertWebflowDraftBody({ format: 'html', content })).toThrow(/cannot round-trip/)
+})

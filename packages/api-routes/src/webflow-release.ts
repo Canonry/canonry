@@ -40,7 +40,7 @@ function itemReader(input: ReleaseInput) {
   async function read(source: 'live' | 'staged') {
     const getItem = source === 'live' ? client.getLiveItem : client.getItem
     const item = await getItem(collectionId, itemId, requestLocale).catch((error: unknown) => {
-      if (error instanceof WebflowApiError && error.kind === 'not_found') return null
+      if (error instanceof WebflowApiError && (error.kind === 'not_found' || (source === 'live' && error.kind === 'conflict'))) return null
       throw error
     })
     if (!item) return null
@@ -72,8 +72,10 @@ function sameRevision(expected: WebflowItem, live: WebflowItem | undefined) {
     && expected.cmsLocaleId === live.cmsLocaleId && isDeepStrictEqual(expected.fieldData, live.fieldData)
 }
 
-function wasPublished(item: WebflowItem | undefined, from: string) {
-  return Boolean(item?.lastPublished && Date.parse(item.lastPublished) >= Date.parse(from))
+function matchesPublishedRevision(expected: WebflowItem, live?: WebflowItem, previous?: WebflowItem) {
+  const publishedAt = Date.parse(live?.lastPublished ?? '')
+  return Boolean(sameRevision(expected, live) && publishedAt >= Date.parse(expected.lastUpdated)
+    && (previous?.lastPublished == null || publishedAt > Date.parse(previous.lastPublished)))
 }
 
 function text(value: unknown): string {
@@ -163,7 +165,7 @@ export async function publishWebflowItem(input: PublishInput): Promise<WebflowPu
   const requestedAt = new Date().toISOString()
   let current = previous
   let submission: WebflowPublishItemDto['submission'] = 'already-live'
-  let published = Boolean(sameRevision(staged.item, previous?.item) && wasPublished(previous?.item, staged.item.lastUpdated))
+  let published = matchesPublishedRevision(staged.item, previous?.item)
   if (!published) {
     input.beforeWrite()
     try {
@@ -176,11 +178,11 @@ export async function publishWebflowItem(input: PublishInput): Promise<WebflowPu
     }
 
     current = await bestEffortRead(() => read('live')) ?? null
-    published = Boolean(sameRevision(staged.item, current?.item) && wasPublished(current?.item, requestedAt))
+    published = matchesPublishedRevision(staged.item, current?.item, previous?.item)
     if (!published && submission !== 'rejected') {
       await wait(recheckDelayMs)
       current = await bestEffortRead(() => read('live')) ?? null
-      published = Boolean(sameRevision(staged.item, current?.item) && wasPublished(current?.item, requestedAt))
+      published = matchesPublishedRevision(staged.item, current?.item, previous?.item)
     }
   }
 

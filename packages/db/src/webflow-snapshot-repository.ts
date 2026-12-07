@@ -8,7 +8,7 @@ import {
   type WebflowSnapshotFailure,
   type WebflowSnapshotObservationDto,
 } from '@canonry/canonry-contracts'
-import { and, asc, count, desc, eq, isNull, lte, or } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lte, or } from 'drizzle-orm'
 import type { DatabaseClient } from './client.js'
 import { webflowSnapshotObservations, webflowSnapshotRuns } from './webflow-snapshot-schema.js'
 
@@ -90,7 +90,7 @@ export class WebflowSnapshotRepository {
           eq(webflowSnapshotRuns.resumeKey, resume),
           eq(webflowSnapshotRuns.status, RunStatuses.running),
         )).get()
-        if (!run || (scope.host !== null && scope.host !== run.host)
+        if (!run || (scope.host !== null && scope.host !== (run.resolvedHost ?? run.host))
           || (scope.localeId !== null && scope.localeId !== run.localeId)
           || (input.full !== undefined && input.full !== run.full)) throw wrongCheckpoint()
         if (run.retryAt && run.retryAt > now) {
@@ -170,7 +170,7 @@ export class WebflowSnapshotRepository {
     const run = this.db.select().from(webflowSnapshotRuns).where(and(accessFilter(input.scope),
       eq(webflowSnapshotRuns.resumeKey, input.resume))).get()
     if (!run || run.status === RunStatuses.running || run.startedAt <= changeInstant(input.now, -MAX_RESUME_AGE_MS)) return undefined
-    if ((input.scope.host !== null && input.scope.host !== run.host)
+    if ((input.scope.host !== null && input.scope.host !== (run.resolvedHost ?? run.host))
       || (input.scope.localeId !== null && input.scope.localeId !== run.localeId)
       || (input.full !== undefined && input.full !== run.full)) throw wrongCheckpoint()
     return run
@@ -187,6 +187,23 @@ export class WebflowSnapshotRepository {
       scope.host === null ? undefined : or(eq(webflowSnapshotRuns.host, scope.host), eq(webflowSnapshotRuns.resolvedHost, scope.host)),
       status === undefined ? undefined : eq(webflowSnapshotRuns.status, status),
     )).orderBy(desc(webflowSnapshotRuns.startedAt), desc(webflowSnapshotRuns.id)).get()
+  }
+
+  releaseInterrupted(claim: WebflowSnapshotClaim, now: string) {
+    this.db.update(webflowSnapshotRuns).set({
+      leaseOwner: null, leaseUntil: null, failure: 'interrupted', updatedAt: now,
+    }).where(and(eq(webflowSnapshotRuns.id, claim.run.id), eq(webflowSnapshotRuns.status, RunStatuses.running),
+      eq(webflowSnapshotRuns.leaseOwner, claim.owner))).run()
+  }
+
+  seenIdentities(claim: WebflowSnapshotClaim, identities: string[]) {
+    if (identities.length === 0) return new Set<string>()
+    const table = webflowSnapshotObservations
+    const rows = this.db.select({ identity: table.identity }).from(table)
+      .innerJoin(webflowSnapshotRuns, eq(webflowSnapshotRuns.id, table.snapshotId))
+      .where(and(accessFilter(claim.run), eq(table.snapshotId, claim.run.id),
+        eq(webflowSnapshotRuns.leaseOwner, claim.owner), inArray(table.identity, identities))).all()
+    return new Set(rows.map(row => row.identity))
   }
 
   observations(access: WebflowSnapshotAccess, snapshotId: string): WebflowSnapshotObservationDto[] {

@@ -1,6 +1,9 @@
 import { shiftIsoCalendarDate } from '@canonry/canonry-contracts'
-import { gaAcquisitionDaily, gaLeadEventsDaily, gaSearchLandingWindows, gscDailyTotals, gscSearchData, type DatabaseClient } from '@canonry/canonry-db'
-import { and, count, eq, gte, lte, max } from 'drizzle-orm'
+import {
+  aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, gaAcquisitionDaily,
+  gaLeadEventsDaily, gaSearchLandingWindows, gaSyncCoverage, gscDailyTotals, gscSearchData, type DatabaseClient,
+} from '@canonry/canonry-db'
+import { and, count, eq, gte, lte, max, sum } from 'drizzle-orm'
 import { webflowRevision } from './webflow-evidence.js'
 
 /** Canonry's GSC and GA ingestion replaces rows with new ingest timestamps. */
@@ -18,5 +21,20 @@ export function webflowSnapshotSourceRevision(db: DatabaseClient, projectId: str
     .where(and(eq(gaLeadEventsDaily.projectId, projectId), gte(gaLeadEventsDaily.date, from), lte(gaLeadEventsDaily.date, to))).get()
   const landingWindows = db.select({ rows: count(), latest: max(gaSearchLandingWindows.syncedAt) }).from(gaSearchLandingWindows)
     .where(eq(gaSearchLandingWindows.projectId, projectId)).get()
-  return webflowRevision([search, property, sessions, outcomes, landingWindows])
+  const coverage = db.select({ rows: count(), latest: max(gaSyncCoverage.syncedAt) }).from(gaSyncCoverage)
+    .where(and(eq(gaSyncCoverage.projectId, projectId), gte(gaSyncCoverage.date, from), lte(gaSyncCoverage.date, to))).get()
+  // Re-ingestion can update counters without adding rows. Include the counters as well as the watermark.
+  const summaries = db.select({ rows: count(), latest: max(backlinkSummaries.queriedAt),
+    domains: sum(backlinkSummaries.totalLinkingDomains), hosts: sum(backlinkSummaries.totalHosts) })
+    .from(backlinkSummaries).where(eq(backlinkSummaries.projectId, projectId)).get()
+  const domains = db.select({ rows: count(), latest: max(backlinkDomains.createdAt), hosts: sum(backlinkDomains.numHosts) })
+    .from(backlinkDomains).where(eq(backlinkDomains.projectId, projectId)).get()
+  const firstHour = from + 'T00:00:00.000Z'
+  const crawlers = db.select({ rows: count(), latest: max(crawlerEventsHourly.updatedAt), hits: sum(crawlerEventsHourly.hits) })
+    .from(crawlerEventsHourly).where(and(eq(crawlerEventsHourly.projectId, projectId),
+      gte(crawlerEventsHourly.tsHour, firstHour), lte(crawlerEventsHourly.tsHour, capturedAt))).get()
+  const referrals = db.select({ rows: count(), latest: max(aiReferralEventsHourly.updatedAt), hits: sum(aiReferralEventsHourly.sessionsOrHits) })
+    .from(aiReferralEventsHourly).where(and(eq(aiReferralEventsHourly.projectId, projectId),
+      gte(aiReferralEventsHourly.tsHour, firstHour), lte(aiReferralEventsHourly.tsHour, capturedAt))).get()
+  return webflowRevision([search, property, sessions, outcomes, landingWindows, coverage, summaries, domains, crawlers, referrals])
 }

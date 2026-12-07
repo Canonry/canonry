@@ -1,5 +1,7 @@
 import {
+  decodePercentEscapes,
   hasPrivateWebflowUrlFields,
+  isPrivateWebflowUrlKey,
   redactKnownSecrets,
   redactLogString,
   type WebflowInventoryUrlRow,
@@ -18,19 +20,20 @@ const snapshotSchemaFacts = new Set([
   'dateModified', 'description', 'publisher', 'text', 'acceptedAnswer.text',
 ])
 const schemaFactHash = /^[\da-f]{64}$/u
-const signedQuery = /[?&](?:x-amz-[\w-]+|x-goog-[\w-]+|sig(?:nature)?|policy|key-pair-id|awsaccesskeyid)=/i
+const signedQuery = /[?&](?:x-amz-[\w-]+|x-goog-[\w-]+|sig(?:nature)?|key-pair-id|awsaccesskeyid)=/i
 
-function containsCredential(value: string, token: string): boolean {
+const policyQuery = /[?&]policy=([^&#\s"'<>]*)/gi
+
+export function containsCredential(value: string, token: string): boolean {
   let decoded = value
   for (let attempt = 0; attempt < 3; attempt++) {
     if (decoded.includes(token) || signedQuery.test(decoded)) return true
-    try {
-      const next = decodeURIComponent(decoded)
-      if (next === decoded) break
-      decoded = next
-    } catch {
-      break
+    for (const match of decoded.matchAll(policyQuery)) {
+      if (isPrivateWebflowUrlKey('policy', match[1])) return true
     }
+    const next = decodePercentEscapes(decoded)
+    if (next === decoded) break
+    decoded = next
   }
   return false
 }
@@ -59,7 +62,7 @@ function authoredLink(value: string | null, base: string) {
 
 function text(value: string | null, token: string) {
   if (value === null) return null
-  const redacted = redactKnownSecrets(value, [token])
+  const redacted = redactKnownSecrets(value, [token, encodeURIComponent(token)])
   return containsCredential(redacted, token) ? '[REDACTED]' : redactLogString(redacted)
 }
 

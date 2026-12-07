@@ -12,7 +12,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function connect(scope: 'all' | 'read-only' | 'stored-only') {
+async function connect(scope: 'all' | 'read-only' | 'stored-only', credentialScopes?: readonly string[]) {
   const requests: Request[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
@@ -25,7 +25,7 @@ async function connect(scope: 'all' | 'read-only' | 'stored-only') {
       : Response.json(disconnected)
   }))
   const server = createCanonryMcpServer({
-    scope,
+    scope, credentialScopes,
     clientFactory: () => new ApiClient('https://canonry.test/canonry', 'cnry_fixture', { skipProbe: true }),
   })
   const client = new Client({ name: 'webflow-test', version: '1' })
@@ -82,5 +82,27 @@ it('refuses live Webflow status in stored-only MCP without an API call', async (
     .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_status not found' })
   await expect(client.callTool({ name: 'canonry_webflow_onboard', arguments: { project: 'shop' } }))
     .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_onboard not found' })
+  expect(requests).toEqual([])
+})
+
+it.each([
+  { grant: 'read', allowed: [], denied: ['status', 'page_meta_preview', 'sync', 'publish_item', 'upload_asset'] },
+  { grant: 'webflow.read-live', allowed: ['status'], denied: ['page_meta_preview', 'sync', 'publish_item', 'upload_asset'] },
+  { grant: 'webflow.write', allowed: ['status', 'page_meta_preview', 'upload_asset'], denied: ['sync', 'publish_item'] },
+  { grant: 'webflow.sync', allowed: ['sync'], denied: ['status', 'page_meta_preview', 'publish_item', 'upload_asset'] },
+  { grant: 'webflow.publish', allowed: ['publish_item'], denied: ['status', 'page_meta_preview', 'sync', 'upload_asset'] },
+  { grant: 'write', allowed: [], denied: ['status', 'page_meta_preview', 'sync', 'publish_item', 'upload_asset'] },
+])('advertises callable Webflow tools to a $grant key', async ({ grant, allowed, denied }) => {
+  const { client, requests } = await connect('all', [grant])
+  if (grant !== 'write') await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'ads' } })
+  const names = (await client.listTools()).tools.map(tool => tool.name)
+  expect(names).toContain('canonry_webflow_seo_context')
+  for (const operation of allowed) expect(names).toContain('canonry_webflow_' + operation)
+  for (const operation of denied) {
+    const name = 'canonry_webflow_' + operation
+    expect(names).not.toContain(name)
+    await expect(client.callTool({ name, arguments: { project: 'shop' } })).rejects.toMatchObject({ code: -32602 })
+  }
+  expect(names).not.toContain('canonry_ads_ad_pause')
   expect(requests).toEqual([])
 })

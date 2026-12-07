@@ -21,7 +21,7 @@ const layoutClasses = /^w-[\w-]+(?: w-[\w-]+)*$/
 const layoutStyle = /^(?:(?:max-width|width):\s*\d+(?:\.\d+)?(?:px|%);?\s*)+$/
 
 function permittedUrl(value: string, allowLink = false): boolean {
-  if (!value || /[\\\p{Cc}]/u.test(value) || value.startsWith('//')) return false
+  if (!value || /[\\\p{Cc}]/u.test(value) || value.trimStart().startsWith('//')) return false
   const url = URL.parse(value, 'https://review.invalid')
   if (!url || !['https:', 'http:', ...(allowLink ? ['mailto:', 'tel:'] : [])].includes(url.protocol)) return false
   return !hasPrivateWebflowUrlFields(url)
@@ -37,7 +37,13 @@ export function convertWebflowDraftBody(body: WebflowCreateDraft['body']): strin
   const unsupported = new Set<string>()
   let seenAttributes = new Set<string>()
   const nesting = { depth: 0, exceedsLimit: false }
-  const parser = new Parser({
+  const parser = new class extends Parser {
+    override onclosetag(start: number, endIndex: number) {
+      const depth = nesting.depth
+      super.onclosetag(start, endIndex)
+      if (nesting.depth === depth) unsupported.add('unmatched closing tag')
+    }
+  }({
     onopentagname: () => { seenAttributes = new Set() },
     onattribute: (name) => {
       if (seenAttributes.has(name)) unsupported.add('duplicate attribute ' + name)
@@ -108,7 +114,8 @@ export function projectDraftRichText(html: string, token: string) {
   const headings: Array<{ level: number; text: string }> = []
   const links: Array<{ url: string; text: string }> = []
   const images: Array<{ url: string; alt: string | null }> = []
-  const safeText = (value: string) => redactKnownSecrets(value, [token])
+  const secrets = [token, encodeURIComponent(token)]
+  const safeText = (value: string) => redactKnownSecrets(value, secrets)
   function render(node: HtmlNode): string {
     if (DomUtils.isText(node)) return escapeUTF8(safeText(node.data))
     if (!DomUtils.isTag(node)) return ''

@@ -18,7 +18,7 @@ vi.mock('../src/guarded-fetch.js', async (importOriginal) => {
 const project = 'webflow-blog'
 const projectId = 'webflow-blog-project'
 const now = '2026-12-07T12:00:00.000Z'
-const token = 'safe-webflow-onboard-test-canary'
+const token = 'safe-webflow+onboard/test-canary='
 const url = `/prefix/api/v1/projects/${project}/webflow/onboard`
 const providerCollection = `/v2/collections/${recording.collection.id}`
 const providerFields = providerCollection + '/fields'
@@ -218,6 +218,33 @@ test('refuses an incompatible mapping and cannot read or mutate a collection out
   expect(mismatch.statusCode).toBe(400)
   expect(mismatch.json().error).toMatchObject({ details: { field: 'body', expectedTypes: ['RichText'] } })
   expect(requests.every(request => request.method === 'GET')).toBe(true)
+})
+
+test('keeps a field that Webflow marks read-only in evidence but excludes it from draft mappings', async () => {
+  const fields = startingFields.map(field => field.slug === 'post-body' ? { ...field, isEditable: false } : field)
+  const requests = installProvider({ fields })
+  const { app, headers, readConnection } = await client()
+  const apply = await app.inject({ method: 'POST', url, headers, payload: { apply: true } })
+  expect(apply.statusCode).toBe(200)
+  expect(apply.json()).toMatchObject({
+    status: 'blocked', missingRequired: ['body'],
+    fields: expect.arrayContaining([expect.objectContaining({ slug: 'post-body', editable: false })]),
+  })
+  expect(readConnection()?.mappedCollection).toBeNull()
+  const override = await app.inject({ method: 'GET', url: url + '?map=body%3Dpost-body', headers })
+  expect(override.statusCode).toBe(400)
+  expect(requests.every(request => request.method === 'GET')).toBe(true)
+})
+
+test('redacts the percent-encoded site credential from onboarding evidence', async () => {
+  const encoded = encodeURIComponent(token)
+  const fields = startingFields.map(field => ({ ...field, helpText: encoded }))
+  installProvider({ fields })
+  const { app, headers } = await client()
+  const preview = await app.inject({ method: 'GET', url, headers })
+  expect(preview.statusCode).toBe(200)
+  expect(preview.body).not.toContain(encoded)
+  expect(preview.json().fields[0]).toMatchObject({ helpText: '[REDACTED]' })
 })
 
 test('guides the operator to Designer on a connected site without collections', async () => {

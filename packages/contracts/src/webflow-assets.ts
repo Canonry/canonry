@@ -29,7 +29,7 @@ export const webflowUploadedAssetSchema = z.object({
 })
 export type WebflowUploadedAsset = z.infer<typeof webflowUploadedAssetSchema>
 
-const mimeByExtension: Readonly<Record<string, WebflowUploadedAsset['mimeType']>> = {
+const mimeByExtension: Readonly<Partial<Record<string, WebflowUploadedAsset['mimeType']>>> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
 }
 
@@ -53,7 +53,9 @@ function jpegDimensions(data: DataView) {
 function webpDimensions(data: DataView) {
   const kind = data.getUint32(12)
   if (kind === 0x56503858 && data.byteLength >= 30) {
-    return { width: 1 + (data.getUint32(23, true) & 0xffffff), height: 1 + (data.getUint32(26, true) & 0xffffff) }
+    // VP8X stores each canvas dimension minus one in three little-endian bytes.
+    const dimension = (offset: number) => 1 + data.getUint16(offset, true) + (data.getUint8(offset + 2) << 16)
+    return { width: dimension(24), height: dimension(27) }
   }
   if (kind === 0x5650384c && data.byteLength >= 25 && data.getUint8(20) === 0x2f) {
     const bits = data.getUint32(21, true)

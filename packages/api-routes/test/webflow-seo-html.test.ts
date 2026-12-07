@@ -27,7 +27,7 @@ function routePublicSite(port: number) {
 const source = `<!doctype html>
 <html lang="fr-CA"><head>
 <title>Entrepôt &amp; livraison</title>
-<meta name="description" content="Livraison dans tout le Québec">
+<meta name="description" property="og:description" content="Livraison dans tout le Québec">
 <link rel="canonical" href="/fr/store/logistics">
 <link rel="canonical" href="/fr/store/logistics-old">
 <link rel="alternate" hreflang="en-CA" href="/en/store/logistics">
@@ -66,6 +66,7 @@ it('keeps ordered source evidence and conflicting declarations through a credent
   expect(result.metadata).toEqual(expect.arrayContaining([
     expect.objectContaining({ kind: 'language', value: 'fr-CA' }),
     expect.objectContaining({ kind: 'description', value: 'Livraison dans tout le Québec' }),
+    expect.objectContaining({ kind: 'open-graph', name: 'og:description', value: 'Livraison dans tout le Québec' }),
     expect.objectContaining({ kind: 'title', value: 'Entrepôt & livraison' }),
     expect.objectContaining({ kind: 'hreflang', name: 'en-CA', value: '/en/store/logistics' }),
     expect.objectContaining({ kind: 'x-robots-tag', value: 'googlebot: noindex, nofollow' }),

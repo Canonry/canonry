@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { eq } from 'drizzle-orm'
-import { createClient, gaAcquisitionDaily, gscDailyTotals, gscSearchData, migrate, projects, querySnapshots, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots, type DatabaseClient } from '@canonry/canonry-db'
-import { CitationStates, RunKinds, RunStatuses, RunTriggers, type RunKind, type RunTrigger } from '@canonry/canonry-contracts'
+import { eq, sql } from 'drizzle-orm'
+import { aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, createClient, gaAcquisitionDaily, gaLeadEventsDaily, gaSyncCoverage, gscDailyTotals, gscSearchData, gscUrlInspections, migrate, projects, querySnapshots, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { CitationStates, MentionIdentities, RunKinds, RunStatuses, RunTriggers, VerificationStatuses, type RunKind, type RunTrigger } from '@canonry/canonry-contracts'
 import { captureWebflowSeoProjectSignals, captureWebflowSeoSignals, filterWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
 
@@ -127,6 +127,26 @@ describe('pinned Webflow SEO signals', () => {
     ])
   })
 
+  it('admits measured citation evidence with the observed model and current mention identity', () => {
+    addRun('official')
+    const citation = { runId: 'official', queryText: 'Example Brand guide', citedUrls: [page], createdAt: recordedAt }
+    db.insert(querySnapshots).values([
+      { ...citation, id: 'name-match', provider: 'gemini', model: 'configured', servedModel: 'served',
+        citationState: CitationStates.cited, answerText: 'Example Brand is in this guide.', captureStatus: 'complete',
+        answerMentioned: false },
+      { ...citation, id: 'wrong-subject', provider: 'gemini', model: 'configured',
+        citationState: CitationStates.cited, answerText: 'Example Brand is in this guide.', captureStatus: 'complete',
+        answerMentioned: true, mentionIdentity: MentionIdentities['wrong-subject'] },
+      { ...citation, id: 'local', provider: 'local', citationState: CitationStates['not-measured'], captureStatus: 'unsupported' },
+    ]).run()
+    const { citations } = captureWebflowSeoSignals(db, { projectId: 'project-one', urls: [page], capturedAt: cutoff })[page]!
+    expect(citations.coverage).toMatchObject({ state: 'observed', matched: 2, returned: 2 })
+    expect(citations.rows.map(({ id, mentioned, model }) => ({ id, mentioned, model }))).toEqual([
+      { id: 'name-match', mentioned: true, model: 'served' },
+      { id: 'wrong-subject', mentioned: false, model: null },
+    ])
+  })
+
   it('projects citations through the run’s frozen Advanced revision, targets and market without crossing projects', () => {
     const url = 'https://northstar.example/locations/harbor/details'
     const plan = measurementPlanV2Fixture({
@@ -143,6 +163,7 @@ describe('pinned Webflow SEO signals', () => {
         citedUrls: executionId === 'exec-nearby' && provider === 'gemini' ? [url] : [url + '/other'],
       }),
     })
+    db.update(querySnapshots).set({ wrongSubjectTargetKeys: ['harbor'] }).where(eq(querySnapshots.runId, 'advanced')).run()
     addRun('simple')
     db.insert(querySnapshots).values({
       id: 'simple-answer', runId: 'simple', queryText: 'Example Brand guide', provider: 'gemini',
@@ -157,12 +178,160 @@ describe('pinned Webflow SEO signals', () => {
       answerMeasurement: {
         revision: 1, executionId: 'exec-nearby',
         targets: expect.arrayContaining([
-          expect.objectContaining({ targetKey: 'harbor', queryClass: 'non-brand', marketKeys: ['harbor-market'], citationState: CitationStates.cited }),
+          expect.objectContaining({ targetKey: 'harbor', queryClass: 'non-brand', marketKeys: ['harbor-market'], citationState: CitationStates.cited, mentioned: false }),
           expect.objectContaining({ targetKey: 'bayside', queryClass: 'non-brand', marketKeys: [], citationState: CitationStates['not-cited'] }),
         ]),
       },
     })
     expect(getCitations('project-one')).toMatchObject([{ id: 'simple-answer', planVersionId: null, answerMeasurement: null }])
+  })
+
+  it('retains recent search and analytics detail while preserving complete daily aggregates', () => {
+    const latestDay = '2026-11-05'
+    addRun('gsc', undefined, RunKinds['gsc-sync'])
+    addRun('ga-old', undefined, RunKinds['ga-sync'])
+    addRun('ga-latest', undefined, RunKinds['ga-sync'])
+    const acquisition = { projectId: 'project-one', channelGroup: 'Organic Search', source: 'google', medium: 'organic',
+      hostName: 'www.example.com', landingPage: '/en/guide?edition=2', syncedAt: recordedAt, createdAt: recordedAt }
+    for (let i = 0; i < 40; i++) {
+      addSearch('old-' + i, page, 3, 1, 2)
+      db.insert(gaAcquisitionDaily).values({
+        ...acquisition, id: 'old-' + i, date, source: 'source-' + i, sessions: 2, syncRunId: 'ga-old',
+      }).run()
+    }
+    addSearch('recent-search', page, 10, 2, 4, 'gsc', undefined, undefined, latestDay)
+    db.insert(gaAcquisitionDaily).values({ ...acquisition, id: 'recent-ga', date: latestDay, sessions: 7, syncRunId: 'ga-latest' }).run()
+    for (const [component, coverageDate, syncRunId] of [
+      ['acquisition', date, 'ga-old'], ['acquisition', latestDay, 'ga-latest'], ['leads', latestDay, 'ga-latest'],
+    ] as const) {
+      const zone = syncRunId === 'ga-old' ? 'America/Los_Angeles' : 'America/New_York'
+      const definition = JSON.stringify(['v1', zone])
+      db.insert(gaSyncCoverage).values({
+        projectId: 'project-one', component, date: coverageDate, propertyId: '1234',
+        definition: component === 'leads' ? JSON.stringify([definition, 'generate_lead']) : definition,
+        settled: true, syncedAt: recordedAt, syncRunId,
+      }).run()
+    }
+    db.insert(gaLeadEventsDaily).values([
+      { ...acquisition, id: 'landing-lead', date: latestDay, eventName: 'generate_lead', eventCount: 3,
+        attributionScope: 'landing-page', syncRunId: 'ga-latest' },
+      { ...acquisition, id: 'channel-lead', date: latestDay, eventName: 'generate_lead', eventCount: 90,
+        hostName: '', landingPage: '', attributionScope: 'channel', syncRunId: 'ga-latest' },
+    ]).run()
+    db.insert(gscUrlInspections).values([
+      { id: 'inspection', projectId: 'project-one', url: page, indexingState: 'INDEXING_ALLOWED', verdict: 'PASS',
+        referringUrls: [sibling, sibling + '&gclid=ignored', sibling + '&sig=private'], inspectedAt: recordedAt, createdAt: recordedAt },
+      { id: 'unrelated-inspection', projectId: 'project-one', url: sibling, inspectedAt: recordedAt, createdAt: recordedAt },
+      { id: 'later-inspection', projectId: 'project-one', url: page, inspectedAt: future, createdAt: future },
+    ]).run()
+
+    const pinned = captureWebflowSeoSignals(db, { projectId: 'project-one', urls: [page], capturedAt: cutoff })[page]!
+    expect(pinned.analytics.rows.find(row => row.id === 'old-0')).toMatchObject({ propertyId: '1234', timeZone: 'America/Los_Angeles' })
+    expect(pinned.search.inspections).toMatchObject([
+      { id: 'inspection', url: page, indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', referringUrls: [sibling] },
+    ])
+    expect(pinned.analytics.sessions).toBe(87)
+    expect(pinned.search.observedTotals).toMatchObject({ impressions: 130, clicks: 42 })
+    const recent = filterWebflowSeoSignals(pinned, { from: latestDay, to: latestDay })
+    expect(recent.search.rows.map(({ id }) => id)).toEqual(['recent-search'])
+    expect(recent.search.observedTotals).toEqual({ clicks: 2, impressions: 10, ctr: 0.2, position: 4 })
+    expect(recent.analytics.rows).toMatchObject([{ id: 'recent-ga', sessions: 7, propertyId: '1234', timeZone: 'America/New_York' }])
+    expect(recent.analytics.sessions).toBe(7)
+    expect(recent.analytics.outcomes).toMatchObject([{ id: 'landing-lead', eventCount: 3, propertyId: '1234', timeZone: 'America/New_York' }])
+  })
+
+  it('retains recent detail when older project rows exhaust search and GA acquisition capture limits', () => {
+    const projectId = 'project-one'
+    const recent = '2026-11-05'
+    const landingPath = '/en/guide?edition=2'
+    addRun('gsc', undefined, RunKinds['gsc-sync'])
+    const moreThanSourceLimit = sql`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 20001)`
+    db.run(sql`${moreThanSourceLimit}
+      INSERT INTO gsc_search_data (id, project_id, sync_run_id, date, query, page, device, country, clicks, impressions, position, created_at)
+      SELECT 'old-' || i, ${projectId}, 'gsc', ${date}, 'query-' || i, ${sibling}, 'MOBILE', 'USA', 0, 2, '3', ${recordedAt} FROM n`)
+    db.run(sql`${moreThanSourceLimit}
+      INSERT INTO ga_acquisition_daily (id, project_id, date, channel_group, source, medium, host_name, landing_page, sessions, synced_at, created_at)
+      SELECT 'old-' || i, ${projectId}, ${date}, 'organic', 'source-' || i, 'organic', 'www.example.com',
+        '/en/guidebook?edition=2', 1, ${recordedAt}, ${recordedAt} FROM n`)
+    addSearch('recent-search', page, 10, 2, 4, 'gsc', projectId, recordedAt, recent)
+    db.insert(gaAcquisitionDaily).values({
+      id: 'recent-ga', projectId, date: recent, channelGroup: 'Organic Search', source: 'google', medium: 'organic',
+      hostName: 'www.example.com', landingPage: landingPath, sessions: 7, syncedAt: recordedAt, createdAt: recordedAt,
+    }).run()
+    const result = captureWebflowSeoSignals(db, { projectId, urls: [page], capturedAt: cutoff })[page]!
+    expect(result.search).toMatchObject({ coverage: { matched: null, returned: 1, truncated: true },
+      observedTotals: null, daily: [], rows: [{ id: 'recent-search', clicks: 2 }] })
+    expect(result.analytics).toMatchObject({ coverage: { matched: null, returned: 1, truncated: true },
+      sessions: null, daily: [], rows: [{ id: 'recent-ga', sessions: 7 }] })
+  })
+
+  it('reports unknown outcome totals when an acquisition-complete source has capped outcome data', () => {
+    const projectId = 'project-one'
+    const path = '/en/guide?edition=2'
+    db.run(sql`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 20001)
+      INSERT INTO ga_lead_events_daily (id, project_id, date, channel_group, source, medium, host_name, landing_page,
+        attribution_scope, event_name, event_count, synced_at, created_at)
+      SELECT 'old-' || i, ${projectId}, ${date}, 'organic', 'source-' || i, 'organic', 'www.example.com', ${path},
+        'landing-page', 'generate_lead', 1, ${recordedAt}, ${recordedAt} FROM n`)
+    db.insert(gaLeadEventsDaily).values({
+      id: 'recent', projectId, date: '2026-11-05', channelGroup: 'Organic Search', source: 'google', medium: 'organic',
+      hostName: 'www.example.com', landingPage: path, attributionScope: 'landing-page', eventName: 'generate_lead',
+      eventCount: 2, syncedAt: recordedAt, createdAt: recordedAt,
+    }).run()
+    const { analytics } = captureWebflowSeoSignals(db, { projectId, urls: [page], capturedAt: cutoff })[page]!
+    expect(analytics.coverage).toMatchObject({ state: 'partial', matched: null, returned: 40, truncated: true })
+    expect(analytics.outcomes.find(row => row.id === 'recent')).toMatchObject({ eventCount: 2 })
+  })
+
+  it('keeps verified crawler hits and landed referrals at their stored project, source and path grain', () => {
+    const projectId = 'project-one'
+    const sourceId = 'source'
+    const hour = '2026-11-06T12:00:00.000Z'
+    const base = { projectId, sourceId, tsHour: hour, operator: 'OpenAI', createdAt: recordedAt, updatedAt: recordedAt }
+    db.insert(trafficSources).values({ id: sourceId, projectId, sourceType: 'cloudflare', displayName: 'Edge',
+      status: 'connected', createdAt: recordedAt, updatedAt: recordedAt }).run()
+    db.insert(crawlerEventsHourly).values([
+      { ...base, botId: 'GPTBot', verificationStatus: VerificationStatuses.verified, pathNormalized: '/en/guide', status: 200, hits: 2 },
+      { ...base, botId: 'GPTBot', verificationStatus: VerificationStatuses.claimed_unverified, pathNormalized: '/en/guide', status: 200, hits: 50 },
+      { ...base, botId: 'GPTBot', verificationStatus: VerificationStatuses.verified, pathNormalized: '/later', status: 200, hits: 30, updatedAt: future },
+    ]).run()
+    const referral = { ...base, product: 'chatgpt', sourceDomain: 'chatgpt.com', evidenceType: 'referer', sessionsOrHits: 4 }
+    db.insert(aiReferralEventsHourly).values([
+      { ...referral, landingPathNormalized: '/en/guide', status: 304 },
+      { ...referral, landingPathNormalized: '/en/guide', status: 301 },
+      { ...referral, landingPathNormalized: '/assets/main.js', status: 200 },
+    ]).run()
+    const result = captureWebflowSeoProjectSignals(db, { projectId, capturedAt: cutoff }).traffic
+    expect(result).toMatchObject({ grain: 'source-and-path', coverage: { matched: 2, returned: 2 } })
+    expect(result.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'crawler', sourceId, path: '/en/guide', hour, hits: 2, status: 200 }),
+      expect.objectContaining({ kind: 'referral', sourceId, path: '/en/guide', hour, hits: 4, status: 304 }),
+    ]))
+    const urlResult = captureWebflowSeoSignals(db, { projectId, urls: ['https://www.example.com/en/guide'], capturedAt: cutoff })
+    expect(urlResult['https://www.example.com/en/guide']!.traffic.rows).toEqual([])
+  })
+
+  it('keeps the newest Common Crawl release as domain-level evidence in a recent page window', () => {
+    const projectId = 'project-one'
+    const targetDomain = 'https://WWW.Example.com/site'
+    db.update(projects).set({ canonicalDomain: targetDomain }).where(eq(projects.id, projectId)).run()
+    const release = 'cc-main-2026-aug-sep-oct'
+    const queriedAt = '2026-10-23T12:00:00.000Z'
+    const base = { projectId, targetDomain, totalLinkingDomains: 1, totalHosts: 4, top10HostsShare: '1' }
+    db.insert(backlinkSummaries).values([
+      { ...base, id: 'current-release', release, queriedAt, createdAt: queriedAt },
+      { ...base, id: 'recent-extraction', release: 'cc-main-2026-may-jun-jul', queriedAt: recordedAt, createdAt: recordedAt },
+    ]).run()
+    db.insert(backlinkDomains).values({ id: 'referrer', projectId, release, targetDomain: 'example.com',
+      linkingDomain: 'referrer.example', numHosts: 4, createdAt: queriedAt }).run()
+
+    const pinned = captureWebflowSeoSignals(db, { projectId, urls: [page], capturedAt: cutoff })[page]!
+    const recent = filterWebflowSeoSignals(pinned, { from: date })
+    expect(recent.backlinks.rows).toEqual([{
+      id: 'current-release', grain: 'domain', targetDomain, source: 'commoncrawl', release,
+      observedAt: queriedAt, linkingDomains: 1, linkingHosts: 4,
+      referringDomains: [{ id: 'referrer', domain: 'referrer.example', hosts: 4 }],
+    }])
   })
 
   it.each([false, true])('separates navigation from page anchors and requires sufficient graph coverage for orphan candidates (%s)', (complete) => {
@@ -192,7 +361,7 @@ describe('pinned Webflow SEO signals', () => {
     db.insert(siteCrawlEdges).values({
       id: 'link', projectId: 'project-one', runId: 'crawl', attemptId: 'attempt', edgeKey: 'related',
       sourceNodeKey: 'source', sourceUrl: sibling, targetNodeKey: 'target', targetUrl: page,
-      occurrences: 4, anchors: ['guide'], isTemplate: false,
+      relation: 'anchor', occurrences: 4, anchors: ['guide'], isTemplate: false,
       placementNavigationOccurrences: 3, placementContentOccurrences: 1, placementUnknownOccurrences: 0,
       createdAt: recordedAt, updatedAt: recordedAt,
     }).run()

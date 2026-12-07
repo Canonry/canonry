@@ -77,9 +77,20 @@ function encodeQuery(pairs: readonly QueryPair[]): string {
   return pairs.map((p) => (p.value === null ? p.key : `${p.key}=${p.value}`)).join('&')
 }
 
+/** Decode one layer without letting stray percent signs or malformed UTF-8 hide other escapes. */
+export function decodePercentEscapes(value: string): string {
+  if (!value.includes('%')) return value
+  return new URLSearchParams('v=' + value.replaceAll('+', '%2B').replaceAll('&', '%26')).get('v') ?? value
+}
+
 /** Keep the original query order and encoding when removing known tracking parameters. */
 export function stripTrackingUrlQuery(url: URL): string {
-  const pairs = parseQuery(url.search.slice(1)).filter(({ key }) => !isTrackingQueryKey(key.toLowerCase()))
+  const pairs = parseQuery(url.search.slice(1)).filter(({ key, value }) => {
+    if (!key && value === null) return false
+    // Decode only the name for classification. Preserve malformed escapes and original value bytes.
+    const decoded = decodePercentEscapes(key)
+    return !isTrackingQueryKey(decoded.toLowerCase())
+  })
   return pairs.length ? '?' + encodeQuery(pairs) : ''
 }
 

@@ -92,9 +92,10 @@ type ResponseDefinition =
   | { description: string; content: Record<string, { schema: Record<string, unknown> }> }
 
 function webflowQueryParameters(query: ZodObject): OpenApiParameter[] {
-  const { properties } = z.toJSONSchema(query, { target: 'openapi-3.0' })
+  const { properties, required = [] } = z.toJSONSchema(query, { target: 'openapi-3.0' })
   return Object.entries(properties ?? {}).flatMap(([name, schema]) => typeof schema === 'boolean' ? [] : [{
-    name, in: 'query', description: schema.description ?? `Optional Webflow ${name} filter.`, schema,
+    name, in: 'query', required: required.includes(name),
+    description: schema.description ?? `${required.includes(name) ? 'Required' : 'Optional'} Webflow ${name} filter.`, schema,
   }])
 }
 

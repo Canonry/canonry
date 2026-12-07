@@ -286,6 +286,14 @@ describe('buildAeroStateTools', () => {
       .toEqual(buildAllTools(ctx).map((t) => t.name))
   })
 
+  it.each([AeroToolScopes.all, AeroToolScopes.readOnly])('offers only saved Webflow evidence in %s Aero', scope => {
+    const ctx = ctxFor(recordingClient([]))
+    const names = buildAeroStateTools(ctx, { scope }).map(tool => tool.name)
+    expect(names.filter(name => name.startsWith('canonry_webflow_')).sort()).toEqual([
+      'canonry_webflow_changes', 'canonry_webflow_seo_context',
+    ])
+  })
+
   it('withholds sweep and schedule writes in every scope and profile when sweeps are managed', () => {
     const calls: CallLog[] = []
     const ctx = ctxFor(recordingClient(calls))

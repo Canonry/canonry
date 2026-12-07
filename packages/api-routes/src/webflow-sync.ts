@@ -14,7 +14,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { WebflowApiError } from '@canonry/canonry-integration-webflow'
 import { type WebflowSnapshotClaim, type WebflowSnapshotRepository, type WebflowSnapshotRunRow } from '@canonry/canonry-db'
-import { snapshotObservation, snapshotSignals, snapshotUrl } from './webflow-snapshot-evidence.js'
+import { containsCredential, snapshotObservation, snapshotSignals, snapshotUrl } from './webflow-snapshot-evidence.js'
 
 const ROWS_PER_REQUEST = 12
 const MAX_OBSERVATIONS_PER_SYNC = 2500
@@ -65,6 +65,16 @@ function retryTime(delayMs: number | null | undefined) {
 }
 
 export async function collectWebflowSnapshot(input: CollectWebflowSnapshotInput): Promise<WebflowSyncDto> {
+  try {
+    return await collectBatch(input)
+  } catch (error) {
+    // An inventory failure may already have checkpointed. Release only a lease this request still owns.
+    input.repo.releaseInterrupted(input.claim, now())
+    throw error
+  }
+}
+
+async function collectBatch(input: CollectWebflowSnapshotInput): Promise<WebflowSyncDto> {
   const { claim, repo, token } = input
   const { run } = claim
   const pause = (failure: 'interrupted' | 'provider_rate_limited', retryAt?: string) => result(repo.checkpoint(claim, {
@@ -104,9 +114,10 @@ export async function collectWebflowSnapshot(input: CollectWebflowSnapshotInput)
   input.assertCurrentConnection()
   if (run.sourceRevision !== null && run.sourceRevision !== revision) return failChangedSource()
   const catalogComplete = inventory.coverage === 'complete' && inventory.host !== null && (!inventory.truncated || inventory.nextCursor !== null)
-  const alreadySeen = new Set(repo.observations(run, run.id).map(row => row.identity))
-  const pending = inventory.rows.filter(isPublicRow).filter(row => !alreadySeen.has(row.identity)
-    && row.url === snapshotUrl(row.url) && !row.url.includes(token))
+  const rows = inventory.rows.filter(isPublicRow)
+  const alreadySeen = repo.seenIdentities(claim, rows.map(row => row.identity))
+  const pending = rows.filter(row => !alreadySeen.has(row.identity)
+    && row.url === snapshotUrl(row.url) && !containsCredential(row.url, token))
   const constrained = pending.slice(0, Math.max(0, MAX_OBSERVATIONS_PER_SYNC - run.seen))
   const atBudget = run.seen + constrained.length >= MAX_OBSERVATIONS_PER_SYNC && inventory.nextCursor !== null
     || constrained.length < pending.length

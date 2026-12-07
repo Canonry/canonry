@@ -382,3 +382,16 @@ async function expectSafeError(request: Promise<unknown>, kind: WebflowApiError[
   expect(error.stack).not.toContain(TOKEN)
   expect(JSON.stringify(error)).not.toContain(TOKEN)
 }
+
+test.each([null, '86400'])('surfaces long or unspecified throttles without holding the request open (%s)', async delay => {
+  vi.useFakeTimers()
+  const { client, fetchImpl } = setup(async () => new Response(null, {
+    status: 429, headers: delay ? { 'Retry-After': delay } : {},
+  }))
+  const rejected = expect(client.getSite()).rejects.toMatchObject({
+    kind: 'rate_limited', status: 429, ...(delay ? { retryAfterMs: 86_400_000 } : {}),
+  })
+  await vi.runAllTimersAsync()
+  await rejected
+  expect(fetchImpl).toHaveBeenCalledTimes(1)
+})

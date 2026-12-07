@@ -1,4 +1,5 @@
 import { expect, test, vi } from 'vitest'
+import { webflowMetaRequestSchema } from '@canonry/canonry-contracts'
 import { createWebflowClient } from '@canonry/canonry-integration-webflow'
 import { editWebflowPageMetadata } from '../src/webflow-page-meta.js'
 import { readWebflowPublicHtml } from '../src/webflow-seo-html.js'
@@ -11,7 +12,7 @@ const site = {
   locales: { primary: { id: 'default' }, secondary: [{ id: 'fr', subdirectory: 'fr', enabled: true }] },
 }
 const original = {
-  id: 'one', siteId: 'site', title: 'My page', slug: 'one', publishedPath: '/one',
+  localeId: undefined as string | undefined, id: 'one', siteId: 'site', title: 'My page', slug: 'one', publishedPath: '/one',
   seo: { title: 'Separate SEO title', description: 'Old configured description' },
   openGraph: { title: 'Inherited title', titleCopied: true, description: 'Explicit OG override', descriptionCopied: false, imageUrl: 'https://public.example.test/image' },
   lastUpdated: timestamp,
@@ -21,20 +22,21 @@ const publicHtml = {
   metadata: [{ kind: 'description', name: 'description', value: 'Earlier public description' }],
 }
 
-function harness(ignoreUpdate = false) {
+function harness(ignoreUpdate = false, providerSite: { id: string; customDomains: typeof site.customDomains; locales: typeof site.locales | null } = site, page = original) {
   vi.mocked(readWebflowPublicHtml).mockImplementation(async () => publicHtml as Awaited<ReturnType<typeof readWebflowPublicHtml>>)
   const requests: Array<{ method: string; path: string; locale: string | null; body: unknown }> = []
-  const pages = new Map([['one', original], ['two', { ...original, id: 'two', slug: 'two', publishedPath: '/two' }], ['template', { ...original, id: 'template', slug: 'template', collectionId: 'collection' }]])
+  const pages = new Map([['one', page], ['two', { ...original, id: 'two', slug: 'two', publishedPath: '/two' }], ['template', { ...original, id: 'template', slug: 'template', collectionId: 'collection' }]])
   const client = createWebflowClient({ siteId: 'site', token: 'test-token', fetchImpl: async (input, init) => {
     const url = new URL(input)
     const body = init.body ? JSON.parse(String(init.body)) : null
     requests.push({ method: init.method ?? 'GET', path: url.pathname, locale: url.searchParams.get('localeId'), body })
-    if (url.pathname.endsWith('/sites/site')) return Response.json(site)
+    if (url.pathname.endsWith('/sites/site')) return Response.json(providerSite)
     if (url.pathname.endsWith('/sites/site/pages')) return Response.json({ pages: [...pages.values()], pagination: { total: 3, offset: 0, limit: 100 } })
     const page = pages.get(url.pathname.split('/').at(-1)!)
     if (!page) return new Response(null, { status: 404 })
     if (init.method === 'PUT' && !ignoreUpdate) pages.set(page.id, { ...page, ...body, openGraph: { ...page.openGraph, ...body.openGraph } })
-    return Response.json(pages.get(page.id))
+    const localeId = url.searchParams.get('localeId')
+    return Response.json({ ...pages.get(page.id), ...(localeId ? { localeId } : {}) })
   } })
   return { requests, run: (dryRun: boolean, pages: Parameters<typeof editWebflowPageMetadata>[0]['pages']) =>
     editWebflowPageMetadata({ client, siteId: 'site', token: 'test-token', pages, dryRun, assertCurrent() {}, onWrite() {} }) }
@@ -49,6 +51,23 @@ test('previews configured values and leaves a stale public observation separate'
     publicMetadata: { declarations: [{ value: 'Earlier public description' }] },
   })
   expect(requests.every(request => request.method === 'GET' && request.locale === null)).toBe(true)
+})
+
+test('updates a non-localized primary page that returns case-varied site and legacy locale identifiers', async () => {
+  const { run, requests } = harness(false, { ...site, id: 'SITE', locales: null },
+    { ...original, siteId: 'SITE', localeId: 'legacy-default' })
+  const receipt = await run(false, [{ page: 'one', description: 'New description' }])
+  expect(receipt.rows[0]).toMatchObject({ status: 'updated', locale: 'primary', after: { description: 'New description' } })
+  expect(requests.filter(request => request.method === 'PUT')).toMatchObject([{ locale: null }])
+})
+
+test('accepts an offset revision expressed as the same instant as the provider timestamp', async () => {
+  const { run } = harness()
+  const { pages } = webflowMetaRequestSchema.parse({ pages: [
+    { page: 'one', description: 'New description', expectedLastUpdated: '2026-11-30T19:00:00.000-05:00' },
+  ] })
+  const receipt = await run(false, pages)
+  expect(receipt.rows[0]).toMatchObject({ status: 'updated', after: { description: 'New description' } })
 })
 
 test('continues across unknown pages, preserves overrides and reports an ignored template slug', async () => {

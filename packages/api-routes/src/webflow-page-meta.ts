@@ -111,16 +111,17 @@ function failure(row: Result, status: Result['status'], message: string): Result
 // project connection aborts the batch and prevents dispatching further writes.
 export async function editWebflowPageMetadata(input: EditInput): Promise<WebflowMetaDto> {
   const { client, siteId, token, pages, dryRun, assertCurrent, onWrite } = input
+  const secrets = [token, encodeURIComponent(token)]
   const site = await client.getSite()
-  if (site.id !== siteId) throw new WebflowApiError('upstream')
+  if (site.id.toLowerCase() !== siteId.toLowerCase()) throw new WebflowApiError('upstream')
   const listings = new Map<string, Listing>()
   const touched = new Set<string>()
   const rows: Result[] = []
   for (const edit of pages) {
     assertCurrent()
-    const row = rowResult(redactKnownSecrets(edit.page, [token]))
+    const row = rowResult(redactKnownSecrets(edit.page, secrets))
     const candidate = JSON.stringify(edit)
-    if (redactKnownSecrets(candidate, [token]) !== candidate) {
+    if (redactKnownSecrets(candidate, secrets) !== candidate) {
       rows.push(failure(row, 'refused', 'A metadata edit cannot contain the site credential.'))
       continue
     }
@@ -152,7 +153,7 @@ export async function editWebflowPageMetadata(input: EditInput): Promise<Webflow
         rows.push(failure(row, 'conflict', 'The slug cannot be resolved uniquely. Use the page ID.'))
         continue
       }
-      const member = matches[0]
+      const member = matches.at(0)
       if (!member) {
         rows.push(failure(row, 'not_found', 'The page was not found on this connected Webflow site.'))
         continue
@@ -164,15 +165,18 @@ export async function editWebflowPageMetadata(input: EditInput): Promise<Webflow
       }
       touched.add(selection)
       const checkPage = (value: WebflowPage): WebflowPage => {
-        if (value.id !== member.id || (value.siteId && value.siteId !== siteId)
-          || (value.localeId && value.localeId !== context.localeId)) throw new WebflowApiError('upstream')
+        const actualLocale = value.localeId ?? null
+        const matchesLocale = actualLocale === context.localeId
+          || (!context.isSecondary && (actualLocale === null || context.localeId === null))
+        if (value.id !== member.id || (value.siteId && value.siteId.toLowerCase() !== siteId.toLowerCase())
+          || !matchesLocale) throw new WebflowApiError('upstream')
         return value
       }
       const target = checkPage(await client.getPage(member.id, secondary))
       row.pageId = target.id
       const before = configuration(target)
       row.before = before
-      if (expectedLastUpdated && expectedLastUpdated !== before.lastUpdated) {
+      if (expectedLastUpdated && Date.parse(expectedLastUpdated) !== Date.parse(before.lastUpdated ?? '')) {
         rows.push(failure(row, 'conflict', 'The page configuration changed after it was reviewed. Preview it again.'))
         continue
       }
@@ -204,7 +208,7 @@ export async function editWebflowPageMetadata(input: EditInput): Promise<Webflow
 
       const settings = patchFor(proposed, row.changedFields)
       const encodedSettings = JSON.stringify(settings)
-      if (redactKnownSecrets(encodedSettings, [token]) !== encodedSettings) {
+      if (redactKnownSecrets(encodedSettings, secrets) !== encodedSettings) {
         rows.push(failure(row, 'refused', 'The configured fields contain the site credential.'))
         continue
       }

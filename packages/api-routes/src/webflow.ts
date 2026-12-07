@@ -30,6 +30,8 @@ import {
   type WebflowConnectionRecord,
   type WebflowStatusDto,
 } from '@canonry/canonry-contracts'
+import { projects, type DatabaseClient } from '@canonry/canonry-db'
+import { eq } from 'drizzle-orm'
 import { createWebflowClient, WebflowApiError, type WebflowSite } from '@canonry/canonry-integration-webflow'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requireAdminSession, requirePaidReadScope, requireScope } from './auth.js'
@@ -56,6 +58,18 @@ type WebflowCredential = Pick<WebflowConnectionRecord, 'siteId' | 'token'>
 type ConnectedStatus = Extract<WebflowStatusDto, { connected: true }>
 type Locale = NonNullable<NonNullable<WebflowSite['locales']>['primary']>
 type ProjectIdentity = { id: string; name: string }
+
+export function recordWebflowWriteAcknowledgement(
+  db: DatabaseClient,
+  projectId: string,
+  action: string,
+  entityType: 'webflow_item' | 'webflow_asset',
+  entityId: string,
+) {
+  // A remote write can finish after the project has been deleted.
+  const project = db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).get()
+  writeAuditLog(db, { projectId: project?.id, actor: 'api', action, entityType, entityId })
+}
 
 const fetchWebflow = createGuardedFetch({ honorErrorRedirect: true })
 
@@ -143,11 +157,11 @@ function describeWebflowLocales(site: WebflowSite, clean: (value?: string | null
 
 function statusFor(projectName: string, connection: WebflowConnectionRecord, site: WebflowSite, collectionCount: number): ConnectedStatus {
   const { token } = connection
-  const clean = (value?: string | null) => value == null ? null : redactKnownSecrets(value, [token])
+  const clean = (value?: string | null) => value == null ? null : redactKnownSecrets(value, [token, encodeURIComponent(token)])
   const customDomains = (site.customDomains ?? []).flatMap((entry) => {
     const host = entry.url && webflowDomain(entry.url)
     if (!host?.includes('.') || host.includes(token.toLowerCase())) return []
-    return [{ id: redactKnownSecrets(entry.id, [token]), host, lastPublished: clean(entry.lastPublished) }]
+    return [{ id: redactKnownSecrets(entry.id, [token, encodeURIComponent(token)]), host, lastPublished: clean(entry.lastPublished) }]
   })
   const customHosts = [...new Set(customDomains.map((domain) => domain.host))]
   const shortName = clean(site.shortName)
@@ -201,11 +215,11 @@ function disconnected(projectName: string): WebflowStatusDto {
   return { status: 'not_connected', connected: false, projectName }
 }
 
-function redactOnboardingReceipt(value: unknown, token: string): unknown {
-  if (typeof value === 'string') return redactKnownSecrets(value, [token])
-  if (Array.isArray(value)) return value.map(item => redactOnboardingReceipt(item, token))
+function redactOnboardingReceipt(value: unknown, secrets: readonly string[]): unknown {
+  if (typeof value === 'string') return redactKnownSecrets(value, secrets)
+  if (Array.isArray(value)) return value.map(item => redactOnboardingReceipt(item, secrets))
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(
-    ([key, nested]) => [redactKnownSecrets(key, [token]), redactOnboardingReceipt(nested, token)],
+    ([key, nested]) => [redactKnownSecrets(key, secrets), redactOnboardingReceipt(nested, secrets)],
   ))
   return value
 }
@@ -249,18 +263,22 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
     if (resolveProject(app.db, project.name).id !== project.id
       || !sameWebflowConnection(existing, connectionFor(activeStore, project))) throw connectionChanged()
 
-    const sameCredential = existing?.siteId === siteId && existing.token === token ? existing : undefined
+    const sameSite = existing?.siteId.toLowerCase() === siteId ? existing : undefined
+    const sameCredential = sameSite?.token === token ? sameSite : undefined
     const now = new Date().toISOString()
+    const createdAt = sameSite?.createdAt ?? (existing
+      ? new Date(Math.max(Date.parse(now), Date.parse(existing.createdAt) + 1)).toISOString()
+      : now)
     const connection: WebflowConnectionRecord = {
       projectId: project.id,
       siteId,
       token,
-      createdAt: existing?.createdAt ?? now,
+      createdAt,
       updatedAt: now,
       lastReadAt: now,
       lastWriteAt: sameCredential?.lastWriteAt ?? null,
-      mappedCollection: existing?.siteId === siteId ? existing.mappedCollection : null,
-      collectionMapping: existing?.siteId === siteId ? existing.collectionMapping : undefined,
+      mappedCollection: sameSite?.mappedCollection ?? null,
+      collectionMapping: sameSite?.collectionMapping,
       writeScopeLastUsedAt: sameCredential?.writeScopeLastUsedAt ?? {},
     }
     webflowStoreCall(() => activeStore.set(project.name, connection))
@@ -292,6 +310,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
     const activeStore = requireStore()
     const connection = connectionFor(activeStore, project)
     if (!connection) throw integrationNotConnected('Connect this project to Webflow before onboarding a collection.')
+    const secrets = [connection.token, encodeURIComponent(connection.token)]
 
     const currentConnection = () => {
       if (resolveProject(app.db, name).id !== project.id) {
@@ -334,7 +353,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
       })
       currentConnection()
       webflowStoreCall(() => activeStore.markRead(project.name, connection, new Date().toISOString()))
-      return webflowOnboardDtoSchema.parse(redactOnboardingReceipt(result, connection.token))
+      return webflowOnboardDtoSchema.parse(redactOnboardingReceipt(result, secrets))
     } catch (error) {
       throwWebflowError(error, connection.siteId)
     }
@@ -401,7 +420,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
         })
         if (!dryRun) webflowStoreCall(() => activeStore.markRead(project.name, connection, new Date().toISOString()))
         const encoded = JSON.stringify(dto)
-        const redacted = redactKnownSecrets(encoded, [connection.token])
+        const redacted = redactKnownSecrets(encoded, [connection.token, encodeURIComponent(connection.token)])
         return redacted === encoded ? dto : webflowMetaDtoSchema.parse(JSON.parse(redacted))
       } catch (error) {
         if (error instanceof WebflowApiError) throw webflowProviderError(error, connection.siteId)
@@ -438,6 +457,9 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
       const receipt = await uploadWebflowImage({
         client: createGuardedWebflowClient(connection), siteId: connection.siteId, token: connection.token,
         input: parsed.data, assertCurrent, transfer: fetchWebflow,
+        onMetadataCreated: assetId => recordWebflowWriteAcknowledgement(
+          app.db, project.id, 'webflow.asset-metadata-created', 'webflow_asset', assetId,
+        ),
       })
       const now = new Date().toISOString()
       const current = connectionFor(activeStore, project)!

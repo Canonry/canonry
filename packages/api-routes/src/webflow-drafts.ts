@@ -26,6 +26,7 @@ type WriteContext = {
   connection: WebflowConnectionRecord
   projectName: string
   assertCurrent: () => void
+  reportAcknowledgedWrite: (itemId: string, operation: 'create' | 'update') => void
   reportWrite: (itemId: string, operation: 'created' | 'updated' | 'published' | 'unpublished') => void
 }
 const locks = new Map<string, Promise<void>>()
@@ -58,7 +59,7 @@ export async function getWebflowDraftScope(client: WebflowClient, connection: We
   const collection = await client.getCollection(mapping.collectionId)
   if (collection.id !== mapping.collectionId) throw new WebflowApiError('upstream')
   return {
-    client, site, mapping, collection, cmsLocaleId, token: connection.token,
+    client, site, mapping, collection, cmsLocaleId, secrets: [connection.token, encodeURIComponent(connection.token)],
     requestLocale: secondaryLocaleId ? cmsLocaleId ?? undefined : undefined,
     destination: JSON.stringify([connection.siteId.toLowerCase(), mapping.collectionId, cmsLocaleId]),
   }
@@ -145,12 +146,12 @@ async function fieldsToWrite(scope: Scope, input: Change, reference?: string): P
     }
     const url = webflowHostedAssetUrl(asset.hostedUrl, scope.site.id)
     if (asset.id !== image.assetId || asset.siteId !== scope.site.id || !url || !/^image\/(?:png|jpeg|webp)$/u.test(asset.contentType ?? '')
-      || redactKnownSecrets(url.href, [scope.token, encodeURIComponent(scope.token)]) !== url.href) {
+      || redactKnownSecrets(url.href, scope.secrets) !== url.href) {
       throw validationError('Choose a JPEG, PNG or WebP asset from the connected Webflow site.', { field: image.slug })
     }
     const libraryAlt = asset.altText ?? null
     const alt = image.alt ?? libraryAlt ?? undefined
-    if (alt !== undefined && redactKnownSecrets(alt, [scope.token]) !== alt) {
+    if (alt !== undefined && redactKnownSecrets(alt, scope.secrets) !== alt) {
       throw validationError('Image alt text must not contain the site credential.', { field: image.slug })
     }
     const entry = add(image.slug, { id: field.id, slug: image.slug, type: field.type },
@@ -167,7 +168,7 @@ function referenceFor(scope: Scope, item: WebflowItem): string | null {
 
 function validLocale(scope: Scope, item: WebflowItem) {
   const actual = item.cmsLocaleId ?? null
-  return actual === scope.cmsLocaleId || (actual === null && scope.requestLocale === undefined)
+  return actual === scope.cmsLocaleId || (scope.requestLocale === undefined && (actual === null || scope.cmsLocaleId === null))
 }
 
 export async function readStagedWebflowItem(scope: Scope, id: string) {
@@ -197,7 +198,7 @@ function equalValue(scope: Scope, field: WriteField, actual: unknown): boolean {
     const expected = webflowCmsImageValueSchema.parse(field.value)
     const observed = webflowCmsImageValueSchema.safeParse(actual)
     return observed.success && (!observed.data.url
-      || redactKnownSecrets(observed.data.url, [scope.token, encodeURIComponent(scope.token)]) === observed.data.url)
+      || redactKnownSecrets(observed.data.url, scope.secrets) === observed.data.url)
       && matchesWebflowCmsImageCopy(observed.data, expected)
       && (observed.data.alt ?? null) === (expected.alt ?? null)
   }
@@ -212,10 +213,10 @@ function imagePlacements(scope: Scope, item: WebflowItem) {
   return scope.collection.fields.flatMap(field => {
     if (field.type !== 'Image' || !field.slug) return []
     const value = webflowCmsImageValueSchema.safeParse(item.fieldData[field.slug])
-    if (!value.success || redactKnownSecrets(value.data.fileId, [scope.token]) !== value.data.fileId) return []
-    const alt = value.data.alt == null ? null : redactKnownSecrets(value.data.alt, [scope.token])
+    if (!value.success || redactKnownSecrets(value.data.fileId, scope.secrets) !== value.data.fileId) return []
+    const alt = value.data.alt == null ? null : redactKnownSecrets(value.data.alt, scope.secrets)
     const candidate = webflowCmsImageUrl(value.data.url) ?? webflowHostedAssetUrl(value.data.url, scope.site.id)
-    const url = candidate && redactKnownSecrets(candidate.href, [scope.token, encodeURIComponent(scope.token)]) === candidate.href ? candidate.href : null
+    const url = candidate && redactKnownSecrets(candidate.href, scope.secrets) === candidate.href ? candidate.href : null
     return [{ locator: 'fieldData/' + field.slug, assetId: null, fileId: value.data.fileId, url, alt, altState: webflowAltState(alt) }]
   })
 }
@@ -303,6 +304,7 @@ export async function createWebflowDraft(context: WriteContext, input: WebflowCr
     }
     // Keep the reference fenced even when the verification read fails.
     context.db.update(webflowDraftCreateAttempts).set({ itemId }).where(lookup).run()
+    context.reportAcknowledgedWrite(itemId, 'create')
     const read = await readStagedWebflowItem(scope, itemId).catch(() => { throw createRecovery(context, input) })
     context.assertCurrent()
     const result = receipt(scope, read, false, fields)
@@ -331,6 +333,7 @@ export async function updateWebflowDraft(context: WriteContext, id: string, inpu
       if (!knownProviderRefusal(error)) throw recovery()
       throw error
     }
+    context.reportAcknowledgedWrite(id, 'update')
     const read = await readStagedWebflowItem(scope, id).catch(() => { throw recovery() })
     context.assertCurrent()
     const result = receipt(scope, read, false, fields)
@@ -361,7 +364,7 @@ function schemaReferences(value: string | undefined, token: string): string[] {
     } else if (typeof entry === 'string' && ['@id', '@context', 'url', 'sameAs', '$ref'].includes(key)) {
       const url = URL.parse(entry)
       if (url && ['http:', 'https:'].includes(url.protocol) && !hasPrivateWebflowUrlFields(url)
-        && redactKnownSecrets(entry, [token]) === entry) references.add(entry)
+        && redactKnownSecrets(entry, [token, encodeURIComponent(token)]) === entry) references.add(entry)
     }
   }
   visit(parsed, 0)
@@ -387,7 +390,7 @@ export async function previewWebflowDraft(context: Pick<WriteContext, 'client' |
   }
   const fields = scope.mapping.fields
   const token = context.connection.token
-  const safe = (value: string) => redactKnownSecrets(value, [token])
+  const safe = (value: string) => redactKnownSecrets(value, [token, encodeURIComponent(token)])
   const title = stagedText(staged, fields, ['seoTitle', 'title'])
   const description = stagedText(staged, fields, ['seoDescription', 'summary'])
   const body = stagedText(staged, fields, ['body'])

@@ -31,8 +31,8 @@ import {
 
 const API_ROOT = 'https://api.webflow.com/v2'
 const REQUEST_TIMEOUT_MS = 30_000
-const WEBFLOW_RATE_LIMIT_WINDOW_MS = 60_000
-const MAX_RETRY_DELAY_MS = 2_147_483_647
+// A long or unknown cooldown belongs to the caller (sync checkpoints retryAt).
+const MAX_RETRY_DELAY_MS = 5_000
 const PAGE_SIZE = 100
 const MAX_PAGES = 100
 const MAX_ROWS = PAGE_SIZE * MAX_PAGES
@@ -197,12 +197,12 @@ export function createWebflowClient(connection: WebflowConnection) {
     if (method !== 'GET') return send()
     return withRetry(send, {
       maxRetries: 2,
-      baseDelayMs: WEBFLOW_RATE_LIMIT_WINDOW_MS,
-      maxDelayMs: WEBFLOW_RATE_LIMIT_WINDOW_MS,
+      baseDelayMs: 1_000,
+      maxDelayMs: MAX_RETRY_DELAY_MS,
       jitter: false,
       isRetryable: (error) => error instanceof WebflowApiError
         && error.kind === 'rate_limited'
-        && (error.retryAfterMs ?? 0) <= MAX_RETRY_DELAY_MS
+        && error.retryAfterMs != null && error.retryAfterMs <= MAX_RETRY_DELAY_MS
         && isRetryableHttpError(error),
       computeDelayMs: (_attempt, error, defaultMs) => error instanceof WebflowApiError
         ? error.retryAfterMs ?? defaultMs

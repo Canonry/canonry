@@ -141,6 +141,10 @@ function cli(args, source, expectedStatus = 0) {
     assert([0, 1, 2].includes(r.status), 'CLI did not terminate normally')
     return { code: r.status, receipt: JSON.parse(r.stdout) }
   }
+  if (r.status !== expectedStatus) {
+    const { code, httpStatus, upstreamStatus, kind } = uploadDiagnostic(r.stderr ?? '', r.status)
+    console.error('Unexpected CLI result', r.status, code, httpStatus, upstreamStatus, kind)
+  }
   assert.equal(r.status, expectedStatus, 'CLI failed for ' + args.slice(0, 2).join(' '))
   return JSON.parse(r.stdout)
 }
@@ -236,6 +240,7 @@ async function inspectSeo(stdio, hosted, inventory, pair, host) {
   const direct = createGuardedFetch({ honorErrorRedirect: true })
   for (const [project, row] of [['simple', article], ['advanced', rootPage]]) {
     stage = 'independent public response for ' + row.kind
+    await reserveReadBudget(65)
     assert.equal(new URL(row.url).hostname, host)
     const response = await direct(row.url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000) })
     assert.equal(response.status, 200)
@@ -641,6 +646,7 @@ async function readInventory(stdio, hosted) {
     console.log('PASS scoped read-only token returned the localized CMS and public observation')
   }
   await inspectSeo(stdio, hosted, inventory, pair, host)
+  await reserveReadBudget(25)
   await offlineReplay(stdio, hosted, inventory, pair, host)
   console.log('PASS Webflow parity. Pages', pages.total, 'DOM nodes', nodes.length, 'assets', assets.total,
     'staged items', items.total, 'CMS live state', pair.liveState, 'link candidates', inventory.total)
@@ -753,7 +759,7 @@ function seedControlledSources(url) {
         { ...scope, id: 'fixture-post', nodeKey: 'post', url, path: new URL(url).pathname, parentPath: '/', fetchState: 'html', inboundOccurrences: 1 },
       ]).run()
       tx.insert(siteCrawlEdges).values({ ...scope, id: 'fixture-inbound', edgeKey: 'root-to-post',
-        sourceNodeKey: 'root', sourceUrl, targetNodeKey: 'post', targetUrl: url, occurrences: 1,
+        sourceNodeKey: 'root', sourceUrl, targetNodeKey: 'post', targetUrl: url, relation: 'anchor', occurrences: 1,
         anchors: ['canned test link'], placementContentOccurrences: 1,
       }).run()
     })
@@ -779,6 +785,7 @@ async function runStagedPhase(stdio, hosted) {
     assert.equal(process.env.WEBFLOW_TEST_STAGING_HOST, shortName + '.webflow.io')
   }
   await onboard(stdio, hosted)
+  await reserveReadBudget(phase === 'controlled-diff' || phase === 'release' ? 125 : 85)
   const draftStdio = await mcp('stdio')
   const draftHosted = await mcp('http')
   if (phase === 'draft') {
@@ -810,7 +817,31 @@ async function runStagedPhase(stdio, hosted) {
   }
 }
 
+// A phase drives several transports on the same site token. Leave room for
+// read-back and cleanup before a burst. Never retry a write to pace the test.
+async function reserveReadBudget(requests) {
+  const guarded = createGuardedFetch({ honorErrorRedirect: true })
+  let remaining
+  const client = createWebflowClient({ siteId, token, fetchImpl: async (...args) => {
+    const response = await guarded(...args)
+    remaining = response.headers.get('x-ratelimit-remaining')
+    return response
+  } })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await client.getSite()
+      if (remaining == null || Number(remaining) >= requests || attempt) return
+    } catch (error) {
+      if (attempt || !(error instanceof WebflowApiError) || error.kind !== 'rate_limited') throw error
+      assert((error.retryAfterMs ?? 0) <= 60000, 'Provider asked for a long pause')
+    }
+    console.log('Waiting for the next Webflow request window before', stage)
+    await wait(61000)
+  }
+}
+
 async function exercise() {
+  await reserveReadBudget(phase === 'reads' ? 120 : 100)
   stage = 'unconnected status'
   assert.equal(cli(['webflow', 'status', 'simple']).status, 'not_connected')
   for (const [project, source] of [['simple', 'env'], ['advanced', 'stdin']]) {

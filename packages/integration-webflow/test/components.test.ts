@@ -101,3 +101,25 @@ describe('Webflow page component evidence', () => {
     ])
   })
 })
+
+it('retains missing permissions at the expansion boundary', async () => {
+  const client = createWebflowClient({
+    siteId: 'fixture-site', token: 'test-token', fetchImpl: async () => new Response(null, { status: 403 }),
+  })
+  const nodes = Array.from({ length: 51 }, (_, index) => ({ ...content.nodes[0]!, id: String(index) }))
+  const entries = await readPageComponents(client, { ...content, nodes, total: nodes.length })
+  expect(entries).toHaveLength(50)
+  expect(entries.at(-1)).toMatchObject({ instancePath: ['49'], coverage: 'scope' })
+})
+
+it('stops component expansion as soon as Webflow asks for a long cooldown', async () => {
+  let requests = 0
+  const client = createWebflowClient({
+    siteId: 'fixture-site', token: 'test-token', fetchImpl: async () => {
+      requests++
+      return new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
+    },
+  })
+  await expect(readPageComponents(client, content)).rejects.toMatchObject({ kind: 'rate_limited', retryAfterMs: 60000 })
+  expect(requests).toBe(1)
+})

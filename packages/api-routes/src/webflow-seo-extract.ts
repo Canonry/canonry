@@ -285,14 +285,16 @@ export function extractWebflowHtml(html: string, finalUrl: URL, allowedHosts: Re
     if (tag === 'html' && attr(node, 'lang') !== null) addMeta(node, 'language', 'lang', attr(node, 'lang'))
     if (tag === 'title' && node.parentNode && tree.isElementNode(node.parentNode) && node.parentNode.tagName === 'head') addMeta(node, 'title', null, compactText(textOf(node)))
     if (tag === 'meta') {
-      const name = (attr(node, 'name') ?? attr(node, 'property'))?.toLowerCase()
       const value = attr(node, 'content')
-      if (name === 'description') addMeta(node, 'description', name, value)
-      if (name?.startsWith('og:')) addMeta(node, 'open-graph', name,
-        /^og:(?:url|image|video|audio)(?::(?:url|secure_url))?$/u.test(name) ? safeAuthoredUrl(value, base) : value)
-      if (name?.startsWith('twitter:')) addMeta(node, 'social', name,
-        /^twitter:(?:url|image|player)(?::(?:src|stream))?$/u.test(name) ? safeAuthoredUrl(value, base) : value)
-      if (name === 'robots' || name?.endsWith('bot') || name === 'slurp') addMeta(node, 'robots', name, value)
+      const names = new Set([attr(node, 'name')?.toLowerCase(), attr(node, 'property')?.toLowerCase()])
+      for (const name of names) {
+        if (name === 'description') addMeta(node, 'description', name, value)
+        if (name?.startsWith('og:')) addMeta(node, 'open-graph', name,
+          /^og:(?:url|image|video|audio)(?::(?:url|secure_url))?$/u.test(name) ? safeAuthoredUrl(value, base) : value)
+        if (name?.startsWith('twitter:')) addMeta(node, 'social', name,
+          /^twitter:(?:url|image|player)(?::(?:src|stream))?$/u.test(name) ? safeAuthoredUrl(value, base) : value)
+        if (name === 'robots' || name?.endsWith('bot') || name === 'slurp') addMeta(node, 'robots', name, value)
+      }
     }
     if (tag === 'link') {
       const rel = (attr(node, 'rel') ?? '').toLowerCase().split(/\s+/u)

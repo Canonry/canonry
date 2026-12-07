@@ -93,7 +93,7 @@ export async function webflowSnapshotRoutes(app: FastifyInstance, opts: { webflo
           repo, claim, token: connection.token, assertCurrentConnection,
           inventory: async query => {
             const client = createGuardedWebflowClient(connection)
-            const service = await createWebflowReadService(project, connection.siteId, client, { propagateRateLimit: true })
+            const service = await createWebflowReadService(project, connection.siteId, client)
             const inventory = await service.readInventory(query)
             read.successful = true
             return inventory

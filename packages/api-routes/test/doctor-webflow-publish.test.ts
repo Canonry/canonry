@@ -43,6 +43,7 @@ async function reportFor(store: WebflowConnectionStore) {
     db: {} as DoctorContext['db'],
     project,
     webflowConnectionStore: store,
+    callerIsInstanceAdministrator: true,
   }, ALL_CHECKS, { checkIds: [id] })
   expect(report.checks).toHaveLength(1)
   expect(JSON.stringify(report)).not.toContain(token)
@@ -70,6 +71,7 @@ describe('Webflow publishing doctor check', () => {
   it.each([
     ['auth', 401, 'webflow.publish.auth'],
     ['scope', 403, 'webflow.publish.scope'],
+    ['not_found', 404, 'webflow.publish.site-not-found'],
   ] as const)('reports a distinct %s failure without upstream error content', async (kind, httpStatus, code) => {
     const error = new WebflowApiError(kind, httpStatus)
     error.message = `Untrusted provider response echoed ${token}`
@@ -89,6 +91,13 @@ describe('Webflow publishing doctor check', () => {
     })
     expect(probeWebflowConnection).not.toHaveBeenCalled()
     expect(store.markRead).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes a successful probe from a config write failure', async () => {
+    vi.mocked(probeWebflowConnection).mockResolvedValue({ site: { id: record.siteId }, collectionCount: 0 })
+    const store = storeFor(record)
+    store.markRead.mockImplementationOnce(() => { throw new Error(`Config write failed for ${token}`) })
+    expect(await reportFor(store)).toMatchObject({ id, status: 'warn', code: 'webflow.publish.activity-save-failed' })
   })
 
   it('validates a recently used credential and records the successful project read', async () => {

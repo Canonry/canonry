@@ -2,6 +2,22 @@ import type { WebflowConnectionStore } from '@canonry/canonry-api-routes'
 import { sameWebflowConnection, type WebflowConnectionRecord } from '@canonry/canonry-contracts'
 import type { CanonryConfig, WebflowConnectionConfigEntry } from './config.js'
 
+function webflowConfig(entries: WebflowConnectionConfigEntry[]): CanonryConfig['webflow'] {
+  return entries.length ? { connections: entries } : undefined
+}
+
+/** Remove credentials by immutable project ID. The caller persists the combined config change. */
+export function removeWebflowProjectConnections(
+  config: CanonryConfig,
+  shouldRemove: (projectId: string) => boolean,
+): boolean {
+  const entries = config.webflow?.connections ?? []
+  const remaining = entries.filter(record => !shouldRemove(record.projectId))
+  if (remaining.length === entries.length) return false
+  config.webflow = webflowConfig(remaining)
+  return true
+}
+
 export function createWebflowConnectionStore(
   config: CanonryConfig,
   persist: (webflow: CanonryConfig['webflow']) => void,
@@ -9,7 +25,7 @@ export function createWebflowConnectionStore(
   const connections = () => config.webflow?.connections ?? []
 
   function save(entries: WebflowConnectionConfigEntry[]): void {
-    const webflow = entries.length ? { connections: entries } : undefined
+    const webflow = webflowConfig(entries)
     persist(webflow)
     if (webflow) config.webflow = webflow
     else delete config.webflow

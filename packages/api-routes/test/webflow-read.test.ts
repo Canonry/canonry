@@ -292,3 +292,42 @@ test('asset inventory preserves public image dimensions without exposing private
   expect(response.json().rows).toMatchObject([{ hostedUrl, variants: [{ hostedUrl: variant, width: 400 }] }])
   expect(response.body).not.toContain('private-canary')
 })
+
+test('omits private URLs from raw CMS media fields as well as image placements', async () => {
+  const app = await start()
+  const file = { fileId: 'f', url: 'https://cdn.example.test/f?opaque=private-canary', alt: 'Cover' }
+  const safe = { fileId: 'g', url: 'https://cdn.example.test/g?w=300' }
+  const fields = ['Image', 'MultiImage', 'File'].map(type => ({
+    id: type, slug: type.toLowerCase(), type, displayName: type, isRequired: false,
+  }))
+  stubProvider(url => {
+    if (url.pathname === '/v2/collections/blog') return Response.json({ ...blog, fields })
+    if (url.pathname.includes('/items/post')) return Response.json({
+      ...draft, fieldData: { ...draft.fieldData, image: file, multiimage: [file, safe], file: { ...file, url: file.url + '&sig=private-canary' } },
+    })
+  })
+  const reply = await app.inject({ url: route + '/items/post?collection=blog' })
+  expect(reply.statusCode).toBe(200)
+  expect(reply.body).not.toContain('private-canary')
+  const item = { fieldData: { image: { fileId: 'f', alt: 'Cover' }, multiimage: [{ fileId: 'f' }, safe], file: { fileId: 'f' } } }
+  expect(reply.json()).toMatchObject({ staged: item, live: item })
+})
+
+test('an explicit collection cannot turn a missing staged item and unpublished live item into a successful lookup', async () => {
+  const app = await start()
+  stubProvider(url => url.pathname.includes('/items/post') ? new Response(null, { status: url.pathname.endsWith('/live') ? 409 : 404 }) : undefined)
+  expect((await app.inject({ url: route + '/items/post?collection=blog' })).statusCode).toBe(404)
+})
+
+test('reports the provider cooldown instead of a missing SEO target when Webflow throttles inventory', async () => {
+  const app = await start()
+  stubProvider(url => url.pathname === sitePath + '/pages'
+    ? Response.json({ code: 'too_many_requests' }, { status: 429, headers: { 'Retry-After': '60' } })
+    : undefined)
+  const response = await app.inject({ url: route + '/seo-page?url=https%3A%2F%2Fwww.example.test%2F' })
+  expect(response.statusCode).toBe(502)
+  expect(response.json().error).toMatchObject({
+    code: 'PROVIDER_ERROR',
+    details: { upstreamStatus: 429, retryAfterMs: 60000, reason: 'provider-rate-limited' },
+  })
+})

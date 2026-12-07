@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type WebflowConnectionRecord } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { auditLog, createClient, migrate, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const provider = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
@@ -22,6 +22,7 @@ const imageId = '660d907ab9e91e3e9f56385e'
 const imageUrl = `https://cdn.prod.website-files.com/${siteId}/${imageId}_slide.webp`
 const placementId = 'eeeeeeeeeeeeeeeeeeeeeeee'
 const placementUrl = `https://cdn.prod.website-files.com/${'a'.repeat(24)}/${placementId}_${imageId}_slide.webp`
+const token = 'webflow-secret+test/token='
 const route = '/api/v1/projects/test/webflow/items'
 const fields = [
   ['title', 'name', 'PlainText'], ['slug', 'slug', 'PlainText'], ['reference', 'canonry-reference', 'PlainText'],
@@ -53,7 +54,7 @@ afterEach(async () => {
   provider.mockReset()
 })
 
-async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit-summary' | 'wrong-image-name' | 'wrong-image-host' | 'wrong-image-alt' = 'normal', published?: Item, availableFields = collection.fields) {
+async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit-summary' | 'wrong-image-name' | 'wrong-image-host' | 'wrong-image-alt' | 'hide-readback' = 'normal', published?: Item, availableFields = collection.fields, nonLocalized = false) {
   const folder = mkdtempSync(join(tmpdir(), 'canonry-webflow-drafts-'))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const databasePath = join(folder, 'test.db')
@@ -63,7 +64,7 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
   db.insert(projects).values({ id: 'test', name: 'test', displayName: 'Test', canonicalDomain: 'example.test',
     country: 'US', language: 'en', createdAt: originalTime, updatedAt: originalTime }).run()
   let connection: WebflowConnectionRecord = {
-    projectId: 'test', siteId, token: 'webflow-secret-test-token', createdAt: originalTime, updatedAt: originalTime,
+    projectId: 'test', siteId, token, createdAt: originalTime, updatedAt: originalTime,
     lastReadAt: null, lastWriteAt: null, mappedCollection: 'blog', writeScopeLastUsedAt: {},
     collectionMapping: { collectionId: 'blog', fields: Object.fromEntries(fields.map(([id, slug, type]) => [id, { id: slug + '-id', slug, type }])) },
   }
@@ -78,7 +79,7 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
     const method = init?.method ?? 'GET'
     const path = url.pathname
     if (method === 'GET') {
-      if (path === '/v2/sites/' + siteId) return Response.json({ id: siteId, locales: { primary: { id: 'locale', cmsLocaleId: 'primary' } } })
+      if (path === '/v2/sites/' + siteId) return Response.json({ id: siteId, locales: nonLocalized ? null : { primary: { id: 'locale', cmsLocaleId: 'primary' } } })
       if (path === '/v2/sites/' + siteId + '/collections') return Response.json({ collections: [collection] })
       if (path === collectionPath) return Response.json({ ...collection, fields: availableFields })
       if (path === '/v2/assets/' + imageId) return Response.json({
@@ -89,7 +90,7 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
         const limit = Number(url.searchParams.get('limit'))
         return Response.json({ items: items.slice(offset, offset + limit), pagination: { offset, limit, total: items.length } })
       }
-      if (path === collectionPath + '/items/draft') return items[0] ? Response.json(items[0]) : new Response(null, { status: 404 })
+      if (path === collectionPath + '/items/draft') return items[0] && !(outcome === 'hide-readback' && writes.length) ? Response.json(items[0]) : new Response(null, { status: 404 })
       if (path === collectionPath + '/items/draft/live') return published ? Response.json(published) : new Response(null, { status: 404 })
       return new Response(null, { status: 404 })
     }
@@ -117,10 +118,52 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
     }
     return new Response(null, { status: 404 })
   })
-  return { app, items, writes }
+  return { app, items, writes, db }
 }
 
 describe('mapped Webflow draft workflow', () => {
+  it('creates, edits and previews a non-localized site item with a provider locale ID', async () => {
+    const { app, writes } = await setup([], 'normal', undefined, collection.fields, true)
+    const create = await app.inject({ method: 'POST', url: route, payload: request })
+    expect(create.statusCode).toBe(200)
+    expect(create.json()).toMatchObject({ itemId: 'draft', cmsLocaleId: 'primary', lastUpdated: originalTime })
+    expect(writes[0]?.payload.cmsLocaleId).toBeUndefined()
+
+    const patch = await app.inject({ method: 'PATCH', url: route + '/draft', payload: {
+      expectedUpdated: originalTime, summary: 'A short introduction',
+    } })
+    expect(patch.statusCode).toBe(200)
+    expect(patch.json()).toMatchObject({ lastUpdated: editTime, applied: ['summary'] })
+    const preview = await app.inject({ url: route + '/draft/preview' })
+    expect(preview.statusCode).toBe(200)
+    expect(preview.json()).toMatchObject({ description: { field: 'dek', value: 'A short introduction' } })
+  })
+
+  it.each([
+    { method: 'POST', action: 'webflow.draft-create-acknowledged' },
+    { method: 'PATCH', action: 'webflow.draft-update-acknowledged' },
+  ] as const)('audits acknowledged $method writes when staged read-back fails', async ({ method, action }) => {
+    const patch = method === 'PATCH'
+    const { app, db, writes } = await setup(patch ? [item({ name: 'A draft', slug: 'a-draft' })] : [], 'hide-readback')
+    const response = await app.inject({ method, url: patch ? route + '/draft' : route, payload: patch
+      ? { expectedUpdated: originalTime, summary: 'A short introduction' } : request })
+    expect(response.statusCode).toBe(502)
+    expect(response.json()).toMatchObject({ error: { code: 'UNKNOWN_OUTCOME' } })
+    expect(writes).toHaveLength(1)
+    expect(db.select({ action: auditLog.action, id: auditLog.entityId }).from(auditLog).all()).toEqual([
+      { action, id: 'draft' },
+    ])
+  })
+
+  it('refuses percent-encoded site credentials before draft provider I/O', async () => {
+    const { app } = await setup()
+    const encoded = encodeURIComponent(token)
+    const response = await app.inject({ method: 'POST', url: route, payload: { ...request, title: encoded } })
+    expect(response.statusCode).toBe(400)
+    expect(response.body).not.toContain(encoded)
+    expect(provider).not.toHaveBeenCalled()
+  })
+
   it('prevents unvalidated custom fields from reaching a mapped JSON-LD embed', async () => {
     const { app, writes } = await setup()
     const fields = [{ slug: 'schema', value: JSON.stringify({ headline: '</script><script>alert(1)</script>' }) }]

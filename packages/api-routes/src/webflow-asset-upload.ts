@@ -81,7 +81,7 @@ export function matchesWebflowCmsImageCopy(observed: { fileId: string; url?: str
     && copyPath.at(-1) === observed.fileId + '_' + originalName)
 }
 
-function signedTarget(receipt: WebflowAssetUpload, siteId: string, token: string) {
+function signedTarget(receipt: WebflowAssetUpload, siteId: string, secrets: readonly string[]) {
   const url = URL.parse(receipt.uploadUrl)
   const storage = url && storageEndpoint(url)
   const fields = Object.entries(receipt.uploadDetails)
@@ -97,8 +97,8 @@ function signedTarget(receipt: WebflowAssetUpload, siteId: string, token: string
     objectKeyMatches: storage !== null && (storage.key === null || storage.key === key),
     formWithinLimits: fields.length <= 32 && !fields.some(([name]) => name.toLowerCase() === 'file')
       && fields.reduce((length, [name, value]) => length + name.length + value.length, 0) <= 48 * 1024,
-    secretFree: redactKnownSecrets(receipt.uploadUrl, [token, encodeURIComponent(token)]) === receipt.uploadUrl
-      && fields.every(([name, value]) => redactKnownSecrets(name + value, [token]) === name + value),
+    secretFree: redactKnownSecrets(receipt.uploadUrl, secrets) === receipt.uploadUrl
+      && fields.every(([name, value]) => redactKnownSecrets(name + value, secrets) === name + value),
   }
   const { approvedBucket, bucketFieldMatches, siteScopedKey, objectKeyMatches, formWithinLimits, secretFree } = checks
   const target = approvedBucket && bucketFieldMatches && siteScopedKey && objectKeyMatches && formWithinLimits && secretFree ? url : null
@@ -137,8 +137,10 @@ export async function uploadWebflowImage(args: {
   input: WebflowUploadAssetRequest
   transfer: GuardedFetch
   assertCurrent: () => void
+  onMetadataCreated: (assetId: string) => void
 }): Promise<WebflowUploadedAsset> {
-  const { client, siteId, token, input, transfer, assertCurrent } = args
+  const { client, siteId, token, input, transfer, assertCurrent, onMetadataCreated } = args
+  const secrets = [token, encodeURIComponent(token)]
   if (input.dataBase64.length > WEBFLOW_MAX_IMAGE_BASE64) throw validationError('The image exceeds Webflow’s 4 MB limit.')
   const bytes = Buffer.from(input.dataBase64, 'base64')
   if (bytes.byteLength > WEBFLOW_MAX_IMAGE_BYTES) throw validationError('The image exceeds Webflow’s 4 MB limit.')
@@ -147,7 +149,7 @@ export async function uploadWebflowImage(args: {
     throw validationError('Use a properly named JPEG, PNG or WebP image within Webflow’s 4 MB limit.')
   }
   const proposedText = JSON.stringify([input.fileName, input.alt, input.folderId])
-  if (redactKnownSecrets(proposedText, [token]) !== proposedText) {
+  if (redactKnownSecrets(proposedText, secrets) !== proposedText) {
     throw validationError('Asset settings must not contain the site credential.')
   }
 
@@ -159,8 +161,11 @@ export async function uploadWebflowImage(args: {
   })
   // Only an opaque provider resource identifier can cross the error boundary.
   const assetId = /^[a-f\d]{24}$/i.test(receipt.id) ? receipt.id : null
-  if (!assetId) throw providerError('Webflow returned an invalid asset identity.', { kind: 'upstream' })
-  const { target, checks } = signedTarget(receipt, siteId, token)
+  if (!assetId || redactKnownSecrets(assetId, secrets) !== assetId) {
+    throw providerError('Webflow returned an invalid asset identity.', { kind: 'upstream' })
+  }
+  onMetadataCreated(assetId)
+  const { target, checks } = signedTarget(receipt, siteId, secrets)
   if (!target) {
     throw providerError('Webflow returned an upload target outside this site’s approved asset storage.', {
       kind: 'upstream', assetId, targetChecks: checks,
@@ -189,7 +194,7 @@ export async function uploadWebflowImage(args: {
   const confirm = (asset: WebflowAsset): URL => {
     const hostedUrl = webflowHostedAssetUrl(asset.hostedUrl, siteId)
     if (asset.id !== assetId || asset.siteId !== siteId || !hostedUrl
-      || redactKnownSecrets(hostedUrl.href, [token, encodeURIComponent(token)]) !== hostedUrl.href
+      || redactKnownSecrets(hostedUrl.href, secrets) !== hostedUrl.href
       || (asset.contentType && asset.contentType !== image.mimeType)
       || (asset.size !== undefined && asset.size !== bytes.byteLength)) {
       throw fail(assetId, 'The asset read-back did not match the connected site or expected image.')
@@ -203,7 +208,7 @@ export async function uploadWebflowImage(args: {
   try {
     const response = await transfer(hosted, { method: 'GET', credentials: 'omit', signal: AbortSignal.timeout(12_000) },
       { allowTarget: url => Boolean(webflowHostedAssetUrl(url.href, siteId))
-        && redactKnownSecrets(url.href, [token, encodeURIComponent(token)]) === url.href })
+        && redactKnownSecrets(url.href, secrets) === url.href })
     actual = await downloadHash(response, bytes)
   } catch {
     throw fail(assetId, 'The uploaded image could not be downloaded for integrity verification.')
@@ -219,15 +224,16 @@ export async function uploadWebflowImage(args: {
     }
   }
   assertCurrent()
-  const libraryAlt = typeof asset.altText === 'string' ? redactKnownSecrets(asset.altText, [token]) : null
+  const libraryAlt = typeof asset.altText === 'string' ? redactKnownSecrets(asset.altText, secrets) : null
   return {
     id: assetId, siteId, fileName: input.fileName, hostedUrl: hosted.href, ...image,
     size: bytes.byteLength, libraryAlt, libraryAltState: webflowAltState(libraryAlt),
-    folderId: asset.folderId && /^[a-f\d]{24}$/i.test(asset.folderId) ? asset.folderId : input.folderId ?? null,
+    folderId: asset.folderId && /^[a-f\d]{24}$/i.test(asset.folderId) && redactKnownSecrets(asset.folderId, secrets) === asset.folderId
+      ? asset.folderId : input.folderId ?? null,
     variants: asset.variants?.flatMap(variant => {
       const url = webflowHostedAssetUrl(variant.hostedUrl, siteId)
-      if (!url || redactKnownSecrets(url.href, [token, encodeURIComponent(token)]) !== url.href) return []
-      return [{ hostedUrl: url.href, format: variant.format ? redactKnownSecrets(variant.format, [token]) : null,
+      if (!url || redactKnownSecrets(url.href, secrets) !== url.href) return []
+      return [{ hostedUrl: url.href, format: variant.format ? redactKnownSecrets(variant.format, secrets) : null,
         width: variant.width && Number.isSafeInteger(variant.width) && variant.width > 0 ? variant.width : null,
         height: variant.height && Number.isSafeInteger(variant.height) && variant.height > 0 ? variant.height : null }]
     }) ?? [],

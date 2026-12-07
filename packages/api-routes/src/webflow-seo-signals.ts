@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, gte, inArray, lte, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, lte, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import {
-  gaAcquisitionDaily, gaLeadEventsDaily, gaSearchLandingWindows,
-  gscDailyTotals, gscSearchData, gscUrlInspections, projects, runs,
+  gaAcquisitionDaily, gaLeadEventsDaily, gaSearchLandingWindows, gaSyncCoverage,
+  gscDailyTotals, gscSearchData, gscUrlInspections, parseJsonColumn, projects, runs,
   siteCrawlEdges, siteCrawlFindings, siteCrawlPages, siteCrawlSnapshots,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -112,15 +112,17 @@ function searchReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string
       inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
       gte(gscSearchData.date, scope.from), lte(gscSearchData.date, date),
       lte(gscSearchData.createdAt, scope.capturedAt), lte(runs.finishedAt, scope.capturedAt),
-    )).orderBy(asc(gscSearchData.date), asc(gscSearchData.id)).limit(SOURCE_ROW_LIMIT + 1).all()
-  const inspections = db.select().from(gscUrlInspections).where(and(
-    eq(gscUrlInspections.projectId, scope.projectId), lte(gscUrlInspections.inspectedAt, scope.capturedAt),
-    lte(gscUrlInspections.createdAt, scope.capturedAt),
-  )).orderBy(desc(gscUrlInspections.inspectedAt), asc(gscUrlInspections.id)).limit(SOURCE_ROW_LIMIT).all()
+    )).orderBy(desc(gscSearchData.date), asc(gscSearchData.id)).limit(SOURCE_ROW_LIMIT + 1).all()
+  const inspections = db.select({ row: gscUrlInspections }).from(gscUrlInspections)
+    .leftJoin(runs, and(eq(runs.id, gscUrlInspections.syncRunId), eq(runs.projectId, gscUrlInspections.projectId)))
+    .where(and(
+      eq(gscUrlInspections.projectId, scope.projectId), lte(gscUrlInspections.inspectedAt, scope.capturedAt),
+      lte(gscUrlInspections.createdAt, scope.capturedAt), or(isNull(gscUrlInspections.syncRunId), notProbeRun()),
+    )).orderBy(desc(gscUrlInspections.inspectedAt), asc(gscUrlInspections.id)).limit(SOURCE_ROW_LIMIT).all()
   return {
     capped: rows.length > SOURCE_ROW_LIMIT,
     byPage: groupByPage(rows.slice(0, SOURCE_ROW_LIMIT), keys, item => item.row.page),
-    inspections: groupByPage(inspections, keys, item => item.url),
+    inspections: groupByPage(inspections, keys, item => item.row.url),
   }
 }
 
@@ -131,13 +133,13 @@ function pageSearch(source: ReturnType<typeof searchReadings>, key: string, scop
     ctr: row.impressions > 0 ? row.clicks / row.impressions : null,
     position: row.impressions > 0 ? sourceTime(row.position) : null,
   }))
-  const inspections = (source.inspections.get(key) ?? []).slice(0, PAGE_ROW_LIMIT).map(row => ({
+  const inspections = (source.inspections.get(key) ?? []).slice(0, PAGE_ROW_LIMIT).map(({ row }) => ({
     id: row.id, runId: row.syncRunId, url: key, inspectedAt: row.inspectedAt, indexingState: row.indexingState,
     verdict: row.verdict, coverageState: row.coverageState, pageFetchState: row.pageFetchState,
     robotsTxtState: row.robotsTxtState,
     referringUrls: [...new Set(row.referringUrls.flatMap(url => webflowSeoUrlKey(url) ?? []))].slice(0, PAGE_ROW_LIMIT),
   }))
-  const daily = [...byDay(rows)].map(([date, day]) => ({ date, ...searchTotals(day)! }))
+  const daily = [...byDay(rows)].reverse().map(([date, day]) => ({ date, ...searchTotals(day)! }))
   return {
     coverage: webflowSignalCoverage(
       source.capped ? null : rows.length || null, Math.min(rows.length, PAGE_ROW_LIMIT),
@@ -168,50 +170,84 @@ function withGaKey<T extends { hostName: string; landingPage: string }>(rows: T[
   return groupByPage(rows, keys, row => urls.get(gaKey(row.hostName, row.landingPage) ?? '') ?? null)
 }
 
+function gaCoverageTimeZone(row: typeof gaSyncCoverage.$inferSelect): string | null {
+  // GA sync encodes the reporting definition as [version, zone].
+  // Lead coverage nests that JSON string beside the tracked event names.
+  const definition = parseJsonColumn<unknown>(row.definition, null)
+  const base = row.component === 'leads' && Array.isArray(definition) && typeof definition[0] === 'string'
+    ? parseJsonColumn<unknown>(definition[0], null) : definition
+  return Array.isArray(base) && base.length === 2 && base[0] === 'v1' && typeof base[1] === 'string' && base[1].length > 0
+    ? base[1] : null
+}
+
 function gaReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string>) {
-  const rows = db.select().from(gaAcquisitionDaily).where(and(
-    eq(gaAcquisitionDaily.projectId, scope.projectId),
-    gte(gaAcquisitionDaily.date, scope.from), lte(gaAcquisitionDaily.date, scope.to),
-    lte(gaAcquisitionDaily.syncedAt, scope.capturedAt), lte(gaAcquisitionDaily.createdAt, scope.capturedAt),
-  )).orderBy(asc(gaAcquisitionDaily.date), asc(gaAcquisitionDaily.id)).limit(SOURCE_ROW_LIMIT + 1).all()
-  const outcomes = db.select().from(gaLeadEventsDaily).where(and(
-    eq(gaLeadEventsDaily.projectId, scope.projectId), eq(gaLeadEventsDaily.attributionScope, 'landing-page'),
-    gte(gaLeadEventsDaily.date, scope.from), lte(gaLeadEventsDaily.date, scope.to),
-    lte(gaLeadEventsDaily.syncedAt, scope.capturedAt), lte(gaLeadEventsDaily.createdAt, scope.capturedAt),
-  )).orderBy(asc(gaLeadEventsDaily.date), asc(gaLeadEventsDaily.id)).limit(SOURCE_ROW_LIMIT + 1).all()
-  const windows = db.select().from(gaSearchLandingWindows).where(and(
-    eq(gaSearchLandingWindows.projectId, scope.projectId), lte(gaSearchLandingWindows.syncedAt, scope.capturedAt),
+  const rows = db.select({ row: gaAcquisitionDaily }).from(gaAcquisitionDaily)
+    .leftJoin(runs, and(eq(runs.id, gaAcquisitionDaily.syncRunId), eq(runs.projectId, gaAcquisitionDaily.projectId)))
+    .where(and(
+      eq(gaAcquisitionDaily.projectId, scope.projectId),
+      gte(gaAcquisitionDaily.date, scope.from), lte(gaAcquisitionDaily.date, scope.to),
+      lte(gaAcquisitionDaily.syncedAt, scope.capturedAt), lte(gaAcquisitionDaily.createdAt, scope.capturedAt),
+      or(isNull(gaAcquisitionDaily.syncRunId), notProbeRun()),
+    )).orderBy(desc(gaAcquisitionDaily.date), asc(gaAcquisitionDaily.id)).limit(SOURCE_ROW_LIMIT + 1).all()
+  const outcomes = db.select({ row: gaLeadEventsDaily }).from(gaLeadEventsDaily)
+    .leftJoin(runs, and(eq(runs.id, gaLeadEventsDaily.syncRunId), eq(runs.projectId, gaLeadEventsDaily.projectId)))
+    .where(and(
+      eq(gaLeadEventsDaily.projectId, scope.projectId), eq(gaLeadEventsDaily.attributionScope, 'landing-page'),
+      gte(gaLeadEventsDaily.date, scope.from), lte(gaLeadEventsDaily.date, scope.to),
+      lte(gaLeadEventsDaily.syncedAt, scope.capturedAt), lte(gaLeadEventsDaily.createdAt, scope.capturedAt),
+      or(isNull(gaLeadEventsDaily.syncRunId), notProbeRun()),
+    )).orderBy(desc(gaLeadEventsDaily.date), asc(gaLeadEventsDaily.id)).limit(SOURCE_ROW_LIMIT + 1).all()
+  const coverage = db.select().from(gaSyncCoverage).where(and(
+    eq(gaSyncCoverage.projectId, scope.projectId), lte(gaSyncCoverage.syncedAt, scope.capturedAt),
+    gte(gaSyncCoverage.date, scope.from), lte(gaSyncCoverage.date, scope.to),
+    inArray(gaSyncCoverage.component, ['acquisition', 'leads']),
   )).all()
+  const windows = gaSearchWindowsAt(db, scope)
   return {
     capped: rows.length > SOURCE_ROW_LIMIT,
     outcomesCapped: outcomes.length > SOURCE_ROW_LIMIT,
-    windows,
-    rows: withGaKey(rows.slice(0, SOURCE_ROW_LIMIT), keys),
-    outcomes: withGaKey(outcomes.slice(0, SOURCE_ROW_LIMIT), keys),
+    windows: new Map(windows.map(row => [row.syncRunId, row])),
+    provenance: new Map(coverage.map(row => [
+      JSON.stringify([row.component, row.date, row.syncRunId]), { propertyId: row.propertyId, timeZone: gaCoverageTimeZone(row) },
+    ])),
+    rows: withGaKey(rows.slice(0, SOURCE_ROW_LIMIT).map(({ row }) => row), keys),
+    outcomes: withGaKey(outcomes.slice(0, SOURCE_ROW_LIMIT).map(({ row }) => row), keys),
   }
+}
+
+function gaSearchWindowsAt(db: DatabaseClient, scope: SourceScope) {
+  return db.select({ row: gaSearchLandingWindows }).from(gaSearchLandingWindows)
+    .leftJoin(runs, and(eq(runs.id, gaSearchLandingWindows.syncRunId), eq(runs.projectId, gaSearchLandingWindows.projectId)))
+    .where(and(
+      eq(gaSearchLandingWindows.projectId, scope.projectId), lte(gaSearchLandingWindows.syncedAt, scope.capturedAt),
+      or(isNull(gaSearchLandingWindows.syncRunId), notProbeRun()),
+    )).orderBy(asc(gaSearchLandingWindows.periodStart), asc(gaSearchLandingWindows.id)).all().map(({ row }) => row)
 }
 
 function pageAnalytics(source: ReturnType<typeof gaReadings>, key: string, scope: SourceScope): WebflowSeoSignalsDto['analytics'] {
   const landingUrl = new URL(key)
   const landingPage = landingUrl.pathname + landingUrl.search
-  function basis(row: (typeof gaAcquisitionDaily.$inferSelect | typeof gaLeadEventsDaily.$inferSelect)) {
-    const window = row.syncRunId ? source.windows.find(candidate => candidate.syncRunId === row.syncRunId) : undefined
+  function basis(row: typeof gaAcquisitionDaily.$inferSelect | typeof gaLeadEventsDaily.$inferSelect, component: 'acquisition' | 'leads') {
+    const window = row.syncRunId ? source.windows.get(row.syncRunId) : undefined
+    const provenance = source.provenance.get(JSON.stringify([component, row.date, row.syncRunId]))
+    const propertyId = provenance?.propertyId ?? window?.propertyId ?? null
+    const timeZone = provenance?.timeZone ?? (window?.propertyId === propertyId ? window.timeZone : null)
     return {
       id: row.id, date: row.date, syncedAt: row.syncedAt, runId: row.syncRunId,
       hostName: row.hostName, landingPage,
       channel: row.channelGroup, source: row.source, medium: row.medium,
-      propertyId: window?.propertyId ?? null, timeZone: window?.timeZone ?? null,
+      propertyId, timeZone,
     }
   }
-  const rows = (source.rows.get(key) ?? []).map(row => ({ ...basis(row), sessions: row.sessions }))
-  const outcomes = (source.outcomes.get(key) ?? []).map(row => ({ ...basis(row), eventName: row.eventName, eventCount: row.eventCount }))
-  const daily = [...byDay(rows)].map(([date, day]) => ({ date, sessions: day.reduce((sum, row) => sum + row.sessions, 0) }))
+  const rows = (source.rows.get(key) ?? []).map(row => ({ ...basis(row, 'acquisition'), sessions: row.sessions }))
+  const outcomes = (source.outcomes.get(key) ?? []).map(row => ({ ...basis(row, 'leads'), eventName: row.eventName, eventCount: row.eventCount }))
+  const daily = [...byDay(rows)].reverse().map(([date, day]) => ({ date, sessions: day.reduce((sum, row) => sum + row.sessions, 0) }))
   const sourceAt = newest([...rows, ...outcomes].map(row => row.syncedAt))
   const partial = source.capped || source.outcomesCapped || Math.max(rows.length, outcomes.length) > PAGE_ROW_LIMIT
-  const propertyUnknown = [...rows, ...outcomes].some(row => row.propertyId === null)
+  const propertyUnknown = [...rows, ...outcomes].some(row => row.propertyId === null || row.timeZone === null)
   return {
     coverage: webflowSignalCoverage(
-      source.capped ? null : (rows.length + outcomes.length || null),
+      source.capped || source.outcomesCapped ? null : (rows.length + outcomes.length || null),
       Math.min(rows.length, PAGE_ROW_LIMIT) + Math.min(outcomes.length, PAGE_ROW_LIMIT),
       sourceAt, scope.capturedAt, `canonry ga sync ${scope.projectName}`,
       propertyUnknown ? 'property-or-reporting-time-zone-not-pinned-by-the-source' : null, partial,
@@ -238,7 +274,7 @@ function crawlReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string>
   )).orderBy(asc(siteCrawlPages.id)).limit(SOURCE_ROW_LIMIT + 1).all()
   const edges = db.select().from(siteCrawlEdges).where(and(
     eq(siteCrawlEdges.projectId, prefix.projectId), eq(siteCrawlEdges.runId, prefix.runId), eq(siteCrawlEdges.attemptId, prefix.attemptId),
-    eq(siteCrawlEdges.internal, true), eq(siteCrawlEdges.relation, 'link'),
+    eq(siteCrawlEdges.internal, true), inArray(siteCrawlEdges.relation, ['anchor', 'link']),
   )).orderBy(asc(siteCrawlEdges.id)).limit(SOURCE_ROW_LIMIT + 1).all()
   const deadLinks = db.select().from(siteCrawlFindings).where(and(
     eq(siteCrawlFindings.projectId, prefix.projectId), eq(siteCrawlFindings.runId, prefix.runId), eq(siteCrawlFindings.attemptId, prefix.attemptId),
@@ -361,9 +397,7 @@ export function captureWebflowSeoProjectSignals(db: DatabaseClient, options: Cap
     clicks: row.clicks, impressions: row.impressions, ctr: row.impressions > 0 ? row.clicks / row.impressions : null,
     position: row.impressions > 0 ? sourceTime(row.position) : null,
   }))
-  const windows = db.select().from(gaSearchLandingWindows).where(and(
-    eq(gaSearchLandingWindows.projectId, scope.projectId), lte(gaSearchLandingWindows.syncedAt, scope.capturedAt),
-  )).orderBy(asc(gaSearchLandingWindows.periodStart), asc(gaSearchLandingWindows.id)).all().map(row => ({
+  const windows = gaSearchWindowsAt(db, scope).map(row => ({
     id: row.id, propertyId: row.propertyId, timeZone: row.timeZone, window: row.windowKey,
     start: row.periodStart, end: row.periodEnd, observedAt: row.syncedAt, runId: row.syncRunId,
     clicks: row.totalClicks, impressions: row.totalImpressions, ctr: row.totalCtr, position: row.totalAveragePosition,
@@ -417,7 +451,8 @@ export function filterWebflowSeoSignals(signals: WebflowSeoSignalsDto, filters: 
   const analyticsDaily = signals.analytics.daily.filter(row => inWindow(row.date, window))
   const outcomes = signals.analytics.outcomes.filter(row => inWindow(row.date, window))
   const rankings = signals.rankings.rows.filter(row => inWindow(row.observedAt, window))
-  const backlinks = signals.backlinks.rows.filter(row => inWindow(row.observedAt, window))
+  // A release describes a domain, even when it was last extracted before the page window.
+  const backlinks = signals.backlinks.rows.filter(row => row.observedAt.slice(0, 10) <= window.to)
   const citations = signals.citations.rows.filter(row => inWindow(row.observedAt, window))
   const traffic = signals.traffic.rows.filter(row => inWindow(row.hour, window))
   return {
@@ -433,7 +468,8 @@ export function filterWebflowSeoSignals(signals: WebflowSeoSignalsDto, filters: 
       coverage: restrictedCoverage(signals.analytics.coverage, analyticsRows.length + outcomes.length, outside),
     },
     rankings: { rows: rankings, coverage: restrictedCoverage(signals.rankings.coverage, rankings.length, outside) },
-    backlinks: { rows: backlinks, coverage: restrictedCoverage(signals.backlinks.coverage, backlinks.length, outside) },
+    backlinks: backlinks.length === signals.backlinks.rows.length ? signals.backlinks
+      : { rows: backlinks, coverage: restrictedCoverage(signals.backlinks.coverage, backlinks.length, false) },
     citations: { rows: citations, coverage: restrictedCoverage(signals.citations.coverage, citations.length, outside) },
     traffic: { rows: traffic, coverage: restrictedCoverage(signals.traffic.coverage, traffic.length, outside) },
   }

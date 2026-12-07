@@ -480,6 +480,14 @@ invalidate histories left behind by an older writer.
 | **recommendation_briefs** | Cached LLM **structured** content brief (`brief` JSON column: `{targetQuery, winnabilityClass, angle, whyWinnable, schemaHookup, controllableSurfaceRationale}`). Separate table from `recommendation_explanations` so the structured payload and its version-keyed cache never collide with the prompt-version-blind explanation lookup. Gated to `ownable` targets. Unique: `(projectId, targetRef, promptVersion)`. FK: projectId → projects |
 | **domain_classifications** | Durable per-domain cited-surface classification (`competitorType`) accumulated from discovery completions, upserted last-write-wins. Powers the deterministic `winnabilityClass` gate on content targets without re-running discovery. Unique: `(projectId, domain)`. FK: projectId → projects |
 
+### Webflow
+
+| Table | Purpose |
+|---|---|
+| `webflow_snapshot_runs` | Migration 227. Tracks one active sync per project, its connection, host, locale, cursor, lease, input revisions and coverage. Deleting the project removes its runs. |
+| `webflow_snapshot_observations` | Migration 227. Stores projected public evidence and pinned signals once per snapshot and content identity. Deleting a run removes its observations. |
+| `webflow_draft_create_attempts` | Migration 228. Records a destination, reference hash, slug hash and confirmed item ID. Only pending attempts reserve a slug. These records prevent duplicate submissions across connections. |
+
 ## JSON Columns
 
 Several text columns store serialized JSON. Always use `parseJsonColumn()` from `@canonry/canonry-db`:

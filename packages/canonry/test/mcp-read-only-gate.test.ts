@@ -38,7 +38,7 @@ const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)), '..
 /** The tools docs/mcp.md names as listed for a read-only key yet refused by their own route. */
 function documentedRouteRefusals(): { listed: string[]; storedOnly: string[] } {
   const docs = fs.readFileSync(path.join(repoRoot, 'docs', 'mcp.md'), 'utf8')
-  const start = docs.indexOf('The catalog does not model the gates a route applies on its own.')
+  const start = docs.indexOf('With an install-wide key that holds only `read`, these tools stay listed')
   const storedStart = docs.indexOf('The `stored-only` catalog for such a key lists', start)
   expect(start, 'route-gate paragraph in docs/mcp.md').toBeGreaterThan(-1)
   expect(storedStart, 'stored-only sentence in docs/mcp.md').toBeGreaterThan(start)

@@ -1,15 +1,16 @@
 import { and, asc, desc, eq, gte, inArray, lte } from 'drizzle-orm'
 import {
-  aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly,
+  aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, currentSeoTaskCondition,
   projects, queries, querySnapshots, runs, seoJobs, seoTasks, type DatabaseClient,
 } from '@canonry/canonry-db'
 import {
-  readCitationState, RunKinds, RunStatuses, SeoAdapterOutcomes, seoMarketRankingSchema, SeoMarketRankingSearchStatuses,
+  BacklinkSources, CitedUrlCaptureStatuses, hostOf, isCitationStateMeasured, MentionIdentities, readCitationState, RunKinds, RunStatuses, SeoAdapterOutcomes, seoMarketRankingSchema, SeoMarketRankingSearchStatuses,
   seoRankedKeywordSchema, SeoRunStatuses, VerificationStatuses,
 } from '@canonry/canonry-contracts'
 import {
   type WebflowSeoProjectSignalsDto, type WebflowSeoSignalsDto, webflowSeoUrlKey,
 } from '@canonry/canonry-contracts'
+import { compareReleaseIds, isValidReleaseId } from '@canonry/canonry-integration-commoncrawl'
 import { countableReferralCondition } from './ai-referral-status.js'
 import { notProbeRun, snapshotMentionObserver } from './helpers.js'
 import { projectQueryClassifier } from './mention-share-inputs.js'
@@ -41,7 +42,7 @@ function citationSignals(db: DatabaseClient, scope: ReadScope, keys: Set<string>
   const observeMention = project ? snapshotMentionObserver(project) : null
   const capturedAnswers = db.select({
     id: querySnapshots.id, runId: querySnapshots.runId, queryId: querySnapshots.queryId, queryText: querySnapshots.queryText,
-    currentQuery: queries.query, provider: querySnapshots.provider, model: querySnapshots.servedModel, requestedModel: querySnapshots.model,
+    currentQuery: queries.query, provider: querySnapshots.provider, model: querySnapshots.servedModel,
     citationState: querySnapshots.citationState, retrievalStatus: querySnapshots.retrievalStatus,
     citedUrls: querySnapshots.citedUrls, captureStatus: querySnapshots.captureStatus, createdAt: querySnapshots.createdAt,
     answerMentioned: querySnapshots.answerMentioned, mentionIdentity: querySnapshots.mentionIdentity,
@@ -55,11 +56,23 @@ function citationSignals(db: DatabaseClient, scope: ReadScope, keys: Set<string>
       lte(runs.finishedAt, scope.capturedAt),
     )).orderBy(desc(querySnapshots.createdAt), asc(querySnapshots.id)).limit(SOURCE_LIMIT + 1).all()
 
-  const matched = capturedAnswers.slice(0, SOURCE_LIMIT).flatMap(row => {
+  const measured = capturedAnswers.slice(0, SOURCE_LIMIT).flatMap(row => {
+    const citationState = readCitationState(row)
+    return isCitationStateMeasured(citationState) ? [{ ...row, citationState }] : []
+  })
+  const matched = measured.flatMap(row => {
     const urls = [...new Set((row.citedUrls ?? []).flatMap(url => webflowSeoUrlKey(url) ?? []))].filter(url => keys.has(url))
     return urls.length ? [{ row, urls }] : []
   })
-  const advancedIds = matched.filter(({ row }) => row.planVersionId !== null).map(({ row }) => row.id)
+  const advancedIds: string[] = []
+  const simpleIds: string[] = []
+  for (const { row } of matched) (row.planVersionId === null ? simpleIds : advancedIds).push(row.id)
+  const answerTexts = new Map<string, string | null>()
+  for (let offset = 0; offset < simpleIds.length; offset += 400) {
+    const simple = db.select({ id: querySnapshots.id, answerText: querySnapshots.answerText })
+      .from(querySnapshots).where(inArray(querySnapshots.id, simpleIds.slice(offset, offset + 400))).all()
+    for (const row of simple) answerTexts.set(row.id, row.answerText)
+  }
   const advanced: SearchAttributionSnapshotRow[] = []
   for (let offset = 0; offset < advancedIds.length; offset += 400) {
     advanced.push(...db.select({
@@ -81,19 +94,19 @@ function citationSignals(db: DatabaseClient, scope: ReadScope, keys: Set<string>
     const query = row.queryText ?? row.currentQuery ?? ''
     const queryClass = row.planVersionId === null ? (query.trim() ? classifier?.(query) ?? null : null)
       : classes.length === 1 ? classes[0]! : null
-    const cited = readCitationState(row)
+    const mentioned = row.planVersionId !== null ? null : row.mentionIdentity === MentionIdentities['wrong-subject'] ? false
+      : observeMention?.({ ...row, answerText: answerTexts.get(row.id) ?? null }) ?? null
     for (const url of urls) {
       append(rows, url, {
         id: row.id, runId: row.runId, observedAt: row.createdAt, url, queryId: row.queryId,
-        query, provider: row.provider, model: row.model ?? row.requestedModel, queryClass,
-        planVersionId: row.planVersionId, answerMeasurement: measurement, citationState: cited,
-        mentioned: row.planVersionId === null ? observeMention?.({ ...row, answerText: null }) ?? null : null,
+        query, provider: row.provider, model: row.model, queryClass,
+        planVersionId: row.planVersionId, answerMeasurement: measurement, citationState: row.citationState, mentioned,
       })
     }
   }
   return {
     rows, capped: capturedAnswers.length > SOURCE_LIMIT,
-    partial: capturedAnswers.some(row => row.captureStatus !== 'complete') || matched.some(({ row }) =>
+    partial: measured.some(row => row.captureStatus !== CitedUrlCaptureStatuses.complete) || matched.some(({ row }) =>
       row.planVersionId !== null && owners.get(row.id)?.kind !== 'attributed'),
   }
 }
@@ -102,9 +115,11 @@ function rankingSignals(db: DatabaseClient, scope: ReadScope, keys: Set<string>)
   const tasks = db.select({
     id: seoTasks.id, jobId: seoJobs.id, profileId: seoJobs.profileId, profileRevision: seoJobs.profileRevision,
     finishedAt: seoTasks.finishedAt, results: seoTasks.results, reconciliation: seoTasks.reconciliation,
-  }).from(seoTasks).innerJoin(seoJobs, eq(seoTasks.jobId, seoJobs.id)).where(and(
-    eq(seoJobs.projectId, scope.projectId), lte(seoJobs.finishedAt, scope.capturedAt),
-    inArray(seoTasks.status, [SeoRunStatuses.completed, SeoRunStatuses.partial]),
+  }).from(seoTasks).innerJoin(seoJobs, eq(seoTasks.jobId, seoJobs.id))
+    .innerJoin(runs, and(eq(seoJobs.runId, runs.id), eq(seoJobs.projectId, runs.projectId))).where(and(
+    eq(seoJobs.projectId, scope.projectId), eq(runs.kind, RunKinds['seo-sync']), notProbeRun(),
+    lte(seoJobs.finishedAt, scope.capturedAt), inArray(seoJobs.status, [SeoRunStatuses.completed, SeoRunStatuses.partial]),
+    inArray(seoTasks.status, [SeoRunStatuses.completed, SeoRunStatuses.partial]), currentSeoTaskCondition(),
     gte(seoTasks.finishedAt, `${scope.from}T00:00:00.000Z`), lte(seoTasks.finishedAt, scope.capturedAt),
   )).orderBy(desc(seoTasks.finishedAt), asc(seoTasks.id)).limit(501).all()
   const rows = new Map<string, Ranking[]>()
@@ -129,42 +144,57 @@ function rankingSignals(db: DatabaseClient, scope: ReadScope, keys: Set<string>)
   return { rows, capped: tasks.length > 500 }
 }
 
-function backlinkSignals(db: DatabaseClient, scope: ReadScope) {
+function backlinkSignals(db: DatabaseClient, scope: ReadScope, keys: Set<string>) {
+  const hosts = new Set([...keys].map(hostOf))
   const summaries = db.select().from(backlinkSummaries).where(and(
     eq(backlinkSummaries.projectId, scope.projectId), lte(backlinkSummaries.queriedAt, scope.capturedAt),
     lte(backlinkSummaries.createdAt, scope.capturedAt),
-  )).orderBy(desc(backlinkSummaries.queriedAt), asc(backlinkSummaries.id)).limit(101).all()
-  const domains = db.select().from(backlinkDomains).where(and(
+  )).orderBy(desc(backlinkSummaries.queriedAt), asc(backlinkSummaries.id)).all()
+  const latestByHostAndSource = new Map<string, typeof summaries[number]>()
+  for (const row of summaries) {
+    const host = hostOf(row.targetDomain)
+    if (!host || !hosts.has(host)) continue
+    const key = JSON.stringify([row.source, host])
+    const current = latestByHostAndSource.get(key)
+    if (!current || (row.source === BacklinkSources.commoncrawl
+      && isValidReleaseId(row.release) && isValidReleaseId(current.release) && compareReleaseIds(row.release, current.release) > 0)) {
+      latestByHostAndSource.set(key, row)
+    }
+  }
+  const releases = [...new Set([...latestByHostAndSource.values()].map(row => row.release))]
+  const domains = releases.length === 0 ? [] : db.select().from(backlinkDomains).where(and(
     eq(backlinkDomains.projectId, scope.projectId), lte(backlinkDomains.createdAt, scope.capturedAt),
+    inArray(backlinkDomains.release, releases),
   )).orderBy(desc(backlinkDomains.numHosts), asc(backlinkDomains.id)).limit(SOURCE_LIMIT + 1).all()
   const domainRows = new Map<string, SecondarySignals['backlinks']['rows'][number]['referringDomains']>()
   for (const row of domains.slice(0, SOURCE_LIMIT)) {
-    append(domainRows, JSON.stringify([row.source, row.release, row.targetDomain]), { id: row.id, domain: row.linkingDomain, hosts: row.numHosts })
+    append(domainRows, JSON.stringify([row.source, row.release, hostOf(row.targetDomain)]),
+      { id: row.id, domain: row.linkingDomain, hosts: row.numHosts })
   }
   const rows = new Map<string, SecondarySignals['backlinks']['rows']>()
-  const seen = new Set<string>()
-  for (const row of summaries.slice(0, 100)) {
-    const host = row.targetDomain.toLowerCase()
-    const sourceAndHost = JSON.stringify([host, row.source])
-    if (seen.has(sourceAndHost)) continue
-    seen.add(sourceAndHost)
+  const truncatedHosts = new Set<string>()
+  for (const row of latestByHostAndSource.values()) {
+    const host = hostOf(row.targetDomain)!
+    const referringDomains = domainRows.get(JSON.stringify([row.source, row.release, host])) ?? []
+    if (referringDomains.length > ROW_LIMIT) truncatedHosts.add(host)
     append(rows, host, {
       id: row.id, grain: 'domain', targetDomain: row.targetDomain, source: row.source, release: row.release,
       observedAt: row.queriedAt, linkingDomains: row.totalLinkingDomains, linkingHosts: row.totalHosts,
-      referringDomains: (domainRows.get(JSON.stringify([row.source, row.release, row.targetDomain])) ?? []).slice(0, ROW_LIMIT),
+      referringDomains: referringDomains.slice(0, ROW_LIMIT),
     })
   }
-  return { rows, capped: summaries.length > 100 || domains.length > SOURCE_LIMIT }
+  return { rows, capped: domains.length > SOURCE_LIMIT, truncatedHosts }
 }
 
 export function readWebflowSeoSecondarySignals(db: DatabaseClient, scope: ReadScope, keys: Set<string>) {
   const citations = citationSignals(db, scope, keys)
   const rankings = rankingSignals(db, scope, keys)
-  const backlinks = backlinkSignals(db, scope)
+  const backlinks = backlinkSignals(db, scope, keys)
   return (url: string): SecondarySignals => {
     const cites = citations.rows.get(url) ?? []
     const ranks = rankings.rows.get(url) ?? []
-    const domainRows = backlinks.rows.get(new URL(url).hostname.toLowerCase().replace(/^www\./, '')) ?? []
+    const host = hostOf(url)!
+    const domainRows = backlinks.rows.get(host) ?? []
     return {
       citations: {
         coverage: webflowSignalCoverage(citations.capped ? null : cites.length || null, Math.min(cites.length, ROW_LIMIT),
@@ -182,7 +212,8 @@ export function readWebflowSeoSecondarySignals(db: DatabaseClient, scope: ReadSc
       backlinks: {
         coverage: webflowSignalCoverage(backlinks.capped ? null : domainRows.length || null, domainRows.length,
           latest(domainRows.map(item => item.observedAt)), scope.capturedAt,
-          `canonry backlinks extract ${scope.projectName}`, 'domain-level-referrers-are-not-links-to-this-url', backlinks.capped),
+          `canonry backlinks extract ${scope.projectName}`, 'domain-level-referrers-are-not-links-to-this-url',
+          backlinks.capped || backlinks.truncatedHosts.has(host)),
         rows: domainRows,
       },
       traffic: {

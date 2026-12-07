@@ -42,7 +42,7 @@ function structuredDataChanged(before: Evidence['schema'], after: Evidence['sche
 }
 
 function changesToFields(previous: Observation, current: Observation): WebflowSnapshotFieldChange[] {
-  if (!previous.publicEvidence || !current.publicEvidence || previous.coverage !== 'complete' || current.coverage !== 'complete') {
+  if (previous.publicEvidence?.transport.coverage !== 'complete' || current.publicEvidence?.transport.coverage !== 'complete') {
     return []
   }
   const changes: WebflowSnapshotFieldChange[] = sections.flatMap(([field, select]) => {

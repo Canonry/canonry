@@ -404,6 +404,9 @@ it('forwards local Base64 image bytes without exposing a local path in CLI or MC
   const directory = await mkdtemp(join(tmpdir(), 'webflow-upload-cli-'))
   const dataBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
   try {
+    const invalid = await invokeCli(['webflow', 'upload-asset', PROJECT, '--file', directory, '--format', 'json'])
+    expect(invalid.exitCode).toBe(1)
+    expect(invalid.stderr).toContain('Use a regular image file')
     const path = join(directory, 'hero.png')
     await writeFile(path, Buffer.from(dataBase64, 'base64'))
     const receipt = { id: '660d907ab9e91e3e9f56385e', libraryAlt: '', libraryAltState: 'empty', format: 'png' }

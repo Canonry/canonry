@@ -37,7 +37,7 @@ async function readDefinitionPart<T>(read: Promise<WebflowList<T>>) {
     const { rows, truncated } = await read
     return { rows, coverage: truncated ? 'truncated' as const : 'complete' as const }
   } catch (error) {
-    if (!(error instanceof WebflowApiError)) throw error
+    if (!(error instanceof WebflowApiError) || error.kind === 'rate_limited') throw error
     return { rows: [], coverage: error.kind === 'scope' ? 'scope' as const : 'unavailable' as const }
   }
 }
@@ -80,7 +80,7 @@ export async function readPageComponents(
     for (const child of nodes) {
       if (child.type !== 'component-instance') continue
       if (result.length >= MAX_EXPANDED) {
-        evidence.coverage = 'truncated'
+        if (evidence.coverage === 'complete') evidence.coverage = 'truncated'
         break
       }
       await visit(child, instancePath, [...ancestors, componentId])
@@ -90,7 +90,8 @@ export async function readPageComponents(
   for (const node of content.nodes) {
     if (node.type !== 'component-instance') continue
     if (result.length >= MAX_EXPANDED) {
-      result[result.length - 1]!.coverage = 'truncated'
+      const last = result[result.length - 1]!
+      if (last.coverage === 'complete') last.coverage = 'truncated'
       break
     }
     await visit(node, [], [])

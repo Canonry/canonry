@@ -5,7 +5,7 @@ import { inspectWebflowImage, WEBFLOW_MAX_IMAGE_BYTES, webflowUploadAssetRequest
 import { createApiClient } from '../client.js'
 import { getString, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import type { CliCommandSpec } from '../cli-dispatch.js'
-import { parseCliInput, usageError } from '../cli-error.js'
+import { CliError, parseCliInput, usageError } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
 
 const usage = 'canonry webflow upload-asset <project> --file <path> [--alt <text>] [--folder <id>]'
@@ -28,7 +28,8 @@ async function readImage(path: string) {
     } finally {
       await handle.close()
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof CliError) throw error
     throw usageError('Use a readable JPEG, PNG or WebP file of at most 4 MB.')
   }
 }

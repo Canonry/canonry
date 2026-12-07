@@ -3,7 +3,7 @@ import { createClient, migrate, projects, runs, siteCrawlAttempts, siteCrawlPage
 import { webflowCrawlEvidence } from '../src/webflow-seo-crawl.js'
 
 describe('Webflow stored page evidence', () => {
-  it('joins the exact published attempt, host and project, ignoring probes and later failed scans', () => {
+  it('joins the exact published attempt, host and project, ignoring probes and failed scans without reusing superseded scans', () => {
     const db = createClient(':memory:')
     migrate(db)
     const url = 'https://www.example.test/fr/news'
@@ -13,6 +13,13 @@ describe('Webflow stored page evidence', () => {
     }).run()
     expect(webflowCrawlEvidence(db, 'one', url)).toBeNull()
     for (const [index, id] of ['correct', 'probe', 'other', 'failed', 'stale', 'wrong-host'].entries()) {
+      if (id === 'stale') {
+        expect(webflowCrawlEvidence(db, 'one', url)).toMatchObject({
+          runId: 'correct', coverage: 'partial', observedAt: at, agent: null, discoverySource: 'sitemap',
+          httpStatus: 200, directives: { metaRobots: ['noindex'] }, canonicalUrl: 'https://www.example.test/fr/older',
+          indexabilityState: 'not-indexable', searchIndexing: 'unobserved',
+        })
+      }
       const projectId = id === 'other' ? id : 'one'
       const createdAt = new Date(Date.parse(at) + index * 1000).toISOString()
       db.insert(runs).values({ projectId, id, kind: 'site-audit', status: id === 'failed' ? 'failed' : 'completed',
@@ -33,11 +40,7 @@ describe('Webflow stored page evidence', () => {
         indexabilityState: 'not-indexable', indexabilityReasons: ['noindex'], createdAt, updatedAt: createdAt,
       }).run()
     }
-    expect(webflowCrawlEvidence(db, 'one', url)).toMatchObject({
-      runId: 'correct', coverage: 'partial', observedAt: at, agent: null, discoverySource: 'sitemap',
-      httpStatus: 200, directives: { metaRobots: ['noindex'] }, canonicalUrl: 'https://www.example.test/fr/older',
-      indexabilityState: 'not-indexable', searchIndexing: 'unobserved',
-    })
+    expect(webflowCrawlEvidence(db, 'one', url)).toBeNull()
     expect(webflowCrawlEvidence(db, 'one', url + '/missing')).toBeNull()
   })
 })

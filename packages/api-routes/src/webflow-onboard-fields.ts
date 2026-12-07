@@ -53,10 +53,12 @@ function fieldIdentity({ id, slug, type }: WebflowCollectionField): WebflowField
   return slug ? { id, slug, type } : null
 }
 
-function isCompatible(field: WebflowMappingField, rule: FieldRule, target: WebflowFieldIdentity): boolean {
+function isCompatible(
+  field: WebflowMappingField, rule: FieldRule, target: WebflowFieldIdentity & Pick<WebflowCollectionField, 'editable'>,
+): boolean {
   if (!rule.types.includes(target.type)) return false
   if (field === 'title' || field === 'slug') return target.slug === rule.names[0]
-  return true
+  return target.editable !== false
 }
 
 export function describeWebflowFields(collection: WebflowCollection): WebflowCollectionField[] {
@@ -95,7 +97,7 @@ export function planWebflowFields(
   const used = new Map<string, WebflowMappingField>()
   const available = fields.flatMap(field => {
     const identity = fieldIdentity(field)
-    return identity ? [{ ...identity, name: normalizedWebflowName(field.displayName) }] : []
+    return identity ? [{ ...identity, editable: field.editable, name: normalizedWebflowName(field.displayName) }] : []
   })
   for (const [field, rule] of Object.entries(rules) as Array<[WebflowMappingField, FieldRule]>) {
     const override = overrides.get(field)

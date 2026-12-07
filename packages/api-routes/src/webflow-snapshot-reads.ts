@@ -73,7 +73,7 @@ function duplicateEvidence(rows: WebflowSnapshotObservationDto[]) {
       return body && !/\[(?:REDACTED|TRUNCATED)\]/.test(body) ? body : null
     }
     const values = [...new Set(evidence.metadata.flatMap(meta => meta.kind === section && meta.value ? [meta.value] : []))]
-    return values.length === 1 ? values[0]! : null
+    return values.length === 1 && !/\[(?:REDACTED|TRUNCATED)\]/.test(values[0]!) ? values[0]! : null
   }
   const same = (section: 'body' | 'title' | 'description') => findWebflowExactBodyDuplicates(
     rows.map(row => ({ id: row.id, url: row.authoredUrl, bodyText: content(row, section) })),

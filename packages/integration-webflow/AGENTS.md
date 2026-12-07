@@ -3,7 +3,7 @@
 This package is the internal client for Webflow Data API v2. See the [Webflow API reference](https://developers.webflow.com/data/reference).
 
 - Supply `createGuardedFetch({ honorErrorRedirect: true })` as `fetchImpl` from API routes. Store the token in `~/.canonry/config.yaml`. Keep the transport in memory.
-- The client retries throttled GET requests up to twice. If a write returns `unknown_outcome`, read the resource before you try the operation again.
+- The client retries throttled GET requests up to twice when Webflow specifies a delay of at most five seconds. For longer or unknown delays, return the throttle to the caller. If a write returns `unknown_outcome`, read the resource before you try the operation again.
 - The client publishes one CMS item per request. Verify the result with a separate read. Keep signed upload fields inside the asset uploader.
 - The list methods use pages of up to 100 rows. Each call stops after 100 pages or 10,000 rows. The collections endpoint returns all collections in one request.
 - `getPageContent` reads the static page DOM. Treat its HTML as untrusted content. A multi-window read requires the same page, branch, revision and total in each response.

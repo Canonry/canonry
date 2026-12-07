@@ -2981,6 +2981,7 @@ const rawCanonryMcpTools = [
     description: 'Read before and proposed metadata for each page and locale. Shows public HTML separately from configured settings. Requires the Canonry webflow.write grant and sends no Webflow write.',
     access: 'read',
     tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
     inputSchema: webflowMetaRequestSchema.extend(projectInputSchema.shape),
     annotations: readAnnotations(true),
     openApiOperations: ['POST /api/v1/projects/{name}/webflow/page-meta/preview'],

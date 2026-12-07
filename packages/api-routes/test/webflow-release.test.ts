@@ -17,14 +17,14 @@ const name = 'Same title'
 const url = (slug: string) => 'https://' + host + '/posts/' + slug
 const fieldData = (slug: string, body: string) => ({ name, slug, 'post-body': '<p>' + body + '</p>' })
 
-function harness(options: { archived?: boolean; publicBodies?: string[]; stagedBody?: string; losePublishReceipt?: boolean; liveFault?: 'old-publication-time' | 'different-content'; advanceLiveUpdated?: boolean; oldSlug?: string; oldTitle?: string; publicTitle?: string } = {}) {
+function harness(options: { archived?: boolean; publicBodies?: string[]; stagedBody?: string; losePublishReceipt?: boolean; liveFault?: 'old-publication-time' | 'different-content'; advanceLiveUpdated?: boolean; oldSlug?: string; oldTitle?: string; publicTitle?: string; initiallyAbsent?: boolean; absentStatus?: 404 | 409; publishTime?: string } = {}) {
   const requests: { method: string | undefined; path: string; query: string; body: unknown }[] = []
   const itemPath = '/v2/collections/' + collectionId + '/items/' + itemId
   let staged = {
     id: itemId, cmsLocaleId, isArchived: options.archived ?? false, isDraft: true, lastUpdated: updated,
     createdOn: '2026-11-01T00:00:00.000Z', lastPublished: '2026-11-01T00:00:00.000Z', fieldData: fieldData(newPath, options.stagedBody ?? newBody),
   }
-  let live: typeof staged | null = {
+  let live: typeof staged | null = options.initiallyAbsent ? null : {
     ...staged, isDraft: false, lastUpdated: '2026-11-01T00:00:00.000Z',
     fieldData: { ...fieldData(options.oldSlug ?? newPath, oldBody), name: options.oldTitle ?? name },
   }
@@ -34,10 +34,10 @@ function harness(options: { archived?: boolean; publicBodies?: string[]; stagedB
     requests.push({ method, path: target.pathname, query: target.search, body: typeof init?.body === 'string' ? JSON.parse(init.body) : null })
     if (method === 'GET' && target.pathname === itemPath) return Response.json(staged)
     if (target.pathname === itemPath + '/live' && method === 'GET') {
-      return live ? Response.json(live) : new Response(null, { status: 404 })
+      return live ? Response.json(live) : new Response(null, { status: options.absentStatus ?? 404 })
     }
     if (target.pathname === '/v2/collections/' + collectionId + '/items/publish' && method === 'POST') {
-      const now = new Date().toISOString()
+      const now = options.publishTime ?? new Date().toISOString()
       live = {
         ...staged, isDraft: false,
         lastPublished: options.liveFault === 'old-publication-time' ? '2026-11-01T00:00:00.000Z' : now,
@@ -151,6 +151,27 @@ describe('single Webflow CMS item release', () => {
     expect(requests.filter(request => request.method === 'POST')).toHaveLength(1)
   })
 
+  test('publishes the first live revision when Webflow reports 409 before release', async () => {
+    const { args, requests } = harness({ initiallyAbsent: true, absentStatus: 409 })
+    await expect(publishWebflowItem(args)).resolves.toMatchObject({
+      submission: 'accepted', published: true, served: true, previous: null, current: { itemId },
+    })
+    expect(requests.filter(request => request.method === 'POST')).toHaveLength(1)
+  })
+
+  test('verifies publication using the provider clock when the local clock is ahead', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime('2026-11-14T12:05:00.000Z')
+    const { args, requests } = harness({ publishTime: '2026-11-14T12:00:01.000Z' })
+    const result = publishWebflowItem(args)
+    await vi.runAllTimersAsync()
+
+    await expect(result).resolves.toMatchObject({
+      submission: 'accepted', published: true, served: true, current: { lastPublished: '2026-11-14T12:00:01.000Z' },
+    })
+    expect(requests.filter(request => request.method !== 'GET')).toHaveLength(1)
+  })
+
   test('confirms matching reviewed content when Webflow advances the live update timestamp on publish', async () => {
     const { args, requests } = harness({ advanceLiveUpdated: true })
     const receipt = await publishWebflowItem(args)
@@ -166,12 +187,20 @@ describe('single Webflow CMS item release', () => {
     expect(requests.filter(request => request.method === 'POST')).toHaveLength(1)
   })
 
+  test('leaves an already unpublished item unchanged when the live read returns 409', async () => {
+    const { args, requests } = harness({ initiallyAbsent: true, absentStatus: 409 })
+    await expect(unpublishWebflowItem(args)).resolves.toMatchObject({
+      submission: 'already-absent', unpublished: true, staged: { itemId }, current: null,
+    })
+    expect(requests.every(request => request.method === 'GET')).toBe(true)
+  })
+
   test('removes just the live item and verifies that the staged item is retained', async () => {
-    const { client, args, requests, itemPath } = harness()
+    const { client, args, requests, itemPath } = harness({ absentStatus: 409 })
     await expect(unpublishWebflowItem(args)).resolves.toMatchObject({
       submission: 'accepted', unpublished: true, staged: { itemId, cmsLocaleId, lastUpdated: updated },
     })
-    await expect(client.getLiveItem(collectionId, itemId, cmsLocaleId)).rejects.toMatchObject({ kind: 'not_found' })
+    await expect(client.getLiveItem(collectionId, itemId, cmsLocaleId)).rejects.toMatchObject({ kind: 'conflict' })
     await expect(client.getItem(collectionId, itemId, cmsLocaleId)).resolves.toMatchObject({ id: itemId, fieldData: fieldData(newPath, newBody) })
     expect(requests.filter(request => request.method !== 'GET')).toEqual([{
       method: 'DELETE', path: itemPath + '/live', query: '?cmsLocaleId=' + cmsLocaleId, body: null,

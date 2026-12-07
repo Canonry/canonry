@@ -77,7 +77,7 @@ export async function webflowReadRoutes(app: FastifyInstance, opts: { webflowCon
           webflowStoreCall(() => store.markRead(project.name, credential, new Date().toISOString()))
           // User-authored provider fields can contain arbitrary strings. Remove known credential text.
           const encoded = JSON.stringify(result)
-          const redacted = redactKnownSecrets(encoded, [credential.token])
+          const redacted = redactKnownSecrets(encoded, [credential.token, encodeURIComponent(credential.token)])
           return redacted === encoded ? result : resultSchema.parse(JSON.parse(redacted))
         } catch (error) {
           if (error instanceof WebflowApiError) throw webflowProviderError(error, credential.siteId)
