@@ -293,3 +293,5 @@ UTC day 3 unless the caller supplies one explicit month.
 ### Stored Agent Readiness issue feed
 
 `technical-aeo.ts` exports `siteCrawlIssueEvidenceSchema` for nullable persisted cross-page evidence and the `siteAuditIssuesResponseSchema` / `siteAuditIssuePagesResponseSchema` bounded read DTOs. Null evidence differs from a measured empty list. The shared strict query schema accepts optional runId/cursor and integer limit 1–100; only HTTP/CLI normalize numeric text. Group disposition is a prioritization hint; severity is retained only for independent critical defects. Recommendation scope distinguishes whole-factor guidance from a defect's own guidance. Responses preserve run/date/attempt, crawl completeness, page/cross-page coverage, omission counts and explicit truncation. The API may return fewer than limit to honor its serialized byte budget; consumers follow nextCursor.
+
+Webflow image contracts and size limits live in `src/webflow-assets.ts`. Reuse the shared signature detector in `src/image-bytes.ts`.

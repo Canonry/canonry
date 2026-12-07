@@ -458,6 +458,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'webflow': 'write',
   'webflow.connect': 'write',
   'webflow.status': 'live',
+  'webflow.upload-asset': 'write',
   'webflow.onboard': 'live',
   'webflow.create-item': 'write',
   'webflow.update-item': 'write',

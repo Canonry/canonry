@@ -1220,3 +1220,5 @@ shared `marketRankingRow` projection, including nullable best rival and rank gap
 ### UI telemetry delivery
 
 `POST /telemetry/ui` reserves `accepted:false` for disabled or unsupported collection. Host throttling propagates `QUOTA_EXCEEDED` (429), allowing the browser to recover on a later checkpoint without discarding the visit.
+
+Webflow asset transfer has separate signed S3 and public CDN policies. Pin DNS for each permitted request, refuse upload redirects and bound CDN downloads. Do not let raw storage errors or signed forms reach the API receipt.

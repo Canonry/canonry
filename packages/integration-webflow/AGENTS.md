@@ -23,3 +23,5 @@ This package is the internal client for Webflow Data API v2. See the [Webflow AP
 ## Component reads
 
 Use `readPageComponents` for optional component expansion. It caches definition reads within one page and locale. Distinguish instance overrides from defaults. Preserve coverage when a cycle, limit or missing permission prevents expansion.
+
+Use the API route’s guarded transfer for asset files. The official Webflow client reserves the upload and reads or updates asset metadata, but never sends its bearer to storage or CDN hosts.

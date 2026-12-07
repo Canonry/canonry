@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { isIP } from 'node:net'
 
-import { forbidden, isReadOnlyKey, McpTransportStatuses, HostedMcpStatuses, HostedMcpUnavailableReasons, type McpHealth, type HostedMcpHealth, type McpPluginConnection } from '@canonry/canonry-contracts'
+import { forbidden, isReadOnlyKey, McpTransportStatuses, HostedMcpStatuses, HostedMcpUnavailableReasons, WEBFLOW_MAX_IMAGE_BASE64, type McpHealth, type HostedMcpHealth, type McpPluginConnection } from '@canonry/canonry-contracts'
 import { apiKeys, dashboardSessions, type DatabaseClient } from '@canonry/canonry-db'
 import { hashApiKey, blockedAddressReason, stripIpv6Brackets, MCP_DELEGATED_KEY_MAX_AGE_MS } from '@canonry/canonry-api-routes'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -646,7 +646,9 @@ export function registerMcpHttpRoutes(scope: FastifyInstance, opts: McpHttpOptio
     // POST carries requests, GET opens the optional SSE stream, DELETE ends the
     // session. All three are the same handler over the same segment.
     const run = (request: FastifyRequest, reply: FastifyReply) => handle(request, reply, segment)
-    scope.post(pathname, { config }, run)
+    const bodyLimit = !segment.readOnly && segment.tiers.includes('webflow')
+      ? WEBFLOW_MAX_IMAGE_BASE64 + 64 * 1024 : undefined
+    scope.post(pathname, { config, bodyLimit }, run)
     scope.get(pathname, { config }, run)
     scope.delete(pathname, { config }, run)
   }

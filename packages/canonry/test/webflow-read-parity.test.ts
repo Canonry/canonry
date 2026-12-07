@@ -161,3 +161,42 @@ it('forwards an exact staged revision from CLI and MCP, and surfaces a readback 
   expect(failed.exitCode).toBe(2)
   expect(JSON.parse(failed.stderr)).toMatchObject({ error: { code: 'PROVIDER_ERROR', details: { mismatched: ['summary'] } } })
 })
+
+it('forwards local Base64 image bytes without exposing a local path in CLI or MCP requests', async () => {
+  const { writeFile, mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const directory = await mkdtemp(join(tmpdir(), 'webflow-upload-cli-'))
+  const dataBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+  try {
+    const path = join(directory, 'hero.png')
+    await writeFile(path, Buffer.from(dataBase64, 'base64'))
+    const receipt = { id: '660d907ab9e91e3e9f56385e', libraryAlt: '', libraryAltState: 'empty', format: 'png' }
+    const requests = mockHttp(receipt)
+    const body = { fileName: 'hero.png', dataBase64, alt: '' }
+    const cli = await invokeCli(['webflow', 'upload-asset', PROJECT, '--file', path, '--alt', '', '--format', 'json'])
+    const mcp = await callMcp('canonry_webflow_upload_asset', { project: PROJECT, ...body })
+    expect(cli.exitCode).toBeUndefined()
+    expect(JSON.parse(cli.stdout)).toEqual(receipt)
+    expect(mcp.structuredContent).toEqual(receipt)
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      expect(request.method).toBe('POST')
+      expect(new URL(request.url).pathname).toBe('/canonry/api/v1/projects/shop/webflow/assets/upload')
+      expect(await request.json()).toEqual(body)
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('sends a decorative empty alt in an image-only staged item update', async () => {
+  const assetId = '660d907ab9e91e3e9f56385e'
+  const receipt = { itemId: 'draft', applied: ['hero'], live: false }
+  const requests = mockHttp(receipt)
+  const cli = await invokeCli(['webflow', 'update-item', PROJECT, 'draft', '--expected-updated', observedAt,
+    '--image', 'hero=asset:' + assetId, '--image-alt', 'hero=', '--format', 'json'])
+  expect(cli.exitCode).toBeUndefined()
+  expect(JSON.parse(cli.stdout)).toEqual(receipt)
+  expect(await requests[0]!.json()).toEqual({ expectedUpdated: observedAt, images: [{ slug: 'hero', assetId, alt: '' }] })
+})

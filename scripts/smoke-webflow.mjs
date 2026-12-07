@@ -18,6 +18,7 @@ import { createWebflowClient, WebflowApiError } from '../packages/integration-we
 import { createGuardedFetch } from '../packages/api-routes/src/guarded-fetch.js'
 import { apiKeys, createClient } from '../packages/db/src/index.js'
 import { smokeWebflowDrafts } from './smoke-webflow-drafts.mjs'
+import { smokeWebflowAssets } from './smoke-webflow-assets.mjs'
 import { seedSentimentSmoke } from './sentiment-smoke-seed.js'
 
 const { WEBFLOW_TEST_SITE_ID: siteId, WEBFLOW_TEST_TOKEN: token } = process.env
@@ -66,6 +67,60 @@ async function restart() {
   }
   throw new Error('Isolated server failed readiness')
 }
+const knownUploadCodes = new Set([
+  'VALIDATION_ERROR', 'CLI_USAGE_ERROR', 'CLI_SYSTEM_ERROR', 'CLI_ERROR',
+  'FORBIDDEN', 'AUTH_REQUIRED', 'PROVIDER_AUTH_ERROR', 'PROVIDER_RATE_LIMITED',
+  'PROVIDER_ERROR', 'API_ERROR', 'CONNECTION_ERROR', 'NOT_FOUND',
+  'OPERATION_IN_PROGRESS', 'INTEGRATION_NOT_CONNECTED', 'UNKNOWN_OUTCOME',
+])
+const knownUploadKinds = new Set(['auth', 'scope', 'validation', 'not_found', 'conflict', 'rate_limited', 'unknown_outcome', 'upstream'])
+const uploadFragments = [
+  ['Use a readable JPEG, PNG or WebP file', 'local-file'],
+  ['valid image and filename', 'local-image-validation'],
+  ['properly named JPEG, PNG or WebP', 'server-image-validation'],
+  ['4 MB limit', 'server-size-limit'],
+  ['asset identity', 'metadata-identity'],
+  ['approved asset storage', 'signed-target'],
+  ['storage upload could not be confirmed', 'storage-transport'],
+  ['storage rejected the upload', 'storage-status'],
+  ['read-back did not match', 'asset-readback'],
+  ['could not be downloaded', 'cdn-transport'],
+  ['image MD5', 'byte-verification'],
+  ['requested library alt', 'library-alt-readback'],
+  ['site credential', 'credential-in-input'],
+]
+
+function uploadDiagnostic(stderr, exitCode) {
+  let error
+  for (const line of stderr.split('\n')) {
+    if (!line.startsWith('{')) continue
+    try {
+      const parsed = JSON.parse(line)
+      if (parsed && parsed.error && typeof parsed.error === 'object') error = parsed.error
+    } catch {
+      // Skip non-JSON lines and never print raw child output.
+    }
+  }
+  const details = error?.details
+  const status = value => Number.isInteger(value) && value >= 400 && value <= 599 ? value : null
+  const targetChecks = {}
+  for (const key of ['secureUrl', 'recognizedEndpoint', 'approvedBucket', 'bucketRoot', 'bucketFieldMatches',
+    'hasMetadataKey', 'siteScopedKey', 'objectKeyMatches', 'formWithinLimits', 'secretFree']) {
+    if (typeof details?.targetChecks?.[key] === 'boolean') targetChecks[key] = details.targetChecks[key]
+  }
+  const message = typeof error?.message === 'string' ? error.message : ''
+  return {
+    stage: 'verified staging asset upload',
+    exitCode: [0, 1, 2].includes(exitCode) ? exitCode : null,
+    code: knownUploadCodes.has(error?.code) ? error.code : 'UNCLASSIFIED',
+    kind: knownUploadKinds.has(details?.kind) ? details.kind : null,
+    httpStatus: status(details?.httpStatus),
+    upstreamStatus: status(details?.upstreamStatus),
+    targetChecks,
+    category: uploadFragments.find(([fragment]) => message.includes(fragment))?.[1] ?? 'unclassified',
+  }
+}
+
 function cli(args, source) {
   const r = spawnSync(process.execPath, [join(root, 'bin/canonry.mjs'), ...args, '--format', 'json'], {
     cwd: home, encoding: 'utf8', timeout: 90000, maxBuffer: 8 * 1024 * 1024,
@@ -73,6 +128,9 @@ function cli(args, source) {
     input: source === 'stdin' ? token + '\r\n' : '',
   })
   safe(r.stdout + r.stderr)
+  if (r.status !== 0 && args[0] === 'webflow' && args[1] === 'upload-asset') {
+    console.error('Webflow upload failure', JSON.stringify(uploadDiagnostic(r.stderr ?? '', r.status)))
+  }
   assert.equal(r.status, 0, 'CLI failed for ' + args.slice(0, 2).join(' '))
   return JSON.parse(r.stdout)
 }
@@ -290,7 +348,10 @@ async function exercise() {
   await onboard(stdio, hosted)
   const draftStdio = await mcp('stdio')
   const draftHosted = await mcp('http')
-  if (process.env.WEBFLOW_TEST_ALLOW_DRAFT_WRITES === '1') {
+  if (process.env.WEBFLOW_TEST_ALLOW_ASSET_WRITES) {
+    stage = 'verified staging asset upload'
+    await smokeWebflowAssets({ siteId, token, home, cli, tool, stdio: draftStdio, hosted: draftHosted })
+  } else if (process.env.WEBFLOW_TEST_ALLOW_DRAFT_WRITES === '1') {
     stage = 'staged draft create, preview and revision guard'
     await smokeWebflowDrafts({ siteId, token, base, adminKey: keys.admin, home, cli, tool, stdio: draftStdio, hosted: draftHosted })
   }
@@ -336,7 +397,7 @@ try {
   await exercise()
 } catch (error) {
   // Raw provider, assertion and child-process errors can contain secrets and private site content.
-  console.error('Webflow smoke failed during', stage, error.code ?? error.name, error.stack?.split('\n').find(line => line.includes('smoke-webflow.mjs:'))?.trim())
+  console.error('Webflow smoke failed during', stage, error.code ?? error.name, error.stack?.split('\n').find(line => /smoke-webflow(?:-assets|-drafts)?\.mjs:\d+/u.test(line))?.trim())
   process.exitCode = 1
 } finally {
   try { await stop() } finally { await rm(home, { recursive: true, force: true }) }

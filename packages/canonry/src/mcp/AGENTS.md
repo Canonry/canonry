@@ -215,3 +215,5 @@ Disconnect requires the preview's `expectedImpactRevision`; updates can bind
 `settings.write`. Keep all provider mutations excluded from native Aero. New
 credentials and new endpoints stay in the secure operator setup flow; a reset can
 only restore a connection's built-in endpoint (`reset.baseUrl`).
+
+The Webflow asset upload tool accepts base64 bytes and returns verified public image metadata. Keep signed storage parameters outside tool arguments and responses.

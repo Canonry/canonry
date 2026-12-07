@@ -208,6 +208,8 @@ import type {
   WebflowPagesQuery,
   WebflowPagesDto,
   WebflowStatusDto,
+  WebflowUploadAssetRequest,
+  WebflowUploadedAsset,
   WordpressStatusDto,
   GaConnectResponse,
   GA4PropertiesDto,
@@ -682,6 +684,7 @@ import {
   getApiV1ProjectsByNameWebflowStatus,
   getApiV1ProjectsByNameWebflowOnboard,
   postApiV1ProjectsByNameWebflowConnect,
+  postApiV1ProjectsByNameWebflowAssetsUpload,
   postApiV1ProjectsByNameWebflowOnboard,
   getApiV1ProjectsByNameWebflowAssets,
   getApiV1ProjectsByNameWebflowCollections,
@@ -5220,6 +5223,12 @@ export class ApiClient {
   async getWebflowInventory(project: string, query: WebflowInventoryQuery): Promise<WebflowInventoryDto> {
     return this.invoke<WebflowInventoryDto>(() =>
       getApiV1ProjectsByNameWebflowInventory({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async uploadWebflowAsset(project: string, body: WebflowUploadAssetRequest): Promise<WebflowUploadedAsset> {
+    return this.invoke<WebflowUploadedAsset>(() =>
+      postApiV1ProjectsByNameWebflowAssetsUpload({ client: this.heyClient, path: { name: project }, body }),
     )
   }
 

@@ -723,6 +723,10 @@ Use `--eager` or `CANONRY_MCP_EAGER=1` to register the available stdio catalog a
 
 `--eager` and `--read-only` compose: `canonry-mcp --eager --read-only` registers every read tool eagerly.
 
+### Webflow image assets
+
+With approval, `canonry_webflow_upload_asset` accepts a filename and base64 JPEG, PNG or WebP bytes. It uses the connected site's asset library and returns downloaded MD5 proof and library alt. Asset upload needs `webflow.write` and Webflow asset read/write scopes. Draft create/update tools accept `images` entries with an editable field `slug`, a site-owned `assetId`, and optional placement `alt`. Empty alt remains distinct from missing alt.
+
 ### Read-only scope and toolkits
 
 `--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. So write tools go, and so do four POST previews (`canonry_apply_config_preview`, `canonry_competitors_change_preview`, `canonry_queries_replace_preview`, `canonry_query_tracking_preview`). They stay in the full catalog, and in the `stored-only` one unless the credential itself is read-only: a catalog built for a read-only credential never lists a tool the read-only gate refuses. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.

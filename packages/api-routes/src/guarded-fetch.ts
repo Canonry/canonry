@@ -35,7 +35,12 @@ import {
  * The caller's `signal` also bounds the name lookups, so a slow resolver cannot
  * outlast its timeout.
  */
-export type GuardedFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
+export interface GuardedFetchRequestPolicy {
+  /** Additional origin boundary, checked before DNS for the initial URL and every hop. */
+  allowTarget?: (url: URL) => boolean
+}
+
+export type GuardedFetch = (input: string | URL, init?: RequestInit, policy?: GuardedFetchRequestPolicy) => Promise<Response>
 
 export const GUARDED_FETCH_MAX_REDIRECTS = 5
 
@@ -121,7 +126,7 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
     return agent
   }
 
-  return async (input, init = {}) => {
+  return async (input, init = {}, policy) => {
     // The policy parses the URL, so a malformed one is a refusal like any other.
     let href = String(input)
     let method = (init.method ?? 'GET').toUpperCase()
@@ -138,6 +143,11 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
       // undici honors the signal while it connects and reads, but not while
       // the policy resolves the name, so the lookup races it here.
       signal?.throwIfAborted()
+      if (policy?.allowTarget) {
+        if (!URL.canParse(href) || !policy.allowTarget(new URL(href))) {
+          throw new EgressRefusedError('Request target is outside the allowed origins', redirects > 0)
+        }
+      }
       const check = await untilAborted(resolveTarget(href), signal)
       if (!check.ok) {
         const parsed = URL.canParse(href) ? new URL(href) : null

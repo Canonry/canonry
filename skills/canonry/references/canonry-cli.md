@@ -1180,9 +1180,13 @@ cnry webflow collections <project> [--collection <id-or-slug>]
 cnry webflow items <project> [--collection <id-or-slug>] [--state draft|published|changed|archived] [--reference <ref>] [--source staged|live|both]
 cnry webflow item <project> <item-id> [--collection <id-or-slug>] [--source staged|live|both] [--include references]
 cnry webflow assets <project> [--locale <id>] [--id <id>]
+cnry webflow upload-asset <project> --file <path> [--alt <text>] [--folder <id>]
+cnry webflow update-item <project> <item-id> --expected-updated <iso> --image hero=asset:<id> --image-alt hero="A waterfront warehouse"
 cnry webflow inventory <project> [--section urls|pages|collections|items|assets|locales] [--host <site-host>]
 cnry webflow disconnect <project>           # canonry_webflow_disconnect
 ```
+
+`upload-asset` accepts public JPEG, PNG and WebP images up to 4 MB. It verifies downloaded bytes against the original MD5 and reports library alt, dimensions and available variants. It needs Canonry `webflow.write` and Webflow asset read/write scopes. The MCP equivalent `canonry_webflow_upload_asset` accepts base64 bytes. On create or update, repeat `--image <field>=asset:<id>` for editable Image fields and use `--image-alt <field>=<text>` to set a placement override. Omission uses library alt when available. An empty override is decorative. Check the receipt for a WebP cover warning and keep social preview requirements in mind.
 
 Choose one connect command. The piped example uses a local secret manager. Connect verifies access before saving the token in the server's configuration file. Check the returned site, domain candidates and locales before choosing a public URL. Write permissions stay unverified until an operation uses them successfully. A site can be connected before it has a public domain or a mapped collection. Disconnect removes the local credential for that project. Revoke a compromised token in Webflow too.
 

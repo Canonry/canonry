@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { webflowAltStateSchema, webflowImagePlacementSchema } from './webflow-assets.js'
 
 const id = z.string().min(1).max(128)
 export const webflowResourceIdSchema = id.regex(/^[\w-]+$/)
@@ -119,6 +120,7 @@ const itemSchema = identity.extend({
 export type WebflowItemRow = z.infer<typeof itemSchema>
 const itemDetailSchema = itemSchema.extend({
   fieldData: z.record(z.string(), z.unknown()),
+  imagePlacements: z.array(webflowImagePlacementSchema).optional(),
   references: z.array(z.object({
     path: z.array(z.string()), collectionId: id, itemId: id, name: nullableText, slug: nullableText,
     coverage: z.enum(['complete', 'truncated', 'cycle', 'scope', 'unavailable']),
@@ -132,6 +134,13 @@ const assetSchema = identity.extend({
   altText: nullableText,
   size: z.number().nullable(),
   uploadedAt: nullableText,
+  format: nullableText.optional(),
+  width: z.number().nullable().optional(),
+  height: z.number().nullable().optional(),
+  libraryAltState: webflowAltStateSchema.optional(),
+  variants: z.array(z.object({
+    hostedUrl: z.string(), format: nullableText, width: z.number().nullable(), height: z.number().nullable(),
+  })).optional(),
 })
 export type WebflowAssetRow = z.infer<typeof assetSchema>
 

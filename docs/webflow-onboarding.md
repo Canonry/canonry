@@ -59,3 +59,10 @@ Canonry accepts the Webflow Rich Text elements it can verify on readback:
 - Line breaks and rules, and existing `wf-component` instances with their saved IDs and `wf-prop` values
 
 Webflow’s editor also supports videos, rich media and custom code. The draft converter refuses markup it cannot safely round-trip, including scripts, iframe embeds, unsupported HTML attributes, and Markdown that produces tables or task checkboxes. When changing only another field, omit the body to preserve the existing Rich Text exactly. [Webflow Rich Text elements](https://help.webflow.com/hc/en-us/articles/33961256808467-Rich-text-element-overview) · [Components in Rich Text](https://developers.webflow.com/data/docs/working-with-the-cms/components-in-rich-text)
+
+
+## Image attachments
+
+Upload a public image with `canonry webflow upload-asset`, then pass its ID to draft create or update using `--image hero=asset:<id>`. Pass `--image-alt hero=<text>` for an individual placement. The draft payload uses the existing asset's `fileId` and public `url`, with an optional `alt`. The draft read-back verifies identity and alt. It reports a WebP cover warning without changing the asset or other placements. [Webflow field value reference](https://developers.webflow.com/data/reference/field-types-item-values), [Webflow OpenAPI](https://github.com/webflow/openapi-spec/blob/main/openapi/v2.yml).
+
+Canonry reserves the asset with an MD5, uploads the signed multipart form through the egress guard, and hashes the downloaded public image. The receipt contains the asset ID and verified hash. Signed upload targets and fields stay internal. [Webflow asset upload reference](https://developers.webflow.com/data/reference/assets/assets/create).

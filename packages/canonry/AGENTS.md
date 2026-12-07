@@ -1271,3 +1271,5 @@ entry point has saved reads but reports SEO execution unavailable without a runt
 SEO completion does not trigger Aero or another paid workflow.
 
 Feedback delivery requires a valid positive collector receipt with a non-empty id; HTTP success alone is not confirmation. `src/feedback.ts` preserves the explicit-submission path while telemetry is disabled, omitting the anonymous install id.
+
+Webflow image upload reads a bounded regular local file in the CLI and sends base64 using the public API. MCP receives only bytes. Draft Image attachments use site-owned asset IDs and separate placement alt.

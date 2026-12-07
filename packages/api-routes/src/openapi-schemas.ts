@@ -390,6 +390,8 @@ import {
   webflowDraftReceiptSchema,
   webflowDraftPreviewSchema,
   webflowStatusSchema,
+  webflowUploadAssetRequestSchema,
+  webflowUploadedAssetSchema,
   wordpressStatusDtoSchema,
 } from '@canonry/canonry-contracts'
 
@@ -811,6 +813,8 @@ const SCHEMA_TABLE = {
   WebflowDraftReceipt: webflowDraftReceiptSchema,
   WebflowDraftPreview: webflowDraftPreviewSchema,
   WebflowStatusDto: webflowStatusSchema,
+  WebflowUploadAssetRequest: webflowUploadAssetRequestSchema,
+  WebflowUploadedAsset: webflowUploadedAssetSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
 
   // Shared envelope used by every 4xx/5xx response. Defined locally because

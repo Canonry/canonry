@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { webflowCmsImageAssignmentSchema, webflowImagePlacementSchema } from './webflow-assets.js'
 import { webflowResourceIdSchema } from './webflow-inventory.js'
 
 const title = z.string().min(1).max(256).refine(value => value.trim().length > 0)
@@ -18,6 +19,7 @@ const changes = locale.extend({
   summary: z.string().max(16_384).optional(),
   publishedDate: z.iso.datetime({ offset: true }).optional(),
   fields: fields.optional(),
+  images: z.array(webflowCmsImageAssignmentSchema).max(8).optional(),
 })
 
 export const webflowCreateDraftSchema = changes.extend({
@@ -29,7 +31,7 @@ export type WebflowCreateDraft = z.infer<typeof webflowCreateDraftSchema>
 export const webflowUpdateDraftSchema = changes.extend({
   expectedUpdated: z.iso.datetime({ offset: true }),
 }).refine(input => input.title !== undefined || input.slug !== undefined || input.body !== undefined
-  || input.summary !== undefined || input.publishedDate !== undefined || Boolean(input.fields?.length),
+  || input.summary !== undefined || input.publishedDate !== undefined || Boolean(input.fields?.length) || Boolean(input.images?.length),
 { message: 'Supply at least one field to change.' })
 export type WebflowUpdateDraft = z.infer<typeof webflowUpdateDraftSchema>
 
@@ -48,6 +50,8 @@ export const webflowDraftReceiptSchema = revision.extend({
   live: z.literal(false).describe('The write targeted the staged item. It did not publish anything.'),
   applied: z.array(z.string()),
   mismatched: z.array(z.string()),
+  imagePlacements: z.array(webflowImagePlacementSchema).optional(),
+  warnings: z.array(z.object({ code: z.literal('webp-cover-image'), locator: z.string() })).optional(),
 })
 export type WebflowDraftReceipt = z.infer<typeof webflowDraftReceiptSchema>
 
@@ -61,6 +65,7 @@ export const webflowDraftPreviewSchema = revision.extend({
   headings: z.array(z.object({ level: z.number().int().min(1).max(6), text: z.string() })),
   links: z.array(z.object({ url: z.string(), text: z.string() })),
   images: z.array(z.object({ url: z.string(), alt: z.string().nullable() })),
+  imagePlacements: z.array(webflowImagePlacementSchema).optional(),
   schemaReferences: z.array(z.string()),
   html: z.string(),
 })

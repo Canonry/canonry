@@ -169,6 +169,7 @@ import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSche
 
 import {
   WEBFLOW_WRITE_SCOPE,
+  webflowUploadAssetRequestSchema,
   webflowOnboardOptionsSchema,
   webflowCreateDraftSchema,
   webflowUpdateDraftSchema,
@@ -2907,6 +2908,18 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(true),
     openApiOperations: ['GET /api/v1/projects/{name}/webflow/inventory'],
     handler: (client, { project, ...query }) => client.getWebflowInventory(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_upload_asset',
+    title: 'Upload and verify a Webflow image',
+    description: 'With approval, upload a public JPEG, PNG or WebP image of up to 4 MB. Supply its base64 bytes, not a file path or URL. Requires webflow.write and a site token with assets:write. Returns verified bytes and library alt evidence.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowUploadAssetRequestSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/assets/upload'],
+    handler: (client, { project, ...body }) => client.uploadWebflowAsset(project, body),
   }),
   defineTool({
     name: 'canonry_webflow_disconnect',

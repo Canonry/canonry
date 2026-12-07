@@ -18,15 +18,18 @@ const originalTime = '2026-03-01T01:00:00.000Z'
 const editTime = '2026-03-01T02:00:00.000Z'
 const siteId = 'abcdef0123456789abcdef01'
 const collectionPath = '/v2/collections/blog'
+const imageId = '660d907ab9e91e3e9f56385e'
+const imageUrl = `https://cdn.prod.website-files.com/${siteId}/${imageId}_slide.webp`
 const route = '/api/v1/projects/test/webflow/items'
 const fields = [
   ['title', 'name', 'PlainText'], ['slug', 'slug', 'PlainText'], ['reference', 'canonry-reference', 'PlainText'],
   ['body', 'post-body', 'RichText'], ['summary', 'dek', 'PlainText'], ['seoDescription', 'seo-description', 'PlainText'],
-  ['structuredData', 'schema', 'PlainText'],
+  ['structuredData', 'schema', 'PlainText'], ['coverImage', 'main-image', 'Image'],
 ] as const
 const collection = {
   id: 'blog', displayName: 'Blog', singularName: 'Post', slug: 'blog',
-  fields: fields.map(([, slug, type]) => ({ id: slug + '-id', slug, type, displayName: slug, isRequired: false })),
+  fields: [...fields.map(([, slug, type]) => ({ id: slug + '-id', slug, type, displayName: slug, isRequired: false })),
+    { id: 'tile-image-id', slug: 'tile-image', type: 'Image', displayName: 'Tile', isRequired: false }],
 }
 const request = {
   reference: 'r-1', title: 'A draft', slug: 'a-draft',
@@ -76,6 +79,9 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
       if (path === '/v2/sites/' + siteId) return Response.json({ id: siteId, locales: { primary: { id: 'locale', cmsLocaleId: 'primary' } } })
       if (path === '/v2/sites/' + siteId + '/collections') return Response.json({ collections: [collection] })
       if (path === collectionPath) return Response.json(collection)
+      if (path === '/v2/assets/' + imageId) return Response.json({
+        id: imageId, siteId, contentType: 'image/webp', hostedUrl: imageUrl, originalFileName: 'slide.webp', altText: 'Library default',
+      })
       if (path === collectionPath + '/items') {
         const offset = Number(url.searchParams.get('offset'))
         const limit = Number(url.searchParams.get('limit'))
@@ -182,4 +188,32 @@ describe('mapped Webflow draft workflow', () => {
     expect(preview.html).toContain('&lt;script&gt;')
     expect(preview.html).not.toMatch(/<script|\s(?:href|src)=/)
   })
+})
+
+it('verifies a reused asset with two placement alts and updates one without altering the other', async () => {
+  const { app, writes, items } = await setup()
+  const created = await app.inject({ method: 'POST', url: route, payload: { ...request, images: [
+    { slug: 'main-image', assetId: imageId, alt: 'Cover alt' },
+    { slug: 'tile-image', assetId: imageId, alt: '' },
+  ] } })
+  expect(created.statusCode).toBe(200)
+  expect(writes[0]?.payload.fieldData).toMatchObject({
+    'main-image': { fileId: imageId, url: imageUrl, alt: 'Cover alt' },
+    'tile-image': { fileId: imageId, url: imageUrl, alt: '' },
+  })
+  expect(created.json()).toMatchObject({
+    warnings: [{ code: 'webp-cover-image', locator: 'fieldData/main-image' }],
+    imagePlacements: [
+      { locator: 'fieldData/main-image', assetId: imageId, alt: 'Cover alt', altState: 'text', libraryAlt: 'Library default' },
+      { locator: 'fieldData/tile-image', assetId: imageId, alt: '', altState: 'empty', libraryAlt: 'Library default' },
+    ],
+  })
+  const updated = await app.inject({ method: 'PATCH', url: route + '/draft', payload: {
+    expectedUpdated: originalTime, images: [{ slug: 'main-image', assetId: imageId, alt: 'Revised cover' }],
+  } })
+  expect(updated.statusCode).toBe(200)
+  expect(items[0]?.fieldData).toMatchObject({
+    'main-image': { alt: 'Revised cover' }, 'tile-image': { alt: '' },
+  })
+  expect(provider.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
 })

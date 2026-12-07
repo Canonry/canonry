@@ -3,19 +3,23 @@ import { isDeepStrictEqual } from 'node:util'
 import { and, eq } from 'drizzle-orm'
 import { escapeUTF8 } from 'entities'
 import {
-  conflict, isSensitiveDiagnosticQueryKey, notFound, providerError, redactKnownSecrets, shellQuote, unknownOutcome, validationError,
+  conflict, isSensitiveDiagnosticQueryKey, webflowCmsImageValueSchema, webflowAltState, notFound, providerError, redactKnownSecrets, shellQuote, unknownOutcome, validationError,
   type WebflowCollectionMapping, type WebflowConnectionRecord, type WebflowCreateDraft, type WebflowDraftPreview,
-  type WebflowDraftPreviewQuery, type WebflowDraftReceipt, type WebflowMappingField, type WebflowUpdateDraft,
+  type WebflowCmsImageValue, type WebflowDraftPreviewQuery, type WebflowDraftReceipt, type WebflowMappingField, type WebflowUpdateDraft,
 } from '@canonry/canonry-contracts'
 import { webflowDraftCreateAttempts, type DatabaseClient } from '@canonry/canonry-db'
-import { WebflowApiError, type WebflowClient, type WebflowItem } from '@canonry/canonry-integration-webflow'
+import { WebflowApiError, type WebflowAsset, type WebflowClient, type WebflowItem } from '@canonry/canonry-integration-webflow'
 import { convertWebflowDraftBody, equivalentWebflowRichText, projectDraftRichText } from './webflow-draft-rich-text.js'
 import { webflowContext } from './webflow-evidence.js'
+import { webflowHostedAssetUrl } from './webflow-asset-upload.js'
 
 type Scope = Awaited<ReturnType<typeof getWebflowDraftScope>>
-type Change = Pick<WebflowUpdateDraft, 'title' | 'slug' | 'body' | 'summary' | 'publishedDate' | 'fields'>
+type Change = Pick<WebflowUpdateDraft, 'title' | 'slug' | 'body' | 'summary' | 'publishedDate' | 'fields' | 'images'>
 type FieldValue = NonNullable<WebflowCreateDraft['fields']>[number]['value']
-type WriteField = { label: string; slug: string; type: string; value: FieldValue }
+type WriteField = {
+  label: string; slug: string; type: string; value: FieldValue | WebflowCmsImageValue
+  asset?: { libraryAlt: string | null; coverWebp: boolean }
+}
 type WriteContext = {
   db: DatabaseClient
   client: WebflowClient
@@ -54,7 +58,7 @@ export async function getWebflowDraftScope(client: WebflowClient, connection: We
   const collection = await client.getCollection(mapping.collectionId)
   if (collection.id !== mapping.collectionId) throw new WebflowApiError('upstream')
   return {
-    client, site, mapping, collection, cmsLocaleId,
+    client, site, mapping, collection, cmsLocaleId, token: connection.token,
     requestLocale: secondaryLocaleId ? cmsLocaleId ?? undefined : undefined,
     destination: JSON.stringify([connection.siteId.toLowerCase(), mapping.collectionId, cmsLocaleId]),
   }
@@ -90,7 +94,7 @@ function customValue(type: string, value: FieldValue): FieldValue {
   throw validationError('The custom value does not match a supported Webflow field type.', { type })
 }
 
-function fieldsToWrite(scope: Scope, input: Change, reference?: string): WriteField[] {
+async function fieldsToWrite(scope: Scope, input: Change, reference?: string): Promise<WriteField[]> {
   const entries = new Map<string, WriteField>()
   const add = (label: string, target: { slug: string; type: string }, value: FieldValue) => {
     if (entries.has(target.slug)) throw validationError('Supply each Webflow field once.', { field: label })
@@ -116,6 +120,34 @@ function fieldsToWrite(scope: Scope, input: Change, reference?: string): WriteFi
       throw validationError('The mapped structured data field requires a validated JSON-LD operation.')
     }
     add(entry.slug, { slug: entry.slug, type: field.type }, customValue(field.type, entry.value))
+  }
+  const assets = new Map<string, WebflowAsset>()
+  for (const image of input.images ?? []) {
+    const field = scope.collection.fields.find(field => field.slug === image.slug)
+    if (!field || field.isEditable === false || field.type !== 'Image' || entries.has(image.slug)
+      || ['__proto__', 'constructor', 'prototype'].includes(image.slug)) {
+      throw validationError('Use each editable Webflow Image field once.', { field: image.slug })
+    }
+    let asset = assets.get(image.assetId)
+    if (!asset) {
+      asset = await scope.client.getAsset(image.assetId)
+      assets.set(image.assetId, asset)
+    }
+    const url = webflowHostedAssetUrl(asset.hostedUrl, scope.site.id)
+    if (asset.id !== image.assetId || asset.siteId !== scope.site.id || !url || !/^image\/(?:png|jpeg|webp)$/u.test(asset.contentType ?? '')
+      || redactKnownSecrets(url.href, [scope.token, encodeURIComponent(scope.token)]) !== url.href) {
+      throw validationError('Choose a JPEG, PNG or WebP asset from the connected Webflow site.', { field: image.slug })
+    }
+    const libraryAlt = asset.altText ?? null
+    const alt = image.alt ?? libraryAlt ?? undefined
+    if (alt !== undefined && redactKnownSecrets(alt, [scope.token]) !== alt) {
+      throw validationError('Image alt text must not contain the site credential.', { field: image.slug })
+    }
+    entries.set(image.slug, {
+      label: image.slug, slug: image.slug, type: field.type,
+      value: { fileId: asset.id, url: url.href, ...(alt !== undefined ? { alt } : {}) },
+      asset: { libraryAlt, coverWebp: scope.mapping.fields.coverImage?.slug === image.slug && asset.contentType === 'image/webp' },
+    })
   }
   return [...entries.values()]
 }
@@ -153,11 +185,29 @@ function createRecovery(context: WriteContext, desired: WebflowCreateDraft) {
 }
 
 function equalValue(field: WriteField, actual: unknown): boolean {
+  if (field.asset) {
+    const expected = webflowCmsImageValueSchema.parse(field.value)
+    const observed = webflowCmsImageValueSchema.safeParse(actual)
+    return observed.success && observed.data.fileId === expected.fileId
+      && (observed.data.alt ?? null) === (expected.alt ?? null)
+  }
   if (field.type === 'RichText' && typeof field.value === 'string') return equivalentWebflowRichText(field.value, actual)
   if (field.type === 'DateTime' && typeof field.value === 'string' && typeof actual === 'string') {
     return Date.parse(field.value) === Date.parse(actual)
   }
   return isDeepStrictEqual(field.value, actual)
+}
+
+function imagePlacements(scope: Scope, item: WebflowItem) {
+  return scope.collection.fields.flatMap(field => {
+    if (field.type !== 'Image' || !field.slug) return []
+    const value = webflowCmsImageValueSchema.safeParse(item.fieldData[field.slug])
+    if (!value.success || redactKnownSecrets(value.data.fileId, [scope.token]) !== value.data.fileId) return []
+    const alt = value.data.alt == null ? null : redactKnownSecrets(value.data.alt, [scope.token])
+    const candidate = webflowHostedAssetUrl(value.data.url, scope.site.id)
+    const url = candidate && redactKnownSecrets(candidate.href, [scope.token, encodeURIComponent(scope.token)]) === candidate.href ? candidate.href : null
+    return [{ locator: 'fieldData/' + field.slug, assetId: value.data.fileId, url, alt, altState: webflowAltState(alt) }]
+  })
 }
 
 function receipt(scope: Scope, item: WebflowItem, adopted: boolean, fields: WriteField[] = []): WebflowDraftReceipt {
@@ -168,7 +218,16 @@ function receipt(scope: Scope, item: WebflowItem, adopted: boolean, fields: Writ
     target.push(field.label)
   }
   if (!adopted && item.isDraft !== true) mismatched.push('isDraft')
+  const placements = imagePlacements(scope, item)
+  const imageEvidence = placements.map(placement => {
+    const asset = fields.find(field => 'fieldData/' + field.slug === placement.locator)?.asset
+    return asset ? { ...placement, libraryAlt: asset.libraryAlt, libraryAltState: webflowAltState(asset.libraryAlt) } : placement
+  })
+  const warnings = fields.filter(field => field.asset?.coverWebp)
+    .map(field => ({ code: 'webp-cover-image' as const, locator: 'fieldData/' + field.slug }))
   const output = {
+    ...(imageEvidence.length ? { imagePlacements: imageEvidence } : {}),
+    ...(warnings.length ? { warnings } : {}),
     itemId: item.id, collectionId: scope.collection.id, cmsLocaleId: item.cmsLocaleId ?? scope.cmsLocaleId,
     lastUpdated: item.lastUpdated, reference: referenceFor(scope, item), adopted, live: false as const,
     applied, mismatched,
@@ -202,7 +261,8 @@ export async function createWebflowDraft(context: WriteContext, input: WebflowCr
     }
     if (rows.some(row => row.fieldData.slug === input.slug)) throw conflict('The slug already belongs to a staged item with another reference.')
     if (existing) throw createRecovery(context, input)
-    const fields = fieldsToWrite(scope, input, input.reference)
+    const fields = await fieldsToWrite(scope, input, input.reference)
+    context.assertCurrent()
     const fieldData = Object.fromEntries(fields.map(row => [row.slug, row.value]))
     if (typeof fieldData.name !== 'string' || typeof fieldData.slug !== 'string') {
       throw validationError('Map the title and slug to Webflow’s built-in name and slug fields before creating drafts.')
@@ -237,7 +297,7 @@ export async function createWebflowDraft(context: WriteContext, input: WebflowCr
 export async function updateWebflowDraft(context: WriteContext, id: string, input: WebflowUpdateDraft): Promise<WebflowDraftReceipt> {
   const scope = await getWebflowDraftScope(context.client, context.connection, input.localeId)
   return withWebflowDraftLock(scope.destination, async () => {
-    const fields = fieldsToWrite(scope, input)
+    const fields = await fieldsToWrite(scope, input)
     const prior = await readStagedWebflowItem(scope, id)
     context.assertCurrent()
     if (prior.isArchived || prior.lastUpdated !== input.expectedUpdated) throw conflict('The Webflow staged revision changed or is archived. Preview it again.', {
@@ -327,6 +387,11 @@ export async function previewWebflowDraft(context: Pick<WriteContext, 'client' |
     lastUpdated: staged.lastUpdated, liveLastUpdated: live?.lastUpdated ?? null, comparison, changedFields,
     title: title ? { field: safe(title.field), value: safe(title.value) } : null,
     description: description ? { field: safe(description.field), value: safe(description.value) } : null,
-    ...richText, schemaReferences: schemaReferences(stagedText(staged, fields, ['structuredData'])?.value, token), html,
+    ...richText,
+    imagePlacements: [...imagePlacements(scope, staged), ...richText.images.map((image, index) => ({
+      locator: 'fieldData/' + (body?.field ?? 'body') + '/images/' + index,
+      assetId: null, url: image.url, alt: image.alt, altState: webflowAltState(image.alt),
+    }))],
+    schemaReferences: schemaReferences(stagedText(staged, fields, ['structuredData'])?.value, token), html,
   }
 }

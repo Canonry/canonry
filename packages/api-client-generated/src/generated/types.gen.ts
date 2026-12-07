@@ -20761,6 +20761,16 @@ export type WebflowAssetsDto = {
         altText: string | null;
         size: number | null;
         uploadedAt: string | null;
+        format?: string | null;
+        width?: number | null;
+        height?: number | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
+        variants?: Array<{
+            hostedUrl: string;
+            format: string | null;
+            width: number | null;
+            height: number | null;
+        }>;
     }>;
 };
 
@@ -20910,6 +20920,16 @@ export type WebflowInventoryDto = {
         altText: string | null;
         size: number | null;
         uploadedAt: string | null;
+        format?: string | null;
+        width?: number | null;
+        height?: number | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
+        variants?: Array<{
+            hostedUrl: string;
+            format: string | null;
+            width: number | null;
+            height: number | null;
+        }>;
     } | {
         localeId: string | null;
         cmsLocaleId: string | null;
@@ -20977,6 +20997,15 @@ export type WebflowItemDetailDto = {
         fieldData: {
             [key: string]: unknown;
         };
+        imagePlacements?: Array<{
+            locator: string;
+            assetId: string | null;
+            url: string | null;
+            alt: string | null;
+            altState: 'missing' | 'empty' | 'text';
+            libraryAlt?: string | null;
+            libraryAltState?: 'missing' | 'empty' | 'text';
+        }>;
         references: Array<{
             path: Array<string>;
             collectionId: string;
@@ -21005,6 +21034,15 @@ export type WebflowItemDetailDto = {
         fieldData: {
             [key: string]: unknown;
         };
+        imagePlacements?: Array<{
+            locator: string;
+            assetId: string | null;
+            url: string | null;
+            alt: string | null;
+            altState: 'missing' | 'empty' | 'text';
+            libraryAlt?: string | null;
+            libraryAltState?: 'missing' | 'empty' | 'text';
+        }>;
         references: Array<{
             path: Array<string>;
             collectionId: string;
@@ -21373,6 +21411,11 @@ export type WebflowCreateDraft = {
         slug: string;
         value: string | number | boolean | null | Array<string>;
     }>;
+    images?: Array<{
+        slug: string;
+        assetId: string;
+        alt?: string;
+    }>;
     reference: string;
 };
 
@@ -21390,6 +21433,11 @@ export type WebflowUpdateDraft = {
         slug: string;
         value: string | number | boolean | null | Array<string>;
     }>;
+    images?: Array<{
+        slug: string;
+        assetId: string;
+        alt?: string;
+    }>;
     expectedUpdated: string;
 };
 
@@ -21406,6 +21454,19 @@ export type WebflowDraftReceipt = {
     live: false;
     applied: Array<string>;
     mismatched: Array<string>;
+    imagePlacements?: Array<{
+        locator: string;
+        assetId: string | null;
+        url: string | null;
+        alt: string | null;
+        altState: 'missing' | 'empty' | 'text';
+        libraryAlt?: string | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
+    }>;
+    warnings?: Array<{
+        code: 'webp-cover-image';
+        locator: string;
+    }>;
 };
 
 export type WebflowDraftPreview = {
@@ -21435,6 +21496,15 @@ export type WebflowDraftPreview = {
     images: Array<{
         url: string;
         alt: string | null;
+    }>;
+    imagePlacements?: Array<{
+        locator: string;
+        assetId: string | null;
+        url: string | null;
+        alt: string | null;
+        altState: 'missing' | 'empty' | 'text';
+        libraryAlt?: string | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
     }>;
     schemaReferences: Array<string>;
     html: string;
@@ -21504,6 +21574,36 @@ export type WebflowStatusDto = {
         resource: 'collections';
         requiredScope: 'cms:read';
     };
+};
+
+export type WebflowUploadAssetRequest = {
+    fileName: string;
+    dataBase64: string;
+    alt?: string;
+    folderId?: string;
+};
+
+export type WebflowUploadedAsset = {
+    id: string;
+    siteId: string;
+    fileName: string;
+    hostedUrl: string;
+    format: 'png' | 'jpeg' | 'webp';
+    mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+    size: number;
+    width: number;
+    height: number;
+    libraryAlt: string | null;
+    libraryAltState: 'missing' | 'empty' | 'text';
+    variants: Array<{
+        hostedUrl: string;
+        format: string | null;
+        width: number | null;
+        height: number | null;
+    }>;
+    folderId: string | null;
+    md5: string;
+    verifiedAt: string;
 };
 
 export type WordpressStatusDto = {
@@ -37171,6 +37271,48 @@ export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses = {
 };
 
 export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses];
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadData = {
+    body: WebflowUploadAssetRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/assets/upload';
+};
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadErrors = {
+    /**
+     * Invalid image, filename, or upload options.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The Canonry caller or Webflow site token lacks the required scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The connection changed or an upload is already active.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow or storage failed, or downloaded bytes did not match.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadError = PostApiV1ProjectsByNameWebflowAssetsUploadErrors[keyof PostApiV1ProjectsByNameWebflowAssetsUploadErrors];
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadResponses = {
+    /**
+     * Verified public asset with its library alt, metadata, and content hash.
+     */
+    200: WebflowUploadedAsset;
+};
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadResponse = PostApiV1ProjectsByNameWebflowAssetsUploadResponses[keyof PostApiV1ProjectsByNameWebflowAssetsUploadResponses];
 
 export type GetApiV1ProjectsByNameWebflowAssetsData = {
     body?: never;
