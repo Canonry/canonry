@@ -175,6 +175,19 @@ describe('mapped Webflow draft workflow', () => {
     } } }])
   })
 
+  it('keeps an adopted reference fenced when Webflow temporarily omits its item from inventory', async () => {
+    const adoptedItem = item({ name: 'A draft', slug: 'a-draft', 'canonry-reference': request.reference })
+    const { app, items, writes } = await setup([adoptedItem])
+    const create = () => app.inject({ method: 'POST', url: route, payload: request })
+
+    expect((await create()).json()).toMatchObject({ itemId: adoptedItem.id, adopted: true })
+    items.splice(0)
+    const response = await create()
+    expect(response.statusCode).toBe(502)
+    expect(response.json()).toMatchObject({ error: { code: 'UNKNOWN_OUTCOME' } })
+    expect(writes).toEqual([])
+  })
+
   it('refuses conflicting slugs and unsupported body elements before sending writes', async () => {
     const { app, writes } = await setup([item({ name: 'Other', slug: 'taken' })])
     const conflict = await app.inject({ method: 'POST', url: route, payload: { ...request, slug: 'taken' } })

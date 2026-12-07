@@ -122,6 +122,7 @@ async function readPages<T>(
     const limit = Math.min(PAGE_SIZE, cap - rows.length)
     const { entries, pagination } = await read({ offset: cursor, limit })
     if (pagination.offset !== cursor) throw new WebflowApiError('upstream')
+    if (pageIndex > 0 && pagination.total !== total) throw new WebflowApiError('conflict')
     total = pagination.total
 
     const chunk = entries.slice(0, limit)
@@ -169,6 +170,11 @@ export function createWebflowClient(connection: WebflowConnection) {
       })
     } catch {
       throw new WebflowApiError(unconfirmed)
+    }
+    if (method !== 'GET' && (response.status >= 500 || response.status === 408
+      || (response.status >= 300 && response.status < 400))) {
+      await response.body?.cancel().catch(() => {})
+      throw new WebflowApiError('unknown_outcome', response.status)
     }
     if (!response.ok) throw await responseError(response)
 

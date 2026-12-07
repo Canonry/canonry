@@ -62,6 +62,23 @@ describe('Webflow JSON-LD publication evidence', () => {
     expect(compareWebflowSchema(stale, wanted, blocks(wanted), true).stagedMatchesLive).toBe(false)
   })
 
+  it('detects changed graph relationships even when the same entities and titles appear on the page', () => {
+    const document = (mainEntity: string) => JSON.stringify({
+      '@context': 'https://schema.org',
+      '@graph': [
+        { '@id': '#page', '@type': 'WebPage', name: 'Release', mainEntity: { '@id': mainEntity } },
+        { '@id': '#primary', '@type': 'Product', name: 'First product' },
+        { '@id': '#other', '@type': 'Product', name: 'Second product' },
+      ],
+    })
+    const live = document('#primary')
+    const stale = document('#other')
+    const report = compareWebflowSchema(stale, live, blocks(stale), true)
+    expect(report).toMatchObject({ state: 'stale', stagedMatchesLive: false, differences: [{
+      field: 'reference', pointer: '/@graph/0/mainEntity',
+    }] })
+  })
+
   it('requires complete public HTML and a configured live field to infer a missing embed', () => {
     const raw = graph('Live')
     expect(compareWebflowSchema(raw, raw, [], true).templateEmbedMissing).toBe(true)

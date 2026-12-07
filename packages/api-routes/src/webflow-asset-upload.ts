@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
-  inspectWebflowImage, providerError, redactKnownSecrets, validationError, webflowAltState,
+  inspectWebflowImage, providerError, redactKnownSecrets, unknownOutcome, validationError, webflowAltState,
   WEBFLOW_MAX_IMAGE_BASE64, WEBFLOW_MAX_IMAGE_BYTES, type WebflowUploadAssetRequest, type WebflowUploadedAsset,
 } from '@canonry/canonry-contracts'
 import type { WebflowAsset, WebflowAssetUpload, WebflowClient } from '@canonry/canonry-integration-webflow'
@@ -91,7 +91,7 @@ function signedTarget(receipt: WebflowAssetUpload, siteId: string, token: string
     recognizedEndpoint: storage !== null,
     approvedBucket: storage !== null && buckets.has(storage.bucket),
     bucketRoot: storage?.key === null,
-    bucketFieldMatches: bucket === undefined || bucket === storage?.bucket,
+    bucketFieldMatches: !Object.hasOwn(receipt.uploadDetails, 'bucket') || bucket === storage?.bucket,
     hasMetadataKey: Boolean(key),
     siteScopedKey: Boolean(key && siteKey(key, siteId) && validAssetPath(key)),
     objectKeyMatches: storage !== null && (storage.key === null || storage.key === key),
@@ -171,17 +171,20 @@ export async function uploadWebflowImage(args: {
   form.append('file', new Blob([new Uint8Array(bytes)], { type: image.mimeType }), input.fileName)
 
   assertCurrent()
-  let uploaded: boolean
+  let storageStatus: number
   try {
     const response = await transfer(target, {
       method: 'POST', body: form, redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(20_000),
     }, { allowTarget: url => url.href === target.href })
-    uploaded = response.ok
+    storageStatus = response.status
     await response.body?.cancel().catch(() => {})
   } catch {
-    throw fail(assetId, 'The Webflow asset storage upload could not be confirmed.')
+    throw unknownOutcome('Webflow did not confirm the storage upload. Check the asset before uploading again.', { assetId })
   }
-  if (!uploaded) throw fail(assetId, 'Webflow asset storage rejected the upload.')
+  if (storageStatus >= 500 || storageStatus === 408 || (storageStatus >= 300 && storageStatus < 400)) {
+    throw unknownOutcome('Webflow did not confirm the storage upload. Check the asset before uploading again.', { assetId })
+  }
+  if (storageStatus < 200 || storageStatus >= 300) throw fail(assetId, 'Webflow asset storage rejected the upload.')
 
   const confirm = (asset: WebflowAsset): URL => {
     const hostedUrl = webflowHostedAssetUrl(asset.hostedUrl, siteId)

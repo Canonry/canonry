@@ -61,6 +61,10 @@ function indexPublished(rows: PublicEntity[]) {
   }
 }
 
+function entityReferences(entity: Entity) {
+  return new Map(entity.references.map(reference => [reference.pointer.slice(entity.pointer.length), reference.entityId]))
+}
+
 export function compareWebflowSchema(stagedText: unknown, liveText: unknown, blocks: WebflowPublicSchemaBlock[], complete: boolean) {
   const staged = observedGraph(stagedText, 'staged')
   const live = observedGraph(liveText, 'live')
@@ -92,7 +96,10 @@ export function compareWebflowSchema(stagedText: unknown, liveText: unknown, blo
       differences.push({ field: 'entity', pointer: expected.pointer, blockId: live.id, expected: expected.entityId, observed: null })
     } else {
       const first = candidates[0]!.entity
-      if (candidates.some(row => !isDeepStrictEqual(first.factHashes, row.entity.factHashes))) conflict = true
+      const firstReferences = entityReferences(first)
+      if (candidates.some(({ entity }) => !isDeepStrictEqual(first.factHashes, entity.factHashes)
+        || !isDeepStrictEqual(firstReferences, entityReferences(entity)))) conflict = true
+      const wantedReferences = entityReferences(expected)
       for (const { entity, blockId } of candidates) {
         const wanted = expected.factHashes ?? {}
         const seen = entity.factHashes ?? {}
@@ -101,6 +108,20 @@ export function compareWebflowSchema(stagedText: unknown, liveText: unknown, blo
           if (differences.length >= maxDifferences) return result('unavailable')
           differences.push({
             field, blockId, pointer: entity.pointer, expected: wanted[field] ?? null, observed: seen[field] ?? null,
+          })
+        }
+        const seenReferences = entityReferences(entity)
+        for (const path of new Set([...wantedReferences.keys(), ...seenReferences.keys()])) {
+          const wantedId = wantedReferences.get(path)
+          const seenId = seenReferences.get(path)
+          if (wantedId === seenId) continue
+          const field = path.split('/')[1]?.replaceAll('~1', '/').replaceAll('~0', '~')
+          if (field && wanted[field] !== seen[field]) continue
+          if (differences.length >= maxDifferences) return result('unavailable')
+          differences.push({
+            field: 'reference', blockId, pointer: entity.pointer + path,
+            expected: wantedId === undefined ? null : webflowRevision([wantedId]),
+            observed: seenId === undefined ? null : webflowRevision([seenId]),
           })
         }
       }

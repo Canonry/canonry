@@ -80,8 +80,9 @@ export async function readWebflowSeoPage(
   const html = wantsPublic && url ? await readWebflowPublicHtml({ url, allowedHosts: [new URL(url).hostname] }) : null
   const crawl = url ? webflowCrawlEvidence(db, projectId, url) : null
   const canonicalIssues = brokenCanonicals(db, projectId, html)
+  const { observedAt: _publicObservedAt, ...publicRevision } = html?.transport ?? {}
   const revision = webflowRevision([record.identity, meta.revision, page?.page, page?.components, item?.staged,
-    item?.live, item?.collection, html?.transport.contentHash, html?.transport.status, html?.metadata, crawl, canonicalIssues])
+    item?.live, item?.collection, publicRevision, html?.metadata, crawl, canonicalIssues])
   const selected = (section: WebflowSeoSection) => include.has(section) || include.has('public') && section !== 'source' && section !== 'crawl'
   const lengths = {
     source: page ? page.nodes.length : 1,

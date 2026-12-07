@@ -293,6 +293,13 @@ describe('Webflow Data API client', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
+  test.each([408, 500, 502, 504])('reports an ambiguous metadata write after HTTP %i without replay', async status => {
+    const { client, fetchImpl } = setup(async () => Response.json({ code: 'missing_scopes', message: TOKEN }, { status }))
+
+    await expectSafeError(client.updatePageSettings('page', { seo: { title: 'Revised' } }), 'unknown_outcome')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   test('treats an unreadable create receipt as ambiguous and does not repeat the write', async () => {
     const { client, fetchImpl } = setup(async () => new Response(TOKEN, { status: 200 }))
 
@@ -346,6 +353,15 @@ describe('Webflow Data API client', () => {
     })
     expect(fetchImpl.mock.calls.map(([input]) => Number(new URL(input).searchParams.get('offset')))).toEqual(offsets)
     expect(Number(new URL(fetchImpl.mock.calls.at(-1)![0]).searchParams.get('limit'))).toBe(lastLimit)
+  })
+
+  test('refuses to report a complete CMS inventory when provider membership shrinks between pages', async () => {
+    const rows = Array.from({ length: 100 }, (_, index) => ({ ...fixture.item, id: String(index) }))
+    const { client } = setup(async input => {
+      const offset = Number(new URL(input).searchParams.get('offset'))
+      return Response.json({ items: offset === 0 ? rows : [], pagination: { offset, limit: 100, total: offset === 0 ? 110 : 100 } })
+    })
+    await expect(client.listItems('collection')).rejects.toMatchObject({ kind: 'conflict' })
   })
 
   test('flags an empty page before the reported total as incomplete and stops', async () => {

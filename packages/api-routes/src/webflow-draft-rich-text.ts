@@ -1,4 +1,4 @@
-import { isSensitiveDiagnosticQueryKey, providerError, redactKnownSecrets, validationError, type WebflowCreateDraft } from '@canonry/canonry-contracts'
+import { hasPrivateWebflowUrlFields, providerError, redactKnownSecrets, validationError, type WebflowCreateDraft } from '@canonry/canonry-contracts'
 import { escapeUTF8 } from 'entities'
 import { DomUtils, parseDocument, Parser } from 'htmlparser2'
 import { micromark } from 'micromark'
@@ -23,8 +23,8 @@ const layoutStyle = /^(?:(?:max-width|width):\s*\d+(?:\.\d+)?(?:px|%);?\s*)+$/
 function permittedUrl(value: string, allowLink = false): boolean {
   if (!value || /[\\\p{Cc}]/u.test(value) || value.startsWith('//')) return false
   const url = URL.parse(value, 'https://review.invalid')
-  if (!url || url.username || url.password || !['https:', 'http:', ...(allowLink ? ['mailto:', 'tel:'] : [])].includes(url.protocol)) return false
-  return !Array.from(url.searchParams.keys()).some(key => isSensitiveDiagnosticQueryKey(key) || /^(?:x-amz-|x-goog-|sig(?:nature)?$)/i.test(key))
+  if (!url || !['https:', 'http:', ...(allowLink ? ['mailto:', 'tel:'] : [])].includes(url.protocol)) return false
+  return !hasPrivateWebflowUrlFields(url)
 }
 
 export function convertWebflowDraftBody(body: WebflowCreateDraft['body']): string {

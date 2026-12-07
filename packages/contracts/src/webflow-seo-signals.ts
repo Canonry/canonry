@@ -9,13 +9,20 @@ import { stripTrackingUrlQuery } from './url-normalize.js'
 
 const signedParameter = /^(?:auth|sig(?:nature)?|policy|key-pair-id|awsaccesskeyid|x-amz-.+|x-goog-.+|preview_nonce)$/i
 
+export function isPrivateWebflowUrlKey(key: string): boolean {
+  return signedParameter.test(key) || isSensitiveDiagnosticQueryKey(key)
+}
+
+export function hasPrivateWebflowUrlFields(url: URL): boolean {
+  return Boolean(url.username || url.password || [...url.searchParams.keys()].some(isPrivateWebflowUrlKey))
+}
+
 /** Canonical join key for public URL evidence. Aliases and other hosts remain distinct. */
 export function webflowSeoUrlKey(input: string | null | undefined): string | null {
   if (!input) return null
   try {
     const url = new URL(input)
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password
-      || [...url.searchParams.keys()].some(key => signedParameter.test(key) || isSensitiveDiagnosticQueryKey(key))) return null
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || hasPrivateWebflowUrlFields(url)) return null
     return url.origin + url.pathname + stripTrackingUrlQuery(url)
   } catch {
     return null

@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
-import type { WebflowPublicHtmlDto, WebflowPublicMetadata, WebflowPublicSchemaBlock, WebflowPublicSchemaEntity } from '@canonry/canonry-contracts'
+import {
+  hasPrivateWebflowUrlFields,
+  type WebflowPublicHtmlDto, type WebflowPublicMetadata, type WebflowPublicSchemaBlock, type WebflowPublicSchemaEntity,
+} from '@canonry/canonry-contracts'
 import { defaultTreeAdapter as tree, parse, type DefaultTreeAdapterTypes } from 'parse5'
 
 type HtmlNode = DefaultTreeAdapterTypes.Node
@@ -42,7 +45,7 @@ function compactText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim()
 }
 
-function textOf(root: HtmlNode): string {
+function textOf(root: HtmlNode, includeImageAlt = false): string {
   const pending = [root]
   const parts: string[] = []
   while (pending.length > 0) {
@@ -52,11 +55,33 @@ function textOf(root: HtmlNode): string {
       continue
     }
     if (node !== root && tree.isElementNode(node) && skippedText.has(node.tagName)) continue
-    if (tree.isElementNode(node) && node.tagName === 'br') parts.push(' ')
+    if (tree.isElementNode(node)) {
+      if (node.tagName === 'br') parts.push(' ')
+      const alt = includeImageAlt && node.tagName === 'img' ? attr(node, 'alt') : null
+      if (alt) parts.push(' ' + alt + ' ')
+    }
     const nested = children(node)
     for (let index = nested.length - 1; index >= 0; index--) pending.push(nested[index]!)
   }
   return parts.join('')
+}
+
+function excludedFromProse(node: Element) {
+  return skippedText.has(node.tagName) || nonMainContent.has(node.tagName) || attr(node, 'hidden') !== null
+}
+
+function proseRoot(body: Element | undefined): Element | undefined {
+  if (!body || excludedFromProse(body)) return undefined
+  const pending: HtmlNode[] = [body]
+  let article: Element | undefined
+  while (pending.length) {
+    const node = pending.pop()!
+    if (!tree.isElementNode(node) || excludedFromProse(node)) continue
+    if (node.tagName === 'main') return node
+    if (node.tagName === 'article') article ??= node
+    for (let index = node.childNodes.length - 1; index >= 0; index--) pending.push(node.childNodes[index]!)
+  }
+  return article ?? body
 }
 
 function* prose(root: Element): Generator<{ text: string; location: LocationEvidence }> {
@@ -72,7 +97,7 @@ function* prose(root: Element): Generator<{ text: string; location: LocationEvid
       continue
     }
     if (!tree.isElementNode(node)) continue
-    if (node !== root && (skippedText.has(node.tagName) || nonMainContent.has(node.tagName) || attr(node, 'hidden') !== null)) continue
+    if (node !== root && excludedFromProse(node)) continue
     if (proseBlocks.has(node.tagName)) {
       const text = compactText(parts.join(''))
       for (let index = 0; index < text.length; index += excerptLimit) {
@@ -99,8 +124,13 @@ function urlOf(value: string | null, base: URL): URL | null {
   return URL.parse(value, base)
 }
 
+function safeAuthoredUrl(value: string | null, base: URL): string | null {
+  const url = urlOf(value, base)
+  return url && hasPrivateWebflowUrlFields(url) ? null : value
+}
+
 function httpUrl(url: URL | null): string | null {
-  return url && (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password ? url.href : null
+  return url && (url.protocol === 'https:' || url.protocol === 'http:') && !hasPrivateWebflowUrlFields(url) ? url.href : null
 }
 
 function dimension(value: string | null): number | null {
@@ -147,6 +177,8 @@ function factHashes(record: Record<string, unknown>, spend: (size: number) => vo
   return hashes
 }
 
+const schemaBase = new URL('https://schema.invalid/')
+
 export function schemaEntities(parsed: object): Pick<WebflowPublicSchemaBlock, 'entities' | 'state' | 'error'> {
   type Work = { value: unknown; pointer: string; depth: number; parent?: WebflowPublicSchemaEntity }
   const pending: Work[] = [{ value: parsed, pointer: '', depth: 0 }]
@@ -183,11 +215,15 @@ export function schemaEntities(parsed: object): Pick<WebflowPublicSchemaBlock, '
     const record = value as Record<string, unknown>
     const entityId = typeof record['@id'] === 'string' ? record['@id'] : null
     const types = stringList(record['@type'])
+    if ([entityId, ...types].some(id => id && /[?@]/u.test(id) && safeAuthoredUrl(id, schemaBase) === null)) {
+      return { entities: [], state: 'truncated', error: 'Private URL omitted from structured data.' }
+    }
     if (entityId !== null && parent) parent.references.push({ pointer, entityId })
     let owner = parent
     if (types.length > 0 || (entityId !== null && (!parent || Object.keys(record).some(key => key !== '@id')))) {
       try {
-        owner = { pointer, entityId, types, references: [], factHashes: factHashes(record, spend) }
+        const hashes = factHashes(record, spend)
+        owner = { pointer, entityId, types, references: [], factHashes: hashes, observedFactCount: Object.keys(hashes).length }
       } catch {
         return { entities, state: 'truncated', error: 'Schema facts exceed the supported depth or size.' }
       }
@@ -222,8 +258,6 @@ export function extractWebflowHtml(html: string, finalUrl: URL, allowedHosts: Re
   const sections = emptyWebflowHtmlSections()
   let base = finalUrl
   let body: Element | undefined
-  let main: Element | undefined
-  let article: Element | undefined
   for (const node of elements(document)) {
     if (node.tagName === 'base' && attr(node, 'href') !== null) {
       const resolved = httpUrl(urlOf(attr(node, 'href'), finalUrl))
@@ -248,21 +282,21 @@ export function extractWebflowHtml(html: string, finalUrl: URL, allowedHosts: Re
     const tag = node.tagName
     const location = sourceLocation(node, tag)
     if (tag === 'body') body = node
-    if (tag === 'main' && !main) main = node
-    if (tag === 'article' && !article) article = node
     if (tag === 'html' && attr(node, 'lang') !== null) addMeta(node, 'language', 'lang', attr(node, 'lang'))
     if (tag === 'title' && node.parentNode && tree.isElementNode(node.parentNode) && node.parentNode.tagName === 'head') addMeta(node, 'title', null, compactText(textOf(node)))
     if (tag === 'meta') {
       const name = (attr(node, 'name') ?? attr(node, 'property'))?.toLowerCase()
       const value = attr(node, 'content')
       if (name === 'description') addMeta(node, 'description', name, value)
-      if (name?.startsWith('og:')) addMeta(node, 'open-graph', name, value)
-      if (name?.startsWith('twitter:')) addMeta(node, 'social', name, value)
+      if (name?.startsWith('og:')) addMeta(node, 'open-graph', name,
+        /^og:(?:url|image|video|audio)(?::(?:url|secure_url))?$/u.test(name) ? safeAuthoredUrl(value, base) : value)
+      if (name?.startsWith('twitter:')) addMeta(node, 'social', name,
+        /^twitter:(?:url|image|player)(?::(?:src|stream))?$/u.test(name) ? safeAuthoredUrl(value, base) : value)
       if (name === 'robots' || name?.endsWith('bot') || name === 'slurp') addMeta(node, 'robots', name, value)
     }
     if (tag === 'link') {
       const rel = (attr(node, 'rel') ?? '').toLowerCase().split(/\s+/u)
-      const href = attr(node, 'href')
+      const href = safeAuthoredUrl(attr(node, 'href'), base)
       const resolved = href?.trim() ? httpUrl(urlOf(href, base)) : null
       const hreflang = attr(node, 'hreflang')
       if (rel.includes('canonical')) addMeta(node, 'canonical', null, href, resolved)
@@ -272,22 +306,23 @@ export function extractWebflowHtml(html: string, finalUrl: URL, allowedHosts: Re
       sections.headings.push({ ...evidence('heading', location), level: Number(tag.slice(1)), text: compactText(textOf(node)).slice(0, excerptLimit) })
     }
     if (tag === 'a' || tag === 'area') {
-      const authoredUrl = attr(node, 'href')
-      if (authoredUrl !== null) {
+      const href = attr(node, 'href')
+      if (href !== null) {
+        const authoredUrl = safeAuthoredUrl(href, base)
         const resolved = urlOf(authoredUrl, base)
         const resolvedUrl = httpUrl(resolved)
         const kind = resolvedUrl && resolved
           ? allowedHosts.has(resolved.hostname) ? 'internal' : 'external'
           : resolved && !['https:', 'http:'].includes(resolved.protocol) ? 'non-http' : 'unresolved'
         sections.links.push({
-          ...evidence('link', location), authoredUrl, resolvedUrl,
-          text: (compactText(textOf(node)) || attr(node, 'alt') || '').slice(0, excerptLimit),
+          ...evidence('link', location), authoredUrl: authoredUrl ?? '', resolvedUrl,
+          text: (compactText(textOf(node, true)) || attr(node, 'alt') || '').slice(0, excerptLimit),
           rel: (attr(node, 'rel') ?? '').split(/\s+/u).filter(Boolean), kind,
         })
       }
     }
     if (tag === 'img') {
-      const authoredSrc = attr(node, 'src')
+      const authoredSrc = safeAuthoredUrl(attr(node, 'src'), base)
       const alt = attr(node, 'alt')
       sections.images.push({
         ...evidence('image', location), authoredSrc, resolvedSrc: authoredSrc?.trim() ? httpUrl(urlOf(authoredSrc, base)) : null,
@@ -299,7 +334,7 @@ export function extractWebflowHtml(html: string, finalUrl: URL, allowedHosts: Re
     }
   }
 
-  const contentRoot = main ?? article ?? body
+  const contentRoot = proseRoot(body)
   if (contentRoot) {
     for (const entry of prose(contentRoot)) {
       sections.content.push({ ...evidence('text', entry.location, String(sections.content.length)), ...entry })

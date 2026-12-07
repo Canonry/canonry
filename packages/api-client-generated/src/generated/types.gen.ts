@@ -21329,6 +21329,7 @@ export type WebflowSeoPageDto = {
                 pointer: string;
                 entityId: string | null;
                 types: Array<string>;
+                observedFactCount?: number;
                 factHashes?: {
                     [key: string]: string;
                 };
@@ -21981,6 +21982,7 @@ export type WebflowSeoContextDto = {
                     pointer: string;
                     entityId: string | null;
                     types: Array<string>;
+                    observedFactCount?: number;
                     factHashes?: {
                         [key: string]: string;
                     };
@@ -22792,6 +22794,7 @@ export type WebflowSchemaCheckDto = {
             pointer: string;
             entityId: string | null;
             types: Array<string>;
+            observedFactCount?: number;
             factHashes?: {
                 [key: string]: string;
             };
@@ -22815,6 +22818,7 @@ export type WebflowSchemaCheckDto = {
             pointer: string;
             entityId: string | null;
             types: Array<string>;
+            observedFactCount?: number;
             factHashes?: {
                 [key: string]: string;
             };
@@ -22838,6 +22842,7 @@ export type WebflowSchemaCheckDto = {
             pointer: string;
             entityId: string | null;
             types: Array<string>;
+            observedFactCount?: number;
             factHashes?: {
                 [key: string]: string;
             };

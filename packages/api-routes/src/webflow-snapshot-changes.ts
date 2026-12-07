@@ -25,15 +25,19 @@ function values(section: Section) {
 
 function structuredDataChanged(before: Evidence['schema'], after: Evidence['schema']) {
   const structure = (blocks: Evidence['schema']) => blocks.map(({ id: _id, location: _location, ...block }) => ({
-    ...block, entities: block.entities.map(({ factHashes: _factHashes, ...entity }) => entity),
+    ...block, entities: block.entities.map(({ factHashes: _factHashes, observedFactCount: _count, ...entity }) => entity),
   }))
   if (!isDeepStrictEqual(structure(before), structure(after))) return true
 
   // Older snapshots preserved graph structure but had no observation of fact values.
-  return before.some((block, blockIndex) => block.entities.some(({ factHashes }, entityIndex) => {
-    const newer = after[blockIndex]?.entities[entityIndex]?.factHashes
-    return factHashes !== undefined && newer !== undefined && Object.entries(factHashes).some(([field, hash]) =>
-      Object.hasOwn(newer, field) && newer[field] !== hash)
+  return before.some((block, blockIndex) => block.entities.some(({ factHashes, observedFactCount }, entityIndex) => {
+    const entity = after[blockIndex]!.entities[entityIndex]!
+    const newer = entity.factHashes
+    if (!factHashes || !newer) return false
+    if (observedFactCount === Object.keys(factHashes).length && entity.observedFactCount === Object.keys(newer).length) {
+      return !isDeepStrictEqual(factHashes, newer)
+    }
+    return Object.entries(factHashes).some(([field, hash]) => Object.hasOwn(newer, field) && newer[field] !== hash)
   }))
 }
 

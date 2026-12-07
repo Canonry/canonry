@@ -99,14 +99,16 @@ function contains(haystack: string, marker: string) {
 }
 
 function observePublic(
-  evidence: WebflowPublicHtmlDto, expected: { names: string[]; body: string; previousBody: string }, attempts: number,
+  evidence: WebflowPublicHtmlDto, expected: { names: string[]; previousNames: string[]; body: string; previousBody: string }, attempts: number,
 ): PublicObservation {
   const { metadata, headings, content, schema, transport } = evidence
   const observedTitle = metadata.find(entry => entry.kind === 'title')?.value ?? null
-  const titleMatches = expected.names.some(name => contains(text(observedTitle), name))
+  const title = text(observedTitle)
+  const titleMatches = expected.names.some(name => contains(title, name)
+    && !expected.previousNames.some(previous => previous !== name && contains(previous, name) && contains(title, previous)))
   const prose = text(content.map(entry => entry.text).join(' '))
   const { body, previousBody } = expected
-  const bodyMatches = body ? contains(prose, body) && (previousBody === body || !contains(prose, previousBody)) : null
+  const bodyMatches = body ? contains(prose, body) && (contains(body, previousBody) || !contains(prose, previousBody)) : null
   const robots = metadata.flatMap(({ kind, name, value }) => (kind === 'robots' || kind === 'x-robots-tag') && value
     ? [{ name, value }] : [])
   const directives = robots.flatMap(({ value }) => value.toLowerCase().split(/[\s,:]+/u))
@@ -135,10 +137,12 @@ function publicServed(observation: PublicObservation | null) {
 }
 
 async function checkPublic(input: PublishInput, live: WebflowItem, prior: WebflowItem | undefined, url: string) {
-  const names = [text(live.fieldData[input.titleField]), text(live.fieldData[input.seoTitleField ?? ''])].filter(Boolean)
+  const titles = (item?: WebflowItem) => [text(item?.fieldData[input.titleField]), text(item?.fieldData[input.seoTitleField ?? ''])].filter(Boolean)
+  const names = titles(live)
+  const previousNames = titles(prior).filter(name => !names.includes(name))
   const body = bodyMarker(live, input.bodyField)
   const previousBody = bodyMarker(prior, input.bodyField)
-  const expected = { names, body, previousBody }
+  const expected = { names, previousNames, body, previousBody }
   const first = observePublic(await input.readPublic(url), expected, 1)
   if (publicServed(first) || !body || names.length === 0 || first.status === 429 || first.state === 'refused') return first
   await wait(recheckDelayMs)

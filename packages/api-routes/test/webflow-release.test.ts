@@ -17,16 +17,16 @@ const name = 'Same title'
 const url = (slug: string) => 'https://' + host + '/posts/' + slug
 const fieldData = (slug: string, body: string) => ({ name, slug, 'post-body': '<p>' + body + '</p>' })
 
-function harness(options: { archived?: boolean; publicBodies?: string[]; losePublishReceipt?: boolean; liveFault?: 'old-publication-time' | 'different-content'; advanceLiveUpdated?: boolean; oldSlug?: string; publicTitle?: string } = {}) {
+function harness(options: { archived?: boolean; publicBodies?: string[]; stagedBody?: string; losePublishReceipt?: boolean; liveFault?: 'old-publication-time' | 'different-content'; advanceLiveUpdated?: boolean; oldSlug?: string; oldTitle?: string; publicTitle?: string } = {}) {
   const requests: { method: string | undefined; path: string; query: string; body: unknown }[] = []
   const itemPath = '/v2/collections/' + collectionId + '/items/' + itemId
   let staged = {
     id: itemId, cmsLocaleId, isArchived: options.archived ?? false, isDraft: true, lastUpdated: updated,
-    createdOn: '2026-11-01T00:00:00.000Z', lastPublished: '2026-11-01T00:00:00.000Z', fieldData: fieldData(newPath, newBody),
+    createdOn: '2026-11-01T00:00:00.000Z', lastPublished: '2026-11-01T00:00:00.000Z', fieldData: fieldData(newPath, options.stagedBody ?? newBody),
   }
   let live: typeof staged | null = {
     ...staged, isDraft: false, lastUpdated: '2026-11-01T00:00:00.000Z',
-    fieldData: fieldData(options.oldSlug ?? newPath, oldBody),
+    fieldData: { ...fieldData(options.oldSlug ?? newPath, oldBody), name: options.oldTitle ?? name },
   }
   const fetchImpl: WebflowConnection['fetchImpl'] = async (input, init) => {
     const target = new URL(input)
@@ -111,7 +111,22 @@ describe('single Webflow CMS item release', () => {
     }])
   })
 
+  test('verifies public delivery when an edit intentionally retains the previous body', async () => {
+    vi.useFakeTimers()
+    const appendedBody = oldBody + ' A new paragraph adds supporting detail.'
+    const { args, requests } = harness({ stagedBody: appendedBody, publicBodies: [oldBody, appendedBody] })
+    const result = publishWebflowItem(args)
+    await vi.runAllTimersAsync()
+
+    await expect(result).resolves.toMatchObject({
+      published: true, served: true, public: { attempts: 2, titleMatches: true, bodyMatches: true },
+    })
+    expect(requests.filter(request => request.method === 'POST')).toHaveLength(1)
+  })
+
   test.each([
+    { stale: 'longer previous title', opts: { oldTitle: name + ' for beginners', publicTitle: name + ' for beginners | Blog',
+      stagedBody: oldBody, publicBodies: [oldBody, oldBody] }, titleMatches: false, bodyMatches: true },
     { stale: 'title', opts: { publicTitle: 'Old title' }, titleMatches: false, bodyMatches: true },
     { stale: 'body', opts: { publicBodies: [oldBody, oldBody] }, titleMatches: true, bodyMatches: false },
   ])('separates permanently stale public $stale from API publication', async ({ opts, titleMatches, bodyMatches }) => {

@@ -92,7 +92,7 @@ test('changes preserve evidence IDs, recognize a slug edit and require full cove
   ]))
 })
 
-function schemaObservation(headline: string, id: string, options: { legacy?: boolean; omitHeadlineHash?: boolean; type?: string } = {}) {
+function schemaObservation(headline: string | undefined, id: string, options: { legacy?: boolean; omitHeadlineHash?: boolean; type?: string } = {}) {
   const url = new URL(counted)
   const token = 'synthetic-webflow-snapshot-secret'
   const graph = JSON.stringify({ '@context': 'https://schema.org', '@type': options.type ?? 'BlogPosting', headline })
@@ -142,6 +142,17 @@ test('replays public JSON-LD facts from storage and reports a fact-only change w
       oldObservationId: 'before', newObservationId: 'after', urlChanged: false, publicationChanged: false }),
   ])
   expect(diffWebflowSnapshots([after], [schemaObservation('Revised headline', 'repeat')], true)).toEqual([])
+})
+
+test('a published headline appearing or disappearing changes structured data even when all shared facts match', () => {
+  const withTitle = schemaObservation('Published headline', 'with-title')
+  const withoutTitle = schemaObservation(undefined, 'no-title')
+  for (const [oldRow, newRow] of [[withTitle, withoutTitle], [withoutTitle, withTitle]] as const) {
+    expect(diffWebflowSnapshots([oldRow], [newRow], true)).toEqual([
+      expect.objectContaining({ fields: [{ field: 'structuredData',
+        oldEvidenceIds: [oldRow.publicEvidence.schema[0]!.id], newEvidenceIds: [newRow.publicEvidence.schema[0]!.id] }] }),
+    ])
+  }
 })
 
 test('legacy snapshots with unknown fact values still report observed graph structure changes', () => {

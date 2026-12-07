@@ -1,5 +1,5 @@
 import {
-  isSensitiveDiagnosticQueryKey,
+  hasPrivateWebflowUrlFields,
   redactKnownSecrets,
   redactLogString,
   type WebflowInventoryUrlRow,
@@ -18,7 +18,6 @@ const snapshotSchemaFacts = new Set([
   'dateModified', 'description', 'publisher', 'text', 'acceptedAnswer.text',
 ])
 const schemaFactHash = /^[\da-f]{64}$/u
-const signingKey = /^(?:x-amz-|x-goog-|sig(?:nature)?$|policy$|key-pair-id$|awsaccesskeyid$)/i
 const signedQuery = /[?&](?:x-amz-[\w-]+|x-goog-[\w-]+|sig(?:nature)?|policy|key-pair-id|awsaccesskeyid)=/i
 
 function containsCredential(value: string, token: string): boolean {
@@ -45,8 +44,7 @@ export function snapshotSignals<T>(value: T | null, token: string): T | null {
 export function snapshotUrl(value: string | null | undefined, base?: string): string | null {
   if (!value) return null
   const url = URL.parse(value, base)
-  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port
-    || [...url.searchParams.keys()].some(key => signingKey.test(key) || isSensitiveDiagnosticQueryKey(key))) return null
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.port || hasPrivateWebflowUrlFields(url)) return null
   url.hash = ''
   return url.href.length <= 2048 ? url.href : null
 }
@@ -117,6 +115,7 @@ export function projectWebflowPublicEvidence(input: WebflowPublicHtmlDto, author
         pointer: text(entity.pointer, token) ?? '',
         entityId: text(authoredLink(entity.entityId, base), token),
         types: entity.types.map(part => text(part, token) ?? ''),
+        observedFactCount: entity.observedFactCount,
         ...projectSchemaFacts(entity.factHashes),
         references: entity.references.flatMap(reference => {
           const id = text(authoredLink(reference.entityId, base), token)

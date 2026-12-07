@@ -1,4 +1,4 @@
-import { WebflowApiError, type WebflowComponentProperty, type WebflowPageContent, type WebflowPageContentNode } from './types.js'
+import { WebflowApiError, type WebflowComponentProperty, type WebflowPageContent, type WebflowPageContentNode, type WebflowList } from './types.js'
 import type { WebflowClient } from './webflow-client.js'
 
 const MAX_DEFINITIONS = 10
@@ -32,19 +32,23 @@ function resolveProperties(defaults: WebflowComponentProperty[], overrides: Webf
   }))
 }
 
-async function definition(client: WebflowClient, componentId: string, localeId?: string, branchId?: string) {
+async function readDefinitionPart<T>(read: Promise<WebflowList<T>>) {
   try {
-    const options = { localeId, branchId, cap: COMPONENT_CAP }
-    const dom = await client.getComponentContent(componentId, options)
-    const properties = await client.getComponentProperties(componentId, options)
-    return {
-      nodes: dom.rows, defaults: properties.rows,
-      coverage: (dom.truncated || properties.truncated ? 'truncated' : 'complete') as WebflowComponentEvidence['coverage'],
-    }
+    const { rows, truncated } = await read
+    return { rows, coverage: truncated ? 'truncated' as const : 'complete' as const }
   } catch (error) {
     if (!(error instanceof WebflowApiError)) throw error
-    return { nodes: [], defaults: [], coverage: error.kind === 'scope' ? 'scope' as const : 'unavailable' as const }
+    return { rows: [], coverage: error.kind === 'scope' ? 'scope' as const : 'unavailable' as const }
   }
+}
+
+async function definition(client: WebflowClient, componentId: string, localeId?: string, branchId?: string) {
+  const options = { localeId, branchId, cap: COMPONENT_CAP }
+  const dom = await readDefinitionPart(client.getComponentContent(componentId, options))
+  const properties = await readDefinitionPart(client.getComponentProperties(componentId, options))
+  const states = [dom.coverage, properties.coverage]
+  const coverage: WebflowComponentEvidence['coverage'] = (['scope', 'unavailable', 'truncated'] as const).find(state => states.includes(state)) ?? 'complete'
+  return { nodes: dom.rows, defaults: properties.rows, coverage }
 }
 
 /** Definitions are shared within one page/locale read. Overrides belong to each instance. */

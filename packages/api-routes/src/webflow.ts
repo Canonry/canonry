@@ -379,9 +379,10 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
         if (resolveProject(app.db, project.name).id !== project.id
           || !sameWebflowConnection(connection, connectionFor(activeStore, project))) throw connectionChanged()
       }
+      const destination = connection.siteId.toLowerCase()
       if (!dryRun) {
-        if (runningMetaWrites.has(project.id)) throw operationInProgress('A Webflow metadata write is already running for this project.')
-        runningMetaWrites.add(project.id)
+        if (runningMetaWrites.has(destination)) throw operationInProgress('A Webflow metadata write is already running for this site.')
+        runningMetaWrites.add(destination)
       }
       try {
         const dto = await editWebflowPageMetadata({
@@ -406,7 +407,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
         if (error instanceof WebflowApiError) throw webflowProviderError(error, connection.siteId)
         throw error
       } finally {
-        if (!dryRun) runningMetaWrites.delete(project.id)
+        if (!dryRun) runningMetaWrites.delete(destination)
       }
     })
   }

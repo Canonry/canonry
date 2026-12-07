@@ -64,6 +64,7 @@ export function webflowContext(site: WebflowSite, localeId?: string, host?: stri
   const hostState = resolved ? 'selected' as const : hosts.size > 1 ? 'ambiguous' as const : 'unavailable' as const
   return {
     // Pages, DOM and assets require the primary locale selector to be omitted. CMS uses its own ID.
+    isSecondary: selected?.primary === false,
     secondaryLocaleId: selected?.primary ? undefined : selected?.localeId ?? undefined,
     host: resolved, hostState, locales, localeId: selected?.localeId ?? null, cmsLocaleId: selected?.cmsLocaleId ?? null,
     prefix: selected && !selected.primary ? selected.subdirectory ?? '' : '',

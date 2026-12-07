@@ -269,3 +269,49 @@ test('item release requires the isolated publish grant and the correct project',
   expect(allowed.json()).toMatchObject({ error: { code: 'INTEGRATION_NOT_CONNECTED' } })
   expect(fetchWebflow).not.toHaveBeenCalled()
 })
+
+test('blocks overlapping metadata writes from two projects connected to the same Webflow site', async () => {
+  const { app, admin, credentials } = await buildApp()
+  credentials.set('test', record())
+  credentials.set('other', record(OTHER_PROJECT_ID, OTHER_TOKEN))
+  let page = { id: 'page-id', siteId: SITE_ID, title: 'Page', slug: 'page', seo: { title: 'Original', description: 'Original description' } }
+  const firstPut = Promise.withResolvers<void>()
+  const releaseFirst = Promise.withResolvers<void>()
+  const puts: string[] = []
+  fetchWebflow.mockImplementation(async (url, init) => {
+    if (url.pathname === `/v2/sites/${SITE_ID}`) return Response.json(providerSite({ locales: { primary } }))
+    if (url.pathname === `/v2/sites/${SITE_ID}/pages`) {
+      return Response.json({ pages: [page], pagination: { total: 1, offset: 0, limit: 100 } })
+    }
+    if (url.pathname !== '/v2/pages/page-id') return new Response(null, { status: 404 })
+    if (init?.method === 'PUT') {
+      const bearer = new Headers(init.headers).get('authorization')
+      puts.push(url.pathname)
+      if (bearer === `Bearer ${TOKEN}`) {
+        firstPut.resolve()
+        await releaseFirst.promise
+      }
+      const edited = JSON.parse(String(init.body)) as { seo: typeof page.seo }
+      page = { ...page, seo: edited.seo }
+    }
+    return Response.json(page)
+  })
+
+  const first = app.inject({ method: 'POST', url: `${BASE}/page-meta`, headers: admin,
+    payload: { pages: [{ page: page.id, description: 'First reviewed description' }] } })
+  const reachedWrite = await Promise.race([firstPut.promise.then(() => true), first.then(() => false)])
+  expect(reachedWrite).toBe(true)
+  try {
+    const concurrent = await app.inject({ method: 'POST', url: BASE.replace('/test/', '/other/') + '/page-meta', headers: admin,
+      payload: { pages: [{ page: page.id, seoTitle: 'Second reviewed title' }] } })
+    expect(concurrent.statusCode).toBe(409)
+    expect(concurrent.json()).toMatchObject({ error: { code: 'OPERATION_IN_PROGRESS' } })
+  } finally {
+    releaseFirst.resolve()
+    await first
+  }
+  expect((await first).json()).toMatchObject({
+    rows: [{ status: 'updated', after: { seoTitle: 'Original', description: 'First reviewed description' } }],
+  })
+  expect(puts).toEqual(['/v2/pages/page-id'])
+})

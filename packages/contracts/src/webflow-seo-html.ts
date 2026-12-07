@@ -47,6 +47,8 @@ const imageSchema = evidence.extend({
 })
 const jsonLdEntitySchema = z.object({
   pointer: z.string(), entityId: nullableText, types: z.array(z.string()),
+  // Absent on historical observations. An incomplete hash map cannot prove a fact was removed.
+  observedFactCount: z.number().int().nonnegative().optional(),
   factHashes: z.record(z.string(), z.string()).optional(),
   references: z.array(z.object({ pointer: z.string(), entityId: z.string() })),
 })

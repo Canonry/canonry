@@ -86,10 +86,10 @@ it('keeps ordered source evidence and conflicting declarations through a credent
     { state: 'invalid', error: 'Malformed JSON', entities: [] },
     { state: 'valid', error: null, entities: [
       { pointer: '/0/@graph/0', entityId: '#article', types: ['Article', 'Thing'],
-        factHashes: { '@type': fact(['Article', 'Thing']), '@id': fact('#article'), publisher: fact({ '@id': '#organization' }) },
+        observedFactCount: 3, factHashes: { '@type': fact(['Article', 'Thing']), '@id': fact('#article'), publisher: fact({ '@id': '#organization' }) },
         references: [{ pointer: '/0/@graph/0/publisher', entityId: '#organization' }] },
       { pointer: '/0/@graph/1', entityId: '#organization', types: ['Organization'], references: [],
-        factHashes: { '@type': fact('Organization'), '@id': fact('#organization') } },
+        observedFactCount: 2, factHashes: { '@type': fact('Organization'), '@id': fact('#organization') } },
     ] },
   ])
   expect(result.findings.map(finding => finding.code)).toEqual([
@@ -159,6 +159,41 @@ it('marks a capped HTML response partial and makes no absence findings', async (
   expect(result.content.map(row => row.text)).toEqual(['Observed prefixed content'])
   expect(result.headings).toEqual([])
   expect(result.findings).toEqual([])
+})
+
+it('selects the visible article and uses image alt text for an image-only link', async () => {
+  site = await startRecordingSite((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' }).end(
+      '<div hidden><main><h1>Hidden copy</h1></main></div><main><p>Visible article</p>'
+      + '<a href="/guide"><img src="/guide.jpg" alt="Read the guide"></a></main>',
+    )
+  })
+  routePublicSite(site.port)
+  const result = await readWebflowPublicHtml({ url: origin + '/article', allowedHosts: [publicHost] })
+
+  expect(result.content.map(row => row.text)).toEqual(['Visible article'])
+  expect(result.links[0]).toMatchObject({ text: 'Read the guide', authoredUrl: '/guide' })
+})
+
+it('omits credential-bearing URLs from public annotations without losing ordinary link queries', async () => {
+  const secret = 'signed-evidence-canary'
+  site = await startRecordingSite((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' }).end(
+      '<link rel="canonical" href="https://user:' + secret + '@example.test/path">'
+      + '<link rel="alternate" hreflang="en" href="/locale?signature=' + secret + '">'
+      + '<img src="/asset?X-Amz-Signature=' + secret + '">'
+      + '<a href="/landing?edition=2">Second edition</a>'
+      + '<a href="/draft?preview_nonce=' + secret + '">Preview</a>'
+      + '<script type="application/ld+json">{"@type":"Article","author":{"@id":"/authors?token=' + secret + '"}}</script>',
+    )
+  })
+  routePublicSite(site.port)
+  const result = await readWebflowPublicHtml({ url: origin + '/article', allowedHosts: [publicHost] })
+
+  expect(JSON.stringify(result)).not.toContain(secret)
+  expect(result.links[0]).toMatchObject({ authoredUrl: '/landing?edition=2', kind: 'internal' })
+  expect(result.schema[0]).toMatchObject({ state: 'truncated', entities: [] })
+  expect(result.images[0]).toMatchObject({ authoredSrc: null, resolvedSrc: null })
 })
 
 it('reports the public server’s retry interval without issuing another request', async () => {

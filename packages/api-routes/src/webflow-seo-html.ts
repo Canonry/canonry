@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { retryAfterDelayMs, type WebflowPublicHtmlDto, type WebflowPublicHtmlTransport } from '@canonry/canonry-contracts'
+import { hasPrivateWebflowUrlFields, isPrivateWebflowUrlKey, retryAfterDelayMs, type WebflowPublicHtmlDto, type WebflowPublicHtmlTransport } from '@canonry/canonry-contracts'
 import { createGuardedFetch, EgressRefusedError } from './guarded-fetch.js'
 import { emptyWebflowHtmlSections, extractWebflowHtml } from './webflow-seo-extract.js'
 import { webflowPublicHtmlFindings } from './webflow-seo-findings.js'
@@ -9,8 +9,6 @@ const maxHtmlBytes = 1024 * 1024
 const maxPublicReads = 4
 const timeoutMs = 8000
 let activeReads = 0
-
-const signedQueryKey = /^(?:x-amz-.+|x-goog-.+|access[_-]?token|token|password|signature|credential|secret|sig)$/iu
 
 export interface WebflowPublicHtmlRequest {
   url: string
@@ -24,7 +22,7 @@ function cleanUrl(url: URL): string {
   clean.username = ''
   clean.password = ''
   clean.hash = ''
-  const sensitiveKeys = [...clean.searchParams.keys()].filter(key => signedQueryKey.test(key))
+  const sensitiveKeys = [...clean.searchParams.keys()].filter(isPrivateWebflowUrlKey)
   for (const key of sensitiveKeys) clean.searchParams.delete(key)
   return clean.href
 }
@@ -79,9 +77,8 @@ export async function readWebflowPublicHtml(input: WebflowPublicHtmlRequest): Pr
   }
   const allowedHosts = new Set(input.allowedHosts.map(host => host.toLowerCase()))
   const allowTarget = (url: URL): boolean =>
-    (url.protocol === 'http:' || url.protocol === 'https:') && !url.port && !url.username && !url.password
-    && allowedHosts.has(url.hostname)
-    && ![...url.searchParams.keys()].some(key => signedQueryKey.test(key))
+    (url.protocol === 'http:' || url.protocol === 'https:') && !url.port
+    && allowedHosts.has(url.hostname) && !hasPrivateWebflowUrlFields(url)
   if (!requested || !allowTarget(requested)) return renderEvidence({ ...transport, state: 'refused' })
   if (activeReads >= maxPublicReads) return renderEvidence({ ...transport, state: 'busy' })
 

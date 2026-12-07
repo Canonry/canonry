@@ -224,3 +224,50 @@ test('rejects malformed URL selectors without calling Webflow', async () => {
   expect(response.statusCode).toBe(400)
   expect(fetchWebflow).not.toHaveBeenCalled()
 })
+
+test('keeps returned page, template and CMS identities within the selected locale', async () => {
+  const app = await start()
+  const french = 'site-french'
+  const frenchCms = 'cms-french'
+  stubProvider(url => {
+    if (url.pathname === sitePath) return Response.json({ ...site, locales: {
+      ...site.locales, secondary: [{ id: french, cmsLocaleId: frenchCms, tag: 'fr', subdirectory: 'fr', enabled: true }],
+    } })
+    if (url.pathname === sitePath + '/pages' && url.searchParams.get('localeId') === french) {
+      return Response.json(providerPage(url, 'pages', [
+        page, template,
+        { ...page, id: 'french-page', localeId: french, publishedPath: '/recherche' },
+        { ...template, id: 'french-template', localeId: french, publishedPath: '/articles' },
+      ]))
+    }
+    if (url.pathname === '/v2/collections/blog/items/live' && url.searchParams.get('cmsLocaleId') === frenchCms) {
+      return Response.json(providerPage(url, 'items', [
+        live, { ...live, id: 'missing-locale', cmsLocaleId: undefined },
+        { ...live, id: 'french-item', cmsLocaleId: frenchCms, fieldData: { name: 'French', slug: 'article' } },
+      ]))
+    }
+  })
+  const pages = await app.inject({ url: route + '/pages?localeId=' + french })
+  expect(pages.statusCode).toBe(200)
+  expect(pages.json()).toMatchObject({ coverage: 'partial', total: 2 })
+  expect(pages.json().rows.map(({ id }: { id: string }) => id).sort()).toEqual(['french-page', 'french-template'])
+
+  const detail = await app.inject({ url: route + '/pages/local-page?localeId=' + french })
+  expect(detail.statusCode).toBe(404)
+  expect(fetchWebflow.mock.calls.some(([url]) => url.pathname.endsWith('/local-page/dom'))).toBe(false)
+
+  const inventory = await app.inject({ url: route + '/inventory?localeId=' + french })
+  expect(inventory.statusCode).toBe(200)
+  expect(inventory.json()).toMatchObject({ coverage: 'partial', total: 2 })
+  expect(inventory.json().rows.map(({ url }: { url: string }) => url).sort()).toEqual([
+    'https://www.example.test/fr/articles/article', 'https://www.example.test/fr/recherche',
+  ])
+})
+
+test('reports missing CMS scope when item discovery has no readable candidate', async () => {
+  const app = await start()
+  stubProvider(url => url.pathname.includes('/items/post') ? new Response(null, { status: 403 }) : undefined)
+  const response = await app.inject({ url: route + '/items/post' })
+  expect(response.statusCode).toBe(403)
+  expect(response.json()).toMatchObject({ error: { code: 'FORBIDDEN', details: { kind: 'scope' } } })
+})

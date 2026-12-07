@@ -62,6 +62,20 @@ describe('Webflow page component evidence', () => {
     ])
   })
 
+  it('keeps readable component DOM when Webflow denies the properties endpoint', async () => {
+    const node = { id: 'heading', type: 'text', text: { html: '<h2>Read this</h2>', text: 'Read this' } }
+    const client = createWebflowClient({
+      siteId: 'fixture-site', token: 'test-token',
+      fetchImpl: async input => new URL(input).pathname.endsWith('/properties')
+        ? new Response(null, { status: 403 })
+        : Response.json({ componentId: dom.componentId, nodes: [node], pagination: { limit: 100, offset: 0, total: 1 } }),
+    })
+    expect(await readPageComponents(client, content)).toMatchObject([
+      { coverage: 'scope', nodes: [node], properties: [] },
+      { coverage: 'scope', nodes: [node], properties: [{ default: null }] },
+    ])
+  })
+
   it('caps repeated top-level occurrences and marks the omitted tail', async () => {
     const client = createWebflowClient({
       siteId: 'fixture-site', token: 'test-token',
@@ -81,7 +95,7 @@ describe('Webflow page component evidence', () => {
       fetchImpl: async input => Response.json(new URL(input).pathname.endsWith('/properties')
         ? { ...defaults, componentId: 'different' } : dom),
     })
-    expect(await readPageComponents(client, content)).toMatchObject([
+    expect((await readPageComponents(client, content)).filter(row => row.instancePath.length === 1)).toMatchObject([
       { coverage: 'unavailable', properties: [] },
       { coverage: 'unavailable', properties: [{ default: null }] },
     ])

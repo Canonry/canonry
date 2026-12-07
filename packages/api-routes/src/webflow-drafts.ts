@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull, or } from 'drizzle-orm'
 import { escapeUTF8 } from 'entities'
 import {
-  encodeWebflowStructuredData, conflict, webflowCmsImageValueSchema, webflowAltState, isSensitiveDiagnosticQueryKey, notFound, providerError, redactKnownSecrets, shellQuote, unknownOutcome, validationError,
+  encodeWebflowStructuredData, conflict, webflowCmsImageValueSchema, webflowAltState, hasPrivateWebflowUrlFields, notFound, providerError, redactKnownSecrets, shellQuote, unknownOutcome, validationError,
   type WebflowCollectionMapping, type WebflowConnectionRecord, type WebflowCreateDraft, type WebflowDraftPreview,
   type WebflowCmsImageValue, type WebflowDraftPreviewQuery, type WebflowDraftReceipt, type WebflowMappingField, type WebflowUpdateDraft,
 } from '@canonry/canonry-contracts'
@@ -258,7 +258,9 @@ export async function createWebflowDraft(context: WriteContext, input: WebflowCr
     }
     const matches = rows.filter(row => referenceFor(scope, row) === input.reference)
     if (matches.length > 1) throw conflict('More than one staged item already uses this reference.')
-    const lookup = and(eq(webflowDraftCreateAttempts.destination, scope.destination), eq(webflowDraftCreateAttempts.referenceHash, hashIdentity(input.reference)))
+    const attempts = webflowDraftCreateAttempts
+    const identity = { destination: scope.destination, referenceHash: hashIdentity(input.reference), slugHash: hashIdentity(input.slug) }
+    const lookup = and(eq(attempts.destination, identity.destination), eq(attempts.referenceHash, identity.referenceHash))
     const existing = context.db.select().from(webflowDraftCreateAttempts).where(lookup).get()
     context.assertCurrent()
     if (matches.length === 1) {
@@ -267,7 +269,12 @@ export async function createWebflowDraft(context: WriteContext, input: WebflowCr
       if (referenceFor(scope, adopted) !== input.reference || existing?.itemId && existing.itemId !== adopted.id) {
         throw conflict('The staged item’s reference or identity changed during lookup.')
       }
-      if (existing) context.db.update(webflowDraftCreateAttempts).set({ itemId: adopted.id }).where(lookup).run()
+      const saved = context.db.insert(attempts).values({ ...identity, itemId: adopted.id }).onConflictDoUpdate({
+        target: [attempts.destination, attempts.referenceHash],
+        set: { itemId: adopted.id },
+        setWhere: or(isNull(attempts.itemId), eq(attempts.itemId, adopted.id)),
+      }).run()
+      if (!saved.changes) throw conflict('The staged item’s identity changed during lookup.')
       return receipt(scope, adopted, true)
     }
     if (rows.some(row => row.fieldData.slug === input.slug)) throw conflict('The slug already belongs to a staged item with another reference.')
@@ -281,9 +288,7 @@ export async function createWebflowDraft(context: WriteContext, input: WebflowCr
     const missing = scope.collection.fields.filter(field => field.isRequired && field.slug && fieldData[field.slug] == null)
     if (missing.length) throw validationError('Supply the required collection fields before creating a draft.', { fields: missing.map(field => field.slug) })
     context.assertCurrent()
-    const claimed = context.db.insert(webflowDraftCreateAttempts).values({
-      destination: scope.destination, referenceHash: hashIdentity(input.reference), slugHash: hashIdentity(input.slug),
-    }).onConflictDoNothing().run()
+    const claimed = context.db.insert(attempts).values(identity).onConflictDoNothing().run()
     if (!claimed.changes) throw createRecovery(context, input)
     let itemId: string
     try {
@@ -355,8 +360,7 @@ function schemaReferences(value: string | undefined, token: string): string[] {
       for (const [field, nested] of Object.entries(entry).slice(0, 100)) visit(nested, depth + 1, field)
     } else if (typeof entry === 'string' && ['@id', '@context', 'url', 'sameAs', '$ref'].includes(key)) {
       const url = URL.parse(entry)
-      if (url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
-        && ![...url.searchParams.keys()].some(isSensitiveDiagnosticQueryKey)
+      if (url && ['http:', 'https:'].includes(url.protocol) && !hasPrivateWebflowUrlFields(url)
         && redactKnownSecrets(entry, [token]) === entry) references.add(entry)
     }
   }

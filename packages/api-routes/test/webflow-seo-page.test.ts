@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createClient, migrate } from '@canonry/canonry-db'
-import { webflowSeoPageDtoSchema, webflowSeoPageQuerySchema } from '@canonry/canonry-contracts'
+import { webflowSeoPageDtoSchema, webflowSeoPageQuerySchema, type WebflowPublicHtmlDto } from '@canonry/canonry-contracts'
 import { createWebflowClient } from '@canonry/canonry-integration-webflow'
 import { createWebflowReadService } from '../src/webflow-read-service.js'
 import { readWebflowSeoPage } from '../src/webflow-seo-page.js'
 
-const publicRead = vi.hoisted(() => vi.fn())
+const publicRead = vi.hoisted(() => vi.fn<() => Promise<WebflowPublicHtmlDto>>())
 vi.mock('../src/webflow-seo-html.js', () => ({ readWebflowPublicHtml: publicRead }))
 const url = 'https://www.example.test/news/live'
 const at = '2026-01-01T00:00:00.000Z'
@@ -68,6 +68,24 @@ describe('Webflow SEO page evidence', () => {
     expect(second.nextCursor).toBeNull()
     await expect(read({ ...opts, include: 'metadata', cursor: first.nextCursor })).rejects.toThrow()
     expect(publicRead).toHaveBeenCalledWith(expect.objectContaining({ url, allowedHosts: ['www.example.test'] }))
+  })
+
+  it('refuses continuation when a redirect changes the relative link base of otherwise identical HTML', async () => {
+    const { read } = await fixture()
+    const selection = { url, include: 'links', limit: 1 }
+    await read(selection)
+    const original = await publicRead.mock.results[0]!.value
+    publicRead.mockResolvedValue({ ...original, metadata: [] })
+    const first = await read(selection)
+    expect(first.nextCursor).not.toBeNull()
+
+    const finalUrl = 'https://www.example.test/new-base/page'
+    publicRead.mockResolvedValue({
+      ...original, metadata: [],
+      transport: { ...original.transport, finalUrl, redirects: [{ from: url, to: finalUrl, status: 301 }] },
+      links: original.links.map(link => ({ ...link, resolvedUrl: 'https://www.example.test/new-base/same' })),
+    })
+    await expect(read({ ...selection, cursor: first.nextCursor })).rejects.toThrow(/cursor/i)
   })
 
   it('keeps an unpublished draft inspectable by identity and never sends its staged URL to a public host', async () => {

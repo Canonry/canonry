@@ -102,6 +102,20 @@ it('refuses an untrusted upload target before sending any signed form fields', a
   expect(transfer).not.toHaveBeenCalled()
 })
 
+it.each(['transport', 'upstream'] as const)('preserves the asset ID after an unconfirmed %s storage write', async failure => {
+  const { run, official, transfer } = fixture()
+  transfer.mockImplementationOnce(async () => {
+    if (failure === 'transport') throw new TypeError(formFields.Policy)
+    return new Response(formFields.Policy, { status: 503 })
+  })
+
+  const error = await run().catch((err: unknown) => err)
+  expect(error).toMatchObject({ code: 'UNKNOWN_OUTCOME', details: { assetId } })
+  expect(JSON.stringify(error)).not.toContain(formFields.Policy)
+  expect(transfer).toHaveBeenCalledTimes(1)
+  expect(official).toHaveBeenCalledTimes(1)
+})
+
 it('names the asset on an MD5 mismatch and leaves its library alt unchanged', async () => {
   const corrupted = Buffer.from(bytes)
   corrupted[corrupted.length - 1] = corrupted[corrupted.length - 1]! ^ 1
