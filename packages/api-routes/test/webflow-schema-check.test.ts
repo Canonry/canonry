@@ -34,6 +34,34 @@ describe('Webflow JSON-LD publication evidence', () => {
     expect(report.differences.every(row => row.blockId === actual[0]!.id)).toBe(true)
     expect(compareWebflowSchema(wanted, wanted, blocks(wanted, graph('Other')), true).state).toBe('conflict')
   })
+  it('reports a missing post embed when only its shared author is present', () => {
+    const wanted = graph('Live')
+    const person = JSON.stringify({ '@context': 'https://schema.org', '@type': 'Person', '@id': '#author', name: 'Test author' })
+
+    expect(compareWebflowSchema(wanted, wanted, blocks(person), true))
+      .toMatchObject({ state: 'missing', templateEmbedMissing: true, publicTypes: ['Person'] })
+  })
+
+  it('compares each ID-less FAQ question separately and reports the changed answer text', () => {
+    const faq = (answer: string) => JSON.stringify({
+      '@context': 'https://schema.org', '@type': 'FAQPage',
+      mainEntity: [
+        { '@type': 'Question', name: 'First question', acceptedAnswer: { '@type': 'Answer', text: 'First answer' } },
+        { '@type': 'Question', name: 'Second question', acceptedAnswer: { '@type': 'Answer', text: answer } },
+      ],
+    })
+    const wanted = faq('New second answer')
+    const stale = faq('Old second answer')
+    expect(compareWebflowSchema(wanted, wanted, blocks(wanted), true))
+      .toMatchObject({ state: 'matched', differences: [] })
+    const report = compareWebflowSchema(wanted, wanted, blocks(stale), true)
+    expect(report).toMatchObject({ state: 'stale', stagedMatchesLive: true, differences: [{
+      field: 'text', pointer: '/mainEntity/1/acceptedAnswer',
+    }] })
+    expect(JSON.stringify(report)).not.toContain('Old second answer')
+    expect(compareWebflowSchema(stale, wanted, blocks(wanted), true).stagedMatchesLive).toBe(false)
+  })
+
   it('requires complete public HTML and a configured live field to infer a missing embed', () => {
     const raw = graph('Live')
     expect(compareWebflowSchema(raw, raw, [], true).templateEmbedMissing).toBe(true)

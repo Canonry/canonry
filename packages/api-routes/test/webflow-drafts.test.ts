@@ -48,7 +48,7 @@ afterEach(async () => {
   provider.mockReset()
 })
 
-async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit-summary' = 'normal', published?: Item) {
+async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit-summary' = 'normal', published?: Item, availableFields = collection.fields) {
   const folder = mkdtempSync(join(tmpdir(), 'canonry-webflow-drafts-'))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const databasePath = join(folder, 'test.db')
@@ -75,7 +75,7 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
     if (method === 'GET') {
       if (path === '/v2/sites/' + siteId) return Response.json({ id: siteId, locales: { primary: { id: 'locale', cmsLocaleId: 'primary' } } })
       if (path === '/v2/sites/' + siteId + '/collections') return Response.json({ collections: [collection] })
-      if (path === collectionPath) return Response.json(collection)
+      if (path === collectionPath) return Response.json({ ...collection, fields: availableFields })
       if (path === collectionPath + '/items') {
         const offset = Number(url.searchParams.get('offset'))
         const limit = Number(url.searchParams.get('limit'))
@@ -109,6 +109,16 @@ describe('mapped Webflow draft workflow', () => {
     const fields = [{ slug: 'schema', value: JSON.stringify({ headline: '</script><script>alert(1)</script>' }) }]
     const response = await app.inject({ method: 'POST', url: route, payload: { ...request, fields } })
     expect(response.statusCode).toBe(400)
+    expect(writes).toEqual([])
+  })
+
+  it('protects the mapped JSON-LD field when Webflow changes its slug', async () => {
+    const availableFields = collection.fields.map(field => field.id === 'schema-id' ? { ...field, slug: 'renamed-schema' } : field)
+    const { app, writes } = await setup([], 'normal', undefined, availableFields)
+    const response = await app.inject({ method: 'POST', url: route,
+      payload: { ...request, fields: [{ slug: 'renamed-schema', value: 'invalid JSON-LD' }] },
+    })
+    expect(response.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
     expect(writes).toEqual([])
   })
 

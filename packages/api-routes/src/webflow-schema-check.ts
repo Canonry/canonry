@@ -22,6 +22,45 @@ function observedGraph(value: unknown, source: string): WebflowPublicSchemaBlock
   return { ...identity, state: 'invalid', error: 'Invalid JSON-LD field', entities: [] }
 }
 
+type Entity = WebflowPublicSchemaBlock['entities'][number]
+type PublicEntity = { entity: Entity; blockId: string }
+const maxPublicEntities = 5000
+const maxDifferences = 1000
+const rootPointer = /^(?:\/\d+)?(?:\/@graph\/\d+)*$/u
+const articleTypes = new Set(['Article', 'BlogPosting', 'NewsArticle', 'FAQPage'])
+
+function primaryEntities(entities: Entity[]): Entity[] {
+  const roots = entities.filter(entity => rootPointer.test(entity.pointer))
+  const articles = roots.filter(entity => entity.types.some(type => articleTypes.has(type.replace(/^https?:\/\/schema\.org\//iu, ''))))
+  if (articles.length) return articles
+  const referenced = new Set(entities.flatMap(entity => entity.references.map(reference => reference.entityId)))
+  const main = roots.filter(entity => entity.entityId === null || !referenced.has(entity.entityId))
+  return main.length ? main : roots
+}
+
+function indexPublished(rows: PublicEntity[]) {
+  const ids = new Map<string, PublicEntity[]>()
+  const shapes = new Map<string, PublicEntity[]>()
+  function remember(index: Map<string, PublicEntity[]>, key: string, row: PublicEntity) {
+    const found = index.get(key)
+    if (found) found.push(row)
+    else index.set(key, [row])
+  }
+  for (const row of rows) {
+    if (row.entity.entityId !== null) remember(ids, row.entity.entityId, row)
+    for (const type of new Set(row.entity.types)) remember(shapes, JSON.stringify([row.entity.pointer, type]), row)
+  }
+  return (expected: Entity, within?: Set<string>): PublicEntity[] => {
+    const exact = expected.entityId === null ? undefined : ids.get(expected.entityId)
+    if (exact?.length) return exact
+    const positional = [...new Set(expected.types.flatMap(type => shapes.get(JSON.stringify([expected.pointer, type])) ?? []))]
+      .filter(row => !within || within.has(row.blockId))
+    const name = expected.factHashes?.headline ?? expected.factHashes?.name
+    const named = name ? positional.filter(row => (row.entity.factHashes?.headline ?? row.entity.factHashes?.name) === name) : []
+    return named.length ? named : positional
+  }
+}
+
 export function compareWebflowSchema(stagedText: unknown, liveText: unknown, blocks: WebflowPublicSchemaBlock[], complete: boolean) {
   const staged = observedGraph(stagedText, 'staged')
   const live = observedGraph(liveText, 'live')
@@ -35,31 +74,39 @@ export function compareWebflowSchema(stagedText: unknown, liveText: unknown, blo
     state, templateEmbedMissing: state === 'missing', differences, stagedMatchesLive, blocks, publicTypes, staged, live,
   })
   if (!live) return result(staged ? 'unavailable' : 'unset')
-  if (live.state !== 'valid' || !live.entities.length) return result('malformed')
-  if (!complete || blocks.some(block => block.state === 'truncated')) return result('unavailable')
-  let matches = 0
+  if (live.state === 'invalid') return result('malformed')
+  if (!complete || live.state === 'truncated' || published.length > maxPublicEntities
+    || blocks.some(block => block.state === 'truncated')) return result('unavailable')
+
+  const primary = primaryEntities(live.entities)
+  if (!primary.length) return result('malformed')
+  const findCandidates = indexPublished(published)
+  const anchors = new Map(primary.map(entity => [entity, findCandidates(entity)]))
+  const anchoredBlocks = new Set([...anchors.values()].flatMap(rows => rows.map(row => row.blockId)))
+  if (anchoredBlocks.size === 0) return result(blocks.some(block => block.state === 'invalid') ? 'malformed' : 'missing')
+
   let conflict = false
   for (const expected of live.entities) {
-    const byId = expected.entityId ? published.filter(row => row.entity.entityId === expected.entityId) : []
-    const candidates = byId.length ? byId : published.filter(row => row.entity.types.some(type => expected.types.includes(type)))
+    const candidates = anchors.get(expected) ?? findCandidates(expected, anchoredBlocks)
     if (!candidates.length) {
       differences.push({ field: 'entity', pointer: expected.pointer, blockId: live.id, expected: expected.entityId, observed: null })
-      continue
-    }
-    matches++
-    const first = candidates[0]!.entity
-    if (candidates.some(row => !isDeepStrictEqual(first.factHashes, row.entity.factHashes))) conflict = true
-    for (const { entity, blockId } of candidates) {
-      const wanted = expected.factHashes ?? {}
-      const seen = entity.factHashes ?? {}
-      for (const field of new Set([...Object.keys(wanted), ...Object.keys(seen)])) {
-        if (wanted[field] !== seen[field]) differences.push({
-          field, blockId, pointer: entity.pointer, expected: wanted[field] ?? null, observed: seen[field] ?? null,
-        })
+    } else {
+      const first = candidates[0]!.entity
+      if (candidates.some(row => !isDeepStrictEqual(first.factHashes, row.entity.factHashes))) conflict = true
+      for (const { entity, blockId } of candidates) {
+        const wanted = expected.factHashes ?? {}
+        const seen = entity.factHashes ?? {}
+        for (const field of new Set([...Object.keys(wanted), ...Object.keys(seen)])) {
+          if (wanted[field] === seen[field]) continue
+          if (differences.length >= maxDifferences) return result('unavailable')
+          differences.push({
+            field, blockId, pointer: entity.pointer, expected: wanted[field] ?? null, observed: seen[field] ?? null,
+          })
+        }
       }
     }
+    if (differences.length >= maxDifferences) return result('unavailable')
   }
-  if (!matches) return result(blocks.some(block => block.state === 'invalid') ? 'malformed' : 'missing')
   return result(conflict ? 'conflict' : differences.length ? 'stale' : 'matched')
 }
 
