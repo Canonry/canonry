@@ -64,7 +64,7 @@ export function convertWebflowDraftBody(body: WebflowCreateDraft['body']): strin
 }
 
 function comparable(node: HtmlNode, preserve = false): unknown[] {
-  if (node.type === 'text') {
+  if (DomUtils.isText(node)) {
     const text = preserve ? node.data : node.data.replace(/[\t\r\n\f ]+/g, ' ')
     return text === '' || (!preserve && !text.trim()) ? [] : [text]
   }
@@ -86,7 +86,7 @@ export function projectDraftRichText(html: string, token: string) {
   const images: Array<{ url: string; alt: string | null }> = []
   const safeText = (value: string) => redactKnownSecrets(value, [token])
   function render(node: HtmlNode): string {
-    if (node.type === 'text') return escapeUTF8(safeText(node.data))
+    if (DomUtils.isText(node)) return escapeUTF8(safeText(node.data))
     if (!DomUtils.isTag(node)) return ''
     if (node.name === 'script' || node.name === 'style' || node.name === 'iframe' || node.name === 'object' || node.name === 'embed') return ''
     if (node.name === 'img') {
