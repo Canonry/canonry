@@ -253,6 +253,13 @@ async function inspectSeo(stdio, hosted, inventory, pair, host) {
     assert.equal(report.publicHtml.transport.status, 200)
     assert.equal(report.publicTitle, title)
     assert.equal(report.publicHtml.transport.contentHash, createHash('sha256').update(html).digest('hex'))
+    for (const finding of report.findings) {
+      assert(finding.evidenceIds.length > 0, 'Every SEO finding needs source evidence')
+      if (finding.evidenceIds.includes(report.publicHtml.transport.contentHash)) {
+        assert.equal(report.publicHtml.transport.coverage, 'complete')
+        console.log('PASS document evidence for', row.kind, finding.code)
+      }
+    }
     if (row.kind === 'cms') {
       assert.equal(report.editorTitle, pair.staged.name)
       assert.equal(report.liveTitle, pair.live.name)

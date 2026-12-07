@@ -42,7 +42,9 @@ export function webflowPublicHtmlFindings(evidence: HtmlEvidence): WebflowPublic
     && transport.status >= 200 && transport.status < 204
   const findings: WebflowPublicSeoFinding[] = []
   function report(code: WebflowPublicSeoFinding['code'], evidenceIds: string[] = []) {
-    findings.push({ code, source: 'server-html', evidenceIds })
+    // A missing element has no DOM node. The full response is the evidence for its absence.
+    const ids = !evidenceIds.length && completePage && transport.contentHash ? [transport.contentHash] : evidenceIds
+    findings.push({ code, source: 'server-html', evidenceIds: ids })
   }
 
   const titles = metadata.filter(row => row.kind === 'title')

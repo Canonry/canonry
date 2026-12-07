@@ -131,6 +131,22 @@ it('refuses credentials and signed query parameters before DNS and omits their v
   expect(resolve).not.toHaveBeenCalled()
 })
 
+it('ties absent tags to the complete response and empty tags to their own node', async () => {
+  const markup = '<title></title><h1>Test article</h1>'
+  site = await startRecordingSite((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html' }).end(markup)
+  })
+  routePublicSite(site.port)
+  const result = await readWebflowPublicHtml({ url: origin + '/article', allowedHosts: [publicHost] })
+  const revision = createHash('sha256').update(markup).digest('hex')
+  expect(result.findings.map(row => [row.code, row.evidenceIds])).toEqual([
+    ['missing-title', [result.metadata.find(row => row.kind === 'title')!.id]],
+    ['missing-description', [revision]],
+    ['missing-canonical', [revision]],
+    ['missing-structured-data', [revision]],
+  ])
+})
+
 it('marks a capped HTML response partial and makes no absence findings', async () => {
   site = await startRecordingSite((_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' }).end('<main><p>Observed prefixed content</p><!--' + 'x'.repeat(1024 * 1024) + '--><h1>Beyond cap</h1></main>')

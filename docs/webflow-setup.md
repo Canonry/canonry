@@ -35,6 +35,8 @@ Use `--token-stdin` when piping from a secret manager. MCP omits connect so a si
 
 Select the exact host, locale and CMS item ID. A content identity includes its site and locale. An inventory URL is a candidate for a public read. An editor title, staged CMS item, live CMS value and a public response can disagree. Read the four sources as separate evidence. Report a finding with its evidence ID, source and observation time. Follow `nextCursor` with the same selection until it is null. Preserve warnings, partial coverage and unavailable sources.
 
+A finding about an existing element points to its source node. For an absent tag, match its evidence ID to `publicHtml.transport.contentHash`, the SHA-256 of the complete HTML response. A partial response cannot prove a tag is absent.
+
 ## Collect and compare public evidence
 
 ```bash
