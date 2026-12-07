@@ -23,6 +23,7 @@ import {
   bingSiteSnapshotDtoSchema,
   bingKeywordWeekDtoSchema,
   bingUrlInspectionDtoSchema,
+  indexNowSubmissionDtoSchema,
   ccReleaseSyncDtoSchema,
   competitorDtoSchema,
   contentTargetDismissalDtoSchema,
@@ -782,6 +783,13 @@ const COVERAGE: Record<string, CoverageEntry> = {
       projectId: 'Implied by the route scope.',
       syncedAt: 'Internal sync timestamp.',
       createdAt: 'Row creation timestamp.',
+    },
+  },
+  indexNowSubmissions: {
+    kind: 'dto',
+    dto: indexNowSubmissionDtoSchema,
+    internal: {
+      projectId: 'Implied by the route scope.',
     },
   },
   bingTrafficDaily: {

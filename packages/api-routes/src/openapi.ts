@@ -6287,6 +6287,86 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/indexnow',
+    summary: 'Get the project\'s IndexNow key status',
+    description: 'Whether an IndexNow key is saved, where its key file is expected, and the last request sent to IndexNow. Never returns the key: it shows the first and last characters, and key file URLs show the key the same way. Reads stored state only; the key file is checked by a submission (dryRun included) and by the `indexnow.key-file` doctor check.',
+    tags: ['indexnow'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('IndexNow status returned.', 'IndexNowStatusDto'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'put',
+    path: '/api/v1/projects/{name}/indexnow',
+    summary: 'Save the project\'s IndexNow key',
+    description: 'Saves the key (8 to 128 letters, digits or dashes) in the server\'s config.yaml, replacing any earlier key. The site must serve the key as a plain text file at https://<host>/<key>.txt, or at keyLocation, which must be on one of the project\'s domains. Does not fetch the key file.',
+    tags: ['indexnow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/IndexNowKeySetRequest' },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('IndexNow key saved.', 'IndexNowStatusDto'),
+      400: errorResponse('Invalid key or keyLocation, or no key storage on this deployment.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/indexnow',
+    summary: 'Remove the project\'s IndexNow key',
+    description: 'Removes the saved key. Recorded submissions stay.',
+    tags: ['indexnow'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('IndexNow key removed, or there was none.', 'IndexNowKeyRemoveResponseDto'),
+      400: errorResponse('No key storage on this deployment.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/indexnow/submissions',
+    summary: 'List the requests sent to IndexNow',
+    description: 'Recorded requests to IndexNow, newest first: when, for which host, the URLs, and IndexNow\'s HTTP status and outcome. Dry runs and submissions stopped by a failed key file are not recorded. limit defaults to 20, at most 200.',
+    tags: ['indexnow'],
+    parameters: [nameParameter, limitQueryParameter],
+    responses: {
+      200: jsonResponse('IndexNow submissions returned.', 'IndexNowSubmissionsResponseDto'),
+      400: errorResponse('Invalid limit.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/indexnow/submit',
+    summary: 'Submit new and changed pages to IndexNow',
+    description: 'Tells the IndexNow search engines (Bing, Yandex, Naver, Seznam, Yep) about pages: the urls given, or the pages in a sitemap, optionally only those whose <lastmod> is on or after since. Only URLs on the project\'s domains are sent; others come back in rejected. For each host the key file is checked first, and nothing is sent for a host whose key file is missing or wrong. URLs go in requests of up to 10,000, each recorded with IndexNow\'s HTTP status: 200 accepted, 202 received with the key not yet checked, 400, 403 or 422 rejected, 429 rate limited. Answers 200 with the outcome per host whatever IndexNow said. dryRun checks the key file and lists the URLs without sending or recording anything.',
+    tags: ['indexnow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/IndexNowSubmitRequest' },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('IndexNow submission results returned.', 'IndexNowSubmitResponseDto'),
+      400: errorResponse('Invalid submission, no key saved, or the sitemap could not be read.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/bing/performance',
     summary: 'Get stored Bing query rows, one per query per week (prefer /bing/queries for window totals)',
     tags: ['bing'],

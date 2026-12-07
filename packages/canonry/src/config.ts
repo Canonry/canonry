@@ -89,6 +89,25 @@ export interface BingConfigEntry {
   connections?: BingConnectionConfigEntry[]
 }
 
+/**
+ * A project's IndexNow key. Bound to the immutable `projects.id`, and removed
+ * when the project is deleted. The key is also published on the site as its
+ * key file, but it is what lets anyone submit URLs for the host, so it is kept
+ * here with the other credentials and never in the database or the logs.
+ */
+export interface IndexNowKeyConfigEntry {
+  projectId: string
+  key: string
+  /** The key file's URL when it is not https://<host>/<key>.txt. */
+  keyLocation?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface IndexNowConfigEntry {
+  keys?: IndexNowKeyConfigEntry[]
+}
+
 export interface Ga4ConnectionConfigEntry {
   projectName: string
   propertyId: string
@@ -539,6 +558,7 @@ export interface CanonryConfig {
   cdp?: CdpConfigEntry
   google?: GoogleConfigEntry
   bing?: BingConfigEntry
+  indexnow?: IndexNowConfigEntry
   ga4?: Ga4ConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry

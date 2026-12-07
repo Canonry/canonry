@@ -1017,6 +1017,8 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   CanonryMcpToolNames.canonry_bing_connect,
   CanonryMcpToolNames.canonry_bing_sites,
   CanonryMcpToolNames.canonry_bing_set_site,
+  // The IndexNow key must match the file the operator serves on the site.
+  CanonryMcpToolNames.canonry_indexnow_set_key,
   // Aero reads stored sentiment. Configuration and backfill submission can
   // start paid classifier work and remain operator actions.
   'canonry_sentiment_configure',

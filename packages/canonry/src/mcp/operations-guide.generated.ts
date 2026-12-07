@@ -81,6 +81,22 @@ export const OPERATIONS_GUIDE = {
       ],
       "guidance": "Inspect current credential and server state before proposing changes. Runtime logs require a host-approved operator key with instance-wide logs.read or wildcard scope. Inspect retention, dropped, and captureErrors before drawing conclusions. File-backed hosts retain bounded redacted logs across restarts. Read audit history separately. Respect a 403. Settings writes require settings.write and explicit approval."
     },
+    "indexnow": {
+      "keywords": [
+        "indexnow",
+        "reindex"
+      ],
+      "next": [
+        "canonry_projects_list",
+        "canonry_indexnow_status",
+        "canonry_indexnow_submissions"
+      ],
+      "actions": [
+        "canonry_indexnow_submit",
+        "canonry_indexnow_set_key"
+      ],
+      "guidance": "Read canonry_indexnow_status first for the masked key, the key file IndexNow reads and the last submission. The site must serve the key alone as plain text at https://<host>/<key>.txt, one file per host. Preview with canonry_indexnow_submit and dryRun true, show the operator what would be sent, and send only with approval. 200 and 202 mean IndexNow took the URLs; 400, 403 and 422 need a fix; 429 means try later."
+    },
     "status": {
       "keywords": [
         "status",

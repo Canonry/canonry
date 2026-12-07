@@ -6,6 +6,7 @@ import type { DoctorContext, DoctorUpdateStatus, TrafficSourceValidator } from '
 import type { AdsCredentialStore } from './ads.js'
 import type { GoogleConnectionStore } from './google.js'
 import type { BingConnectionStore } from './bing.js'
+import type { IndexNowKeyStore } from './indexnow.js'
 import type { WordpressConnectionStore } from './wordpress.js'
 import type { Ga4CredentialStore } from './ga.js'
 import type { ProviderSummaryEntry } from './settings.js'
@@ -18,6 +19,8 @@ import type { GoogleMarketingDoctorInputResolver } from './doctor/checks/google-
 export interface DoctorRoutesOptions {
   googleConnectionStore?: GoogleConnectionStore
   bingConnectionStore?: BingConnectionStore
+  /** IndexNow keys for the `indexnow.key-file` check. */
+  indexNowKeyStore?: IndexNowKeyStore
   wordpressConnectionStore?: WordpressConnectionStore
   /** See `DoctorContext.allowLoopbackWebhooks`. */
   allowLoopbackWebhooks?: boolean
@@ -90,6 +93,7 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       project: null,
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
+      indexNowKeyStore: opts.indexNowKeyStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
@@ -132,6 +136,7 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       },
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
+      indexNowKeyStore: opts.indexNowKeyStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,

@@ -102,6 +102,8 @@ import type { AdsRoutesOptions } from './ads.js'
 import { bingRoutes } from './bing.js'
 import { sitemapRoutes, type SitemapRoutesOptions } from './sitemaps.js'
 import type { BingRoutesOptions } from './bing.js'
+import { indexNowRoutes } from './indexnow.js'
+import type { IndexNowRoutesOptions } from './indexnow.js'
 import { cdpRoutes } from './cdp.js'
 import type { CDPRoutesOptions } from './cdp.js'
 import { ga4Routes } from './ga.js'
@@ -172,6 +174,7 @@ export type { ProviderTestRun } from './settings.js'
 export { credentialFailure } from './feature-outcome.js'
 export { SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS } from './doctor/checks/site-reachability.js'
 export { runChecks } from './doctor/runner.js'
+export type { IndexNowKeyRecord, IndexNowKeyStore } from './indexnow.js'
 export { scheduledHealthCheckIds } from './doctor/registry.js'
 export * from './notifications/alert.js'
 export * from './notifications/destinations.js'
@@ -405,6 +408,8 @@ export interface ApiRoutesOptions {
   adsAccountVerificationCacheTtlMs?: AdsRoutesOptions['adsAccountVerificationCacheTtlMs']
   /** Bing Webmaster Tools connection store */
   bingConnectionStore?: BingRoutesOptions['bingConnectionStore']
+  /** IndexNow keys, kept in config.yaml by `canonry serve`. */
+  indexNowKeyStore?: IndexNowRoutesOptions['indexNowKeyStore']
   /** Bing settings summary for settings endpoint */
   bingSettingsSummary?: SettingsRoutesOptions['bing']
   onBingSettingsUpdate?: SettingsRoutesOptions['onBingUpdate']
@@ -864,6 +869,10 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onSyncRequested: opts.onBingSyncRequested,
       claimScheduledSync: opts.claimScheduledSync,
     } satisfies BingRoutesOptions)
+    await api.register(indexNowRoutes, {
+      indexNowKeyStore: opts.indexNowKeyStore,
+      allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
+    } satisfies IndexNowRoutesOptions)
     await api.register(sitemapRoutes, {
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
@@ -988,6 +997,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(doctorRoutes, {
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
+      indexNowKeyStore: opts.indexNowKeyStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,

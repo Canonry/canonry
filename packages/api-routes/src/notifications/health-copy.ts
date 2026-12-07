@@ -73,6 +73,7 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
   'gtm.api.reachable': "Can't reach Tag Manager",
   'bing.api.reachable': "Can't reach Bing",
   'ads.api.reachable': "Can't reach OpenAI ads",
+  'indexnow.key-file': 'IndexNow key file',
   'site.reachability': 'Website down',
 }
 

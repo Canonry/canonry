@@ -87,6 +87,7 @@ export default defineConfig({
     '@canonry/canonry-integration-google-ads',
     '@canonry/canonry-integration-google-tag-manager',
     '@canonry/canonry-integration-bing',
+    '@canonry/canonry-integration-indexnow',
     '@canonry/canonry-integration-typesafe',
     '@canonry/canonry-integration-cloudflare-queue',
     '@canonry/canonry-integration-cloudflare-worker',

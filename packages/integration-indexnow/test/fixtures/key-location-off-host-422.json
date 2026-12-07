@@ -1,0 +1,8 @@
+{
+  "capturedAt": "2026-12-07",
+  "request": "A keyLocation on a different host from the host field.",
+  "status": 422,
+  "contentType": "application/json; charset=utf-8",
+  "retryAfter": null,
+  "body": "{\"errorCode\":\"InvalidRequestParameters\",\"message\":\"Keylocation is not allowed. Please ensure the keylocation url belongs to the site mentioned in the host parameter.\",\"details\":null}"
+}

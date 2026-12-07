@@ -36,6 +36,7 @@
     "@canonry/canonry-integration-google-analytics": "workspace:*",
     "@canonry/canonry-integration-google-business-profile": "workspace:*",
     "@canonry/canonry-integration-google-places": "workspace:*",
+    "@canonry/canonry-integration-indexnow": "workspace:*",
     "@canonry/canonry-integration-traffic": "workspace:*",
     "@canonry/canonry-integration-vercel": "workspace:*",
     "@canonry/canonry-integration-wordpress": "workspace:*",

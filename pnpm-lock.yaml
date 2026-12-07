@@ -460,6 +460,9 @@ importers:
       '@canonry/canonry-integration-google-places':
         specifier: workspace:*
         version: link:../integration-google-places
+      '@canonry/canonry-integration-indexnow':
+        specifier: workspace:*
+        version: link:../integration-indexnow
       '@canonry/canonry-integration-traffic':
         specifier: workspace:*
         version: link:../integration-traffic
@@ -630,6 +633,9 @@ importers:
       '@canonry/canonry-integration-google-tag-manager':
         specifier: workspace:*
         version: link:../integration-google-tag-manager
+      '@canonry/canonry-integration-indexnow':
+        specifier: workspace:*
+        version: link:../integration-indexnow
       '@canonry/canonry-integration-openai-ads':
         specifier: workspace:*
         version: link:../integration-openai-ads
@@ -810,6 +816,12 @@ importers:
         version: link:../contracts
 
   packages/integration-google-tag-manager:
+    dependencies:
+      '@canonry/canonry-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/integration-indexnow:
     dependencies:
       '@canonry/canonry-contracts':
         specifier: workspace:*

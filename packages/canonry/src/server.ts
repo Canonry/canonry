@@ -126,6 +126,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
+import { createIndexNowKeyStore, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
   getGoogleAdsConnection,
@@ -2228,6 +2229,9 @@ export async function createServer(opts: {
     return result;
   }
 
+  // IndexNow keys, one per project, in ~/.canonry/config.yaml.
+  const indexNowKeyStore = createIndexNowKeyStore(opts.config, (patch) => persistConfigPatch(patch));
+
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {
     getSavedApiKey: () => opts.config.bing?.apiKey,
@@ -3829,6 +3833,7 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
+    indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,
       projectId: string,
@@ -4027,10 +4032,11 @@ export async function createServer(opts: {
       scheduler.removeAllForProject(projectId);
       const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
       const removedGtm = removeGtmConnection(opts.config, projectId);
-      if (removedGoogleAds || removedGtm) {
+      const removedIndexNow = removeIndexNowKey(opts.config, projectId);
+      if (removedGoogleAds || removedGtm || removedIndexNow) {
         persistConfigPatch({
-          googleAds: opts.config.googleAds,
-          gtm: opts.config.gtm,
+          ...(removedGoogleAds || removedGtm ? { googleAds: opts.config.googleAds, gtm: opts.config.gtm } : {}),
+          ...(removedIndexNow ? { indexnow: opts.config.indexnow } : {}),
         });
       }
     },

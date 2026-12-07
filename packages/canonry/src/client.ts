@@ -6,6 +6,8 @@ import type { BingSubmitSitemapResponseDto, SitemapCoverageResponseDto, BingCraw
 import { getApiV1ProjectsByNameBingCrawlStats, getApiV1ProjectsByNameBingFetchedUrls, getApiV1ProjectsByNameBingKeywordDemand, getApiV1ProjectsByNameBingKeywords, getApiV1ProjectsByNameBingLinks, getApiV1ProjectsByNameBingPageQueries, getApiV1ProjectsByNameBingPages, getApiV1ProjectsByNameBingQueries, getApiV1ProjectsByNameBingQueryHistory, getApiV1ProjectsByNameBingQueryPages, getApiV1ProjectsByNameBingSite, getApiV1ProjectsByNameBingSitemaps, getApiV1ProjectsByNameBingTraffic, getApiV1ProjectsByNameBingUrlChildren, getApiV1ProjectsByNameBingUrlTraffic, getApiV1ProjectsByNameSitemaps, postApiV1ProjectsByNameBingSitemaps, postApiV1ProjectsByNameBingSync } from '@canonry/canonry-api-client'
 import type { CitationState, ComputedTransition, McpProfileDto } from '@canonry/canonry-contracts'
 import { getApiV1McpProfile } from '@canonry/canonry-api-client'
+import type { IndexNowKeyRemoveResponseDto, IndexNowKeySetRequest, IndexNowStatusDto, IndexNowSubmissionsResponseDto, IndexNowSubmitRequest, IndexNowSubmitResponseDto } from '@canonry/canonry-contracts'
+import { deleteApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnowSubmissions, postApiV1ProjectsByNameIndexnowSubmit, putApiV1ProjectsByNameIndexnow } from '@canonry/canonry-api-client'
 import type { MetricsWindow, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
@@ -4021,6 +4023,40 @@ export class ApiClient {
   async bingSubmitSitemap(project: string, sitemapUrl: string): Promise<BingSubmitSitemapResponseDto> {
     return this.invoke<BingSubmitSitemapResponseDto>(() =>
       postApiV1ProjectsByNameBingSitemaps({ client: this.heyClient, path: { name: project }, body: { sitemapUrl } }),
+    )
+  }
+
+  /** The project's IndexNow key (masked), key file address and last submission. */
+  async indexNowStatus(project: string): Promise<IndexNowStatusDto> {
+    return this.invoke<IndexNowStatusDto>(() =>
+      getApiV1ProjectsByNameIndexnow({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  /** Save or replace the project's IndexNow key. The answer masks the key. */
+  async indexNowSetKey(project: string, body: IndexNowKeySetRequest): Promise<IndexNowStatusDto> {
+    return this.invoke<IndexNowStatusDto>(() =>
+      putApiV1ProjectsByNameIndexnow({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async indexNowRemoveKey(project: string): Promise<IndexNowKeyRemoveResponseDto> {
+    return this.invoke<IndexNowKeyRemoveResponseDto>(() =>
+      deleteApiV1ProjectsByNameIndexnow({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  /** Recorded IndexNow submissions, newest first. */
+  async indexNowSubmissions(project: string, query?: { limit?: number }): Promise<IndexNowSubmissionsResponseDto> {
+    return this.invoke<IndexNowSubmissionsResponseDto>(() =>
+      getApiV1ProjectsByNameIndexnowSubmissions({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  /** Send URLs to IndexNow, or preview them with `dryRun`. */
+  async indexNowSubmit(project: string, body: IndexNowSubmitRequest): Promise<IndexNowSubmitResponseDto> {
+    return this.invoke<IndexNowSubmitResponseDto>(() =>
+      postApiV1ProjectsByNameIndexnowSubmit({ client: this.heyClient, path: { name: project }, body }),
     )
   }
 

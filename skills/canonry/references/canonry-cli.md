@@ -1165,6 +1165,25 @@ cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any 
 
 Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bing.auth.connection` as **skipped** (`bing.auth.not-connected`) for a project that never connected Bing, or whose domain's connection was removed with `cnry bing disconnect` (projects on one domain share the connection). It **fails** (`bing.auth.no-connection`) only when the connection is gone while the project still holds Bing data from an earlier connection. `bing.sync.recent-failures` fails after three `bing-sync` runs in a row fail, and `cnry status` shows a separate "Bing search data" row with the newest stored traffic day.
 
+## IndexNow
+
+```bash
+cnry indexnow set-key <project> <key> [--key-location <url>]   # save the key the site serves; output shows it masked
+cnry indexnow status <project>                                 # masked key, the key file IndexNow reads, the last submission (stored, no network)
+cnry indexnow submit <project> <url>... --dry-run              # check each host's key file and list what would be sent; sends and records nothing
+cnry indexnow submit <project> <url>...                        # send named URLs
+cnry indexnow submit <project> --sitemap [--sitemap-url <url>] [--since YYYY-MM-DD]  # send the sitemap's URLs, or only those whose lastmod is on or after the date
+cnry indexnow submissions <project> [--limit n]                # recorded requests, newest first (stored, no network)
+cnry indexnow remove-key <project>                             # forget the key; recorded submissions stay
+cnry doctor --project <project> --check indexnow.key-file      # fetch the key file and check it holds exactly the key
+```
+
+IndexNow tells the search engines that use it, Bing among them, that pages are new or changed; Google does not take part. It needs no account: the site proves it owns a host by serving the key, alone, as plain text at `https://<host>/<key>.txt`, or at `--key-location` on the same host. A key is 8 to 128 letters, digits and dashes. The key is kept in `config.yaml` and every answer, record and log shows it masked (`7c1f…0a2c`).
+
+`submit` refuses URLs off the project's domains, groups the rest by host and checks each host's key file first: www and the bare domain are two hosts, each with its own file. A host whose key file fails is not sent. Up to 10,000 URLs go in one request and a host stops at the first request IndexNow does not take. Each request is recorded with its time, host, URL count and IndexNow's HTTP status: `200` accepted, `202` received while IndexNow checks the key file (normal for a new key), `400`/`403`/`422` rejected (a malformed request, a key file IndexNow could not verify, a URL not on the host), `429` too many requests (IndexNow also sends it for a host it treats as spam). `--since` leaves out sitemap URLs with no `<lastmod>` and refuses a sitemap that gives none.
+
+After printing, `submit` exits `0` when IndexNow took every selected URL (200 or 202); a dry run exits `0` when nothing would stop the real submission. Otherwise it fails with `INDEXNOW_SUBMIT_INCOMPLETE`, and with `--format json` stderr carries `details.summary` and `details.problems` (`code`, `exitCode`, `host`, `url`, `urlCount`, `error`): `INDEXNOW_URL_REJECTED`, `INDEXNOW_KEY_FILE_FAILED` and `INDEXNOW_REJECTED` exit `1` (fix first), `INDEXNOW_SUBMIT_FAILED` exits `2` (IndexNow was busy or unreachable; try again later). A dry run sends nothing to IndexNow but fetches the site, so stored-only mode refuses it, and it uses the submit endpoint, so a read-only key cannot run it. MCP: `canonry_indexnow_status`, `canonry_indexnow_set_key`, `canonry_indexnow_submit` (`dryRun: true` first) and `canonry_indexnow_submissions` in the `bing` toolkit; removing a key is CLI only.
+
 ## WordPress Integration
 
 ```bash

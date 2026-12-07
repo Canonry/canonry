@@ -66,6 +66,28 @@ it('shows each note only to readers who can act on it', () => {
   expect(availableReleaseNotes('7.122.0', { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: true })).toEqual([])
 })
 
+it('shows the IndexNow note from 7.140.0 to self-hosted operators who can write', () => {
+  const indexNow = {
+    version: '7.140.0',
+    highlights: [{
+      title: 'Submit new and changed pages through IndexNow',
+      text: 'Tell Bing and the other search engines that use IndexNow about new and changed pages from your AI agent or terminal.',
+      bullets: [
+        expect.stringContaining('changed since a date'),
+        expect.stringContaining('key file first'),
+        expect.stringContaining('recorded'),
+      ],
+      command: 'canonry indexnow submit <project> --sitemap --since <date> --dry-run',
+    }],
+  }
+  expect(availableReleaseNotes('7.140.0', operator)[0]).toEqual(indexNow)
+  expect(availableReleaseNotes('7.140.0-rc.1', operator)).not.toContainEqual(indexNow)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.140.0', reader).map(item => item.version)).not.toContain('7.140.0')
+  }
+  expect(filterReleaseNotes(availableReleaseNotes('7.140.0', operator), 'indexnow').map(item => item.version)).toEqual(['7.140.0'])
+})
+
 it('shows the Overview note to every reader, hosted and read-only included', () => {
   expect(availableReleaseNotes('7.123.0', { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: false })).toEqual([overview])
 })

@@ -5,6 +5,7 @@ import type { SafeWebhookTarget } from '../src/webhooks.js'
 import {
   DEFAULT_MEASUREMENT_SITEMAP_LIMITS,
   fetchMeasurementSitemap,
+  fetchSitemapEntries,
   requestPinnedSitemap,
   type MeasurementSitemapHttpResponse,
   type MeasurementSitemapTransport,
@@ -67,6 +68,33 @@ test('recursively reads a nested sitemap index in deterministic order', async ()
     bytesChecksum: expect.stringMatching(/^[a-f0-9]{64}$/),
   })
   expect(transport.mock.calls.map(([target]) => target.url.pathname)).toEqual(['/root.xml', '/a.xml', '/z.xml'])
+})
+
+test('keeps each page\'s latest readable lastmod across a sitemap index', async () => {
+  const transport = vi.fn<MeasurementSitemapTransport>(async (target) => {
+    if (target.url.pathname === '/root.xml') return xml('<sitemapindex><sitemap><loc>https://public.example.test/a.xml</loc></sitemap><sitemap><loc>https://public.example.test/b.xml</loc></sitemap></sitemapindex>')
+    if (target.url.pathname === '/a.xml') {
+      return xml(`<urlset>
+        <url><loc>https://public.example.test/rooms</loc><lastmod>2026-11-01</lastmod></url>
+        <url><loc>https://public.example.test/about</loc></url>
+        <url><loc>https://public.example.test/faq</loc><lastmod>not a date</lastmod></url>
+      </urlset>`)
+    }
+    return xml(`<urlset>
+      <url><loc>https://public.example.test/rooms</loc><lastmod> 2026-12-05T08:00:00+00:00 </lastmod></url>
+      <url><loc>https://public.example.test/faq</loc><lastmod>2026-10-10</lastmod></url>
+      <url><loc>https://public.example.test/rooms</loc><lastmod>2026-09-01</lastmod></url>
+    </urlset>`)
+  })
+
+  await expect(fetchSitemapEntries('https://public.example.test/root.xml', { resolveTarget: allowPublic, transport })).resolves.toEqual({
+    entries: [
+      { url: 'https://public.example.test/about', lastmod: null },
+      { url: 'https://public.example.test/faq', lastmod: '2026-10-10' },
+      { url: 'https://public.example.test/rooms', lastmod: '2026-12-05T08:00:00+00:00' },
+    ],
+    fetchedSitemaps: 3,
+  })
 })
 
 test('deduplicates repeated URLs before enforcing the unique URL cap', async () => {

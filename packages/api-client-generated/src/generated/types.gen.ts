@@ -9909,6 +9909,208 @@ export type HealthSnapshotDto = {
     reason?: 'no-runs-yet';
 };
 
+export type IndexNowKeyRemoveResponseDto = {
+    /**
+     * False when the project had no key.
+     */
+    removed: boolean;
+};
+
+export type IndexNowKeySetRequest = {
+    key: string;
+    /**
+     * The key file's URL when it is not at the root of the host (https://<host>/<key>.txt). It must be on one of the project's domains. Null or omitted means the root.
+     */
+    keyLocation?: string | null;
+};
+
+export type IndexNowStatusDto = {
+    configured: boolean;
+    /**
+     * The key's first and last characters, never the whole key.
+     */
+    keyPreview: string | null;
+    /**
+     * The custom key file URL, with the key shown as its preview; null when the key file sits at the root of each host.
+     */
+    keyLocation: string | null;
+    /**
+     * The host the saved key file covers: keyLocation's host when one is saved, otherwise the project's own host.
+     */
+    host: string | null;
+    /**
+     * The key file IndexNow reads for that host, with the key shown as its preview. The doctor check indexnow.key-file fetches this file.
+     */
+    keyFileUrl: string | null;
+    updatedAt: string | null;
+    lastSubmission: {
+        id: string;
+        submittedAt: string;
+        host: string;
+        source: 'urls' | 'sitemap';
+        sitemapUrl: string | null;
+        /**
+         * The changed-since filter the URLs were selected with, or null.
+         */
+        since: string | null;
+        urlCount: number;
+        /**
+         * IndexNow's HTTP status; null when no answer arrived.
+         */
+        httpStatus: number | null;
+        outcome: 'accepted' | 'pending-key-validation' | 'rejected' | 'rate-limited' | 'failed';
+        /**
+         * IndexNow's own message for a refusal, or why no answer arrived.
+         */
+        message: string | null;
+    } | null;
+};
+
+export type IndexNowSubmissionsResponseDto = {
+    submissions: Array<{
+        id: string;
+        submittedAt: string;
+        host: string;
+        source: 'urls' | 'sitemap';
+        sitemapUrl: string | null;
+        /**
+         * The changed-since filter the URLs were selected with, or null.
+         */
+        since: string | null;
+        urlCount: number;
+        /**
+         * IndexNow's HTTP status; null when no answer arrived.
+         */
+        httpStatus: number | null;
+        outcome: 'accepted' | 'pending-key-validation' | 'rejected' | 'rate-limited' | 'failed';
+        /**
+         * IndexNow's own message for a refusal, or why no answer arrived.
+         */
+        message: string | null;
+        urls: Array<string>;
+    }>;
+};
+
+export type IndexNowSubmitRequest = {
+    /**
+     * Pages to submit. Use these, or a sitemap, not both.
+     */
+    urls?: Array<string>;
+    /**
+     * Submit the pages in the project's sitemap, https://<host>/sitemap.xml unless sitemapUrl names another.
+     */
+    sitemap?: boolean;
+    /**
+     * The sitemap to read. Implies sitemap.
+     */
+    sitemapUrl?: string;
+    /**
+     * Only sitemap pages whose <lastmod> is on or after this date (YYYY-MM-DD, or a date and time with an offset). Implies sitemap.
+     */
+    since?: string | string;
+    /**
+     * Check the key file and list the URLs that would be sent, without sending or recording anything.
+     */
+    dryRun?: boolean;
+};
+
+export type IndexNowSubmitResponseDto = {
+    dryRun: boolean;
+    source: 'urls' | 'sitemap';
+    sitemapUrl: string | null;
+    since: string | null;
+    summary: {
+        /**
+         * URLs named, or read from the sitemap, without duplicates.
+         */
+        found: number;
+        /**
+         * Sitemap URLs whose <lastmod> is before since.
+         */
+        unchanged: number;
+        /**
+         * Sitemap URLs with no readable <lastmod>, left out because since was set.
+         */
+        withoutLastmod: number;
+        /**
+         * URLs refused before sending, listed in rejected.
+         */
+        rejected: number;
+        /**
+         * URLs that passed every filter: found minus unchanged, withoutLastmod and rejected.
+         */
+        selected: number;
+        /**
+         * Selected URLs in requests sent to IndexNow, whatever it answered.
+         */
+        sent: number;
+        /**
+         * Sent URLs that IndexNow accepted (200) or received pending its key check (202).
+         */
+        accepted: number;
+        /**
+         * Selected URLs not sent: a dry run, or their host's key file check failed.
+         */
+        notSent: number;
+    };
+    rejected: Array<{
+        url: string;
+        reason: 'invalid-url' | 'not-project-domain';
+        message: string;
+    }>;
+    hosts: Array<{
+        host: string;
+        keyFile: {
+            /**
+             * The host whose URLs this key file covers.
+             */
+            host: string;
+            /**
+             * The key file URL, with the key shown as its preview.
+             */
+            url: string;
+            /**
+             * True when the file answered HTTP 200 with exactly the key.
+             */
+            ok: boolean;
+            /**
+             * The key file's HTTP status; null when no answer arrived.
+             */
+            httpStatus: number | null;
+            problem: 'not-found' | 'http-error' | 'empty' | 'different-content' | 'unreachable' | null;
+            message: string;
+        };
+        /**
+         * The URLs selected on this host: sent, or that would be sent.
+         */
+        urls: Array<string>;
+        /**
+         * The requests sent for this host, up to 10,000 URLs each, in the order of urls. Empty for a dry run or a failed key file.
+         */
+        submissions: Array<{
+            id: string;
+            submittedAt: string;
+            host: string;
+            source: 'urls' | 'sitemap';
+            sitemapUrl: string | null;
+            /**
+             * The changed-since filter the URLs were selected with, or null.
+             */
+            since: string | null;
+            urlCount: number;
+            /**
+             * IndexNow's HTTP status; null when no answer arrived.
+             */
+            httpStatus: number | null;
+            outcome: 'accepted' | 'pending-key-validation' | 'rejected' | 'rate-limited' | 'failed';
+            /**
+             * IndexNow's own message for a refusal, or why no answer arrived.
+             */
+            message: string | null;
+        }>;
+    }>;
+};
+
 export type IndexingRequestResponseDto = {
     summary: {
         total: number;
@@ -34778,6 +34980,177 @@ export type PostApiV1ProjectsByNameBingRequestIndexingResponses = {
 };
 
 export type PostApiV1ProjectsByNameBingRequestIndexingResponse = PostApiV1ProjectsByNameBingRequestIndexingResponses[keyof PostApiV1ProjectsByNameBingRequestIndexingResponses];
+
+export type DeleteApiV1ProjectsByNameIndexnowData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/indexnow';
+};
+
+export type DeleteApiV1ProjectsByNameIndexnowErrors = {
+    /**
+     * No key storage on this deployment.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameIndexnowError = DeleteApiV1ProjectsByNameIndexnowErrors[keyof DeleteApiV1ProjectsByNameIndexnowErrors];
+
+export type DeleteApiV1ProjectsByNameIndexnowResponses = {
+    /**
+     * IndexNow key removed, or there was none.
+     */
+    200: IndexNowKeyRemoveResponseDto;
+};
+
+export type DeleteApiV1ProjectsByNameIndexnowResponse = DeleteApiV1ProjectsByNameIndexnowResponses[keyof DeleteApiV1ProjectsByNameIndexnowResponses];
+
+export type GetApiV1ProjectsByNameIndexnowData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/indexnow';
+};
+
+export type GetApiV1ProjectsByNameIndexnowErrors = {
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameIndexnowError = GetApiV1ProjectsByNameIndexnowErrors[keyof GetApiV1ProjectsByNameIndexnowErrors];
+
+export type GetApiV1ProjectsByNameIndexnowResponses = {
+    /**
+     * IndexNow status returned.
+     */
+    200: IndexNowStatusDto;
+};
+
+export type GetApiV1ProjectsByNameIndexnowResponse = GetApiV1ProjectsByNameIndexnowResponses[keyof GetApiV1ProjectsByNameIndexnowResponses];
+
+export type PutApiV1ProjectsByNameIndexnowData = {
+    body: IndexNowKeySetRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/indexnow';
+};
+
+export type PutApiV1ProjectsByNameIndexnowErrors = {
+    /**
+     * Invalid key or keyLocation, or no key storage on this deployment.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PutApiV1ProjectsByNameIndexnowError = PutApiV1ProjectsByNameIndexnowErrors[keyof PutApiV1ProjectsByNameIndexnowErrors];
+
+export type PutApiV1ProjectsByNameIndexnowResponses = {
+    /**
+     * IndexNow key saved.
+     */
+    200: IndexNowStatusDto;
+};
+
+export type PutApiV1ProjectsByNameIndexnowResponse = PutApiV1ProjectsByNameIndexnowResponses[keyof PutApiV1ProjectsByNameIndexnowResponses];
+
+export type GetApiV1ProjectsByNameIndexnowSubmissionsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Maximum number of records to return.
+         */
+        limit?: number;
+    };
+    url: '/api/v1/projects/{name}/indexnow/submissions';
+};
+
+export type GetApiV1ProjectsByNameIndexnowSubmissionsErrors = {
+    /**
+     * Invalid limit.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameIndexnowSubmissionsError = GetApiV1ProjectsByNameIndexnowSubmissionsErrors[keyof GetApiV1ProjectsByNameIndexnowSubmissionsErrors];
+
+export type GetApiV1ProjectsByNameIndexnowSubmissionsResponses = {
+    /**
+     * IndexNow submissions returned.
+     */
+    200: IndexNowSubmissionsResponseDto;
+};
+
+export type GetApiV1ProjectsByNameIndexnowSubmissionsResponse = GetApiV1ProjectsByNameIndexnowSubmissionsResponses[keyof GetApiV1ProjectsByNameIndexnowSubmissionsResponses];
+
+export type PostApiV1ProjectsByNameIndexnowSubmitData = {
+    body: IndexNowSubmitRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/indexnow/submit';
+};
+
+export type PostApiV1ProjectsByNameIndexnowSubmitErrors = {
+    /**
+     * Invalid submission, no key saved, or the sitemap could not be read.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameIndexnowSubmitError = PostApiV1ProjectsByNameIndexnowSubmitErrors[keyof PostApiV1ProjectsByNameIndexnowSubmitErrors];
+
+export type PostApiV1ProjectsByNameIndexnowSubmitResponses = {
+    /**
+     * IndexNow submission results returned.
+     */
+    200: IndexNowSubmitResponseDto;
+};
+
+export type PostApiV1ProjectsByNameIndexnowSubmitResponse = PostApiV1ProjectsByNameIndexnowSubmitResponses[keyof PostApiV1ProjectsByNameIndexnowSubmitResponses];
 
 export type GetApiV1ProjectsByNameBingPerformanceData = {
     body?: never;

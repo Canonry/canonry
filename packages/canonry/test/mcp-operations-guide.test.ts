@@ -132,6 +132,29 @@ describe('universal MCP operations guidance', () => {
     expect((await restricted.client.callTool(help)).structuredContent).not.toHaveProperty('actions')
   })
 
+  it('routes IndexNow intents to the IndexNow tools and offers sending only to a key that can write', async () => {
+    const help = { name: 'canonry_help', arguments: { intent: 'submit changed pages to IndexNow' } }
+    const progressive = await connect()
+    const before = await progressive.client.callTool(help)
+    expect(before.structuredContent).toMatchObject({ workflow: 'indexnow', next: ['canonry_projects_list', 'canonry_project_overview'], loadToolkits: ['bing'] })
+    expect(before.structuredContent).not.toHaveProperty('actions')
+    await progressive.client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'bing' } })
+    const after = await progressive.client.callTool(help)
+    expect(after.structuredContent).toMatchObject({
+      workflow: 'indexnow',
+      next: ['canonry_projects_list', 'canonry_indexnow_status', 'canonry_indexnow_submissions'],
+      actions: ['canonry_indexnow_submit', 'canonry_indexnow_set_key'],
+    })
+    expect(after.structuredContent).not.toHaveProperty('loadToolkits')
+
+    const readOnly = await connect({ tiers: CANONRY_MCP_TIERS, scope: 'read-only' })
+    const reads = (await readOnly.client.callTool(help)).structuredContent
+    expect(reads).toMatchObject({ workflow: 'indexnow', next: ['canonry_projects_list', 'canonry_indexnow_status', 'canonry_indexnow_submissions'] })
+    expect(reads).not.toHaveProperty('actions')
+    // The generic status route comes after this one, so "status" does not take an IndexNow question.
+    expect((await readOnly.client.callTool({ name: 'canonry_help', arguments: { intent: 'indexnow status' } })).structuredContent?.workflow).toBe('indexnow')
+  })
+
   it.each(['prospect', 'prospecting', 'snapshot', 'generate a prospect snapshot', 'prospect report with manual queries'])('discovers snapshot execution from "%s" without starting provider work', async intent => {
     const { client, listProjects, getSettings, createSnapshot } = await connect()
     expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('canonry_snapshot')

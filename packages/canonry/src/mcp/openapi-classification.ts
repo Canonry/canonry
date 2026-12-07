@@ -402,6 +402,14 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/bing/performance': 'deferred',
   'POST /api/v1/projects/{name}/bing/sync': 'included',
   'POST /api/v1/projects/{name}/bing/sitemaps': 'included',
+  // The key is the site's public IndexNow token (served at /<key>.txt), not
+  // an account credential. Removing it stops every submission for the
+  // project, so it stays an operator action (CLI/API).
+  'GET /api/v1/projects/{name}/indexnow': 'included',
+  'PUT /api/v1/projects/{name}/indexnow': 'included',
+  'DELETE /api/v1/projects/{name}/indexnow': 'deferred',
+  'GET /api/v1/projects/{name}/indexnow/submissions': 'included',
+  'POST /api/v1/projects/{name}/indexnow/submit': 'included',
   'GET /api/v1/projects/{name}/sitemaps': 'included',
   'GET /api/v1/projects/{name}/bing/traffic': 'included',
   'GET /api/v1/projects/{name}/bing/queries': 'included',

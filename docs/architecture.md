@@ -98,6 +98,7 @@ flowchart TD
     gsc["integration-google"]
     ga4["integration-google-analytics"]
     bing["integration-bing"]
+    indexnow["integration-indexnow"]
     wp["integration-wordpress"]
   end
 
@@ -113,10 +114,10 @@ flowchart TD
 
   routes --> db
   routes --> contracts
-  routes --> gsc & ga4 & bing & wp
+  routes --> gsc & ga4 & bing & indexnow & wp
 
   gemini & openai & openrouter & muse & claude & local & perplexity & cdp & answerServices --> contracts
-  gsc & ga4 & bing & wp --> contracts
+  gsc & ga4 & bing & indexnow & wp --> contracts
   db --> contracts
 ```
 
@@ -181,7 +182,7 @@ The standalone `apps/api` entry point mounts the shared REST routes on Cloud Run
 - **`packages/api-routes/`** — HTTP surface, validation, orchestration, read APIs.
 - **`packages/canonry/`** — CLI, local server, job runner (the publishable artifact).
 - **`packages/provider-*/`** — Provider adapters and normalization layers.
-- **`packages/integration-*/`** — External service clients (Google, Bing, GA4, WordPress).
+- **`packages/integration-*/`** — External service clients (Google, Bing, IndexNow, GA4, WordPress).
 - **`packages/db/`** — schema, migrations, database access.
 - **`packages/contracts/`** — DTOs, enums, config validation, error codes.
 - **`packages/config/`** — typed environment parsing.

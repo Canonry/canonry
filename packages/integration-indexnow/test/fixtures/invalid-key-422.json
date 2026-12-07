@@ -1,0 +1,8 @@
+{
+  "capturedAt": "2026-12-07",
+  "request": "A three-character key.",
+  "status": 422,
+  "contentType": "application/json; charset=utf-8",
+  "retryAfter": null,
+  "body": "{\"errorCode\":\"InvalidRequestParameters\",\"message\":\"Given key is not valid. Your key should have a minimum of 8 and a maximum of 128 alphanumeric characters. The key can contain only the following characters: lowercase characters (a-z), uppercase characters (A-Z), numbers (0-9), and dashes (-).\",\"details\":null}"
+}

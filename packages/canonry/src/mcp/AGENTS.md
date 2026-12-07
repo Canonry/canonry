@@ -102,6 +102,8 @@ MCP parity is the default for every new public API/CLI capability. When adding a
 
 Cloudflare connect is intentionally deferred. It is a local deployment workflow that reads Canonry's local credential store. Direct push installs Worker secret bindings; Queue pull keeps its API token server-side. Do not add `canonry_traffic_connect_cloudflare` to MCP or Aero; agents may instruct the operator to run the CLI, inspect the exact zone route, attach it manually with Fail open, and pass both acknowledgement flags. Credentials and deployment material must not enter a transcript.
 
+The IndexNow tools sit in the `bing` toolkit: `canonry_indexnow_status`, `canonry_indexnow_set_key`, `canonry_indexnow_submit` (run `dryRun: true` first) and `canonry_indexnow_submissions`. `DELETE /projects/{name}/indexnow` is `deferred`: removing the key stops every submission, so it stays an operator action (`canonry indexnow remove-key`). Aero cannot save a key (`AERO_EXCLUDED_MCP_TOOLS`): the key must match the file the operator serves on the site. A read-only key cannot dry-run a submission, because the preview shares the submit operation, which is a write.
+
 The `connections` help workflow discovers project setup in the `gsc`, `ga`,
 `bing` and `traffic` toolkits. Google returns a browser consent URL. Bing
 uses the saved Settings key. Cloud Run reuses a credential bound to the exact

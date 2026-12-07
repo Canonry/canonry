@@ -99,6 +99,7 @@ erDiagram
   projects ||--o{ bing_url_inspections : has
   projects ||--o{ bing_keyword_stats : has
   projects ||--o{ bing_coverage_snapshots : has
+  projects ||--o{ indexnow_submissions : has
 
   projects ||--o{ traffic_sources : has
   traffic_sources ||--o{ traffic_event_receipts : deduplicates
@@ -324,6 +325,12 @@ configuration value into an observation. Treat NULL as unknown.
 | **bing_url_inspections** | URL inspection results from Bing |
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
+
+### Integrations — IndexNow
+
+| Table | Purpose |
+|-------|---------|
+| **indexnow_submissions** | One row per request sent to IndexNow (migration 227): `submitted_at`, `host`, `source` (`urls` or `sitemap`), `sitemap_url`, `since`, `url_count`, the `urls` sent (JSON array) and IndexNow's `http_status` (null when no answer arrived) with its `outcome` and `message`. A dry run and a host whose key file failed write nothing. The key is never stored here: it lives in `config.yaml` under `indexnow.keys`, one entry per project id. FK: projectId → projects, cascade on delete |
 
 ### Integrations — Google Analytics
 

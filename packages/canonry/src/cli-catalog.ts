@@ -113,6 +113,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Integrations",
     "summary": "Bing Webmaster Tools"
   },
+  "indexnow": {
+    "section": "Integrations",
+    "summary": "Tell IndexNow search engines about new and changed pages"
+  },
   "wordpress": {
     "section": "Integrations",
     "summary": "WordPress REST API"
