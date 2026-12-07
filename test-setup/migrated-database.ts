@@ -33,6 +33,7 @@ interface SchemaObject {
 
 interface TableInfo {
   name: string
+  kind: 'table' | 'shadow' | 'virtual'
   withoutRowid: boolean
   rowidAlias: boolean
   /** Columns that default to the current time, which a replay re-stamps. */
@@ -41,13 +42,32 @@ interface TableInfo {
 
 const CLOCK_DEFAULT = /CURRENT_(?:TIMESTAMP|DATE|TIME)|'now'/i
 
+/** Virtual-table shadow tables (e.g. FTS5 `*_data`, `*_idx`, `*_config`) are created and initialized by `CREATE VIRTUAL TABLE`. */
+function tableKindMap(sqlite: Sqlite): Map<string, { kind: 'table' | 'shadow' | 'virtual'; withoutRowid: boolean }> {
+  const rows = sqlite.prepare("SELECT name, type, wr FROM pragma_table_list WHERE schema = 'main'").all() as Array<{
+    name: string
+    type: string
+    wr: number
+  }>
+  const map = new Map<string, { kind: 'table' | 'shadow' | 'virtual'; withoutRowid: boolean }>()
+  for (const row of rows) {
+    if (row.type === 'table' || row.type === 'shadow' || row.type === 'virtual') {
+      map.set(row.name, { kind: row.type, withoutRowid: row.wr === 1 })
+    }
+  }
+  return map
+}
+
 /** Tables first, so indexes, views and triggers find what they reference. */
-function schemaObjects(sqlite: Sqlite): SchemaObject[] {
-  return sqlite.prepare(`
+function schemaObjects(sqlite: Sqlite, opts?: { excludeShadowTables?: boolean }): SchemaObject[] {
+  const objects = sqlite.prepare(`
     SELECT type, name, sql FROM sqlite_master
     WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
     ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 ELSE 3 END, rowid
   `).all() as SchemaObject[]
+  if (!opts?.excludeShadowTables) return objects
+  const kinds = tableKindMap(sqlite)
+  return objects.filter(object => object.type !== 'table' || kinds.get(object.name)?.kind !== 'shadow')
 }
 
 function quoteIdentifier(name: string): string {
@@ -66,9 +86,9 @@ function sqlLiteral(value: unknown): string {
   return `'${String(value).replaceAll("'", "''")}'`
 }
 
-function tableInfo(sqlite: Sqlite, name: string): TableInfo {
-  const listed = sqlite.prepare('SELECT wr FROM pragma_table_list WHERE schema = \'main\' AND name = ?').get(name) as { wr: number } | undefined
-  const withoutRowid = listed?.wr === 1
+function tableInfo(sqlite: Sqlite, name: string, meta?: { kind: 'table' | 'shadow' | 'virtual'; withoutRowid: boolean }): TableInfo {
+  const kind = meta?.kind ?? 'table'
+  const withoutRowid = meta?.withoutRowid ?? false
   const columns = sqlite.prepare('SELECT name, type, pk, dflt_value FROM pragma_table_xinfo(?)').all(name) as Array<{
     name: string
     type: string
@@ -78,6 +98,7 @@ function tableInfo(sqlite: Sqlite, name: string): TableInfo {
   const keys = columns.filter(column => column.pk > 0)
   return {
     name,
+    kind,
     withoutRowid,
     rowidAlias: !withoutRowid && keys.length === 1 && keys[0]!.type.toUpperCase() === 'INTEGER',
     clockColumns: new Set(columns.filter(column => column.dflt_value !== null && CLOCK_DEFAULT.test(column.dflt_value)).map(column => column.name)),
@@ -85,7 +106,10 @@ function tableInfo(sqlite: Sqlite, name: string): TableInfo {
 }
 
 function tables(sqlite: Sqlite): TableInfo[] {
-  return schemaObjects(sqlite).filter(object => object.type === 'table').map(object => tableInfo(sqlite, object.name))
+  const kinds = tableKindMap(sqlite)
+  return schemaObjects(sqlite)
+    .filter(object => object.type === 'table')
+    .map(object => tableInfo(sqlite, object.name, kinds.get(object.name)))
 }
 
 /** Every row in storage order, with a hidden rowid made explicit. */
@@ -116,8 +140,11 @@ function withoutClockColumns(table: TableInfo, row: Record<string, unknown>): Re
  */
 export function buildReplayScript(sqlite: Sqlite): string {
   const lines = ['BEGIN;', 'PRAGMA defer_foreign_keys = ON;']
-  for (const object of schemaObjects(sqlite)) lines.push(`${object.sql};`)
+  for (const object of schemaObjects(sqlite, { excludeShadowTables: true })) lines.push(`${object.sql};`)
   for (const table of tables(sqlite)) {
+    // Shadow tables are populated by `CREATE VIRTUAL TABLE`; virtual tables
+    // follow their backing content tables via triggers.
+    if (table.kind !== 'table') continue
     for (const row of tableRows(sqlite, table)) {
       const values = withoutClockColumns(table, row)
       const columns = Object.keys(values).map(quoteIdentifier).join(', ')

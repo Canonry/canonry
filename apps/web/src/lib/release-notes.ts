@@ -36,6 +36,24 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.139.0',
+    // Every audience gets faster relevance-ranked search across project evidence;
+    // write-authorized operators also get Aero note/conversation recall, and
+    // self-hosted dashboards include the CLI command.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Faster full-text search across project evidence',
+      text: whatsNewOnly
+        ? 'Search stored answers, insights, research, social mentions, and reviews by relevance through your connected AI agent.'
+        : 'Search stored answers, insights, research, social mentions, and reviews by relevance from your AI agent or terminal.',
+      bullets: [
+        'Supports multi-word queries, word stemming, accents, and quoted phrases with much faster lookups on large histories.',
+        'Filter by Property, market, provider, or branded vs non-brand query class with per-Property citation status.',
+        ...(canWrite ? ['Aero can search saved notes and past conversations by relevance while keeping them separate from project search.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry search <project> "<query>" --kinds all' } : {}),
+    }],
+  },
+  {
     version: '7.135.0',
     // Every dashboard shows Activity and SEO, hosted and read-only views included.
     highlights: () => [{

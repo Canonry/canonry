@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
-import { and, desc, eq, like, sql, or } from 'drizzle-orm'
-import { agentMemory, type DatabaseClient } from '@canonry/canonry-db'
+import { and, desc, eq, inArray, like, sql, or } from 'drizzle-orm'
+import { agentMemory, searchAgentIndex, type DatabaseClient } from '@canonry/canonry-db'
 import {
   AGENT_MEMORY_VALUE_MAX_BYTES,
   MemorySources,
@@ -56,6 +56,38 @@ export function listMemoryEntries(
 
   const rows = opts.limit === undefined ? query.all() : query.limit(opts.limit).all()
   return rows.map(rowToDto)
+}
+
+/**
+ * Full-text search across project-scoped Aero memory entries (user/aero notes
+ * and compaction summaries) via `agent_search_fts`, ranked by BM25 relevance.
+ */
+export function searchMemoryEntries(
+  db: DatabaseClient,
+  projectId: string,
+  rawQuery: string,
+  opts: ListMemoryOptions = {},
+): AgentMemoryEntryDto[] {
+  const { matches } = searchAgentIndex(db, projectId, rawQuery, {
+    kinds: ['memory'],
+    limit: opts.limit ?? 100,
+  })
+  if (matches.length === 0) return []
+  const ids = matches.map(m => m.docId)
+  const byId = new Map(
+    db
+      .select()
+      .from(agentMemory)
+      .where(and(eq(agentMemory.projectId, projectId), inArray(agentMemory.id, ids)))
+      .all()
+      .map(row => [row.id, rowToDto(row)] as const),
+  )
+  const ordered: AgentMemoryEntryDto[] = []
+  for (const match of matches) {
+    const entry = byId.get(match.docId)
+    if (entry) ordered.push(entry)
+  }
+  return ordered
 }
 
 export interface UpsertMemoryEntryArgs {

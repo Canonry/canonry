@@ -1311,6 +1311,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Internal migration bookkeeping; never exposed.',
   },
+  projectSearchDocs: {
+    kind: 'internal-only',
+    reason: 'Projected search document table backing the project_search_fts FTS5 virtual table; /projects/:name/search hydrates snapshots, insights, research, social mentions, and reviews into ProjectSearchResponseDto.',
+  },
+  agentSearchDocs: {
+    kind: 'internal-only',
+    reason: 'Administrator-only projected search document table backing agent_search_fts; /projects/:name/agent/memory and /projects/:name/agent/conversations hydrate Aero memory and conversation summaries.',
+  },
 }
 
 interface DiscoveredTable {

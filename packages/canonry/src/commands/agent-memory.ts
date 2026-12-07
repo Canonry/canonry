@@ -12,13 +12,15 @@ function toFormat(raw?: string): CliFormat {
 
 export interface AgentMemoryListOptions {
   project: string
+  q?: string
+  limit?: number
   format?: string
 }
 
 export async function agentMemoryList(opts: AgentMemoryListOptions): Promise<void> {
   const format = toFormat(opts.format)
   const client = createApiClient()
-  const result = await client.listAgentMemory(opts.project)
+  const result = await client.listAgentMemory(opts.project, { q: opts.q, limit: opts.limit })
 
   if (format === 'json') {
     printJson(result)

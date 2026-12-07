@@ -18,8 +18,10 @@ import {
   isVertexGroundingRedirect,
   MEASUREMENT_DEFAULT_QUERY_CLASS,
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
+  measurementV2UsageEdgeKey,
   parseMeasurementRunManifestV1,
   parseStoredMeasurementPlanAnyVersion,
+  ProjectSearchTargetCitationStates,
   readCitationState,
   RunKinds,
   RunStatuses,
@@ -33,6 +35,9 @@ import {
   type MeasurementRunManifestV1,
   type MeasurementTargetUrlMatcher,
   type MeasurementV2UrlMatcher,
+  type ProjectSearchSnapshotMeasurementDto,
+  type ProjectSearchTargetAttributionDto,
+  type ProjectSearchTargetCitationState,
   type RunStatus,
   type StoredMeasurementPlan,
   compareText,
@@ -40,11 +45,13 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   measurementPlanVersions,
+  parseJsonColumn,
   querySnapshots,
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import {
+  buildMeasurementEvidence,
   buildMeasurementReport,
   normalizeMeasurementLocation,
   type MeasurementExpectedSlotInput,
@@ -765,5 +772,272 @@ export function buildStoredMeasurementReport(
       startedAt: selectedRun.startedAt,
       finishedAt: selectedRun.finishedAt,
     }, null),
+  }
+}
+
+export type SnapshotPlanAttributionResult =
+  | { kind: 'attributed'; measurement: ProjectSearchSnapshotMeasurementDto }
+  | { kind: 'excluded' }
+
+/**
+ * Narrow snapshot projection required by `createSnapshotPlanAttributor`.
+ * Avoiding unrelated JSON columns (`citedDomains`, `competitorOverlap`,
+ * `recommendedCompetitors`, `answerEvidence`, `usage`) keeps search immune to
+ * malformed JSON in columns attribution never reads.
+ */
+export type SearchAttributionSnapshotRow = Pick<
+  typeof querySnapshots.$inferSelect,
+  | 'id'
+  | 'runId'
+  | 'queryText'
+  | 'provider'
+  | 'model'
+  | 'citationState'
+  | 'retrievalStatus'
+  | 'answerText'
+  | 'citedUrls'
+  | 'captureStatus'
+  | 'rawResponse'
+  | 'location'
+  | 'measurementExecutionId'
+  | 'requestedContext'
+  | 'supportedContext'
+  | 'wrongSubjectTargetKeys'
+>
+
+interface CachedPlanRunContext {
+  revision: number
+  plan: StoredMeasurementPlan
+  manifest: MeasurementRunManifestV1
+  scopedTargets: ReadonlySet<string> | null
+  targetLabels: ReadonlyMap<string, string>
+  marketsByEdgeId: ReadonlyMap<string, readonly string[]>
+}
+
+function targetCitationStateFromAnswer(answer: {
+  citationMeasured: boolean
+  cited: boolean | null
+}): ProjectSearchTargetCitationState {
+  if (!answer.citationMeasured) return ProjectSearchTargetCitationStates['not-measured']
+  if (answer.cited === true) return ProjectSearchTargetCitationStates.cited
+  if (answer.cited === false) return ProjectSearchTargetCitationStates['not-cited']
+  return ProjectSearchTargetCitationStates.unchecked
+}
+
+function attributeSnapshotSlice(
+  ctx: CachedPlanRunContext,
+  slice: readonly SearchAttributionSnapshotRow[],
+  bySnapshotId: Map<string, SnapshotPlanAttributionResult>,
+): void {
+  const rows = slice as unknown as readonly (typeof querySnapshots.$inferSelect)[]
+  let input: MeasurementReportInput = ctx.plan.schemaVersion === MEASUREMENT_PLAN_V2_SCHEMA_VERSION
+    ? buildMeasurementPlanV2ReportInput(ctx.revision, ctx.plan, ctx.manifest, rows).input
+    : reportInput(ctx.revision, ctx.plan, ctx.manifest, rows, false)
+
+  if (ctx.scopedTargets !== null) {
+    input = {
+      ...input,
+      usageEdges: input.usageEdges.filter(edge => edge.type === 'target' && ctx.scopedTargets!.has(edge.targetId)),
+    }
+  }
+  const targetIdByEdgeId = new Map<string, string>()
+  for (const edge of input.usageEdges) {
+    if (edge.type === 'target') targetIdByEdgeId.set(edge.id, edge.targetId)
+  }
+  const { answers } = buildMeasurementEvidence(input)
+  const targetsByObservation = new Map<string, Map<string, ProjectSearchTargetAttributionDto>>()
+  const seenObservations = new Set<string>()
+  for (const answer of answers) {
+    seenObservations.add(answer.observationId)
+    const targetKey = targetIdByEdgeId.get(answer.usageEdgeId)
+    if (!targetKey) continue
+    const map = targetsByObservation.get(answer.observationId) ?? new Map<string, ProjectSearchTargetAttributionDto>()
+    const nextState = targetCitationStateFromAnswer(answer)
+    const nextMarkets = ctx.marketsByEdgeId.get(answer.usageEdgeId) ?? []
+    const existing = map.get(targetKey)
+    if (!existing) {
+      map.set(targetKey, {
+        targetKey,
+        label: ctx.targetLabels.get(targetKey) ?? targetKey,
+        queryClass: answer.queryClass ?? null,
+        marketKeys: [...nextMarkets],
+        citationState: nextState,
+        mentioned: answer.mentioned,
+      })
+    } else {
+      // If an execution serves two edges for the same Target, merge markets and keep positive evidence.
+      const mergedMarkets = [...new Set([...existing.marketKeys, ...nextMarkets])].sort(compareText)
+      const mergedCitation =
+        existing.citationState === ProjectSearchTargetCitationStates.cited || nextState === ProjectSearchTargetCitationStates.cited
+          ? ProjectSearchTargetCitationStates.cited
+          : existing.citationState === ProjectSearchTargetCitationStates.unchecked || nextState === ProjectSearchTargetCitationStates.unchecked
+            ? ProjectSearchTargetCitationStates.unchecked
+            : existing.citationState
+      const mergedMentioned =
+        existing.mentioned === true || answer.mentioned === true
+          ? true
+          : existing.mentioned ?? answer.mentioned
+      map.set(targetKey, {
+        ...existing,
+        marketKeys: mergedMarkets,
+        citationState: mergedCitation,
+        mentioned: mergedMentioned,
+      })
+    }
+    targetsByObservation.set(answer.observationId, map)
+  }
+
+  for (const snapshot of slice) {
+    if (!seenObservations.has(snapshot.id)) {
+      bySnapshotId.set(snapshot.id, { kind: 'excluded' })
+      continue
+    }
+    const targetMap = targetsByObservation.get(snapshot.id)
+    const targets = targetMap
+      ? [...targetMap.values()].sort((left, right) => compareText(left.targetKey, right.targetKey))
+      : []
+    bySnapshotId.set(snapshot.id, {
+      kind: 'attributed',
+      measurement: {
+        revision: ctx.revision,
+        executionId: snapshot.measurementExecutionId!,
+        targets,
+      },
+    })
+  }
+}
+
+/**
+ * Reusable per-request evaluator that attributes plan-pinned snapshots using
+ * the exact same frozen plan revision, manifest validation, and URL/mention
+ * kernel as the Property report. Caches parsed plans and manifests by run id
+ * across streaming search windows and isolates corrupt individual snapshots so
+ * one bad provider row never drops valid siblings in the same run.
+ */
+export function createSnapshotPlanAttributor(db: DatabaseClient, projectId: string) {
+  const runCache = new Map<string, CachedPlanRunContext | null>()
+  const versionCache = new Map<string, { revision: number; plan: StoredMeasurementPlan } | null>()
+
+  const loadRunContext = (runId: string): CachedPlanRunContext | null => {
+    if (runCache.has(runId)) return runCache.get(runId) ?? null
+    // Read JSON columns as raw SQL text so malformed JSON in any run column
+    // degrades gracefully instead of crashing Drizzle row deserialization.
+    const runRow = db
+      .select({
+        id: runs.id,
+        measurementPlanVersionId: runs.measurementPlanVersionId,
+        measurementManifestRaw: sql<string | null>`${runs.measurementManifest}`,
+        measurementScopeRaw: sql<string | null>`${runs.measurementScope}`,
+      })
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.projectId, projectId)))
+      .get()
+    if (!runRow || !runRow.measurementPlanVersionId) {
+      runCache.set(runId, null)
+      return null
+    }
+    const measurementManifest = parseJsonColumn<typeof runs.$inferSelect['measurementManifest']>(runRow.measurementManifestRaw, null)
+    const measurementScope = parseJsonColumn<typeof runs.$inferSelect['measurementScope']>(runRow.measurementScopeRaw, null)
+    let parsedVersion = versionCache.get(runRow.measurementPlanVersionId)
+    if (parsedVersion === undefined) {
+      const versionRow = db.select().from(measurementPlanVersions).where(and(
+        eq(measurementPlanVersions.id, runRow.measurementPlanVersionId),
+        eq(measurementPlanVersions.projectId, projectId),
+      )).get()
+      if (!versionRow) {
+        parsedVersion = null
+      } else {
+        try {
+          parsedVersion = {
+            revision: versionRow.revision,
+            plan: parseStoredMeasurementPlanAnyVersion(versionRow.canonicalJson),
+          }
+        } catch {
+          parsedVersion = null
+        }
+      }
+      versionCache.set(runRow.measurementPlanVersionId, parsedVersion)
+    }
+    if (!parsedVersion) {
+      runCache.set(runId, null)
+      return null
+    }
+    let manifest: MeasurementRunManifestV1
+    try {
+      manifest = measurementRunExpectedSlots(
+        { id: runRow.id, measurementManifest, measurementScope } as typeof runs.$inferSelect,
+        parsedVersion.plan,
+      )
+    } catch {
+      runCache.set(runId, null)
+      return null
+    }
+    const rawResolved = measurementScope && typeof measurementScope === 'object' && Array.isArray(measurementScope.resolvedTargets)
+      ? measurementScope.resolvedTargets.filter((item): item is string => typeof item === 'string')
+      : []
+    const scopedTargets = rawResolved.length > 0 ? new Set(rawResolved) : null
+    const targetLabels = new Map(parsedVersion.plan.targets.map(target => [target.stableKey, target.label]))
+    const marketsByEdgeId = new Map<string, string[]>()
+    if (parsedVersion.plan.schemaVersion === MEASUREMENT_PLAN_V2_SCHEMA_VERSION) {
+      const marketsByTriple = new Map<string, string[]>()
+      for (const market of parsedVersion.plan.reportingScopes ?? []) {
+        for (const edge of market.usageEdges) {
+          const tripleKey = measurementV2UsageEdgeKey(edge)
+          const list = marketsByTriple.get(tripleKey) ?? []
+          list.push(market.stableKey)
+          marketsByTriple.set(tripleKey, list)
+        }
+      }
+      for (const edge of parsedVersion.plan.usageEdges) {
+        const keys = marketsByTriple.get(measurementV2UsageEdgeKey(edge))
+        if (keys && keys.length > 0) {
+          marketsByEdgeId.set(v2UsageEdgeId(edge), [...new Set(keys)].sort(compareText))
+        }
+      }
+    }
+    const ctx: CachedPlanRunContext = {
+      revision: parsedVersion.revision,
+      plan: parsedVersion.plan,
+      manifest,
+      scopedTargets,
+      targetLabels,
+      marketsByEdgeId,
+    }
+    runCache.set(runId, ctx)
+    return ctx
+  }
+
+  return (
+    snapshots: readonly SearchAttributionSnapshotRow[],
+  ): Map<string, SnapshotPlanAttributionResult> => {
+    const bySnapshotId = new Map<string, SnapshotPlanAttributionResult>()
+    const byRun = new Map<string, SearchAttributionSnapshotRow[]>()
+    for (const snapshot of snapshots) {
+      if (snapshot.measurementExecutionId === null) continue
+      const list = byRun.get(snapshot.runId) ?? []
+      list.push(snapshot)
+      byRun.set(snapshot.runId, list)
+    }
+
+    for (const [runId, runSnapshots] of byRun) {
+      const ctx = loadRunContext(runId)
+      if (!ctx) continue
+      // Fast path: evaluate the run's batch together. If any single snapshot
+      // fails provenance/context validation, fall back to per-snapshot
+      // attribution so one corrupt provider row never drops valid siblings.
+      try {
+        attributeSnapshotSlice(ctx, runSnapshots, bySnapshotId)
+      } catch {
+        for (const snapshot of runSnapshots) {
+          try {
+            attributeSnapshotSlice(ctx, [snapshot], bySnapshotId)
+          } catch {
+            bySnapshotId.set(snapshot.id, { kind: 'excluded' })
+          }
+        }
+      }
+    }
+
+    return bySnapshotId
   }
 }
