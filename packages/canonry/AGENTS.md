@@ -1271,3 +1271,7 @@ entry point has saved reads but reports SEO execution unavailable without a runt
 SEO completion does not trigger Aero or another paid workflow.
 
 Feedback delivery requires a valid positive collector receipt with a non-empty id; HTTP success alone is not confirmation. `src/feedback.ts` preserves the explicit-submission path while telemetry is disabled, omitting the anonymous install id.
+
+### Webflow structured data
+
+Webflow draft writes accept a bounded local JSON document with `--structured-data-file`. The API and MCP receive JSON text. Keep `webflow schema-check` a live read.

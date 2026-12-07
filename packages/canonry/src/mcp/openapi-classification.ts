@@ -431,6 +431,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/webflow/items': 'included',
   'PATCH /api/v1/projects/{name}/webflow/items/{itemId}': 'included',
   'GET /api/v1/projects/{name}/webflow/items/{itemId}/preview': 'included',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}/schema-check': 'included',
   'GET /api/v1/projects/{name}/webflow/pages': 'included',
   'GET /api/v1/projects/{name}/webflow/pages/{pageId}': 'included',
   'DELETE /api/v1/projects/{name}/webflow/disconnect': 'included',

@@ -502,6 +502,9 @@ importers:
       micromark-extension-gfm:
         specifier: 3.0.0
         version: 3.0.0
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       undici:
         specifier: ^8.12.3
         version: 8.12.3

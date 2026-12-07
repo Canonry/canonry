@@ -21373,6 +21373,10 @@ export type WebflowCreateDraft = {
         slug: string;
         value: string | number | boolean | null | Array<string>;
     }>;
+    /**
+     * A self-contained JSON-LD document encoded as JSON text.
+     */
+    structuredData?: string;
     reference: string;
 };
 
@@ -21390,6 +21394,10 @@ export type WebflowUpdateDraft = {
         slug: string;
         value: string | number | boolean | null | Array<string>;
     }>;
+    /**
+     * A self-contained JSON-LD document encoded as JSON text.
+     */
+    structuredData?: string;
     expectedUpdated: string;
 };
 
@@ -21438,6 +21446,117 @@ export type WebflowDraftPreview = {
     }>;
     schemaReferences: Array<string>;
     html: string;
+};
+
+export type WebflowSchemaCheckDto = {
+    siteId: string;
+    projectName: string;
+    itemId: string;
+    collectionId: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    url: string | null;
+    observedAt: string;
+    field: string;
+    lastPublished: string | null;
+    lastUpdated: string | null;
+    transport: {
+        source: 'server-html';
+        state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+        coverage: 'complete' | 'partial' | 'unavailable';
+        observedAt: string;
+        requestedUrl: string;
+        finalUrl: string | null;
+        status: number | null;
+        retryAfterMs?: number | null;
+        contentType: string | null;
+        contentHash: string | null;
+        redirects: Array<{
+            from: string;
+            to: string;
+            status: number;
+        }>;
+    } | null;
+    staged: {
+        id: string;
+        location: {
+            tag: string;
+            offset: number;
+            line: number;
+            column: number;
+        } | null;
+        state: 'valid' | 'invalid' | 'truncated';
+        error: string | null;
+        entities: Array<{
+            pointer: string;
+            entityId: string | null;
+            types: Array<string>;
+            factHashes?: {
+                [key: string]: string;
+            };
+            references: Array<{
+                pointer: string;
+                entityId: string;
+            }>;
+        }>;
+    } | null;
+    live: {
+        id: string;
+        location: {
+            tag: string;
+            offset: number;
+            line: number;
+            column: number;
+        } | null;
+        state: 'valid' | 'invalid' | 'truncated';
+        error: string | null;
+        entities: Array<{
+            pointer: string;
+            entityId: string | null;
+            types: Array<string>;
+            factHashes?: {
+                [key: string]: string;
+            };
+            references: Array<{
+                pointer: string;
+                entityId: string;
+            }>;
+        }>;
+    } | null;
+    blocks: Array<{
+        id: string;
+        location: {
+            tag: string;
+            offset: number;
+            line: number;
+            column: number;
+        } | null;
+        state: 'valid' | 'invalid' | 'truncated';
+        error: string | null;
+        entities: Array<{
+            pointer: string;
+            entityId: string | null;
+            types: Array<string>;
+            factHashes?: {
+                [key: string]: string;
+            };
+            references: Array<{
+                pointer: string;
+                entityId: string;
+            }>;
+        }>;
+    }>;
+    publicTypes: Array<string>;
+    stagedMatchesLive: boolean | null;
+    state: 'unavailable' | 'unset' | 'missing' | 'matched' | 'malformed' | 'stale' | 'conflict';
+    templateEmbedMissing: boolean;
+    differences: Array<{
+        field: string;
+        blockId: string;
+        pointer: string;
+        expected: string | null;
+        observed: string | null;
+    }>;
 };
 
 export type WebflowStatusDto = {
@@ -37171,6 +37290,65 @@ export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses = {
 };
 
 export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Stable Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/schema-check';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The Webflow connection or mapping changed during this read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckError = GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckErrors[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponses = {
+    /**
+     * Staged, live and public schema observations with per-field differences.
+     */
+    200: WebflowSchemaCheckDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponses];
 
 export type GetApiV1ProjectsByNameWebflowAssetsData = {
     body?: never;

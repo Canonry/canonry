@@ -321,6 +321,13 @@ node order and CMS values with the corresponding Canonry reads. It reports unava
 
 With a disposable site and collection, explicitly set `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1` and name `WEBFLOW_TEST_COLLECTION` and `WEBFLOW_TEST_STAGING_SHORT_NAME`. The harness checks that the site has no custom domains. The smoke checks concurrent creation through stdio and hosted MCP, one matching Webflow item, preview permissions, stale revisions, and the staged readback. It leaves a labeled test draft. Optionally set `WEBFLOW_TEST_PUBLISHED_ITEM_ID` to an already published disposable item in that collection. The harness stages an edit on that item, compares its unchanged live version, and restores the original staged title using its revision guard. The harness never publishes.
 
+For a disposable collection only, set `WEBFLOW_TEST_ALLOW_SCHEMA_WRITES` to the confirmed test site ID,
+`WEBFLOW_TEST_STAGING_SHORT_NAME` to the verified staging short name and `WEBFLOW_TEST_COLLECTION` to its slug.
+Run the Webflow smoke script with `WEBFLOW_SCHEMA_SMOKE=missing` before binding the template, then
+`WEBFLOW_SCHEMA_SMOKE=matched` after binding the field inside a JSON-LD script. A new field can be absent
+from the live API until the collection schema is published from Designer. Confirm the test domain manually.
+The script checks that the site has no custom domains. It publishes and unpublishes only its new disposable item.
+
 ### General verification
 
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key

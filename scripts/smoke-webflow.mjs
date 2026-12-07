@@ -254,6 +254,88 @@ async function readInventory(stdio, hosted) {
     'staged items', items.total, 'CMS live state', pair.liveState, 'link candidates', inventory.total)
 }
 
+async function smokeSchema(stdio, hosted) {
+  stage = 'schema staging admission'
+  const expected = process.env.WEBFLOW_SCHEMA_SMOKE
+  const collection = process.env.WEBFLOW_TEST_COLLECTION
+  assert(['missing', 'matched'].includes(expected) && collection)
+  assert.equal(process.env.WEBFLOW_TEST_ALLOW_SCHEMA_WRITES, siteId)
+  const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
+  const site = await provider.getSite()
+  assert.equal(site.id, siteId)
+  assert.equal(site.shortName, process.env.WEBFLOW_TEST_STAGING_SHORT_NAME)
+  assert.equal(site.customDomains?.length ?? 0, 0)
+  const project = 'simple'
+  const host = site.shortName + '.webflow.io'
+  stage = 'structured data mapping'
+  const args = ['webflow', 'onboard', project, '--collection', collection, '--structured-data']
+  const plan = cli(args)
+  assert.equal(plan.status, 'ready')
+  assert(plan.fieldsToCreate.every(entry => entry.field === 'structuredData'))
+  const mapped = cli([...args, '--apply'])
+  const field = mapped.mappings.find(row => row.field === 'structuredData').target.slug
+  const reference = 'canonry-jsonld-' + randomBytes(7).toString('hex')
+  const graph = { '@context': 'https://schema.org', '@type': 'BlogPosting', '@id': '#post',
+    headline: 'Disposable schema article', description: 'Keep </script> inside a single inert JSON string.' }
+  const bodyFile = join(home, 'article.md')
+  const dataFile = join(home, 'article.json')
+  await writeFile(bodyFile, '## A test section\n\nDisposable schema test.')
+  await writeFile(dataFile, JSON.stringify(graph))
+  stage = 'schema staged create and direct read-back'
+  const draft = cli(['webflow', 'create-item', project, '--reference', reference, '--title', graph.headline, '--slug', reference,
+    '--body-file', bodyFile, '--structured-data-file', dataFile])
+  assert.equal(draft.adopted, false)
+  const { collectionId, itemId } = draft
+  const item = await provider.getItem(collectionId, itemId)
+  assert.equal(item.fieldData.slug, reference)
+  assert.equal(item.isDraft, true)
+  assert.equal(item.lastUpdated, draft.lastUpdated)
+  assert(!item.fieldData[field].includes('<'))
+  assert.deepEqual(JSON.parse(item.fieldData[field]), graph)
+  stage = 'schema one-item publication'
+  const receipt = await provider.publishItem(collectionId, itemId)
+  assert.deepEqual(receipt.publishedItemIds, [itemId])
+  try {
+    stage = 'schema public evidence and parity'
+    stage = 'published JSON-LD field visibility'
+    let live
+    for (let i = 0; i < 5; i++) {
+      live = await provider.getLiveItem(collectionId, itemId)
+      if (typeof live.fieldData[field] === 'string') break
+      await wait(1500)
+    }
+    if (typeof live.fieldData[field] !== 'string') {
+      console.log('New field is present on staged item but absent from the live collection. Confirm the schema in Designer.')
+      throw new Error('Live field missing')
+    }
+    assert.equal(live.fieldData[field], item.fieldData[field])
+    assert.deepEqual(JSON.parse(live.fieldData[field]), graph)
+    stage = 'schema public evidence and parity'
+    let report
+    for (let i = 0; i < 6; i++) {
+      report = await api(project, 'items/' + itemId + '/schema-check?host=' + host)
+      if (report.state === expected) break
+      await wait(2000)
+    }
+    assert.equal(report.state, expected)
+    assert.equal(report.templateEmbedMissing, expected === 'missing')
+    assert.equal(report.transport.status, 200)
+    assert.equal(report.stagedMatchesLive, true)
+    if (expected === 'matched') assert(report.publicTypes.includes('BlogPosting'))
+    const selected = row => [row.state, row.transport.contentHash, row.publicTypes, row.blocks, row.differences]
+    assert.deepEqual(selected(cli(['webflow', 'schema-check', project, itemId, '--host', host])), selected(report))
+    for (const client of [stdio, hosted]) {
+      assert.deepEqual(selected(await tool(client, 'schema_check', { project, itemId, host })), selected(report))
+    }
+    console.log('PASS schema staged and live read-back, script-safe JSON, public evidence and all transports', expected)
+  } finally {
+    await provider.deleteLiveItem(collectionId, itemId)
+    await assert.rejects(provider.getLiveItem(collectionId, itemId), error => error instanceof WebflowApiError && error.status === 404)
+    assert.equal((await provider.getItem(collectionId, itemId)).fieldData.slug, reference)
+    console.log('PASS unpublished only the disposable schema item and retained its staged version')
+  }
+}
+
 async function exercise() {
   stage = 'unconnected status'
   assert.equal(cli(['webflow', 'status', 'simple']).status, 'not_connected')
@@ -294,7 +376,8 @@ async function exercise() {
     stage = 'staged draft create, preview and revision guard'
     await smokeWebflowDrafts({ siteId, token, base, adminKey: keys.admin, home, cli, tool, stdio: draftStdio, hosted: draftHosted })
   }
-  await readInventory(draftStdio, draftHosted)
+  if (process.env.WEBFLOW_SCHEMA_SMOKE) await smokeSchema(draftStdio, draftHosted)
+  else await readInventory(draftStdio, draftHosted)
   stage = 'project isolation after disconnect'
   await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })
   await restart()

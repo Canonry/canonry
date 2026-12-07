@@ -1,7 +1,7 @@
 import {
   AppError, conflict, integrationNotConnected, operationInProgress, redactKnownSecrets, sameWebflowConnection,
   validationError, WEBFLOW_WRITE_SCOPE, webflowCreateDraftSchema, webflowDraftPreviewQuerySchema,
-  webflowResourceIdSchema, webflowUpdateDraftSchema, type WebflowConnectionRecord,
+  webflowSchemaCheckQuerySchema, webflowResourceIdSchema, webflowUpdateDraftSchema, type WebflowConnectionRecord,
 } from '@canonry/canonry-contracts'
 import { WebflowApiError } from '@canonry/canonry-integration-webflow'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
@@ -9,6 +9,8 @@ import type { ZodType } from 'zod'
 import { requireAdminSession, requireScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { createWebflowDraft, previewWebflowDraft, updateWebflowDraft } from './webflow-drafts.js'
+import { createWebflowReadService } from './webflow-read-service.js'
+import { readWebflowSchemaCheck } from './webflow-schema-check.js'
 import { createGuardedWebflowClient, requireWebflowReadAccess, webflowProviderError, webflowStoreCall, type WebflowConnectionStore } from './webflow.js'
 
 function validated<T>(schema: ZodType<T>, value: unknown): T {
@@ -94,6 +96,21 @@ export async function webflowDraftRoutes(app: FastifyInstance, opts: { webflowCo
     return withContext(request.params.name, [itemId, input], context => updateWebflowDraft(context, itemId, input))
   })
   app.get<{ Params: { name: string; itemId: string }; Querystring: unknown }>(
+    '/projects/:name/webflow/items/:itemId/schema-check', { config: { paidRead: true } }, async (request, reply) => {
+      requireWebflowReadAccess(request)
+      const itemId = validated(webflowResourceIdSchema, request.params.itemId)
+      const query = validated(webflowSchemaCheckQuerySchema, request.query)
+      reply.header('Cache-Control', 'no-store')
+      return withContext(request.params.name, [itemId, query], async context => {
+        const { connection, client, projectName } = context
+        const service = await createWebflowReadService({ id: connection.projectId, name: projectName }, connection.siteId, client)
+        const result = await readWebflowSchemaCheck(service, connection.collectionMapping, itemId, query)
+        context.reportRead()
+        return result
+      })
+    },
+  )
+  app.get<{ Params: { name: string; itemId: string }; Querystring: unknown }>(
     '/projects/:name/webflow/items/:itemId/preview', { config: { paidRead: true } }, async (request, reply) => {
       requireWebflowReadAccess(request)
       const itemId = validated(webflowResourceIdSchema, request.params.itemId)
@@ -110,5 +127,5 @@ export async function webflowDraftRoutes(app: FastifyInstance, opts: { webflowCo
 
 function sameMapping(left: WebflowConnectionRecord, right: WebflowConnectionRecord | undefined): boolean {
   return right?.mappedCollection === left.mappedCollection
-    && JSON.stringify(right?.collectionMapping) === JSON.stringify(left.collectionMapping)
+    && JSON.stringify(right.collectionMapping) === JSON.stringify(left.collectionMapping)
 }

@@ -18,6 +18,7 @@ const changes = locale.extend({
   summary: z.string().max(16_384).optional(),
   publishedDate: z.iso.datetime({ offset: true }).optional(),
   fields: fields.optional(),
+  structuredData: z.string().min(1).max(128 * 1024).describe('A self-contained JSON-LD document encoded as JSON text.').optional(),
 })
 
 export const webflowCreateDraftSchema = changes.extend({
@@ -29,7 +30,7 @@ export type WebflowCreateDraft = z.infer<typeof webflowCreateDraftSchema>
 export const webflowUpdateDraftSchema = changes.extend({
   expectedUpdated: z.iso.datetime({ offset: true }),
 }).refine(input => input.title !== undefined || input.slug !== undefined || input.body !== undefined
-  || input.summary !== undefined || input.publishedDate !== undefined || Boolean(input.fields?.length),
+  || input.structuredData !== undefined || input.summary !== undefined || input.publishedDate !== undefined || Boolean(input.fields?.length),
 { message: 'Supply at least one field to change.' })
 export type WebflowUpdateDraft = z.infer<typeof webflowUpdateDraftSchema>
 

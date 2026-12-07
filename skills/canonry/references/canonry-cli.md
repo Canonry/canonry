@@ -1205,8 +1205,12 @@ Create a staged CMS item with a unique reference and review its exact revision.
 ```bash
 cnry webflow create-item mysite --reference guide-01 --title 'Guide' --slug guide --body-file guide.md
 cnry webflow preview mysite <item-id> --out private-review.html
+cnry webflow update-item mysite <item-id> --expected-updated <revision> --structured-data-file article.json
+cnry webflow schema-check mysite <item-id> --host <published-host>
 cnry webflow update-item mysite <item-id> --expected-updated <preview.lastUpdated> --summary 'Revised summary'
 ```
+
+Map a Plain Text field with `webflow onboard --structured-data --apply`. Bind that field inside an inert JSON-LD script in the Webflow collection template. Pass `--structured-data-file` on create or update. The field stores script-safe JSON. Check the public page after item publication with `webflow schema-check`. Compare staged, live and public observations and the reported field hashes. A missing embed requires a complete public read. A match does not guarantee a rich result.
 
 Use the same reference to adopt an existing draft. On `UNKNOWN_OUTCOME`, look up the item with `webflow items --collection <id> --reference <ref> --source staged` before trying again. Draft edits do not publish. In MCP, use `canonry_webflow_create_item`, `canonry_webflow_preview`, and `canonry_webflow_update_item`.
 

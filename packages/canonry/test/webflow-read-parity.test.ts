@@ -161,3 +161,16 @@ it('forwards an exact staged revision from CLI and MCP, and surfaces a readback 
   expect(failed.exitCode).toBe(2)
   expect(JSON.parse(failed.stderr)).toMatchObject({ error: { code: 'PROVIDER_ERROR', details: { mismatched: ['summary'] } } })
 })
+
+it('returns the same public schema mismatch through CLI and MCP and refuses stored-only reads', async () => {
+  const report = { siteId: metadata.siteId, itemId: 'draft', state: 'stale', templateEmbedMissing: false,
+    differences: [{ blockId: 'article', pointer: '/@graph/0', field: 'headline', expected: 'a', observed: 'b' }] }
+  const requests = mockHttp(report)
+  const cli = await invokeCli(['webflow', 'schema-check', PROJECT, 'draft', '--locale', LOCALE_ID, '--format', 'json'])
+  const args = { project: PROJECT, itemId: 'draft', localeId: LOCALE_ID }
+  const result = await callMcp('canonry_webflow_schema_check', args)
+  expect(JSON.parse(cli.stdout)).toEqual(report)
+  expect(result.structuredContent).toEqual(report)
+  await expect(callMcp('canonry_webflow_schema_check', args, 'stored-only')).rejects.toMatchObject({ code: -32602 })
+  expectReadRequests(requests, 2, 'items/draft/schema-check', { localeId: LOCALE_ID })
+})

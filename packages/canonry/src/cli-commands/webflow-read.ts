@@ -1,5 +1,6 @@
 import {
   webflowAssetsQuerySchema,
+  webflowSchemaCheckQuerySchema,
   webflowCollectionsQuerySchema,
   webflowInventoryQuerySchema,
   webflowItemDetailQuerySchema,
@@ -12,6 +13,7 @@ import { getString, requirePositional, requireProject, stringOption } from '../c
 import { parseCliInput, usageError } from '../cli-error.js'
 import { readWebflowEvidence } from '../commands/webflow.js'
 
+const schemaUsage = 'canonry webflow schema-check <project> <item-id> [--host <host>] [--locale <id>]'
 const pagingOptions = { cursor: stringOption(), limit: stringOption() }
 const localeOptions = { locale: stringOption() }
 const locationOptions = { ...localeOptions, host: stringOption() }
@@ -132,6 +134,19 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
         include: getString(values, 'include'),
       }, 'Webflow item detail filters')
       return readWebflowEvidence(client => client.getWebflowItem(project, itemId, query))
+    },
+  },
+  {
+    path: ['webflow', 'schema-check'],
+    usage: schemaUsage,
+    access: 'live',
+    redactParseErrors: true,
+    options: locationOptions,
+    run: input => {
+      const project = readProject(input, 'webflow.schema-check', schemaUsage, 2)
+      const itemId = requirePositional(input, 1, { command: 'webflow.schema-check', usage: schemaUsage, message: 'Webflow item ID is required' })
+      const query = parseCliInput(webflowSchemaCheckQuerySchema, location(input.values), 'Webflow schema location')
+      return readWebflowEvidence(client => client.checkWebflowSchema(project, itemId, query))
     },
   },
   {

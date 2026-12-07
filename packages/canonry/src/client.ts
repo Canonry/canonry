@@ -192,6 +192,8 @@ import type {
   WebflowDraftReceipt,
   WebflowDraftPreview,
   WebflowDraftPreviewQuery,
+  WebflowSchemaCheckQuery,
+  WebflowSchemaCheckDto,
   WebflowOnboardOptions,
   WebflowAssetsQuery,
   WebflowAssetsDto,
@@ -691,6 +693,7 @@ import {
   postApiV1ProjectsByNameWebflowItems,
   patchApiV1ProjectsByNameWebflowItemsByItemId,
   getApiV1ProjectsByNameWebflowItemsByItemIdPreview,
+  getApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheck,
   getApiV1ProjectsByNameWebflowPages,
   getApiV1ProjectsByNameWebflowPagesByPageId,
   // WordPress
@@ -5202,6 +5205,12 @@ export class ApiClient {
   async updateWebflowDraft(project: string, itemId: string, body: WebflowUpdateDraft): Promise<WebflowDraftReceipt> {
     return this.invoke<WebflowDraftReceipt>(() =>
       patchApiV1ProjectsByNameWebflowItemsByItemId({ client: this.heyClient, path: { name: project, itemId }, body }),
+    )
+  }
+
+  async checkWebflowSchema(project: string, itemId: string, query: WebflowSchemaCheckQuery): Promise<WebflowSchemaCheckDto> {
+    return this.invoke<WebflowSchemaCheckDto>(() =>
+      getApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheck({ client: this.heyClient, path: { name: project, itemId }, query }),
     )
   }
 

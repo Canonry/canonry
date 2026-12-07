@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { and, eq } from 'drizzle-orm'
 import { escapeUTF8 } from 'entities'
 import {
-  conflict, isSensitiveDiagnosticQueryKey, notFound, providerError, redactKnownSecrets, shellQuote, unknownOutcome, validationError,
+  encodeWebflowStructuredData, conflict, isSensitiveDiagnosticQueryKey, notFound, providerError, redactKnownSecrets, shellQuote, unknownOutcome, validationError,
   type WebflowCollectionMapping, type WebflowConnectionRecord, type WebflowCreateDraft, type WebflowDraftPreview,
   type WebflowDraftPreviewQuery, type WebflowDraftReceipt, type WebflowMappingField, type WebflowUpdateDraft,
 } from '@canonry/canonry-contracts'
@@ -13,7 +13,7 @@ import { convertWebflowDraftBody, equivalentWebflowRichText, projectDraftRichTex
 import { webflowContext } from './webflow-evidence.js'
 
 type Scope = Awaited<ReturnType<typeof getWebflowDraftScope>>
-type Change = Pick<WebflowUpdateDraft, 'title' | 'slug' | 'body' | 'summary' | 'publishedDate' | 'fields'>
+type Change = Pick<WebflowUpdateDraft, 'title' | 'slug' | 'body' | 'summary' | 'publishedDate' | 'fields' | 'structuredData'>
 type FieldValue = NonNullable<WebflowCreateDraft['fields']>[number]['value']
 type WriteField = { label: string; slug: string; type: string; value: FieldValue }
 type WriteContext = {
@@ -107,13 +107,20 @@ function fieldsToWrite(scope: Scope, input: Change, reference?: string): WriteFi
     const target = mappedField(scope, key)
     add(key, target, customValue(target.type, value))
   }
+  if (input.structuredData !== undefined) {
+    const target = mappedField(scope, 'structuredData')
+    const field = scope.collection.fields.find(f => f.slug === target.slug)
+    const maximum = field?.validations?.maxLength
+    if (target.type !== 'PlainText') throw validationError('Use a plain text field for JSON-LD.')
+    add('structuredData', target, encodeWebflowStructuredData(input.structuredData, typeof maximum === 'number' ? maximum : undefined))
+  }
   for (const entry of input.fields ?? []) {
     const field = scope.collection.fields.find(field => field.slug === entry.slug)
     if (!field || field.isEditable === false || ['name', 'slug', referenceSlug, '__proto__', 'constructor', 'prototype'].includes(entry.slug)) {
       throw validationError('Use an editable custom field slug. Use the dedicated options for title and slug. The reference is immutable.', { field: entry.slug })
     }
     if (entry.slug === scope.mapping.fields.structuredData?.slug) {
-      throw validationError('The mapped structured data field requires a validated JSON-LD operation.')
+      throw validationError('Use structuredData for the mapped JSON-LD field.')
     }
     add(entry.slug, { slug: entry.slug, type: field.type }, customValue(field.type, entry.value))
   }
@@ -180,6 +187,7 @@ function receipt(scope: Scope, item: WebflowItem, adopted: boolean, fields: Writ
 }
 
 export async function createWebflowDraft(context: WriteContext, input: WebflowCreateDraft): Promise<WebflowDraftReceipt> {
+  if (input.structuredData !== undefined) encodeWebflowStructuredData(input.structuredData)
   const scope = await getWebflowDraftScope(context.client, context.connection, input.localeId)
   return withWebflowDraftLock(scope.destination, async () => {
     const { rows, truncated } = await scope.client.listItems(scope.collection.id, { cmsLocaleId: scope.requestLocale })
@@ -235,6 +243,7 @@ export async function createWebflowDraft(context: WriteContext, input: WebflowCr
 }
 
 export async function updateWebflowDraft(context: WriteContext, id: string, input: WebflowUpdateDraft): Promise<WebflowDraftReceipt> {
+  if (input.structuredData !== undefined) encodeWebflowStructuredData(input.structuredData)
   const scope = await getWebflowDraftScope(context.client, context.connection, input.localeId)
   return withWebflowDraftLock(scope.destination, async () => {
     const fields = fieldsToWrite(scope, input)

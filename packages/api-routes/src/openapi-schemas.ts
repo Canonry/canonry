@@ -389,6 +389,7 @@ import {
   webflowUpdateDraftSchema,
   webflowDraftReceiptSchema,
   webflowDraftPreviewSchema,
+  webflowSchemaCheckDtoSchema,
   webflowStatusSchema,
   wordpressStatusDtoSchema,
 } from '@canonry/canonry-contracts'
@@ -810,6 +811,7 @@ const SCHEMA_TABLE = {
   WebflowUpdateDraft: webflowUpdateDraftSchema,
   WebflowDraftReceipt: webflowDraftReceiptSchema,
   WebflowDraftPreview: webflowDraftPreviewSchema,
+  WebflowSchemaCheckDto: webflowSchemaCheckDtoSchema,
   WebflowStatusDto: webflowStatusSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
 
