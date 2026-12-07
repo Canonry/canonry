@@ -119,13 +119,29 @@ function pointerField(value: string): string {
 }
 
 // Hash article facts to compare revisions without storing arbitrary embedded JSON.
-function factHashes(record: Record<string, unknown>) {
-  const fields = ['@id', '@type', 'url', 'mainEntityOfPage', 'headline', 'name', 'image', 'author', 'datePublished', 'dateModified', 'description', 'publisher']
-  const hashes: Record<string, string> = {}
+function factHashes(record: Record<string, unknown>, spend: (size: number) => void) {
+  const fields = ['@id', '@type', 'url', 'mainEntityOfPage', 'headline', 'name', 'image', 'author', 'datePublished', 'dateModified', 'description', 'publisher', 'text']
+  const facts = new Map<string, unknown>()
   for (const field of fields) {
-    if (!Object.hasOwn(record, field)) continue
-    const value = JSON.stringify(record[field], (_key, v: unknown) =>
-      v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)
+    if (Object.hasOwn(record, field)) facts.set(field, record[field])
+  }
+  const answer = record['acceptedAnswer']
+  if (answer && typeof answer === 'object' && Object.hasOwn(answer, 'text')
+    && !Object.hasOwn(answer, '@type') && !Object.hasOwn(answer, '@id')) {
+    facts.set('acceptedAnswer.text', (answer as Record<string, unknown>)['text'])
+  }
+  const hashes: Record<string, string> = {}
+  for (const [field, fact] of facts) {
+    const value = JSON.stringify(fact, (_key, current: unknown) => {
+      spend(typeof current === 'string' ? current.length + 1 : 1)
+      if (current && typeof current === 'object' && !Array.isArray(current)) {
+        const entries = Object.entries(current)
+        spend(entries.length)
+        for (const [key] of entries) spend(key.length)
+        return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)))
+      }
+      return current
+    })
     hashes[field] = createHash('sha256').update(value).digest('hex')
   }
   return hashes
@@ -137,6 +153,11 @@ export function schemaEntities(parsed: object): Pick<WebflowPublicSchemaBlock, '
   const entities: WebflowPublicSchemaEntity[] = []
   let visited = 0
   let truncated = false
+  let factBudget = 512 * 1024
+  const spend = (size: number) => {
+    factBudget -= size
+    if (factBudget < 0) throw new RangeError('Schema fact limit')
+  }
   while (pending.length > 0) {
     const { value, pointer, depth, parent } = pending.pop()!
     if (++visited > maxSchemaNodes) {
@@ -166,9 +187,9 @@ export function schemaEntities(parsed: object): Pick<WebflowPublicSchemaBlock, '
     let owner = parent
     if (types.length > 0 || (entityId !== null && (!parent || Object.keys(record).some(key => key !== '@id')))) {
       try {
-        owner = { pointer, entityId, types, references: [], factHashes: factHashes(record) }
+        owner = { pointer, entityId, types, references: [], factHashes: factHashes(record, spend) }
       } catch {
-        return { entities, state: 'truncated', error: 'A schema fact exceeds the supported depth.' }
+        return { entities, state: 'truncated', error: 'Schema facts exceed the supported depth or size.' }
       }
       entities.push(owner)
     }

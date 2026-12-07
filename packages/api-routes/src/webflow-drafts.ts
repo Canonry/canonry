@@ -66,7 +66,7 @@ function mappedField(scope: Scope, key: WebflowMappingField) {
   if (!current || !current.slug || current.isEditable === false && key !== 'title' && key !== 'slug') {
     throw validationError('A required Webflow field mapping is missing or has changed. Review onboarding before editing drafts.', { field: key })
   }
-  return { slug: current.slug, type: current.type }
+  return { id: current.id, slug: current.slug, type: current.type }
 }
 
 function customValue(type: string, value: FieldValue): FieldValue {
@@ -92,7 +92,11 @@ function customValue(type: string, value: FieldValue): FieldValue {
 
 function fieldsToWrite(scope: Scope, input: Change, reference?: string): WriteField[] {
   const entries = new Map<string, WriteField>()
-  const add = (label: string, target: { slug: string; type: string }, value: FieldValue) => {
+  const schemaField = scope.mapping.fields.structuredData
+  const add = (label: string, target: { id: string; slug: string; type: string }, value: FieldValue, encodedSchema = false) => {
+    if (!encodedSchema && schemaField && (target.id === schemaField.id || target.slug === schemaField.slug)) {
+      throw validationError('Use structuredData for the mapped JSON-LD field.')
+    }
     if (entries.has(target.slug)) throw validationError('Supply each Webflow field once.', { field: label })
     entries.set(target.slug, { label, ...target, value })
   }
@@ -112,17 +116,14 @@ function fieldsToWrite(scope: Scope, input: Change, reference?: string): WriteFi
     const field = scope.collection.fields.find(f => f.slug === target.slug)
     const maximum = field?.validations?.maxLength
     if (target.type !== 'PlainText') throw validationError('Use a plain text field for JSON-LD.')
-    add('structuredData', target, encodeWebflowStructuredData(input.structuredData, typeof maximum === 'number' ? maximum : undefined))
+    add('structuredData', target, encodeWebflowStructuredData(input.structuredData, typeof maximum === 'number' ? maximum : undefined), true)
   }
   for (const entry of input.fields ?? []) {
     const field = scope.collection.fields.find(field => field.slug === entry.slug)
     if (!field || field.isEditable === false || ['name', 'slug', referenceSlug, '__proto__', 'constructor', 'prototype'].includes(entry.slug)) {
       throw validationError('Use an editable custom field slug. Use the dedicated options for title and slug. The reference is immutable.', { field: entry.slug })
     }
-    if (entry.slug === scope.mapping.fields.structuredData?.slug) {
-      throw validationError('Use structuredData for the mapped JSON-LD field.')
-    }
-    add(entry.slug, { slug: entry.slug, type: field.type }, customValue(field.type, entry.value))
+    add(entry.slug, { id: field.id, slug: entry.slug, type: field.type }, customValue(field.type, entry.value))
   }
   return [...entries.values()]
 }
