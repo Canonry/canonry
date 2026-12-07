@@ -51,10 +51,10 @@ const hostedFeedback = {
 }
 
 it('shows each note only to readers who can act on it', () => {
-  const cloro = { version: '7.139.0', highlights: [expect.objectContaining({ title: 'Check market rankings with cloro' })] }
-  expect(availableReleaseNotes('7.139.0', operator)[0]).toEqual(cloro)
+  const cloro = { version: '7.140.0', highlights: [expect.objectContaining({ title: 'Check market rankings with cloro' })] }
+  expect(availableReleaseNotes('7.140.0', operator)[0]).toEqual(cloro)
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
-    expect(availableReleaseNotes('7.139.0', reader)).not.toContainEqual(cloro)
+    expect(availableReleaseNotes('7.140.0', reader)).not.toContainEqual(cloro)
   }
   const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
   expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)
@@ -86,23 +86,66 @@ it('shows the scan diagnostics note to hosted read-only viewers starting with it
     { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
     overview,
   ])
-  for (const build of ['7.135.0', '8.0.0-rc.1']) {
+  const activityAndSeo = {
+    version: '7.135.0',
+    highlights: [
+      expect.objectContaining({ title: 'Activity: sticky date bar and Landing pages', bullets: expect.arrayContaining([expect.stringContaining('Landing pages')]) }),
+      expect.objectContaining({ title: 'SEO: clearer rank progress and query views', bullets: expect.arrayContaining([expect.stringContaining('AI Visibility')]) }),
+    ],
+  }
+  const scanDiagnostics = { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] }
+  for (const build of ['7.135.0', '7.139.0-rc.1']) {
+    expect(availableReleaseNotes(build, viewer)).toEqual([activityAndSeo, scanDiagnostics, overview])
+  }
+  for (const build of ['7.139.0', '8.0.0-rc.1']) {
     expect(availableReleaseNotes(build, viewer)).toEqual([
       {
-        version: '7.135.0',
-        highlights: [
-          expect.objectContaining({ title: 'Activity: sticky date bar and Landing pages', bullets: expect.arrayContaining([expect.stringContaining('Landing pages')]) }),
-          expect.objectContaining({ title: 'SEO: clearer rank progress and query views', bullets: expect.arrayContaining([expect.stringContaining('AI Visibility')]) }),
-        ],
+        version: '7.139.0',
+        highlights: [{
+          title: 'Faster full-text search across project evidence',
+          text: 'Search stored answers, insights, research, social mentions, and reviews by relevance through your connected AI agent.',
+          bullets: [
+            expect.stringContaining('multi-word queries'),
+            expect.stringContaining('per-Property citation status'),
+          ],
+        }],
       },
-      { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+      activityAndSeo,
+      scanDiagnostics,
       overview,
     ])
   }
+  // Self-hosted operators get the CLI command and Aero recall bullet; hosted writers get Aero recall without CLI.
+  expect(availableReleaseNotes('7.139.0', operator)[0]).toEqual({
+    version: '7.139.0',
+    highlights: [{
+      title: 'Faster full-text search across project evidence',
+      text: 'Search stored answers, insights, research, social mentions, and reviews by relevance from your AI agent or terminal.',
+      bullets: [
+        expect.stringContaining('multi-word queries'),
+        expect.stringContaining('per-Property citation status'),
+        expect.stringContaining('Aero can search saved notes and past conversations'),
+      ],
+      command: 'canonry search <project> "<query>" --kinds all',
+    }],
+  })
+  expect(availableReleaseNotes('7.139.0', { ...operator, whatsNewOnly: true })[0]).toEqual({
+    version: '7.139.0',
+    highlights: [{
+      title: 'Faster full-text search across project evidence',
+      text: 'Search stored answers, insights, research, social mentions, and reviews by relevance through your connected AI agent.',
+      bullets: [
+        expect.stringContaining('multi-word queries'),
+        expect.stringContaining('per-Property citation status'),
+        expect.stringContaining('Aero can search saved notes and past conversations'),
+      ],
+    }],
+  })
 })
 
 it('filters release notes by title, bullets, command, and version only when allowed', () => {
-  const all = availableReleaseNotes('7.135.0', operator)
+  const all = availableReleaseNotes('7.139.0', operator)
+  expect(filterReleaseNotes(all, 'canonry search').map(item => item.version)).toEqual(['7.139.0'])
   expect(filterReleaseNotes(all, 'landing pages').map(item => item.version)).toEqual(['7.135.0'])
   expect(filterReleaseNotes(all, 'canonry serve').map(item => item.version)).toEqual(['7.128.0'])
   expect(filterReleaseNotes(all, '7.126').map(item => item.version)).toEqual(['7.126.0'])

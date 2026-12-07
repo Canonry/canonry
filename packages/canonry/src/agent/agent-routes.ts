@@ -11,6 +11,7 @@ import {
   AGENT_MEMORY_VALUE_MAX_BYTES,
   MemorySources,
   agentMemoryDeleteRequestSchema,
+  agentMemoryListQuerySchema,
   agentPromptRequestSchema,
   type AgentPromptRequest,
   agentMemoryUpsertRequestSchema,
@@ -36,6 +37,7 @@ import {
   COMPACTION_KEY_PREFIX,
   deleteMemoryEntry,
   listMemoryEntries,
+  searchMemoryEntries,
   upsertMemoryEntry,
 } from './memory-store.js'
 
@@ -510,12 +512,20 @@ export function registerAgentRoutes(app: FastifyInstance, opts: AgentRoutesOptio
   // so operators and external agents get full CLI/API parity.
   // ──────────────────────────────────────────────────────────────────
 
-  app.get<{ Params: { name: string } }>(
+  app.get<{ Params: { name: string }; Querystring: { q?: string; limit?: string } }>(
     '/projects/:name/agent/memory',
     async (request): Promise<AgentMemoryListResponse> => {
       requireInstanceAdministrator(request)
       const project = resolveProject(opts.db, request.params.name)
-      return { entries: listMemoryEntries(opts.db, project.id) }
+      const parsed = agentMemoryListQuerySchema.safeParse(request.query)
+      if (!parsed.success) {
+        throw validationError(parsed.error.issues.map((i) => i.message).join('; '))
+      }
+      const { q, limit } = parsed.data
+      const entries = q !== undefined
+        ? searchMemoryEntries(opts.db, project.id, q, { limit })
+        : listMemoryEntries(opts.db, project.id, { limit })
+      return { entries }
     },
   )
 

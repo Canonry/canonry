@@ -5,9 +5,11 @@ import { citationStateSchema, latestProjectRunDtoSchema } from './run.js'
 import type { LatestProjectRunDto } from './run.js'
 import { projectDtoSchema } from './project.js'
 import type { ProjectDto } from './project.js'
+import { gbpReviewOriginSchema } from './gbp.js'
 import { insightSeveritySchema } from './intelligence.js'
 import type { HealthSnapshotDto, InsightDto } from './intelligence.js'
 import { queryClassSchema } from './query-class.js'
+import { socialMonitorPlatformSchema } from './social-monitoring.js'
 import { visibilityReportPopulationClassSchema, visibilityReportRateSchema, visibilityReportSelectionSchema } from './visibility-report.js'
 
 // One-call summary for "how is project X doing?". The shape stays stable so
@@ -711,8 +713,34 @@ export const projectOverviewDtoSchema = z.object({
   contextLabel: z.string(),
 }) satisfies z.ZodType<ProjectOverviewDto>
 
-export const searchHitKindSchema = z.enum(['snapshot', 'insight'])
+export const searchHitKindSchema = z.enum(['snapshot', 'insight', 'research', 'social', 'review'])
+export const SearchHitKinds = searchHitKindSchema.enum
 export type SearchHitKind = z.infer<typeof searchHitKindSchema>
+/** Default kinds returned when `?kinds=` is omitted so older clients only receive legacy hit kinds. */
+export const DEFAULT_SEARCH_HIT_KINDS: readonly SearchHitKind[] = [SearchHitKinds.snapshot, SearchHitKinds.insight]
+/** All indexed project search kinds; opted into explicitly by new clients or `?kinds=all`. */
+export const ALL_SEARCH_HIT_KINDS: readonly SearchHitKind[] = searchHitKindSchema.options
+
+export const projectSearchTargetCitationStateSchema = z.enum(['cited', 'not-cited', 'not-measured', 'unchecked'])
+export const ProjectSearchTargetCitationStates = projectSearchTargetCitationStateSchema.enum
+export type ProjectSearchTargetCitationState = z.infer<typeof projectSearchTargetCitationStateSchema>
+
+export const projectSearchTargetAttributionSchema = z.object({
+  targetKey: z.string(),
+  label: z.string(),
+  queryClass: queryClassSchema.nullable(),
+  marketKeys: z.array(z.string()),
+  citationState: projectSearchTargetCitationStateSchema,
+  mentioned: z.boolean().nullable(),
+})
+export type ProjectSearchTargetAttributionDto = z.infer<typeof projectSearchTargetAttributionSchema>
+
+export const projectSearchSnapshotMeasurementSchema = z.object({
+  revision: z.number().int().positive(),
+  executionId: z.string(),
+  targets: z.array(projectSearchTargetAttributionSchema),
+})
+export type ProjectSearchSnapshotMeasurementDto = z.infer<typeof projectSearchSnapshotMeasurementSchema>
 
 export const projectSearchSnapshotHitSchema = z.object({
   kind: z.literal('snapshot'),
@@ -721,7 +749,9 @@ export const projectSearchSnapshotHitSchema = z.object({
   query: z.string(),
   provider: z.string(),
   model: z.string().nullable(),
-  citationState: citationStateSchema,
+  citationState: projectSearchTargetCitationStateSchema,
+  /** Per-Property attribution from the snapshot's frozen measurement plan revision, when plan-pinned. */
+  measurement: projectSearchSnapshotMeasurementSchema.optional(),
   matchedField: z.enum(['answerText', 'citedDomains', 'citedUrls', 'searchQueries', 'query']),
   snippet: z.string(),
   createdAt: z.string(),
@@ -762,9 +792,58 @@ export const projectSearchInsightHitSchema = z.object({
 
 export type ProjectSearchInsightHitDto = z.infer<typeof projectSearchInsightHitSchema>
 
+export const projectSearchResearchHitSchema = z.object({
+  kind: z.literal('research'),
+  id: z.string(),
+  researchRunId: z.string(),
+  query: z.string(),
+  provider: z.string(),
+  model: z.string(),
+  citationState: citationStateSchema.nullable(),
+  matchedField: z.enum(['answerText', 'citedDomains', 'searchQueries', 'query']),
+  snippet: z.string(),
+  createdAt: z.string(),
+})
+
+export type ProjectSearchResearchHitDto = z.infer<typeof projectSearchResearchHitSchema>
+
+export const projectSearchSocialHitSchema = z.object({
+  kind: z.literal('social'),
+  id: z.string(),
+  runId: z.string(),
+  platform: socialMonitorPlatformSchema,
+  externalUrl: z.string(),
+  authorHandle: z.string().nullable(),
+  title: z.string().nullable(),
+  community: z.string().nullable(),
+  matchedField: z.enum(['title', 'contentText', 'matchedQuery', 'linkedUrls', 'community', 'author']),
+  snippet: z.string(),
+  postedAt: z.string(),
+  createdAt: z.string(),
+})
+
+export type ProjectSearchSocialHitDto = z.infer<typeof projectSearchSocialHitSchema>
+
+export const projectSearchReviewHitSchema = z.object({
+  kind: z.literal('review'),
+  id: z.string(),
+  locationName: z.string(),
+  origin: gbpReviewOriginSchema,
+  starRating: z.number().int().min(1).max(5).nullable(),
+  reviewerName: z.string().nullable(),
+  matchedField: z.enum(['comment', 'reply', 'reviewer']),
+  snippet: z.string(),
+  createdAt: z.string(),
+})
+
+export type ProjectSearchReviewHitDto = z.infer<typeof projectSearchReviewHitSchema>
+
 export const projectSearchHitSchema = z.discriminatedUnion('kind', [
   projectSearchSnapshotHitSchema,
   projectSearchInsightHitSchema,
+  projectSearchResearchHitSchema,
+  projectSearchSocialHitSchema,
+  projectSearchReviewHitSchema,
 ])
 
 export type ProjectSearchHitDto = z.infer<typeof projectSearchHitSchema>

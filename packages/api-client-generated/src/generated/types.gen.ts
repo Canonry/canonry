@@ -16175,7 +16175,19 @@ export type ProjectSearchResponseDto = {
         query: string;
         provider: string;
         model: string | null;
-        citationState: 'cited' | 'not-cited' | 'not-measured';
+        citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
+        measurement?: {
+            revision: number;
+            executionId: string;
+            targets: Array<{
+                targetKey: string;
+                label: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                marketKeys: Array<string>;
+                citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
+                mentioned: boolean | null;
+            }>;
+        };
         matchedField: 'answerText' | 'citedDomains' | 'citedUrls' | 'searchQueries' | 'query';
         snippet: string;
         createdAt: string;
@@ -16191,6 +16203,40 @@ export type ProjectSearchResponseDto = {
         matchedField: 'title' | 'query' | 'recommendation' | 'cause';
         snippet: string;
         dismissed: boolean;
+        createdAt: string;
+    } | {
+        kind: 'research';
+        id: string;
+        researchRunId: string;
+        query: string;
+        provider: string;
+        model: string;
+        citationState: 'cited' | 'not-cited' | 'not-measured' | null;
+        matchedField: 'answerText' | 'citedDomains' | 'searchQueries' | 'query';
+        snippet: string;
+        createdAt: string;
+    } | {
+        kind: 'social';
+        id: string;
+        runId: string;
+        platform: 'x' | 'reddit' | 'linkedin';
+        externalUrl: string;
+        authorHandle: string | null;
+        title: string | null;
+        community: string | null;
+        matchedField: 'title' | 'contentText' | 'matchedQuery' | 'linkedUrls' | 'community' | 'author';
+        snippet: string;
+        postedAt: string;
+        createdAt: string;
+    } | {
+        kind: 'review';
+        id: string;
+        locationName: string;
+        origin: 'gbp' | 'places';
+        starRating: number | null;
+        reviewerName: string | null;
+        matchedField: 'comment' | 'reply' | 'reviewer';
+        snippet: string;
         createdAt: string;
     }>;
 };
@@ -37989,20 +38035,40 @@ export type GetApiV1ProjectsByNameSearchData = {
     };
     query: {
         /**
-         * Search term (>= 2 chars).
+         * Search query (>= 2 chars; supports multi-word, stemming, diacritics, and "quoted phrases").
          */
         q: string;
         /**
          * Max combined hits (1-50, default 25).
          */
         limit?: string;
+        /**
+         * Optional comma-separated hit kinds (`snapshot,insight,research,social,review` or `all`). Defaults to `snapshot,insight` when omitted.
+         */
+        kinds?: string;
+        /**
+         * Optional Custom-portfolio Property/Target key to scope hits and attribute snapshot citationState to that Property.
+         */
+        targetKey?: string;
+        /**
+         * Optional Custom-portfolio reporting-scope market key.
+         */
+        marketKey?: string;
+        /**
+         * Optional provider filter (e.g. openai, gemini, claude, perplexity).
+         */
+        provider?: string;
+        /**
+         * Optional query class filter (`branded` or `non-brand`).
+         */
+        queryClass?: 'branded' | 'non-brand';
     };
     url: '/api/v1/projects/{name}/search';
 };
 
 export type GetApiV1ProjectsByNameSearchErrors = {
     /**
-     * Query string missing or too short.
+     * Query string missing/too short, repeated parameter, or invalid filter.
      */
     400: ErrorEnvelope;
     /**
@@ -42073,13 +42139,17 @@ export type GetApiV1ProjectsByNameAgentConversationsData = {
     };
     query?: {
         /**
-         * Archived conversations to skip.
+         * Conversations to skip.
          */
         offset?: number;
         /**
-         * Archive page size (1–100, default 50).
+         * Page size (1–100, default 50).
          */
         limit?: number;
+        /**
+         * Optional full-text search query (>= 2 chars) over conversation titles and message text.
+         */
+        q?: string;
     };
     url: '/api/v1/projects/{name}/agent/conversations';
 };
@@ -42407,11 +42477,24 @@ export type GetApiV1ProjectsByNameAgentMemoryData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Optional full-text search query (>= 2 chars) over note keys and values.
+         */
+        q?: string;
+        /**
+         * Optional maximum entries to return (1–100).
+         */
+        limit?: number;
+    };
     url: '/api/v1/projects/{name}/agent/memory';
 };
 
 export type GetApiV1ProjectsByNameAgentMemoryErrors = {
+    /**
+     * Invalid query parameter.
+     */
+    400: ErrorEnvelope;
     /**
      * Project not found.
      */

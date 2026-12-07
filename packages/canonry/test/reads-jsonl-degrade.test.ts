@@ -165,6 +165,49 @@ describe('canonry search — jsonl degrades to the json document', () => {
     expect(text).toContain('Search: "pricing"')
     expect(() => JSON.parse(text)).toThrow()
   })
+
+  it('renders Advanced per-Property attribution and tolerates unfamiliar future hit kinds without crashing', async () => {
+    mockSearchProject.mockResolvedValue({
+      query: 'harbor',
+      totalHits: 2,
+      truncated: false,
+      hits: [
+        {
+          kind: 'snapshot',
+          id: 's1',
+          runId: 'run-1',
+          query: 'homes near harbor',
+          provider: 'openai',
+          model: 'gpt-5',
+          citationState: 'cited',
+          measurement: {
+            revision: 1,
+            executionId: 'exec-nearby',
+            targets: [
+              { targetKey: 'bayside', label: 'Bayside Homes', queryClass: 'non-brand', marketKeys: [], citationState: 'not-cited', mentioned: false },
+              { targetKey: 'harbor', label: 'Harbor Homes', queryClass: 'non-brand', marketKeys: [], citationState: 'cited', mentioned: true },
+            ],
+          },
+          matchedField: 'query',
+          snippet: 'homes near harbor',
+          createdAt: '2026-07-10T10:00:00.000Z',
+        },
+        // Simulated newer-server hit kind to verify forward-compatibility fallback.
+        {
+          kind: 'future-kind',
+          id: 'f1',
+          snippet: 'future snippet',
+          createdAt: '2026-07-10T10:00:00.000Z',
+        } as never,
+      ],
+    })
+    const cap = captureLog(() => searchProject('northstar', { query: 'harbor' }))
+    await cap.run
+    const text = cap.text()
+    expect(text).toContain('Bayside Homes: not-cited; Harbor Homes: cited')
+    expect(text).toContain('[future-kind] f1')
+    expect(text).toContain('future snippet')
+  })
 })
 
 function makeOverview(name: string) {
