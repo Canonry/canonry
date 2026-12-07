@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { createWebflowClient, WebflowApiError } from '../src/index.js'
 import type { WebflowConnection } from '../src/index.js'
 import fixture from './fixtures/disposable-site.json' with { type: 'json' }
+import domFixture from './fixtures/page-dom.json' with { type: 'json' }
 
 const TOKEN = 'canary-token-123'
 
@@ -84,6 +85,148 @@ describe('Webflow Data API client', () => {
     expect(field).toMatchObject({ id: fixture.createField.id, type: 'PlainText', helpText: null })
     expect(draft).toMatchObject({ id: fixture.item.id, isDraft: true, lastPublished: null })
     expect(revised).toMatchObject({ id: draft.id, isDraft: true, fieldData: { summary: 'Verified draft' } })
+  })
+
+  test('reads paged DOM content with localized requests and preserves fields needed for SEO', async () => {
+    // The representative nodes came from the captured page. The extra nodes and windows simulate pagination.
+    const unknown = { id: 'future-node', type: 'future-provider-node', attributes: { 'aria-label': 'Fixture label' } }
+    const template = domFixture.nodes.find((node) => node.type === 'text')!
+    const nodes = Array.from({ length: 110 }, (_, index) => ({ ...template, id: `fixture-node-${index}` }))
+    const sourceNodes = [...nodes.slice(0, 2), ...domFixture.nodes, ...nodes.slice(8, 102), unknown, ...nodes.slice(103)]
+    const path = `/v2/pages/${domFixture.pageId}/dom`
+    const { client, fetchImpl } = setup(async (input) => {
+      const url = new URL(input)
+      if (url.pathname !== path || url.searchParams.get('localeId') !== 'fixture-locale') {
+        return new Response(null, { status: 404 })
+      }
+      const offset = Number(url.searchParams.get('offset'))
+      const limit = Number(url.searchParams.get('limit'))
+      return Response.json({
+        ...domFixture,
+        nodes: sourceNodes.slice(offset, offset + limit),
+        pagination: { offset, limit, total: sourceNodes.length },
+      })
+    })
+
+    const content = await client.getPageContent(domFixture.pageId, { localeId: 'fixture-locale', offset: 2, cap: 101 })
+
+    expect(content).toMatchObject({
+      pageId: domFixture.pageId,
+      branchId: null,
+      lastUpdated: domFixture.lastUpdated,
+      total: 110,
+      truncated: true,
+      nextOffset: 103,
+    })
+    expect(content.nodes).toHaveLength(101)
+    expect(content.nodes).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: 'text',
+        text: { html: '<h2><span>Sample text</span>Sample text</h2>', text: 'Sample text' },
+        attributes: { 'animation-element': 'Sample text' },
+      }),
+      expect.objectContaining({ type: 'image', image: { alt: 'Sample alt', assetId: '000000000000000000000116' } }),
+      expect.objectContaining({
+        type: 'component-instance',
+        componentId: '000000000000000000000111',
+        propertyOverrides: [{
+          propertyId: '000000000000000000000112',
+          type: 'Plain Text',
+          label: 'Sample text',
+          text: { html: null, text: 'Sample text' },
+        }],
+      }),
+      expect.objectContaining({ type: 'html-embed', html: '<svg>Sample text<path>Sample text</svg>' }),
+    ]))
+    expect(content.nodes.at(-1)).toEqual({
+      id: 'future-node', type: 'unknown', nodeType: 'future-provider-node', attributes: { 'aria-label': 'Fixture label' },
+    })
+    expect(fetchImpl.mock.calls.map(([input]) => {
+      const { searchParams } = new URL(input)
+      return [searchParams.get('offset'), searchParams.get('limit')]
+    })).toEqual([['2', '100'], ['102', '1']])
+  })
+
+  test.each([
+    ['a different page', { pageId: 'different-page' }, 'upstream'],
+    ['a different revision', { lastUpdated: '2026-06-11T16:31:58.351Z' }, 'conflict'],
+    ['a different branch', { branchId: 'different-branch' }, 'conflict'],
+    ['a different total', { pagination: { offset: 1, limit: 100, total: 3 } }, 'conflict'],
+    ['an unknown revision', { lastUpdated: null }, 'conflict'],
+  ] as const)('refuses to combine DOM windows with %s', async (_reason, second, kind) => {
+    const { client, fetchImpl } = setup(async (input) => {
+      const offset = Number(new URL(input).searchParams.get('offset'))
+      return Response.json({
+        ...domFixture,
+        nodes: domFixture.nodes.slice(offset, offset + 1),
+        pagination: { offset, limit: 100, total: 2 },
+        ...(offset === 0 ? {} : second),
+      })
+    })
+
+    await expectSafeError(client.getPageContent(domFixture.pageId), kind)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  test('reads a single DOM window with an unknown revision', async () => {
+    const { client } = setup(async () => Response.json({
+      ...domFixture,
+      lastUpdated: null,
+      nodes: [],
+      pagination: { offset: 0, limit: 100, total: 0 },
+    }))
+    await expect(client.getPageContent(domFixture.pageId)).resolves.toEqual({
+      pageId: domFixture.pageId, branchId: null, lastUpdated: null, nodes: [], total: 0, truncated: false, nextOffset: null,
+    })
+  })
+
+  test('pages live CMS items at the live endpoint and forwards the CMS locale', async () => {
+    const collectionId = fixture.collection.id
+    const cmsLocaleId = fixture.item.cmsLocaleId
+    // The test site has no published CMS items. Simulate live rows from its recorded staged item shape.
+    const rows = Array.from({ length: 103 }, (_, index) => ({
+      ...fixture.item,
+      id: `fixture-live-${index}`,
+      isDraft: false,
+      lastPublished: fixture.item.lastUpdated,
+      fieldData: { ...fixture.item.fieldData, name: 'Fixture live title' },
+    }))
+    const { client, fetchImpl } = setup(async (input) => {
+      const { pathname, searchParams } = new URL(input)
+      if (pathname !== `/v2/collections/${collectionId}/items/live` || searchParams.get('cmsLocaleId') !== cmsLocaleId) {
+        return new Response(null, { status: 404 })
+      }
+      const offset = Number(searchParams.get('offset'))
+      const limit = Number(searchParams.get('limit'))
+      return Response.json({ items: rows.slice(offset, offset + limit), pagination: { offset, limit, total: rows.length } })
+    })
+
+    await expect(client.listLiveItems(collectionId, { cmsLocaleId, offset: 1, cap: 101 })).resolves.toEqual({
+      rows: rows.slice(1, 102), total: 103, truncated: true, nextOffset: 102,
+    })
+    expect(fetchImpl.mock.calls.map(([input]) => Number(new URL(input).searchParams.get('offset')))).toEqual([1, 101])
+  })
+
+  test.each([200, 409])('keeps staged CMS items out of a live list that returns %i', async (status) => {
+    const path = `/v2/collections/${fixture.collection.id}/items`
+    const { client, fetchImpl } = setup(async (input) => {
+      switch (new URL(input).pathname) {
+        case path: return Response.json(fixture.items)
+        case `${path}/live`: return status === 200
+          ? Response.json({ items: [], pagination: { offset: 0, limit: 100, total: 0 } })
+          : new Response(null, { status })
+        default: return new Response(null, { status: 404 })
+      }
+    })
+
+    if (status === 200) {
+      await expect(client.listLiveItems(fixture.collection.id)).resolves.toEqual({
+        rows: [], total: 0, truncated: false, nextOffset: null,
+      })
+    } else {
+      await expectSafeError(client.listLiveItems(fixture.collection.id), 'conflict')
+    }
+    expect(fetchImpl.mock.calls.map(([input]) => new URL(input).pathname)).toEqual([`${path}/live`])
   })
 
   test('waits for Retry-After on a throttled GET', async () => {

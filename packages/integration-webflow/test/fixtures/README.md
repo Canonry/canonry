@@ -16,3 +16,8 @@ Captured on December 7, 2026 from a disposable Webflow site. The site and resour
 | GET `/v2/collections/{collection_id}/items/{item_id}` | 200 | `item` |
 | POST `/v2/collections/{collection_id}/items` | 202 | `createItem` |
 | PATCH `/v2/collections/{collection_id}/items/{item_id}` | 200 | `updateItem` |
+
+`page-dom.json` has six representative nodes from `GET /v2/pages/{page_id}/dom?limit=100&offset=0`.
+The December 7, 2026 response had status 200 and 88 nodes. The fixture keeps the original pagination metadata.
+The tests construct additional windows from this excerpt to simulate pagination and changes between requests.
+The site returned HTTP 409 for the list of live CMS items. The successful live-list tests use simulated rows from the recorded staged item.

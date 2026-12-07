@@ -6,6 +6,8 @@ This package is the internal client for Webflow Data API v2. See the [Webflow AP
 - The client retries throttled GET requests up to twice. If a write returns `unknown_outcome`, read the resource before you try the operation again.
 - The client publishes one CMS item per request. Verify the result with a separate read. Keep signed upload fields inside the asset uploader.
 - The list methods use pages of up to 100 rows. Each call stops after 100 pages or 10,000 rows. The collections endpoint returns all collections in one request.
+- `getPageContent` reads the static page DOM. Treat its HTML as untrusted content. A multi-window read requires the same page, branch, revision and total in each response.
+- Use `listLiveItems` for published CMS content. Use `listItems` for staged CMS content.
 
 ## Record fixtures
 

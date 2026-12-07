@@ -91,6 +91,47 @@ export const pageSchema = z.object({
 })
 export type WebflowPage = z.infer<typeof pageSchema>
 
+const pageNodeBaseSchema = z.object({
+  id,
+  attributes: z.record(z.string(), z.unknown()).nullish(),
+})
+
+const pageNodeTextSchema = z.object({ html: nullableString, text: nullableString })
+const componentOverrideSchema = z.object({
+  propertyId: id,
+  type: z.string(),
+  label: z.string(),
+  text: pageNodeTextSchema.nullish(),
+})
+
+const knownPageNodeSchema = z.discriminatedUnion('type', [
+  pageNodeBaseSchema.extend({ type: z.literal('text'), text: pageNodeTextSchema }),
+  pageNodeBaseSchema.extend({
+    type: z.literal('image'),
+    image: z.object({ alt: nullableString, assetId: id.nullish() }),
+  }),
+  pageNodeBaseSchema.extend({
+    type: z.literal('component-instance'),
+    componentId: id,
+    propertyOverrides: z.array(componentOverrideSchema),
+  }),
+  pageNodeBaseSchema.extend({ type: z.literal('html-embed'), html: z.string().nullable() }),
+  pageNodeBaseSchema.extend({ type: z.literal('text-input'), placeholder: nullableString }),
+  pageNodeBaseSchema.extend({
+    type: z.literal('select'),
+    choices: z.array(z.object({ value: z.string(), text: z.string() })),
+  }),
+  pageNodeBaseSchema.extend({ type: z.literal('submit-button'), value: nullableString, waitingText: nullableString }),
+  pageNodeBaseSchema.extend({ type: z.literal('search-button'), value: nullableString }),
+])
+
+const knownPageNodeTypes = new Set<string>(knownPageNodeSchema.options.map((schema) => schema.shape.type.value))
+const unknownPageNodeSchema = pageNodeBaseSchema.extend({
+  type: z.string().min(1).refine((type) => !knownPageNodeTypes.has(type)),
+}).transform(({ type, ...node }) => ({ ...node, type: 'unknown' as const, nodeType: type }))
+const pageNodeSchema = z.union([knownPageNodeSchema, unknownPageNodeSchema])
+export type WebflowPageContentNode = z.infer<typeof pageNodeSchema>
+
 export interface WebflowPageSettings {
   title?: string
   slug?: string
@@ -246,8 +287,27 @@ export interface WebflowListItemsOptions extends WebflowListOptions {
   sortOrder?: 'asc' | 'desc'
 }
 
+export interface WebflowPageContentOptions extends WebflowListOptions {
+  localeId?: string
+}
+
+export interface WebflowPageContent extends Omit<WebflowList<WebflowPageContentNode>, 'rows'> {
+  pageId: string
+  branchId: string | null
+  lastUpdated: string | null
+  nodes: WebflowPageContentNode[]
+}
+
 export const paginationSchema = z.object({
   offset: z.number().int().nonnegative(),
   limit: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
+})
+
+export const pageContentSchema = z.object({
+  pageId: id,
+  branchId: id.nullish(),
+  lastUpdated: z.string().min(1).nullish(),
+  nodes: z.array(pageNodeSchema),
+  pagination: paginationSchema,
 })

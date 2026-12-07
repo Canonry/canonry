@@ -7,6 +7,7 @@ import {
   collectionSummarySchema,
   fieldSchema,
   itemSchema,
+  pageContentSchema,
   pageSchema,
   paginationSchema,
   publicationSchema,
@@ -20,6 +21,8 @@ import {
   type WebflowList,
   type WebflowListItemsOptions,
   type WebflowListOptions,
+  type WebflowPageContent,
+  type WebflowPageContentOptions,
   type WebflowPageSettings,
   type WebflowUpdateItem,
 } from './types.js'
@@ -102,6 +105,33 @@ async function responseError(response: Response): Promise<WebflowApiError> {
   return new WebflowApiError(kind, status)
 }
 
+async function readPages<T>(
+  options: WebflowListOptions,
+  read: (window: { offset: number; limit: number }) => Promise<{ entries: T[]; pagination: z.infer<typeof paginationSchema> }>,
+): Promise<WebflowList<T>> {
+  const { offset, cap } = listBounds(options)
+  const rows: T[] = []
+  let cursor = offset
+  let total = 0
+  let canAdvance = true
+
+  for (let pageIndex = 0; pageIndex < MAX_PAGES && rows.length < cap; pageIndex++) {
+    const limit = Math.min(PAGE_SIZE, cap - rows.length)
+    const { entries, pagination } = await read({ offset: cursor, limit })
+    if (pagination.offset !== cursor) throw new WebflowApiError('upstream')
+    total = pagination.total
+
+    const chunk = entries.slice(0, limit)
+    rows.push(...chunk)
+    cursor += chunk.length
+    canAdvance = chunk.length > 0
+    if (!canAdvance || cursor >= total) break
+  }
+
+  const truncated = cursor < total
+  return { rows, total, truncated, nextOffset: truncated && canAdvance ? cursor : null }
+}
+
 export type WebflowClient = ReturnType<typeof createWebflowClient>
 
 export function createWebflowClient(connection: WebflowConnection) {
@@ -171,38 +201,21 @@ export function createWebflowClient(connection: WebflowConnection) {
     })
   }
 
-  async function readPages<T>(
+  function readList<T>(
     path: string,
     key: string,
     row: ZodType<T>,
     options: WebflowListOptions,
     query: Query = {},
   ): Promise<WebflowList<T>> {
-    const { offset, cap } = listBounds(options)
     const schema = z.looseObject({ pagination: paginationSchema })
     const entriesSchema = z.array(row)
-    const rows: T[] = []
-    let cursor = offset
-    let total = 0
-    let canAdvance = true
-
-    for (let pageIndex = 0; pageIndex < MAX_PAGES && rows.length < cap; pageIndex++) {
-      const limit = Math.min(PAGE_SIZE, cap - rows.length)
-      const page = await request(path, 'GET', schema, { ...query, offset: cursor, limit })
+    return readPages(options, async (window) => {
+      const page = await request(path, 'GET', schema, { ...query, ...window })
       const entries = entriesSchema.safeParse(page[key])
-      const paging = page.pagination
-      if (!entries.success || paging.offset !== cursor) throw new WebflowApiError('upstream')
-      total = paging.total
-
-      const chunk = entries.data.slice(0, limit)
-      rows.push(...chunk)
-      cursor += chunk.length
-      canAdvance = chunk.length > 0
-      if (!canAdvance || cursor >= total) break
-    }
-
-    const truncated = cursor < total
-    return { rows, total, truncated, nextOffset: truncated && canAdvance ? cursor : null }
+      if (!entries.success) throw new WebflowApiError('upstream')
+      return { entries: entries.data, pagination: page.pagination }
+    })
   }
 
   const collectionPath = (collectionId: string) => `/collections/${pathId(collectionId)}`
@@ -212,9 +225,29 @@ export function createWebflowClient(connection: WebflowConnection) {
   return {
     getSite: () => request(sitePath, 'GET', siteSchema),
     listPages: (options: WebflowListOptions & { localeId?: string } = {}) =>
-      readPages(`${sitePath}/pages`, 'pages', pageSchema, options, { localeId: options.localeId }),
+      readList(`${sitePath}/pages`, 'pages', pageSchema, options, { localeId: options.localeId }),
     getPage: async (pageId: string, localeId?: string) =>
       request(`/pages/${pathId(pageId)}`, 'GET', pageSchema, { localeId }),
+    async getPageContent(pageId: string, { localeId, ...options }: WebflowPageContentOptions = {}): Promise<WebflowPageContent> {
+      const path = `/pages/${pathId(pageId)}/dom`
+      let snapshot: { branchId: string | null; lastUpdated: string | null; total: number } | undefined
+      const { rows: nodes, ...list } = await readPages(options, async (window) => {
+        const page = await request(path, 'GET', pageContentSchema, { localeId, ...window })
+        if (page.pageId !== pageId) throw new WebflowApiError('upstream')
+
+        const branchId = page.branchId ?? null
+        const lastUpdated = page.lastUpdated ?? null
+        const total = page.pagination.total
+        if (snapshot && (
+          lastUpdated === null || lastUpdated !== snapshot.lastUpdated || branchId !== snapshot.branchId || total !== snapshot.total
+        )) {
+          throw new WebflowApiError('conflict')
+        }
+        snapshot ??= { branchId, lastUpdated, total }
+        return { entries: page.nodes, pagination: page.pagination }
+      })
+      return { ...list, pageId, branchId: snapshot?.branchId ?? null, lastUpdated: snapshot?.lastUpdated ?? null, nodes }
+    },
     updatePageSettings: async (pageId: string, settings: WebflowPageSettings, localeId?: string) =>
       request(`/pages/${pathId(pageId)}`, 'PUT', pageSchema, { localeId }, settings),
     async listCollections(options: WebflowListOptions = {}) {
@@ -229,7 +262,9 @@ export function createWebflowClient(connection: WebflowConnection) {
     createField: async (collectionId: string, field: WebflowCreateField) =>
       request(`${collectionPath(collectionId)}/fields`, 'POST', fieldSchema, {}, field),
     listItems: async (collectionId: string, { offset, cap, ...query }: WebflowListItemsOptions = {}) =>
-      readPages(itemsPath(collectionId), 'items', itemSchema, { offset, cap }, query),
+      readList(itemsPath(collectionId), 'items', itemSchema, { offset, cap }, query),
+    listLiveItems: async (collectionId: string, { offset, cap, ...query }: WebflowListItemsOptions = {}) =>
+      readList(`${itemsPath(collectionId)}/live`, 'items', itemSchema, { offset, cap }, query),
     getItem: async (collectionId: string, itemId: string, cmsLocaleId?: string) =>
       request(itemPath(collectionId, itemId), 'GET', itemSchema, { cmsLocaleId }),
     createItem: async (collectionId: string, item: WebflowCreateItem) =>
@@ -245,7 +280,7 @@ export function createWebflowClient(connection: WebflowConnection) {
     deleteLiveItem: async (collectionId: string, itemId: string, cmsLocaleId?: string) =>
       request(`${itemPath(collectionId, itemId)}/live`, 'DELETE', null, { cmsLocaleId }),
     listAssets: (options: WebflowListOptions & { localeId?: string; folderId?: string } = {}) =>
-      readPages(`${sitePath}/assets`, 'assets', assetSchema, options, { localeId: options.localeId, folderId: options.folderId }),
+      readList(`${sitePath}/assets`, 'assets', assetSchema, options, { localeId: options.localeId, folderId: options.folderId }),
     createAssetMetadata: (asset: WebflowCreateAsset) =>
       request(`${sitePath}/assets`, 'POST', assetUploadSchema, {}, asset),
     getAsset: async (assetId: string, localeId?: string) =>
