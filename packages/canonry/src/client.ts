@@ -201,6 +201,8 @@ import type {
   WebflowPagesQuery,
   WebflowPagesDto,
   WebflowStatusDto,
+  WebflowSeoPageDto,
+  WebflowSeoPageQuery,
   WordpressStatusDto,
   GaConnectResponse,
   GA4PropertiesDto,
@@ -673,6 +675,7 @@ import {
   // Webflow
   deleteApiV1ProjectsByNameWebflowDisconnect,
   getApiV1ProjectsByNameWebflowStatus,
+  getApiV1ProjectsByNameWebflowSeoPage,
   getApiV1ProjectsByNameWebflowAssets,
   getApiV1ProjectsByNameWebflowCollections,
   getApiV1ProjectsByNameWebflowInventory,
@@ -5173,6 +5176,12 @@ export class ApiClient {
   async getWebflowInventory(project: string, query: WebflowInventoryQuery): Promise<WebflowInventoryDto> {
     return this.invoke<WebflowInventoryDto>(() =>
       getApiV1ProjectsByNameWebflowInventory({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowSeoPage(project: string, query: WebflowSeoPageQuery): Promise<WebflowSeoPageDto> {
+    return this.invoke<WebflowSeoPageDto>(() =>
+      getApiV1ProjectsByNameWebflowSeoPage({ client: this.heyClient, path: { name: project }, query }),
     )
   }
 

@@ -1,4 +1,4 @@
-import type { WebflowPageDetailDto, WebflowReadMetadata } from '@canonry/canonry-contracts'
+import type { WebflowPageDetailDto, WebflowReadMetadata, WebflowSeoPageDto } from '@canonry/canonry-contracts'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ApiClient } from '../src/client.js'
@@ -134,4 +134,78 @@ it('preserves collection, locale, state, reference and staged/live selectors on 
   expectReadRequests(requests, 1, 'items', {
     collection: 'news', localeId: LOCALE_ID, state: 'changed', reference: 'r-1', source: 'both',
   })
+})
+
+it('returns distinct editor, live and server HTML evidence through CLI and MCP', async () => {
+  const identity = 'webflow_inventory_identity_fixture-01234567'
+  const include = 'metadata,source,crawl'
+  const url = 'https://www.shop.example/news/launch'
+  const evidence: WebflowSeoPageDto = {
+    projectName: PROJECT, siteId: metadata.siteId, resourceId: 'item-14', identity, kind: 'cms',
+    localeId: LOCALE_ID, cmsLocaleId: metadata.cmsLocaleId, url, observedAt,
+    revision: 'editor-live-and-public-revision', coverage: 'complete', warnings: [],
+    editorTitle: 'Draft title', liveTitle: 'Current Webflow title', publicTitle: 'Stale public title',
+    source: {
+      staged: null, live: null, stagedState: 'unrequested', liveState: 'unrequested',
+      page: null, collection: null, differences: [],
+    },
+    publicHtml: {
+      transport: {
+        source: 'server-html', state: 'available', status: 200, observedAt, coverage: 'complete',
+        requestedUrl: url, finalUrl: url, contentType: 'text/html', redirects: [], contentHash: 'public-revision',
+      },
+      metadata: [{ id: 'public-title-14', location: null, kind: 'title', name: null, value: 'Stale public title', resolvedUrl: null }],
+      headings: [], content: [], links: [], images: [], schema: [], findings: [],
+    },
+    crawl: null,
+    findings: [],
+    canonicalIssues: [],
+    sections: [{ section: 'metadata', total: 2, returned: 1, truncated: true }],
+    total: 2, returned: 1, truncated: true, nextCursor: 'combined-evidence-cursor',
+  }
+  const requests = mockHttp(evidence)
+  const cli = await invokeCli([
+    'webflow', 'seo-page', PROJECT, '--id', identity, '--host', 'www.shop.example',
+    '--locale', LOCALE_ID, '--include', include, '--cursor', CURSOR, '--limit', '3', '--format', 'json',
+  ])
+  const tags = { id: identity, host: 'www.shop.example', localeId: LOCALE_ID, include, cursor: CURSOR }
+  const mcp = await callMcp('canonry_webflow_seo_page', { project: PROJECT, ...tags, limit: 3 })
+
+  expect(cli.exitCode).toBeUndefined()
+  expect(JSON.parse(cli.stdout)).toEqual(evidence)
+  expect(mcp.isError).not.toBe(true)
+  expect(mcp.structuredContent).toEqual(evidence)
+  expectReadRequests(requests, 2, 'seo-page', { ...tags, limit: '3' })
+})
+
+const credentialCanary = 'webflow-credential-canary'
+
+it.each([
+  { kind: 'conflicting', selectors: { url: 'https://www.shop.example/about', id: credentialCanary } },
+  { kind: 'malformed URL', selectors: { url: credentialCanary } },
+])('rejects $kind SEO selectors without echoing values across CLI and MCP', async ({ selectors }) => {
+  const requests = mockHttp({})
+  const argv = Object.entries(selectors).flatMap(([key, value]) => [`--${key}`, value])
+  const cli = await invokeCli(['webflow', 'seo-page', PROJECT, ...argv, '--format', 'json'])
+  const mcp = await callMcp('canonry_webflow_seo_page', { project: PROJECT, ...selectors })
+
+  expect(cli.exitCode).toBe(1)
+  expect(JSON.parse(cli.stderr).error.code).toBe('VALIDATION_ERROR')
+  expect(mcp.isError).toBe(true)
+  expect(mcp.structuredContent).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+  expect(cli.stdout + cli.stderr + JSON.stringify(mcp)).not.toContain(credentialCanary)
+  expect(requests).toEqual([])
+})
+
+it('rejects Webflow SEO page inspection in stored-only mode before HTTP', async () => {
+  const url = 'https://www.shop.example/about'
+  const requests = mockHttp({})
+  vi.stubEnv('CANONRY_STORED_ONLY', undefined)
+  const cli = await invokeCli(['webflow', 'seo-page', PROJECT, '--url', url, '--stored-only', '--format', 'json'])
+  expect(cli.exitCode).toBe(1)
+  expect(JSON.parse(cli.stderr).error.code).toBe('STORED_ONLY_REFUSED')
+  vi.unstubAllEnvs()
+  await expect(callMcp('canonry_webflow_seo_page', { project: PROJECT, url }, 'stored-only'))
+    .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_seo_page not found' })
+  expect(requests).toEqual([])
 })

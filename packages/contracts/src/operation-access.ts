@@ -47,6 +47,7 @@ export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/projects/{name}/webflow/items/{itemId}',
   'GET /api/v1/projects/{name}/webflow/assets',
   'GET /api/v1/projects/{name}/webflow/inventory',
+  'GET /api/v1/projects/{name}/webflow/seo-page',
   'GET /api/v1/projects/{name}/wordpress/status',
   'GET /api/v1/projects/{name}/wordpress/pages',
   'GET /api/v1/projects/{name}/wordpress/page',

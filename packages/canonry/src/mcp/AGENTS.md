@@ -106,7 +106,10 @@ The `webflow` toolkit exposes live reads for connection status, inventory,
 pages, page DOM, collections, CMS items and assets, plus the disconnect write.
 Pass cursor, locale and other filters through unchanged. An inventory URL is a
 candidate; preserve its resolution and publication evidence. Use a detail read
-for page content or staged and live CMS fields. Webflow connect is deferred from MCP
+for page content or staged and live CMS fields. `canonry_webflow_seo_page`
+requires one URL or inventory identity. Public HTML is fetched only when the
+caller selects a public section. Keep provenance, unavailable evidence and the
+original cursor selectors. Webflow connect is deferred from MCP
 because tool arguments must never carry site tokens. Use the CLI's
 `--token-stdin` or `--token-env` option.
 

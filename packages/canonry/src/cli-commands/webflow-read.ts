@@ -6,6 +6,7 @@ import {
   webflowItemsQuerySchema,
   webflowPageDetailQuerySchema,
   webflowPagesQuerySchema,
+  webflowSeoPageQuerySchema,
 } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec, CliValues } from '../cli-dispatch.js'
 import { getString, requirePositional, requireProject, stringOption } from '../cli-command-helpers.js'
@@ -52,6 +53,8 @@ const itemsUsage = `canonry webflow items <project> ${itemsHelp} ${locationHelp}
 const itemUsage = `canonry webflow item <project> <item-id> ${collectionHelp} ${sourceHelp} ${locationHelp} [--include references]`
 const assetsUsage = `canonry webflow assets <project> ${localeHelp} [--id <id>] ${pagingHelp}`
 const inventoryUsage = `canonry webflow inventory <project> [--section urls|pages|collections|items|assets|locales] ${collectionHelp} ${locationHelp} ${lookupHelp} ${pagingHelp}`
+
+const seoPageUsage = `canonry webflow seo-page <project> (--url <url> | --id <identity>) ${locationHelp} [--include <sections>] ${pagingHelp}`
 
 export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
@@ -147,6 +150,22 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
         ...paging(values), localeId: getString(values, 'locale'), id: getString(values, 'id'),
       }, 'Webflow asset filters')
       return readWebflowEvidence(client => client.listWebflowAssets(project, query))
+    },
+  },
+  {
+    path: ['webflow', 'seo-page'],
+    usage: seoPageUsage,
+    help: 'Read editor SEO evidence and stored crawl data. Select a public evidence section to fetch the visitor-facing server HTML.',
+    access: 'live',
+    redactParseErrors: true,
+    options: { ...pagingOptions, ...locationOptions, ...lookupOptions, include: stringOption() },
+    run: input => {
+      const project = readProject(input, 'webflow.seo-page', seoPageUsage)
+      const values = input.values
+      const query = parseCliInput(webflowSeoPageQuerySchema, {
+        ...paging(values), ...location(values), ...lookup(values), include: getString(values, 'include'),
+      }, 'Webflow page evidence filters')
+      return readWebflowEvidence(client => client.getWebflowSeoPage(project, query))
     },
   },
   {

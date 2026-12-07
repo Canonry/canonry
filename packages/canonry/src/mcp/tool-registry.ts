@@ -176,6 +176,7 @@ import {
   webflowItemsQuerySchema,
   webflowPageDetailQuerySchema,
   webflowPagesQuerySchema,
+  webflowSeoPageQuerySchema,
 } from '@canonry/canonry-contracts'
 
 export type McpToolAccess = 'read' | 'write'
@@ -2833,6 +2834,17 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(true),
     openApiOperations: ['GET /api/v1/projects/{name}/webflow/assets'],
     handler: (client, { project, ...query }) => client.listWebflowAssets(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_seo_page',
+    title: 'Read Webflow page SEO evidence',
+    description: 'Inspect one authorized Webflow page by resolved inventory ID or URL. Send exactly one of id and url. Keep editor, Webflow live and stored crawl evidence separate. Default reads omit public HTTP. Request public or a public evidence section to observe visitor-facing server HTML. Page with nextCursor and the original selectors. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowSeoPageQuerySchema.safeExtend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/seo-page'],
+    handler: (client, { project, ...query }) => client.getWebflowSeoPage(project, query),
   }),
   defineTool({
     name: 'canonry_webflow_inventory',

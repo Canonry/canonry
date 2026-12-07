@@ -314,7 +314,7 @@ It checks doctor, access denials, isolation after restart and credential removal
 
 For the inventory checks, use a site with a homepage, a CMS collection that contains a staged item,
 and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
-node order and CMS values with the corresponding Canonry reads. It reports unavailable live evidence separately.
+node order and CMS values with the corresponding Canonry reads. For SEO checks, publish the disposable collection template with Name bound to the H1 and Post Body bound to Rich Text on your Webflow staging domain. The script requires a published item, checks public HTML independently and compares all four transports. Change the staged title and slug without publishing and rerun to verify the public page retains the live title and URL.
 
 ### General verification
 

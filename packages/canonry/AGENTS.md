@@ -945,6 +945,11 @@ detail keeps staged and live responses distinct and can expand references with
 `webflow item --include references`. Never derive a live URL from a
 staged slug or require a mapping to read inventory.
 
+`webflow seo-page` selects one authorized page by URL or inventory identity.
+It preserves the distinct editor, live Webflow, stored crawl and public server
+HTML sources. Default reads omit public HTTP. Request named sections to fetch
+public evidence explicitly and keep the returned cursor with its selectors.
+
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 
 - Cloudflare direct bearer/HMAC and Queue API tokens stay only in local config; generated source/TOML, stdout, API descriptions, and transcripts must never contain them.

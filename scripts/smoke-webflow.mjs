@@ -1,7 +1,7 @@
 /**
  * Run with node --import tsx scripts/smoke-webflow.mjs after pnpm build:cli.
  * Supply WEBFLOW_TEST_SITE_ID and WEBFLOW_TEST_TOKEN for a dedicated test site.
- * The only remote requests are Webflow reads. All connections live in an isolated HOME.
+ * Remote requests read Webflow and the selected staging pages. All connections live in an isolated HOME.
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -113,6 +113,65 @@ function stable(value) {
   delete clone.updatedAt
   return clone
 }
+async function inspectSeo(stdio, hosted, inventory, pair, host) {
+  stage = 'published article and homepage selection'
+  const article = inventory.rows.find(row => row.kind === 'cms' && row.id === pair.live?.id)
+  const rootPage = inventory.rows.find(row => row.kind === 'page' && row.url === 'https://' + host + '/')
+  assert.ok(article && rootPage, 'Use a published test collection with a bound template and a homepage')
+  const direct = createGuardedFetch({ honorErrorRedirect: true })
+  for (const [project, row] of [['simple', article], ['advanced', rootPage]]) {
+    stage = 'independent public response for ' + row.kind
+    assert.equal(new URL(row.url).hostname, host)
+    const response = await direct(row.url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000) })
+    assert.equal(response.status, 200)
+    const html = await response.text()
+    const title = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim()
+    assert.ok(title)
+    stage = 'public HTML and editor comparison for ' + row.kind
+    const include = row.kind === 'cms' ? 'source,public,crawl' : 'metadata,links,images,content'
+    const options = { url: row.url, include, limit: 10 }
+    const apiPath = 'seo-page?' + new URLSearchParams(options)
+    const report = await api(project, apiPath)
+    assert.equal(report.identity, row.identity)
+    assert.equal(report.publicHtml.transport.status, 200)
+    assert.equal(report.publicTitle, title)
+    assert.equal(report.publicHtml.transport.contentHash, createHash('sha256').update(html).digest('hex'))
+    if (row.kind === 'cms') {
+      assert.equal(report.editorTitle, pair.staged.name)
+      assert.equal(report.liveTitle, pair.live.name)
+      assert.deepEqual(report.source.staged.fieldData, pair.staged.fieldData)
+      assert.deepEqual(report.source.live.fieldData, pair.live.fieldData)
+      assert.ok(report.publicHtml.headings.some(heading => heading.level === 1 && heading.text === pair.live.name))
+      if (pair.live.name !== pair.staged.name) {
+        assert.ok(report.source.differences.some(entry => entry.field === 'name'))
+        assert.ok(!html.includes(pair.staged.name))
+      }
+      assert.equal(new URL(row.url).pathname.split('/').at(-1), pair.live.slug)
+    }
+    stage = 'SEO transport parity for ' + row.kind
+    const select = report => [report.identity, report.editorTitle, report.liveTitle, report.publicTitle, report.publicHtml?.metadata,
+      report.publicHtml?.headings, report.publicHtml?.links, report.publicHtml?.images, report.findings]
+    const cliReport = cli(['webflow', 'seo-page', project, '--url', row.url, '--include', include, '--limit', '10'])
+    assert.deepEqual(select(cliReport), select(report))
+    for (const client of [stdio, hosted]) {
+      const observed = await tool(client, 'seo_page', { project, ...options })
+      assert.deepEqual(select(observed), select(report))
+    }
+    if (report.nextCursor) {
+      const more = await api(project, apiPath + '&cursor=' + encodeURIComponent(report.nextCursor))
+      assert.equal(more.revision, report.revision)
+      assert.ok(more.returned > 0)
+      const prior = new Set(report.publicHtml.links.map(link => link.id))
+      assert.ok(more.publicHtml.links.every(link => !prior.has(link.id)))
+    }
+    const compact = await api(project, 'seo-page?' + new URLSearchParams({ host, id: row.identity }))
+    assert.equal(compact.publicHtml, null)
+    assert.equal(compact.identity, row.identity)
+    console.log('PASS SEO', row.kind, 'public response, title, identity, content and transport parity. Staged title differs',
+      row.kind === 'cms' && report.editorTitle !== report.liveTitle)
+  }
+}
+
 async function readInventory(stdio, hosted) {
   stage = 'independent Webflow reads'
   const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
@@ -209,6 +268,7 @@ async function readInventory(stdio, hosted) {
     assert.ok(!inventory.rows.some(row => row.id === page.id))
   }
   await api(project, 'pages', keys.read, 403)
+  await inspectSeo(stdio, hosted, inventory, pair, host)
   console.log('PASS Webflow parity. Pages', pages.total, 'DOM nodes', nodes.length, 'assets', assets.total,
     'staged items', items.total, 'CMS live state', pair.liveState, 'link candidates', inventory.total)
 }
