@@ -1,5 +1,5 @@
 import type { ConversationAction } from '../commands/agent-conversations.js'
-import { AGENT_PROVIDER_IDS, agentConversationListQuerySchema, agentViewContextSchema, agentTurnLimitsSchema, describeError, isRetiredAgentProviderId, type AgentViewContext } from '@canonry/canonry-contracts'
+import { AGENT_PROVIDER_IDS, agentConversationListQuerySchema, agentMemoryListQuerySchema, agentViewContextSchema, agentTurnLimitsSchema, describeError, isRetiredAgentProviderId, type AgentViewContext } from '@canonry/canonry-contracts'
 import type { AgentAskProfile, AgentAskScope } from '../commands/agent-ask.js'
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import { getString, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
@@ -9,7 +9,7 @@ const AGENT_ASK_SCOPES: readonly AgentAskScope[] = ['all', 'read-only']
 
 /** The flags each conversation action reads: `list` pages, `new` takes an optional id, the rest need one. */
 const CONVERSATION_ACTION_FLAGS: Record<ConversationAction, string> = {
-  list: '[--offset <n>] [--limit <n>]',
+  list: '[--q <query>] [--offset <n>] [--limit <n>]',
   new: '[--id <conversation-id>]',
   show: '--id <conversation-id>',
   resume: '--id <conversation-id>',
@@ -20,15 +20,19 @@ export const AGENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   ...(['list', 'new', 'show', 'resume', 'delete'] as const).map((action: ConversationAction): CliCommandSpec => ({
     path: ['agent', 'conversations', action],
     usage: `canonry agent conversations ${action} <project> ${CONVERSATION_ACTION_FLAGS[action]} [--format json]`,
-    options: { id: stringOption(), offset: stringOption(), limit: stringOption() },
+    options: { id: stringOption(), q: stringOption(), offset: stringOption(), limit: stringOption() },
     run: async input => {
       const { agentConversations } = await import('../commands/agent-conversations.js')
       const usage = `canonry agent conversations ${action} <project> ${CONVERSATION_ACTION_FLAGS[action]}`
       const project = requireProject(input, `agent.conversations.${action}`, usage)
       const id = action === 'new' || action === 'list' ? getString(input.values, 'id')
         : requireStringOption(input, 'id', { command: `agent.conversations.${action}`, usage, message: '--id is required' })
-      const query = agentConversationListQuerySchema.safeParse({ offset: getString(input.values, 'offset'), limit: getString(input.values, 'limit') })
-      if (!query.success) throw usageError('Invalid history pagination', { message: query.error.message })
+      const query = agentConversationListQuerySchema.safeParse({
+        offset: getString(input.values, 'offset'),
+        limit: getString(input.values, 'limit'),
+        q: getString(input.values, 'q'),
+      })
+      if (!query.success) throw usageError('Invalid history query', { message: query.error.message })
       await agentConversations({ project, action, id, ...query.data, format: input.format })
     },
   })),
@@ -199,13 +203,21 @@ export const AGENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['agent', 'memory', 'list'],
-    usage: 'canonry agent memory list <project> [--format json]',
-    options: {},
+    usage: 'canonry agent memory list <project> [--q <query>] [--limit <n>] [--format json]',
+    options: {
+      q: stringOption(),
+      limit: stringOption(),
+    },
     run: async (input) => {
       const { agentMemoryList } = await import('../commands/agent-memory.js')
-      const usage = 'canonry agent memory list <project> [--format json]'
+      const usage = 'canonry agent memory list <project> [--q <query>] [--limit <n>] [--format json]'
       const project = requireProject(input, 'agent.memory.list', usage)
-      await agentMemoryList({ project, format: input.format })
+      const parsed = agentMemoryListQuerySchema.safeParse({
+        q: getString(input.values, 'q'),
+        limit: getString(input.values, 'limit'),
+      })
+      if (!parsed.success) throw usageError('Invalid memory query', { message: parsed.error.message })
+      await agentMemoryList({ project, ...parsed.data, format: input.format })
     },
   },
   {

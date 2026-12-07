@@ -8766,9 +8766,9 @@ export const getApiV1ProjectsByNameOverviewOptions = (options: Options<GetApiV1P
 export const getApiV1ProjectsByNameSearchQueryKey = (options: Options<GetApiV1ProjectsByNameSearchData>) => createQueryKey('getApiV1ProjectsByNameSearch', options);
 
 /**
- * Search query snapshots and insights for text
+ * Full-text search across project evidence
  *
- * Returns the most recent snapshots and insights whose answer text, cited domains, captured cited URLs, raw response, or insight title/query/recommendation/cause matches the query. Use to find anything mentioning a competitor, term, or URL without paginating snapshots.
+ * SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Defaults to `snapshot,insight` when `kinds` is omitted for compatibility with existing clients; pass `kinds=all` or a comma-separated list to include `research`, `social`, and `review`. Supports Custom-portfolio scoping via `targetKey`, `marketKey`, `provider`, and `queryClass`.
  */
 export const getApiV1ProjectsByNameSearchOptions = (options: Options<GetApiV1ProjectsByNameSearchData>) => queryOptions<GetApiV1ProjectsByNameSearchResponse, GetApiV1ProjectsByNameSearchError, GetApiV1ProjectsByNameSearchResponse, ReturnType<typeof getApiV1ProjectsByNameSearchQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -11282,9 +11282,9 @@ export const getApiV1ProjectsByNameTechnicalAeoRunsByRunIdPageHealthPreviewOptio
 export const getApiV1ProjectsByNameAgentConversationsQueryKey = (options: Options<GetApiV1ProjectsByNameAgentConversationsData>) => createQueryKey('getApiV1ProjectsByNameAgentConversations', options);
 
 /**
- * List Aero conversation history
+ * List or search Aero conversation history
  *
- * Instance administrators only. Shared project notes survive conversation changes. A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.
+ * Instance administrators only. Shared project notes survive conversation changes. Pass optional `q` (>= 2 chars) to FTS5 full-text search conversation titles and user/assistant message text across active and archived conversations (BM25-ranked). A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.
  */
 export const getApiV1ProjectsByNameAgentConversationsOptions = (options: Options<GetApiV1ProjectsByNameAgentConversationsData>) => queryOptions<GetApiV1ProjectsByNameAgentConversationsResponse, GetApiV1ProjectsByNameAgentConversationsError, GetApiV1ProjectsByNameAgentConversationsResponse, ReturnType<typeof getApiV1ProjectsByNameAgentConversationsQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -11302,9 +11302,9 @@ export const getApiV1ProjectsByNameAgentConversationsOptions = (options: Options
 export const getApiV1ProjectsByNameAgentConversationsInfiniteQueryKey = (options: Options<GetApiV1ProjectsByNameAgentConversationsData>): QueryKey<Options<GetApiV1ProjectsByNameAgentConversationsData>> => createQueryKey('getApiV1ProjectsByNameAgentConversations', options, true);
 
 /**
- * List Aero conversation history
+ * List or search Aero conversation history
  *
- * Instance administrators only. Shared project notes survive conversation changes. A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.
+ * Instance administrators only. Shared project notes survive conversation changes. Pass optional `q` (>= 2 chars) to FTS5 full-text search conversation titles and user/assistant message text across active and archived conversations (BM25-ranked). A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.
  */
 export const getApiV1ProjectsByNameAgentConversationsInfiniteOptions = (options: Options<GetApiV1ProjectsByNameAgentConversationsData>) => {
     const opts = infiniteQueryOptions<GetApiV1ProjectsByNameAgentConversationsResponse, GetApiV1ProjectsByNameAgentConversationsError, InfiniteData<GetApiV1ProjectsByNameAgentConversationsResponse>, QueryKey<Options<GetApiV1ProjectsByNameAgentConversationsData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameAgentConversationsData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
@@ -11469,9 +11469,9 @@ export const deleteApiV1ProjectsByNameAgentMemoryMutation = (options?: Partial<O
 export const getApiV1ProjectsByNameAgentMemoryQueryKey = (options: Options<GetApiV1ProjectsByNameAgentMemoryData>) => createQueryKey('getApiV1ProjectsByNameAgentMemory', options);
 
 /**
- * List durable Aero memory entries for a project
+ * List or search durable Aero memory entries for a project
  *
- * Returns the project-scoped agent_memory rows newest-first. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.
+ * Returns the project-scoped agent_memory rows newest-first, or BM25-ranked FTS5 matches when optional `q` (>= 2 chars) is provided. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.
  */
 export const getApiV1ProjectsByNameAgentMemoryOptions = (options: Options<GetApiV1ProjectsByNameAgentMemoryData>) => queryOptions<GetApiV1ProjectsByNameAgentMemoryResponse, GetApiV1ProjectsByNameAgentMemoryError, GetApiV1ProjectsByNameAgentMemoryResponse, ReturnType<typeof getApiV1ProjectsByNameAgentMemoryQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
