@@ -224,6 +224,8 @@ import type {
   WebflowPublishItemRequest,
   WebflowUnpublishItemDto,
   WebflowUnpublishItemRequest,
+  WebflowUploadAssetRequest,
+  WebflowUploadedAsset,
   WordpressStatusDto,
   GaConnectResponse,
   GA4PropertiesDto,
@@ -700,6 +702,7 @@ import {
   postApiV1ProjectsByNameWebflowConnect,
   postApiV1ProjectsByNameWebflowItemsByItemIdPublish,
   postApiV1ProjectsByNameWebflowItemsByItemIdUnpublish,
+  postApiV1ProjectsByNameWebflowAssetsUpload,
   postApiV1ProjectsByNameWebflowOnboard,
   getApiV1ProjectsByNameWebflowChanges,
   getApiV1ProjectsByNameWebflowSeoContext,
@@ -5299,6 +5302,12 @@ export class ApiClient {
   async setWebflowPageMeta(project: string, body: WebflowMetaRequest): Promise<WebflowMetaDto> {
     return this.invoke<WebflowMetaDto>(() =>
       postApiV1ProjectsByNameWebflowPageMeta({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async uploadWebflowAsset(project: string, body: WebflowUploadAssetRequest): Promise<WebflowUploadedAsset> {
+    return this.invoke<WebflowUploadedAsset>(() =>
+      postApiV1ProjectsByNameWebflowAssetsUpload({ client: this.heyClient, path: { name: project }, body }),
     )
   }
 

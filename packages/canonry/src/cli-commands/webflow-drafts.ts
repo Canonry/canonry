@@ -12,10 +12,10 @@ import { printJson } from '../cli-output.js'
 
 const commonOptions = {
   title: stringOption(), slug: stringOption(), 'body-file': stringOption(), 'structured-data-file': stringOption(), summary: stringOption(),
-  'published-date': stringOption(), locale: stringOption(), field: multiStringOption(),
+  'published-date': stringOption(), locale: stringOption(), field: multiStringOption(), image: multiStringOption(), 'image-alt': multiStringOption(),
 }
-const createUsage = 'canonry webflow create-item <project> --reference <ref> --title <t> --slug <s> --body-file <file.md|file.html> [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--structured-data-file <file.json>] [--locale <id>]'
-const updateUsage = 'canonry webflow update-item <project> <item-id> --expected-updated <iso> [--title <t>] [--slug <s>] [--body-file <file.md|file.html>] [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--structured-data-file <file.json>] [--locale <id>]'
+const createUsage = 'canonry webflow create-item <project> --reference <ref> --title <t> --slug <s> --body-file <file.md|file.html> [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--structured-data-file <file.json>] [--image <field-slug>=asset:<id> ...] [--image-alt <field-slug>=<text> ...] [--locale <id>]'
+const updateUsage = 'canonry webflow update-item <project> <item-id> --expected-updated <iso> [--title <t>] [--slug <s>] [--body-file <file.md|file.html>] [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--structured-data-file <file.json>] [--image <field-slug>=asset:<id> ...] [--image-alt <field-slug>=<text> ...] [--locale <id>]'
 const previewUsage = 'canonry webflow preview <project> <item-id> [--out <file.html>] [--locale <id>]'
 const bodyFileLimit = 192 * 1024
 
@@ -44,6 +44,22 @@ async function readDraftFile(path: string, structured = false) {
   }
 }
 
+function draftImages(values: CliValues) {
+  const pairs = (flag: string) => (getStringArray(values, flag) ?? []).map(entry => {
+    const delimiter = entry.indexOf('=')
+    if (delimiter < 1) throw usageError('Use an exact image field slug and value separated by =.')
+    return [entry.slice(0, delimiter), entry.slice(delimiter + 1)] as const
+  })
+  const images = new Map(pairs('image'))
+  const alt = new Map(pairs('image-alt'))
+  if (images.size !== pairs('image').length || alt.size !== pairs('image-alt').length
+    || [...alt.keys()].some(field => !images.has(field))) throw usageError('Supply each image and its optional alt text once.')
+  return images.size ? [...images].map(([slug, value]) => {
+    if (!value.startsWith('asset:')) throw usageError('Use --image <field-slug>=asset:<id>.')
+    return { slug, assetId: value.slice(6), alt: alt.get(slug) }
+  }) : undefined
+}
+
 async function draftFields(values: CliValues) {
   const path = getString(values, 'body-file')
   const schema = getString(values, 'structured-data-file')
@@ -53,6 +69,7 @@ async function draftFields(values: CliValues) {
     return { slug: entry.slice(0, separator), value: entry.slice(separator + 1) }
   })
   return {
+    images: draftImages(values),
     title: getString(values, 'title'), slug: getString(values, 'slug'), localeId: getString(values, 'locale'),
     body: path === undefined ? undefined : await readDraftFile(path),
     structuredData: schema === undefined ? undefined : (await readDraftFile(schema, true)).content,

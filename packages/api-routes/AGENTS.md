@@ -1246,3 +1246,5 @@ shared `marketRankingRow` projection, including nullable best rival and rank gap
 ### Webflow structured data
 
 Validate mapped JSON-LD before loading a draft and enforce the live field limit before writing. Use only the guarded public reader for schema comparison. A failed or partial fetch cannot establish a missing template embed.
+
+Webflow asset transfer has separate signed S3 and public CDN policies. Pin DNS for each permitted request, refuse upload redirects and bound CDN downloads. Do not let raw storage errors or signed forms reach the API receipt.

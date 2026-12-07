@@ -1,3 +1,4 @@
+import { webflowAltState, webflowCmsImageValueSchema } from '@canonry/canonry-contracts'
 import {
   compareText,
   mapWithConcurrency,
@@ -99,6 +100,11 @@ function byLookup<T extends { id: string; identity: string; url?: string | null 
   const url = query.url === undefined ? undefined : new URL(query.url).href
   return rows.filter((row) => (query.id === undefined || row.id === query.id || row.identity === query.id)
     && (url === undefined || row.url === url))
+}
+
+function evidenceImageUrl(value: string | undefined) {
+  const url = value ? URL.parse(value) : null
+  return url?.protocol === 'https:' && !url.username && !url.password && !url.port && !url.search && !url.hash ? url.href : null
 }
 
 function describeNode(node: WebflowPageContentNode): WebflowPageNodeDto {
@@ -288,7 +294,16 @@ export async function createWebflowReadService(
     const records = await listProviderRows(() => client.listAssets({ localeId: context.secondaryLocaleId }), 'assets', warnings)
     return sortRows(records.map(asset => ({
       id: asset.id, identity: identity('asset', asset.id, context.localeId), fileName: asset.originalFileName,
-      hostedUrl: asset.hostedUrl, altText: asset.altText ?? null, size: asset.size ?? null, uploadedAt: asset.createdOn ?? null,
+      hostedUrl: evidenceImageUrl(asset.hostedUrl) ?? '', altText: asset.altText ?? null,
+      size: asset.size ?? null, uploadedAt: asset.createdOn ?? null,
+      libraryAltState: webflowAltState(asset.altText),
+      ...(asset.contentType ? { format: asset.contentType.split('/').at(-1) ?? null } : {}),
+      ...(asset.width != null ? { width: asset.width } : {}),
+      ...(asset.height != null ? { height: asset.height } : {}),
+      ...(asset.variants ? { variants: asset.variants.flatMap(variant => {
+        const hostedUrl = evidenceImageUrl(variant.hostedUrl)
+        return hostedUrl ? [{ hostedUrl, format: variant.format ?? null, width: variant.width ?? null, height: variant.height ?? null }] : []
+      }) } : {}),
     })))
   }
 
@@ -468,7 +483,16 @@ export async function createWebflowReadService(
           code: references.some(reference => reference.coverage === 'scope') ? 'missingScope' : 'incompleteSource',
           resource: 'references', detail: 'Some reference targets could not be resolved.',
         })
-        return { ...itemRow(version.item, summary.id, source, context, pages, detail ?? undefined), fieldData: version.item.fieldData, references }
+        const fieldData = version.item.fieldData
+        const imagePlacements = detail?.fields.flatMap(field => {
+          if (field.type !== 'Image' || !field.slug) return []
+          const parsed = webflowCmsImageValueSchema.safeParse(fieldData[field.slug])
+          if (!parsed.success) return []
+          return [{ locator: 'fieldData/' + field.slug, assetId: parsed.data.fileId, url: evidenceImageUrl(parsed.data.url),
+            alt: parsed.data.alt ?? null, altState: webflowAltState(parsed.data.alt) }]
+        }) ?? []
+        return { ...itemRow(version.item, summary.id, source, context, pages, detail ?? undefined), fieldData, references,
+          ...(imagePlacements.length ? { imagePlacements } : {}) }
       }
       const stagedRow = await describe(staged, 'staged')
       const liveRow = await describe(live, 'live')

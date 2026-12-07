@@ -1184,6 +1184,8 @@ cnry webflow seo-page <project> (--url <url> | --id <identity>) [--locale <id>] 
 cnry webflow set-meta <project> <page-id|slug> --description <text> --dry-run
 cnry webflow set-meta <project> <page-id|slug> --seo-title <text> --locale <id>
 cnry webflow set-meta <project> --from <file.json|file.csv> --dry-run
+cnry webflow upload-asset <project> --file <path> [--alt <text>] [--folder <id>]
+cnry webflow update-item <project> <item-id> --expected-updated <iso> --image hero=asset:<id> --image-alt hero="A waterfront warehouse"
 cnry webflow inventory <project> [--section urls|pages|collections|items|assets|locales] [--host <site-host>]
 cnry webflow sync <project> [--host <site-host>] [--locale <id>] [--full] [--resume <cursor>]
 cnry webflow seo-context <project> [--snapshot <id>] [--url <url>] [--collection <id>] [--locale <id>] [--from <date>] [--to <date>] [--include <section>] [--limit <n>] [--cursor <nextCursor>]
@@ -1194,6 +1196,7 @@ cnry webflow disconnect <project>           # canonry_webflow_disconnect
 Preview metadata before an approved write. JSON takes an array of page edit objects or an object with a `pages` array. CSV headers use the same keys. Set `page` to an ID or unique slug. Other fields include `title`, `slug`, `seoTitle`, `description`, `ogTitle`, `ogDescription`, `ogTitleCopied`, `ogDescriptionCopied`, `localeId`, `host`, and `expectedLastUpdated`. Empty CSV cells leave fields alone. Use JSON to set an empty description. An explicit Open Graph override disables its copy flag. Preview and write are also available as `canonry_webflow_page_meta_preview` and `canonry_webflow_page_meta_set`.
 
 Apply needs `webflow.write` and `pages:write` on the site token. Configured read-back and the observed public HTML are separate. A verified setting may still need publishing in the Designer. This command never publishes the site. Bulk edits report errors per row and exit nonzero when any fails. Slugs are ignored for home, template, and utility pages. Edit primary static body text in the Designer.
+`upload-asset` accepts public JPEG, PNG and WebP images up to 4 MB. It verifies downloaded bytes against the original MD5 and reports library alt, dimensions and available variants. It needs Canonry `webflow.write` and Webflow asset read/write scopes. The MCP equivalent `canonry_webflow_upload_asset` accepts base64 bytes. On create or update, repeat `--image <field>=asset:<id>` for editable Image fields and use `--image-alt <field>=<text>` to set a placement override. Omission uses library alt when available. An empty override is decorative. Check the receipt for a WebP cover warning and keep social preview requirements in mind.
 
 Choose one connect command. The piped example uses a local secret manager. Connect verifies access before saving the token in the server's configuration file. Check the returned site, domain candidates and locales before choosing a public URL. Write permissions stay unverified until an operation uses them successfully. A site can be connected before it has a public domain or a mapped collection. Disconnect removes the local credential for that project. Revoke a compromised token in Webflow too.
 

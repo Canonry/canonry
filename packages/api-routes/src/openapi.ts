@@ -6836,6 +6836,24 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/assets/upload',
+    summary: 'Upload and verify a bounded Webflow image asset',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowUploadAssetRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Verified public asset with its library alt, metadata, and content hash.', 'WebflowUploadedAsset'),
+      400: errorResponse('Invalid image, filename, or upload options.'),
+      403: errorResponse('The Canonry caller or Webflow site token lacks the required scope.'),
+      409: errorResponse('The connection changed or an upload is already active.'),
+      502: errorResponse('Webflow or storage failed, or downloaded bytes did not match.'),
+    },
+  },
+  {
     method: 'get',
     path: '/api/v1/projects/{name}/webflow/items/{itemId}/schema-check',
     summary: 'Compare CMS structured data with public JSON-LD',

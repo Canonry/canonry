@@ -16,6 +16,8 @@ import {
   unknownOutcome,
   WEBFLOW_LIVE_READ_SCOPE,
   WEBFLOW_WRITE_SCOPE,
+  WEBFLOW_MAX_IMAGE_BASE64,
+  webflowUploadAssetRequestSchema,
   webflowConnectRequestSchema,
   webflowOnboardApplyRequestSchema,
   webflowOnboardDtoSchema,
@@ -36,6 +38,7 @@ import { resolveProject, writeAuditLog } from './helpers.js'
 import { onboardWebflowCollection } from './webflow-onboard.js'
 import { webflowDomain } from './webflow-evidence.js'
 import { editWebflowPageMetadata } from './webflow-page-meta.js'
+import { uploadWebflowImage } from './webflow-asset-upload.js'
 
 export interface WebflowConnectionStore {
   get(projectName: string): WebflowConnectionRecord | undefined
@@ -409,6 +412,48 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
   }
   registerMetadata(true)
   registerMetadata(false)
+
+  const activeUploads = new Set<string>()
+  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/webflow/assets/upload', {
+    ...writeOptions, bodyLimit: WEBFLOW_MAX_IMAGE_BASE64 + 8192,
+  }, async request => {
+    requireAdminSession(request)
+    requireScope(request, WEBFLOW_WRITE_SCOPE)
+    const activeStore = requireStore()
+    const project = resolveProject(app.db, request.params.name)
+    const connection = connectionFor(activeStore, project)
+    if (!connection) throw integrationNotConnected('Connect Webflow before uploading assets for this project.')
+    const parsed = webflowUploadAssetRequestSchema.safeParse(request.body)
+    if (!parsed.success) throw validationError('Use a single JPEG, PNG or WebP image within Webflow’s 4 MB limit.')
+    const assertCurrent = () => {
+      if (resolveProject(app.db, project.name).id !== project.id
+        || !sameWebflowConnection(connection, connectionFor(activeStore, project))) throw connectionChanged()
+    }
+    if (activeUploads.has(connection.siteId) || activeUploads.size >= 2) {
+      throw operationInProgress('A Webflow asset upload is already running. Try again when it finishes.')
+    }
+    activeUploads.add(connection.siteId)
+    try {
+      const receipt = await uploadWebflowImage({
+        client: createGuardedWebflowClient(connection), siteId: connection.siteId, token: connection.token,
+        input: parsed.data, assertCurrent, transfer: fetchWebflow,
+      })
+      const now = new Date().toISOString()
+      const current = connectionFor(activeStore, project)!
+      webflowStoreCall(() => activeStore.set(project.name, {
+        ...current, lastReadAt: now, lastWriteAt: now,
+        writeScopeLastUsedAt: { ...current.writeScopeLastUsedAt, 'assets:write': now },
+      }))
+      writeAuditLog(app.db, { projectId: project.id, actor: 'api', action: 'webflow.asset-uploaded',
+        entityType: 'webflow_asset', entityId: receipt.id })
+      return receipt
+    } catch (error) {
+      if (error instanceof WebflowApiError) throw webflowProviderError(error, connection.siteId)
+      throw error
+    } finally {
+      activeUploads.delete(connection.siteId)
+    }
+  })
 
   app.delete<{ Params: { name: string } }>('/projects/:name/webflow/disconnect', writeOptions, async (request, reply) => {
     requireAdminSession(request)

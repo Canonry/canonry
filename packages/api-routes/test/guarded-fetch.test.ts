@@ -438,3 +438,16 @@ describe('createGuardedFetch', () => {
     expect(landed!.headers.cookie).toBeUndefined()
   })
 })
+
+test('checks the per-request destination boundary before DNS at every redirect', async () => {
+  site = await startRecordingSite((_request, response) => {
+    response.writeHead(302, { Location: 'https://outside.example.test/asset' }).end()
+  })
+  const resolveTarget = vi.fn(publicFixturePolicy())
+  const guarded = createGuardedFetch({ resolveTarget })
+  await expect(guarded(`http://${PUBLIC_SITE}:${site.port}/asset`, {}, {
+    allowTarget: url => url.hostname === PUBLIC_SITE,
+  })).rejects.toMatchObject({ redirected: true })
+  expect(resolveTarget).toHaveBeenCalledTimes(1)
+  expect(site.requests.map(request => request.path)).toEqual(['/asset'])
+})

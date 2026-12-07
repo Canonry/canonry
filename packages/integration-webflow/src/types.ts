@@ -236,6 +236,8 @@ export const assetSchema = z.object({
   originalFileName: z.string(),
   displayName: z.string().optional(),
   size: z.number().optional(),
+  width: z.number().nullish(),
+  height: z.number().nullish(),
   createdOn: z.string().optional(),
   lastUpdated: z.string().optional(),
   altText: nullableString,

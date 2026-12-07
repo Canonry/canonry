@@ -300,3 +300,5 @@ UTC day 3 unless the caller supplies one explicit month.
 ### Webflow structured data
 
 Use `encodeWebflowStructuredData` for the final script-safe JSON-LD value. Validate field limits on the encoded form.
+
+Webflow image contracts and size limits live in `src/webflow-assets.ts`. Reuse the shared signature detector in `src/image-bytes.ts`.

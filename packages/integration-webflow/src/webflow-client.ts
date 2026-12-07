@@ -306,6 +306,8 @@ export function createWebflowClient(connection: WebflowConnection) {
       readList(`${sitePath}/assets`, 'assets', assetSchema, options, { localeId: options.localeId, folderId: options.folderId }),
     createAssetMetadata: (asset: WebflowCreateAsset) =>
       request(`${sitePath}/assets`, 'POST', assetUploadSchema, {}, asset),
+    setAssetAlt: (assetId: string, altText: string) =>
+      request(`/assets/${pathId(assetId)}`, 'PATCH', assetSchema, {}, { altText }),
     getAsset: async (assetId: string, localeId?: string) =>
       request(`/assets/${pathId(assetId)}`, 'GET', assetSchema, { localeId }),
   }

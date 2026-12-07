@@ -31,3 +31,5 @@ settings. Omit `localeId` for primary settings. Send it only for the selected
 secondary locale. Keep SEO and Open Graph values and copy flags separate.
 Verify with the independent page metadata read. The PUT never publishes.
 Pass one CMS locale to `publishItem` for a translation. The default request targets the primary locale. Use `deleteLiveItem` to withdraw a live item and preserve its staged version.
+
+Use the API route’s guarded transfer for asset files. The official Webflow client reserves the upload and reads or updates asset metadata, but never sends its bearer to storage or CDN hosts.
