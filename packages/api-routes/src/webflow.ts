@@ -307,7 +307,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
         recordVerifiedWrite: () => {
           const current = currentConnection()
           const now = new Date().toISOString()
-          withStore(() => activeStore.set(project.name, {
+          webflowStoreCall(() => activeStore.set(project.name, {
             ...current, lastReadAt: now, lastWriteAt: now,
             writeScopeLastUsedAt: { ...current.writeScopeLastUsedAt, 'cms:write': now },
           }))
@@ -317,7 +317,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
           if (current.mappedCollection === mapping.collectionId
             && JSON.stringify(current.collectionMapping) === JSON.stringify(mapping)) return
           const updatedAt = new Date().toISOString()
-          withStore(() => activeStore.set(project.name, {
+          webflowStoreCall(() => activeStore.set(project.name, {
             ...current, mappedCollection: mapping.collectionId, collectionMapping: mapping, updatedAt,
           }))
           writeAuditLog(app.db, {
@@ -327,7 +327,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
         },
       })
       currentConnection()
-      withStore(() => activeStore.markRead(project.name, connection, new Date().toISOString()))
+      webflowStoreCall(() => activeStore.markRead(project.name, connection, new Date().toISOString()))
       return webflowOnboardDtoSchema.parse(redactOnboardingReceipt(result, connection.token))
     } catch (error) {
       throwWebflowError(error, connection.siteId)
