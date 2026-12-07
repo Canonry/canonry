@@ -114,6 +114,7 @@ import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
 import { webflowRoutes, type WebflowConnectionStore } from './webflow.js'
 import { webflowDraftRoutes } from './webflow-draft-routes.js'
+import { webflowReleaseRoutes } from './webflow-release-routes.js'
 import { webflowReadRoutes } from './webflow-read-routes.js'
 export type { WebflowConnectionStore } from './webflow.js'
 import { backlinksRoutes } from './backlinks.js'
@@ -901,6 +902,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(webflowRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(webflowReadRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(webflowDraftRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowReleaseRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(wordpressRoutes, {
       wordpressConnectionStore: opts.wordpressConnectionStore,
       routePrefix: opts.routePrefix ?? '/api/v1',

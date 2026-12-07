@@ -63,6 +63,9 @@ export const WEBFLOW_LIVE_READ_SCOPE = 'webflow.read-live'
 /** Grants changes to the project's Webflow connection. */
 export const WEBFLOW_WRITE_SCOPE = 'webflow.write'
 
+/** Releases and withdraws a single mapped Webflow CMS item. */
+export const WEBFLOW_PUBLISH_SCOPE = 'webflow.publish'
+
 /**
  * A scope grants write capability when it is the wildcard, the bare `write`,
  * any `*.write`, or an explicit action grant (`ads.approve`, `ads.activate`,
@@ -76,12 +79,13 @@ function grantsWrite(scope: string): boolean {
     || scope === ADS_ACTIVATE_SCOPE
     || scope === RESEARCH_RUN_SCOPE
     || scope === SEO_RUN_SCOPE
+    || scope === WEBFLOW_PUBLISH_SCOPE
 }
 
 /** Named mutation grants constrained to explicit routes; null means legacy broad access. */
 export function restrictedWriteScopes(scopes: readonly string[]): readonly string[] | null {
   const writes = scopes.filter(grantsWrite)
-  const restricted = new Set([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE])
+  const restricted = new Set([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE, WEBFLOW_PUBLISH_SCOPE])
   return writes.length > 0 && writes.every(scope => restricted.has(scope)) ? writes : null
 }
 

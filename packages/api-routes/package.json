@@ -47,6 +47,7 @@
     "drizzle-orm": "^0.45.4",
     "entities": "8.1.0",
     "fastify": "^5.12.7",
+    "parse5": "8.0.1",
     "htmlparser2": "10.1.0",
     "micromark": "4.0.3",
     "micromark-extension-gfm": "3.0.0",

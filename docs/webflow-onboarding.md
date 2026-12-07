@@ -59,3 +59,20 @@ Canonry accepts the Webflow Rich Text elements it can verify on readback:
 - Line breaks and rules, and existing `wf-component` instances with their saved IDs and `wf-prop` values
 
 Webflow’s editor also supports videos, rich media and custom code. The draft converter refuses markup it cannot safely round-trip, including scripts, iframe embeds, unsupported HTML attributes, and Markdown that produces tables or task checkboxes. When changing only another field, omit the body to preserve the existing Rich Text exactly. [Webflow Rich Text elements](https://help.webflow.com/hc/en-us/articles/33961256808467-Rich-text-element-overview) · [Components in Rich Text](https://developers.webflow.com/data/docs/working-with-the-cms/components-in-rich-text)
+
+## Release one reviewed CMS item
+
+Review the staged item with `canonry webflow preview`. Pass its `lastUpdated` value to publish.
+
+```bash
+canonry webflow publish-item shop <item-id> --expected-updated <preview.lastUpdated> --format json
+canonry webflow unpublish-item shop <item-id> --format json
+```
+
+These commands require the Canonry `webflow.publish` grant or an unrestricted key. The Webflow token needs `sites:read`, `cms:read`, and `cms:write`. Public URL resolution uses `pages:read`. Use `--locale` to release just one translation. Use `--host` to select a connected hostname when several domains are available.
+
+Publication refuses an archived item or a stale revision. Canonry submits one CMS item write and checks its live Webflow revision before checking the public URL. Webflow’s publish endpoint has no atomic revision condition. Canonry checks for competing Canonry operations and compares the live item with the reviewed staged item on read-back.
+
+Read `submission`, `published`, and `served` separately. A public 200 with an old title or body can still report `served: false`. The public receipt records status, final URL, title and body verification, redirects, canonical, robots directives, headings, and schema types when present. It leaves crawlability and search indexing unverified. A slug change leaves the former URL unresolved in the receipt. A delayed page gets a bounded read-only recheck. Check the live and public results before authorizing another release.
+
+Unpublish removes the live version for the chosen locale and verifies the draft remains intact. The API uses `POST /api/v1/projects/{name}/webflow/items/{itemId}/publish` and `POST /api/v1/projects/{name}/webflow/items/{itemId}/unpublish`. The corresponding tools are `canonry_webflow_publish_item` and `canonry_webflow_unpublish_item`.

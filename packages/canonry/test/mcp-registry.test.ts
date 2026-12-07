@@ -140,6 +140,8 @@ const expectedToolNames = [
   'canonry_webflow_preview',
   'canonry_webflow_assets',
   'canonry_webflow_inventory',
+  'canonry_webflow_publish_item',
+  'canonry_webflow_unpublish_item',
   'canonry_webflow_disconnect',
   'canonry_google_connections_list',
   'canonry_gsc_connect',

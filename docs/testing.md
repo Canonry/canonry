@@ -319,7 +319,16 @@ For the inventory checks, use a site with a homepage, a CMS collection that cont
 and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
 node order and CMS values with the corresponding Canonry reads. It reports unavailable live evidence separately.
 
-With a disposable site and collection, explicitly set `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1` and name `WEBFLOW_TEST_COLLECTION` and `WEBFLOW_TEST_STAGING_SHORT_NAME`. The harness checks that the site has no custom domains. The smoke checks concurrent creation through stdio and hosted MCP, one matching Webflow item, preview permissions, stale revisions, and the staged readback. It leaves a labeled test draft. Optionally set `WEBFLOW_TEST_PUBLISHED_ITEM_ID` to an already published disposable item in that collection. The harness stages an edit on that item, compares its unchanged live version, and restores the original staged title using its revision guard. The harness never publishes.
+With a disposable site and collection, explicitly set `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1` and name `WEBFLOW_TEST_COLLECTION` and `WEBFLOW_TEST_STAGING_SHORT_NAME`. The harness checks that the site has no custom domains. The smoke checks concurrent creation through stdio and hosted MCP, one matching Webflow item, preview permissions, stale revisions, and the staged readback. It leaves a labeled test draft. Optionally set `WEBFLOW_TEST_PUBLISHED_ITEM_ID` to an already published disposable item in that collection. The harness stages an edit on that item, compares its unchanged live version, and restores the original staged title using its revision guard. The draft-only run leaves the live item unchanged.
+
+
+For a separate item release smoke, set `WEBFLOW_TEST_RELEASE=1` and `WEBFLOW_TEST_STAGING_HOST` to the dedicated site's `.webflow.io` hostname.
+Set `WEBFLOW_TEST_DESIGNER_PAGE_ID` to a previously published static page with a pending Designer SEO title edit.
+Set `WEBFLOW_TEST_DESIGNER_PENDING_TITLE` and `WEBFLOW_TEST_DESIGNER_PUBLIC_TITLE` to the two observed titles.
+For the dedicated `/instructions` page, `WEBFLOW_TEST_TEMP_TITLE=1` stages a temporary SEO title and verifies restoration of the SEO and Open Graph metadata. It needs `pages:write` and an existing staged SEO title that matches the public title.
+Use a site with zero custom domains and a published collection template that renders the item's title and mapped Rich Text.
+The script creates a new disposable draft, publishes it, publishes a body-only change, checks the pending Designer edit, and withdraws the test item.
+It records the API and public results separately and keeps the staged item for review.
 
 ### General verification
 

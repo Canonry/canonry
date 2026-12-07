@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import Fastify from 'fastify'
 import { afterEach, expect, test, vi } from 'vitest'
-import type { WebflowConnectionRecord } from '@canonry/canonry-contracts'
+import { WEBFLOW_LIVE_READ_SCOPE, WEBFLOW_PUBLISH_SCOPE, WEBFLOW_WRITE_SCOPE, type WebflowConnectionRecord } from '@canonry/canonry-contracts'
 import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
 
@@ -244,5 +244,28 @@ test('refuses path-shaped site IDs and malformed JSON without echoing credential
   })
   expect([badId.statusCode, badJson.statusCode]).toEqual([400, 400])
   expect(badId.body + badJson.body + logs.join('')).not.toContain(TOKEN)
+  expect(fetchWebflow).not.toHaveBeenCalled()
+})
+
+test('item release requires the isolated publish grant and the correct project', async () => {
+  const { app, seedKey } = await buildApp()
+  const releasePath = BASE + '/items/reviewed-item/publish'
+  const release = seedKey('webflow-release-project', [WEBFLOW_PUBLISH_SCOPE], PROJECT_ID)
+  const connectionOnly = seedKey('webflow-connection-only', [WEBFLOW_WRITE_SCOPE], PROJECT_ID)
+  const liveOnly = seedKey('webflow-live-only', [WEBFLOW_LIVE_READ_SCOPE], PROJECT_ID)
+  const payload = { expectedUpdated: NOW }
+
+  for (const headers of [connectionOnly, liveOnly]) {
+    const denied = await app.inject({ method: 'POST', url: releasePath, headers, payload })
+    expect(denied.statusCode).toBe(403)
+  }
+  const wrongProject = await app.inject({ method: 'POST', url: releasePath.replace('/test/', '/other/'), headers: release, payload })
+  expect(wrongProject.statusCode).toBe(403)
+  const otherMutation = await app.inject({ method: 'DELETE', url: BASE + '/disconnect', headers: release })
+  expect(otherMutation.statusCode).toBe(403)
+  const stored = await app.inject({ method: 'POST', url: releasePath, headers: { ...release, 'x-canonry-stored-only': 'true' }, payload })
+  expect(stored.statusCode).toBe(403)
+  const allowed = await app.inject({ method: 'POST', url: releasePath, headers: release, payload })
+  expect(allowed.json()).toMatchObject({ error: { code: 'INTEGRATION_NOT_CONNECTED' } })
   expect(fetchWebflow).not.toHaveBeenCalled()
 })

@@ -433,6 +433,8 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/webflow/items/{itemId}/preview': 'included',
   'GET /api/v1/projects/{name}/webflow/pages': 'included',
   'GET /api/v1/projects/{name}/webflow/pages/{pageId}': 'included',
+  'POST /api/v1/projects/{name}/webflow/items/{itemId}/publish': 'included',
+  'POST /api/v1/projects/{name}/webflow/items/{itemId}/unpublish': 'included',
   'DELETE /api/v1/projects/{name}/webflow/disconnect': 'included',
   'POST /api/v1/projects/{name}/wordpress/connect': 'deferred',
   'POST /api/v1/projects/{name}/traffic/connect/cloud-run': 'included',

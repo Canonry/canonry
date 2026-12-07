@@ -307,6 +307,11 @@ describe('Webflow Data API client', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  test('keeps site-wide publication off the Webflow client', () => {
+    const { client } = setup(async () => new Response(null, { status: 204 }))
+    expect(Object.keys(client).filter(name => /publish.*site|site.*publish/i.test(name))).toEqual([])
+  })
+
   test('publishes only the specified CMS item and uses the live endpoint to unpublish it', async () => {
     const { client, fetchImpl } = setup(async (_url, init) => init?.method === 'DELETE'
       ? new Response(null, { status: 204 })

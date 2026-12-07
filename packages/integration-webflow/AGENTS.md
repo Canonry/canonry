@@ -23,3 +23,5 @@ This package is the internal client for Webflow Data API v2. See the [Webflow AP
 ## Component reads
 
 Use `readPageComponents` for optional component expansion. It caches definition reads within one page and locale. Distinguish instance overrides from defaults. Preserve coverage when a cycle, limit or missing permission prevents expansion.
+
+Pass one CMS locale to `publishItem` for a translation. The default request targets the primary locale. Use `deleteLiveItem` to withdraw a live item and preserve its staged version.

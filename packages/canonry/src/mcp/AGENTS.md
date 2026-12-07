@@ -112,6 +112,8 @@ because tool arguments must never carry site tokens. Use the CLI's
 
 Use `canonry_webflow_onboard` to preview mappings and `canonry_webflow_onboard_apply` to save them. Draft create/update tools write only staged items and need `webflow.write`. Pass the staged preview's exact `lastUpdated` to updates. Preview is a live read, so a stored-only catalog excludes it. Its HTML is for private review.
 
+Webflow item release and withdrawal require `webflow.publish`. Pass the reviewed staged timestamp to publish and preserve the distinct API and public outcomes.
+
 The `connections` help workflow discovers project setup in the `gsc`, `ga`,
 `bing` and `traffic` toolkits. Google returns a browser consent URL. Bing
 uses the saved Settings key. Cloud Run reuses a credential bound to the exact

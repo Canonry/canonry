@@ -292,14 +292,16 @@ export function createWebflowClient(connection: WebflowConnection) {
       request(itemsPath(collectionId), 'POST', draftWriteReceipt, { skipInvalidFiles: 'false' }, { ...item, isDraft: true }),
     updateDraftItem: (collectionId: string, itemId: string, item: WebflowUpdateItem) =>
       request(itemPath(collectionId, itemId), 'PATCH', null, { skipInvalidFiles: 'false' }, { ...item, isDraft: true }),
-    async publishItem(collectionId: string, itemId: string) {
-      const receipt = await request(`${itemsPath(collectionId)}/publish`, 'POST', publicationSchema, {}, { itemIds: [pathId(itemId)] })
+    async publishItem(collectionId: string, itemId: string, cmsLocaleId?: string) {
+      const id = pathId(itemId)
+      const body = cmsLocaleId === undefined ? { itemIds: [id] } : { items: [{ id, cmsLocaleIds: [pathId(cmsLocaleId)] }] }
+      const receipt = await request(`${itemsPath(collectionId)}/publish`, 'POST', publicationSchema, {}, body)
       return { ...receipt, errors: receipt.errors?.map((error) => redactKnownSecrets(error, [token])) }
     },
     getLiveItem: async (collectionId: string, itemId: string, cmsLocaleId?: string) =>
       request(`${itemPath(collectionId, itemId)}/live`, 'GET', itemSchema, { cmsLocaleId }),
     deleteLiveItem: async (collectionId: string, itemId: string, cmsLocaleId?: string) =>
-      request(`${itemPath(collectionId, itemId)}/live`, 'DELETE', null, { cmsLocaleId }),
+      request(`${itemPath(collectionId, itemId)}/live`, 'DELETE', null, { cmsLocaleId: cmsLocaleId === undefined ? undefined : pathId(cmsLocaleId) }),
     listAssets: (options: WebflowListOptions & { localeId?: string; folderId?: string } = {}) =>
       readList(`${sitePath}/assets`, 'assets', assetSchema, options, { localeId: options.localeId, folderId: options.folderId }),
     createAssetMetadata: (asset: WebflowCreateAsset) =>

@@ -21506,6 +21506,127 @@ export type WebflowStatusDto = {
     };
 };
 
+export type WebflowPublishItemRequest = {
+    /**
+     * Site or CMS locale ID. Uses the primary locale by default.
+     */
+    localeId?: string;
+    /**
+     * Connected Webflow site hostname for public verification.
+     */
+    host?: string;
+    /**
+     * Last-updated timestamp of the reviewed staged item.
+     */
+    expectedUpdated: string;
+};
+
+export type WebflowPublishItemDto = {
+    collectionId: string;
+    itemId: string;
+    cmsLocaleId: string | null;
+    requestedAt: string;
+    observedAt: string;
+    submission: 'accepted' | 'rejected' | 'unknown' | 'already-live';
+    published: boolean;
+    served: boolean;
+    url: string | null;
+    previous: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    current: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    previousUrlState: 'same-url' | 'unresolved' | null;
+    public: {
+        attempts: number;
+        observedAt: string;
+        state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+        status: number | null;
+        finalUrl: string | null;
+        redirects: Array<{
+            from: string;
+            to: string;
+            status: number;
+        }>;
+        title: string | null;
+        titleMatches: boolean;
+        bodyMatches: boolean | null;
+        bodyMarker: string | null;
+        canonical: Array<string>;
+        robots: Array<{
+            name: string | null;
+            value: string;
+        }>;
+        indexDirective: 'noindex' | 'index' | 'unspecified';
+        crawlability: 'unverified';
+        indexing: 'unverified';
+        headings: Array<{
+            level: number;
+            text: string;
+        }>;
+        schema: Array<{
+            state: 'valid' | 'invalid' | 'truncated';
+            types: Array<string>;
+        }>;
+    } | null;
+};
+
+export type WebflowUnpublishItemRequest = {
+    /**
+     * Site or CMS locale ID. Uses the primary locale by default.
+     */
+    localeId?: string;
+    /**
+     * Connected Webflow site hostname for public verification.
+     */
+    host?: string;
+};
+
+export type WebflowUnpublishItemDto = {
+    collectionId: string;
+    itemId: string;
+    cmsLocaleId: string | null;
+    requestedAt: string;
+    observedAt: string;
+    submission: 'accepted' | 'unknown' | 'already-absent';
+    unpublished: boolean;
+    previous: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    current: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    staged: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+};
+
 export type WordpressStatusDto = {
     connected: boolean;
     projectName: string;
@@ -36623,6 +36744,106 @@ export type PostApiV1ProjectsByNameWebflowOnboardResponses = {
 };
 
 export type PostApiV1ProjectsByNameWebflowOnboardResponse = PostApiV1ProjectsByNameWebflowOnboardResponses[keyof PostApiV1ProjectsByNameWebflowOnboardResponses];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishData = {
+    body: WebflowPublishItemRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/publish';
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishErrors = {
+    /**
+     * Invalid Webflow item selection or release options.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow site token lacks release authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or mapped Webflow collection not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged item, project, connection, or mapping changed, or the staged item is archived.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow operation failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishError = PostApiV1ProjectsByNameWebflowItemsByItemIdPublishErrors[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdPublishErrors];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponses = {
+    /**
+     * The item release receipt and independent read-back observations.
+     */
+    200: WebflowPublishItemDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponse = PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponses[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponses];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishData = {
+    body: WebflowUnpublishItemRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/unpublish';
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishErrors = {
+    /**
+     * Invalid Webflow item selection or release options.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow site token lacks release authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or mapped Webflow collection not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged item, project, connection, or mapping changed, or the staged item is archived.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow operation failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishError = PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishErrors[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishErrors];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponses = {
+    /**
+     * The item release receipt and independent read-back observations.
+     */
+    200: WebflowUnpublishItemDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponse = PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponses[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponses];
 
 export type DeleteApiV1ProjectsByNameWebflowDisconnectData = {
     body?: never;

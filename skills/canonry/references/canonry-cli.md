@@ -1210,6 +1210,18 @@ cnry webflow update-item mysite <item-id> --expected-updated <preview.lastUpdate
 
 Use the same reference to adopt an existing draft. On `UNKNOWN_OUTCOME`, look up the item with `webflow items --collection <id> --reference <ref> --source staged` before trying again. Draft edits do not publish. In MCP, use `canonry_webflow_create_item`, `canonry_webflow_preview`, and `canonry_webflow_update_item`.
 
+
+### Webflow item release
+
+Review the staged item first. Pass the exact `lastUpdated` from the preview and keep the same locale.
+
+```bash
+cnry webflow publish-item <project> <item-id> --expected-updated <iso> [--locale <id>] [--host <site-host>]
+cnry webflow unpublish-item <project> <item-id> [--locale <id>]
+```
+
+Both require `webflow.publish` or unrestricted authority and operator approval. Use `canonry_webflow_publish_item` or `canonry_webflow_unpublish_item` over MCP. Read `published` and `served` independently. Crawlability and search indexing remain unverified. After withdrawal, confirm the item retains its staged version.
+
 ## WordPress Integration
 
 ```bash
