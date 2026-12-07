@@ -227,3 +227,7 @@ Disconnect requires the preview's `expectedImpactRevision`; updates can bind
 `settings.write`. Keep all provider mutations excluded from native Aero. New
 credentials and new endpoints stay in the secure operator setup flow; a reset can
 only restore a connection's built-in endpoint (`reset.baseUrl`).
+
+### Webflow structured data
+
+Webflow draft tools accept JSON text in `structuredData`. The `canonry_webflow_schema_check` tool compares CMS data with public HTML and needs live read access.

@@ -1242,3 +1242,7 @@ shared `marketRankingRow` projection, including nullable best rival and rank gap
 ### UI telemetry delivery
 
 `POST /telemetry/ui` reserves `accepted:false` for disabled or unsupported collection. Host throttling propagates `QUOTA_EXCEEDED` (429), allowing the browser to recover on a later checkpoint without discarding the visit.
+
+### Webflow structured data
+
+Validate mapped JSON-LD before loading a draft and enforce the live field limit before writing. Use only the guarded public reader for schema comparison. A failed or partial fetch cannot establish a missing template embed.

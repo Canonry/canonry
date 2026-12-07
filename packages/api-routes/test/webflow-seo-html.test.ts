@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { readWebflowPublicHtml } from '../src/webflow-seo-html.js'
 import * as webhooks from '../src/webhooks.js'
@@ -80,11 +81,15 @@ it('keeps ordered source evidence and conflicting declarations through a credent
   expect(result.links[0]!.id).not.toBe(result.links[1]!.id)
   expect(result.images.map(({ alt, hasAlt, width, height }) => [alt, hasAlt, width, height]))
     .toEqual([[null, false, 200, 100], ['', true, null, null]])
+  const fact = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
   expect(result.schema.map(({ state, error, entities }) => ({ state, error, entities }))).toEqual([
     { state: 'invalid', error: 'Malformed JSON', entities: [] },
     { state: 'valid', error: null, entities: [
-      { pointer: '/0/@graph/0', entityId: '#article', types: ['Article', 'Thing'], references: [{ pointer: '/0/@graph/0/publisher', entityId: '#organization' }] },
-      { pointer: '/0/@graph/1', entityId: '#organization', types: ['Organization'], references: [] },
+      { pointer: '/0/@graph/0', entityId: '#article', types: ['Article', 'Thing'],
+        factHashes: { '@type': fact(['Article', 'Thing']), '@id': fact('#article'), publisher: fact({ '@id': '#organization' }) },
+        references: [{ pointer: '/0/@graph/0/publisher', entityId: '#organization' }] },
+      { pointer: '/0/@graph/1', entityId: '#organization', types: ['Organization'], references: [],
+        factHashes: { '@type': fact('Organization'), '@id': fact('#organization') } },
     ] },
   ])
   expect(result.findings.map(finding => finding.code)).toEqual([

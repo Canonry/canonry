@@ -11,17 +11,18 @@ import { parseCliInput, usageError } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
 
 const commonOptions = {
-  title: stringOption(), slug: stringOption(), 'body-file': stringOption(), summary: stringOption(),
+  title: stringOption(), slug: stringOption(), 'body-file': stringOption(), 'structured-data-file': stringOption(), summary: stringOption(),
   'published-date': stringOption(), locale: stringOption(), field: multiStringOption(),
 }
-const createUsage = 'canonry webflow create-item <project> --reference <ref> --title <t> --slug <s> --body-file <file.md|file.html> [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--locale <id>]'
-const updateUsage = 'canonry webflow update-item <project> <item-id> --expected-updated <iso> [--title <t>] [--slug <s>] [--body-file <file.md|file.html>] [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--locale <id>]'
+const createUsage = 'canonry webflow create-item <project> --reference <ref> --title <t> --slug <s> --body-file <file.md|file.html> [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--structured-data-file <file.json>] [--locale <id>]'
+const updateUsage = 'canonry webflow update-item <project> <item-id> --expected-updated <iso> [--title <t>] [--slug <s>] [--body-file <file.md|file.html>] [--summary <text>] [--published-date <iso>] [--field <slug>=<value> ...] [--structured-data-file <file.json>] [--locale <id>]'
 const previewUsage = 'canonry webflow preview <project> <item-id> [--out <file.html>] [--locale <id>]'
 const bodyFileLimit = 192 * 1024
 
-async function readDraftBody(path: string) {
+async function readDraftFile(path: string, structured = false) {
   const extension = extname(path).toLowerCase()
-  if (!['.md', '.html'].includes(extension)) throw usageError('Use a .md or .html file for the draft body.')
+  if (structured && extension !== '.json') throw usageError('Use a .json file for structured data.')
+  if (!structured && !['.md', '.html'].includes(extension)) throw usageError('Use a .md or .html file for the draft body.')
   const bytes = Buffer.alloc(bodyFileLimit + 1)
   let length = 0
   try {
@@ -39,12 +40,13 @@ async function readDraftBody(path: string) {
     if (length > bodyFileLimit) throw new Error('Body file exceeds limit')
     return { format: extension === '.md' ? 'markdown' : 'html', content: new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)) }
   } catch {
-    throw usageError('Use a readable UTF-8 body file no larger than 192 KiB.')
+    throw usageError('Use a readable UTF-8 input file no larger than 192 KiB.')
   }
 }
 
 async function draftFields(values: CliValues) {
   const path = getString(values, 'body-file')
+  const schema = getString(values, 'structured-data-file')
   const fields = getStringArray(values, 'field')?.map(entry => {
     const separator = entry.indexOf('=')
     if (separator < 1) throw usageError('Use --field with an exact Webflow field slug and value, separated by =.')
@@ -52,7 +54,8 @@ async function draftFields(values: CliValues) {
   })
   return {
     title: getString(values, 'title'), slug: getString(values, 'slug'), localeId: getString(values, 'locale'),
-    body: path === undefined ? undefined : await readDraftBody(path),
+    body: path === undefined ? undefined : await readDraftFile(path),
+    structuredData: schema === undefined ? undefined : (await readDraftFile(schema, true)).content,
     summary: getString(values, 'summary'), publishedDate: getString(values, 'published-date'), fields,
   }
 }

@@ -118,7 +118,20 @@ function pointerField(value: string): string {
   return value.replaceAll('~', '~0').replaceAll('/', '~1')
 }
 
-function schemaEntities(parsed: object): Pick<WebflowPublicSchemaBlock, 'entities' | 'state' | 'error'> {
+// Hash article facts to compare revisions without storing arbitrary embedded JSON.
+function factHashes(record: Record<string, unknown>) {
+  const fields = ['@id', '@type', 'url', 'mainEntityOfPage', 'headline', 'name', 'image', 'author', 'datePublished', 'dateModified', 'description', 'publisher']
+  const hashes: Record<string, string> = {}
+  for (const field of fields) {
+    if (!Object.hasOwn(record, field)) continue
+    const value = JSON.stringify(record[field], (_key, v: unknown) =>
+      v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v)
+    hashes[field] = createHash('sha256').update(value).digest('hex')
+  }
+  return hashes
+}
+
+export function schemaEntities(parsed: object): Pick<WebflowPublicSchemaBlock, 'entities' | 'state' | 'error'> {
   type Work = { value: unknown; pointer: string; depth: number; parent?: WebflowPublicSchemaEntity }
   const pending: Work[] = [{ value: parsed, pointer: '', depth: 0 }]
   const entities: WebflowPublicSchemaEntity[] = []
@@ -152,7 +165,11 @@ function schemaEntities(parsed: object): Pick<WebflowPublicSchemaBlock, 'entitie
     if (entityId !== null && parent) parent.references.push({ pointer, entityId })
     let owner = parent
     if (types.length > 0 || (entityId !== null && (!parent || Object.keys(record).some(key => key !== '@id')))) {
-      owner = { pointer, entityId, types, references: [] }
+      try {
+        owner = { pointer, entityId, types, references: [], factHashes: factHashes(record) }
+      } catch {
+        return { entities, state: 'truncated', error: 'A schema fact exceeds the supported depth.' }
+      }
       entities.push(owner)
     }
     for (const [key, child] of Object.entries(record).reverse()) {

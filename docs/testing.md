@@ -335,6 +335,13 @@ Use a site with zero custom domains and a published collection template that ren
 The script creates a new disposable draft, publishes it, publishes a body-only change, checks the pending Designer edit, and withdraws the test item.
 It records the API and public results separately and keeps the staged item for review.
 
+For a disposable collection only, set `WEBFLOW_TEST_ALLOW_SCHEMA_WRITES` to the confirmed test site ID,
+`WEBFLOW_TEST_STAGING_SHORT_NAME` to the verified staging short name and `WEBFLOW_TEST_COLLECTION` to its slug.
+Run the Webflow smoke script with `WEBFLOW_SCHEMA_SMOKE=missing` before binding the template, then
+`WEBFLOW_SCHEMA_SMOKE=matched` after binding the field inside a JSON-LD script. A new field can be absent
+from the live API until the collection schema is published from Designer. Confirm the test domain manually.
+The script checks that the site has no custom domains. It publishes and unpublishes only its new disposable item.
+
 ### General verification
 
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key

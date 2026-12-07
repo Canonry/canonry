@@ -47,9 +47,10 @@ const imageSchema = evidence.extend({
 })
 const jsonLdEntitySchema = z.object({
   pointer: z.string(), entityId: nullableText, types: z.array(z.string()),
+  factHashes: z.record(z.string(), z.string()).optional(),
   references: z.array(z.object({ pointer: z.string(), entityId: z.string() })),
 })
-const schemaBlockSchema = evidence.extend({
+export const webflowPublicSchemaBlockSchema = evidence.extend({
   state: z.enum(['valid', 'invalid', 'truncated']),
   error: nullableText,
   entities: z.array(jsonLdEntitySchema),
@@ -74,10 +75,10 @@ export const webflowPublicHtmlSchema = z.object({
   content: z.array(textSchema),
   links: z.array(linkSchema),
   images: z.array(imageSchema),
-  schema: z.array(schemaBlockSchema),
+  schema: z.array(webflowPublicSchemaBlockSchema),
   findings: z.array(webflowPublicSeoFindingSchema),
 })
 export type WebflowPublicHtmlDto = z.infer<typeof webflowPublicHtmlSchema>
 export type WebflowPublicMetadata = z.infer<typeof metadataSchema>
 export type WebflowPublicSchemaEntity = z.infer<typeof jsonLdEntitySchema>
-export type WebflowPublicSchemaBlock = z.infer<typeof schemaBlockSchema>
+export type WebflowPublicSchemaBlock = z.infer<typeof webflowPublicSchemaBlockSchema>

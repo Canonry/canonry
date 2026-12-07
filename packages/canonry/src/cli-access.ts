@@ -467,6 +467,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'webflow.changes': 'stored',
   'webflow.set-meta': 'write',
   'webflow.seo-page': 'live',
+  'webflow.schema-check': 'live',
   'webflow.assets': 'live',
   'webflow.collections': 'live',
   'webflow.inventory': 'live',

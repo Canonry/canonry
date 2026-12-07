@@ -112,6 +112,27 @@ describe('mapped Webflow draft workflow', () => {
     expect(writes).toEqual([])
   })
 
+  it('refuses dangling entities before Webflow I/O and embeds safe JSON in the mapped field', async () => {
+    const { app, writes } = await setup()
+    const graph = { '@context': 'https://schema.org', '@type': 'BlogPosting', headline: '</script><img src=x>' }
+    const invalid = JSON.stringify({ ...graph, author: { '@id': '#missing' } })
+    const create = (structuredData: string) => app.inject({ method: 'POST', url: route, payload: { ...request, structuredData } })
+    expect((await create(invalid)).statusCode).toBe(400)
+    expect(provider).not.toHaveBeenCalled()
+    const saved = await create(JSON.stringify(graph))
+    expect(saved.statusCode).toBe(200)
+    expect(writes).toHaveLength(1)
+    const value = String(writes[0]!.payload.fieldData.schema)
+    expect(value).not.toContain('<')
+    expect(JSON.parse(value)).toEqual(graph)
+    const revision = saved.json<{ lastUpdated: string }>().lastUpdated
+    const update = await app.inject({ method: 'PATCH', url: route + '/draft', payload: {
+      expectedUpdated: revision, structuredData: JSON.stringify({ ...graph, headline: 'New headline' }),
+    } })
+    expect(update.json()).toMatchObject({ applied: ['structuredData'], mismatched: [], live: false })
+    expect(Object.keys(writes[1]!.payload.fieldData)).toEqual(['schema'])
+  })
+
   it('creates one staged item on concurrent reuse, verifies the body, and adopts the same reference', async () => {
     const { app, writes } = await setup()
     const create = () => app.inject({ method: 'POST', url: route, payload: request })

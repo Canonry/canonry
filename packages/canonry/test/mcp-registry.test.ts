@@ -138,6 +138,7 @@ const expectedToolNames = [
   'canonry_webflow_create_item',
   'canonry_webflow_update_item',
   'canonry_webflow_preview',
+  'canonry_webflow_schema_check',
   'canonry_webflow_assets',
   'canonry_webflow_seo_page',
   'canonry_webflow_inventory',
@@ -907,7 +908,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(256)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(257)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
