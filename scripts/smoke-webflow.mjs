@@ -117,8 +117,12 @@ function stable(value) {
 async function inspectSeo(stdio, hosted, inventory, pair, host) {
   stage = 'published article and homepage selection'
   const article = inventory.rows.find(row => row.kind === 'cms' && row.id === pair.live?.id)
-  const rootPage = inventory.rows.find(row => row.kind === 'page' && row.url === 'https://' + host + '/')
+  const advanced = await api('advanced', 'inventory?' + new URLSearchParams({ host }))
+  const rootPage = advanced.rows.find(row => row.kind === 'page' && row.url === 'https://' + host + '/')
   assert.ok(article && rootPage, 'Use a published test collection with a bound template and a homepage')
+  const simpleHome = inventory.rows.find(row => row.kind === 'page' && row.id === rootPage.id)
+  assert.ok(simpleHome)
+  assert.notEqual(simpleHome.identity, rootPage.identity)
   const direct = createGuardedFetch({ honorErrorRedirect: true })
   for (const [project, row] of [['simple', article], ['advanced', rootPage]]) {
     stage = 'independent public response for ' + row.kind
