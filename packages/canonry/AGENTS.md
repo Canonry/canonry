@@ -1252,6 +1252,10 @@ SEO completion does not trigger Aero or another paid workflow.
 
 Feedback delivery requires a valid positive collector receipt with a non-empty id; HTTP success alone is not confirmation. `src/feedback.ts` preserves the explicit-submission path while telemetry is disabled, omitting the anonymous install id.
 
-## WordPress drafts
+## WordPress publishing
 
 `wordpress posts` and `post` read WordPress live through the saved project connection. `create-post` requires a reference or explicit opt-out. `update-post` forwards the reviewed `modifiedAt` as `expectedModified`. Keep file reads in the CLI and send content to the API. After an unknown outcome read the site before another write.
+
+The WordPress MCP toolkit uses the same typed ApiClient methods as the CLI.
+Publish-site setup stays on CLI and API. Send image bytes, JSON-LD, schema
+profiles, and bulk meta entries inline through MCP. The CLI reads files.

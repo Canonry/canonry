@@ -6814,8 +6814,7 @@ const routeCatalog: OpenApiOperation[] = [
       },
     },
     responses: {
-      // TODO: Add `WordpressSeoStateDto` to the schema table (already in contracts).
-      200: rawJsonResponse('WordPress SEO meta updated.', looseObjectSchema),
+      200: jsonResponse('WordPress page returned with updated SEO meta.', 'WordpressPageDetailDto'),
       400: errorResponse('SEO meta is unsupported or the request is invalid.'),
       404: errorResponse('Project, connection, or page not found.'),
     },
@@ -6866,7 +6865,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['wordpress'],
     parameters: [nameParameter, wordpressSlugQueryParameter, wordpressEnvQueryParameter],
     responses: {
-      200: jsonArrayResponse('WordPress schema blocks returned.', 'WordpressSchemaBlockDto'),
+      200: jsonResponse('WordPress page schema returned.', 'WordpressPageSchemaDto'),
       400: errorResponse('Invalid slug or environment.'),
       404: errorResponse('Project, connection, or page not found.'),
     },
@@ -7013,8 +7012,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['wordpress'],
     parameters: [nameParameter],
     responses: {
-      // TODO: Add `WordpressSiteStatusDto` to the schema table (already in contracts).
-      200: rawJsonResponse('WordPress staging status returned.', looseObjectSchema),
+      200: jsonResponse('WordPress staging status returned.', 'WordpressStagingStatusDto'),
       400: errorResponse('WordPress is not configured for this project.'),
       404: errorResponse('Project not found.'),
     },

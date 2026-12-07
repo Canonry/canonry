@@ -156,6 +156,21 @@ export const wordpressSchemaBlockDtoSchema = z.object({
 })
 export type WordpressSchemaBlockDto = z.infer<typeof wordpressSchemaBlockDtoSchema>
 
+export const wordpressPageSchemaDtoSchema = z.object({
+  env: wordpressEnvSchema,
+  slug: z.string(),
+  blocks: z.array(wordpressSchemaBlockDtoSchema),
+})
+export type WordpressPageSchemaDto = z.infer<typeof wordpressPageSchemaDtoSchema>
+
+export const wordpressStagingStatusDtoSchema = z.object({
+  stagingConfigured: z.boolean(),
+  stagingUrl: z.string().nullable(),
+  wpStagingActive: z.boolean(),
+  adminUrl: z.string(),
+})
+export type WordpressStagingStatusDto = z.infer<typeof wordpressStagingStatusDtoSchema>
+
 export const wordpressPageDetailDtoSchema = wordpressPageSummaryDtoSchema.extend({
   env: wordpressEnvSchema,
   content: z.string(),
@@ -300,6 +315,8 @@ export const wordpressDiffDtoSchema = z.object({
 export type WordpressDiffDto = z.infer<typeof wordpressDiffDtoSchema>
 
 export const WORDPRESS_MEDIA_MAX_BYTES = 10 * 1024 * 1024
+/** JSON space for base64 image bytes and their REST or MCP request envelope. */
+export const WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT = 16 * 1024 * 1024
 export const WORDPRESS_MEDIA_MAX_BASE64_LENGTH = Math.ceil(WORDPRESS_MEDIA_MAX_BYTES / 3) * 4
 export const WORDPRESS_MEDIA_MAX_FILENAME_LENGTH = 255
 

@@ -29,6 +29,25 @@ const expectedToolNames = [
   'canonry_wordpress_post',
   'canonry_wordpress_create_post',
   'canonry_wordpress_update_post',
+  'canonry_wordpress_status',
+  'canonry_wordpress_pages',
+  'canonry_wordpress_page',
+  'canonry_wordpress_create_page',
+  'canonry_wordpress_update_page',
+  'canonry_wordpress_upload_media',
+  'canonry_wordpress_set_meta',
+  'canonry_wordpress_bulk_set_meta',
+  'canonry_wordpress_schema_status',
+  'canonry_wordpress_schema',
+  'canonry_wordpress_schema_deploy',
+  'canonry_wordpress_set_schema',
+  'canonry_wordpress_llms_txt',
+  'canonry_wordpress_set_llms_txt',
+  'canonry_wordpress_audit',
+  'canonry_wordpress_diff',
+  'canonry_wordpress_staging_status',
+  'canonry_wordpress_staging_push',
+  'canonry_wordpress_disconnect',
   'canonry_seo_operator_task',
   'canonry_seo_operator_reconcile',
   'canonry_seo_context',
@@ -888,16 +907,21 @@ describe('MCP tool registry', () => {
     }
   })
 
-  it('keeps remote WordPress drafts off stored-only connections and restricts edits to writers', () => {
+  it('allows WordPress provider reads on read-only connections and hides the toolkit in stored-only mode', () => {
     const wordpress = (scope: Parameters<typeof getCanonryMcpTools>[0]) =>
       getCanonryMcpTools(scope).filter(tool => tool.tier === 'wordpress').map(tool => tool.name)
     expect(wordpress('stored-only')).toEqual([])
-    expect(wordpress('read-only')).toEqual(['canonry_wordpress_posts', 'canonry_wordpress_post'])
-    expect(wordpress('all')).toEqual(expect.arrayContaining(['canonry_wordpress_create_post', 'canonry_wordpress_update_post']))
+    expect(wordpress('read-only')).toEqual([
+      'canonry_wordpress_posts', 'canonry_wordpress_post', 'canonry_wordpress_status', 'canonry_wordpress_pages',
+      'canonry_wordpress_page', 'canonry_wordpress_schema_status', 'canonry_wordpress_schema', 'canonry_wordpress_llms_txt',
+      'canonry_wordpress_audit', 'canonry_wordpress_diff', 'canonry_wordpress_staging_status',
+    ])
+    expect(wordpress('all')).toContain('canonry_wordpress_disconnect')
+    expect(getCanonryMcpTools('all', ['wordpress'], ['read']).map(tool => tool.name)).toEqual(wordpress('read-only'))
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(244)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(253)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -1345,6 +1369,13 @@ describe('MCP tool registry', () => {
       .map(([operation]) => operation)
 
     expect([...referencedOperations].sort()).toEqual(includedOperations.sort())
+
+    // WordPress publishing setup accepts an Application Password. The two
+    // setup routes are the only published WordPress operations without tools.
+    expect(operations.filter(operation => operation.includes('/wordpress/') && !referencedOperations.has(operation))).toEqual([
+      'POST /api/v1/projects/{name}/wordpress/connect',
+      'POST /api/v1/projects/{name}/wordpress/onboard',
+    ])
   })
 
   it('routes paid research through the write client path', () => {

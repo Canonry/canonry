@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { Client, type JSONRPCMessage } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -398,6 +399,41 @@ describe('canonry-mcp stdio', () => {
     })
   }, SUBPROCESS_CASE_TIMEOUT_MS)
 
+  it('round-trips the WordPress publishing API inputs and results through authenticated stdio', async () => {
+    const requests: string[] = []
+    const api = await startStubApi(undefined, request => {
+      if (request.url?.startsWith('/api/v1/projects/acme/wordpress/')) requests.push(request.url)
+    })
+    servers.push(api)
+    const { client } = await startMcpClient({
+      apiOrigin: api.origin,
+      configPrefix: 'canonry-mcp-wordpress-',
+      database: '/tmp/canonry-mcp-wordpress.sqlite',
+      clientName: 'canonry-mcp-wordpress-test',
+    })
+    clients.push(client)
+    const toolkit = await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'wordpress' } })
+    expect(toolkit.structuredContent).toMatchObject({ status: 'loaded', name: 'wordpress' })
+
+    for (const example of wordpressCases) {
+      const result = await client.callTool({
+        name: `canonry_wordpress_${example.name}`,
+        arguments: { project: 'acme', ...example.input },
+      })
+      expect(result.isError, example.name).not.toBe(true)
+      expect(result.structuredContent, example.name).toEqual(example.output ?? { ok: true })
+      expect(jsonText(result), example.name).toEqual(example.output ?? { ok: true })
+    }
+    const sent = requests.length
+    const credentials = await client.callTool({
+      name: 'canonry_wordpress_status',
+      arguments: { project: 'acme', appPassword: 'fixture credential' },
+    })
+    expect(credentials.isError).toBe(true)
+    expect(credentials.structuredContent).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    expect(requests).toHaveLength(sent)
+  }, SUBPROCESS_CASE_TIMEOUT_MS)
+
   it('keeps stdio stored-only startup and a stored tool request on the marked read boundary', async () => {
     const requests: Array<{ method: string; path: string; query: string; storedOnly: string | undefined }> = []
     const api = await startStubApi(undefined, request => {
@@ -428,6 +464,11 @@ describe('canonry-mcp stdio', () => {
     const read = requests.find(request => request.path === '/api/v1/projects/acme/seo/trends')
     expect(read).toMatchObject({ method: 'GET', storedOnly: '1' })
     expect(Object.fromEntries(new URLSearchParams(read?.query))).toEqual({ profileId: 'us', days: '90' })
+
+    await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'wordpress' } })
+    await expect(client.callTool({ name: 'canonry_wordpress_status', arguments: { project: 'acme' } })).rejects.toThrow()
+    await expect(client.callTool({ name: 'canonry_wordpress_disconnect', arguments: { project: 'acme' } })).rejects.toThrow()
+    expect(requests.filter(request => request.path.includes('/wordpress/'))).toEqual([])
   }, SUBPROCESS_CASE_TIMEOUT_MS)
 })
 
@@ -536,8 +577,128 @@ async function startStubApi(onRunRequest?: (body: unknown) => void, onRequest?: 
   }
 }
 
+interface WordpressCase {
+  name: string
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  path: string
+  input?: Record<string, unknown>
+  output?: object
+}
+
+const wordpressPage = {
+  id: 7, slug: 'about', title: 'About', status: 'draft', env: 'staging', content: '<p>About us</p>',
+  seo: { title: 'A title', description: null, noindex: false, writable: true, writeTargets: [] },
+  schemaBlocks: [],
+}
+const wordpressManual = {
+  manualRequired: true, targetUrl: 'https://example.test/about', adminUrl: 'https://example.test/wp-admin/',
+  content: '{}', nextSteps: ['Open the editor'],
+}
+const wordpressStatus = {
+  connected: false, projectName: 'acme', defaultEnv: 'live', live: null, staging: null, adminUrl: null,
+}
+const wordpressDiffPage = { ...wordpressPage, contentHash: 'test-hash', contentSnippet: 'About us' }
+const wordpressCases: readonly WordpressCase[] = [
+  { name: 'status', method: 'GET', path: 'status', output: wordpressStatus },
+  { name: 'pages', method: 'GET', path: 'pages', input: { env: 'staging' }, output: { env: 'staging', pages: [{ id: 7, slug: 'about', title: 'About', status: 'draft' }] } },
+  { name: 'page', method: 'GET', path: 'page', input: { slug: 'about', env: 'staging' }, output: wordpressPage },
+  {
+    name: 'create_page', method: 'POST', path: 'pages',
+    input: { title: 'About', slug: 'about', content: '<p>About us</p>', status: 'draft', featuredMedia: 11, env: 'staging' },
+    output: { ...wordpressPage, featuredMedia: 11 },
+  },
+  {
+    name: 'update_page', method: 'PUT', path: 'page',
+    input: { currentSlug: 'about-us', slug: 'about', featuredMedia: 0, env: 'staging' },
+    output: { ...wordpressPage, featuredMedia: 0 },
+  },
+  {
+    name: 'upload_media', method: 'POST', path: 'media',
+    input: { filename: 'banner.png', mimeType: 'image/png', dataBase64: 'aW1hZ2U=', altText: 'Banner', env: 'staging' },
+    output: { id: 11, sourceUrl: 'https://example.test/wp-content/banner.png', mimeType: 'image/png', altText: 'Banner' },
+  },
+  {
+    name: 'set_meta', method: 'POST', path: 'page/meta',
+    input: { slug: 'about', title: 'A title', noindex: false, env: 'staging' },
+    output: wordpressPage,
+  },
+  {
+    name: 'bulk_set_meta', method: 'POST', path: 'pages/meta/bulk',
+    input: { entries: [{ slug: 'about', description: 'About us', noindex: false }], env: 'staging' },
+    output: { env: 'staging', strategy: 'plugin', results: [{ slug: 'about', status: 'applied' }] },
+  },
+  {
+    name: 'schema_status', method: 'GET', path: 'schema/status', input: { env: 'staging' },
+    output: { env: 'staging', pages: [{ slug: 'about', title: 'About', canonrySchemas: ['Organization'], thirdPartySchemas: [], hasCanonrySchema: true }] },
+  },
+  {
+    name: 'schema', method: 'GET', path: 'schema', input: { slug: 'about', env: 'staging' },
+    output: { env: 'staging', slug: 'about', blocks: [{ type: 'Organization', json: { '@type': 'Organization', name: 'Acme' } }] },
+  },
+  {
+    name: 'schema_deploy', method: 'POST', path: 'schema/deploy',
+    input: { profile: { business: { name: 'Acme', address: { city: 'Detroit' } }, pages: { about: ['Organization'] } }, env: 'staging' },
+    output: { env: 'staging', results: [{ slug: 'about', status: 'failed', code: 'FORBIDDEN', error: 'WordPress removed the script' }] },
+  },
+  {
+    name: 'set_schema', method: 'POST', path: 'schema/manual',
+    input: { slug: 'about', type: 'Organization', json: '{}', env: 'staging' }, output: wordpressManual,
+  },
+  {
+    name: 'llms_txt', method: 'GET', path: 'llms-txt', input: { env: 'staging' },
+    output: { env: 'staging', url: 'https://example.test/llms.txt', content: '# Acme' },
+  },
+  {
+    name: 'set_llms_txt', method: 'POST', path: 'llms-txt/manual', input: { env: 'staging', content: '# Acme' },
+    output: { ...wordpressManual, targetUrl: 'https://example.test/llms.txt', content: '# Acme' },
+  },
+  { name: 'audit', method: 'GET', path: 'audit', input: { env: 'staging' }, output: { env: 'staging', pages: [], issues: [] } },
+  {
+    name: 'diff', method: 'GET', path: 'diff', input: { slug: 'about' },
+    output: {
+      slug: 'about', live: { ...wordpressDiffPage, env: 'live' }, staging: wordpressDiffPage, hasDifferences: false,
+      differences: { title: false, slug: false, content: false, seoTitle: false, seoDescription: false, noindex: false, schema: false },
+    },
+  },
+  {
+    name: 'staging_status', method: 'GET', path: 'staging/status',
+    output: { stagingConfigured: true, stagingUrl: 'https://staging.example.test', wpStagingActive: true, adminUrl: wordpressManual.adminUrl },
+  },
+  { name: 'staging_push', method: 'POST', path: 'staging/push', output: wordpressManual },
+  { name: 'disconnect', method: 'DELETE', path: 'disconnect' },
+]
+
+function serveWordpressFixture(url: URL, request: IncomingMessage, response: ServerResponse): boolean {
+  const prefix = '/api/v1/projects/acme/wordpress/'
+  if (!url.pathname.startsWith(prefix)) return false
+  const match = wordpressCases.find(example => request.method === example.method && url.pathname === prefix + example.path)
+  if (!match) return false
+  if (request.headers.authorization !== 'Bearer cnry_test') {
+    send(response, { error: { code: 'AUTH_REQUIRED', message: 'Use the saved Canonry API key' } }, 401)
+    return true
+  }
+  const respond = (input: unknown) => {
+    if (!isDeepStrictEqual(input, match.input ?? {})) {
+      send(response, { error: { code: 'VALIDATION_ERROR', message: 'Unexpected WordPress wire request' } }, 400)
+    } else if (match.output === undefined) {
+      response.writeHead(204).end()
+    } else {
+      send(response, match.output)
+    }
+  }
+  if (request.method === 'GET') {
+    respond(Object.fromEntries(url.searchParams))
+  } else {
+    const chunks: Buffer[] = []
+    request.on('data', (chunk: Buffer) => chunks.push(chunk))
+    request.on('end', () => respond(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}))
+  }
+  return true
+}
+
 function handleRequest(request: IncomingMessage, response: ServerResponse, onRunRequest?: (body: unknown) => void): void {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+  if (serveWordpressFixture(url, request, response)) return
   if (request.method === 'GET' && url.pathname === '/api/v1/projects/acme/wordpress/posts'
     && url.searchParams.get('reference') === 'r-1' && url.searchParams.get('status') === 'draft'
     && url.searchParams.get('env') === 'staging') {

@@ -208,4 +208,10 @@ only restore a connection's built-in endpoint (`reset.baseUrl`).
 
 ## WordPress
 
-The `wordpress` toolkit uses the connected site, with no credentials or local paths in tool inputs. Post reads call the provider and stay out of stored-only. Create and update are writes. A reference lets the caller recover an uncertain create with `canonry_wordpress_posts`.
+The `wordpress` toolkit uses the saved publishing connection. `connect` and
+`onboard` remain CLI and API operations because they accept an Application
+Password. For uploads, submit image bytes in `dataBase64`. Send inline content,
+bulk meta entries, JSON-LD, and schema profiles, with file reads in the CLI.
+All GETs are live. Manual schema, llms.txt, and staging handoffs keep their
+write access. Disconnect returns the MCP acknowledgement for a bodyless 204.
+Recover an uncertain post create with `canonry_wordpress_posts`.

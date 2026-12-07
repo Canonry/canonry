@@ -20709,6 +20709,12 @@ export type WordpressPageListDto = {
     }>;
 };
 
+export type WordpressPageSchemaDto = {
+    env: 'live' | 'staging';
+    slug: string;
+    blocks: Array<WordpressSchemaBlockDto>;
+};
+
 export type WordpressPostCreateDto = {
     id: number;
     slug: string;
@@ -20795,6 +20801,13 @@ export type WordpressSchemaStatusResultDto = {
         thirdPartySchemas: Array<string>;
         hasCanonrySchema: boolean;
     }>;
+};
+
+export type WordpressStagingStatusDto = {
+    stagingConfigured: boolean;
+    stagingUrl: string | null;
+    wpStagingActive: boolean;
+    adminUrl: string;
 };
 
 export type WordpressStatusDto = {
@@ -36259,11 +36272,9 @@ export type PostApiV1ProjectsByNameWordpressPageMetaError = PostApiV1ProjectsByN
 
 export type PostApiV1ProjectsByNameWordpressPageMetaResponses = {
     /**
-     * WordPress SEO meta updated.
+     * WordPress page returned with updated SEO meta.
      */
-    200: {
-        [key: string]: unknown;
-    };
+    200: WordpressPageDetailDto;
 };
 
 export type PostApiV1ProjectsByNameWordpressPageMetaResponse = PostApiV1ProjectsByNameWordpressPageMetaResponses[keyof PostApiV1ProjectsByNameWordpressPageMetaResponses];
@@ -36346,9 +36357,9 @@ export type GetApiV1ProjectsByNameWordpressSchemaError = GetApiV1ProjectsByNameW
 
 export type GetApiV1ProjectsByNameWordpressSchemaResponses = {
     /**
-     * WordPress schema blocks returned.
+     * WordPress page schema returned.
      */
-    200: Array<WordpressSchemaBlockDto>;
+    200: WordpressPageSchemaDto;
 };
 
 export type GetApiV1ProjectsByNameWordpressSchemaResponse = GetApiV1ProjectsByNameWordpressSchemaResponses[keyof GetApiV1ProjectsByNameWordpressSchemaResponses];
@@ -36656,9 +36667,7 @@ export type GetApiV1ProjectsByNameWordpressStagingStatusResponses = {
     /**
      * WordPress staging status returned.
      */
-    200: {
-        [key: string]: unknown;
-    };
+    200: WordpressStagingStatusDto;
 };
 
 export type GetApiV1ProjectsByNameWordpressStagingStatusResponse = GetApiV1ProjectsByNameWordpressStagingStatusResponses[keyof GetApiV1ProjectsByNameWordpressStagingStatusResponses];

@@ -1168,32 +1168,34 @@ Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bi
 ## WordPress Integration
 
 ```bash
-cnry wordpress connect <project> --url <url> --user <user> --app-password <password>   # connect
-cnry wordpress disconnect <project>                          # disconnect
-cnry wordpress status <project>                              # connection status
+cnry wordpress connect <project> --url <url> --user <user> --app-password <password>  # CLI and API only
+cnry wordpress disconnect <project>  # canonry_wordpress_disconnect
+cnry wordpress status <project>  # canonry_wordpress_status
 cnry wordpress posts <project> [--status draft|pending|future|publish] [--reference <ref>] [--cursor <cursor>]  # canonry_wordpress_posts
 cnry wordpress post <project> <id>  # canonry_wordpress_post
 cnry wordpress create-post <project> (--reference <ref>|--no-reference) --title <t> --slug <s> [--content-file <path>]  # canonry_wordpress_create_post
 cnry wordpress update-post <project> <id> --expected-modified <iso> [--title <t>] [--slug <s>] [--content-file <path>]  # canonry_wordpress_update_post
-cnry wordpress pages <project> [--live|--staging]            # list pages
-cnry wordpress page <project> <slug>                         # show page detail
-cnry wordpress create-page <project> --title <t> --slug <s> --content <c> [--featured-media <id>]  # create page
-cnry wordpress update-page <project> <slug> [--content <c>] [--featured-media <id>]                # update page (0 clears featured image)
-cnry wordpress upload-media <project> --file <path> [--filename <name>] [--title <t>] [--alt <a>]  # upload PNG/JPEG/WebP/GIF media (<= 10 MB)
-cnry wordpress set-meta <project> <slug> --title <t>        # set SEO meta (single page)
-cnry wordpress set-meta <project> --from <file>              # bulk set SEO meta from JSON
-cnry wordpress schema <project> <slug>                       # read page JSON-LD
-cnry wordpress schema deploy <project> --profile <file>      # deploy schema from profile
-cnry wordpress schema status <project>                       # schema status per page
-cnry wordpress set-schema <project> <slug>                   # manual schema handoff
-cnry wordpress audit <project>                               # audit pages for SEO issues
-cnry wordpress diff <project> <slug>                         # compare live vs staging
-cnry wordpress staging status <project>                      # staging config status
-cnry wordpress staging push <project>                        # manual staging push handoff
-cnry wordpress llms-txt <project>                            # read /llms.txt
-cnry wordpress set-llms-txt <project>                        # manual llms.txt handoff
-cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # full onboarding workflow
+cnry wordpress pages <project> [--live|--staging]  # canonry_wordpress_pages
+cnry wordpress page <project> <slug>  # canonry_wordpress_page
+cnry wordpress create-page <project> --title <t> --slug <s> --content <c> [--featured-media <id>]  # canonry_wordpress_create_page
+cnry wordpress update-page <project> <slug> [--content <c>] [--featured-media <id>]  # canonry_wordpress_update_page
+cnry wordpress upload-media <project> --file <path> [--filename <name>] [--title <t>] [--alt <a>]  # canonry_wordpress_upload_media
+cnry wordpress set-meta <project> <slug> --title <t>  # canonry_wordpress_set_meta
+cnry wordpress set-meta <project> --from <file>  # canonry_wordpress_bulk_set_meta
+cnry wordpress schema <project> <slug>  # canonry_wordpress_schema
+cnry wordpress schema deploy <project> --profile <file>  # canonry_wordpress_schema_deploy
+cnry wordpress schema status <project>  # canonry_wordpress_schema_status
+cnry wordpress set-schema <project> <slug>  # canonry_wordpress_set_schema
+cnry wordpress audit <project>  # canonry_wordpress_audit
+cnry wordpress diff <project> <slug>  # canonry_wordpress_diff
+cnry wordpress staging status <project>  # canonry_wordpress_staging_status
+cnry wordpress staging push <project>  # canonry_wordpress_staging_push
+cnry wordpress llms-txt <project>  # canonry_wordpress_llms_txt
+cnry wordpress set-llms-txt <project>  # canonry_wordpress_set_llms_txt
+cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # CLI and API only
 ```
+
+MCP uses the connected site. Send image bytes in `dataBase64` and pass bulk meta entries, schema profiles, JSON-LD, and content inline. Use the CLI or API for setup with a WordPress Application Password.
 
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
 

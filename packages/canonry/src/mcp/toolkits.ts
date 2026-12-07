@@ -121,9 +121,9 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   },
   {
     name: 'wordpress',
-    title: 'WordPress posts',
-    description: 'Read blog posts and create or edit drafts on a connected live or staging site.',
-    whenToLoad: 'Load to find a post by caller reference, inspect its current revision or prepare a draft for review.',
+    title: 'WordPress publishing',
+    description: 'Read or edit pages and posts, upload images, manage SEO meta and JSON-LD, compare live and staging, and prepare manual site updates.',
+    whenToLoad: 'Load when working with content, media, or technical SEO on a connected WordPress site.',
   },
   {
     name: 'agent',

@@ -472,7 +472,7 @@ describe('openapi contract', () => {
       .toBe('#/components/schemas/MeasurementReportResponse')
   })
 
-  it('every registered component schema is referenced by at least one route', async () => {
+  it('every registered component schema is reachable from at least one route', async () => {
     // Keeps the schema table honest: removing a schema from a route without
     // removing it from `openapi-schemas.ts` is a slow leak. This test
     // catches that as soon as the last reference disappears.
@@ -488,11 +488,21 @@ describe('openapi contract', () => {
       paths: Record<string, Record<string, unknown>>
     }
 
-    const schemaNames = Object.keys(body.components?.schemas ?? {})
+    const schemas = body.components?.schemas ?? {}
+    const schemaNames = Object.keys(schemas)
     expect(schemaNames.length).toBeGreaterThan(0)
 
-    const serialized = JSON.stringify(body.paths)
-    const unreferenced = schemaNames.filter((name) => !serialized.includes(`#/components/schemas/${name}`))
+    const referenced = new Set<string>()
+    function visitSchemas(value: unknown) {
+      const serialized = JSON.stringify(value) ?? ''
+      for (const [, name] of serialized.matchAll(/#\/components\/schemas\/([^"]+)"/g)) {
+        if (referenced.has(name!)) continue
+        referenced.add(name!)
+        visitSchemas(schemas[name!])
+      }
+    }
+    visitSchemas(body.paths)
+    const unreferenced = schemaNames.filter(name => !referenced.has(name))
 
     expect(
       unreferenced,

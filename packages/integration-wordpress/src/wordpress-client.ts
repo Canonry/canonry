@@ -13,6 +13,7 @@ import type {
   WordpressMediaDto,
   WordpressMediaMimeType,
   WordpressPageDetailDto,
+  WordpressPageSchemaDto,
   WordpressPageSummaryDto,
   WordpressSchemaBlockDto,
   WordpressSchemaDeployEntryResultDto,
@@ -1396,7 +1397,7 @@ export async function getPageSchema(
   connection: WordpressClientConnection,
   slug: string,
   env?: WordpressEnv,
-): Promise<{ env: WordpressEnv; slug: string; blocks: WordpressSchemaBlockDto[] }> {
+): Promise<WordpressPageSchemaDto> {
   const detail = await getPageDetail(connection, slug, env)
   return {
     env: detail.env,

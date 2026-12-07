@@ -187,9 +187,10 @@ import type {
   WordpressPostCreateDto,
   WordpressPostDetailDto,
   WordpressPostListDto,
-  WordpressSchemaBlockDto,
+  WordpressPageSchemaDto,
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
+  WordpressStagingStatusDto,
   WordpressStatusDto,
   WordpressUpdatePostInput,
   GaConnectResponse,
@@ -5290,8 +5291,8 @@ export class ApiClient {
     project: string,
     slug: string,
     env?: WordpressEnv,
-  ): Promise<{ env: WordpressEnv; slug: string; blocks: WordpressSchemaBlockDto[] }> {
-    return this.invoke<{ env: WordpressEnv; slug: string; blocks: WordpressSchemaBlockDto[] }>(() =>
+  ): Promise<WordpressPageSchemaDto> {
+    return this.invoke<WordpressPageSchemaDto>(() =>
       getApiV1ProjectsByNameWordpressSchema({
         client: this.heyClient,
         path: { name: project },
@@ -5401,18 +5402,8 @@ export class ApiClient {
     )
   }
 
-  async wordpressStagingStatus(project: string): Promise<{
-    stagingConfigured: boolean
-    stagingUrl: string | null
-    wpStagingActive: boolean
-    adminUrl: string
-  }> {
-    return this.invoke<{
-      stagingConfigured: boolean
-      stagingUrl: string | null
-      wpStagingActive: boolean
-      adminUrl: string
-    }>(() =>
+  async wordpressStagingStatus(project: string): Promise<WordpressStagingStatusDto> {
+    return this.invoke<WordpressStagingStatusDto>(() =>
       getApiV1ProjectsByNameWordpressStagingStatus({ client: this.heyClient, path: { name: project } }),
     )
   }

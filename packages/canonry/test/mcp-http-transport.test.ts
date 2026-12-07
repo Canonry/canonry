@@ -608,6 +608,33 @@ describe('MCP over Streamable HTTP', () => {
     expect(res.statusCode).toBeLessThan(400)
   })
 
+  it.each(['/api/v1/mcp', '/api/v1/mcp/x/wordpress'])('delivers a WordPress upload above the default HTTP envelope limit at %s', async endpoint => {
+    routeMcpClientToListener(built)
+    const client = new Client({ name: 'wordpress-test', version: '1.0.0' }, { versionNegotiation: { mode: 'legacy' } })
+    const transport = new StreamableHTTPClientTransport(new URL(endpoint, built.origin), {
+      requestInit: { headers: { authorization: `Bearer ${built.wildcardKey}` } },
+    })
+    try {
+      await client.connect(transport)
+      const result = await client.callTool({
+        name: 'canonry_wordpress_upload_media',
+        arguments: {
+          project: 'missing-wordpress-project',
+          filename: 'image.png',
+          mimeType: 'image/png',
+          dataBase64: Buffer.alloc(900 * 1024).toString('base64'),
+        },
+      })
+      // The REST route receives the larger request and resolves the project.
+      // A small envelope limit answers 413 before the tool is called.
+      expect(result.structuredContent).toMatchObject({
+        error: { code: 'NOT_FOUND', message: expect.stringContaining('missing-wordpress-project') },
+      })
+    } finally {
+      await client.close()
+    }
+  })
+
   it('connects Search Console and GA4 through specialist MCP, browser consent and property selection', async () => {
     const project = 'google-project'
     const siteUrl = 'sc-domain:google.example'

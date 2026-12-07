@@ -21,6 +21,7 @@ import {
   wordpressEnvSchema,
   wordpressListPostsInputSchema,
   wordpressUpdatePostRequestSchema,
+  WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT,
 } from '@canonry/canonry-contracts'
 import type {
   OutcomeReasonCode,
@@ -71,8 +72,6 @@ interface IndexingErrorBody {
   message?: string
   error?: string
 }
-
-const WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT = 16 * 1024 * 1024
 
 const wordpressPostEnvironmentSchema = z.strictObject({ env: wordpressEnvSchema.optional() })
 const wordpressListPostsQuerySchema = wordpressListPostsInputSchema.extend(wordpressPostEnvironmentSchema.shape)

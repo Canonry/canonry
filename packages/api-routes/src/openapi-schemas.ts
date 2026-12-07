@@ -373,12 +373,14 @@ import {
   wordpressOnboardResultDtoSchema,
   wordpressPageDetailDtoSchema,
   wordpressPageListDtoSchema,
+  wordpressPageSchemaDtoSchema,
   wordpressPostCreateDtoSchema,
   wordpressPostDetailDtoSchema,
   wordpressPostListDtoSchema,
   wordpressSchemaBlockDtoSchema,
   wordpressSchemaDeployResultDtoSchema,
   wordpressSchemaStatusResultDtoSchema,
+  wordpressStagingStatusDtoSchema,
   wordpressStatusDtoSchema,
   wordpressUpdatePostRequestSchema,
 } from '@canonry/canonry-contracts'
@@ -784,12 +786,14 @@ const SCHEMA_TABLE = {
   WordpressOnboardResultDto: wordpressOnboardResultDtoSchema,
   WordpressPageDetailDto: wordpressPageDetailDtoSchema,
   WordpressPageListDto: wordpressPageListDtoSchema,
+  WordpressPageSchemaDto: wordpressPageSchemaDtoSchema,
   WordpressPostCreateDto: wordpressPostCreateDtoSchema,
   WordpressPostDetailDto: wordpressPostDetailDtoSchema,
   WordpressPostListDto: wordpressPostListDtoSchema,
   WordpressSchemaBlockDto: wordpressSchemaBlockDtoSchema,
   WordpressSchemaDeployResultDto: wordpressSchemaDeployResultDtoSchema,
   WordpressSchemaStatusResultDto: wordpressSchemaStatusResultDtoSchema,
+  WordpressStagingStatusDto: wordpressStagingStatusDtoSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
   WordpressUpdatePostRequest: wordpressUpdatePostRequestSchema,
 
@@ -814,16 +818,17 @@ const SCHEMA_TABLE = {
 export type RegisteredSchemaName = keyof typeof SCHEMA_TABLE
 
 /**
- * Properties whose value is a shared enum that also exists as its own
- * component. Zod's `toJSONSchema` inlines the enum union at every use site;
- * we rewrite those occurrences to a `$ref` so codegen emits ONE named TS type
- * (e.g. `SchedulableRunKind`) instead of repeating the union in every DTO.
- * Both sides derive from the same Zod schema, so the values can't drift.
- * Route-level uses (query params, request bodies) `$ref` the component
- * directly in `openapi.ts`.
+ * Nested schemas that also exist as named components. Zod inlines both,
+ * so emit references here to preserve the SDK's named types.
  */
-const SHARED_ENUM_REFS: ReadonlyArray<{ schema: RegisteredSchemaName; property: string; component: RegisteredSchemaName }> = [
+const SHARED_PROPERTY_REFS: ReadonlyArray<{
+  schema: RegisteredSchemaName
+  property: string
+  component: RegisteredSchemaName
+  array?: boolean
+}> = [
   { schema: 'ScheduleDto', property: 'kind', component: 'SchedulableRunKind' },
+  { schema: 'WordpressPageSchemaDto', property: 'blocks', component: 'WordpressSchemaBlockDto', array: true },
 ]
 
 /**
@@ -870,10 +875,11 @@ export function buildComponentSchemas(): Record<string, Record<string, unknown>>
     addNullToNullableEnums(json)
     out[name] = json
   }
-  for (const { schema, property, component } of SHARED_ENUM_REFS) {
+  for (const { schema, property, component, array } of SHARED_PROPERTY_REFS) {
     const properties = out[schema]?.properties as Record<string, unknown> | undefined
     if (properties && properties[property]) {
-      properties[property] = { $ref: `#/components/schemas/${component}` }
+      const ref = { $ref: `#/components/schemas/${component}` }
+      properties[property] = array ? { type: 'array', items: ref } : ref
     }
   }
   return out
