@@ -5,6 +5,7 @@ import {
   type WebflowSnapshotFieldChange,
   type WebflowSnapshotObservationDto,
 } from '@canonry/canonry-contracts'
+import { hasCompleteWebflowHtml } from './webflow-snapshot-evidence.js'
 
 type Observation = WebflowSnapshotObservationDto
 type Evidence = NonNullable<Observation['publicEvidence']>
@@ -42,19 +43,18 @@ function structuredDataChanged(before: Evidence['schema'], after: Evidence['sche
 }
 
 function changesToFields(previous: Observation, current: Observation): WebflowSnapshotFieldChange[] {
-  if (previous.publicEvidence?.transport.coverage !== 'complete' || current.publicEvidence?.transport.coverage !== 'complete') {
-    return []
-  }
+  const { publicEvidence: before } = previous
+  const { publicEvidence: after } = current
+  if (!hasCompleteWebflowHtml(before) || !hasCompleteWebflowHtml(after)) return []
+
   const changes: WebflowSnapshotFieldChange[] = sections.flatMap(([field, select]) => {
-    const before = select(previous.publicEvidence!)
-    const after = select(current.publicEvidence!)
-    if (values(before) === values(after)) return []
-    return [{ field, oldEvidenceIds: before.map(row => row.id), newEvidenceIds: after.map(row => row.id) }]
+    const oldEvidence = select(before)
+    const newEvidence = select(after)
+    if (values(oldEvidence) === values(newEvidence)) return []
+    return [{ field, oldEvidenceIds: oldEvidence.map(row => row.id), newEvidenceIds: newEvidence.map(row => row.id) }]
   })
-  const before = previous.publicEvidence.schema
-  const after = current.publicEvidence.schema
-  if (structuredDataChanged(before, after)) {
-    changes.push({ field: 'structuredData', oldEvidenceIds: before.map(row => row.id), newEvidenceIds: after.map(row => row.id) })
+  if (structuredDataChanged(before.schema, after.schema)) {
+    changes.push({ field: 'structuredData', oldEvidenceIds: before.schema.map(row => row.id), newEvidenceIds: after.schema.map(row => row.id) })
   }
   return changes
 }

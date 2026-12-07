@@ -15,6 +15,7 @@ import type { WebflowSnapshotRepository, WebflowSnapshotRunRow, WebflowSnapshotS
 import { webflowWindow } from './webflow-evidence.js'
 import { filterWebflowSeoProjectSignals, filterWebflowSeoSignals, findWebflowExactBodyDuplicates } from './webflow-seo-signals.js'
 import { diffWebflowSnapshots } from './webflow-snapshot-changes.js'
+import { hasCompleteWebflowHtml } from './webflow-snapshot-evidence.js'
 import { webflowSnapshotDto } from './webflow-sync.js'
 
 function decodeCursor(cursor: string | undefined, snapshot?: string): { snapshot?: string; window?: string } {
@@ -34,8 +35,7 @@ function encodeCursor(snapshot: string, cursor: string | null): string | null {
 }
 
 function getSnapshot(repo: WebflowSnapshotRepository, scope: WebflowSnapshotScope, id?: string): WebflowSnapshotRunRow | undefined {
-  if (id === undefined) return repo.latest(scope, RunStatuses.completed)
-    ?? (scope.localeId === null ? undefined : repo.latest({ ...scope, localeId: null }, RunStatuses.completed))
+  if (id === undefined) return repo.latest(scope, RunStatuses.completed, { includeAllLocales: true })
   const snapshot = repo.get(scope, id)
   if (!snapshot) throw notFound('Webflow snapshot', id)
   if (snapshot.status === RunStatuses.running) throw operationInProgress('This Webflow snapshot is still collecting evidence.')
@@ -66,8 +66,7 @@ function selectedEvidence(row: WebflowSnapshotObservationDto, query: WebflowSeoC
 function duplicateEvidence(rows: WebflowSnapshotObservationDto[]) {
   function content(row: WebflowSnapshotObservationDto, section: 'body' | 'title' | 'description'): string | null {
     const evidence = row.publicEvidence
-    const status = evidence?.transport.status
-    if (!evidence || evidence.transport.coverage !== 'complete' || status == null || status < 200 || status >= 300) return null
+    if (!hasCompleteWebflowHtml(evidence)) return null
     if (section === 'body') {
       const body = evidence.content.map(excerpt => excerpt.text).join(' ')
       return body && !/\[(?:REDACTED|TRUNCATED)\]/.test(body) ? body : null
@@ -108,7 +107,7 @@ export function readWebflowSeoContext(
   if (query.from && query.to && query.from > query.to) throw validationError('The start date must be on or before the end date.')
   const cursorSelection = decodeCursor(query.cursor, query.snapshot)
   const snapshot = getSnapshot(repo, scope, cursorSelection.snapshot)
-  const attempt = repo.latest(scope) ?? (scope.localeId === null ? undefined : repo.latest({ ...scope, localeId: null }))
+  const attempt = repo.latest(scope, undefined, { includeAllLocales: true })
   const latestAttempt = attempt ? webflowSnapshotDto(attempt) : null
   const command = `canonry webflow sync ${shellQuote(projectName)}${query.localeId ? ' --locale ' + shellQuote(query.localeId) : ''}${query.host ? ' --host ' + shellQuote(query.host) : ''}`
   if (!snapshot) {

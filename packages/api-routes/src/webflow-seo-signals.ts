@@ -10,6 +10,8 @@ import {
   type WebflowSeoProjectSignalsDto, type WebflowSeoSignalCoverage, type WebflowSeoSignalsDto, webflowSeoUrlKey,
 } from '@canonry/canonry-contracts'
 import { notProbeRun } from './helpers.js'
+import { visibleCrawlFilters } from './technical-aeo.js'
+import { webflowCrawlOrder } from './webflow-seo-crawl.js'
 import { readWebflowSeoSecondarySignals, readWebflowTrafficSignals } from './webflow-seo-secondary-signals.js'
 
 const SOURCE_ROW_LIMIT = 20_000
@@ -260,13 +262,11 @@ function pageAnalytics(source: ReturnType<typeof gaReadings>, key: string, scope
 
 function crawlReadings(db: DatabaseClient, scope: SourceScope, keys: Set<string>) {
   const snapshot = db.select({ snapshot: siteCrawlSnapshots })
-    .from(siteCrawlSnapshots).innerJoin(runs, and(eq(siteCrawlSnapshots.runId, runs.id), eq(siteCrawlSnapshots.projectId, runs.projectId)))
-    .where(and(eq(siteCrawlSnapshots.projectId, scope.projectId), eq(runs.kind, RunKinds['site-audit']), notProbeRun(),
-      inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
+    .from(siteCrawlSnapshots).innerJoin(runs, eq(siteCrawlSnapshots.runId, runs.id))
+    .where(and(...visibleCrawlFilters(scope.projectId),
       lte(siteCrawlSnapshots.createdAt, scope.capturedAt), lte(siteCrawlSnapshots.updatedAt, scope.capturedAt),
       lte(runs.finishedAt, scope.capturedAt)))
-    .orderBy(desc(sql`substr(${siteCrawlSnapshots.createdAt}, 1, 10)`), desc(siteCrawlSnapshots.complete),
-      desc(siteCrawlSnapshots.createdAt), asc(siteCrawlSnapshots.id)).get()?.snapshot
+    .orderBy(...webflowCrawlOrder()).get()?.snapshot
   if (!snapshot?.attemptId) return null
   const prefix = { projectId: scope.projectId, runId: snapshot.runId, attemptId: snapshot.attemptId }
   const pages = db.select().from(siteCrawlPages).where(and(
@@ -319,7 +319,7 @@ function pageCrawl(source: ReturnType<typeof crawlReadings>, key: string, scope:
   const enoughGraph = snapshot?.complete === true && snapshot.detailsAvailable && snapshot.pagesErrored === 0
     && snapshot.pagesDiscovered === snapshot.pagesFetched && !source?.capped
   const orphan = page && (page.inboundOccurrences > 0 || incomingRows.length > 0) ? 'linked'
-    : page && enoughGraph && page.fetchState === 'html' && key !== webflowSeoUrlKey(snapshot?.rootUrl) ? 'candidate'
+    : page && enoughGraph && page.fetchState === 'html' && key !== webflowSeoUrlKey(snapshot.rootUrl) ? 'candidate'
     : 'unverified'
   for (const issue of snapshot?.issueEvidence?.siteIssues ?? []) {
     const affected = [...new Set(issue.affectedUrls.flatMap(url => webflowSeoUrlKey(url) ?? []))]
@@ -386,6 +386,16 @@ export function captureWebflowSeoSignals(db: DatabaseClient, options: CaptureOpt
   } satisfies WebflowSeoSignalsDto]))
 }
 
+function gaSearchWindowCoverage(
+  windows: WebflowSeoProjectSignalsDto['gaSearchLanding']['windows'],
+  capturedAt: string,
+  collect: string | null,
+): WebflowSeoSignalCoverage {
+  const partial = windows.some(row => row.rowsCapped || row.subjectToThresholding || row.dataLossFromOtherRow)
+  return webflowSignalCoverage(windows.length || null, windows.length, newest(windows.map(row => row.observedAt)),
+    capturedAt, collect, partial ? 'provider-window-incomplete' : null)
+}
+
 export function captureWebflowSeoProjectSignals(db: DatabaseClient, options: CaptureOptions): WebflowSeoProjectSignalsDto {
   const scope = sourceScope(db, options)
   const dailyRows = db.select().from(gscDailyTotals).where(and(
@@ -412,9 +422,7 @@ export function captureWebflowSeoProjectSignals(db: DatabaseClient, options: Cap
       grain: 'property', property: null, timeZone: GSC_ZONE, totals: searchTotals(daily), daily,
     },
     gaSearchLanding: {
-      coverage: webflowSignalCoverage(windows.length || null, windows.length, newest(windows.map(row => row.observedAt)),
-        scope.capturedAt, `canonry ga sync ${scope.projectName} --only search-landing`,
-        windows.some(row => row.rowsCapped || row.subjectToThresholding || row.dataLossFromOtherRow) ? 'provider-window-incomplete' : null),
+      coverage: gaSearchWindowCoverage(windows, scope.capturedAt, `canonry ga sync ${scope.projectName} --only search-landing`),
       grain: 'property-window', windows,
     },
     traffic: readWebflowTrafficSignals(db, scope),
@@ -422,7 +430,10 @@ export function captureWebflowSeoProjectSignals(db: DatabaseClient, options: Cap
 }
 
 function requestedWindow(pinned: DateWindow, filters: { from?: string; to?: string }): DateWindow {
-  return { from: filters.from ?? pinned.from, to: filters.to ?? pinned.to }
+  return {
+    from: filters.from ?? (filters.to && filters.to < pinned.from ? filters.to : pinned.from),
+    to: filters.to ?? (filters.from && filters.from > pinned.to ? filters.from : pinned.to),
+  }
 }
 
 function inWindow(value: string, window: DateWindow): boolean {
@@ -482,6 +493,7 @@ export function filterWebflowSeoProjectSignals(signals: WebflowSeoProjectSignals
   const daily = signals.search.daily.filter(row => inWindow(row.date, window))
   // No daily GA4 search-landing totals exist. Return only exact saved windows.
   const windows = signals.gaSearchLanding.windows.filter(row => row.start === window.from && row.end === window.to)
+  const landingCoverage = gaSearchWindowCoverage(windows, signals.capturedAt, signals.gaSearchLanding.coverage.collect)
   const traffic = signals.traffic.rows.filter(row => inWindow(row.hour, window))
   return {
     ...signals, window,
@@ -490,7 +502,8 @@ export function filterWebflowSeoProjectSignals(signals: WebflowSeoProjectSignals
       coverage: restrictedCoverage(signals.search.coverage, daily.length, outside),
     },
     gaSearchLanding: {
-      ...signals.gaSearchLanding, windows, coverage: restrictedCoverage(signals.gaSearchLanding.coverage, windows.length, outside),
+      ...signals.gaSearchLanding, windows,
+      coverage: restrictedCoverage(landingCoverage, windows.length, outside),
     },
     traffic: { ...signals.traffic, rows: traffic, coverage: restrictedCoverage(signals.traffic.coverage, traffic.length, outside) },
   }

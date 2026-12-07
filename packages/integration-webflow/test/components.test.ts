@@ -76,6 +76,38 @@ describe('Webflow page component evidence', () => {
     ])
   })
 
+  it('resolves nested component overrides that omit their label', async () => {
+    const nestedId = dom.nodes[0]!.componentId
+    const property = defaults.properties[0]!
+    const node = {
+      id: 'nested', type: 'component-instance', componentId: nestedId,
+      propertyOverrides: [{ propertyId: property.propertyId, type: property.type, text: { text: 'Nested headline' } }],
+    }
+    const client = createWebflowClient({
+      siteId: 'fixture-site', token: 'test-token',
+      fetchImpl: async input => {
+        const path = new URL(input).pathname
+        if (path.endsWith('/properties')) {
+          return Response.json({ ...defaults, componentId: path.includes(nestedId) ? nestedId : dom.componentId })
+        }
+        return path.includes(nestedId) ? Response.json({
+          componentId: nestedId, nodes: [], pagination: { limit: 100, offset: 0, total: 0 },
+        }) : Response.json({ ...dom, nodes: [node], pagination: { limit: 100, offset: 0, total: 1 } })
+      },
+    })
+
+    const entries = await readPageComponents(client, { ...content, nodes: [content.nodes[0]!] })
+    expect(entries).toMatchObject([
+      { instancePath: ['first'], coverage: 'complete' },
+      { instancePath: ['first', 'nested'], coverage: 'complete', properties: expect.arrayContaining([
+        expect.objectContaining({
+          propertyId: property.propertyId,
+          effective: { ...property, text: { text: 'Nested headline' } },
+        }),
+      ]) },
+    ])
+  })
+
   it('caps repeated top-level occurrences and marks the omitted tail', async () => {
     const client = createWebflowClient({
       siteId: 'fixture-site', token: 'test-token',

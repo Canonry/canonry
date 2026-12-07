@@ -136,6 +136,20 @@ test('published URL inventory uses the actual page and collection template path 
   expect(paths.every((path) => !path.endsWith('/dom'))).toBe(true)
 })
 
+test('marks public inventory incomplete when a live item has no resolvable template path', async () => {
+  const app = await start()
+  stubProvider(url => url.pathname === sitePath + '/pages'
+    ? Response.json(providerPage(url, 'pages', [home, page, { ...template, publishedPath: null }]))
+    : undefined)
+
+  const response = await app.inject({ url: route + '/inventory' })
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toMatchObject({
+    coverage: 'partial', total: 2, truncated: true,
+    warnings: [expect.objectContaining({ code: 'incompleteSource' })],
+  })
+})
+
 test('item detail keeps staged and live revisions separate and classifies an unpublished collection', async () => {
   const app = await start()
   stubProvider()
@@ -152,6 +166,20 @@ test('item detail keeps staged and live revisions separate and classifies an unp
   const unpublished = await app.inject({ url: `${route}/items/post?collection=blog` })
   expect(unpublished.statusCode).toBe(200)
   expect(unpublished.json()).toMatchObject({ live: null, liveState: 'unpublished', stagedState: 'available' })
+})
+
+test('does not infer a public URL from the slug of a queued CMS revision', async () => {
+  const app = await start()
+  stubProvider(url => url.pathname === '/v2/collections/blog/items/post'
+    ? Response.json({ ...draft, isDraft: false })
+    : undefined)
+
+  const response = await app.inject({ url: route + '/items/post?collection=blog' })
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toMatchObject({
+    staged: { slug: 'new-slug', url: null, urlState: 'unpublished', changedSincePublish: true },
+    live: { url: 'https://www.example.test/folder/news/old-slug' },
+  })
 })
 
 test('item pagination retains matching duplicate references and rejects a cursor with different filters', async () => {
@@ -209,6 +237,22 @@ test('page DOM detail preserves source IDs, headings, links and revisions', asyn
   })
   const templateResult = await app.inject({ url: `${route}/pages/template` })
   expect(templateResult.json()).toMatchObject({ domState: 'template', coverage: 'unavailable' })
+})
+
+test('withholds DOM returned for a different branch than the selected page', async () => {
+  const app = await start()
+  const branched = { ...page, isBranch: true, branchId: 'selected-branch' }
+  stubProvider(url => {
+    if (url.pathname === sitePath + '/pages') return Response.json(providerPage(url, 'pages', [branched]))
+    if (url.pathname.endsWith('/pages/local-page/dom')) return Response.json({
+      ...providerPage(url, 'nodes', [{ id: 'other-heading', type: 'text', text: { text: 'Other branch' } }]),
+      pageId: page.id, branchId: 'other-branch', lastUpdated: at,
+    })
+  })
+
+  const response = await app.inject({ url: route + '/pages/local-page' })
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toMatchObject({ domState: 'unavailable', branchId: branched.branchId, nodes: [] })
 })
 
 test('stored-only mode refuses inventory reads without calling Webflow', async () => {
@@ -291,6 +335,58 @@ test('asset inventory preserves public image dimensions without exposing private
   expect(response.statusCode).toBe(200)
   expect(response.json().rows).toMatchObject([{ hostedUrl, variants: [{ hostedUrl: variant, width: 400 }] }])
   expect(response.body).not.toContain('private-canary')
+})
+
+test('excludes assets attributed to another site from the project inventory', async () => {
+  const app = await start()
+  const asset = { id: 'image', siteId, originalFileName: 'cover.jpg', hostedUrl: 'https://cdn.example.test/cover.jpg' }
+  stubProvider(url => url.pathname === sitePath + '/assets'
+    ? Response.json(providerPage(url, 'assets', [asset, { ...asset, id: 'foreign-image', siteId: 'foreign-site' }]))
+    : undefined)
+
+  const response = await app.inject({ url: route + '/assets' })
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toMatchObject({ coverage: 'partial', total: 1, rows: [{ id: 'image' }] })
+})
+
+function stubReference(related: () => Response) {
+  const reference = {
+    id: 'related-field', type: 'Reference', slug: 'related', displayName: 'Related', isRequired: false,
+    validations: { collectionId: blog.id },
+  }
+  stubProvider(url => {
+    if (url.pathname === '/v2/collections/blog') return Response.json({ ...blog, fields: [...blog.fields, reference] })
+    if (url.pathname === '/v2/collections/blog/items/post') return Response.json({
+      ...draft, cmsLocaleId: undefined, fieldData: { ...draft.fieldData, related: 'other-post' },
+    })
+    if (url.pathname === '/v2/collections/blog/items/other-post') return related()
+  })
+}
+
+const referenceUrl = route + '/items/post?collection=blog&source=staged&include=references'
+
+test('keeps CMS references in the selected locale when the root item omits its locale ID', async () => {
+  const app = await start()
+  stubReference(() => Response.json({ ...draft, id: 'other-post', cmsLocaleId: 'cms-french' }))
+  const response = await app.inject({ url: referenceUrl })
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toMatchObject({
+    coverage: 'partial',
+    staged: { references: [{ itemId: 'other-post', coverage: 'unavailable', name: null, slug: null }] },
+  })
+  expect(fetchWebflow.mock.calls.some(([request]) => request.pathname.endsWith('/other-post')
+    && request.searchParams.get('cmsLocaleId') === cmsLocaleId)).toBe(true)
+})
+
+test('reports Webflow Retry-After during optional CMS reference expansion', async () => {
+  const app = await start()
+  stubReference(() => new Response(null, { status: 429, headers: { 'Retry-After': '60' } }))
+  const throttled = await app.inject({ url: referenceUrl })
+  expect(throttled.statusCode).toBe(502)
+  expect(throttled.json().error).toMatchObject({
+    code: 'PROVIDER_ERROR',
+    details: { upstreamStatus: 429, retryAfterMs: 60000, reason: 'provider-rate-limited' },
+  })
 })
 
 test('omits private URLs from raw CMS media fields as well as image placements', async () => {

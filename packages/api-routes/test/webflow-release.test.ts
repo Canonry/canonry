@@ -17,7 +17,7 @@ const name = 'Same title'
 const url = (slug: string) => 'https://' + host + '/posts/' + slug
 const fieldData = (slug: string, body: string) => ({ name, slug, 'post-body': '<p>' + body + '</p>' })
 
-function harness(options: { archived?: boolean; publicBodies?: string[]; stagedBody?: string; losePublishReceipt?: boolean; liveFault?: 'old-publication-time' | 'different-content'; advanceLiveUpdated?: boolean; oldSlug?: string; oldTitle?: string; publicTitle?: string; initiallyAbsent?: boolean; absentStatus?: 404 | 409; publishTime?: string } = {}) {
+function harness(options: { robotsHeader?: string; archived?: boolean; publicBodies?: string[]; stagedBody?: string; losePublishReceipt?: boolean; liveFault?: 'old-publication-time' | 'different-content'; advanceLiveUpdated?: boolean; oldSlug?: string; oldTitle?: string; publicTitle?: string; initiallyAbsent?: boolean; absentStatus?: 404 | 409; publishTime?: string } = {}) {
   const requests: { method: string | undefined; path: string; query: string; body: unknown }[] = []
   const itemPath = '/v2/collections/' + collectionId + '/items/' + itemId
   let staged = {
@@ -62,7 +62,7 @@ function harness(options: { archived?: boolean; publicBodies?: string[]; stagedB
     const html = '<title>' + (options.publicTitle ?? name) + '</title><link rel="canonical" href="' + target
       + '"><h1>Article</h1><main><p>' + body + '</p></main><script type="application/ld+json">{"@type":"Article"}</script>'
     return {
-      ...extractWebflowHtml(html, new URL(finalUrl), new Set([host]), 'hash', 'noindex'),
+      ...extractWebflowHtml(html, new URL(finalUrl), new Set([host]), 'hash', options.robotsHeader ?? 'noindex'),
       transport: { status: 200, state: 'available', coverage: 'complete', source: 'server-html',
         observedAt: new Date().toISOString(), requestedUrl: target, finalUrl, contentType: 'text/html',
         contentHash: 'hash', redirects: [{ from: target, to: finalUrl, status: 301 }] },
@@ -109,6 +109,19 @@ describe('single Webflow CMS item release', () => {
       method: 'POST', path: '/v2/collections/release-collection/items/publish', query: '',
       body: { items: [{ id: itemId, cmsLocaleIds: [cmsLocaleId] }] },
     }])
+  })
+
+  test.each([
+    ['googlebot: noindex, nofollow', 'unspecified'],
+    ['index, bingbot: noindex', 'index'],
+    ['noindex, googlebot: index', 'noindex'],
+  ])('keeps crawler-specific rules separate from the page directive for %s', async (robotsHeader, indexDirective) => {
+    const { args } = harness({ robotsHeader })
+    const result = await publishWebflowItem(args)
+    expect(result.public).toMatchObject({
+      robots: [{ name: 'x-robots-tag', value: robotsHeader }],
+      indexDirective,
+    })
   })
 
   test('verifies public delivery when an edit intentionally retains the previous body', async () => {

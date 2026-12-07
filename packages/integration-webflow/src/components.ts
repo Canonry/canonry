@@ -24,12 +24,16 @@ export interface WebflowComponentEvidence {
 function resolveProperties(defaults: WebflowComponentProperty[], overrides: WebflowComponentProperty[]) {
   const inherited = new Map(defaults.map(property => [property.propertyId, property]))
   const local = new Map(overrides.map(property => [property.propertyId, property]))
-  return [...new Set([...inherited.keys(), ...local.keys()])].map(propertyId => ({
-    propertyId,
-    default: inherited.get(propertyId) ?? null,
-    override: local.get(propertyId) ?? null,
-    effective: local.get(propertyId) ?? inherited.get(propertyId)!,
-  }))
+  return [...new Set([...inherited.keys(), ...local.keys()])].map(propertyId => {
+    const fallback = inherited.get(propertyId)
+    const override = local.get(propertyId)
+    return {
+      propertyId,
+      default: fallback ?? null,
+      override: override ?? null,
+      effective: override ? { ...override, label: override.label || fallback?.label || '' } : fallback!,
+    }
+  })
 }
 
 async function readDefinitionPart<T>(read: Promise<WebflowList<T>>) {

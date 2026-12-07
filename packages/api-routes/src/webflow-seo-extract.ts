@@ -126,7 +126,7 @@ function urlOf(value: string | null, base: URL): URL | null {
 
 function safeAuthoredUrl(value: string | null, base: URL): string | null {
   const url = urlOf(value, base)
-  return url && hasPrivateWebflowUrlFields(url) ? null : value
+  return url && !hasPrivateWebflowUrlFields(url) ? value : null
 }
 
 function httpUrl(url: URL | null): string | null {
@@ -274,7 +274,8 @@ export function extractWebflowHtml(html: string, finalUrl: URL, allowedHosts: Re
   }
   function addMeta(node: Element | null, kind: WebflowPublicMetadata['kind'], name: string | null, value: string | null, resolvedUrl: string | null = null) {
     const location = node ? sourceLocation(node, node.tagName) : null
-    sections.metadata.push({ ...evidence(kind, location, name ?? ''), kind, name, value, resolvedUrl })
+    const identity = node ? name : value
+    sections.metadata.push({ ...evidence(kind, location, identity ?? ''), kind, name, value, resolvedUrl })
   }
 
   if (xRobots !== null) addMeta(null, 'x-robots-tag', 'x-robots-tag', xRobots)

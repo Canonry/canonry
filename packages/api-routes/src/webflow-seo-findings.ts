@@ -3,7 +3,7 @@ import type { WebflowPublicHtmlDto, WebflowPublicMetadata, WebflowPublicSeoFindi
 type HtmlEvidence = Pick<WebflowPublicHtmlDto, 'transport' | 'metadata' | 'headings' | 'images' | 'schema'>
 type IndexDirective = { crawler: string | null; visibility: 'index' | 'noindex'; id: string }
 
-function robotsDirectives(rows: readonly WebflowPublicMetadata[]): IndexDirective[] {
+export function robotsDirectives(rows: readonly WebflowPublicMetadata[]): IndexDirective[] {
   const results: IndexDirective[] = []
   for (const row of rows) {
     if (row.value === null || (row.kind !== 'robots' && row.kind !== 'x-robots-tag')) continue
@@ -67,7 +67,7 @@ export function webflowPublicHtmlFindings(evidence: HtmlEvidence): WebflowPublic
   if (transport.status !== null && transport.status >= 200 && transport.status < 300) {
     if (completePage && !headings.some(heading => heading.level === 1 && heading.text)) report('missing-h1')
     for (const [index, heading] of headings.entries()) {
-      const previous = headings[index - 1]
+      const previous = index === 0 ? undefined : headings.at(index - 1)
       if (previous && heading.level > previous.level + 1) report('heading-gap', [previous.id, heading.id])
     }
     const missingAlt = images.filter(image => !image.hasAlt).map(image => image.id)

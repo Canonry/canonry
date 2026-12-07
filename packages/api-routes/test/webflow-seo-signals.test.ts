@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, createClient, gaAcquisitionDaily, gaLeadEventsDaily, gaSyncCoverage, gscDailyTotals, gscSearchData, gscUrlInspections, migrate, projects, querySnapshots, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, createClient, gaAcquisitionDaily, gaLeadEventsDaily, gaSearchLandingWindows, gaSyncCoverage, gscDailyTotals, gscSearchData, gscUrlInspections, migrate, projects, querySnapshots, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import { CitationStates, MentionIdentities, RunKinds, RunStatuses, RunTriggers, VerificationStatuses, type RunKind, type RunTrigger } from '@canonry/canonry-contracts'
-import { captureWebflowSeoProjectSignals, captureWebflowSeoSignals, filterWebflowSeoSignals } from '../src/webflow-seo-signals.js'
+import { captureWebflowSeoProjectSignals, captureWebflowSeoSignals, filterWebflowSeoProjectSignals, filterWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
 
 const page = 'https://www.example.com/en/guide?edition=2'
@@ -125,6 +125,44 @@ describe('pinned Webflow SEO signals', () => {
       { id: 'answer-a', url: page, queryClass: 'branded', mentioned: false },
       { id: 'answer-b', url: page, queryClass: 'non-brand', mentioned: true },
     ])
+  })
+
+  it('marks one-sided windows beyond the pinned days as outside coverage', () => {
+    const options = { projectId: 'project-one', capturedAt: cutoff }
+    const pageSignals = captureWebflowSeoSignals(db, { ...options, urls: [page] })[page]!
+    const projectSignals = captureWebflowSeoProjectSignals(db, options)
+    for (const [filter, day] of [[{ from: '2026-11-12' }, '2026-11-12'], [{ to: '2026-01-01' }, '2026-01-01']] as const) {
+      const result = {
+        page: filterWebflowSeoSignals(pageSignals, filter),
+        project: filterWebflowSeoProjectSignals(projectSignals, filter),
+      }
+      for (const scoped of [result.page, result.project]) {
+        expect(scoped.window).toEqual({ from: day, to: day })
+        expect(scoped.search.coverage).toMatchObject({
+          state: 'partial', returned: 0, reason: 'requested-window-extends-beyond-the-pinned-evidence',
+        })
+      }
+    }
+  })
+
+  it('reports coverage from the exact GA search-landing window selected for replay', () => {
+    const projectId = 'project-one'
+    const periodEnd = '2026-11-05'
+    const base = { projectId, propertyId: '1234', periodEnd, timeZone: 'America/New_York' }
+    db.insert(gaSearchLandingWindows).values([
+      { ...base, id: 'complete', windowKey: '7d', periodStart: '2026-10-30',
+        syncedAt: recordedAt, createdAt: recordedAt },
+      { ...base, id: 'thresholded', windowKey: '28d', periodStart: '2026-10-09', subjectToThresholding: true,
+        syncedAt: '2026-11-09T12:00:00.000Z', createdAt: '2026-11-09T12:00:00.000Z' },
+    ]).run()
+
+    const pinned = captureWebflowSeoProjectSignals(db, { projectId, capturedAt: cutoff })
+    expect(pinned.gaSearchLanding.coverage).toMatchObject({ state: 'partial', matched: 2, reason: 'provider-window-incomplete' })
+    const result = filterWebflowSeoProjectSignals(pinned, { from: '2026-10-30', to: periodEnd })
+    expect(result.gaSearchLanding).toMatchObject({
+      windows: [{ id: 'complete' }],
+      coverage: { state: 'observed', matched: 1, returned: 1, sourceAt: recordedAt, reason: null },
+    })
   })
 
   it('admits measured citation evidence with the observed model and current mention identity', () => {

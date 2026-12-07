@@ -92,7 +92,7 @@ it('shows the scan diagnostics note to hosted read-only viewers starting with it
   for (const build of ['7.135.0', '7.139.0-rc.1']) {
     expect(availableReleaseNotes(build, viewer)).toEqual([activityAndSeo, scanDiagnostics, overview])
   }
-  for (const build of ['7.139.0', '8.0.0-rc.1']) {
+  for (const build of ['7.139.0', '7.140.0-rc.1']) {
     expect(availableReleaseNotes(build, viewer)).toEqual([
       {
         version: '7.139.0',
@@ -152,4 +152,19 @@ it('excludes future, malformed or inapplicable release highlights', () => {
     expect(availableReleaseNotes(build)).toEqual([])
   }
   expect(availableReleaseNotes('7.118.0', { ...operator, showResourceLinks: false })).toEqual([])
+})
+
+it('shows saved Webflow evidence to readers and limits publishing and CLI guidance to the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.140.0', '8.0.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.140.0')
+    expect(reader?.highlights[0]?.text).toContain('saved Webflow')
+    expect(JSON.stringify(reader)).not.toMatch(/publish|canonry webflow/i)
+  }
+  const writer = availableReleaseNotes('7.140.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('one approved post'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.140.0', operator)[0]?.highlights[0]?.command)
+    .toBe('canonry webflow seo-context <project> --stored-only')
 })

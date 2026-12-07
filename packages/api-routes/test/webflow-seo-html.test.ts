@@ -148,6 +148,24 @@ it('ties absent tags to the complete response and empty tags to their own node',
   ])
 })
 
+it('changes the evidence identity when the robots response header changes with the same HTML', async () => {
+  let robots = 'index'
+  site = await startRecordingSite((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html', 'X-Robots-Tag': robots }).end('<h1>Test article</h1>')
+  })
+  routePublicSite(site.port)
+  const request = { url: origin + '/article', allowedHosts: [publicHost] }
+  const before = await readWebflowPublicHtml(request)
+  robots = 'noindex'
+  const after = await readWebflowPublicHtml(request)
+
+  expect(before.headings[0]!.id).toBe(after.headings[0]!.id)
+  const beforeHeader = before.metadata.find(row => row.kind === 'x-robots-tag')!
+  const afterHeader = after.metadata.find(row => row.kind === 'x-robots-tag')!
+  expect([beforeHeader.value, afterHeader.value]).toEqual(['index', 'noindex'])
+  expect(beforeHeader.id).not.toBe(afterHeader.id)
+})
+
 it('marks a capped HTML response partial and makes no absence findings', async () => {
   site = await startRecordingSite((_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html' }).end('<main><p>Observed prefixed content</p><!--' + 'x'.repeat(1024 * 1024) + '--><h1>Beyond cap</h1></main>')
@@ -183,6 +201,7 @@ it('omits credential-bearing URLs from public annotations without losing ordinar
       '<link rel="canonical" href="https://user:' + secret + '@example.test/path">'
       + '<link rel="alternate" hreflang="en" href="/locale?signature=' + secret + '">'
       + '<img src="/asset?X-Amz-Signature=' + secret + '">'
+      + '<img src="https://[malformed]?sig=' + secret + '">'
       + '<a href="/landing?edition=2">Second edition</a>'
       + '<a href="/draft?preview_nonce=' + secret + '">Preview</a>'
       + '<script type="application/ld+json">{"@type":"Article","author":{"@id":"/authors?token=' + secret + '"}}</script>',
@@ -194,7 +213,10 @@ it('omits credential-bearing URLs from public annotations without losing ordinar
   expect(JSON.stringify(result)).not.toContain(secret)
   expect(result.links[0]).toMatchObject({ authoredUrl: '/landing?edition=2', kind: 'internal' })
   expect(result.schema[0]).toMatchObject({ state: 'truncated', entities: [] })
-  expect(result.images[0]).toMatchObject({ authoredSrc: null, resolvedSrc: null })
+  expect(result.images).toMatchObject([
+    { authoredSrc: null, resolvedSrc: null },
+    { authoredSrc: null, resolvedSrc: null },
+  ])
 })
 
 it('reports the public server’s retry interval without issuing another request', async () => {

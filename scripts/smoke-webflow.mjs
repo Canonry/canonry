@@ -18,7 +18,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createWebflowClient, WebflowApiError } from '../packages/integration-webflow/src/index.js'
 import { createGuardedFetch } from '../packages/api-routes/src/guarded-fetch.js'
-import { apiKeys, createClient, gscSearchData, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots } from '../packages/db/src/index.js'
+import { apiKeys, createClient, gscSearchData, runs, schedules, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots } from '../packages/db/src/index.js'
 import { smokeWebflowDrafts } from './smoke-webflow-drafts.mjs'
 import { smokeWebflowRelease } from './smoke-webflow-release.mjs'
 import { smokeWebflowAssets } from './smoke-webflow-assets.mjs'
@@ -900,6 +900,15 @@ try {
   seedSentimentSmoke(database)
   // Replace the well-known synthetic keys before starting a server that can hold a real credential.
   const db = createClient(database)
+  // The server seeds a live doctor probe every six hours and catches up missed
+  // runs at restart. Exercise doctor explicitly so it cannot race offline replay.
+  const now = new Date().toISOString()
+  for (const projectId of ['simple', 'advanced']) {
+    db.insert(schedules).values({
+      id: 'smoke-doctor-' + projectId, projectId, kind: 'doctor', cronExpr: '0 */6 * * *',
+      enabled: false, createdAt: now, updatedAt: now,
+    }).run()
+  }
   db.delete(apiKeys).run()
   for (const [id, key] of Object.entries(keys)) {
     db.insert(apiKeys).values({

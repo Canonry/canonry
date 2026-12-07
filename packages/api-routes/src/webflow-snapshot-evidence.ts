@@ -24,6 +24,11 @@ const signedQuery = /[?&](?:x-amz-[\w-]+|x-goog-[\w-]+|sig(?:nature)?|key-pair-i
 
 const policyQuery = /[?&]policy=([^&#\s"'<>]*)/gi
 
+export function hasCompleteWebflowHtml(evidence: WebflowPublicHtmlDto | null): evidence is WebflowPublicHtmlDto {
+  const status = evidence?.transport.status
+  return evidence?.transport.coverage === 'complete' && status != null && status >= 200 && status < 300
+}
+
 export function containsCredential(value: string, token: string): boolean {
   let decoded = value
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -63,7 +68,10 @@ function authoredLink(value: string | null, base: string) {
 function text(value: string | null, token: string) {
   if (value === null) return null
   const redacted = redactKnownSecrets(value, [token, encodeURIComponent(token)])
-  return containsCredential(redacted, token) ? '[REDACTED]' : redactLogString(redacted)
+  if (containsCredential(redacted, token)) return '[REDACTED]'
+  const safe = redactLogString(redacted)
+  // The diagnostic length limit can clip its own suffix. A prefix is not exact SEO evidence.
+  return safe.length < redacted.length && redacted.startsWith(safe) ? safe + '[TRUNCATED]' : safe
 }
 
 function projectSchemaFacts(factHashes: WebflowPublicSchemaEntity['factHashes']): Pick<WebflowPublicSchemaEntity, 'factHashes'> {

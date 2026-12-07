@@ -1,16 +1,28 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { runs, siteCrawlPages as pages, siteCrawlSnapshots as scans } from '@canonry/canonry-db'
 import type { FastifyInstance } from 'fastify'
 import { visibleCrawlFilters } from './technical-aeo.js'
 
-/** Read the exact URL only from the latest crawl's published attempt. */
+/** Follow Agent Readiness's current crawl selection policy. */
+export function webflowCrawlOrder() {
+  return [
+    desc(sql`substr(${scans.createdAt}, 1, 10)`),
+    desc(scans.complete),
+    desc(sql`case when ${scans.complete} then ${scans.createdAt} end`),
+    desc(scans.pagesFetched),
+    desc(scans.createdAt),
+    desc(scans.runId),
+  ]
+}
+
+/** Read the exact URL only from the selected crawl's published attempt. */
 export function webflowCrawlEvidence(db: FastifyInstance['db'], projectId: string, url: string) {
   const scan = db.select({
     runId: scans.runId, attemptId: scans.attemptId, complete: scans.complete, recordedAt: scans.createdAt,
     effectiveOptions: scans.effectiveOptions, detailsAvailable: scans.detailsAvailable,
   }).from(scans).innerJoin(runs, eq(runs.id, scans.runId))
     .where(and(...visibleCrawlFilters(projectId)))
-    .orderBy(desc(scans.createdAt), desc(scans.id)).limit(1).get()
+    .orderBy(...webflowCrawlOrder()).limit(1).get()
   if (!scan?.attemptId || !scan.detailsAvailable) return null
   const row = db.select({
     fetchedAt: pages.fetchedAt, url: pages.url, fetchState: pages.fetchState, httpStatus: pages.httpStatus, finalUrl: pages.finalUrl,

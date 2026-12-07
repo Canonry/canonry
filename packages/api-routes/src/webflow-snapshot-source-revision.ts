@@ -1,9 +1,10 @@
-import { shiftIsoCalendarDate } from '@canonry/canonry-contracts'
+import { RunKinds, SeoRunStatuses, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import {
   aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, gaAcquisitionDaily,
-  gaLeadEventsDaily, gaSearchLandingWindows, gaSyncCoverage, gscDailyTotals, gscSearchData, type DatabaseClient,
+  gaLeadEventsDaily, gaSearchLandingWindows, gaSyncCoverage, gscDailyTotals, gscSearchData, runs, seoJobs, type DatabaseClient,
 } from '@canonry/canonry-db'
-import { and, count, eq, gte, lte, max, sum } from 'drizzle-orm'
+import { and, asc, count, eq, gte, inArray, lte, max, sum } from 'drizzle-orm'
+import { notProbeRun } from './helpers.js'
 import { webflowRevision } from './webflow-evidence.js'
 
 /** Canonry's GSC and GA ingestion replaces rows with new ingest timestamps. */
@@ -30,11 +31,18 @@ export function webflowSnapshotSourceRevision(db: DatabaseClient, projectId: str
   const domains = db.select({ rows: count(), latest: max(backlinkDomains.createdAt), hosts: sum(backlinkDomains.numHosts) })
     .from(backlinkDomains).where(eq(backlinkDomains.projectId, projectId)).get()
   const firstHour = from + 'T00:00:00.000Z'
+  // Reconciliation can expose a finished job without moving its completion time.
+  const rankings = db.select({ id: seoJobs.id, status: seoJobs.status }).from(seoJobs)
+    .innerJoin(runs, and(eq(seoJobs.runId, runs.id), eq(seoJobs.projectId, runs.projectId)))
+    .where(and(eq(seoJobs.projectId, projectId), eq(runs.kind, RunKinds['seo-sync']), notProbeRun(),
+      inArray(seoJobs.status, [SeoRunStatuses.completed, SeoRunStatuses.partial]),
+      gte(seoJobs.finishedAt, firstHour), lte(seoJobs.finishedAt, capturedAt)))
+    .orderBy(asc(seoJobs.id)).all()
   const crawlers = db.select({ rows: count(), latest: max(crawlerEventsHourly.updatedAt), hits: sum(crawlerEventsHourly.hits) })
     .from(crawlerEventsHourly).where(and(eq(crawlerEventsHourly.projectId, projectId),
       gte(crawlerEventsHourly.tsHour, firstHour), lte(crawlerEventsHourly.tsHour, capturedAt))).get()
   const referrals = db.select({ rows: count(), latest: max(aiReferralEventsHourly.updatedAt), hits: sum(aiReferralEventsHourly.sessionsOrHits) })
     .from(aiReferralEventsHourly).where(and(eq(aiReferralEventsHourly.projectId, projectId),
       gte(aiReferralEventsHourly.tsHour, firstHour), lte(aiReferralEventsHourly.tsHour, capturedAt))).get()
-  return webflowRevision([search, property, sessions, outcomes, landingWindows, coverage, summaries, domains, crawlers, referrals])
+  return webflowRevision([search, property, sessions, outcomes, landingWindows, coverage, summaries, domains, rankings, crawlers, referrals])
 }

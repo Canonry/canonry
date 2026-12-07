@@ -114,7 +114,7 @@ const knownPageNodeSchema = z.discriminatedUnion('type', [
   pageNodeBaseSchema.extend({
     type: z.literal('component-instance'),
     componentId: id,
-    propertyOverrides: z.array(componentOverrideSchema),
+    propertyOverrides: z.array(componentOverrideSchema.extend({ label: z.string().default('') })),
   }),
   pageNodeBaseSchema.extend({ type: z.literal('html-embed'), html: z.string().nullable() }),
   pageNodeBaseSchema.extend({ type: z.literal('text-input'), placeholder: nullableString }),

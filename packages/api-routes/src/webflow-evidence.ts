@@ -72,6 +72,12 @@ export function webflowContext(site: WebflowSite, localeId?: string, host?: stri
 }
 
 type Context = ReturnType<typeof webflowContext>
+
+export function webflowMatchesLocale(actual: string | null | undefined, selected: string | null, isSecondary: boolean) {
+  if (actual == null || selected === null) return !isSecondary
+  return actual === selected
+}
+
 interface WebflowAddress { url: string | null; urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded' }
 
 function segment(value: string) {
@@ -136,12 +142,14 @@ interface ReferenceEvidence {
 /** Follow only schema-backed edges to collections already verified as members of this site. */
 export async function readWebflowReferences(
   client: WebflowClient, collections: WebflowCollection[], collection: WebflowCollection, item: WebflowItem, source: 'staged' | 'live',
+  context?: Pick<Context, 'cmsLocaleId' | 'isSecondary'>,
 ): Promise<ReferenceEvidence[]> {
   const allowed = new Map(collections.map(c => [c.id, c]))
   const seen = new Set([JSON.stringify([collection.id, item.id])])
   const cache = new Map<string, WebflowItem>()
   const rows: ReferenceEvidence[] = []
-  const locale = item.cmsLocaleId ?? undefined
+  const locale = context?.cmsLocaleId ?? item.cmsLocaleId ?? null
+  const isSecondary = context?.isSecondary ?? locale !== null
   const read = source === 'live' ? client.getLiveItem : client.getItem
   async function visit(schema: WebflowCollection, record: WebflowItem, path: string[]) {
     for (const field of schema.fields) {
@@ -171,8 +179,8 @@ export async function readWebflowReferences(
           continue
         }
         try {
-          const related = cache.get(key) ?? await read(target, id, locale)
-          if (related.id !== id || (locale && related.cmsLocaleId !== locale)) continue
+          const related = cache.get(key) ?? await read(target, id, locale ?? undefined)
+          if (related.id !== id || !webflowMatchesLocale(related.cmsLocaleId, locale, isSecondary)) continue
           cache.set(key, related)
           row.name = related.fieldData.name
           row.slug = related.fieldData.slug
@@ -181,7 +189,7 @@ export async function readWebflowReferences(
           await visit(next, related, row.path)
           seen.delete(key)
         } catch (error) {
-          if (!(error instanceof WebflowApiError)) throw error
+          if (!(error instanceof WebflowApiError) || error.kind === 'rate_limited') throw error
           row.coverage = error.kind === 'scope' ? 'scope' : 'unavailable'
         }
       }

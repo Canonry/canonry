@@ -180,10 +180,12 @@ export class WebflowSnapshotRepository {
     return this.db.select().from(webflowSnapshotRuns).where(and(accessFilter(access), eq(webflowSnapshotRuns.id, id))).get()
   }
 
-  latest(scope: WebflowSnapshotScope, status?: RunStatus) {
+  latest(scope: WebflowSnapshotScope, status?: RunStatus, { includeAllLocales = false } = {}) {
+    const allLocales = isNull(webflowSnapshotRuns.localeId)
+    const selectedLocale = scope.localeId === null ? allLocales : eq(webflowSnapshotRuns.localeId, scope.localeId)
     return this.db.select().from(webflowSnapshotRuns).where(and(
       accessFilter(scope),
-      scope.localeId === null ? isNull(webflowSnapshotRuns.localeId) : eq(webflowSnapshotRuns.localeId, scope.localeId),
+      includeAllLocales && scope.localeId !== null ? or(selectedLocale, allLocales) : selectedLocale,
       scope.host === null ? undefined : or(eq(webflowSnapshotRuns.host, scope.host), eq(webflowSnapshotRuns.resolvedHost, scope.host)),
       status === undefined ? undefined : eq(webflowSnapshotRuns.status, status),
     )).orderBy(desc(webflowSnapshotRuns.startedAt), desc(webflowSnapshotRuns.id)).get()

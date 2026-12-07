@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createClient, migrate, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
+import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { webflowCrawlEvidence } from '../src/webflow-seo-crawl.js'
+import { captureWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 
 describe('Webflow stored page evidence', () => {
   it('joins the exact published attempt, host and project, ignoring probes and failed scans without reusing superseded scans', () => {
@@ -42,5 +44,48 @@ describe('Webflow stored page evidence', () => {
     }
     expect(webflowCrawlEvidence(db, 'one', url)).toBeNull()
     expect(webflowCrawlEvidence(db, 'one', url + '/missing')).toBeNull()
+  })
+
+  it('prefers complete crawls within a UTC day, then the partial crawl with the largest sample', () => {
+    const db = createClient(':memory:')
+    migrate(db)
+    try {
+      const projectId = 'one'
+      const url = 'https://www.example.test/guide'
+      const createdAt = '2026-01-01T08:00:00.000Z'
+      db.insert(projects).values({
+        id: projectId, name: projectId, canonicalDomain: 'example.test', displayName: projectId,
+        country: 'US', language: 'en', createdAt, updatedAt: createdAt,
+      }).run()
+      const scans = [
+        ['complete', '2026-01-01T09:00:00.000Z', true, 20, 200],
+        ['same-day-partial', '2026-01-01T10:00:00.000Z', false, 40, 403],
+        ['broad-partial', '2026-01-02T09:00:00.000Z', false, 30, 200],
+        ['narrow-partial', '2026-01-02T10:00:00.000Z', false, 2, 404],
+      ] as const
+      for (const [id, at, complete, pagesFetched, httpStatus] of scans) {
+        db.insert(runs).values({
+          id, projectId, kind: RunKinds['site-audit'], status: complete ? RunStatuses.completed : RunStatuses.partial,
+          trigger: RunTriggers.manual, createdAt: at, finishedAt: at,
+        }).run()
+        db.insert(siteCrawlAttempts).values({
+          id, projectId, runId: id, attemptNumber: 1, createdAt: at, updatedAt: at,
+        }).run()
+        db.insert(siteCrawlSnapshots).values({
+          id, projectId, runId: id, attemptId: id, rootUrl: 'https://www.example.test/', complete, pagesFetched,
+          detailsAvailable: true, createdAt: at, updatedAt: at,
+        }).run()
+        db.insert(siteCrawlPages).values({
+          id, projectId, runId: id, attemptId: id, nodeKey: 'guide', url, path: '/guide', parentPath: '/',
+          fetchState: 'html', httpStatus, createdAt: at, updatedAt: at,
+        }).run()
+      }
+      const capturedOn = (capturedAt: string) => captureWebflowSeoSignals(db, { projectId, capturedAt, urls: [url] })[url]!.crawl
+      expect(capturedOn('2026-01-01T12:00:00.000Z')).toMatchObject({ runId: 'complete', page: { httpStatus: 200 } })
+      expect(capturedOn('2026-01-02T12:00:00.000Z')).toMatchObject({ runId: 'broad-partial', page: { httpStatus: 200 } })
+      expect(webflowCrawlEvidence(db, projectId, url)).toMatchObject({ runId: 'broad-partial', httpStatus: 200 })
+    } finally {
+      db.$client.close()
+    }
   })
 })

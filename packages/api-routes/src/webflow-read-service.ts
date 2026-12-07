@@ -41,7 +41,7 @@ import {
   type WebflowPage,
   type WebflowPageContentNode,
 } from '@canonry/canonry-integration-webflow'
-import { readWebflowReferences, webflowContext, webflowIdentity, webflowRevision, webflowUrl, webflowWindow } from './webflow-evidence.js'
+import { readWebflowReferences, webflowContext, webflowIdentity, webflowMatchesLocale, webflowRevision, webflowUrl, webflowWindow } from './webflow-evidence.js'
 
 const MAX_COLLECTIONS = 50
 const MAX_LOCALES = 10
@@ -220,9 +220,10 @@ export async function createWebflowReadService(
     const template = pages.filter(page => page.collectionId === collectionId && !page.isBranch
       && (context.localeId === null || page.localeId == null || page.localeId === context.localeId))
     const matchingTemplate = template.length === 1 ? template[0] : undefined
+    const changedSincePublish = item.lastPublished !== null && Date.parse(item.lastUpdated) > Date.parse(item.lastPublished)
     const address = item.isArchived
       ? { url: null, urlState: 'excluded' as const }
-      : source === 'staged' && (item.isDraft || item.lastPublished === null)
+      : source === 'staged' && (item.isDraft || item.lastPublished === null || changedSincePublish)
         ? { url: null, urlState: 'unpublished' as const }
         : webflowUrl(context, matchingTemplate, pages, item.fieldData.slug)
     const cmsLocaleId = item.cmsLocaleId ?? context.cmsLocaleId
@@ -231,14 +232,9 @@ export async function createWebflowReadService(
       collectionId, cmsLocaleId, source, reference: referenceValue(detail, item),
       name: item.fieldData.name, slug: item.fieldData.slug, isDraft: item.isDraft ?? null, isArchived: item.isArchived ?? null,
       lastUpdated: item.lastUpdated, lastPublished: item.lastPublished,
-      changedSincePublish: item.lastPublished !== null && Date.parse(item.lastUpdated) > Date.parse(item.lastPublished),
+      changedSincePublish,
       ...address,
     }
-  }
-
-  function matchesLocale(actual: string | null | undefined, selected: string | null, context: Context) {
-    if (actual == null) return !context.isSecondary
-    return selected === null ? !context.isSecondary : actual === selected
   }
 
   function requireLocaleId(context: Context, id: string | null, resource: string, warnings: WebflowReadWarning[]) {
@@ -250,7 +246,7 @@ export async function createWebflowReadService(
   async function loadPages(context: Context, warnings: WebflowReadWarning[]) {
     if (!requireLocaleId(context, context.localeId, 'pages', warnings)) return []
     const pages = await listProviderRows(() => client.listPages({ localeId: context.secondaryLocaleId }), 'pages', warnings)
-    const selected = pages.filter(page => matchesLocale(page.localeId, context.localeId, context)
+    const selected = pages.filter(page => webflowMatchesLocale(page.localeId, context.localeId, context.isSecondary)
       && (page.siteId == null || page.siteId.toLowerCase() === siteId.toLowerCase()))
     if (selected.length !== pages.length) warnings.push({
       code: 'incompleteSource', resource: 'pages', detail: 'Webflow returned pages outside the selected site or locale.',
@@ -299,7 +295,7 @@ export async function createWebflowReadService(
         const list = state === 'staged' ? client.listItems : client.listLiveItems
         const entries = await listProviderRows(() => list(collection.id, { cmsLocaleId: context.cmsLocaleId ?? undefined }),
           `${state}-items:${collection.id}`, localWarnings)
-        const selected = entries.filter(item => matchesLocale(item.cmsLocaleId, context.cmsLocaleId, context))
+        const selected = entries.filter(item => webflowMatchesLocale(item.cmsLocaleId, context.cmsLocaleId, context.isSecondary))
         if (selected.length !== entries.length) localWarnings.push({
           code: 'incompleteSource', resource: `${state}-items:${collection.id}`,
           detail: 'Webflow returned items outside the selected locale.',
@@ -328,7 +324,11 @@ export async function createWebflowReadService(
   async function loadAssetRows(context: Context, warnings: WebflowReadWarning[]): Promise<WebflowAssetRow[]> {
     if (!requireLocaleId(context, context.localeId, 'assets', warnings)) return []
     const records = await listProviderRows(() => client.listAssets({ localeId: context.secondaryLocaleId }), 'assets', warnings)
-    return sortRows(records.map(asset => ({
+    const selected = records.filter(asset => asset.siteId == null || asset.siteId.toLowerCase() === siteId.toLowerCase())
+    if (selected.length !== records.length) warnings.push({
+      code: 'incompleteSource', resource: 'assets', detail: 'Webflow returned assets outside the selected site.',
+    })
+    return sortRows(selected.map(asset => ({
       id: asset.id, identity: identity('asset', asset.id, context.localeId), fileName: asset.originalFileName,
       hostedUrl: evidenceImageUrl(asset.hostedUrl) ?? '', altText: asset.altText ?? null,
       size: asset.size ?? null, uploadedAt: asset.createdOn ?? null,
@@ -351,13 +351,15 @@ export async function createWebflowReadService(
         const list = source === 'live' ? client.listLiveItems : client.listItems
         const result = await list(collectionId, { cmsLocaleId: context.cmsLocaleId ?? undefined })
         const match = result.rows.find(item =>
-          matchesLocale(item.cmsLocaleId, context.cmsLocaleId, context)
+          webflowMatchesLocale(item.cmsLocaleId, context.cmsLocaleId, context.isSecondary)
           && identity(`cms:${collectionId}`, item.id, item.cmsLocaleId ?? context.cmsLocaleId) === itemId)
         if (!match) return { state: result.truncated ? 'unavailable' : 'missing', item: null }
         resolvedId = match.id
       }
       const item = await read(collectionId, resolvedId, context.cmsLocaleId ?? undefined)
-      if (item.id !== resolvedId || !matchesLocale(item.cmsLocaleId, context.cmsLocaleId, context)) return { state: 'unavailable', item: null }
+      if (item.id !== resolvedId || !webflowMatchesLocale(item.cmsLocaleId, context.cmsLocaleId, context.isSecondary)) {
+        return { state: 'unavailable', item: null }
+      }
       return { state: 'available', item }
     } catch (error) {
       if (!contributesToWarning(error)) throw error
@@ -405,9 +407,11 @@ export async function createWebflowReadService(
     const windows = await mapWithConcurrency(contexts, 2, async locale => {
       const localWarnings: WebflowReadWarning[] = []
       const pages = await loadPages(locale, localWarnings)
-      const staticUrls: WebflowInventoryUrlRow[] = pages.flatMap(page => {
-        const row = pageRow(page, pages, locale)
-        if (query.collection !== undefined || row.publication !== 'reported_published' || row.urlState !== 'candidate' || row.url === null) return []
+      const publishedPages = query.collection === undefined
+        ? pages.map(page => pageRow(page, pages, locale)).filter(row => row.publication === 'reported_published')
+        : []
+      const staticUrls: WebflowInventoryUrlRow[] = publishedPages.flatMap(row => {
+        if (row.urlState !== 'candidate' || row.url === null) return []
         return [{
           id: row.id, identity: row.identity, url: row.url, urlState: 'candidate', title: row.title,
           localeId: row.localeId, cmsLocaleId: null, collectionId: null, kind: 'page',
@@ -422,6 +426,9 @@ export async function createWebflowReadService(
           localeId: locale.localeId, cmsLocaleId: row.cmsLocaleId, collectionId: row.collectionId,
           publication: 'live_api', lastPublished: row.lastPublished,
         }]
+      })
+      if (locale.host && (publishedPages.some(row => row.urlState === 'unresolved') || items.some(row => row.urlState === 'unresolved'))) localWarnings.push({
+        code: 'incompleteSource', resource: 'urls', detail: 'Some published Webflow content has no resolvable public path.',
       })
       return { rows: [...staticUrls, ...cmsUrls], localWarnings }
     })
@@ -487,6 +494,7 @@ export async function createWebflowReadService(
 
       try {
         const content = await client.getPageContent(page.id, { localeId: context.secondaryLocaleId })
+        if (page.branchId !== undefined && page.branchId !== content.branchId) throw new WebflowApiError('upstream')
         if (content.truncated) warnings.push({ code: 'incompleteSource', resource: 'dom', detail: 'The provider DOM exceeded the read limit.' })
         if (content.nodes.some(node => node.type === 'unknown')) warnings.push({
           code: 'incompleteSource', resource: 'dom', detail: 'Unknown Webflow node types are present. Their identity and attributes are available.',
@@ -528,7 +536,7 @@ export async function createWebflowReadService(
           return null
         }
         const references = detail && query.include === 'references'
-          ? await readWebflowReferences(client, referencesCatalog, detail, version.item, source) : []
+          ? await readWebflowReferences(client, referencesCatalog, detail, version.item, source, context) : []
         if (references.some(reference => reference.coverage !== 'complete')) warnings.push({
           code: references.some(reference => reference.coverage === 'scope') ? 'missingScope' : 'incompleteSource',
           resource: 'references', detail: 'Some reference targets could not be resolved.',

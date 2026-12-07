@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import { RunStatuses, type WebflowSnapshotObservationDto } from '@canonry/canonry-contracts'
-import { backlinkDomains, backlinkSummaries, createClient, migrate, projects, WebflowSnapshotRepository } from '@canonry/canonry-db'
+import { emptySeoResults, RunStatuses, SeoAdapterOutcomes, SeoCapabilities, SeoProviders, SeoRunStatuses, type SeoTarget, type WebflowSnapshotObservationDto } from '@canonry/canonry-contracts'
+import { backlinkDomains, backlinkSummaries, createClient, migrate, projects, SeoRepository, seoTasks, WebflowSnapshotRepository } from '@canonry/canonry-db'
 import { extractWebflowHtml } from '../src/webflow-seo-extract.js'
+import { captureWebflowSeoSignals } from '../src/webflow-seo-signals.js'
+import { seedSeoEvidence, seoProfileFixture } from './seo-fixture.js'
 import { diffWebflowSnapshots } from '../src/webflow-snapshot-changes.js'
 import { readWebflowSeoContext } from '../src/webflow-snapshot-reads.js'
 import { webflowSnapshotSourceRevision } from '../src/webflow-snapshot-source-revision.js'
@@ -87,6 +89,26 @@ test('a partial sync never displaces the most recent completed snapshot', () => 
   expect(repo.latest(scope)).toMatchObject({ id: partial.run.id, status: RunStatuses.partial })
 })
 
+test('locale context uses the newest covering snapshot and still reports a later partial attempt', () => {
+  const repo = repository()
+  const en = { ...scope, localeId: 'en' }
+  const old = repo.claim({ scope: en, now: time })
+  repo.checkpoint(old, { sourceRevision: 'old', nextCursor: null, catalogComplete: true, total: 1,
+    observations: [observation('old-en')], now: time })
+  const all = repo.claim({ scope, now: later })
+  repo.checkpoint(all, { sourceRevision: 'all', nextCursor: null, catalogComplete: true, total: 2,
+    observations: [observation('fresh-en'), { ...observation('fresh-fr', 'fr-product'), localeId: 'fr' }], now: later })
+  const after = '2026-12-07T18:05:00.000Z'
+  const attempt = repo.claim({ scope, now: after })
+  repo.checkpoint(attempt, { sourceRevision: 'partial', nextCursor: null, catalogComplete: false, total: 0,
+    observations: [], now: after })
+
+  const result = readWebflowSeoContext(repo, en, 'webflow-test', { localeId: 'en' })
+  expect(result.snapshot?.id).toBe(all.run.id)
+  expect(result.latestAttempt?.id).toBe(attempt.run.id)
+  expect(result.rows.map(row => row.id)).toEqual(['fresh-en'])
+})
+
 test('changes preserve evidence IDs, recognize a slug edit and require full coverage for removal', () => {
   const before = [observation('old'), observation('removed', 'locale-en-discontinued')]
   const after = [observation('new', 'locale-en-product', 'https://www.example.test/en/new-product')]
@@ -160,6 +182,20 @@ test('a published headline appearing or disappearing changes structured data eve
         oldEvidenceIds: [oldRow.publicEvidence.schema[0]!.id], newEvidenceIds: [newRow.publicEvidence.schema[0]!.id] }] }),
     ])
   }
+})
+
+test('changes do not report error-page HTML as edits to successfully delivered content', () => {
+  const healthy = schemaObservation('Published headline', 'healthy')
+  const outage = schemaObservation('Temporary outage', 'outage')
+  outage.publicEvidence.transport.status = 503
+  expect(diffWebflowSnapshots([healthy], [outage], true)).toEqual([])
+  expect(diffWebflowSnapshots([outage], [healthy], true)).toEqual([])
+
+  const missing = schemaObservation('Page not found', 'missing')
+  missing.publicEvidence.transport.status = 404
+  expect(diffWebflowSnapshots([healthy], [missing], true)).toEqual([
+    expect.objectContaining({ oldObservationId: 'healthy', newObservationId: 'missing', publicationChanged: true, fields: [] }),
+  ])
 })
 
 test('legacy snapshots with unknown fact values still report observed graph structure changes', () => {
@@ -245,13 +281,48 @@ test('pins in-place backlink updates even with unchanged row counts and timestam
   expect(revision()).not.toEqual(revised)
 })
 
-test('redacted titles cannot make unrelated public pages look duplicated', () => {
+test('operator reconciliation invalidates pinned ranking inputs even when completion times did not change', () => {
+  const db = testDatabase()
+  const capability = SeoCapabilities['ranked-keywords']
+  const target: SeoTarget = { kind: 'host', value: scope.host, includeSubdomains: false }
+  seedSeoEvidence(db, {
+    id: 'ranking', projectId: scope.projectId, profileId: 'ranking-profile',
+    profile: { ...seoProfileFixture, capabilities: [capability], targets: [target] },
+    createdAt: time, finishedAt: time, status: SeoRunStatuses['reconciliation-required'],
+    tasks: [{
+      request: { capability, target, keywords: [], locationCode: 2840, languageCode: 'en', limit: 1, tag: 'ranking' },
+      results: { ...emptySeoResults(), rankedKeywords: [{
+        target, keyword: 'product', url: counted, rankOrganic: 3, rankAbsolute: 4, searchVolume: null, estimatedTraffic: null,
+        cpcUsd: null, keywordDifficulty: null, serpFeatures: [], provenance: {
+          provider: SeoProviders.dataforseo, dataset: 'google-labs-ranked-keywords', engine: 'google', locationCode: 2840,
+          languageCode: 'en', device: 'unspecified', collectedAt: time, sourceUpdatedAt: null,
+        },
+      }] },
+    }],
+  })
+  db.update(seoTasks).set({ collectionOutcome: SeoAdapterOutcomes.completed }).run()
+  const revision = () => webflowSnapshotSourceRevision(db, scope.projectId, later)
+  const rankings = () => captureWebflowSeoSignals(db, { projectId: scope.projectId, capturedAt: later, urls: [counted] })[counted]!.rankings.rows
+  const before = revision()
+  expect(rankings()).toEqual([])
+
+  new SeoRepository(db).reconcile('ranking-task-0', {
+    actualCostMicros: 100, remoteTaskId: 'upstream', outcome: SeoAdapterOutcomes.completed, note: 'Verified provider receipt',
+  })
+
+  expect(rankings()).toEqual([expect.objectContaining({ observedAt: time, result: expect.objectContaining({ rankOrganic: 3 }) })])
+  expect(revision()).not.toBe(before)
+})
+
+test.each(['redacted', 'truncated'])('%s titles cannot make unrelated public pages look duplicated', mode => {
   const repo = repository()
   const claim = repo.claim({ scope, now: time })
   const observations = ['first', 'second'].map(identity => {
     const row = schemaObservation('title', identity)
-    row.publicEvidence.metadata.push({ id: identity, location: null, kind: 'title', name: null, value: '[REDACTED]', resolvedUrl: null })
-    return { ...row, identity, authoredUrl: counted + '/' + identity }
+    const value = mode === 'redacted' ? 'private-token' : 'x'.repeat(4200) + identity
+    row.publicEvidence.metadata.push({ id: identity, location: null, kind: 'title', name: null, value, resolvedUrl: null })
+    const authoredUrl = counted + '/' + identity
+    return { ...row, identity, authoredUrl, publicEvidence: projectWebflowPublicEvidence(row.publicEvidence, authoredUrl, 'private-token') }
   })
   repo.checkpoint(claim, { observations, sourceRevision: 'r1', total: 2, nextCursor: null, catalogComplete: true, now: later })
   const result = readWebflowSeoContext(repo, scope, 'webflow-test', { include: ['metadata'] })

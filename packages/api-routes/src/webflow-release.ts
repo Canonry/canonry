@@ -11,6 +11,7 @@ import {
 import { WebflowApiError, type WebflowClient, type WebflowItem } from '@canonry/canonry-integration-webflow'
 import { webflowRevision } from './webflow-evidence.js'
 import { extractWebflowHtml } from './webflow-seo-extract.js'
+import { robotsDirectives } from './webflow-seo-findings.js'
 
 type PublicObservation = NonNullable<WebflowPublishItemDto['public']>
 
@@ -113,7 +114,7 @@ function observePublic(
   const bodyMatches = body ? contains(prose, body) && (contains(body, previousBody) || !contains(prose, previousBody)) : null
   const robots = metadata.flatMap(({ kind, name, value }) => (kind === 'robots' || kind === 'x-robots-tag') && value
     ? [{ name, value }] : [])
-  const directives = robots.flatMap(({ value }) => value.toLowerCase().split(/[\s,:]+/u))
+  const directives = robotsDirectives(metadata).filter(entry => entry.crawler === null).map(entry => entry.visibility)
   return {
     attempts, title: observedTitle, titleMatches, bodyMatches,
     bodyMarker: body ? webflowRevision(body) : null,
@@ -124,8 +125,7 @@ function observePublic(
       return url ? [url.url] : []
     }),
     headings: headings.map(({ level, text }) => ({ level, text })),
-    robots, indexDirective: directives.includes('noindex') || directives.includes('none') ? 'noindex'
-      : directives.includes('index') || directives.includes('all') ? 'index' : 'unspecified',
+    robots, indexDirective: directives.includes('noindex') ? 'noindex' : directives.includes('index') ? 'index' : 'unspecified',
     crawlability: 'unverified', indexing: 'unverified',
     schema: schema.map(block => ({
       state: block.state, types: [...new Set(block.entities.flatMap(entity => entity.types))],
