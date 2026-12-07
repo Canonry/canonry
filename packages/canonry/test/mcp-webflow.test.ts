@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
 
+const preview = { status: 'ready', projectName: 'shop', templateBinding: 'unverified' }
+const applied = { ...preview, status: 'applied' }
 const disconnected = { status: 'not_connected', connected: false, projectName: 'shop' }
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -15,6 +17,9 @@ async function connect(scope: 'all' | 'read-only' | 'stored-only') {
   vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init)
     requests.push(request)
+    if (new URL(request.url).pathname.endsWith('/webflow/onboard')) {
+      return Response.json(request.method === 'POST' ? applied : preview)
+    }
     return request.method === 'DELETE'
       ? new Response(null, { status: 204 })
       : Response.json(disconnected)
@@ -45,10 +50,29 @@ it('loads credential-free Webflow reads and disconnect through the public API', 
   ])
 })
 
+it('uses GET for a Webflow plan and POST with explicit apply for a mapping write', async () => {
+  const { client, requests } = await connect('all')
+  const args = { project: 'shop', collection: 'posts', map: [
+    { field: 'body', slug: 'main-body' }, { field: 'seoTitle', slug: 'meta-title' },
+  ] }
+  expect((await client.callTool({ name: 'canonry_webflow_onboard', arguments: args })).structuredContent).toEqual(preview)
+  expect((await client.callTool({ name: 'canonry_webflow_onboard_apply', arguments: args })).structuredContent).toEqual(applied)
+  expect(requests).toHaveLength(2)
+  expect(requests[0]?.method).toBe('GET')
+  const planUrl = new URL(requests[0]!.url)
+  expect(planUrl.pathname).toBe('/canonry/api/v1/projects/shop/webflow/onboard')
+  expect(planUrl.searchParams.get('collection')).toBe('posts')
+  expect(planUrl.searchParams.getAll('map')).toEqual(['body=main-body', 'seoTitle=meta-title'])
+  expect(requests[1]?.method).toBe('POST')
+  expect(await requests[1]?.json()).toEqual({ apply: true, collection: 'posts', map: args.map })
+})
+
 it('refuses Webflow disconnect in read-only MCP without an API call', async () => {
   const { client, requests } = await connect('read-only')
   await expect(client.callTool({ name: 'canonry_webflow_disconnect', arguments: { project: 'shop' } }))
     .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_disconnect not found' })
+  await expect(client.callTool({ name: 'canonry_webflow_onboard_apply', arguments: { project: 'shop' } }))
+    .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_onboard_apply not found' })
   expect(requests).toEqual([])
 })
 
@@ -56,5 +80,7 @@ it('refuses live Webflow status in stored-only MCP without an API call', async (
   const { client, requests } = await connect('stored-only')
   await expect(client.callTool({ name: 'canonry_webflow_status', arguments: { project: 'shop' } }))
     .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_status not found' })
+  await expect(client.callTool({ name: 'canonry_webflow_onboard', arguments: { project: 'shop' } }))
+    .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_onboard not found' })
   expect(requests).toEqual([])
 })

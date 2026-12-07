@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { invokeCli } from './cli-test-utils.js'
 
-const connectWebflow = vi.hoisted(() => vi.fn())
+const { connectWebflow, previewWebflowOnboarding, applyWebflowOnboarding } = vi.hoisted(() => ({
+  connectWebflow: vi.fn(),
+  previewWebflowOnboarding: vi.fn(),
+  applyWebflowOnboarding: vi.fn(),
+}))
 vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ connectWebflow }),
+  createApiClient: () => ({ connectWebflow, previewWebflowOnboarding, applyWebflowOnboarding }),
 }))
 
 const SITE_ID = '0123456789abcdef01234567'
@@ -13,6 +17,8 @@ const CONNECT_ARGS = ['webflow', 'connect', 'shop', '--site-id', SITE_ID, '--for
 afterEach(() => {
   vi.unstubAllEnvs()
   connectWebflow.mockReset()
+  previewWebflowOnboarding.mockReset()
+  applyWebflowOnboarding.mockReset()
 })
 
 describe('Webflow CLI credential input', () => {
@@ -42,4 +48,22 @@ describe('Webflow CLI credential input', () => {
     expect(result.stderr).toContain('--token-env')
     expect(connectWebflow).not.toHaveBeenCalled()
   })
+})
+
+
+it.each([false, true])('uses the %s apply choice and preserves repeated field overrides', async (apply) => {
+  const receipt = { status: apply ? 'applied' : 'ready', projectName: 'shop', templateBinding: 'unverified' }
+  const selected = apply ? applyWebflowOnboarding : previewWebflowOnboarding
+  const unselected = apply ? previewWebflowOnboarding : applyWebflowOnboarding
+  selected.mockResolvedValue(receipt)
+  const result = await invokeCli([
+    'webflow', 'onboard', 'shop', '--collection', 'blog', '--map', 'body=post-copy', '--map', 'seoTitle=meta-title',
+    '--structured-data', '--format', 'json', ...(apply ? ['--apply'] : []),
+  ])
+  expect(result.exitCode).toBeUndefined()
+  expect(selected).toHaveBeenCalledExactlyOnceWith('shop', {
+    collection: 'blog', map: [{ field: 'body', slug: 'post-copy' }, { field: 'seoTitle', slug: 'meta-title' }], structuredData: true,
+  })
+  expect(unselected).not.toHaveBeenCalled()
+  expect(JSON.parse(result.stdout)).toEqual(receipt)
 })

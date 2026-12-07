@@ -1179,6 +1179,16 @@ cnry webflow disconnect <project>           # canonry_webflow_disconnect
 
 Choose one connect command. The piped example uses a local secret manager. Connect verifies access before saving the token in the server's configuration file. Check the returned site, domain candidates and locales before choosing a public URL. Write permissions stay unverified until an operation uses them successfully. A site can be connected before it has a public domain or a mapped collection. Disconnect removes the local credential for that project. Revoke a compromised token in Webflow too.
 
+Preview the selected collection and its field inventory before applying a mapping.
+
+```bash
+cnry webflow onboard mysite --collection posts --format json
+cnry webflow onboard mysite --collection posts --map body=article-copy --map seoTitle=search-title --format json
+cnry webflow onboard mysite --collection posts --map body=article-copy --map seoTitle=search-title --apply --format json
+```
+
+Repeat `--map <field>=<slug>` for each override. Use `--structured-data` to include that optional field. Preview shows ambiguous or missing fields. Apply can add the Canonry reference and requested structured data field, and saves the confirmed mapping. Template binding stays unverified. In MCP, use `canonry_webflow_onboard` for preview and `canonry_webflow_onboard_apply` for approved changes.
+
 ## WordPress Integration
 
 ```bash

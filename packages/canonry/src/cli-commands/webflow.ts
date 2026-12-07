@@ -1,11 +1,13 @@
+import { OperationAccesses, parseWebflowFieldOverride, webflowOnboardOptionsSchema } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
+import { getBoolean, getString, getStringArray, multiStringOption, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 import { readStdinLine } from '../cli-input.js'
 
 const tokenSources = '--token-stdin or --token-env <VAR>'
 const connectUsage = 'canonry webflow connect <project> --site-id <id> (--token-stdin | --token-env <VAR>) [--format json]'
 const statusUsage = 'canonry webflow status <project> [--format json]'
+const onboardUsage = 'canonry webflow onboard <project> [--collection <id|slug>] [--map <field>=<slug> ...] [--structured-data] [--apply] [--format json]'
 const disconnectUsage = 'canonry webflow disconnect <project> [--format json]'
 
 function webflowProject(input: CliCommandInput, command: string, usage: string): string {
@@ -59,6 +61,27 @@ export const WEBFLOW_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['webflow', 'onboard'],
+    usage: onboardUsage,
+    redactParseErrors: true,
+    help: 'Preview CMS field mappings and show the fields Canonry would add. Pass --apply to create the listed Canonry fields and save the mapping.',
+    options: {
+      collection: stringOption(), map: multiStringOption(), 'structured-data': { type: 'boolean' }, apply: { type: 'boolean' },
+    },
+    accessFor: ({ values }) => getBoolean(values, 'apply') ? OperationAccesses.write : OperationAccesses.live,
+    run: async input => {
+      const project = webflowProject(input, 'webflow.onboard', onboardUsage)
+      const options = webflowOnboardOptionsSchema.safeParse({
+        collection: getString(input.values, 'collection'),
+        map: getStringArray(input.values, 'map')?.map(parseWebflowFieldOverride),
+        structuredData: getBoolean(input.values, 'structured-data') || undefined,
+      })
+      if (!options.success) throw usageError('Use a collection ID or slug and repeat --map <field>=<slug> for each explicit field mapping.')
+      const { webflowOnboard } = await import('../commands/webflow.js')
+      await webflowOnboard(project, options.data, getBoolean(input.values, 'apply'), input.format)
+    },
+  },
+  {
     path: ['webflow', 'disconnect'],
     usage: disconnectUsage,
     redactParseErrors: true,
@@ -70,10 +93,10 @@ export const WEBFLOW_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['webflow'],
-    usage: 'canonry webflow <connect|status|disconnect> <project>',
+    usage: 'canonry webflow <connect|status|onboard|disconnect> <project>',
     redactParseErrors: true,
     run: async () => {
-      throw usageError('Choose a Webflow subcommand: connect, status or disconnect.')
+      throw usageError('Choose a Webflow subcommand: connect, status, onboard or disconnect.')
     },
   },
 ]

@@ -1,7 +1,7 @@
 /**
  * Run with node --import tsx scripts/smoke-webflow.mjs after pnpm build:cli.
  * Supply WEBFLOW_TEST_SITE_ID and WEBFLOW_TEST_TOKEN for a dedicated test site.
- * The only remote requests are Webflow reads. All connections live in an isolated HOME.
+ * Use a disposable collection with a reference field. Only opt in to field creation for a new test collection.
  */
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -106,6 +106,46 @@ function stable(value) {
   delete clone.updatedAt
   return clone
 }
+async function onboard(stdio, hosted) {
+  stage = 'onboarding preview and field identity'
+  const collection = process.env.WEBFLOW_TEST_COLLECTION || 'canonry-test-posts'
+  const options = { project: 'simple', collection }
+  const args = ['webflow', 'onboard', 'simple', '--collection', collection]
+  const preview = await api('simple', 'onboard?' + new URLSearchParams({ collection }))
+  assert.equal(preview.status, 'ready')
+  assert.deepEqual(preview.createdFields, [])
+  assert.equal(preview.templateBinding, 'unverified')
+  assert.deepEqual(cli(args), preview)
+  for (const client of [stdio, hosted]) assert.deepEqual(await tool(client, 'onboard', options), preview)
+  const ids = plan => plan.fields.map(field => field.id).sort()
+  const fieldIds = ids(preview)
+  assert.deepEqual(ids(cli(args)), fieldIds)
+  const addReference = preview.fieldsToCreate.length > 0
+  if (addReference) {
+    assert.deepEqual(preview.fieldsToCreate.map(field => field.field), ['reference'])
+    assert.equal(process.env.WEBFLOW_TEST_ALLOW_FIELD_CREATION, '1', 'Allow field creation on a disposable collection only')
+  }
+  stage = 'explicit onboarding and idempotent apply'
+  const first = cli([...args, '--apply'])
+  assert.equal(first.status, 'applied')
+  assert.equal(first.createdFields.length, addReference ? 1 : 0)
+  const second = cli([...args, '--apply'])
+  assert.equal(second.status, 'applied')
+  assert.deepEqual(second.createdFields, [])
+  assert.deepEqual(ids(second), [...fieldIds, ...first.createdFields.map(field => field.id)].sort())
+  for (const field of ['title', 'slug', 'body', 'reference']) {
+    const entry = second.mappings.find(row => row.field === field)
+    assert.equal(entry?.status, 'confirmed')
+    assert.ok(ids(second).includes(entry.target.id))
+  }
+  stage = 'onboarding after restart'
+  await restart()
+  assert.equal((await api('simple', 'status')).mappedCollection, preview.collection.id)
+  assert.equal((await api('advanced', 'status')).mappedCollection, null)
+  assert.deepEqual(ids(cli(args)), ids(second))
+  console.log('PASS onboarding preview, field identities, two applies and restart. Fields added', first.createdFields.length)
+}
+
 async function exercise() {
   stage = 'unconnected status'
   assert.equal(cli(['webflow', 'status', 'simple']).status, 'not_connected')
@@ -139,8 +179,9 @@ async function exercise() {
     assert.equal(report.checks.find(c => c.id === 'webflow.publish.connection')?.status, 'ok')
     console.log('PASS', project, 'CLI, API, stdio and hosted MCP status plus doctor')
   }
+  await onboard(stdio, hosted)
   stage = 'project isolation after disconnect'
-  await tool(stdio, 'disconnect', { project: 'simple' })
+  await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })
   await restart()
   assert.equal((await api('simple', 'status')).status, 'not_connected')
   assert.equal((await api('advanced', 'status')).connected, true)

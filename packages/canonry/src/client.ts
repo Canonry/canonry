@@ -186,6 +186,8 @@ import type {
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
   WebflowConnectRequest,
+  WebflowOnboardDto,
+  WebflowOnboardOptions,
   WebflowStatusDto,
   WordpressStatusDto,
   GaConnectResponse,
@@ -661,7 +663,9 @@ import {
   deleteApiV1ProjectsByNameWordpressDisconnect,
   deleteApiV1ProjectsByNameWebflowDisconnect,
   getApiV1ProjectsByNameWebflowStatus,
+  getApiV1ProjectsByNameWebflowOnboard,
   postApiV1ProjectsByNameWebflowConnect,
+  postApiV1ProjectsByNameWebflowOnboard,
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
@@ -5101,6 +5105,23 @@ export class ApiClient {
   async getWebflowStatus(project: string): Promise<WebflowStatusDto> {
     return this.invoke<WebflowStatusDto>(() =>
       getApiV1ProjectsByNameWebflowStatus({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async previewWebflowOnboarding(project: string, options: WebflowOnboardOptions): Promise<WebflowOnboardDto> {
+    return this.invoke<WebflowOnboardDto>(() =>
+      getApiV1ProjectsByNameWebflowOnboard({
+        client: this.heyClient, path: { name: project },
+        query: { ...options, map: options.map?.map(({ field, slug }) => `${field}=${slug}`) },
+      }),
+    )
+  }
+
+  async applyWebflowOnboarding(project: string, options: WebflowOnboardOptions): Promise<WebflowOnboardDto> {
+    return this.invoke<WebflowOnboardDto>(() =>
+      postApiV1ProjectsByNameWebflowOnboard({
+        client: this.heyClient, path: { name: project }, body: { ...options, apply: true },
+      }),
     )
   }
 

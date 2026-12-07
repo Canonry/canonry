@@ -167,7 +167,7 @@ import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchem
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
 import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
 
-import { WEBFLOW_WRITE_SCOPE } from '@canonry/canonry-contracts'
+import { WEBFLOW_WRITE_SCOPE, webflowOnboardOptionsSchema } from '@canonry/canonry-contracts'
 
 export type McpToolAccess = 'read' | 'write'
 
@@ -2758,6 +2758,29 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(true),
     openApiOperations: ['GET /api/v1/projects/{name}/webflow/status'],
     handler: (client, input) => client.getWebflowStatus(input.project),
+  }),
+  defineTool({
+    name: 'canonry_webflow_onboard',
+    title: 'Preview Webflow blog onboarding',
+    description: 'Read a project’s collection schema, inferred post and SEO field mappings, and the fields Canonry would create. A preview needs Webflow live-read or write authority.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowOnboardOptionsSchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/onboard'],
+    handler: (client, { project, ...options }) => client.previewWebflowOnboarding(project, options),
+  }),
+  defineTool({
+    name: 'canonry_webflow_onboard_apply',
+    title: 'Apply Webflow blog onboarding',
+    description: 'After operator approval, create the planned Canonry fields and save the verified collection mapping. Preview with canonry_webflow_onboard first. Requires Webflow write authority.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowOnboardOptionsSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: false, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/onboard'],
+    handler: (client, { project, ...options }) => client.applyWebflowOnboarding(project, options),
   }),
   defineTool({
     name: 'canonry_webflow_disconnect',

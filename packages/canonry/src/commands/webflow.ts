@@ -1,4 +1,4 @@
-import { type WebflowStatusDto, webflowConnectRequestSchema } from '@canonry/canonry-contracts'
+import { type WebflowOnboardOptions, type WebflowStatusDto, webflowConnectRequestSchema } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
@@ -43,6 +43,31 @@ export async function webflowConnect(project: string, siteId: string, token: str
 
 export async function webflowStatus(project: string, format?: string): Promise<void> {
   printWebflowStatus(await createApiClient().getWebflowStatus(project), format)
+}
+
+export async function webflowOnboard(project: string, options: WebflowOnboardOptions, apply: boolean, format?: string): Promise<void> {
+  const client = createApiClient()
+  const plan = await (apply ? client.applyWebflowOnboarding(project, options) : client.previewWebflowOnboarding(project, options))
+  if (isMachineFormat(format)) {
+    printJson(plan)
+    return
+  }
+  console.log(`Webflow onboarding for "${project}" · ${plan.status.replaceAll('_', ' ')}`)
+  if (plan.collection) console.log(`Collection ${plan.collection.displayName} (${plan.collection.id})`)
+  else for (const collection of plan.collections) console.log(`  ${collection.displayName} · ${collection.slug ?? collection.id}`)
+  for (const mapping of plan.mappings) {
+    if (mapping.target) console.log(`  ${mapping.field} → ${mapping.target.slug} (${mapping.status})`)
+    if (mapping.candidates.length) {
+      console.log(`  ${mapping.field} needs a choice among ${mapping.candidates.map(field => field.slug).join(', ')}`)
+    }
+  }
+  for (const field of plan.fieldsToCreate) console.log(`  Will create ${field.displayName} (${field.slug})`)
+  for (const field of plan.createdFields) console.log(`  Created ${field.slug} (${field.id})`)
+  if (plan.missingRequired.length) console.log(`Missing required fields · ${plan.missingRequired.join(', ')}`)
+  if (plan.guidance) console.log(plan.guidance)
+  if (plan.collection) {
+    console.log('Template binding unverified. Use --format json for the full field inventory.')
+  }
 }
 
 export async function webflowDisconnect(project: string, format?: string): Promise<void> {

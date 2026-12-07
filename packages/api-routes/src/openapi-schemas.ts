@@ -376,6 +376,8 @@ import {
   wordpressSchemaDeployResultDtoSchema,
   wordpressSchemaStatusResultDtoSchema,
   webflowConnectRequestSchema,
+  webflowOnboardApplyRequestSchema,
+  webflowOnboardDtoSchema,
   webflowStatusSchema,
   wordpressStatusDtoSchema,
 } from '@canonry/canonry-contracts'
@@ -784,6 +786,8 @@ const SCHEMA_TABLE = {
   WordpressSchemaDeployResultDto: wordpressSchemaDeployResultDtoSchema,
   WordpressSchemaStatusResultDto: wordpressSchemaStatusResultDtoSchema,
   WebflowConnectRequest: webflowConnectRequestSchema,
+  WebflowOnboardApplyRequest: webflowOnboardApplyRequestSchema,
+  WebflowOnboardDto: webflowOnboardDtoSchema,
   WebflowStatusDto: webflowStatusSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
 

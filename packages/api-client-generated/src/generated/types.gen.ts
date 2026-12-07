@@ -20738,6 +20738,101 @@ export type WebflowConnectRequest = {
     siteId: string;
 };
 
+export type WebflowOnboardApplyRequest = {
+    collection?: string;
+    map?: Array<{
+        field: 'title' | 'slug' | 'body' | 'summary' | 'coverImage' | 'author' | 'publishedDate' | 'structuredData' | 'reference' | 'seoTitle' | 'seoDescription' | 'socialImage' | 'imageAlt' | 'canonicalUrl' | 'category' | 'tags' | 'modifiedDate';
+        slug: string;
+    }>;
+    structuredData?: boolean;
+    /**
+     * Explicitly confirm creating the missing Canonry fields and saving the mapping.
+     */
+    apply: true;
+};
+
+export type WebflowOnboardDto = {
+    projectName: string;
+    siteId: string;
+    status: 'ready' | 'blocked' | 'designer_required' | 'collection_required' | 'applied';
+    collection: {
+        id: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+    } | null;
+    collections: Array<{
+        id: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+    }>;
+    fields: Array<{
+        id: string;
+        slug: string | null;
+        type: string;
+        displayName: string;
+        helpText: string | null;
+        required: boolean;
+        editable: boolean | null;
+        referenceCollectionId: string | null;
+        metadata: {
+            [key: string]: unknown;
+        } | null;
+        validations: {
+            [key: string]: unknown;
+        } | null;
+    }>;
+    locales: {
+        primary: {
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        } | null;
+        secondary: Array<{
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        }>;
+    };
+    templateBinding: 'unverified';
+    mappings: Array<{
+        field: 'title' | 'slug' | 'body' | 'summary' | 'coverImage' | 'author' | 'publishedDate' | 'structuredData' | 'reference' | 'seoTitle' | 'seoDescription' | 'socialImage' | 'imageAlt' | 'canonicalUrl' | 'category' | 'tags' | 'modifiedDate';
+        status: 'inferred' | 'explicit' | 'confirmed' | 'ambiguous' | 'absent' | 'will_create';
+        target: {
+            id: string;
+            slug: string;
+            type: string;
+        } | null;
+        candidates: Array<{
+            id: string;
+            slug: string;
+            type: string;
+        }>;
+    }>;
+    missingRequired: Array<'title' | 'slug' | 'body' | 'summary' | 'coverImage' | 'author' | 'publishedDate' | 'structuredData' | 'reference' | 'seoTitle' | 'seoDescription' | 'socialImage' | 'imageAlt' | 'canonicalUrl' | 'category' | 'tags' | 'modifiedDate'>;
+    fieldsToCreate: Array<{
+        field: 'reference' | 'structuredData';
+        slug: string;
+        displayName: string;
+        type: 'PlainText';
+        isRequired: false;
+    }>;
+    createdFields: Array<{
+        id: string;
+        slug: string;
+        type: string;
+        field: 'reference' | 'structuredData';
+    }>;
+    guidance: string | null;
+};
+
 export type WebflowStatusDto = {
     status: 'not_connected';
     connected: false;
@@ -20784,7 +20879,7 @@ export type WebflowStatusDto = {
         selectedHost: null;
         reason: string;
     };
-    mappedCollection: null;
+    mappedCollection: string | null;
     collectionCount: number;
     lastReadAt: string | null;
     lastWriteAt: string | null;
@@ -35816,6 +35911,111 @@ export type GetApiV1ProjectsByNameWebflowStatusResponses = {
 };
 
 export type GetApiV1ProjectsByNameWebflowStatusResponse = GetApiV1ProjectsByNameWebflowStatusResponses[keyof GetApiV1ProjectsByNameWebflowStatusResponses];
+
+export type GetApiV1ProjectsByNameWebflowOnboardData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Exact collection ID or slug within the connected site.
+         */
+        collection?: string;
+        /**
+         * Repeated explicit Canonry field=Webflow field slug overrides.
+         */
+        map?: Array<string>;
+        /**
+         * Include an optional Canonry structured data field in the plan.
+         */
+        structuredData?: boolean;
+    };
+    url: '/api/v1/projects/{name}/webflow/onboard';
+};
+
+export type GetApiV1ProjectsByNameWebflowOnboardErrors = {
+    /**
+     * Invalid options, incompatible field mapping, or no connected Webflow site.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live read authority is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or selected collection was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connected credential or project changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowOnboardError = GetApiV1ProjectsByNameWebflowOnboardErrors[keyof GetApiV1ProjectsByNameWebflowOnboardErrors];
+
+export type GetApiV1ProjectsByNameWebflowOnboardResponses = {
+    /**
+     * Collection field inventory and plan with its readiness and mapping evidence.
+     */
+    200: WebflowOnboardDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowOnboardResponse = GetApiV1ProjectsByNameWebflowOnboardResponses[keyof GetApiV1ProjectsByNameWebflowOnboardResponses];
+
+export type PostApiV1ProjectsByNameWebflowOnboardData = {
+    body: WebflowOnboardApplyRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/onboard';
+};
+
+export type PostApiV1ProjectsByNameWebflowOnboardErrors = {
+    /**
+     * Invalid options, incompatible field mapping, or no connected Webflow site.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or the Webflow token lacks the authority required to apply the plan.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or selected collection was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connected credential, project, or collection changed during apply.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow operation failed or reported an unknown write outcome.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowOnboardError = PostApiV1ProjectsByNameWebflowOnboardErrors[keyof PostApiV1ProjectsByNameWebflowOnboardErrors];
+
+export type PostApiV1ProjectsByNameWebflowOnboardResponses = {
+    /**
+     * The latest plan, including whether it was applied and which fields were actually created.
+     */
+    200: WebflowOnboardDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowOnboardResponse = PostApiV1ProjectsByNameWebflowOnboardResponses[keyof PostApiV1ProjectsByNameWebflowOnboardResponses];
 
 export type DeleteApiV1ProjectsByNameWebflowDisconnectData = {
     body?: never;

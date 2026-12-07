@@ -310,7 +310,10 @@ Use a dedicated test site. Set `WEBFLOW_TEST_SITE_ID` and `WEBFLOW_TEST_TOKEN` i
 Run `pnpm build:cli` and then `node --import tsx scripts/smoke-webflow.mjs`.
 The script creates a temporary home, database and keys. It starts the built server under a base path,
 connects a simple and an advanced project, and compares live status over HTTP, CLI JSON, hosted MCP and stdio.
-It checks doctor, access denials, isolation after restart and credential removal. Webflow receives only read requests.
+It checks doctor, access denials, isolation after restart and credential removal. Onboarding uses `WEBFLOW_TEST_COLLECTION` (default `canonry-test-posts`).
+Use a disposable collection with Name, Slug, a Rich Text body and a Plain Text `canonry-reference` field.
+To test adding the missing reference field, explicitly set `WEBFLOW_TEST_ALLOW_FIELD_CREATION=1` for this run.
+The script compares field identities across two applies and checks the saved mapping after a restart.
 
 ### General verification
 
