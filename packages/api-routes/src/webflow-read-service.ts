@@ -326,7 +326,7 @@ export async function createWebflowReadService(
     const collectionCatalog = await loadCollections(warnings, query.collection)
     const contexts = query.localeId !== undefined || context.locales.length < 2
       ? [context]
-      : limitMembership(context.locales.filter(locale => locale.enabled !== false && (locale.localeId || locale.cmsLocaleId)),
+      : limitMembership(context.locales.filter(locale => (locale.primary || locale.enabled !== false) && (locale.localeId || locale.cmsLocaleId)),
         MAX_LOCALES, 'locales', warnings).map(locale => webflowContext(site, locale.localeId ?? locale.cmsLocaleId ?? undefined, query.host))
     const windows = await mapWithConcurrency(contexts, 2, async locale => {
       const localWarnings: WebflowReadWarning[] = []

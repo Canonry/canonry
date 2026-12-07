@@ -27,7 +27,7 @@ const cmsLocaleId = 'cms-english'
 const site = {
   id: siteId, shortName: 'test-site', lastPublished: at,
   customDomains: [{ id: 'domain', url: 'www.example.test' }],
-  locales: { primary: { id: localeId, cmsLocaleId, tag: 'en-US', subdirectory: '', enabled: true }, secondary: [] },
+  locales: { primary: { id: localeId, cmsLocaleId, tag: 'en-US', subdirectory: '', enabled: false }, secondary: [] },
 }
 const blog = {
   id: 'blog', displayName: 'Blog', singularName: 'Post', slug: 'unused-collection-slug',

@@ -112,7 +112,8 @@ export function webflowUrl(context: Context, page: WebflowPage | undefined, page
   if (page.draft) return { url: null, urlState: 'unpublished' }
   if (!context.host) return unresolved
   const locale = context.locales.find(l => l.localeId === context.localeId)
-  if (locale?.enabled === false || (locale && !locale.primary && !context.prefix)) return unresolved
+  // Webflow also returns enabled=false for the default locale when localization is off.
+  if (locale && !locale.primary && (locale.enabled === false || !context.prefix)) return unresolved
   const parts = pageSegments(page, pages)
   if (!parts) return unresolved
   if (context.prefix && parts[0] !== context.prefix) parts.unshift(context.prefix)
