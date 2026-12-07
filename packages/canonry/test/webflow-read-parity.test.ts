@@ -135,3 +135,29 @@ it('preserves collection, locale, state, reference and staged/live selectors on 
     collection: 'news', localeId: LOCALE_ID, state: 'changed', reference: 'r-1', source: 'both',
   })
 })
+
+it('forwards an exact staged revision from CLI and MCP, and surfaces a readback mismatch to CLI callers', async () => {
+  const receipt = {
+    itemId: 'draft', collectionId: 'blog', cmsLocaleId: LOCALE_ID, lastUpdated: observedAt,
+    reference: 'r-1', adopted: false, live: false, applied: ['summary'], mismatched: [],
+  }
+  const requests = mockHttp(receipt)
+  const cli = await invokeCli(['webflow', 'update-item', PROJECT, 'draft', '--expected-updated', observedAt, '--summary', 'Small change', '--locale', LOCALE_ID, '--format', 'json'])
+  const mcp = await callMcp('canonry_webflow_update_item', {
+    project: PROJECT, itemId: 'draft', expectedUpdated: observedAt, localeId: LOCALE_ID, summary: 'Small change',
+  })
+  expect(JSON.parse(cli.stdout)).toEqual(receipt)
+  expect(mcp.structuredContent).toEqual(receipt)
+  for (const request of requests) {
+    expect(request.method).toBe('PATCH')
+    expect(new URL(request.url).pathname).toBe('/canonry/api/v1/projects/shop/webflow/items/draft')
+    expect(await request.json()).toEqual({ expectedUpdated: observedAt, summary: 'Small change', localeId: LOCALE_ID })
+  }
+
+  vi.stubGlobal('fetch', async () => Response.json({ error: {
+    code: 'PROVIDER_ERROR', message: 'Webflow accepted the write, but its staged read-back disagrees.', details: { applied: [], mismatched: ['summary'] },
+  } }, { status: 502 }))
+  const failed = await invokeCli(['webflow', 'update-item', PROJECT, 'draft', '--expected-updated', observedAt, '--summary', 'Small change', '--format', 'json'])
+  expect(failed.exitCode).toBe(2)
+  expect(JSON.parse(failed.stderr)).toMatchObject({ error: { code: 'PROVIDER_ERROR', details: { mismatched: ['summary'] } } })
+})

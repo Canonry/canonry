@@ -9,6 +9,8 @@ This package is the internal client for Webflow Data API v2. See the [Webflow AP
 - `getPageContent` reads the static page DOM. Treat its HTML as untrusted content. A multi-window read requires the same page, branch, revision and total in each response.
 - Use `listLiveItems` for published CMS content. Use `listItems` for staged CMS content.
 
+- Use `createDraftItem` and `updateDraftItem` for staged writes. They force `isDraft: true`; verify fields through a separate staged read. The provider has no documented atomic revision precondition.
+
 ## Record fixtures
 
 1. Use a disposable Webflow site. For reads, use a token with only the read scopes in use.

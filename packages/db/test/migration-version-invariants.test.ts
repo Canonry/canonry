@@ -24,12 +24,7 @@ import { createClient, migrate, MIGRATION_VERSIONS } from '../src/index.js'
  * being a gap is stale — both fail.
  */
 const JUSTIFIED_GAPS: ReadonlyArray<{ versions: number[]; reason: string }> = [
-  // Empty on purpose. The list is contiguous today: 99-103 (the ads-operator
-  // migrations) were reserved here while they were still only on main, and this
-  // branch's migrations were renumbered to 104/105 so they land ABOVE them.
-  // Merging main brought 99-103 into MIGRATION_VERSIONS, so the reservation is
-  // no longer a gap and the stale-entry check below correctly demanded it go.
-  // Add an entry back only when a version is genuinely reserved-but-absent.
+  { versions: [227], reason: 'Webflow SEO snapshots (#1651) reserve v227 and must land before draft receipts at v228.' },
 ]
 
 /** Every problem with a candidate version list, as human-readable strings. */

@@ -65,7 +65,7 @@ export async function webflowReadRoutes(app: FastifyInstance, opts: { webflowCon
         }
 
         try {
-          const service = await createWebflowReadService(project, credential.siteId, createGuardedWebflowClient(credential))
+          const service = await createWebflowReadService(project, credential.siteId, createGuardedWebflowClient(credential), { collectionMapping: credential.collectionMapping })
           const result = await read(service, query, request.params)
           const latest = webflowStoreCall(() => store.get(project.name))
           if (resolveProject(app.db, project.name).id !== project.id || !sameWebflowConnection(credential, latest)) {

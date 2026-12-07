@@ -5854,6 +5854,21 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       backfillAgentSearchDocs(tx)
     },
   },
+  {
+    version: 228,
+    name: 'webflow-draft-create-attempts',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS webflow_draft_create_attempts (
+        destination TEXT NOT NULL,
+        reference_hash TEXT NOT NULL,
+        slug_hash TEXT NOT NULL,
+        item_id TEXT,
+        PRIMARY KEY (destination, reference_hash)
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_webflow_draft_pending_slug
+        ON webflow_draft_create_attempts(destination, slug_hash) WHERE item_id IS NULL`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

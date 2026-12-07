@@ -1200,6 +1200,16 @@ cnry webflow onboard mysite --collection posts --map body=article-copy --map seo
 
 Repeat `--map <field>=<slug>` for each override. Use `--structured-data` to include that optional field. Preview shows ambiguous or missing fields. Apply can add the Canonry reference and requested structured data field, and saves the confirmed mapping. Template binding stays unverified. In MCP, use `canonry_webflow_onboard` for preview and `canonry_webflow_onboard_apply` for approved changes.
 
+Create a staged CMS item with a unique reference and review its exact revision.
+
+```bash
+cnry webflow create-item mysite --reference guide-01 --title 'Guide' --slug guide --body-file guide.md
+cnry webflow preview mysite <item-id> --out private-review.html
+cnry webflow update-item mysite <item-id> --expected-updated <preview.lastUpdated> --summary 'Revised summary'
+```
+
+Use the same reference to adopt an existing draft. On `UNKNOWN_OUTCOME`, look up the item with `webflow items --collection <id> --reference <ref> --source staged` before trying again. Draft edits do not publish. In MCP, use `canonry_webflow_create_item`, `canonry_webflow_preview`, and `canonry_webflow_update_item`.
+
 ## WordPress Integration
 
 ```bash

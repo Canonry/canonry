@@ -21359,6 +21359,87 @@ export type WebflowOnboardDto = {
     guidance: string | null;
 };
 
+export type WebflowCreateDraft = {
+    localeId?: string;
+    title: string;
+    slug: string;
+    body: {
+        format: 'markdown' | 'html';
+        content: string;
+    };
+    summary?: string;
+    publishedDate?: string;
+    fields?: Array<{
+        slug: string;
+        value: string | number | boolean | null | Array<string>;
+    }>;
+    reference: string;
+};
+
+export type WebflowUpdateDraft = {
+    localeId?: string;
+    title?: string;
+    slug?: string;
+    body?: {
+        format: 'markdown' | 'html';
+        content: string;
+    };
+    summary?: string;
+    publishedDate?: string;
+    fields?: Array<{
+        slug: string;
+        value: string | number | boolean | null | Array<string>;
+    }>;
+    expectedUpdated: string;
+};
+
+export type WebflowDraftReceipt = {
+    itemId: string;
+    collectionId: string;
+    cmsLocaleId: string | null;
+    lastUpdated: string;
+    reference: string | null;
+    adopted: boolean;
+    /**
+     * The write targeted the staged item. It did not publish anything.
+     */
+    live: false;
+    applied: Array<string>;
+    mismatched: Array<string>;
+};
+
+export type WebflowDraftPreview = {
+    itemId: string;
+    collectionId: string;
+    cmsLocaleId: string | null;
+    lastUpdated: string;
+    liveLastUpdated: string | null;
+    comparison: 'compared' | 'no_live_item' | 'unavailable';
+    changedFields: Array<string> | null;
+    title: {
+        field: string;
+        value: string;
+    } | null;
+    description: {
+        field: string;
+        value: string;
+    } | null;
+    headings: Array<{
+        level: number;
+        text: string;
+    }>;
+    links: Array<{
+        url: string;
+        text: string;
+    }>;
+    images: Array<{
+        url: string;
+        alt: string | null;
+    }>;
+    schemaReferences: Array<string>;
+    html: string;
+};
+
 export type WebflowStatusDto = {
     status: 'not_connected';
     connected: false;
@@ -36869,6 +36950,52 @@ export type GetApiV1ProjectsByNameWebflowItemsResponses = {
 
 export type GetApiV1ProjectsByNameWebflowItemsResponse = GetApiV1ProjectsByNameWebflowItemsResponses[keyof GetApiV1ProjectsByNameWebflowItemsResponses];
 
+export type PostApiV1ProjectsByNameWebflowItemsData = {
+    body: WebflowCreateDraft;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items';
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged revision, slug or reference conflicts with the current item.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsError = PostApiV1ProjectsByNameWebflowItemsErrors[keyof PostApiV1ProjectsByNameWebflowItemsErrors];
+
+export type PostApiV1ProjectsByNameWebflowItemsResponses = {
+    /**
+     * Returns verified staged item evidence.
+     */
+    200: WebflowDraftReceipt;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsResponse = PostApiV1ProjectsByNameWebflowItemsResponses[keyof PostApiV1ProjectsByNameWebflowItemsResponses];
+
 export type GetApiV1ProjectsByNameWebflowItemsByItemIdData = {
     body?: never;
     path: {
@@ -36939,6 +37066,111 @@ export type GetApiV1ProjectsByNameWebflowItemsByItemIdResponses = {
 };
 
 export type GetApiV1ProjectsByNameWebflowItemsByItemIdResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdResponses];
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdData = {
+    body: WebflowUpdateDraft;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Stable Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}';
+};
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged revision, slug or reference conflicts with the current item.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdError = PatchApiV1ProjectsByNameWebflowItemsByItemIdErrors[keyof PatchApiV1ProjectsByNameWebflowItemsByItemIdErrors];
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdResponses = {
+    /**
+     * Returns verified staged item evidence.
+     */
+    200: WebflowDraftReceipt;
+};
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdResponse = PatchApiV1ProjectsByNameWebflowItemsByItemIdResponses[keyof PatchApiV1ProjectsByNameWebflowItemsByItemIdResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Stable Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/preview';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged revision, slug or reference conflicts with the current item.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewError = GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewErrors[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses = {
+    /**
+     * Returns verified staged item evidence.
+     */
+    200: WebflowDraftPreview;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses];
 
 export type GetApiV1ProjectsByNameWebflowAssetsData = {
     body?: never;

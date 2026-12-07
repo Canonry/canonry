@@ -187,6 +187,11 @@ import type {
   WordpressSchemaStatusResultDto,
   WebflowConnectRequest,
   WebflowOnboardDto,
+  WebflowCreateDraft,
+  WebflowUpdateDraft,
+  WebflowDraftReceipt,
+  WebflowDraftPreview,
+  WebflowDraftPreviewQuery,
   WebflowOnboardOptions,
   WebflowAssetsQuery,
   WebflowAssetsDto,
@@ -683,6 +688,9 @@ import {
   getApiV1ProjectsByNameWebflowInventory,
   getApiV1ProjectsByNameWebflowItems,
   getApiV1ProjectsByNameWebflowItemsByItemId,
+  postApiV1ProjectsByNameWebflowItems,
+  patchApiV1ProjectsByNameWebflowItemsByItemId,
+  getApiV1ProjectsByNameWebflowItemsByItemIdPreview,
   getApiV1ProjectsByNameWebflowPages,
   getApiV1ProjectsByNameWebflowPagesByPageId,
   // WordPress
@@ -5182,6 +5190,24 @@ export class ApiClient {
   async getWebflowItem(project: string, itemId: string, query: WebflowItemDetailQuery): Promise<WebflowItemDetailDto> {
     return this.invoke<WebflowItemDetailDto>(() =>
       getApiV1ProjectsByNameWebflowItemsByItemId({ client: this.heyClient, path: { name: project, itemId }, query }),
+    )
+  }
+
+  async createWebflowDraft(project: string, body: WebflowCreateDraft): Promise<WebflowDraftReceipt> {
+    return this.invoke<WebflowDraftReceipt>(() =>
+      postApiV1ProjectsByNameWebflowItems({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async updateWebflowDraft(project: string, itemId: string, body: WebflowUpdateDraft): Promise<WebflowDraftReceipt> {
+    return this.invoke<WebflowDraftReceipt>(() =>
+      patchApiV1ProjectsByNameWebflowItemsByItemId({ client: this.heyClient, path: { name: project, itemId }, body }),
+    )
+  }
+
+  async previewWebflowDraft(project: string, itemId: string, query: WebflowDraftPreviewQuery): Promise<WebflowDraftPreview> {
+    return this.invoke<WebflowDraftPreview>(() =>
+      getApiV1ProjectsByNameWebflowItemsByItemIdPreview({ client: this.heyClient, path: { name: project, itemId }, query }),
     )
   }
 

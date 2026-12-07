@@ -198,6 +198,7 @@ export const itemSchema = z.object({
 export type WebflowItem = z.infer<typeof itemSchema>
 
 export interface WebflowCreateItem {
+  cmsLocaleId?: string
   isDraft?: boolean
   isArchived?: boolean
   fieldData: z.infer<typeof fieldDataSchema>

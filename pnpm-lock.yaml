@@ -493,6 +493,15 @@ importers:
       fastify:
         specifier: ^5.12.7
         version: 5.12.7
+      htmlparser2:
+        specifier: 10.1.0
+        version: 10.1.0
+      micromark:
+        specifier: 4.0.3
+        version: 4.0.3
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
       undici:
         specifier: ^8.12.3
         version: 8.12.3

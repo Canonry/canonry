@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createWebflowClient, WebflowApiError } from '../packages/integration-webflow/src/index.js'
 import { createGuardedFetch } from '../packages/api-routes/src/guarded-fetch.js'
 import { apiKeys, createClient } from '../packages/db/src/index.js'
+import { smokeWebflowDrafts } from './smoke-webflow-drafts.mjs'
 import { seedSentimentSmoke } from './sentiment-smoke-seed.js'
 
 const { WEBFLOW_TEST_SITE_ID: siteId, WEBFLOW_TEST_TOKEN: token } = process.env
@@ -287,6 +288,10 @@ async function exercise() {
     console.log('PASS', project, 'CLI, API, stdio and hosted MCP status plus doctor')
   }
   await onboard(stdio, hosted)
+  if (process.env.WEBFLOW_TEST_ALLOW_DRAFT_WRITES === '1') {
+    stage = 'staged draft create, preview and revision guard'
+    await smokeWebflowDrafts({ siteId, token, base, adminKey: keys.admin, home, cli, tool, stdio, hosted })
+  }
   await readInventory(stdio, hosted)
   stage = 'project isolation after disconnect'
   await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })

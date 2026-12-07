@@ -945,6 +945,11 @@ detail keeps staged and live responses distinct and can expand references with
 `webflow item --include references`. Never derive a live URL from a
 staged slug or require a mapping to read inventory.
 
+`webflow create-item` and `update-item` send staged writes through the public API.
+Use the exact `lastUpdated` from `webflow preview` as the update guard.
+`--out` writes a new private HTML artifact. MCP returns the same preview but
+cannot write to a client file system.
+
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 
 - Cloudflare direct bearer/HMAC and Queue API tokens stay only in local config; generated source/TOML, stdout, API descriptions, and transcripts must never contain them.

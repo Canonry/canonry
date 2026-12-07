@@ -8,6 +8,7 @@ import {
   type WebflowAssetsDto,
   type WebflowAssetsQuery,
   type WebflowCollectionRow,
+  type WebflowCollectionMapping,
   type WebflowCollectionsDto,
   type WebflowCollectionsQuery,
   type WebflowInventoryDto,
@@ -106,12 +107,6 @@ function describeNode(node: WebflowPageContentNode): WebflowPageNodeDto {
   return { ...node, headingLevels }
 }
 
-function referenceValue(collection: WebflowCollection | undefined, item: WebflowItem): string | null {
-  const field = collection?.fields.find(({ slug, type }) => slug === REFERENCE_SLUG && type === 'PlainText')
-  const value = field?.slug ? item.fieldData[field.slug] : undefined
-  return typeof value === 'string' ? value : null
-}
-
 function itemMatchesState(item: WebflowItemRow, state: WebflowItemsQuery['state']): boolean {
   switch (state) {
     case 'draft': return item.source === 'staged' && item.isDraft === true && !item.isArchived
@@ -126,10 +121,22 @@ export async function createWebflowReadService(
   project: { id: string; name: string },
   siteId: string,
   client: WebflowClient,
+  options: { collectionMapping?: WebflowCollectionMapping } = {},
 ) {
   const site = await client.getSite()
   if (site.id.toLowerCase() !== siteId.toLowerCase()) throw providerError('Webflow returned a different site ID')
   const observedAt = new Date().toISOString()
+  function referenceSlug(collection: WebflowCollection | undefined | null): string | undefined {
+    const mapping = options.collectionMapping
+    const confirmed = collection && mapping?.collectionId === collection.id ? mapping.fields.reference : undefined
+    return collection?.fields.find(field => field.type === 'PlainText' && (confirmed
+      ? field.id === confirmed.id && field.slug === confirmed.slug : field.slug === REFERENCE_SLUG))?.slug ?? undefined
+  }
+  function referenceValue(collection: WebflowCollection | undefined, item: WebflowItem): string | null {
+    const slug = referenceSlug(collection)
+    const value = slug ? item.fieldData[slug] : undefined
+    return typeof value === 'string' ? value : null
+  }
   const identity = (kind: string, id: string, locale?: string | null) => webflowIdentity(project.id, siteId, kind, id, locale)
   const upstreamIncomplete = (warnings: WebflowReadWarning[]) => warnings.some(({ code }) => code === 'incompleteSource')
   const selectContext = (query: ScopeQuery) => webflowContext(site, query.localeId, query.host)
@@ -240,7 +247,7 @@ export async function createWebflowReadService(
     const result = await mapWithConcurrency(collections, COLLECTION_CONCURRENCY, async (collection) => {
       const localWarnings: WebflowReadWarning[] = []
       const detail = supplied === undefined ? await loadCollection(collection, localWarnings) : null
-      if (query.reference !== undefined && !detail?.fields.some(field => field.slug === REFERENCE_SLUG && field.type === 'PlainText')) {
+      if (query.reference !== undefined && !referenceSlug(detail)) {
         localWarnings.push({ code: 'unmappedReference', resource: `collection:${collection.id}`, detail: 'No recognized plain-text Canonry reference field is available.' })
       }
       const rows: WebflowItemRow[] = []

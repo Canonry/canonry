@@ -107,9 +107,10 @@ pages, page DOM, collections, CMS items and assets, plus the disconnect write.
 Pass cursor, locale and other filters through unchanged. An inventory URL is a
 candidate; preserve its resolution and publication evidence. Use a detail read
 for page content or staged and live CMS fields. Webflow connect is deferred from MCP
-Blog onboarding also provides `canonry_webflow_onboard` (live read) and `canonry_webflow_onboard_apply` (write).
 because tool arguments must never carry site tokens. Use the CLI's
 `--token-stdin` or `--token-env` option.
+
+Use `canonry_webflow_onboard` to preview mappings and `canonry_webflow_onboard_apply` to save them. Draft create/update tools write only staged items and need `webflow.write`. Pass the staged preview's exact `lastUpdated` to updates. Preview is a live read, so a stored-only catalog excludes it. Its HTML is for private review.
 
 The `connections` help workflow discovers project setup in the `gsc`, `ga`,
 `bing` and `traffic` toolkits. Google returns a browser consent URL. Bing

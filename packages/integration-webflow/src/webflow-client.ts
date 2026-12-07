@@ -68,6 +68,7 @@ const errorKindsByStatus: ReadonlyMap<number, WebflowErrorKind> = new Map([
   [422, 'validation'],
 ])
 
+const draftWriteReceipt = z.object({ id: z.string().min(1) })
 const collectionsSchema = z.object({ collections: z.array(collectionSummarySchema).default([]) })
 
 function pathId(id: string): string {
@@ -183,7 +184,7 @@ export function createWebflowClient(connection: WebflowConnection) {
   }
 
   function request<T>(path: string, method: Method, schema: ZodType<T>, query?: Query, body?: object): Promise<T>
-  function request(path: string, method: 'DELETE', schema: null, query?: Query): Promise<void>
+  function request(path: string, method: Method, schema: null, query?: Query, body?: object): Promise<void>
   function request<T>(path: string, method: Method, schema: ZodType<T> | null, query: Query = {}, body?: object): Promise<T | undefined> {
     const url = requestUrl(path, query)
     const send = () => fetchOnce(url, method, schema, body)
@@ -287,6 +288,10 @@ export function createWebflowClient(connection: WebflowConnection) {
       request(itemsPath(collectionId), 'POST', itemSchema, { skipInvalidFiles: 'false' }, item),
     updateItem: async (collectionId: string, itemId: string, item: WebflowUpdateItem) =>
       request(itemPath(collectionId, itemId), 'PATCH', itemSchema, { skipInvalidFiles: 'false' }, item),
+    createDraftItem: (collectionId: string, item: WebflowCreateItem) =>
+      request(itemsPath(collectionId), 'POST', draftWriteReceipt, { skipInvalidFiles: 'false' }, { ...item, isDraft: true }),
+    updateDraftItem: (collectionId: string, itemId: string, item: WebflowUpdateItem) =>
+      request(itemPath(collectionId, itemId), 'PATCH', null, { skipInvalidFiles: 'false' }, { ...item, isDraft: true }),
     async publishItem(collectionId: string, itemId: string) {
       const receipt = await request(`${itemsPath(collectionId)}/publish`, 'POST', publicationSchema, {}, { itemIds: [pathId(itemId)] })
       return { ...receipt, errors: receipt.errors?.map((error) => redactKnownSecrets(error, [token])) }

@@ -385,6 +385,10 @@ import {
   webflowConnectRequestSchema,
   webflowOnboardApplyRequestSchema,
   webflowOnboardDtoSchema,
+  webflowCreateDraftSchema,
+  webflowUpdateDraftSchema,
+  webflowDraftReceiptSchema,
+  webflowDraftPreviewSchema,
   webflowStatusSchema,
   wordpressStatusDtoSchema,
 } from '@canonry/canonry-contracts'
@@ -802,6 +806,10 @@ const SCHEMA_TABLE = {
   WebflowConnectRequest: webflowConnectRequestSchema,
   WebflowOnboardApplyRequest: webflowOnboardApplyRequestSchema,
   WebflowOnboardDto: webflowOnboardDtoSchema,
+  WebflowCreateDraft: webflowCreateDraftSchema,
+  WebflowUpdateDraft: webflowUpdateDraftSchema,
+  WebflowDraftReceipt: webflowDraftReceiptSchema,
+  WebflowDraftPreview: webflowDraftPreviewSchema,
   WebflowStatusDto: webflowStatusSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
 

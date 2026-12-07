@@ -3,6 +3,7 @@ import { shellQuote } from './shell.js'
 export type ErrorCode =
   | 'NOT_FOUND'
   | 'ALREADY_EXISTS'
+  | 'CONFLICT'
   | 'UNKNOWN_OUTCOME'
   | 'VALIDATION_ERROR'
   | 'AUTH_REQUIRED'
@@ -76,6 +77,10 @@ export function notFound(entity: string, id: string): AppError {
 
 export function alreadyExists(entity: string, id: string): AppError {
   return new AppError('ALREADY_EXISTS', `${entity} '${id}' already exists`, 409)
+}
+
+export function conflict(message: string, details?: Record<string, unknown>): AppError {
+  return new AppError('CONFLICT', message, 409, details)
 }
 
 export function unknownOutcome(message: string, details?: Record<string, unknown>): AppError {

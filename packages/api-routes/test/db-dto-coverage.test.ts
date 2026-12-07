@@ -1311,6 +1311,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Internal migration bookkeeping; never exposed.',
   },
+  webflowDraftCreateAttempts: {
+    kind: 'internal-only',
+    reason: 'Durable staged CMS create fences keyed by destination and hashed reference. Draft receipts expose only the verified Webflow item.',
+  },
   projectSearchDocs: {
     kind: 'internal-only',
     reason: 'Projected search document table backing the project_search_fts FTS5 virtual table; /projects/:name/search hydrates snapshots, insights, research, social mentions, and reviews into ProjectSearchResponseDto.',

@@ -319,6 +319,8 @@ For the inventory checks, use a site with a homepage, a CMS collection that cont
 and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
 node order and CMS values with the corresponding Canonry reads. It reports unavailable live evidence separately.
 
+With a disposable site and collection, explicitly set `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1` and name `WEBFLOW_TEST_COLLECTION` and `WEBFLOW_TEST_STAGING_SHORT_NAME`. The harness checks that the site has no custom domains. The smoke checks concurrent creation through stdio and hosted MCP, one matching Webflow item, preview permissions, stale revisions, and the staged readback. It leaves a labeled test draft. Optionally set `WEBFLOW_TEST_PUBLISHED_ITEM_ID` to an already published disposable item in that collection. The harness stages an edit on that item, compares its unchanged live version, and restores the original staged title using its revision guard. The harness never publishes.
+
 ### General verification
 
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key
