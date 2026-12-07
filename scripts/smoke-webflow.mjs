@@ -288,11 +288,13 @@ async function exercise() {
     console.log('PASS', project, 'CLI, API, stdio and hosted MCP status plus doctor')
   }
   await onboard(stdio, hosted)
+  const draftStdio = await mcp('stdio')
+  const draftHosted = await mcp('http')
   if (process.env.WEBFLOW_TEST_ALLOW_DRAFT_WRITES === '1') {
     stage = 'staged draft create, preview and revision guard'
-    await smokeWebflowDrafts({ siteId, token, base, adminKey: keys.admin, home, cli, tool, stdio, hosted })
+    await smokeWebflowDrafts({ siteId, token, base, adminKey: keys.admin, home, cli, tool, stdio: draftStdio, hosted: draftHosted })
   }
-  await readInventory(stdio, hosted)
+  await readInventory(draftStdio, draftHosted)
   stage = 'project isolation after disconnect'
   await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })
   await restart()
