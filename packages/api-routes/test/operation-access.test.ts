@@ -19,6 +19,13 @@ const paidReadRoutes = [
   'GET /api/v1/projects/{name}/ga/properties',
   'GET /api/v1/projects/{name}/webflow/status',
   'GET /api/v1/projects/{name}/webflow/onboard',
+  'GET /api/v1/projects/{name}/webflow/pages',
+  'GET /api/v1/projects/{name}/webflow/pages/{pageId}',
+  'GET /api/v1/projects/{name}/webflow/collections',
+  'GET /api/v1/projects/{name}/webflow/items',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}',
+  'GET /api/v1/projects/{name}/webflow/assets',
+  'GET /api/v1/projects/{name}/webflow/inventory',
 ]
 
 describe('OpenAPI operation access metadata', () => {

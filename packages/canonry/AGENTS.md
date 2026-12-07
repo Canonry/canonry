@@ -933,8 +933,17 @@ attribution and no provider calls or sync.
 `webflow connect <project> --site-id <id> (--token-stdin | --token-env <VAR>)`
 reads the site token from one private input, validates without printing input values,
 and calls the public API. `webflow status` is a live read. `webflow disconnect`
-removes the saved connection. The `webflow` MCP toolkit exposes status and
-disconnect only. Never accept site tokens in positional arguments or tool calls.
+removes the saved connection. Never accept site tokens in positional arguments
+or tool calls.
+
+`webflow pages|page|collections|items|item|assets|inventory` are live, bounded
+reads through the generated API client. Pagination passes the opaque cursor with
+the original filters. CLI JSON and the `webflow` MCP toolkit carry the API's
+publication, URL resolution, coverage and revision evidence unchanged. Static
+page DOM and component evidence use `webflow page --include components`; CMS
+detail keeps staged and live responses distinct and can expand references with
+`webflow item --include references`. Never derive a live URL from a
+staged slug or require a mapping to read inventory.
 
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 

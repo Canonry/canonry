@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest'
+import { createWebflowClient, readPageComponents, type WebflowPageContent } from '../src/index.js'
+import dom from './fixtures/component-dom.json' with { type: 'json' }
+import defaults from './fixtures/component-properties.json' with { type: 'json' }
+import page from './fixtures/page-dom.json' with { type: 'json' }
+
+const instance = page.nodes.find(n => n.type === 'component-instance')!
+const content: WebflowPageContent = {
+  pageId: page.pageId, branchId: null, lastUpdated: page.lastUpdated, truncated: false, nextOffset: null, total: 2,
+  nodes: [
+    { id: 'first', type: 'component-instance', componentId: dom.componentId, propertyOverrides: [] },
+    { id: 'second', type: 'component-instance', componentId: dom.componentId,
+      propertyOverrides: [{ ...instance.propertyOverrides![0]!, text: { html: null, text: 'Custom headline' } }] },
+  ],
+}
+
+describe('Webflow page component evidence', () => {
+  it('keeps inherited and overridden properties distinct, caches definitions and bounds cycles', async () => {
+    const requests: string[] = []
+    const nestedId = dom.nodes[0]!.componentId
+    const client = createWebflowClient({
+      siteId: 'fixture-site', token: 'test-token',
+      fetchImpl: async (input, init) => {
+        const url = new URL(input)
+        if (init.method !== 'GET' || url.searchParams.get('localeId') !== 'fr') return new Response(null, { status: 400 })
+        requests.push(url.pathname)
+        const base = '/v2/sites/fixture-site/components/'
+        if (url.pathname === base + dom.componentId + '/dom') return Response.json(dom)
+        if (url.pathname === base + dom.componentId + '/properties') return Response.json(defaults)
+        if (url.pathname === base + nestedId + '/dom') return Response.json({
+          componentId: nestedId, nodes: [content.nodes[0]], pagination: { limit: 100, offset: 0, total: 1 },
+        })
+        if (url.pathname === base + nestedId + '/properties') return Response.json({
+          componentId: nestedId, properties: [], pagination: { limit: 100, offset: 0, total: 0 },
+        })
+        return new Response(null, { status: 404 })
+      },
+    })
+    const result = await readPageComponents(client, content, 'fr')
+    const [first, second] = result.filter(x => x.instancePath.length === 1)
+    expect(first?.properties[0]).toEqual({ default: defaults.properties[0], override: null,
+      effective: defaults.properties[0], propertyId: defaults.properties[0]!.propertyId })
+    expect(second?.properties[0]).toMatchObject({ default: defaults.properties[0],
+      override: { text: { text: 'Custom headline' } }, effective: { text: { text: 'Custom headline' } } })
+    expect(second?.properties[1]?.effective).toEqual(defaults.properties[1])
+    expect(result.filter(x => x.coverage === 'cycle').map(x => x.instancePath)).toEqual([
+      ['first', dom.nodes[0]!.id, 'first'], ['first', dom.nodes[1]!.id, 'first'],
+      ['second', dom.nodes[0]!.id, 'first'], ['second', dom.nodes[1]!.id, 'first'],
+    ])
+    expect(requests).toHaveLength(4)
+    expect(new Set(requests).size).toBe(4)
+  })
+
+  it('preserves each occurrence and its override when component scope is missing', async () => {
+    const client = createWebflowClient({
+      siteId: 'fixture-site', token: 'test-token', fetchImpl: async () => new Response(null, { status: 403 }),
+    })
+    expect(await readPageComponents(client, content)).toMatchObject([
+      { instancePath: ['first'], coverage: 'scope', properties: [], nodes: [] },
+      { instancePath: ['second'], coverage: 'scope', properties: [{ default: null,
+        effective: { text: { text: 'Custom headline' } } }] },
+    ])
+  })
+
+  it('caps repeated top-level occurrences and marks the omitted tail', async () => {
+    const client = createWebflowClient({
+      siteId: 'fixture-site', token: 'test-token',
+      fetchImpl: async input => Response.json(new URL(input).pathname.endsWith('/properties') ? defaults : {
+        componentId: dom.componentId, nodes: [], pagination: { limit: 100, offset: 0, total: 0 },
+      }),
+    })
+    const nodes = Array.from({ length: 80 }, (_, index) => ({ ...content.nodes[0]!, id: String(index) }))
+    const result = await readPageComponents(client, { ...content, nodes, total: nodes.length })
+    expect(result).toHaveLength(50)
+    expect(result.at(-1)).toMatchObject({ coverage: 'truncated', instancePath: ['49'] })
+  })
+
+  it('never attributes properties returned for another definition to the requested component', async () => {
+    const client = createWebflowClient({
+      siteId: 'fixture-site', token: 'test-token',
+      fetchImpl: async input => Response.json(new URL(input).pathname.endsWith('/properties')
+        ? { ...defaults, componentId: 'different' } : dom),
+    })
+    expect(await readPageComponents(client, content)).toMatchObject([
+      { coverage: 'unavailable', properties: [] },
+      { coverage: 'unavailable', properties: [{ default: null }] },
+    ])
+  })
+})

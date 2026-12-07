@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { z, type ZodObject } from 'zod'
 import {
   WINDOW_SETS,
   AdsAdGroupBillingEventTypes,
@@ -25,6 +26,13 @@ import {
   seoTrendDaysSchema,
   SEO_TREND_DEFAULT_DAYS,
   operationAccess,
+  webflowAssetsQuerySchema,
+  webflowCollectionsQuerySchema,
+  webflowInventoryQuerySchema,
+  webflowItemDetailQuerySchema,
+  webflowItemsQuerySchema,
+  webflowPageDetailQuerySchema,
+  webflowPagesQuerySchema,
 } from '@canonry/canonry-contracts'
 import {
   buildComponentSchemas,
@@ -77,6 +85,13 @@ interface OpenApiParameter {
 type ResponseDefinition =
   | { description: string }
   | { description: string; content: Record<string, { schema: Record<string, unknown> }> }
+
+function webflowQueryParameters(query: ZodObject): OpenApiParameter[] {
+  const { properties } = z.toJSONSchema(query, { target: 'openapi-3.0' })
+  return Object.entries(properties ?? {}).flatMap(([name, schema]) => typeof schema === 'boolean' ? [] : [{
+    name, in: 'query', description: schema.description ?? `Optional Webflow ${name} filter.`, schema,
+  }])
+}
 
 interface OpenApiOperation {
   method: HttpMethod
@@ -6615,6 +6630,111 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Connection storage is unavailable.'),
       403: errorResponse('The caller lacks write authority.'),
       404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/pages',
+    summary: 'List Webflow pages and their SEO metadata',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowPagesQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowPagesDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/pages/{pageId}',
+    summary: 'Read the ordered DOM and metadata for a Webflow page',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'pageId', in: 'path', required: true, description: 'Page ID or its inventory identity.', schema: stringSchema }, ...webflowQueryParameters(webflowPageDetailQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowPageDetailDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/collections',
+    summary: 'List Webflow collections with their field schemas',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowCollectionsQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowCollectionsDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/items',
+    summary: 'List staged or live Webflow CMS items',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowItemsQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowItemsDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/items/{itemId}',
+    summary: 'Read staged and live versions of a Webflow CMS item',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'itemId', in: 'path', required: true, description: 'Item ID or its inventory identity.', schema: stringSchema }, ...webflowQueryParameters(webflowItemDetailQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowItemDetailDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/assets',
+    summary: 'List Webflow assets and image metadata',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowAssetsQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowAssetsDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/inventory',
+    summary: 'Inventory Webflow URL candidates and resource summaries',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowInventoryQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowInventoryDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
     },
   },
   {

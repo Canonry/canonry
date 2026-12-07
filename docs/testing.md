@@ -315,6 +315,10 @@ Use a disposable collection with Name, Slug, a Rich Text body and a Plain Text `
 To test adding the missing reference field, explicitly set `WEBFLOW_TEST_ALLOW_FIELD_CREATION=1` for this run.
 The script compares field identities across two applies and checks the saved mapping after a restart.
 
+For the inventory checks, use a site with a homepage, a CMS collection that contains a staged item,
+and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
+node order and CMS values with the corresponding Canonry reads. It reports unavailable live evidence separately.
+
 ### General verification
 
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key

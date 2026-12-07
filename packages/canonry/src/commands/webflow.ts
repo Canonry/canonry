@@ -1,7 +1,11 @@
 import { type WebflowOnboardOptions, type WebflowStatusDto, webflowConnectRequestSchema } from '@canonry/canonry-contracts'
-import { createApiClient } from '../client.js'
+import { type ApiClient, createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
+
+export async function readWebflowEvidence(read: (client: ApiClient) => Promise<unknown>): Promise<void> {
+  printJson(await read(createApiClient()))
+}
 
 function printWebflowStatus(status: WebflowStatusDto, format?: string): void {
   if (isMachineFormat(format)) {

@@ -115,7 +115,7 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "webflow": {
     section: "Integrations",
-    summary: "Connect a Webflow site, inspect its connection, or disconnect it",
+    summary: "Connect a Webflow site and inspect pages, collections, items, assets and published URLs",
   },
   "wordpress": {
     "section": "Integrations",

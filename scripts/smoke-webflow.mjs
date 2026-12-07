@@ -14,6 +14,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createWebflowClient, WebflowApiError } from '../packages/integration-webflow/src/index.js'
+import { createGuardedFetch } from '../packages/api-routes/src/guarded-fetch.js'
 import { apiKeys, createClient } from '../packages/db/src/index.js'
 import { seedSentimentSmoke } from './sentiment-smoke-seed.js'
 
@@ -79,6 +81,11 @@ async function api(project, path, key = keys.admin, expected = 200) {
   })
   const body = await response.text()
   safe(body)
+  if (response.status !== expected) {
+    const code = JSON.parse(body).error?.code
+    console.error('Unexpected API status', response.status, 'expected', expected,
+      typeof code === 'string' && /^[A-Z_]{1,48}$/.test(code) ? code : 'unknown')
+  }
   assert.equal(response.status, expected)
   return JSON.parse(body)
 }
@@ -95,7 +102,7 @@ async function mcp(kind) {
   return client
 }
 async function tool(client, name, args) {
-  const result = await client.callTool({ name: 'canonry_webflow_' + name, arguments: args })
+  const result = await client.callTool({ name: 'canonry_webflow_' + name, arguments: args }, { timeout: 120000 })
   safe(result)
   assert(!result.isError, 'MCP failed for ' + name)
   return result.structuredContent
@@ -146,6 +153,106 @@ async function onboard(stdio, hosted) {
   console.log('PASS onboarding preview, field identities, two applies and restart. Fields added', first.createdFields.length)
 }
 
+async function readInventory(stdio, hosted) {
+  stage = 'independent Webflow reads'
+  const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
+  const site = await provider.getSite()
+  assert.equal(site.id, siteId)
+  const host = site.shortName + '.webflow.io'
+  const pages = await provider.listPages()
+  const homePage = pages.rows.find(page => page.publishedPath === '/' && !page.collectionId)
+  assert.ok(homePage)
+  const dom = await provider.getPageContent(homePage.id)
+  assert.equal(dom.truncated, false)
+  const collections = await provider.listCollections()
+  const collection = collections.rows.find(c => c.slug === (process.env.WEBFLOW_TEST_COLLECTION || 'canonry-test-posts'))
+  assert.ok(collection)
+  const items = await provider.listItems(collection.id)
+  const item = items.rows.find(i => i.lastPublished) ?? items.rows[0]
+  assert.ok(item)
+  const assets = await provider.listAssets()
+  const sortedIds = rows => rows.map(row => row.id).sort()
+  const project = 'simple'
+  stage = 'page list and protected cursor'
+  const first = await api(project, 'pages?' + new URLSearchParams({ host, limit: '2' }))
+  const all = [...first.rows]
+  assert.equal(first.total, pages.total)
+  if (first.nextCursor) {
+    stage = 'cross-project cursor refusal'
+    await api('advanced', 'pages?' + new URLSearchParams({ host, cursor: first.nextCursor }), keys.admin, 400)
+  }
+  stage = 'page continuation'
+  let cursor = first.nextCursor
+  while (cursor) {
+    const rest = cli(['webflow', 'pages', project, '--host', host, '--cursor', cursor])
+    all.push(...rest.rows)
+    assert.ok(all.length <= pages.total)
+    cursor = rest.nextCursor
+  }
+  assert.deepEqual(sortedIds(all), sortedIds(pages.rows))
+  assert.equal(all.find(row => row.id === homePage.id).url, 'https://' + host + '/')
+  stage = 'page detail across four transports'
+  const limit = Math.max(1, Math.min(20, Math.floor(dom.total / 2)))
+  const params = { project, pageId: homePage.id, limit }
+  const firstDetail = await api(project, 'pages/' + homePage.id + '?limit=' + limit)
+  const detail = cli(['webflow', 'page', project, homePage.id, '--limit', String(limit)])
+  assert.deepEqual(detail.nodes, firstDetail.nodes)
+  for (const client of [stdio, hosted]) {
+    const response = await tool(client, 'page', params)
+    assert.deepEqual(response.nodes, firstDetail.nodes)
+    assert.equal(response.revision, firstDetail.revision)
+  }
+  const nodes = [...detail.nodes]
+  cursor = detail.nextCursor
+  while (cursor) {
+    const more = await api(project, 'pages/' + homePage.id + '?' + new URLSearchParams({ cursor }))
+    assert.equal(more.revision, firstDetail.revision)
+    assert.ok(more.nodes.length && nodes.length + more.nodes.length <= dom.total)
+    nodes.push(...more.nodes)
+    cursor = more.nextCursor
+  }
+  assert.deepEqual(nodes.map(node => node.id), dom.nodes.map(node => node.id))
+  for (const [index, node] of dom.nodes.entries()) {
+    if (node.type === 'text') assert.deepEqual(nodes[index].text, node.text)
+    if (node.type === 'image') assert.deepEqual(nodes[index].image, node.image)
+  }
+  if (dom.nodes.some(node => node.type === 'component-instance')) {
+    stage = 'component provenance'
+    const expanded = await api(project, 'pages/' + homePage.id + '?include=components&limit=100')
+    assert.ok(expanded.components.some(entry => entry.instancePath.length && entry.coverage === 'complete'))
+  }
+  stage = 'CMS and asset provenance'
+  const list = await tool(stdio, 'collections', { project })
+  assert.deepEqual(sortedIds(list.rows), sortedIds(collections.rows))
+  const fields = list.rows.find(c => c.id === collection.id).fields
+  assert.deepEqual(sortedIds(fields), sortedIds((await provider.getCollection(collection.id)).fields))
+  const staged = cli(['webflow', 'items', project, '--collection', collection.slug, '--source', 'staged'])
+  assert.deepEqual(sortedIds(staged.rows), sortedIds(items.rows))
+  const pair = await tool(hosted, 'item', { project, collection: collection.id, itemId: item.id, source: 'both' })
+  assert.deepEqual(pair.staged.fieldData, item.fieldData)
+  try {
+    const live = await provider.getLiveItem(collection.id, item.id)
+    assert.deepEqual(pair.live.fieldData, live.fieldData)
+    assert.equal(pair.live.lastPublished, live.lastPublished)
+  } catch (failure) {
+    if (!(failure instanceof WebflowApiError) || ![404, 409].includes(failure.status)) throw failure
+    assert.equal(pair.live, null)
+    assert.equal(pair.liveState, failure.status === 409 ? 'unpublished' : 'missing')
+  }
+  const media = await tool(stdio, 'assets', { project: 'advanced', limit: 100 })
+  assert.deepEqual(sortedIds(media.rows), sortedIds(assets.rows))
+  stage = 'public URL inventory'
+  const inventory = await tool(hosted, 'inventory', { project, host })
+  assert.ok(inventory.rows.some(row => row.id === homePage.id && row.url === 'https://' + host + '/'))
+  if (!pair.live) assert.ok(!inventory.rows.some(row => row.id === item.id))
+  for (const page of pages.rows.filter(p => p.draft || p.archived || p.collectionId || p.isBranch || ['401', '404'].includes(p.slug))) {
+    assert.ok(!inventory.rows.some(row => row.id === page.id))
+  }
+  await api(project, 'pages', keys.read, 403)
+  console.log('PASS Webflow parity. Pages', pages.total, 'DOM nodes', nodes.length, 'assets', assets.total,
+    'staged items', items.total, 'CMS live state', pair.liveState, 'link candidates', inventory.total)
+}
+
 async function exercise() {
   stage = 'unconnected status'
   assert.equal(cli(['webflow', 'status', 'simple']).status, 'not_connected')
@@ -163,7 +270,7 @@ async function exercise() {
   const stored = await mcp('stored')
   const listed = await stored.listTools()
   safe(listed)
-  assert(!listed.tools.some(t => ['canonry_webflow_status', 'canonry_webflow_disconnect', 'canonry_webflow_connect'].includes(t.name)))
+  assert(!listed.tools.some(t => t.name.startsWith('canonry_webflow_')))
   const stdio = await mcp('stdio')
   const hosted = await mcp('http')
   for (const project of ['simple', 'advanced']) {
@@ -180,6 +287,7 @@ async function exercise() {
     console.log('PASS', project, 'CLI, API, stdio and hosted MCP status plus doctor')
   }
   await onboard(stdio, hosted)
+  await readInventory(stdio, hosted)
   stage = 'project isolation after disconnect'
   await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })
   await restart()

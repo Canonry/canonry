@@ -6,6 +6,7 @@ export {
   type WebflowCollection,
   type WebflowCollectionSummary,
   type WebflowConnection,
+  type WebflowComponentProperty,
   type WebflowCreateAsset,
   type WebflowCreateField,
   type WebflowCreateItem,
@@ -24,3 +25,4 @@ export {
   type WebflowSite,
   type WebflowUpdateItem,
 } from './types.js'
+export { readPageComponents, type WebflowComponentEvidence } from './components.js'
