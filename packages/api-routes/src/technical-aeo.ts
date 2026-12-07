@@ -141,6 +141,16 @@ export function surfaceableSiteAuditFilters(projectId: string): SQL[] {
   ]
 }
 
+export function visibleCrawlFilters(projectId: string): SQL[] {
+  return [
+    eq(siteCrawlSnapshots.projectId, projectId),
+    eq(runs.projectId, projectId),
+    eq(runs.kind, RunKinds['site-audit']),
+    inArray(runs.status, SURFACEABLE_STATUSES),
+    notProbeRun(),
+  ]
+}
+
 /** Read only the stop reason from this run's published crawl. */
 export function storedPartialCrawl(db: FastifyInstance['db'], projectId: string, run: Pick<typeof runs.$inferSelect, 'id' | 'status'>) {
   if (run.status !== RunStatuses.partial) return undefined
@@ -691,13 +701,6 @@ export async function technicalAeoRoutes(app: FastifyInstance, opts: TechnicalAe
   const agentReadinessRoutes = (suffix = ''): string[] =>
     AGENT_READINESS_PATH_SEGMENTS.map(segment => `/projects/:name/${segment}${suffix}`)
 
-  const visibleCrawlFilters = (projectId: string) => [
-    eq(siteCrawlSnapshots.projectId, projectId),
-    eq(runs.projectId, projectId),
-    eq(runs.kind, RunKinds['site-audit']),
-    inArray(runs.status, SURFACEABLE_STATUSES),
-    notProbeRun(),
-  ]
 
   /** Date hints describe visible persisted snapshots; they never select a substitute crawl. */
   const availableScanDatesFor = (projectId: string, requestedDate?: string): SiteCrawlAvailableScanDatesDto | undefined => {

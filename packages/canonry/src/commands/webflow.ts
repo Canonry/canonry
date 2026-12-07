@@ -3,7 +3,7 @@ import { type ApiClient, createApiClient } from '../client.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
 
-export async function readWebflowEvidence(read: (client: ApiClient) => Promise<unknown>): Promise<void> {
+export async function printWebflowResponse(read: (client: ApiClient) => Promise<unknown>): Promise<void> {
   printJson(await read(createApiClient()))
 }
 

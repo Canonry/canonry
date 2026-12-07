@@ -949,6 +949,16 @@ staged slug or require a mapping to read inventory.
 Use the exact `lastUpdated` from `webflow preview` as the update guard.
 `--out` writes a new private HTML artifact. MCP returns the same preview but
 cannot write to a client file system.
+`webflow seo-page` selects one authorized page by URL or inventory identity.
+It preserves the distinct editor, live Webflow, stored crawl and public server
+HTML sources. Default reads omit public HTTP. Request named sections to fetch
+public evidence explicitly and keep the returned cursor with its selectors.
+
+`webflow sync` collects a bounded local snapshot with `webflow.sync` authority
+and a read-capable Webflow site token. Pass the returned resume cursor after
+the cooldown indicated by `retryAt`. `webflow seo-context` and
+`webflow changes` are stored reads and return the API's exact snapshot,
+provenance and pagination evidence. They never refresh provider data.
 
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 

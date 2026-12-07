@@ -6,11 +6,12 @@ import {
   webflowItemsQuerySchema,
   webflowPageDetailQuerySchema,
   webflowPagesQuerySchema,
+  webflowSeoPageQuerySchema,
 } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec, CliValues } from '../cli-dispatch.js'
 import { getString, requirePositional, requireProject, stringOption } from '../cli-command-helpers.js'
 import { parseCliInput, usageError } from '../cli-error.js'
-import { readWebflowEvidence } from '../commands/webflow.js'
+import { printWebflowResponse } from '../commands/webflow.js'
 
 const pagingOptions = { cursor: stringOption(), limit: stringOption() }
 const localeOptions = { locale: stringOption() }
@@ -53,6 +54,8 @@ const itemUsage = `canonry webflow item <project> <item-id> ${collectionHelp} ${
 const assetsUsage = `canonry webflow assets <project> ${localeHelp} [--id <id>] ${pagingHelp}`
 const inventoryUsage = `canonry webflow inventory <project> [--section urls|pages|collections|items|assets|locales] ${collectionHelp} ${locationHelp} ${lookupHelp} ${pagingHelp}`
 
+const seoPageUsage = `canonry webflow seo-page <project> (--url <url> | --id <identity>) ${locationHelp} [--include <sections>] ${pagingHelp}`
+
 export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['webflow', 'pages'],
@@ -64,7 +67,7 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const project = readProject(input, 'webflow.pages', pagesUsage)
       const values = input.values
       const query = parseCliInput(webflowPagesQuerySchema, { ...paging(values), ...location(values), ...lookup(values) }, 'Webflow page filters')
-      return readWebflowEvidence(client => client.listWebflowPages(project, query))
+      return printWebflowResponse(client => client.listWebflowPages(project, query))
     },
   },
   {
@@ -80,7 +83,7 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const query = parseCliInput(webflowPageDetailQuerySchema, {
         ...paging(values), ...location(values), include: getString(values, 'include'),
       }, 'Webflow page detail filters')
-      return readWebflowEvidence(client => client.getWebflowPage(project, pageId, query))
+      return printWebflowResponse(client => client.getWebflowPage(project, pageId, query))
     },
   },
   {
@@ -95,7 +98,7 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const query = parseCliInput(webflowCollectionsQuerySchema, {
         ...paging(values), collection: getString(values, 'collection'),
       }, 'Webflow collection filters')
-      return readWebflowEvidence(client => client.listWebflowCollections(project, query))
+      return printWebflowResponse(client => client.listWebflowCollections(project, query))
     },
   },
   {
@@ -114,7 +117,7 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
         ...paging(values), ...location(values), ...lookup(values), collection: getString(values, 'collection'),
         state: getString(values, 'state'), reference: getString(values, 'reference'), source: getString(values, 'source'),
       }, 'Webflow item filters')
-      return readWebflowEvidence(client => client.listWebflowItems(project, query))
+      return printWebflowResponse(client => client.listWebflowItems(project, query))
     },
   },
   {
@@ -131,7 +134,7 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
         ...location(values), collection: getString(values, 'collection'), source: getString(values, 'source'),
         include: getString(values, 'include'),
       }, 'Webflow item detail filters')
-      return readWebflowEvidence(client => client.getWebflowItem(project, itemId, query))
+      return printWebflowResponse(client => client.getWebflowItem(project, itemId, query))
     },
   },
   {
@@ -146,7 +149,23 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const query = parseCliInput(webflowAssetsQuerySchema, {
         ...paging(values), localeId: getString(values, 'locale'), id: getString(values, 'id'),
       }, 'Webflow asset filters')
-      return readWebflowEvidence(client => client.listWebflowAssets(project, query))
+      return printWebflowResponse(client => client.listWebflowAssets(project, query))
+    },
+  },
+  {
+    path: ['webflow', 'seo-page'],
+    usage: seoPageUsage,
+    help: 'Read editor SEO evidence and stored crawl data. Select a public evidence section to fetch the visitor-facing server HTML.',
+    access: 'live',
+    redactParseErrors: true,
+    options: { ...pagingOptions, ...locationOptions, ...lookupOptions, include: stringOption() },
+    run: input => {
+      const project = readProject(input, 'webflow.seo-page', seoPageUsage)
+      const values = input.values
+      const query = parseCliInput(webflowSeoPageQuerySchema, {
+        ...paging(values), ...location(values), ...lookup(values), include: getString(values, 'include'),
+      }, 'Webflow page evidence filters')
+      return printWebflowResponse(client => client.getWebflowSeoPage(project, query))
     },
   },
   {
@@ -162,7 +181,7 @@ export const WEBFLOW_READ_CLI_COMMANDS: readonly CliCommandSpec[] = [
         ...paging(values), ...location(values), ...lookup(values),
         collection: getString(values, 'collection'), section: getString(values, 'section'),
       }, 'Webflow inventory filters')
-      return readWebflowEvidence(client => client.getWebflowInventory(project, query))
+      return printWebflowResponse(client => client.getWebflowInventory(project, query))
     },
   },
 ]

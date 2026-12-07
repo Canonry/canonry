@@ -20920,6 +20920,427 @@ export type WebflowInventoryDto = {
     }>;
 };
 
+export type WebflowSeoPageDto = {
+    projectName: string;
+    siteId: string;
+    resourceId: string;
+    identity: string;
+    kind: 'page' | 'cms';
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    url: string | null;
+    observedAt: string;
+    revision: string;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    editorTitle: string | null;
+    liveTitle: string | null;
+    publicTitle: string | null;
+    source: {
+        staged: {
+            id: string;
+            identity: string;
+            collectionId: string;
+            cmsLocaleId: string | null;
+            source: 'staged' | 'live';
+            reference: string | null;
+            name: string;
+            slug: string;
+            isDraft: boolean | null;
+            isArchived: boolean | null;
+            lastUpdated: string;
+            lastPublished: string | null;
+            changedSincePublish: boolean;
+            url: string | null;
+            urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+            fieldData: {
+                [key: string]: unknown;
+            };
+            references: Array<{
+                path: Array<string>;
+                collectionId: string;
+                itemId: string;
+                name: string | null;
+                slug: string | null;
+                coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+            }>;
+        } | null;
+        live: {
+            id: string;
+            identity: string;
+            collectionId: string;
+            cmsLocaleId: string | null;
+            source: 'staged' | 'live';
+            reference: string | null;
+            name: string;
+            slug: string;
+            isDraft: boolean | null;
+            isArchived: boolean | null;
+            lastUpdated: string;
+            lastPublished: string | null;
+            changedSincePublish: boolean;
+            url: string | null;
+            urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+            fieldData: {
+                [key: string]: unknown;
+            };
+            references: Array<{
+                path: Array<string>;
+                collectionId: string;
+                itemId: string;
+                name: string | null;
+                slug: string | null;
+                coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+            }>;
+        } | null;
+        stagedState: 'available' | 'missing' | 'unrequested' | 'unavailable';
+        liveState: 'available' | 'missing' | 'unrequested' | 'unpublished' | 'unavailable';
+        page: {
+            projectName: string;
+            siteId: string;
+            source: 'webflow-data-api';
+            observedAt: string;
+            localeId: string | null;
+            cmsLocaleId: string | null;
+            host: string | null;
+            hostState: 'selected' | 'ambiguous' | 'unavailable';
+            revision: string | null;
+            coverage: 'complete' | 'partial' | 'unavailable';
+            warnings: Array<{
+                code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+                resource: string;
+                detail: string;
+            }>;
+            total: number;
+            truncated: boolean;
+            nextCursor: string | null;
+            page: {
+                id: string;
+                identity: string;
+                title: string | null;
+                slug: string | null;
+                parentId: string | null;
+                collectionId: string | null;
+                localeId: string | null;
+                lastUpdated: string | null;
+                draft: boolean | null;
+                archived: boolean | null;
+                isBranch: boolean | null;
+                isCollectionTemplate: boolean;
+                shouldPublish: boolean | null;
+                publishedPath: string | null;
+                publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+                seo: {
+                    title: string | null;
+                    description: string | null;
+                };
+                openGraph: {
+                    title: string | null;
+                    description: string | null;
+                };
+                url: string | null;
+                urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+            };
+            domState: 'available' | 'template' | 'unavailable';
+            lastUpdated: string | null;
+            branchId: string | null;
+            nodes: Array<{
+                id: string;
+                type: string;
+                nodeType?: string;
+                attributes?: {
+                    [key: string]: unknown;
+                } | null;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                };
+                html?: string | null;
+                image?: {
+                    alt?: string | null;
+                    assetId?: string | null;
+                };
+                componentId?: string;
+                propertyOverrides?: Array<{
+                    propertyId: string;
+                    type: string;
+                    label: string;
+                    text?: {
+                        html?: string | null;
+                        text?: string | null;
+                    } | null;
+                }>;
+                placeholder?: string | null;
+                choices?: Array<{
+                    value: string;
+                    text: string;
+                }>;
+                value?: string | null;
+                waitingText?: string | null;
+                headingLevels?: Array<number>;
+            }>;
+            components: Array<{
+                instancePath: Array<string>;
+                componentId: string;
+                coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+                nodes: Array<{
+                    id: string;
+                    type: string;
+                    nodeType?: string;
+                    attributes?: {
+                        [key: string]: unknown;
+                    } | null;
+                    text?: {
+                        html?: string | null;
+                        text?: string | null;
+                    };
+                    html?: string | null;
+                    image?: {
+                        alt?: string | null;
+                        assetId?: string | null;
+                    };
+                    componentId?: string;
+                    propertyOverrides?: Array<{
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    }>;
+                    placeholder?: string | null;
+                    choices?: Array<{
+                        value: string;
+                        text: string;
+                    }>;
+                    value?: string | null;
+                    waitingText?: string | null;
+                    headingLevels?: Array<number>;
+                }>;
+                properties: Array<{
+                    propertyId: string;
+                    default: {
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    } | null;
+                    override: {
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    } | null;
+                    effective: {
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    };
+                }>;
+            }> | null;
+        } | null;
+        collection: {
+            id: string;
+            identity: string;
+            displayName: string;
+            singularName: string;
+            slug: string | null;
+            lastUpdated: string | null;
+            fields: Array<{
+                id: string;
+                type: string;
+                slug: string | null;
+                displayName: string;
+                required: boolean;
+                isEditable: boolean | null;
+                metadata: {
+                    [key: string]: unknown;
+                } | null;
+                validations: {
+                    [key: string]: unknown;
+                } | null;
+            }> | null;
+        } | null;
+        differences: Array<{
+            field: string;
+            stagedEvidenceId: string;
+            liveEvidenceId: string;
+        }>;
+    } | null;
+    publicHtml: {
+        transport: {
+            source: 'server-html';
+            state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+            coverage: 'complete' | 'partial' | 'unavailable';
+            observedAt: string;
+            requestedUrl: string;
+            finalUrl: string | null;
+            status: number | null;
+            retryAfterMs?: number | null;
+            contentType: string | null;
+            contentHash: string | null;
+            redirects: Array<{
+                from: string;
+                to: string;
+                status: number;
+            }>;
+        };
+        metadata: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            kind: 'language' | 'title' | 'description' | 'canonical' | 'hreflang' | 'open-graph' | 'social' | 'robots' | 'x-robots-tag';
+            name: string | null;
+            value: string | null;
+            resolvedUrl: string | null;
+        }>;
+        headings: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            level: number;
+            text: string;
+        }>;
+        content: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            text: string;
+        }>;
+        links: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            authoredUrl: string;
+            resolvedUrl: string | null;
+            text: string;
+            rel: Array<string>;
+            kind: 'internal' | 'external' | 'non-http' | 'unresolved';
+        }>;
+        images: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            authoredSrc: string | null;
+            resolvedSrc: string | null;
+            alt: string | null;
+            hasAlt: boolean;
+            width: number | null;
+            height: number | null;
+        }>;
+        schema: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            state: 'valid' | 'invalid' | 'truncated';
+            error: string | null;
+            entities: Array<{
+                pointer: string;
+                entityId: string | null;
+                types: Array<string>;
+                references: Array<{
+                    pointer: string;
+                    entityId: string;
+                }>;
+            }>;
+        }>;
+        findings: Array<{
+            code: 'missing-title' | 'conflicting-title' | 'missing-description' | 'conflicting-description' | 'missing-canonical' | 'invalid-canonical' | 'conflicting-canonical' | 'noindex-conflict' | 'missing-h1' | 'heading-gap' | 'missing-image-alt' | 'missing-structured-data' | 'invalid-structured-data';
+            source: 'server-html';
+            evidenceIds: Array<string>;
+        }>;
+    } | null;
+    crawl: {
+        source: 'agent-readiness';
+        runId: string;
+        attemptId: string;
+        observedAt: string;
+        coverage: 'complete' | 'partial';
+        agent: string | null;
+        url: string;
+        finalUrl: string | null;
+        fetchState: string;
+        httpStatus: number | null;
+        discoverySource: string;
+        sitemapMetadata: {
+            [key: string]: unknown;
+        };
+        directives: {
+            [key: string]: unknown;
+        };
+        canonicalUrl: string | null;
+        indexabilityState: string;
+        indexabilityReasons: Array<string>;
+        inboundUniqueEdges: number;
+        inboundOccurrences: number;
+        robotsAccess: 'blocked' | 'fetched' | 'unobserved';
+        searchIndexing: 'unobserved';
+    } | null;
+    findings: Array<{
+        code: 'missing-title' | 'conflicting-title' | 'missing-description' | 'conflicting-description' | 'missing-canonical' | 'invalid-canonical' | 'conflicting-canonical' | 'noindex-conflict' | 'missing-h1' | 'heading-gap' | 'missing-image-alt' | 'missing-structured-data' | 'invalid-structured-data';
+        source: 'server-html';
+        evidenceIds: Array<string>;
+    }>;
+    canonicalIssues: Array<{
+        code: 'broken-canonical-target';
+        target: string;
+        source: 'agent-readiness';
+        runId: string;
+        observedAt: string;
+        httpStatus: number;
+        evidenceId: string;
+    }>;
+    sections: Array<{
+        section: 'content' | 'links' | 'images' | 'metadata' | 'schema' | 'crawl' | 'source' | 'public';
+        total: number;
+        returned: number;
+        truncated: boolean;
+    }>;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+};
+
 export type WebflowItemDetailDto = {
     projectName: string;
     siteId: string;
@@ -21258,6 +21679,750 @@ export type WebflowPagesDto = {
         url: string | null;
         urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
     }>;
+};
+
+export type WebflowChangesDto = {
+    since: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    };
+    snapshot: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    };
+    removalsMeasured: boolean;
+    rows: Array<{
+        identity: string;
+        kind: 'added' | 'removed' | 'changed';
+        localeId: string | null;
+        oldObservationId: string | null;
+        newObservationId: string | null;
+        oldUrl: string | null;
+        newUrl: string | null;
+        urlChanged: boolean;
+        publicationChanged: boolean;
+        fields: Array<{
+            field: 'text' | 'headings' | 'metadata' | 'canonicals' | 'links' | 'images' | 'structuredData';
+            oldEvidenceIds: Array<string>;
+            newEvidenceIds: Array<string>;
+        }>;
+    }>;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+};
+
+export type WebflowSeoContextDto = {
+    snapshot: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    } | null;
+    latestAttempt: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    } | null;
+    missing: {
+        reason: string;
+        command: string;
+    } | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        kind: 'page' | 'cms';
+        resourceId: string;
+        localeId: string | null;
+        cmsLocaleId: string | null;
+        collectionId: string | null;
+        title: string | null;
+        authoredUrl: string;
+        resolvedUrl: string | null;
+        canonical: string | null;
+        observedAt: string;
+        sourceRevision: string | null;
+        contentHash: string | null;
+        publication: 'reported_published' | 'live_api';
+        coverage: 'complete' | 'partial' | 'unavailable';
+        publicEvidence: {
+            transport: {
+                source: 'server-html';
+                state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+                coverage: 'complete' | 'partial' | 'unavailable';
+                observedAt: string;
+                requestedUrl: string;
+                finalUrl: string | null;
+                status: number | null;
+                retryAfterMs?: number | null;
+                contentType: string | null;
+                contentHash: string | null;
+                redirects: Array<{
+                    from: string;
+                    to: string;
+                    status: number;
+                }>;
+            };
+            metadata: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                kind: 'language' | 'title' | 'description' | 'canonical' | 'hreflang' | 'open-graph' | 'social' | 'robots' | 'x-robots-tag';
+                name: string | null;
+                value: string | null;
+                resolvedUrl: string | null;
+            }>;
+            headings: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                level: number;
+                text: string;
+            }>;
+            content: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                text: string;
+            }>;
+            links: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                authoredUrl: string;
+                resolvedUrl: string | null;
+                text: string;
+                rel: Array<string>;
+                kind: 'internal' | 'external' | 'non-http' | 'unresolved';
+            }>;
+            images: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                authoredSrc: string | null;
+                resolvedSrc: string | null;
+                alt: string | null;
+                hasAlt: boolean;
+                width: number | null;
+                height: number | null;
+            }>;
+            schema: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                state: 'valid' | 'invalid' | 'truncated';
+                error: string | null;
+                entities: Array<{
+                    pointer: string;
+                    entityId: string | null;
+                    types: Array<string>;
+                    references: Array<{
+                        pointer: string;
+                        entityId: string;
+                    }>;
+                }>;
+            }>;
+            findings: Array<{
+                code: 'missing-title' | 'conflicting-title' | 'missing-description' | 'conflicting-description' | 'missing-canonical' | 'invalid-canonical' | 'conflicting-canonical' | 'noindex-conflict' | 'missing-h1' | 'heading-gap' | 'missing-image-alt' | 'missing-structured-data' | 'invalid-structured-data';
+                source: 'server-html';
+                evidenceIds: Array<string>;
+            }>;
+        } | null;
+        signals: {
+            url: string;
+            capturedAt: string;
+            window: {
+                from: string;
+                to: string;
+            };
+            crawl: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                runId: string | null;
+                snapshotId: string | null;
+                attemptId: string | null;
+                page: {
+                    id: string;
+                    url: string;
+                    resolvedUrl: string | null;
+                    canonicalUrl: string | null;
+                    discoverySource: string;
+                    fetchState: string;
+                    httpStatus: number | null;
+                    fetchedAt: string | null;
+                    indexabilityState: string;
+                    indexabilityReasons: Array<string>;
+                    auditScore: number | null;
+                    depth: number | null;
+                    inboundOccurrences: number;
+                    outboundOccurrences: number;
+                } | null;
+                incoming: Array<{
+                    id: string;
+                    sourceUrl: string;
+                    targetUrl: string;
+                    occurrences: number;
+                    followableOccurrences: number;
+                    anchors: Array<string>;
+                    template: boolean | null;
+                    navigationOccurrences: number | null;
+                    contentOccurrences: number | null;
+                    unknownOccurrences: number | null;
+                }>;
+                outgoing: Array<{
+                    id: string;
+                    sourceUrl: string;
+                    targetUrl: string;
+                    occurrences: number;
+                    followableOccurrences: number;
+                    anchors: Array<string>;
+                    template: boolean | null;
+                    navigationOccurrences: number | null;
+                    contentOccurrences: number | null;
+                    unknownOccurrences: number | null;
+                }>;
+                orphan: 'linked' | 'candidate' | 'unverified';
+                deadLinks: Array<{
+                    id: string;
+                    sourceUrl: string | null;
+                    targetUrl: string | null;
+                    severity: string;
+                }>;
+            };
+            search: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                grain: 'named-page-query-rows';
+                property: string | null;
+                timeZone: 'America/Los_Angeles';
+                rows: Array<{
+                    clicks: number;
+                    impressions: number;
+                    ctr: number | null;
+                    position: number | null;
+                    id: string;
+                    date: string;
+                    syncedAt: string;
+                    runId: string;
+                    page: string;
+                    query: string;
+                    country: string | null;
+                    device: string | null;
+                }>;
+                daily: Array<{
+                    clicks: number;
+                    impressions: number;
+                    ctr: number | null;
+                    position: number | null;
+                    date: string;
+                }>;
+                observedTotals: {
+                    clicks: number;
+                    impressions: number;
+                    ctr: number | null;
+                    position: number | null;
+                } | null;
+                inspections: Array<{
+                    id: string;
+                    runId: string | null;
+                    url: string;
+                    inspectedAt: string;
+                    indexingState: string | null;
+                    verdict: string | null;
+                    coverageState: string | null;
+                    pageFetchState: string | null;
+                    robotsTxtState: string | null;
+                    referringUrls: Array<string>;
+                }>;
+            };
+            analytics: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                grain: 'host-and-landing-page';
+                sessions: number | null;
+                daily: Array<{
+                    date: string;
+                    sessions: number;
+                }>;
+                rows: Array<{
+                    id: string;
+                    date: string;
+                    syncedAt: string;
+                    runId: string | null;
+                    hostName: string;
+                    landingPage: string;
+                    channel: string;
+                    source: string;
+                    medium: string;
+                    sessions: number;
+                    propertyId: string | null;
+                    timeZone: string | null;
+                }>;
+                outcomes: Array<{
+                    id: string;
+                    date: string;
+                    syncedAt: string;
+                    runId: string | null;
+                    hostName: string;
+                    landingPage: string;
+                    channel: string;
+                    source: string;
+                    medium: string;
+                    propertyId: string | null;
+                    timeZone: string | null;
+                    eventName: string;
+                    eventCount: number;
+                }>;
+            };
+            rankings: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    grain: 'vendor-estimate';
+                    jobId: string;
+                    profileId: string;
+                    profileRevision: number;
+                    taskId: string;
+                    observedAt: string;
+                    result: {
+                        target: {
+                            kind: 'domain' | 'host';
+                            value: string;
+                            includeSubdomains: boolean;
+                        };
+                        keyword: string;
+                        url: string | null;
+                        rankOrganic: number | null;
+                        rankAbsolute: number | null;
+                        searchVolume: number | null;
+                        estimatedTraffic: number | null;
+                        cpcUsd: number | null;
+                        /**
+                         * Provider difficulty score on a 0–100 scale; not a percentage.
+                         */
+                        keywordDifficulty: number | null;
+                        serpFeatures: Array<string>;
+                        provenance: {
+                            provider: 'dataforseo';
+                            dataset: string;
+                            engine: 'google';
+                            locationCode: number;
+                            languageCode: string;
+                            device: 'unspecified' | 'desktop' | 'mobile';
+                            collectedAt: string;
+                            sourceUpdatedAt: string | null;
+                        };
+                    };
+                } | {
+                    grain: 'observed-market-rank';
+                    jobId: string;
+                    profileId: string;
+                    profileRevision: number;
+                    taskId: string;
+                    observedAt: string;
+                    result: {
+                        marketKey: string;
+                        marketLabel: string;
+                        regionKey: string | null;
+                        regionLabel: string | null;
+                        queryId: string | null;
+                        queryText: string;
+                        queryClass: 'branded' | 'non-brand';
+                        searchText: string;
+                        locationLabel: string;
+                        target: {
+                            kind: 'domain' | 'host';
+                            value: string;
+                            includeSubdomains: boolean;
+                        };
+                        searchStatus: 'completed' | 'partial' | 'failed' | 'cancelled';
+                        rankOrganic: number | null;
+                        rankAbsolute: number | null;
+                        url: string | null;
+                        depth: number;
+                        competitors: Array<{
+                            domain: string;
+                            rankOrganic: number;
+                        }>;
+                        provenance: {
+                            provider: 'dataforseo';
+                            dataset: string;
+                            engine: 'google';
+                            locationCode: number;
+                            languageCode: string;
+                            device: 'unspecified' | 'desktop' | 'mobile';
+                            collectedAt: string;
+                            sourceUpdatedAt: string | null;
+                        } | null;
+                    };
+                }>;
+            };
+            backlinks: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    id: string;
+                    grain: 'domain';
+                    targetDomain: string;
+                    source: string;
+                    release: string;
+                    observedAt: string;
+                    linkingDomains: number;
+                    linkingHosts: number;
+                    referringDomains: Array<{
+                        id: string;
+                        domain: string;
+                        hosts: number;
+                    }>;
+                }>;
+            };
+            citations: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    id: string;
+                    runId: string;
+                    observedAt: string;
+                    url: string;
+                    queryId: string | null;
+                    query: string;
+                    provider: string;
+                    model: string | null;
+                    queryClass: 'branded' | 'non-brand' | null;
+                    planVersionId: string | null;
+                    answerMeasurement: {
+                        revision: number;
+                        executionId: string;
+                        targets: Array<{
+                            targetKey: string;
+                            label: string;
+                            queryClass: 'branded' | 'non-brand' | null;
+                            marketKeys: Array<string>;
+                            citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
+                            mentioned: boolean | null;
+                        }>;
+                    } | null;
+                    citationState: 'cited' | 'not-cited' | 'not-measured';
+                    mentioned: boolean | null;
+                }>;
+            };
+            traffic: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    kind: 'crawler';
+                    id: string;
+                    sourceId: string;
+                    hour: string;
+                    path: string;
+                    actor: string;
+                    status: number;
+                    verification: string;
+                    hits: number;
+                } | {
+                    kind: 'referral';
+                    id: string;
+                    sourceId: string;
+                    hour: string;
+                    path: string;
+                    actor: string;
+                    status: number;
+                    evidenceType: string;
+                    sourceDomain: string;
+                    hits: number;
+                }>;
+            };
+            findings: Array<{
+                code: string;
+                summary: string;
+                peers: Array<string>;
+                evidenceIds: Array<string>;
+            }>;
+        } | null;
+        duplicates?: {
+            title: Array<{
+                id: string;
+                url: string;
+            }>;
+            description: Array<{
+                id: string;
+                url: string;
+            }>;
+            body: Array<{
+                id: string;
+                url: string;
+            }>;
+        };
+    }>;
+    urlMatch: {
+        state: 'exact' | 'ambiguous' | 'canonical-only' | 'missing';
+        identities: Array<string>;
+    } | null;
+    projectSignals: {
+        capturedAt: string;
+        window: {
+            from: string;
+            to: string;
+        };
+        search: {
+            coverage: {
+                state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                sourceAt: string | null;
+                matched: number | null;
+                returned: number;
+                truncated: boolean;
+                reason: string | null;
+                collect: string | null;
+            };
+            grain: 'property';
+            property: string | null;
+            timeZone: 'America/Los_Angeles';
+            totals: {
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+            } | null;
+            daily: Array<{
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                date: string;
+                id: string;
+                sourceAt: string;
+            }>;
+        };
+        gaSearchLanding: {
+            coverage: {
+                state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                sourceAt: string | null;
+                matched: number | null;
+                returned: number;
+                truncated: boolean;
+                reason: string | null;
+                collect: string | null;
+            };
+            grain: 'property-window';
+            windows: Array<{
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                id: string;
+                propertyId: string;
+                timeZone: string | null;
+                window: string;
+                start: string;
+                end: string;
+                observedAt: string;
+                runId: string | null;
+                activeUsers: number;
+                rowsCapped: boolean;
+                subjectToThresholding: boolean;
+                dataLossFromOtherRow: boolean;
+            }>;
+        };
+        traffic: {
+            coverage: {
+                state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                sourceAt: string | null;
+                matched: number | null;
+                returned: number;
+                truncated: boolean;
+                reason: string | null;
+                collect: string | null;
+            };
+            grain: 'source-and-path';
+            rows: Array<{
+                kind: 'crawler';
+                id: string;
+                sourceId: string;
+                hour: string;
+                path: string;
+                actor: string;
+                status: number;
+                verification: string;
+                hits: number;
+            } | {
+                kind: 'referral';
+                id: string;
+                sourceId: string;
+                hour: string;
+                path: string;
+                actor: string;
+                status: number;
+                evidenceType: string;
+                sourceDomain: string;
+                hits: number;
+            }>;
+        };
+    } | null;
+    freshness: {
+        startedAt: string;
+        finishedAt: string | null;
+    } | null;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+};
+
+export type WebflowSyncDto = {
+    snapshot: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    };
+    resume: string | null;
+    retryAt: string | null;
+};
+
+export type WebflowSyncRequest = {
+    localeId?: string;
+    host?: string;
+    resume?: string;
+    full?: boolean;
 };
 
 export type WebflowConnectRequest = {
@@ -37235,6 +38400,81 @@ export type GetApiV1ProjectsByNameWebflowAssetsResponses = {
 
 export type GetApiV1ProjectsByNameWebflowAssetsResponse = GetApiV1ProjectsByNameWebflowAssetsResponses[keyof GetApiV1ProjectsByNameWebflowAssetsResponses];
 
+export type GetApiV1ProjectsByNameWebflowSeoPageData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: string;
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+    };
+    url: '/api/v1/projects/{name}/webflow/seo-page';
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoPageErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoPageError = GetApiV1ProjectsByNameWebflowSeoPageErrors[keyof GetApiV1ProjectsByNameWebflowSeoPageErrors];
+
+export type GetApiV1ProjectsByNameWebflowSeoPageResponses = {
+    /**
+     * Webflow page evidence with coverage and source attribution.
+     */
+    200: WebflowSeoPageDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoPageResponse = GetApiV1ProjectsByNameWebflowSeoPageResponses[keyof GetApiV1ProjectsByNameWebflowSeoPageResponses];
+
 export type GetApiV1ProjectsByNameWebflowInventoryData = {
     body?: never;
     path: {
@@ -37313,6 +38553,178 @@ export type GetApiV1ProjectsByNameWebflowInventoryResponses = {
 };
 
 export type GetApiV1ProjectsByNameWebflowInventoryResponse = GetApiV1ProjectsByNameWebflowInventoryResponses[keyof GetApiV1ProjectsByNameWebflowInventoryResponses];
+
+export type PostApiV1ProjectsByNameWebflowSyncData = {
+    body?: WebflowSyncRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/sync';
+};
+
+export type PostApiV1ProjectsByNameWebflowSyncErrors = {
+    /**
+     * Invalid or expired cursor, invalid input or missing Webflow connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks snapshot collection authority or the site token lacks read access.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * A sync is active, paused until its retry time or the connection changed.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused the site token or failed a provider request.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowSyncError = PostApiV1ProjectsByNameWebflowSyncErrors[keyof PostApiV1ProjectsByNameWebflowSyncErrors];
+
+export type PostApiV1ProjectsByNameWebflowSyncResponses = {
+    /**
+     * Snapshot checkpoint returned.
+     */
+    200: WebflowSyncDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowSyncResponse = PostApiV1ProjectsByNameWebflowSyncResponses[keyof PostApiV1ProjectsByNameWebflowSyncResponses];
+
+export type GetApiV1ProjectsByNameWebflowSeoContextData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow snapshot filter.
+         */
+        snapshot?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow from filter.
+         */
+        from?: string;
+        /**
+         * Optional Webflow to filter.
+         */
+        to?: string;
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: Array<'inventory' | 'content' | 'metadata' | 'links' | 'assets' | 'schema' | 'queries' | 'competitors' | 'signals'>;
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+    };
+    url: '/api/v1/projects/{name}/webflow/seo-context';
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoContextErrors = {
+    /**
+     * Invalid dates, scope or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or snapshot not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoContextError = GetApiV1ProjectsByNameWebflowSeoContextErrors[keyof GetApiV1ProjectsByNameWebflowSeoContextErrors];
+
+export type GetApiV1ProjectsByNameWebflowSeoContextResponses = {
+    /**
+     * Stored Webflow context or a missing evidence result.
+     */
+    200: WebflowSeoContextDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoContextResponse = GetApiV1ProjectsByNameWebflowSeoContextResponses[keyof GetApiV1ProjectsByNameWebflowSeoContextResponses];
+
+export type GetApiV1ProjectsByNameWebflowChangesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow since filter.
+         */
+        since?: string;
+        /**
+         * Optional Webflow snapshot filter.
+         */
+        snapshot?: string;
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+    };
+    url: '/api/v1/projects/{name}/webflow/changes';
+};
+
+export type GetApiV1ProjectsByNameWebflowChangesErrors = {
+    /**
+     * Invalid cursor or comparison, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or comparable snapshot not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowChangesError = GetApiV1ProjectsByNameWebflowChangesErrors[keyof GetApiV1ProjectsByNameWebflowChangesErrors];
+
+export type GetApiV1ProjectsByNameWebflowChangesResponses = {
+    /**
+     * Stored Webflow changes and removal coverage.
+     */
+    200: WebflowChangesDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowChangesResponse = GetApiV1ProjectsByNameWebflowChangesResponses[keyof GetApiV1ProjectsByNameWebflowChangesResponses];
 
 export type PostApiV1ProjectsByNameWordpressConnectData = {
     body: {

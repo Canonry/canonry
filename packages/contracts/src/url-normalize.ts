@@ -14,7 +14,7 @@ import { compareText } from './text-order.js'
 const DOMAIN_PARSE_OPTIONS = { allowPrivateDomains: true } as const
 const LINKIFY = new LinkifyIt({ fuzzyLink: true, fuzzyEmail: false }).tlds(tlds)
 
-const STRIP_KEYS: ReadonlySet<string> = new Set([
+const TRACKING_KEYS: ReadonlySet<string> = new Set([
   // Click identifiers
   'fbclid',
   'gclid',
@@ -36,6 +36,9 @@ const STRIP_KEYS: ReadonlySet<string> = new Set([
   // Google Tag Manager debug
   'gtm_latency',
   'gtm_debug',
+])
+
+const NON_IDENTITY_KEYS: ReadonlySet<string> = new Set([
   // WordPress internal noise
   'preview',
   'preview_id',
@@ -53,10 +56,12 @@ interface QueryPair {
   value: string | null
 }
 
+function isTrackingQueryKey(key: string): boolean {
+  return TRACKING_KEYS.has(key) || key.startsWith('utm_')
+}
+
 function shouldStrip(key: string): boolean {
-  if (STRIP_KEYS.has(key)) return true
-  if (key.startsWith('utm_')) return true
-  return false
+  return isTrackingQueryKey(key) || NON_IDENTITY_KEYS.has(key)
 }
 
 function parseQuery(query: string): QueryPair[] {
@@ -70,6 +75,12 @@ function parseQuery(query: string): QueryPair[] {
 
 function encodeQuery(pairs: readonly QueryPair[]): string {
   return pairs.map((p) => (p.value === null ? p.key : `${p.key}=${p.value}`)).join('&')
+}
+
+/** Keep the original query order and encoding when removing known tracking parameters. */
+export function stripTrackingUrlQuery(url: URL): string {
+  const pairs = parseQuery(url.search.slice(1)).filter(({ key }) => !isTrackingQueryKey(key.toLowerCase()))
+  return pairs.length ? '?' + encodeQuery(pairs) : ''
 }
 
 function collapseRootIndex(path: string): string {

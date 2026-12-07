@@ -9,6 +9,8 @@ import {
   webflowCollectionsDtoSchema,
   webflowCollectionsQuerySchema,
   webflowInventoryDtoSchema,
+  webflowSeoPageDtoSchema,
+  webflowSeoPageQuerySchema,
   webflowInventoryQuerySchema,
   webflowItemDetailDtoSchema,
   webflowItemDetailQuerySchema,
@@ -23,6 +25,7 @@ import {
 import { WebflowApiError } from '@canonry/canonry-integration-webflow'
 import type { FastifyInstance } from 'fastify'
 import type { ZodType } from 'zod'
+import { readWebflowSeoPage } from './webflow-seo-page.js'
 import { resolveProject } from './helpers.js'
 import { createWebflowReadService, type WebflowReadService } from './webflow-read-service.js'
 import { createGuardedWebflowClient, requireWebflowReadAccess, webflowProviderError, webflowStoreCall, type WebflowConnectionStore } from './webflow.js'
@@ -45,7 +48,7 @@ export async function webflowReadRoutes(app: FastifyInstance, opts: { webflowCon
     suffix: string,
     schema: ZodType<Query>,
     resultSchema: ZodType<Result>,
-    read: (service: WebflowReadService, query: Query, params: ReadParams) => Promise<Result>,
+    read: (service: WebflowReadService, query: Query, params: ReadParams, projectId: string) => Promise<Result>,
   ) {
     app.get<{ Params: ReadParams; Querystring: Record<string, unknown> }>(
       `/projects/:name/webflow/${suffix}`,
@@ -66,7 +69,7 @@ export async function webflowReadRoutes(app: FastifyInstance, opts: { webflowCon
 
         try {
           const service = await createWebflowReadService(project, credential.siteId, createGuardedWebflowClient(credential), { collectionMapping: credential.collectionMapping })
-          const result = await read(service, query, request.params)
+          const result = await read(service, query, request.params, project.id)
           const latest = webflowStoreCall(() => store.get(project.name))
           if (resolveProject(app.db, project.name).id !== project.id || !sameWebflowConnection(credential, latest)) {
             throw operationInProgress('The Webflow connection changed during the read. Retry with the current connection.')
@@ -90,5 +93,7 @@ export async function webflowReadRoutes(app: FastifyInstance, opts: { webflowCon
   route('items', webflowItemsQuerySchema, webflowItemsDtoSchema, (service, query) => service.readItems(query))
   route('items/:itemId', webflowItemDetailQuerySchema, webflowItemDetailDtoSchema, (service, query, params) => service.readItem(params.itemId!, query))
   route('assets', webflowAssetsQuerySchema, webflowAssetsDtoSchema, (service, query) => service.readAssets(query))
+  route('seo-page', webflowSeoPageQuerySchema, webflowSeoPageDtoSchema, (service, query, _params, projectId) =>
+    readWebflowSeoPage(app.db, projectId, service, query))
   route('inventory', webflowInventoryQuerySchema, webflowInventoryDtoSchema, (service, query) => service.readInventory(query))
 }

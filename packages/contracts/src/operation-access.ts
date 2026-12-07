@@ -49,6 +49,7 @@ export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/projects/{name}/webflow/items/{itemId}/preview',
   'GET /api/v1/projects/{name}/webflow/assets',
   'GET /api/v1/projects/{name}/webflow/inventory',
+  'GET /api/v1/projects/{name}/webflow/seo-page',
   'GET /api/v1/projects/{name}/wordpress/status',
   'GET /api/v1/projects/{name}/wordpress/pages',
   'GET /api/v1/projects/{name}/wordpress/page',
@@ -118,6 +119,8 @@ export const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
 
 /** Stored reads and pure previews that retain write-scope authorization. */
 export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAgentReadinessPaths([
+  'GET /api/v1/projects/{name}/webflow/seo-context',
+  'GET /api/v1/projects/{name}/webflow/changes',
   'GET /api/v1/seo/operator/tasks/{id}',
   'GET /api/v1/projects/{name}/seo/context',
   'GET /api/v1/projects/{name}/seo/status',

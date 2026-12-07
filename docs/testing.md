@@ -317,7 +317,12 @@ The script compares field identities across two applies and checks the saved map
 
 For the inventory checks, use a site with a homepage, a CMS collection that contains a staged item,
 and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
-node order and CMS values with the corresponding Canonry reads. It reports unavailable live evidence separately.
+node order and CMS values with the corresponding Canonry reads. For SEO checks, publish the disposable collection template with Name bound to the H1 and Post Body bound to Rich Text on your Webflow staging domain. The script requires a published item, checks public HTML independently and compares all four transports. Change the staged title and slug without publishing and rerun to verify the public page retains the live title and URL.
+
+The smoke test also collects two full snapshots of the simple project and one of the advanced project.
+It restarts the test server and blocks external DNS and socket connections in the test processes.
+It verifies identical stored inventory, article evidence and changes through HTTP, CLI, stdio MCP and hosted MCP.
+Keep the public test site unchanged during the run. The two simple snapshots should produce an empty diff.
 
 With a disposable site and collection, explicitly set `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1` and name `WEBFLOW_TEST_COLLECTION` and `WEBFLOW_TEST_STAGING_SHORT_NAME`. The harness checks that the site has no custom domains. The smoke checks concurrent creation through stdio and hosted MCP, one matching Webflow item, preview permissions, stale revisions, and the staged readback. It leaves a labeled test draft. Optionally set `WEBFLOW_TEST_PUBLISHED_ITEM_ID` to an already published disposable item in that collection. The harness stages an edit on that item, compares its unchanged live version, and restores the original staged title using its revision guard. The harness never publishes.
 

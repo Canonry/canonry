@@ -69,7 +69,7 @@ function warnProvider(warnings: WebflowReadWarning[], resource: string, error: W
 }
 
 async function providerRows<T>(
-  read: () => Promise<WebflowList<T>>, resource: string, warnings: WebflowReadWarning[],
+  read: () => Promise<WebflowList<T>>, resource: string, warnings: WebflowReadWarning[], propagateRateLimit = false,
 ): Promise<T[]> {
   try {
     const result = await read()
@@ -78,7 +78,7 @@ async function providerRows<T>(
     })
     return result.rows
   } catch (error) {
-    if (!contributesToWarning(error)) throw error
+    if (!contributesToWarning(error) || (propagateRateLimit && error.kind === 'rate_limited')) throw error
     warnProvider(warnings, resource, error)
     return []
   }
@@ -121,7 +121,7 @@ export async function createWebflowReadService(
   project: { id: string; name: string },
   siteId: string,
   client: WebflowClient,
-  options: { collectionMapping?: WebflowCollectionMapping } = {},
+  options: { propagateRateLimit?: boolean; collectionMapping?: WebflowCollectionMapping } = {},
 ) {
   const site = await client.getSite()
   if (site.id.toLowerCase() !== siteId.toLowerCase()) throw providerError('Webflow returned a different site ID')
@@ -139,6 +139,9 @@ export async function createWebflowReadService(
   }
   const identity = (kind: string, id: string, locale?: string | null) => webflowIdentity(project.id, siteId, kind, id, locale)
   const upstreamIncomplete = (warnings: WebflowReadWarning[]) => warnings.some(({ code }) => code === 'incompleteSource')
+  function listProviderRows<T>(read: () => Promise<WebflowList<T>>, resource: string, warnings: WebflowReadWarning[]) {
+    return providerRows(read, resource, warnings, options.propagateRateLimit)
+  }
   const selectContext = (query: ScopeQuery) => webflowContext(site, query.localeId, query.host)
 
   function metadata(context: Context, warnings: WebflowReadWarning[], revision: string | null, available: boolean): WebflowReadMetadata {
@@ -212,7 +215,7 @@ export async function createWebflowReadService(
   }
 
   function loadPages(context: Context, warnings: WebflowReadWarning[]) {
-    return providerRows(() => client.listPages({ localeId: context.secondaryLocaleId }), 'pages', warnings)
+    return listProviderRows(() => client.listPages({ localeId: context.secondaryLocaleId }), 'pages', warnings)
   }
 
   function selectCollections(rows: WebflowCollectionSummary[], warnings: WebflowReadWarning[], collection?: string) {
@@ -224,7 +227,7 @@ export async function createWebflowReadService(
   }
 
   async function loadCollections(warnings: WebflowReadWarning[], collection?: string) {
-    return selectCollections(await providerRows(() => client.listCollections(), 'collections', warnings), warnings, collection)
+    return selectCollections(await listProviderRows(() => client.listCollections(), 'collections', warnings), warnings, collection)
   }
 
   async function loadCollection(summary: WebflowCollectionSummary, warnings: WebflowReadWarning[]) {
@@ -253,7 +256,7 @@ export async function createWebflowReadService(
       const rows: WebflowItemRow[] = []
       for (const state of sources) {
         const list = state === 'staged' ? client.listItems : client.listLiveItems
-        const entries = await providerRows(() => list(collection.id, { cmsLocaleId: context.cmsLocaleId ?? undefined }),
+        const entries = await listProviderRows(() => list(collection.id, { cmsLocaleId: context.cmsLocaleId ?? undefined }),
           `${state}-items:${collection.id}`, localWarnings)
         const selected = entries.filter(item => !context.cmsLocaleId || item.cmsLocaleId == null || item.cmsLocaleId === context.cmsLocaleId)
         if (selected.length !== entries.length) localWarnings.push({
@@ -282,7 +285,7 @@ export async function createWebflowReadService(
   }
 
   async function loadAssetRows(context: Context, warnings: WebflowReadWarning[]): Promise<WebflowAssetRow[]> {
-    const records = await providerRows(() => client.listAssets({ localeId: context.secondaryLocaleId }), 'assets', warnings)
+    const records = await listProviderRows(() => client.listAssets({ localeId: context.secondaryLocaleId }), 'assets', warnings)
     return sortRows(records.map(asset => ({
       id: asset.id, identity: identity('asset', asset.id, context.localeId), fileName: asset.originalFileName,
       hostedUrl: asset.hostedUrl, altText: asset.altText ?? null, size: asset.size ?? null, uploadedAt: asset.createdOn ?? null,

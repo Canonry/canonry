@@ -23,9 +23,7 @@ import { createClient, migrate, MIGRATION_VERSIONS } from '../src/index.js'
  * reserved. Anything else missing is a mistake, and an entry here that has stopped
  * being a gap is stale — both fail.
  */
-const JUSTIFIED_GAPS: ReadonlyArray<{ versions: number[]; reason: string }> = [
-  { versions: [227], reason: 'Webflow SEO snapshots (#1651) reserve v227 and must land before draft receipts at v228.' },
-]
+const JUSTIFIED_GAPS: ReadonlyArray<{ versions: number[]; reason: string }> = []
 
 /** Every problem with a candidate version list, as human-readable strings. */
 function findVersionProblems(

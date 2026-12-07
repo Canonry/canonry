@@ -5855,6 +5855,48 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     },
   },
   {
+    version: 227,
+    name: 'webflow-seo-snapshots',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS webflow_snapshot_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        site_id TEXT NOT NULL,
+        connection_created_at TEXT NOT NULL,
+        locale_id TEXT,
+        host TEXT,
+        resolved_host TEXT,
+        full INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        resume_key TEXT NOT NULL,
+        lease_owner TEXT,
+        lease_until TEXT,
+        next_cursor TEXT,
+        source_revision TEXT,
+        catalog_complete INTEGER NOT NULL DEFAULT 1,
+        total INTEGER,
+        seen INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT,
+        retry_at TEXT,
+        failure TEXT,
+        project_signals TEXT,
+        analysis_revision TEXT,
+        analysis_source_changed INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_webflow_snapshot_resume ON webflow_snapshot_runs(resume_key)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_webflow_snapshot_active ON webflow_snapshot_runs(project_id) WHERE status = 'running'`,
+      `CREATE INDEX IF NOT EXISTS idx_webflow_snapshot_scope ON webflow_snapshot_runs(project_id, site_id, connection_created_at, locale_id, host, started_at)`,
+      `CREATE TABLE IF NOT EXISTS webflow_snapshot_observations (
+        snapshot_id TEXT NOT NULL REFERENCES webflow_snapshot_runs(id) ON DELETE CASCADE,
+        identity TEXT NOT NULL,
+        observation TEXT NOT NULL,
+        PRIMARY KEY (snapshot_id, identity)
+      )`,
+    ],
+  },
+  {
     version: 228,
     name: 'webflow-draft-create-attempts',
     statements: [
