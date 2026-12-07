@@ -466,6 +466,9 @@ importers:
       '@canonry/canonry-integration-vercel':
         specifier: workspace:*
         version: link:../integration-vercel
+      '@canonry/canonry-integration-webflow':
+        specifier: workspace:*
+        version: link:../integration-webflow
       '@canonry/canonry-integration-wordpress':
         specifier: workspace:*
         version: link:../integration-wordpress

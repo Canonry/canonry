@@ -1165,6 +1165,20 @@ cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any 
 
 Bing is optional. `cnry doctor --project <project> --check 'bing.*'` reports `bing.auth.connection` as **skipped** (`bing.auth.not-connected`) for a project that never connected Bing, or whose domain's connection was removed with `cnry bing disconnect` (projects on one domain share the connection). It **fails** (`bing.auth.no-connection`) only when the connection is gone while the project still holds Bing data from an earlier connection. `bing.sync.recent-failures` fails after three `bing-sync` runs in a row fail, and `cnry status` shows a separate "Bing search data" row with the newest stored traffic day.
 
+## Webflow
+
+Connect a project with a site token that can read the site and CMS collections. The operator supplies the token through a named environment variable or one line of piped input. Never include the token in command arguments, chat or an MCP call.
+
+```bash
+cnry webflow connect <project> --site-id <site-id> --token-env WEBFLOW_TOKEN
+secret-tool lookup service webflow | cnry webflow connect <project> --site-id <site-id> --token-stdin
+cnry webflow status <project> --format json  # canonry_webflow_status
+cnry doctor --project <project> --check webflow.publish.connection
+cnry webflow disconnect <project>           # canonry_webflow_disconnect
+```
+
+Choose one connect command. The piped example uses a local secret manager. Connect verifies access before saving the token in the server's configuration file. Check the returned site, domain candidates and locales before choosing a public URL. Write permissions stay unverified until an operation uses them successfully. A site can be connected before it has a public domain or a mapped collection. Disconnect removes the local credential for that project. Revoke a compromised token in Webflow too.
+
 ## WordPress Integration
 
 ```bash

@@ -55,6 +55,7 @@ Every API operation carries `x-canonry-access` metadata and responses expose the
 | `src/traffic-analytics.ts` | Full-window stored crawler, user-fetch and referral aggregates, exposed through `/traffic/analytics`; detail-row caps do not limit totals, operator/path/product breakdowns or history. `period` is read-selection identity, not execution tuning. |
 | `src/referral-assessment.ts` | DB-only project/source burst diagnostic. Raw headlines unchanged; grouped candidate counts and separate adjusted estimate, with GA quotient coverage limits. |
 | `src/technical-aeo.ts` | Agent Readiness routes (canonical `/agent-readiness`, deprecated `/technical-aeo` alias) |
+| `src/webflow.ts` | Guarded project Webflow connection and live status. The config store binds credentials to project IDs. Use the shared guarded client for new Webflow routes and the shared probe for connection verification. Status verifies site and CMS reads. Public delivery needs a separate check. |
 | `src/trends.ts` | `GET /projects/:name/trends?surface=`: the stored levels a dashboard tab's trend card leads with, each over the window with its change since the window's first reading (see "Trend reads") |
 | `src/technical-aeo-issues.ts` | Stored coded-finding, independent-defect, and cross-page issue aggregation with bounded examples and cursor-paged membership |
 | `src/measurement-property-evidence.ts` | `GET /projects/:name/measurement-property-evidence`: one Property's cursor-paged evidence |

@@ -20734,6 +20734,76 @@ export type WordpressSchemaStatusResultDto = {
     }>;
 };
 
+export type WebflowConnectRequest = {
+    siteId: string;
+};
+
+export type WebflowStatusDto = {
+    status: 'not_connected';
+    connected: false;
+    projectName: string;
+} | {
+    status: 'connected';
+    connected: true;
+    projectName: string;
+    siteId: string;
+    displayName: string | null;
+    shortName: string | null;
+    webflowDomain: string | null;
+    customDomains: Array<{
+        id: string;
+        host: string;
+        lastPublished: string | null;
+    }>;
+    locales: {
+        primary: {
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        } | null;
+        secondary: Array<{
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        }>;
+    };
+    publication: {
+        status: 'reported_published' | 'reported_unpublished' | 'unknown';
+        lastPublished: string | null;
+        delivery: 'unverified';
+    };
+    domainSelection: {
+        status: 'unavailable' | 'selection_required' | 'ambiguous';
+        candidates: Array<string>;
+        selectedHost: null;
+        reason: string;
+    };
+    mappedCollection: null;
+    collectionCount: number;
+    lastReadAt: string | null;
+    lastWriteAt: string | null;
+    writeScopes: Array<{
+        scope: 'cms:write' | 'pages:write' | 'assets:write';
+        status: 'unverified' | 'verified';
+        lastUsedAt: string | null;
+    }>;
+    reads: Array<{
+        resource: 'site' | 'collections' | 'pages' | 'assets';
+        requiredScope: 'sites:read' | 'cms:read' | 'pages:read' | 'assets:read';
+        status: 'verified' | 'unverified';
+    }>;
+    nextRead: {
+        resource: 'collections';
+        requiredScope: 'cms:read';
+    };
+};
+
 export type WordpressStatusDto = {
     connected: boolean;
     projectName: string;
@@ -20771,6 +20841,11 @@ export type ErrorEnvelope = {
         message: string;
         details?: unknown;
     };
+};
+
+export type WebflowConnectRequestWritable = {
+    siteId: string;
+    token: string;
 };
 
 export type GetApiV1SeoOperatorTasksByIdData = {
@@ -35653,6 +35728,132 @@ export type GetApiV1ProjectsByNameBingKeywordsResponses = {
 };
 
 export type GetApiV1ProjectsByNameBingKeywordsResponse = GetApiV1ProjectsByNameBingKeywordsResponses[keyof GetApiV1ProjectsByNameBingKeywordsResponses];
+
+export type PostApiV1ProjectsByNameWebflowConnectData = {
+    body: WebflowConnectRequestWritable;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/connect';
+};
+
+export type PostApiV1ProjectsByNameWebflowConnectErrors = {
+    /**
+     * Invalid request or connection storage is unavailable.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks authority or the Webflow token lacks a required read scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow site not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection changed during verification.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused the credential, throttled, or failed the connection check.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowConnectError = PostApiV1ProjectsByNameWebflowConnectErrors[keyof PostApiV1ProjectsByNameWebflowConnectErrors];
+
+export type PostApiV1ProjectsByNameWebflowConnectResponses = {
+    /**
+     * Webflow connection verified and stored.
+     */
+    200: WebflowStatusDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowConnectResponse = PostApiV1ProjectsByNameWebflowConnectResponses[keyof PostApiV1ProjectsByNameWebflowConnectResponses];
+
+export type GetApiV1ProjectsByNameWebflowStatusData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/status';
+};
+
+export type GetApiV1ProjectsByNameWebflowStatusErrors = {
+    /**
+     * The caller lacks live read authority or the Webflow token lacks a required read scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow site not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection changed during verification.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused the credential, throttled, or failed the connection check.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowStatusError = GetApiV1ProjectsByNameWebflowStatusErrors[keyof GetApiV1ProjectsByNameWebflowStatusErrors];
+
+export type GetApiV1ProjectsByNameWebflowStatusResponses = {
+    /**
+     * Webflow status and verified read capabilities returned.
+     */
+    200: WebflowStatusDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowStatusResponse = GetApiV1ProjectsByNameWebflowStatusResponses[keyof GetApiV1ProjectsByNameWebflowStatusResponses];
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/disconnect';
+};
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectErrors = {
+    /**
+     * Connection storage is unavailable.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks write authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectError = DeleteApiV1ProjectsByNameWebflowDisconnectErrors[keyof DeleteApiV1ProjectsByNameWebflowDisconnectErrors];
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectResponses = {
+    /**
+     * The project has no Webflow connection.
+     */
+    204: void;
+};
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectResponse = DeleteApiV1ProjectsByNameWebflowDisconnectResponses[keyof DeleteApiV1ProjectsByNameWebflowDisconnectResponses];
 
 export type PostApiV1ProjectsByNameWordpressConnectData = {
     body: {

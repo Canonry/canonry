@@ -177,6 +177,7 @@ import {
   removeWordpressConnection,
   upsertWordpressConnection,
 } from "./wordpress-config.js";
+import { createWebflowConnectionStore } from "./webflow-config.js";
 import {
   getTelemetryStatus,
   holdAnonymousIdWrites,
@@ -2446,6 +2447,10 @@ export async function createServer(opts: {
     ) => saveSearchConnection("google", draft => removeGoogleConnection(draft, domain, connectionType)),
   } as const;
 
+  const webflowConnectionStore = createWebflowConnectionStore(
+    opts.config,
+    (webflow) => persistConfigPatch({ webflow }),
+  );
   const wordpressConnectionStore = {
     getConnection: (projectName: string) => {
       return getWordpressConnection(opts.config, projectName);
@@ -3878,6 +3883,7 @@ export async function createServer(opts: {
       });
     },
     wordpressConnectionStore,
+    webflowConnectionStore,
     ga4CredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,

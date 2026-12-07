@@ -33,6 +33,8 @@ export type CliCommandSpec = {
   help?: string
   options?: ParseArgsOptionsConfig
   allowPositionals?: boolean
+  /** Node parse errors can quote an argument that accidentally contains a credential. */
+  redactParseErrors?: boolean
   /**
    * Whether `--dry-run` is meaningful for this command. The dispatcher rejects
    * `--dry-run` on commands that don't opt in, so agents can rely on the
@@ -300,7 +302,7 @@ export async function dispatchRegisteredCommand(
     values = parsed.values as CliValues
     positionals = [...parsed.positionals]
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'invalid command usage'
+    const message = !spec.redactParseErrors && err instanceof Error ? err.message : 'invalid command usage'
     throw usageError(`Error: ${message}\nUsage: ${spec.usage}`, {
       message,
       details: {

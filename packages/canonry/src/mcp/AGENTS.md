@@ -102,6 +102,11 @@ MCP parity is the default for every new public API/CLI capability. When adding a
 
 Cloudflare connect is intentionally deferred. It is a local deployment workflow that reads Canonry's local credential store. Direct push installs Worker secret bindings; Queue pull keeps its API token server-side. Do not add `canonry_traffic_connect_cloudflare` to MCP or Aero; agents may instruct the operator to run the CLI, inspect the exact zone route, attach it manually with Fail open, and pass both acknowledgement flags. Credentials and deployment material must not enter a transcript.
 
+The `webflow` toolkit exposes `canonry_webflow_status` (live read) and
+`canonry_webflow_disconnect` (write). Webflow connect is deferred from MCP
+because tool arguments must never carry site tokens. Use the CLI's
+`--token-stdin` or `--token-env` option.
+
 The `connections` help workflow discovers project setup in the `gsc`, `ga`,
 `bing` and `traffic` toolkits. Google returns a browser consent URL. Bing
 uses the saved Settings key. Cloud Run reuses a credential bound to the exact

@@ -185,6 +185,8 @@ import type {
   WordpressSchemaBlockDto,
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
+  WebflowConnectRequest,
+  WebflowStatusDto,
   WordpressStatusDto,
   GaConnectResponse,
   GA4PropertiesDto,
@@ -657,6 +659,9 @@ import {
   // Wordpress
   postApiV1ProjectsByNameWordpressConnect,
   deleteApiV1ProjectsByNameWordpressDisconnect,
+  deleteApiV1ProjectsByNameWebflowDisconnect,
+  getApiV1ProjectsByNameWebflowStatus,
+  postApiV1ProjectsByNameWebflowConnect,
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
@@ -5084,6 +5089,24 @@ export class ApiClient {
         path: { name: project },
         body: (body ?? {}) as never,
       }),
+    )
+  }
+
+  async connectWebflow(project: string, body: WebflowConnectRequest): Promise<WebflowStatusDto> {
+    return this.invoke<WebflowStatusDto>(() =>
+      postApiV1ProjectsByNameWebflowConnect({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async getWebflowStatus(project: string): Promise<WebflowStatusDto> {
+    return this.invoke<WebflowStatusDto>(() =>
+      getApiV1ProjectsByNameWebflowStatus({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async disconnectWebflow(project: string): Promise<void> {
+    await this.invoke<unknown>(() =>
+      deleteApiV1ProjectsByNameWebflowDisconnect({ client: this.heyClient, path: { name: project } }),
     )
   }
 

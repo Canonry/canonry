@@ -57,6 +57,12 @@ export const GOOGLE_MARKETING_LIVE_READ_SCOPE = 'google-marketing.read-live'
 /** Grants connection, selection, snapshot, and contract mutations. */
 export const GOOGLE_MARKETING_WRITE_SCOPE = 'google-marketing.write'
 
+/** Grants live reads through the project's Webflow site token. */
+export const WEBFLOW_LIVE_READ_SCOPE = 'webflow.read-live'
+
+/** Grants changes to the project's Webflow connection. */
+export const WEBFLOW_WRITE_SCOPE = 'webflow.write'
+
 /**
  * A scope grants write capability when it is the wildcard, the bare `write`,
  * any `*.write`, or an explicit action grant (`ads.approve`, `ads.activate`,
@@ -75,7 +81,7 @@ function grantsWrite(scope: string): boolean {
 /** Named mutation grants constrained to explicit routes; null means legacy broad access. */
 export function restrictedWriteScopes(scopes: readonly string[]): readonly string[] | null {
   const writes = scopes.filter(grantsWrite)
-  const restricted = new Set([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE])
+  const restricted = new Set([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE])
   return writes.length > 0 && writes.every(scope => restricted.has(scope)) ? writes : null
 }
 
@@ -98,5 +104,5 @@ export function intersectScopes(authority: readonly string[], requested: readonl
  * write grants still win, subject to each route's own capability gates.
  */
 export function isReadOnlyKey(scopes: readonly string[]): boolean {
-  return scopes.some(scope => scope === READ_ONLY_SCOPE || scope.endsWith('.read')) && !scopes.some(grantsWrite)
+  return scopes.some(scope => scope === READ_ONLY_SCOPE || scope === WEBFLOW_LIVE_READ_SCOPE || scope.endsWith('.read')) && !scopes.some(grantsWrite)
 }

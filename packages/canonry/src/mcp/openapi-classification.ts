@@ -418,6 +418,10 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/bing/links': 'deferred',
   'GET /api/v1/projects/{name}/bing/fetched-urls': 'deferred',
   'GET /api/v1/projects/{name}/bing/keywords': 'included',
+  // Site tokens must never enter tool arguments or a transcript.
+  'POST /api/v1/projects/{name}/webflow/connect': 'deferred',
+  'GET /api/v1/projects/{name}/webflow/status': 'included',
+  'DELETE /api/v1/projects/{name}/webflow/disconnect': 'included',
   'POST /api/v1/projects/{name}/wordpress/connect': 'deferred',
   'POST /api/v1/projects/{name}/traffic/connect/cloud-run': 'included',
   'POST /api/v1/projects/{name}/traffic/connect/wordpress': 'included',

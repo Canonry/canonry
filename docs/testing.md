@@ -304,6 +304,16 @@ canonry citations visibility test               # view mention and citation resu
 
 ## End-to-End Verification
 
+### Webflow
+
+Use a dedicated test site. Set `WEBFLOW_TEST_SITE_ID` and `WEBFLOW_TEST_TOKEN` in the environment.
+Run `pnpm build:cli` and then `node --import tsx scripts/smoke-webflow.mjs`.
+The script creates a temporary home, database and keys. It starts the built server under a base path,
+connects a simple and an advanced project, and compares live status over HTTP, CLI JSON, hosted MCP and stdio.
+It checks doctor, access denials, isolation after restart and credential removal. Webflow receives only read requests.
+
+### General verification
+
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key
 2. `canonry serve` starts server, dashboard loads
 3. `canonry project create`, `query add`, and `run` produce results from the selected providers

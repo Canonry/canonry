@@ -17,6 +17,7 @@ const paidReadRoutes = [
   'GET /api/v1/projects/{name}/bing/sites',
   'GET /api/v1/projects/{name}/google/properties',
   'GET /api/v1/projects/{name}/ga/properties',
+  'GET /api/v1/projects/{name}/webflow/status',
 ]
 
 describe('OpenAPI operation access metadata', () => {

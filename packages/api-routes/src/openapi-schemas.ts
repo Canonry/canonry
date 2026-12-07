@@ -375,6 +375,8 @@ import {
   wordpressSchemaBlockDtoSchema,
   wordpressSchemaDeployResultDtoSchema,
   wordpressSchemaStatusResultDtoSchema,
+  webflowConnectRequestSchema,
+  webflowStatusSchema,
   wordpressStatusDtoSchema,
 } from '@canonry/canonry-contracts'
 
@@ -781,6 +783,8 @@ const SCHEMA_TABLE = {
   WordpressSchemaBlockDto: wordpressSchemaBlockDtoSchema,
   WordpressSchemaDeployResultDto: wordpressSchemaDeployResultDtoSchema,
   WordpressSchemaStatusResultDto: wordpressSchemaStatusResultDtoSchema,
+  WebflowConnectRequest: webflowConnectRequestSchema,
+  WebflowStatusDto: webflowStatusSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
 
   // Shared envelope used by every 4xx/5xx response. Defined locally because

@@ -167,6 +167,8 @@ import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchem
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
 import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
 
+import { WEBFLOW_WRITE_SCOPE } from '@canonry/canonry-contracts'
+
 export type McpToolAccess = 'read' | 'write'
 
 export interface CanonryMcpTool<
@@ -2745,6 +2747,32 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/telemetry'],
     handler: (client) => client.getTelemetry(),
+  }),
+  defineTool({
+    name: 'canonry_webflow_status',
+    title: 'Check Webflow connection',
+    description: 'Check a project’s saved Webflow connection. Calls Webflow when connected and returns site identity, domains, locales, CMS mapping and scope evidence. Requires Webflow live-read or write authority. Site tokens never appear in results.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: projectInputSchema,
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/status'],
+    handler: (client, input) => client.getWebflowStatus(input.project),
+  }),
+  defineTool({
+    name: 'canonry_webflow_disconnect',
+    title: 'Disconnect Webflow',
+    description: 'After operator approval, remove this project’s saved Webflow connection from Canonry. Requires Webflow write authority.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: projectInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/webflow/disconnect'],
+    handler: async (client, input) => {
+      await client.disconnectWebflow(input.project)
+      return { project: input.project, disconnected: true }
+    },
   }),
   defineTool({
     name: 'canonry_google_connections_list',

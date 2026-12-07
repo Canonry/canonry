@@ -112,6 +112,8 @@ import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
 import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
+import { webflowRoutes, type WebflowConnectionStore } from './webflow.js'
+export type { WebflowConnectionStore } from './webflow.js'
 import { backlinksRoutes } from './backlinks.js'
 import type { BacklinksRoutesOptions } from './backlinks.js'
 import {
@@ -412,6 +414,7 @@ export interface ApiRoutesOptions {
   onBingSyncRequested?: BingRoutesOptions['onSyncRequested']
   /** WordPress connection store */
   wordpressConnectionStore?: WordpressRoutesOptions['wordpressConnectionStore']
+  webflowConnectionStore?: WebflowConnectionStore
   /** CDP browser provider callbacks */
   getCdpStatus?: CDPRoutesOptions['getCdpStatus']
   onCdpScreenshot?: CDPRoutesOptions['onCdpScreenshot']
@@ -893,6 +896,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       publicUrl: opts.publicUrl,
       routePrefix: opts.routePrefix,
     } satisfies GoogleMarketingRoutesOptions)
+    await api.register(webflowRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(wordpressRoutes, {
       wordpressConnectionStore: opts.wordpressConnectionStore,
       routePrefix: opts.routePrefix ?? '/api/v1',
@@ -986,6 +990,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     } satisfies TechnicalAeoRoutesOptions)
     await api.register(trendsRoutes)
     await api.register(doctorRoutes, {
+      webflowConnectionStore: opts.webflowConnectionStore,
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,

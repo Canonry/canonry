@@ -930,6 +930,12 @@ attribution and no provider calls or sync.
 - Both require `--zone-id --confirm-route --confirm-fail-open`, deploy no route, and require explicit `traffic activate` cutover when staged.
 - Other commands: `traffic sync`, async `backfill`, explicit `reset --advance-to-now`, `sources`, `status`, and windowed `events`.
 
+`webflow connect <project> --site-id <id> (--token-stdin | --token-env <VAR>)`
+reads the site token from one private input, validates without printing input values,
+and calls the public API. `webflow status` is a live read. `webflow disconnect`
+removes the saved connection. The `webflow` MCP toolkit exposes status and
+disconnect only. Never accept site tokens in positional arguments or tool calls.
+
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 
 - Cloudflare direct bearer/HMAC and Queue API tokens stay only in local config; generated source/TOML, stdout, API descriptions, and transcripts must never contain them.
