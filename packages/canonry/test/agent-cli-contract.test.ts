@@ -182,7 +182,7 @@ describe('agent CLI contract', () => {
       .filter(spec => spec.path[1] === 'conversations')
       .map(spec => [spec.path[2], spec.usage]))
     expect(usages).toEqual({
-      list: 'canonry agent conversations list <project> [--offset <n>] [--limit <n>] [--format json]',
+      list: 'canonry agent conversations list <project> [--q <query>] [--offset <n>] [--limit <n>] [--format json]',
       new: 'canonry agent conversations new <project> [--id <conversation-id>] [--format json]',
       show: 'canonry agent conversations show <project> --id <conversation-id> [--format json]',
       resume: 'canonry agent conversations resume <project> --id <conversation-id> [--format json]',
