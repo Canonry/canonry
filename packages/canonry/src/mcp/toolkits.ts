@@ -14,6 +14,7 @@ export const CANONRY_MCP_TIERS = [
   'gtm',
   'conversion-tracking',
   'traffic',
+  'wordpress',
   'agent',
   'discovery',
 ] as const
@@ -32,6 +33,7 @@ export const CANONRY_MCP_TOOLKIT_NAMES = [
   'gtm',
   'conversion-tracking',
   'traffic',
+  'wordpress',
   'agent',
   'discovery',
 ] as const
@@ -116,6 +118,12 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
     title: 'Server-side traffic ingestion',
     description: 'Read complete 7/14/30/90/180-day traffic analytics and crawler / AI-referral hourly rollups straight from server logs (no GA dependency), assess AI-referral bursts from stored evidence (raw counts, candidate bursts, a separate adjusted estimate, coverage limits), connect Cloud Run / WordPress / Vercel sources, trigger syncs, and backfill Cloud Run / Vercel windows.',
     whenToLoad: 'Load when you need server-log evidence of crawler hits, user-triggered agent request journeys or AI-referral sessions (e.g. confirming GPTBot or ChatGPT-User on a page), when reviewing candidate AI-referral bursts before quoting server-side AI referral totals, or when wiring up / syncing a traffic source.',
+  },
+  {
+    name: 'wordpress',
+    title: 'WordPress posts',
+    description: 'Read blog posts and create or edit drafts on a connected live or staging site.',
+    whenToLoad: 'Load to find a post by caller reference, inspect its current revision or prepare a draft for review.',
   },
   {
     name: 'agent',

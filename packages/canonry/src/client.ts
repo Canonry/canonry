@@ -173,8 +173,10 @@ import type {
   LocationContext,
   WordpressAuditDto,
   WordpressBulkMetaResultDto,
+  WordpressCreatePostInput,
   WordpressDiffDto,
   WordpressEnv,
+  WordpressListPostsInput,
   WordpressLlmsTxtDto,
   WordpressManualAssistDto,
   WordpressMediaDto,
@@ -182,10 +184,14 @@ import type {
   WordpressOnboardResultDto,
   WordpressPageDetailDto,
   WordpressPageSummaryDto,
+  WordpressPostCreateDto,
+  WordpressPostDetailDto,
+  WordpressPostListDto,
   WordpressSchemaBlockDto,
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
   WordpressStatusDto,
+  WordpressUpdatePostInput,
   GaConnectResponse,
   GA4PropertiesDto,
   GaStatusResponse,
@@ -660,6 +666,10 @@ import {
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
+  getApiV1ProjectsByNameWordpressPosts,
+  getApiV1ProjectsByNameWordpressPostsById,
+  postApiV1ProjectsByNameWordpressPosts,
+  patchApiV1ProjectsByNameWordpressPostsById,
   postApiV1ProjectsByNameWordpressMedia,
   postApiV1ProjectsByNameWordpressPages,
   putApiV1ProjectsByNameWordpressPage,
@@ -5139,6 +5149,56 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project },
         query: { slug, env },
+      }),
+    )
+  }
+
+  async wordpressListPosts(
+    project: string,
+    query: WordpressListPostsInput & { env?: WordpressEnv } = {},
+  ): Promise<WordpressPostListDto> {
+    return this.invoke<WordpressPostListDto>(() =>
+      getApiV1ProjectsByNameWordpressPosts({
+        client: this.heyClient,
+        path: { name: project },
+        query,
+      }),
+    )
+  }
+
+  async wordpressGetPost(project: string, id: number, env?: WordpressEnv): Promise<WordpressPostDetailDto> {
+    return this.invoke<WordpressPostDetailDto>(() =>
+      getApiV1ProjectsByNameWordpressPostsById({
+        client: this.heyClient,
+        path: { name: project, id },
+        query: { env },
+      }),
+    )
+  }
+
+  async wordpressCreatePost(
+    project: string,
+    body: WordpressCreatePostInput & { env?: WordpressEnv },
+  ): Promise<WordpressPostCreateDto> {
+    return this.invoke<WordpressPostCreateDto>(() =>
+      postApiV1ProjectsByNameWordpressPosts({
+        client: this.heyClient,
+        path: { name: project },
+        body,
+      }),
+    )
+  }
+
+  async wordpressUpdatePost(
+    project: string,
+    id: number,
+    body: WordpressUpdatePostInput & { env?: WordpressEnv },
+  ): Promise<WordpressPostDetailDto> {
+    return this.invoke<WordpressPostDetailDto>(() =>
+      patchApiV1ProjectsByNameWordpressPostsById({
+        client: this.heyClient,
+        path: { name: project, id },
+        body,
       }),
     )
   }

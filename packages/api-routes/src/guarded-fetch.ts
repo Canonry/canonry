@@ -29,10 +29,11 @@ import {
  *    turn a POST into a GET, 303 turns anything but GET or HEAD into a GET, and
  *    307 and 308 send the same method and body again.
  *
- * The caller's `redirect` mode is not read: redirects are always followed,
- * checked, up to {@link GUARDED_FETCH_MAX_REDIRECTS}. Use only `http:` and
- * `https:` URLs; the policy refuses every other scheme. The caller's `signal`
- * also bounds the name lookups, so a slow resolver cannot outlast its timeout.
+ * Redirects are checked up to {@link GUARDED_FETCH_MAX_REDIRECTS}. Opt in to
+ * honoring the caller's `redirect: 'error'` mode for requests that must be sent
+ * once. Use only `http:` and `https:` URLs; the policy refuses every other scheme.
+ * The caller's `signal` also bounds the name lookups, so a slow resolver cannot
+ * outlast its timeout.
  */
 export type GuardedFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 
@@ -52,6 +53,8 @@ export interface GuardedFetchOptions {
    * stays refused.
    */
   allowLoopback?: boolean
+  /** Refuse redirects when the request sets redirect: 'error'. */
+  honorErrorRedirect?: boolean
   /**
    * The per-hop decision. Defaults to `resolveWebhookTarget` with
    * `allowLoopback`. Injected in tests, so a fixture on loopback can stand in
@@ -165,6 +168,9 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
 
       // The redirect's own body is never read, so release its connection now.
       await response.body?.cancel()
+      if (options.honorErrorRedirect && init.redirect === 'error') {
+        throw new EgressFailedError(`${url.host} returned a redirect with redirect: 'error'`)
+      }
       if (redirects >= GUARDED_FETCH_MAX_REDIRECTS) {
         throw new EgressFailedError(`${url.host} redirected more than ${GUARDED_FETCH_MAX_REDIRECTS} times`)
       }

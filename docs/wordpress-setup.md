@@ -2,17 +2,17 @@
 
 Canonry integrates with WordPress through the core REST API using **Application Passwords**. The integration is intentionally split into:
 
-- **Automated via REST:** page reads and writes, title/slug/content updates, page audits, staging-vs-live diffs, and SEO meta updates when the site exposes writable REST meta fields.
+- **Automated via REST:** draft blog posts, page reads and writes, title/slug/content updates, page audits, staging-vs-live diffs, and SEO meta updates when the site exposes writable REST meta fields.
 - **Manual-assist only:** `llms.txt`, schema injection, and WP STAGING push-to-live. Canonry generates the content and next steps, but it does not click wp-admin buttons or write arbitrary files on the server.
 
-Content operations are CLI/API-first. The dashboard can connect a WordPress server-log traffic source under `/traffic`, but page/content automation remains on the CLI and API.
+Use the CLI or API for content operations. The WordPress MCP toolkit also supports blog drafts. The dashboard can connect a WordPress server-log traffic source under `/traffic`, but page/content automation remains on the CLI and API.
 
 ---
 
 ## Prerequisites
 
 - A WordPress site with the REST API enabled
-- A WordPress user account that can edit pages
+- A WordPress user account that can edit the target pages or posts
 - An [Application Password](https://wordpress.org/documentation/article/application-passwords/) for that user
 - Optional: a staging site URL if you want `--staging`, `diff`, and staging status/push workflows
 
@@ -90,6 +90,21 @@ canonry wordpress audit mysite --staging
 ---
 
 ## Common Workflows
+
+### Create and revise a draft post
+
+Use an account that can edit posts. Install the Canonry traffic logger plugin or copy [the standalone PHP snippet](../packages/wordpress-traffic-logger-plugin/plugin/includes/post-references.php) to `wp-content/mu-plugins/post-references.php` on the target site. The snippet registers `_canonry_reference` for REST and guards draft writes. Use one installation method.
+
+```bash
+canonry wordpress create-post demo --staging --reference article-42 --title "Field notes" --slug field-notes --content-file ./post.html
+canonry wordpress posts demo --staging --reference article-42 --format json
+canonry wordpress post demo 17 --staging --format json
+canonry wordpress update-post demo 17 --staging --expected-modified 2026-12-07T15:02:00Z --excerpt "Notes from the field"
+```
+
+Replace the example ID and timestamp with the returned `id` and `modifiedAt`. Use the same environment throughout. Repeat `--category` and `--tag` for multiple IDs. Only drafts can be edited. WordPress timestamps have one-second precision, so edits within the same second can share a revision time. Both writes also take `--author` and `--featured-media`. Set `--featured-media 0` to remove the image.
+
+A repeated reference returns the existing post with `adopted: true`. A slug collision alone never establishes ownership. If the revision changed, read and review it again. After `unknown_outcome`, check the reference or post ID before another write. Without the snippet you can explicitly choose `--no-reference` on create. You must then check WordPress yourself for duplicates after an uncertain result.
 
 ### Review and edit content
 

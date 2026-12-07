@@ -744,7 +744,7 @@ const CLOUDFLARE_DOCS = `${DOCS_BASE}/docs/cloudflare-traffic-setup.md`
  * `packages/wordpress-traffic-logger-plugin/plugin/canonry-traffic-logger.php`,
  * which a test keeps in step so the link never points at a missing asset.
  */
-export const WORDPRESS_PLUGIN_VERSION = '1.1.1'
+export const WORDPRESS_PLUGIN_VERSION = '1.2.0'
 export const WORDPRESS_PLUGIN_ZIP_URL =
   `https://github.com/Canonry/canonry/releases/download/wp-traffic-logger-v${WORDPRESS_PLUGIN_VERSION}/canonry-traffic-logger-${WORDPRESS_PLUGIN_VERSION}.zip`
 

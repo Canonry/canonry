@@ -3,7 +3,7 @@
  * Plugin Name: Canonry Traffic Logger
  * Plugin URI:  https://canonry.ai
  * Description: Captures non-admin page-load events and exposes them via REST for the canonry traffic-ingestion pipeline. No classification; the server does that.
- * Version:     1.1.1
+ * Version:     1.2.0
  * Requires PHP: 7.4
  * Author:      Canonry
  * License:     MIT
@@ -38,6 +38,9 @@ require_once __DIR__ . '/includes/class-legacy-beacon-route.php';
 require_once __DIR__ . '/includes/class-rest.php';
 require_once __DIR__ . '/includes/class-plugin.php';
 require_once __DIR__ . '/includes/class-settings-page.php';
+if (!class_exists('Canonry\\WordPress\\PostReferences', false)) {
+    require_once __DIR__ . '/includes/post-references.php';
+}
 
 // Real WP wires these via register_*_hook. Under the test shim these
 // functions are no-ops that just stash the callback.

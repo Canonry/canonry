@@ -4,6 +4,11 @@ import {
   type WordpressAuditIssueDto,
   type WordpressDiffDto,
   type WordpressEnv,
+  type WordpressCreatePostInput,
+  type WordpressUpdatePostInput,
+  type WordpressListPostsInput,
+  type WordpressPostDetailDto,
+  type WordpressPostCreateDto,
   type WordpressManualAssistDto,
   type WordpressPageDetailDto,
   type WordpressPageSummaryDto,
@@ -14,8 +19,8 @@ import {
 } from '@canonry/canonry-contracts'
 import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
 import { createApiClient } from '../client.js'
-import { CliError, isMachineFormat } from '../cli-error.js'
-import { printJson } from '../cli-output.js'
+import { CliError, isMachineFormat, type CliFormat } from '../cli-error.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -62,6 +67,42 @@ function printWordpressStatus(project: string, status: WordpressStatusDto): void
   if (status.adminUrl) {
     console.log(`\n  WP STAGING admin: ${status.adminUrl}`)
   }
+}
+
+function printPost(post: WordpressPostDetailDto | WordpressPostCreateDto, format: CliFormat): void {
+  if (isMachineFormat(format)) return printJson(post)
+  if ('adopted' in post) console.log(post.adopted ? 'Adopted existing post.' : 'Created draft.')
+  console.log('#' + post.id, post.title, '(' + post.env + ', ' + post.status + ')')
+  console.log('Slug:', post.slug)
+  console.log('Reference:', post.reference ?? '-')
+  console.log('Modified:', post.modifiedAt ?? '-')
+  console.log('Link:', post.link ?? '-')
+  console.log('Author:', post.author, 'Featured media:', post.featuredMedia)
+  console.log('Categories:', post.categories.join(', ') || '-', 'Tags:', post.tags.join(', ') || '-')
+  console.log('Excerpt:', post.excerpt)
+  console.log('\n' + post.content)
+}
+
+export async function wordpressPosts(project: string, filters: WordpressListPostsInput & { env?: WordpressEnv }, format: CliFormat) {
+  const page = await getClient().wordpressListPosts(project, filters)
+  if (format === 'jsonl') return emitJsonl(page.posts.map(post => ({ project, env: page.env, nextCursor: page.nextCursor, ...post })))
+  if (isMachineFormat(format)) return printJson(page)
+  console.log('WordPress posts for', project, '(' + page.env + ')')
+  if (!page.posts.length) console.log('No matching posts.')
+  for (const post of page.posts) console.log('#' + post.id, post.status, post.modifiedAt ?? '-', post.reference ?? '-', post.slug, post.title)
+  if (page.nextCursor) console.log('Next cursor:', page.nextCursor)
+}
+
+export async function wordpressPost(project: string, id: number, env: WordpressEnv | undefined, format: CliFormat) {
+  printPost(await getClient().wordpressGetPost(project, id, env), format)
+}
+
+export async function wordpressCreatePost(project: string, fields: WordpressCreatePostInput & { env?: WordpressEnv }, format: CliFormat) {
+  printPost(await getClient().wordpressCreatePost(project, fields), format)
+}
+
+export async function wordpressUpdatePost(project: string, id: number, fields: WordpressUpdatePostInput & { env?: WordpressEnv }, format: CliFormat) {
+  printPost(await getClient().wordpressUpdatePost(project, id, fields), format)
 }
 
 function printPages(project: string, env: WordpressEnv, pages: WordpressPageSummaryDto[]): void {

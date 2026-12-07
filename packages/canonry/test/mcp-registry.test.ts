@@ -25,6 +25,10 @@ function compactMeasurementCase(scenario: NativeDispatchCase): NativeDispatchCas
 }
 
 const expectedToolNames = [
+  'canonry_wordpress_posts',
+  'canonry_wordpress_post',
+  'canonry_wordpress_create_post',
+  'canonry_wordpress_update_post',
   'canonry_seo_operator_task',
   'canonry_seo_operator_reconcile',
   'canonry_seo_context',
@@ -884,8 +888,16 @@ describe('MCP tool registry', () => {
     }
   })
 
+  it('keeps remote WordPress drafts off stored-only connections and restricts edits to writers', () => {
+    const wordpress = (scope: Parameters<typeof getCanonryMcpTools>[0]) =>
+      getCanonryMcpTools(scope).filter(tool => tool.tier === 'wordpress').map(tool => tool.name)
+    expect(wordpress('stored-only')).toEqual([])
+    expect(wordpress('read-only')).toEqual(['canonry_wordpress_posts', 'canonry_wordpress_post'])
+    expect(wordpress('all')).toEqual(expect.arrayContaining(['canonry_wordpress_create_post', 'canonry_wordpress_update_post']))
+  })
+
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(242)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(244)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -1605,7 +1617,7 @@ describe('Dynamic tool catalog', () => {
       'canonry_run_cancel',
       'canonry_agent_webhook_attach',
     ])
-    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
+    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'wordpress', 'agent', 'discovery'])
     expect(help.toolkits.every(t => !t.loaded)).toBe(true)
 
     const monitoringFirst = catalog.loadToolkit('monitoring')
@@ -1631,7 +1643,7 @@ describe('Dynamic tool catalog', () => {
 
     const help = catalog.helpResult()
     expect(help.eager).toBe(true)
-    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic'])
+    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic', 'wordpress'])
     expect(help.toolkits.every(t => t.loaded)).toBe(true)
   })
 

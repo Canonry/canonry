@@ -205,3 +205,7 @@ Disconnect requires the preview's `expectedImpactRevision`; updates can bind
 `settings.write`. Keep all provider mutations excluded from native Aero. New
 credentials and new endpoints stay in the secure operator setup flow; a reset can
 only restore a connection's built-in endpoint (`reset.baseUrl`).
+
+## WordPress
+
+The `wordpress` toolkit uses the connected site, with no credentials or local paths in tool inputs. Post reads call the provider and stay out of stored-only. Create and update are writes. A reference lets the caller recover an uncertain create with `canonry_wordpress_posts`.

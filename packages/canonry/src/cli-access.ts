@@ -459,12 +459,15 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'wordpress.audit': 'live',
   'wordpress.connect': 'write',
   'wordpress.create-page': 'write',
+  'wordpress.create-post': 'write',
   'wordpress.diff': 'live',
   'wordpress.disconnect': 'write',
   'wordpress.llms-txt': 'live',
   'wordpress.onboard': 'write',
   'wordpress.page': 'live',
   'wordpress.pages': 'live',
+  'wordpress.post': 'live',
+  'wordpress.posts': 'live',
   'wordpress.schema': 'live',
   'wordpress.schema.deploy': 'write',
   'wordpress.schema.status': 'live',
@@ -476,6 +479,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'wordpress.staging.status': 'live',
   'wordpress.status': 'live',
   'wordpress.update-page': 'write',
+  'wordpress.update-post': 'write',
   'wordpress.upload-media': 'write',
 })
 

@@ -129,24 +129,17 @@ function buildAuthErrorMessage(res: Response, responseText: string): string {
   return 'WordPress credentials are invalid or lack permission for this action'
 }
 
-async function fetchJson<T>(
+export function fetchWordpressRest(
   connection: WordpressClientConnection,
   siteUrl: string,
   path: string,
   init?: RequestInit,
   timeoutMs = WP_REQUEST_TIMEOUT_MS,
-): Promise<{ body: T; response: Response }> {
-  // Recommendation: Use HTTPS for authenticated REST calls to protect Basic Auth credentials
-  if (siteUrl.startsWith('http:')) {
-    // We don't block, but warn in logs if we had a proper logger here.
-    // The credentials (Basic Auth) are being sent over plaintext.
-  }
-
+): Promise<Response> {
   const isFormDataBody = typeof FormData !== 'undefined' && init?.body instanceof FormData
-  const res = await (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
+  return (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
     ...init,
-    // Defense-in-depth for direct callers without createGuardedFetch: never
-    // auto-follow unvalidated redirects with Basic Auth credentials.
+    // Do not let global fetch follow redirects with Basic Auth credentials.
     redirect: 'error',
     headers: {
       'Authorization': `Basic ${encodeBasicAuth(connection.username, connection.appPassword)}`,
@@ -155,6 +148,16 @@ async function fetchJson<T>(
     },
     signal: AbortSignal.timeout(timeoutMs),
   })
+}
+
+async function fetchJson<T>(
+  connection: WordpressClientConnection,
+  siteUrl: string,
+  path: string,
+  init?: RequestInit,
+  timeoutMs = WP_REQUEST_TIMEOUT_MS,
+): Promise<{ body: T; response: Response }> {
+  const res = await fetchWordpressRest(connection, siteUrl, path, init, timeoutMs)
 
   if (res.status === 401 || res.status === 403) {
     const text = await readBoundedText(res, 64 * 1024).catch(() => '')

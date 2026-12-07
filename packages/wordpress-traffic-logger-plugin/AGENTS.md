@@ -32,6 +32,7 @@ plugin/
     class-rest.php              GET /wp-json/canonry/v1/events handler + cursor pagination + since/until + page-cache opt-out
     class-legacy-beacon-route.php  Temporary no-op POST /wp-json/canonry/v1/pv compatibility route for stale 1.1.0 cached HTML
     class-client-ip.php         Pure client-IP resolver (proxy-header aware)
+    post-references.php        Native post REST hooks and standalone must-use plugin
     class-settings-page.php     Settings → Canonry Traffic Logger admin form
 test/
   run-tests.php                 Discovers *Test.php, runs every public test_* method
@@ -112,6 +113,18 @@ that reaches WordPress.
   with a WP Application Password.
 - Multisite-aware activation (works in single-site mode only; multisite
   ships in a future slice — table-per-site vs shared with `blog_id`).
+
+## Post references
+
+The post REST hooks register `_canonry_reference` on built-in posts. Only
+authenticated edit-context reads expose it, and WordPress checks the user's
+existing post capabilities. The native dispatch guard serializes Canonry
+writes through an atomic site option and takes a durable, non-autoloaded
+reservation before a referenced create. Keep those reservations after post
+deletion or an uncertain create to prevent reuse. The guard checks a draft's
+current WordPress modification timestamp and status before Canonry updates.
+The same file can run as a standalone must-use plugin on sites that only need
+post operations. See [WordPress Setup](../../docs/wordpress-setup.md).
 
 ## Testing
 

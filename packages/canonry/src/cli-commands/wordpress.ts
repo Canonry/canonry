@@ -1,8 +1,8 @@
 import fs from 'node:fs'
-import type { WordpressEnv } from '@canonry/canonry-contracts'
+import { wordpressCreatePostInputSchema, wordpressUpdatePostInputSchema, wordpressListPostsInputSchema, wordpressPostSummaryDtoSchema, type WordpressEnv } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
-import { usageError } from '../cli-error.js'
+import { getBoolean, getString, getStringArray, multiStringOption, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
+import { parseCliInput, usageError } from '../cli-error.js'
 import { describeError } from '@canonry/canonry-contracts'
 
 function resolveEnv(input: CliCommandInput, command: string, usage: string): WordpressEnv | undefined {
@@ -101,7 +101,90 @@ const envOptions = {
   staging: { type: 'boolean', default: false },
 } as const
 
+const postFieldOptions = {
+  ...envOptions, title: stringOption(), slug: stringOption(), 'content-file': stringOption(),
+  excerpt: stringOption(), category: multiStringOption(), tag: multiStringOption(),
+  author: stringOption(), 'featured-media': stringOption(),
+}
+const postFieldsUsage = '[--content-file <path>] [--excerpt <text>] [--category <id> ...] [--tag <id> ...] [--author <id>] [--featured-media <id>] [--live|--staging] [--format json]'
+const createPostUsage = 'canonry wordpress create-post <project> (--reference <ref>|--no-reference) --title <title> --slug <slug> ' + postFieldsUsage
+const updatePostUsage = 'canonry wordpress update-post <project> <id> --expected-modified <iso> [--title <title>] [--slug <slug>] ' + postFieldsUsage
+const postsUsage = 'canonry wordpress posts <project> [--status draft|pending|future|publish] [--reference <ref>] [--cursor <cursor>] [--live|--staging] [--format json]'
+const postUsage = 'canonry wordpress post <project> <id> [--live|--staging] [--format json]'
+
+function postId(value: string | undefined): number {
+  return parseCliInput(wordpressPostSummaryDtoSchema.shape.id,
+    value && /^\d+$/u.test(value) ? Number(value) : undefined, 'WordPress ID')
+}
+
+function postFields(input: CliCommandInput, command: string, usage: string) {
+  const author = getString(input.values, 'author')
+  return {
+    title: getString(input.values, 'title'),
+    slug: getString(input.values, 'slug'),
+    content: resolveContent(input, command, usage),
+    excerpt: getString(input.values, 'excerpt'),
+    categories: getStringArray(input.values, 'category')?.map(postId),
+    tags: getStringArray(input.values, 'tag')?.map(postId),
+    author: author === undefined ? undefined : postId(author),
+    featuredMedia: resolveFeaturedMedia(input, command, usage),
+  }
+}
+
 export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
+  {
+    path: ['wordpress', 'posts'], usage: postsUsage,
+    options: { ...envOptions, status: stringOption(), reference: stringOption(), cursor: stringOption() },
+    run: async input => {
+      const { wordpressPosts } = await import('../commands/wordpress.js')
+      const project = requireProject(input, 'wordpress.posts', postsUsage)
+      const filters = parseCliInput(wordpressListPostsInputSchema, {
+        status: getString(input.values, 'status'), reference: getString(input.values, 'reference'),
+        cursor: getString(input.values, 'cursor'),
+      }, 'WordPress post filter')
+      await wordpressPosts(project, { ...filters, env: resolveEnv(input, 'wordpress.posts', postsUsage) }, input.format)
+    },
+  },
+  {
+    path: ['wordpress', 'post'], usage: postUsage, options: envOptions,
+    run: async input => {
+      const { wordpressPost } = await import('../commands/wordpress.js')
+      const project = requireProject(input, 'wordpress.post', postUsage)
+      await wordpressPost(project, postId(input.positionals[1]), resolveEnv(input, 'wordpress.post', postUsage), input.format)
+    },
+  },
+  {
+    path: ['wordpress', 'create-post'], usage: createPostUsage,
+    help: 'Creates a draft or adopts the post with this reference. With --no-reference, inspect WordPress before retrying an uncertain write.',
+    options: { ...postFieldOptions, reference: stringOption(), 'no-reference': { type: 'boolean' } },
+    run: async input => {
+      const { wordpressCreatePost } = await import('../commands/wordpress.js')
+      const command = 'wordpress.create-post'
+      const project = requireProject(input, command, createPostUsage)
+      const env = resolveEnv(input, command, createPostUsage)
+      const fields = parseCliInput(wordpressCreatePostInputSchema, {
+        ...postFields(input, command, createPostUsage),
+        reference: getString(input.values, 'reference'),
+        noReference: getBoolean(input.values, 'no-reference') || undefined,
+      }, 'WordPress draft')
+      await wordpressCreatePost(project, { ...fields, env }, input.format)
+    },
+  },
+  {
+    path: ['wordpress', 'update-post'], usage: updatePostUsage,
+    options: { ...postFieldOptions, 'expected-modified': stringOption() },
+    run: async input => {
+      const { wordpressUpdatePost } = await import('../commands/wordpress.js')
+      const command = 'wordpress.update-post'
+      const project = requireProject(input, command, updatePostUsage)
+      const env = resolveEnv(input, command, updatePostUsage)
+      const id = postId(input.positionals[1])
+      const fields = parseCliInput(wordpressUpdatePostInputSchema, {
+        ...postFields(input, command, updatePostUsage), expectedModified: getString(input.values, 'expected-modified'),
+      }, 'WordPress draft update')
+      await wordpressUpdatePost(project, id, { ...fields, env }, input.format)
+    },
+  },
   {
     path: ['wordpress', 'connect'],
     usage: CONNECT_USAGE,
@@ -553,12 +636,12 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress'],
-    usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+    usage: 'canonry wordpress <connect|disconnect|status|posts|post|create-post|update-post|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'wordpress',
-        usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'pages', 'page', 'create-page', 'update-page', 'upload-media', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
+        usage: 'canonry wordpress <connect|disconnect|status|posts|post|create-post|update-post|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+        available: ['connect', 'disconnect', 'status', 'posts', 'post', 'create-post', 'update-post', 'pages', 'page', 'create-page', 'update-page', 'upload-media', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
       })
     },
   },

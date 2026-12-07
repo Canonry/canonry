@@ -67,6 +67,7 @@ async function buildApp() {
   const publishing: WordpressConnectionRecord = {
     projectName: 'test-project',
     url: siteUrl,
+    stagingUrl: `${siteUrl}/staging`,
     username: 'admin',
     appPassword: 'app-pass',
     defaultEnv: 'live',
@@ -139,6 +140,69 @@ describe('WordPress publishing routes', () => {
       },
     })
     expect(servedPaths()).toEqual(['/wp-json/wp/v2/pages'])
+  })
+
+  it('uses the selected staging connection and checks redirects when reading a post by id', async () => {
+    const { app } = await buildApp()
+    respond = (request, response, port) => {
+      if (request.path.startsWith('/staging/wp-json/wp/v2/posts/42')) return redirectInternal(response, port)
+      response.writeHead(404).end()
+    }
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/test-project/wordpress/posts/42?env=staging',
+    })
+
+    expect(res.statusCode).toBe(502)
+    expect(res.json().error.code).toBe('PROVIDER_ERROR')
+    expect([...new Set(servedPaths())]).toEqual(['/staging/wp-json/wp/v2/posts/42'])
+  })
+
+  it.each([
+    { method: 'POST', suffix: '', payload: { title: 'Draft', slug: 'draft', reference: 'draft-1', status: 'publish' } },
+    { method: 'PATCH', suffix: '/42', payload: { title: 'Edited', expectedModified: '2026-12-07T12:00:00Z', status: 'publish' } },
+  ] as const)('rejects status changes on $method before WordPress is called', async ({ method, suffix, payload }) => {
+    const { app } = await buildApp()
+
+    const res = await app.inject({
+      method,
+      url: `/api/v1/projects/test-project/wordpress/posts${suffix}`,
+      payload,
+    })
+
+    expect(res.statusCode).toBe(400)
+    expect(res.json().error.code).toBe('VALIDATION_ERROR')
+    expect(res.json().error.message).toContain('status')
+    expect(servedPaths()).toEqual([])
+  })
+
+  it('reports a draft write redirect as uncertain without resending the write', async () => {
+    const { app } = await buildApp()
+    respond = (request, response) => {
+      if (request.method === 'GET') return json(response, [], { 'x-wp-totalpages': '0' })
+      if (request.path.split('?')[0] === '/wp-json/wp/v2/posts') {
+        response.writeHead(307, { Location: '/redirected-create' }).end()
+        return
+      }
+      response.writeHead(404).end()
+    }
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/test-project/wordpress/posts',
+      payload: { title: 'Draft', slug: 'draft', noReference: true },
+    })
+
+    expect(res.statusCode).toBe(502)
+    expect(res.json().error.code).toBe('UNKNOWN_OUTCOME')
+    const writes = site.requests.filter(({ method }) => method === 'POST')
+    expect(writes.map(({ path }) => path.split('?')[0])).toEqual(['/wp-json/wp/v2/posts'])
+    const [write] = writes
+    expect(write?.headers.authorization).toBe(`Basic ${Buffer.from('admin:app-pass').toString('base64')}`)
+    expect(write?.headers['content-type']).toBe('application/json')
+    expect(JSON.parse(write!.body)).toMatchObject({ status: 'draft', slug: 'draft' })
+    expect(servedPaths()).not.toContain('/redirected-create')
   })
 
   it('checks the stored URL again on every call, so a DNS change after connect is refused', async () => {

@@ -1251,3 +1251,7 @@ entry point has saved reads but reports SEO execution unavailable without a runt
 SEO completion does not trigger Aero or another paid workflow.
 
 Feedback delivery requires a valid positive collector receipt with a non-empty id; HTTP success alone is not confirmation. `src/feedback.ts` preserves the explicit-submission path while telemetry is disabled, omitting the anonymous install id.
+
+## WordPress drafts
+
+`wordpress posts` and `post` read WordPress live through the saved project connection. `create-post` requires a reference or explicit opt-out. `update-post` forwards the reviewed `modifiedAt` as `expectedModified`. Keep file reads in the CLI and send content to the API. After an unknown outcome read the site before another write.
