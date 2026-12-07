@@ -945,6 +945,11 @@ detail keeps staged and live responses distinct and can expand references with
 `webflow item --include references`. Never derive a live URL from a
 staged slug or require a mapping to read inventory.
 
+`webflow set-meta` reads one row from flags or a bounded JSON/CSV batch.
+`--dry-run` calls the live preview route. Apply prints every configured
+read-back before returning a nonzero exit for failed rows. Keep the API JSON
+receipt intact and do not imply a successful public publish.
+
 `webflow seo-page` selects one authorized page by URL or inventory identity.
 It preserves the distinct editor, live Webflow, stored crawl and public server
 HTML sources. Default reads omit public HTTP. Request named sections to fetch

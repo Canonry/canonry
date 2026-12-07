@@ -169,6 +169,7 @@ import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSche
 
 import {
   WEBFLOW_WRITE_SCOPE,
+  webflowMetaRequestSchema,
   webflowAssetsQuerySchema,
   webflowCollectionsQuerySchema,
   webflowInventoryQuerySchema,
@@ -2856,6 +2857,29 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(true),
     openApiOperations: ['GET /api/v1/projects/{name}/webflow/inventory'],
     handler: (client, { project, ...query }) => client.getWebflowInventory(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_page_meta_preview',
+    title: 'Preview Webflow page metadata',
+    description: 'Read before and proposed metadata for each page and locale. Shows public HTML separately from configured settings. Requires the Canonry webflow.write grant and sends no Webflow write.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowMetaRequestSchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/page-meta/preview'],
+    handler: (client, { project, ...body }) => client.previewWebflowPageMeta(project, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_page_meta_set',
+    title: 'Apply Webflow page metadata',
+    description: 'After preview and operator approval, write page metadata and verify it through a configuration read-back. Requires webflow.write and a site token with pages:write. A failed row does not stop the remaining rows. Never publishes the site.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowMetaRequestSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/page-meta'],
+    handler: (client, { project, ...body }) => client.setWebflowPageMeta(project, body),
   }),
   defineTool({
     name: 'canonry_webflow_disconnect',

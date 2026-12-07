@@ -61,6 +61,9 @@ Shared DTOs, enums, Zod schemas, error codes, config validation, and **generic u
 | `src/sentiment-read.ts` | Tolerant readers for every sentiment response (settings, summary, evidence, comparison, preview, job, jobs), used by the CLI `ApiClient` and as the MCP output schemas; counts keep outcomes a newer server adds. The DTOs in `sentiment.ts` stay strict on the server. |
 | `src/index.ts` | Barrel re-export of all modules |
 
+`src/csv.ts` parses strict CSV records for metadata and measurement imports.
+Callers supply their own error factory and validate their own headers and fields.
+
 ## Patterns
 
 `ui-telemetry.ts` includes `ui.page_time`: a random visit UUID, cumulative integer

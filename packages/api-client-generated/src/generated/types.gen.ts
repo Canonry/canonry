@@ -21751,6 +21751,95 @@ export type WebflowStatusDto = {
     };
 };
 
+export type WebflowMetaRequest = {
+    pages: Array<{
+        title?: string;
+        slug?: string;
+        seoTitle?: string;
+        description?: string;
+        ogTitle?: string;
+        ogDescription?: string;
+        ogTitleCopied?: boolean;
+        ogDescriptionCopied?: boolean;
+        page: string;
+        localeId?: string;
+        host?: string;
+        expectedLastUpdated?: string;
+        body?: string;
+    }>;
+};
+
+export type WebflowMetaDto = {
+    dryRun: boolean;
+    rows: Array<{
+        page: string;
+        pageId: string | null;
+        localeId: string | null;
+        locale: 'primary' | 'secondary' | null;
+        status: 'preview' | 'updated' | 'unchanged' | 'ignored' | 'not_found' | 'conflict' | 'scope' | 'refused' | 'failed' | 'unverified';
+        ignoredFields: Array<'title' | 'slug' | 'seoTitle' | 'description' | 'ogTitle' | 'ogDescription' | 'ogTitleCopied' | 'ogDescriptionCopied'>;
+        changedFields: Array<'title' | 'slug' | 'seoTitle' | 'description' | 'ogTitle' | 'ogDescription' | 'ogTitleCopied' | 'ogDescriptionCopied'>;
+        mismatchedFields: Array<string>;
+        findings: Array<{
+            code: 'missing-seo-title' | 'missing-description' | 'duplicate-seo-title' | 'duplicate-description';
+            peerPageIds: Array<string>;
+        }>;
+        before: {
+            title: string | null;
+            slug: string | null;
+            seoTitle: string | null;
+            description: string | null;
+            ogTitle: string | null;
+            ogDescription: string | null;
+            ogTitleCopied: boolean | null;
+            ogDescriptionCopied: boolean | null;
+            ogImageUrl: string | null;
+            ogImageAssetId: string | null;
+            lastUpdated: string | null;
+        } | null;
+        proposed: {
+            title: string | null;
+            slug: string | null;
+            seoTitle: string | null;
+            description: string | null;
+            ogTitle: string | null;
+            ogDescription: string | null;
+            ogTitleCopied: boolean | null;
+            ogDescriptionCopied: boolean | null;
+            ogImageUrl: string | null;
+            ogImageAssetId: string | null;
+            lastUpdated: string | null;
+        } | null;
+        after: {
+            title: string | null;
+            slug: string | null;
+            seoTitle: string | null;
+            description: string | null;
+            ogTitle: string | null;
+            ogDescription: string | null;
+            ogTitleCopied: boolean | null;
+            ogDescriptionCopied: boolean | null;
+            ogImageUrl: string | null;
+            ogImageAssetId: string | null;
+            lastUpdated: string | null;
+        } | null;
+        publicMetadata: {
+            source: 'server-html';
+            state: string;
+            status: number | null;
+            url: string | null;
+            observedAt: string;
+            declarations: Array<{
+                kind: string;
+                name: string | null;
+                value: string | null;
+            }>;
+        } | null;
+        publication: 'not_requested' | 'may_require_designer_publish';
+        message: string | null;
+    }>;
+};
+
 export type WordpressStatusDto = {
     connected: boolean;
     projectName: string;
@@ -36721,6 +36810,90 @@ export type PostApiV1ProjectsByNameWebflowConnectResponses = {
 };
 
 export type PostApiV1ProjectsByNameWebflowConnectResponse = PostApiV1ProjectsByNameWebflowConnectResponses[keyof PostApiV1ProjectsByNameWebflowConnectResponses];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewData = {
+    body: WebflowMetaRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/page-meta/preview';
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewErrors = {
+    /**
+     * Invalid request or the project has no connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks access to this Webflow operation.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The Webflow connection changed or a write is already active.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The initial Webflow site read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewError = PostApiV1ProjectsByNameWebflowPageMetaPreviewErrors[keyof PostApiV1ProjectsByNameWebflowPageMetaPreviewErrors];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewResponses = {
+    /**
+     * Per-page configured metadata and publication evidence.
+     */
+    200: WebflowMetaDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewResponse = PostApiV1ProjectsByNameWebflowPageMetaPreviewResponses[keyof PostApiV1ProjectsByNameWebflowPageMetaPreviewResponses];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaData = {
+    body: WebflowMetaRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/page-meta';
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaErrors = {
+    /**
+     * Invalid request or the project has no connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks access to this Webflow operation.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The Webflow connection changed or a write is already active.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The initial Webflow site read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaError = PostApiV1ProjectsByNameWebflowPageMetaErrors[keyof PostApiV1ProjectsByNameWebflowPageMetaErrors];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaResponses = {
+    /**
+     * Per-page configured metadata and publication evidence.
+     */
+    200: WebflowMetaDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaResponse = PostApiV1ProjectsByNameWebflowPageMetaResponses[keyof PostApiV1ProjectsByNameWebflowPageMetaResponses];
 
 export type GetApiV1ProjectsByNameWebflowStatusData = {
     body?: never;

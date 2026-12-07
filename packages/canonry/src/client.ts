@@ -201,6 +201,8 @@ import type {
   WebflowPagesQuery,
   WebflowPagesDto,
   WebflowStatusDto,
+  WebflowMetaDto,
+  WebflowMetaRequest,
   WebflowSeoPageDto,
   WebflowSeoPageQuery,
   WordpressStatusDto,
@@ -684,6 +686,8 @@ import {
   getApiV1ProjectsByNameWebflowPages,
   getApiV1ProjectsByNameWebflowPagesByPageId,
   postApiV1ProjectsByNameWebflowConnect,
+  postApiV1ProjectsByNameWebflowPageMeta,
+  postApiV1ProjectsByNameWebflowPageMetaPreview,
   // WordPress
   postApiV1ProjectsByNameWordpressConnect,
   deleteApiV1ProjectsByNameWordpressDisconnect,
@@ -5182,6 +5186,18 @@ export class ApiClient {
   async getWebflowSeoPage(project: string, query: WebflowSeoPageQuery): Promise<WebflowSeoPageDto> {
     return this.invoke<WebflowSeoPageDto>(() =>
       getApiV1ProjectsByNameWebflowSeoPage({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async previewWebflowPageMeta(project: string, body: WebflowMetaRequest): Promise<WebflowMetaDto> {
+    return this.invoke<WebflowMetaDto>(() =>
+      postApiV1ProjectsByNameWebflowPageMetaPreview({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async setWebflowPageMeta(project: string, body: WebflowMetaRequest): Promise<WebflowMetaDto> {
+    return this.invoke<WebflowMetaDto>(() =>
+      postApiV1ProjectsByNameWebflowPageMeta({ client: this.heyClient, path: { name: project }, body }),
     )
   }
 

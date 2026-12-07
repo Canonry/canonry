@@ -900,6 +900,13 @@ WordPress backfill is forbidden while either continuation field is set.
 - With no `release`, summary and domains read the newest crawl window (`compareReleaseIds`), not the newest extraction: extracting an older release later must not make it current. Ids that are not Common Crawl releases keep the most recent query.
 - `GET /projects/:name/backlinks/sources` reports Common Crawl readiness plus retained-source data availability. Common Crawl is `connected` when a release sync has completed AND the project has a Common Crawl summary (`readCommonCrawlSourceState` in `src/backlinks-source-state.ts`). Completed means `ready`, or `query_finished_at` set: syncing a release again re-queues its row while the stored rows stay intact, so the status alone would report every project disconnected for the length of the download. The `backlinks.source.connected` doctor check reads the same function, so the two cannot disagree; change the rule there, never in one caller. For a project without a summary, the check recommends `backlinks extract` only when a release is currently `ready`; historical completion alone requires `backlinks sync`. `autoExtractBacklinks` only queues a re-extract after a sync and is not part of it.
 
+### Webflow page metadata
+
+The preview and apply routes share a site-scoped resolver, show configured and
+public evidence separately, and pass the provider locale parameter only for
+secondary locales. Apply locks one project at a time and verifies the saved
+fields by re-reading the page. Never publish from these routes.
+
 ### Agent Readiness crawl and audit
 
 Agent Readiness is the product name for the crawl and AEO audit that earlier releases called Site Health, Technical AEO and the technical audit. Every route answers at the canonical `/projects/:name/agent-readiness/…` path and at the deprecated `/projects/:name/technical-aeo/…` alias: `technicalAeoRoutes` registers each handler under `AGENT_READINESS_PATH_SEGMENTS`. The OpenAPI catalog lists only the canonical path; `buildOpenApiDocument` derives a `deprecated` twin of each with the same parameters and response (`withLegacyAgentReadinessOperations`). Access tables and demo allowlists list the canonical path and derive the twin with `withLegacyAgentReadinessPaths`. The embed gate reads a request's `technical-aeo` path segment as `agent-readiness` (`src/auth.ts`), and the embed tab key `technical-aeo` is read as `agent-readiness` (`normalizeEmbedProjectTabs`). Add a new Agent Readiness route only through `agentReadinessRoutes(...)` and the canonical OpenAPI path; never register or document the alias by hand. The run kind stays `site-audit`.

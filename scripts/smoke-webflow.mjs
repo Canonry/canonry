@@ -66,14 +66,18 @@ async function restart() {
   }
   throw new Error('Isolated server failed readiness')
 }
-function cli(args, source) {
+function cli(args, source, expectedStatus = 0) {
   const r = spawnSync(process.execPath, [join(root, 'bin/canonry.mjs'), ...args, '--format', 'json'], {
     cwd: home, encoding: 'utf8', timeout: 90000, maxBuffer: 8 * 1024 * 1024,
     env: source === 'env' ? { ...env, WEBFLOW_TEST_TOKEN: token } : env,
     input: source === 'stdin' ? token + '\r\n' : '',
   })
   safe(r.stdout + r.stderr)
-  assert.equal(r.status, 0, 'CLI failed for ' + args.slice(0, 2).join(' '))
+  if (expectedStatus === null) {
+    assert([0, 1, 2].includes(r.status), 'CLI did not terminate normally')
+    return { code: r.status, receipt: JSON.parse(r.stdout) }
+  }
+  assert.equal(r.status, expectedStatus, 'CLI failed for ' + args.slice(0, 2).join(' '))
   return JSON.parse(r.stdout)
 }
 async function api(project, path, key = keys.admin, expected = 200) {
@@ -176,6 +180,101 @@ async function inspectSeo(stdio, hosted, inventory, pair, host) {
     assert.equal(compact.identity, row.identity)
     console.log('PASS SEO', row.kind, 'public response, title, identity, content and transport parity. Staged title differs',
       row.kind === 'cms' && report.editorTitle !== report.liveTitle)
+  }
+}
+
+// This mode changes configuration on two explicitly designated disposable pages.
+// Set the confirmation equal to the site ID and supply the dedicated staging
+// short name and two page IDs. The default smoke performs read-only provider work.
+async function inspectPageMetadata(stdio, hosted) {
+  stage = 'metadata staging admission'
+  const confirmation = process.env.WEBFLOW_META_SMOKE_ALLOW_WRITE
+  const shortName = process.env.WEBFLOW_META_SMOKE_SHORT_NAME
+  const ids = process.env.WEBFLOW_META_SMOKE_PAGE_IDS?.split(',') ?? []
+  assert.equal(confirmation, siteId, 'Confirm this exact dedicated Webflow site ID')
+  assert.equal(ids.length, 2, 'Name exactly two dedicated staging page IDs')
+  assert(new Set(ids).size === 2 && ids.every(id => /^[\da-f]{24}$/i.test(id)), 'Use two distinct site page IDs')
+  const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
+  const site = await provider.getSite()
+  assert(site.id === siteId && shortName && site.shortName === shortName, 'Dedicated staging site identity must match')
+  assert.equal(site.customDomains?.length ?? 0, 0, 'The isolated staging site must not have custom domains')
+  const listed = await provider.listPages()
+  assert(ids.every(id => listed.rows.some(page => page.id === id && !page.collectionId && !page.isBranch && !page.archived)), 'Use standard staging pages in this site')
+  const stagingHost = shortName + '.webflow.io'
+  const originals = await Promise.all(ids.map(id => provider.getPage(id)))
+  assert(originals.every(page => page.seo?.title && page.lastUpdated), 'Use staging pages with existing SEO titles and revisions')
+  const secondaryId = site.locales?.secondary?.find(locale => locale.enabled !== false)?.id
+  const secondary = secondaryId ? await Promise.all(ids.map(id => provider.getPage(id, secondaryId))) : null
+  if (secondary) for (const [index, page] of secondary.entries()) {
+    assert(page.seo?.title && page.seo.title !== originals[index].seo.title,
+      'Use explicit, distinct secondary-locale SEO titles for the staging smoke')
+  }
+  const marker = 'Canonry disposable metadata smoke ' + randomBytes(6).toString('hex')
+  const project = 'simple'
+  stage = 'metadata preview parity'
+  const page = { page: ids[0], host: stagingHost, seoTitle: marker }
+  const preview = cli(['webflow', 'set-meta', project, page.page, '--host', stagingHost, '--seo-title', marker, '--dry-run'])
+  assert.equal(preview.rows[0].before.seoTitle, originals[0].seo.title)
+  assert.equal(preview.rows[0].proposed.seoTitle, marker)
+  for (const client of [stdio, hosted]) {
+    const report = await tool(client, 'page_meta_preview', { project, pages: [page] })
+    assert.deepEqual(report.rows[0].proposed, preview.rows[0].proposed)
+  }
+  assert.equal((await provider.getPage(ids[0])).seo?.title, originals[0].seo.title)
+
+  try {
+    stage = 'mixed-success staging metadata update'
+    const batch = join(home, 'metadata-smoke.json')
+    await writeFile(batch, JSON.stringify([
+      { ...page, expectedLastUpdated: originals[0].lastUpdated },
+      { page: 'absent-' + randomBytes(8).toString('hex'), seoTitle: marker },
+      { ...page, page: ids[1], expectedLastUpdated: originals[1].lastUpdated },
+    ]), { mode: 0o600 })
+    const { code, receipt } = cli(['webflow', 'set-meta', project, '--from', batch], undefined, null)
+    const statuses = receipt.rows.map(row => row.status)
+    if (statuses[0] === 'scope' && statuses[2] === 'scope') {
+      assert.equal(code, 1)
+      console.log('BLOCKED staging writes. Webflow denied pages:write. Metadata previews passed.')
+      return
+    }
+    assert.equal(code, 1)
+    assert.deepEqual(statuses, ['updated', 'not_found', 'updated'])
+    for (const [index, id] of ids.entries()) {
+      const configured = await provider.getPage(id)
+      assert.equal(configured.seo.title, marker)
+      assert.equal(configured.seo.description, originals[index].seo.description)
+      const originalOg = originals[index].openGraph
+      const configuredOg = configured.openGraph
+      for (const field of ['titleCopied', 'descriptionCopied', 'imageUrl', 'imageAssetId']) {
+        assert.equal(configuredOg?.[field], originalOg?.[field])
+      }
+      if (!originalOg?.titleCopied) assert.equal(configuredOg?.title, originalOg?.title)
+      if (!originalOg?.descriptionCopied) assert.equal(configuredOg?.description, originalOg?.description)
+      const row = receipt.rows[index * 2]
+      assert.equal(row.publication, 'may_require_designer_publish')
+      if (row.publicMetadata?.status === 200) {
+        assert(row.publicMetadata.declarations.every(declaration => declaration.value !== marker),
+          'The smoke did not publish the staging SEO title')
+      }
+      if (secondary) assert.deepEqual((await provider.getPage(id, secondaryId)).seo, secondary[index].seo)
+    }
+    console.log('PASS staging metadata. PUT without localeId changed primary configuration. Secondary locale', secondary ? 'unchanged' : 'unavailable')
+  } finally {
+    const previousStage = stage
+    stage = 'restore disposable staging SEO titles'
+    const restored = await Promise.allSettled(ids.map(async (id, index) => {
+      const current = await provider.getPage(id)
+      if (current.seo?.title === marker) {
+        cli(['webflow', 'set-meta', project, id, '--seo-title', originals[index].seo.title,
+          '--expected-last-updated', current.lastUpdated])
+      }
+      const verified = await provider.getPage(id)
+      assert.deepEqual(verified.seo, originals[index].seo, 'Staging SEO restoration was not verified')
+      assert.deepEqual(verified.openGraph, originals[index].openGraph, 'Staging Open Graph restoration was not verified')
+      if (secondary) assert.deepEqual((await provider.getPage(id, secondaryId)).seo, secondary[index].seo)
+    }))
+    assert(restored.every(result => result.status === 'fulfilled'), 'Check both staging pages. Metadata restoration was not verified.')
+    stage = previousStage
   }
 }
 
@@ -313,7 +412,8 @@ async function exercise() {
     assert.equal(report.checks.find(c => c.id === 'webflow.publish.connection')?.status, 'ok')
     console.log('PASS', project, 'CLI, API, stdio and hosted MCP status plus doctor')
   }
-  await readInventory(stdio, hosted)
+  if (process.env.WEBFLOW_META_SMOKE_ALLOW_WRITE) await inspectPageMetadata(stdio, hosted)
+  else await readInventory(stdio, hosted)
   stage = 'project isolation after disconnect'
   await tool(stdio, 'disconnect', { project: 'simple' })
   await restart()

@@ -102,6 +102,10 @@ MCP parity is the default for every new public API/CLI capability. When adding a
 
 Cloudflare connect is intentionally deferred. It is a local deployment workflow that reads Canonry's local credential store. Direct push installs Worker secret bindings; Queue pull keeps its API token server-side. Do not add `canonry_traffic_connect_cloudflare` to MCP or Aero; agents may instruct the operator to run the CLI, inspect the exact zone route, attach it manually with Fail open, and pass both acknowledgement flags. Credentials and deployment material must not enter a transcript.
 
+Webflow page metadata preview is a live read. The apply tool needs
+`webflow.write` and verifies configured metadata independently from public
+HTML. Neither tool publishes. Both use the public API contract.
+
 The `webflow` toolkit exposes live reads for connection status, inventory,
 pages, page DOM, collections, CMS items and assets, plus the disconnect write.
 Pass cursor, locale and other filters through unchanged. An inventory URL is a

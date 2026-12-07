@@ -6564,6 +6564,42 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/page-meta/preview',
+    summary: 'Preview Webflow page metadata changes with a live read',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowMetaRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Per-page configured metadata and publication evidence.', 'WebflowMetaDto'),
+      400: errorResponse('Invalid request or the project has no connection.'),
+      403: errorResponse('The caller lacks access to this Webflow operation.'),
+      409: errorResponse('The Webflow connection changed or a write is already active.'),
+      502: errorResponse('The initial Webflow site read failed.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/page-meta',
+    summary: 'Update Webflow page metadata and verify configured values',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowMetaRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Per-page configured metadata and publication evidence.', 'WebflowMetaDto'),
+      400: errorResponse('Invalid request or the project has no connection.'),
+      403: errorResponse('The caller lacks access to this Webflow operation.'),
+      409: errorResponse('The Webflow connection changed or a write is already active.'),
+      502: errorResponse('The initial Webflow site read failed.'),
+    },
+  },
+  {
     method: 'get',
     path: '/api/v1/projects/{name}/webflow/status',
     summary: 'Read live Webflow connection status and SEO discovery metadata',

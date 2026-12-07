@@ -10,6 +10,7 @@ export const STORED_ONLY_HEADER = 'x-canonry-stored-only'
 
 /** Provider reads and diagnostics whose result is not satisfied by stored data. */
 export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
+  'POST /api/v1/projects/{name}/webflow/page-meta/preview',
   'GET /api/v1/projects/{name}/google/properties',
   'GET /api/v1/projects/{name}/google/gsc/sitemaps',
   'GET /api/v1/projects/{name}/gbp/accounts',
