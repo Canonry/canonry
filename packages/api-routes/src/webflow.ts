@@ -1,8 +1,8 @@
 import {
   AppError,
   forbidden,
-  integrationNotConnected,
   internalError,
+  integrationNotConnected,
   normalizeHostname,
   notFound,
   operationInProgress,
@@ -22,6 +22,8 @@ import {
   webflowOnboardOptionsSchema,
   type WebflowOnboardDto,
   type WebflowOnboardOptions,
+  webflowMetaDtoSchema,
+  webflowMetaRequestSchema,
   webflowWriteScopeSchema,
   type WebflowConnectionRecord,
   type WebflowStatusDto,
@@ -33,6 +35,7 @@ import { createGuardedFetch } from './guarded-fetch.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { onboardWebflowCollection } from './webflow-onboard.js'
 import { webflowDomain } from './webflow-evidence.js'
+import { editWebflowPageMetadata } from './webflow-page-meta.js'
 
 export interface WebflowConnectionStore {
   get(projectName: string): WebflowConnectionRecord | undefined
@@ -352,6 +355,60 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
     const { apply, ...options } = parsed.data
     return onboard(request.params.name, options, apply)
   })
+  const runningMetaWrites = new Set<string>()
+  function registerMetadata(dryRun: boolean) {
+    const path = dryRun ? 'page-meta/preview' : 'page-meta'
+    app.post<{ Params: { name: string }; Body: unknown }>(`/projects/:name/webflow/${path}`, {
+      config: writeOptions.config,
+      bodyLimit: 256 * 1024,
+    }, async request => {
+      requireAdminSession(request)
+      requireScope(request, WEBFLOW_WRITE_SCOPE)
+      const activeStore = requireStore()
+      const project = resolveProject(app.db, request.params.name)
+      const connection = connectionFor(activeStore, project)
+      if (!connection) throw integrationNotConnected('Connect Webflow before editing this project’s page settings.')
+      const result = webflowMetaRequestSchema.safeParse(request.body)
+      if (!result.success) throw validationError('Invalid Webflow metadata changes', {
+        fields: result.error.issues.map(issue => issue.path.join('.')),
+      })
+      const assertCurrent = () => {
+        if (resolveProject(app.db, project.name).id !== project.id
+          || !sameWebflowConnection(connection, connectionFor(activeStore, project))) throw connectionChanged()
+      }
+      if (!dryRun) {
+        if (runningMetaWrites.has(project.id)) throw operationInProgress('A Webflow metadata write is already running for this project.')
+        runningMetaWrites.add(project.id)
+      }
+      try {
+        const dto = await editWebflowPageMetadata({
+          client: createGuardedWebflowClient(connection), siteId: connection.siteId, token: connection.token, pages: result.data.pages,
+          dryRun, assertCurrent,
+          onWrite: pageId => {
+            assertCurrent()
+            const current = connectionFor(activeStore, project)!
+            const at = new Date().toISOString()
+            webflowStoreCall(() => activeStore.set(project.name, {
+              ...current, lastWriteAt: at, writeScopeLastUsedAt: { ...current.writeScopeLastUsedAt, 'pages:write': at },
+            }))
+            writeAuditLog(app.db, { projectId: project.id, actor: 'api', action: 'webflow.page-meta-updated',
+              entityType: 'webflow_page', entityId: pageId })
+          },
+        })
+        if (!dryRun) webflowStoreCall(() => activeStore.markRead(project.name, connection, new Date().toISOString()))
+        const encoded = JSON.stringify(dto)
+        const redacted = redactKnownSecrets(encoded, [connection.token])
+        return redacted === encoded ? dto : webflowMetaDtoSchema.parse(JSON.parse(redacted))
+      } catch (error) {
+        if (error instanceof WebflowApiError) throw webflowProviderError(error, connection.siteId)
+        throw error
+      } finally {
+        if (!dryRun) runningMetaWrites.delete(project.id)
+      }
+    })
+  }
+  registerMetadata(true)
+  registerMetadata(false)
 
   app.delete<{ Params: { name: string } }>('/projects/:name/webflow/disconnect', writeOptions, async (request, reply) => {
     requireAdminSession(request)

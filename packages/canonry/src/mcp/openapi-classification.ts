@@ -426,6 +426,8 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/webflow/sync': 'included',
   'GET /api/v1/projects/{name}/webflow/seo-context': 'included',
   'GET /api/v1/projects/{name}/webflow/changes': 'included',
+  'POST /api/v1/projects/{name}/webflow/page-meta/preview': 'included',
+  'POST /api/v1/projects/{name}/webflow/page-meta': 'included',
   'GET /api/v1/projects/{name}/webflow/seo-page': 'included',
   'GET /api/v1/projects/{name}/webflow/assets': 'included',
   'GET /api/v1/projects/{name}/webflow/collections': 'included',

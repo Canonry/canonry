@@ -23,3 +23,10 @@ This package is the internal client for Webflow Data API v2. See the [Webflow AP
 ## Component reads
 
 Use `readPageComponents` for optional component expansion. It caches definition reads within one page and locale. Distinguish instance overrides from defaults. Preserve coverage when a cycle, limit or missing permission prevents expansion.
+
+## Page metadata writes
+
+Use the site-scoped page inventory to confirm page membership before updating
+settings. Omit `localeId` for primary settings. Send it only for the selected
+secondary locale. Keep SEO and Open Graph values and copy flags separate.
+Verify with the independent page metadata read. The PUT never publishes.

@@ -44,6 +44,7 @@ import { VISIBILITY_STATS_CLI_COMMANDS } from './cli-commands/visibility-stats.j
 import { WEBFLOW_DRAFT_CLI_COMMANDS } from './cli-commands/webflow-drafts.js'
 import { WEBFLOW_READ_CLI_COMMANDS } from './cli-commands/webflow-read.js'
 import { WEBFLOW_SNAPSHOT_CLI_COMMANDS } from './cli-commands/webflow-snapshot.js'
+import { WEBFLOW_META_CLI_COMMAND } from './cli-commands/webflow-meta.js'
 import { WEBFLOW_CLI_COMMANDS } from './cli-commands/webflow.js'
 import { WORDPRESS_CLI_COMMANDS } from './cli-commands/wordpress.js'
 import { AGENT_CLI_COMMANDS } from './cli-commands/agent.js'
@@ -75,6 +76,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...GOOGLE_CLI_COMMANDS,
   ...BING_CLI_COMMANDS,
   ...WEBFLOW_CLI_COMMANDS,
+  WEBFLOW_META_CLI_COMMAND,
   ...WEBFLOW_READ_CLI_COMMANDS,
   ...WEBFLOW_DRAFT_CLI_COMMANDS,
   ...WEBFLOW_SNAPSHOT_CLI_COMMANDS,

@@ -320,3 +320,66 @@ it('returns a saved change page without rewriting its observation or evidence ID
   expect(mcp.structuredContent).toEqual(receipt)
   expectReadRequests(requests, 1, 'changes', query)
 })
+
+it('forwards quoted CSV metadata to the live preview route through CLI and MCP', async () => {
+  const { writeFile, mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const directory = await mkdtemp(join(tmpdir(), 'webflow-meta-cli-'))
+  try {
+    const path = join(directory, 'metadata.csv')
+    await writeFile(path, 'page,description,ogTitleCopied\r\nnews,"Script, ""metadata""",true\r\n')
+    const body = { pages: [{ page: 'news', description: 'Script, "metadata"', ogTitleCopied: true }] }
+    const receipt = { dryRun: true, rows: [{ status: 'preview', page: 'news' }] }
+    const requests = mockHttp(receipt)
+    const cli = await invokeCli(['webflow', 'set-meta', PROJECT, '--from', path, '--dry-run', '--format', 'json'])
+    const mcp = await callMcp('canonry_webflow_page_meta_preview', { project: PROJECT, ...body })
+
+    expect(cli.exitCode).toBeUndefined()
+    expect(JSON.parse(cli.stdout)).toEqual(receipt)
+    expect(mcp.structuredContent).toEqual(receipt)
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      expect([request.method, new URL(request.url).pathname]).toEqual(['POST', '/canonry/api/v1/projects/shop/webflow/page-meta/preview'])
+      expect(await request.json()).toEqual(body)
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('keeps every metadata row and exits 1 when a page was not found', async () => {
+  const { writeFile, mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const directory = await mkdtemp(join(tmpdir(), 'webflow-meta-cli-'))
+  try {
+    const path = join(directory, 'metadata.json')
+    const pages = [{ page: 'home', description: 'New' }, { page: 'unknown', description: 'New' }]
+    await writeFile(path, JSON.stringify(pages))
+    const receipt = { dryRun: false, rows: [
+      { status: 'updated', page: 'home' }, { status: 'not_found', page: 'unknown', message: 'Page not found.' },
+    ] }
+    const requests = mockHttp(receipt)
+    const cli = await invokeCli(['webflow', 'set-meta', PROJECT, '--from', path, '--format', 'json'])
+    expect(cli.exitCode).toBe(1)
+    expect(JSON.parse(cli.stdout)).toEqual(receipt)
+    expect(JSON.parse(cli.stderr).error).toMatchObject({ code: 'WEBFLOW_PAGE_META_INCOMPLETE', details: { failed: [{ page: 'unknown', code: 'not_found' }] } })
+    expect(requests).toHaveLength(1)
+    expect(new URL(requests[0]!.url).pathname).toBe('/canonry/api/v1/projects/shop/webflow/page-meta')
+    expect(await requests[0]!.json()).toEqual({ pages })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it('blocks the live metadata preview in stored-only mode before HTTP', async () => {
+  vi.stubEnv('CANONRY_STORED_ONLY', undefined)
+  const requests = mockHttp({})
+  const cli = await invokeCli([
+    'webflow', 'set-meta', PROJECT, 'home', '--description', 'New', '--dry-run', '--stored-only', '--format', 'json',
+  ])
+  expect(cli.exitCode).toBe(1)
+  expect(JSON.parse(cli.stderr).error).toMatchObject({ code: 'STORED_ONLY_REFUSED' })
+  expect(requests).toEqual([])
+})
