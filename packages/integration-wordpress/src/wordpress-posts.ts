@@ -244,9 +244,10 @@ export async function listPosts(
   const { status, reference, cursor } = parsed.data
   const site = resolveEnvironment(connection, env)
   const scope = cursorScope(site, status, reference)
-  const [value, cursorHash, unexpected] = cursor?.split('.') ?? ['1', scope]
+  const parts = cursor?.split('.') ?? ['1', scope]
+  const [value, cursorHash] = parts
   const page = Number(value)
-  if (!Number.isSafeInteger(page) || page <= 0 || String(page) !== value || cursorHash !== scope || unexpected !== undefined) {
+  if (!Number.isSafeInteger(page) || page <= 0 || String(page) !== value || cursorHash !== scope || parts.length !== 2) {
     throw invalidInput('Invalid WordPress post cursor for this site or filter.')
   }
   if (reference !== undefined) await requirePostReferences(connection, site)
@@ -262,8 +263,7 @@ async function findPostByReference(
   connection: WordpressClientConnection, site: WordpressSiteContext, reference: string,
 ): Promise<WordpressPostDetailDto | null> {
   let match: WordpressPostSummaryDto | undefined
-  let page = 1
-  while (true) {
+  for (let page = 1; ; page++) {
     const found = await postsPage(connection, site, { reference }, page)
     for (const post of found.posts) {
       if (post.reference !== reference) continue
@@ -271,7 +271,6 @@ async function findPostByReference(
       match = post
     }
     if (page >= found.totalPages) break
-    page++
   }
   if (!match) return null
   const existing = await readPost(connection, site, match.id)
