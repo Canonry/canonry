@@ -5,6 +5,8 @@ import {
   assetUploadSchema,
   collectionSchema,
   collectionSummarySchema,
+  componentOverrideSchema,
+  pageNodeSchema,
   fieldSchema,
   itemSchema,
   pageContentSchema,
@@ -207,8 +209,9 @@ export function createWebflowClient(connection: WebflowConnection) {
     row: ZodType<T>,
     options: WebflowListOptions,
     query: Query = {},
+    componentId?: string,
   ): Promise<WebflowList<T>> {
-    const schema = z.looseObject({ pagination: paginationSchema })
+    const schema = z.looseObject({ pagination: paginationSchema, ...(componentId ? { componentId: z.literal(componentId) } : {}) })
     const entriesSchema = z.array(row)
     return readPages(options, async (window) => {
       const page = await request(path, 'GET', schema, { ...query, ...window })
@@ -216,6 +219,15 @@ export function createWebflowClient(connection: WebflowConnection) {
       if (!entries.success) throw new WebflowApiError('upstream')
       return { entries: entries.data, pagination: page.pagination }
     })
+  }
+
+  function readComponent<T>(
+    componentId: string, field: 'nodes' | 'properties', row: ZodType<T>,
+    { localeId, branchId, ...options }: WebflowPageContentOptions & { branchId?: string },
+  ): Promise<WebflowList<T>> {
+    const endpoint = field === 'nodes' ? 'dom' : 'properties'
+    const path = `${sitePath}/components/${pathId(componentId)}/${endpoint}`
+    return readList(path, field, row, options, { localeId, branchId }, componentId)
   }
 
   const collectionPath = (collectionId: string) => `/collections/${pathId(collectionId)}`
@@ -248,6 +260,10 @@ export function createWebflowClient(connection: WebflowConnection) {
       })
       return { ...list, pageId, branchId: snapshot?.branchId ?? null, lastUpdated: snapshot?.lastUpdated ?? null, nodes }
     },
+    getComponentContent: async (componentId: string, options: WebflowPageContentOptions & { branchId?: string } = {}) =>
+      readComponent(componentId, 'nodes', pageNodeSchema, options),
+    getComponentProperties: async (componentId: string, options: WebflowPageContentOptions & { branchId?: string } = {}) =>
+      readComponent(componentId, 'properties', componentOverrideSchema, options),
     updatePageSettings: async (pageId: string, settings: WebflowPageSettings, localeId?: string) =>
       request(`/pages/${pathId(pageId)}`, 'PUT', pageSchema, { localeId }, settings),
     async listCollections(options: WebflowListOptions = {}) {

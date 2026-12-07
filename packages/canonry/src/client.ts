@@ -186,6 +186,20 @@ import type {
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
   WebflowConnectRequest,
+  WebflowAssetsQuery,
+  WebflowAssetsDto,
+  WebflowCollectionsQuery,
+  WebflowCollectionsDto,
+  WebflowInventoryQuery,
+  WebflowInventoryDto,
+  WebflowItemDetailQuery,
+  WebflowItemDetailDto,
+  WebflowItemsQuery,
+  WebflowItemsDto,
+  WebflowPageDetailQuery,
+  WebflowPageDetailDto,
+  WebflowPagesQuery,
+  WebflowPagesDto,
   WebflowStatusDto,
   WordpressStatusDto,
   GaConnectResponse,
@@ -656,12 +670,20 @@ import {
   getApiV1ProjectsByNameAgentReadinessDeadLinks,
   getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgress,
   postApiV1ProjectsByNameAgentReadinessRuns,
-  // Wordpress
-  postApiV1ProjectsByNameWordpressConnect,
-  deleteApiV1ProjectsByNameWordpressDisconnect,
+  // Webflow
   deleteApiV1ProjectsByNameWebflowDisconnect,
   getApiV1ProjectsByNameWebflowStatus,
+  getApiV1ProjectsByNameWebflowAssets,
+  getApiV1ProjectsByNameWebflowCollections,
+  getApiV1ProjectsByNameWebflowInventory,
+  getApiV1ProjectsByNameWebflowItems,
+  getApiV1ProjectsByNameWebflowItemsByItemId,
+  getApiV1ProjectsByNameWebflowPages,
+  getApiV1ProjectsByNameWebflowPagesByPageId,
   postApiV1ProjectsByNameWebflowConnect,
+  // WordPress
+  postApiV1ProjectsByNameWordpressConnect,
+  deleteApiV1ProjectsByNameWordpressDisconnect,
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
@@ -5092,6 +5114,8 @@ export class ApiClient {
     )
   }
 
+  // ── Webflow ────────────────────────────────────────────────────────────
+
   async connectWebflow(project: string, body: WebflowConnectRequest): Promise<WebflowStatusDto> {
     return this.invoke<WebflowStatusDto>(() =>
       postApiV1ProjectsByNameWebflowConnect({ client: this.heyClient, path: { name: project }, body }),
@@ -5107,6 +5131,48 @@ export class ApiClient {
   async disconnectWebflow(project: string): Promise<void> {
     await this.invoke<unknown>(() =>
       deleteApiV1ProjectsByNameWebflowDisconnect({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async listWebflowPages(project: string, query: WebflowPagesQuery): Promise<WebflowPagesDto> {
+    return this.invoke<WebflowPagesDto>(() =>
+      getApiV1ProjectsByNameWebflowPages({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowPage(project: string, pageId: string, query: WebflowPageDetailQuery): Promise<WebflowPageDetailDto> {
+    return this.invoke<WebflowPageDetailDto>(() =>
+      getApiV1ProjectsByNameWebflowPagesByPageId({ client: this.heyClient, path: { name: project, pageId }, query }),
+    )
+  }
+
+  async listWebflowCollections(project: string, query: WebflowCollectionsQuery): Promise<WebflowCollectionsDto> {
+    return this.invoke<WebflowCollectionsDto>(() =>
+      getApiV1ProjectsByNameWebflowCollections({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async listWebflowItems(project: string, query: WebflowItemsQuery): Promise<WebflowItemsDto> {
+    return this.invoke<WebflowItemsDto>(() =>
+      getApiV1ProjectsByNameWebflowItems({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowItem(project: string, itemId: string, query: WebflowItemDetailQuery): Promise<WebflowItemDetailDto> {
+    return this.invoke<WebflowItemDetailDto>(() =>
+      getApiV1ProjectsByNameWebflowItemsByItemId({ client: this.heyClient, path: { name: project, itemId }, query }),
+    )
+  }
+
+  async listWebflowAssets(project: string, query: WebflowAssetsQuery): Promise<WebflowAssetsDto> {
+    return this.invoke<WebflowAssetsDto>(() =>
+      getApiV1ProjectsByNameWebflowAssets({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowInventory(project: string, query: WebflowInventoryQuery): Promise<WebflowInventoryDto> {
+    return this.invoke<WebflowInventoryDto>(() =>
+      getApiV1ProjectsByNameWebflowInventory({ client: this.heyClient, path: { name: project }, query }),
     )
   }
 

@@ -56,8 +56,8 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'webflow',
     title: 'Webflow connection',
-    description: 'Check the saved Webflow site connection or remove it from this project.',
-    whenToLoad: 'Load for Webflow site identity, domain and locale evidence, the current connection check, or an approved disconnect.',
+    description: 'Check a Webflow connection and inspect its inventory, pages, CMS collections, items and assets. An approved disconnect removes the saved connection.',
+    whenToLoad: 'Load to map Webflow site URLs, read ordered page content or compare staged and live CMS fields, or inspect the connection.',
   },
   {
     name: 'monitoring',

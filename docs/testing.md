@@ -312,6 +312,10 @@ The script creates a temporary home, database and keys. It starts the built serv
 connects a simple and an advanced project, and compares live status over HTTP, CLI JSON, hosted MCP and stdio.
 It checks doctor, access denials, isolation after restart and credential removal. Webflow receives only read requests.
 
+For the inventory checks, use a site with a homepage, a CMS collection that contains a staged item,
+and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
+node order and CMS values with the corresponding Canonry reads. It reports unavailable live evidence separately.
+
 ### General verification
 
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key

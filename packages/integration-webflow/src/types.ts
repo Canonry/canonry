@@ -81,6 +81,7 @@ export const pageSchema = z.object({
   lastUpdated: z.string().optional(),
   archived: z.boolean().optional(),
   draft: z.boolean().optional(),
+  shouldPublish: z.boolean().optional(),
   canBranch: z.boolean().optional(),
   isBranch: z.boolean().optional(),
   branchId: nullableString,
@@ -97,7 +98,7 @@ const pageNodeBaseSchema = z.object({
 })
 
 const pageNodeTextSchema = z.object({ html: nullableString, text: nullableString })
-const componentOverrideSchema = z.object({
+export const componentOverrideSchema = z.object({
   propertyId: id,
   type: z.string(),
   label: z.string(),
@@ -129,7 +130,8 @@ const knownPageNodeTypes = new Set<string>(knownPageNodeSchema.options.map((sche
 const unknownPageNodeSchema = pageNodeBaseSchema.extend({
   type: z.string().min(1).refine((type) => !knownPageNodeTypes.has(type)),
 }).transform(({ type, ...node }) => ({ ...node, type: 'unknown' as const, nodeType: type }))
-const pageNodeSchema = z.union([knownPageNodeSchema, unknownPageNodeSchema])
+export type WebflowComponentProperty = z.infer<typeof componentOverrideSchema>
+export const pageNodeSchema = z.union([knownPageNodeSchema, unknownPageNodeSchema])
 export type WebflowPageContentNode = z.infer<typeof pageNodeSchema>
 
 export interface WebflowPageSettings {

@@ -17,3 +17,7 @@ This package is the internal client for Webflow Data API v2. See the [Webflow AP
 4. Replace identifiers and domains consistently. Replace site content that identifies the test site. Preserve field presence, types, nulls and array order.
 5. Remove tokens, authorization headers and signed upload credentials. Copy only the sanitized response body into the test fixture.
 6. Record the endpoint, status and capture date with the fixture. Delete the temporary file.
+
+## Component reads
+
+Use `readPageComponents` for optional component expansion. It caches definition reads within one page and locale. Distinguish instance overrides from defaults. Preserve coverage when a cycle, limit or missing permission prevents expansion.

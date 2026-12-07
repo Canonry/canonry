@@ -1,0 +1,226 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import Fastify from 'fastify'
+import { afterEach, expect, test, vi } from 'vitest'
+import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { apiRoutes } from '../src/index.js'
+
+const fetchWebflow = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
+vi.mock('../src/guarded-fetch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/guarded-fetch.js')>()
+  return {
+    ...actual,
+    createGuardedFetch: (options?: Parameters<typeof actual.createGuardedFetch>[0]) =>
+      options?.honorErrorRedirect ? fetchWebflow : actual.createGuardedFetch(options),
+  }
+})
+
+const siteId = 'abcdef0123456789abcdef01'
+const sitePath = `/v2/sites/${siteId}`
+const route = '/api/v1/projects/test/webflow'
+const token = 'canary-webflow-inventory-1628'
+const at = '2026-01-01T00:00:00.000Z'
+const editedAt = '2026-01-02T00:00:00.000Z'
+const localeId = 'site-english'
+const cmsLocaleId = 'cms-english'
+const site = {
+  id: siteId, shortName: 'test-site', lastPublished: at,
+  customDomains: [{ id: 'domain', url: 'www.example.test' }],
+  locales: { primary: { id: localeId, cmsLocaleId, tag: 'en-US', subdirectory: '', enabled: true }, secondary: [] },
+}
+const blog = {
+  id: 'blog', displayName: 'Blog', singularName: 'Post', slug: 'unused-collection-slug',
+  fields: [{ id: 'reference-field', slug: 'canonry-reference', type: 'PlainText', displayName: 'Canonry Reference', isRequired: false }],
+}
+const products = { id: 'products', displayName: 'Products', singularName: 'Product', slug: 'products', fields: [] }
+const page = {
+  id: 'local-page', title: 'Research', slug: 'research', publishedPath: '/folder/research',
+  lastUpdated: at, draft: false, archived: false, shouldPublish: true, localeId,
+}
+const home = { id: 'home', title: 'Homepage', slug: null, publishedPath: '/', draft: false, shouldPublish: true, localeId }
+const template = {
+  id: 'template', title: 'Posts Template', slug: 'posts', publishedPath: '/folder/news',
+  collectionId: blog.id, draft: false, shouldPublish: true, localeId,
+}
+const draft = {
+  id: 'post', cmsLocaleId, createdOn: at, lastUpdated: editedAt, lastPublished: at, isDraft: true, isArchived: false,
+  fieldData: { name: 'Draft title', slug: 'new-slug', 'canonry-reference': 'r-1', body: '<p>Draft body</p>' },
+}
+const live = {
+  ...draft, lastUpdated: at, isDraft: false,
+  fieldData: { ...draft.fieldData, name: 'Live title', slug: 'old-slug', body: '<p>Live body</p>' },
+}
+
+let cleanup: (() => Promise<void>) | undefined
+afterEach(async () => {
+  await cleanup?.()
+  cleanup = undefined
+  fetchWebflow.mockReset()
+})
+
+async function start() {
+  const dir = mkdtempSync(join(tmpdir(), 'webflow-read-'))
+  const db = createClient(join(dir, 'test.db'))
+  migrate(db)
+  db.insert(projects).values({
+    id: 'project-id', name: 'test', displayName: 'Test', canonicalDomain: 'example.test',
+    country: 'US', language: 'en', createdAt: at, updatedAt: at,
+  }).run()
+  const connection = {
+    projectId: 'project-id', siteId, token, createdAt: at, updatedAt: at, lastReadAt: null,
+    lastWriteAt: null, mappedCollection: null, writeScopeLastUsedAt: {},
+  }
+  const app = Fastify()
+  await app.register(apiRoutes, {
+    db, skipAuth: true, webflowConnectionStore: {
+      get: () => connection, set: () => {}, remove: () => false, markRead: () => {},
+    },
+  })
+  cleanup = async () => {
+    await app.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+  return app
+}
+
+function providerPage(url: URL, key: string, records: unknown[]) {
+  const offset = Number(url.searchParams.get('offset'))
+  const limit = Number(url.searchParams.get('limit'))
+  return { [key]: records.slice(offset, offset + limit), pagination: { offset, limit, total: records.length } }
+}
+
+function stubProvider(extra: (url: URL) => Response | undefined = () => undefined) {
+  fetchWebflow.mockImplementation(async (url) => {
+    // Webflow defaults to the primary locale and rejects it as an explicit page or asset selector.
+    if (url.searchParams.get('localeId') === localeId) return Response.json({ code: 'bad_request' }, { status: 400 })
+    const custom = extra(url)
+    if (custom) return custom
+    switch (url.pathname) {
+      case sitePath: return Response.json(site)
+      case `${sitePath}/pages`: return Response.json(providerPage(url, 'pages', [home, page, template]))
+      case `${sitePath}/collections`: return Response.json({ collections: [blog, products] })
+      case '/v2/collections/blog': return Response.json(blog)
+      case '/v2/collections/products': return Response.json(products)
+      case '/v2/collections/blog/items': return Response.json(providerPage(url, 'items', [draft]))
+      case '/v2/collections/blog/items/live': return Response.json(providerPage(url, 'items', [live]))
+      case '/v2/collections/products/items/live': return Response.json(providerPage(url, 'items', []))
+      case '/v2/collections/blog/items/post': return Response.json(draft)
+      case '/v2/collections/blog/items/post/live': return Response.json(live)
+      default: return new Response(null, { status: 404 })
+    }
+  })
+}
+
+test('published URL inventory uses the actual page and collection template path and only the live CMS version', async () => {
+  const app = await start()
+  stubProvider()
+
+  const response = await app.inject({ url: `${route}/inventory?host=www.example.test` })
+  expect(response.statusCode).toBe(200)
+  expect(response.headers['x-canonry-access']).toBe('live')
+  expect(response.json()).toMatchObject({
+    section: 'urls', coverage: 'complete', total: 3, truncated: false,
+    rows: expect.arrayContaining([
+      expect.objectContaining({ kind: 'page', url: 'https://www.example.test/', title: 'Homepage' }),
+      expect.objectContaining({ kind: 'page', url: 'https://www.example.test/folder/research', title: 'Research' }),
+      expect.objectContaining({ kind: 'cms', url: 'https://www.example.test/folder/news/old-slug', title: 'Live title', publication: 'live_api' }),
+    ]),
+  })
+  expect(response.body).not.toContain('Draft title')
+  expect(response.body).not.toContain('Live body')
+  expect(response.body).not.toContain(token)
+  const paths = fetchWebflow.mock.calls.map(([url]) => url.pathname)
+  expect(paths).toContain('/v2/collections/blog/items/live')
+  expect(paths).not.toContain('/v2/collections/blog/items')
+  expect(paths.every((path) => !path.endsWith('/dom'))).toBe(true)
+})
+
+test('item detail keeps staged and live revisions separate and classifies an unpublished collection', async () => {
+  const app = await start()
+  stubProvider()
+
+  const response = await app.inject({ url: `${route}/items/post?collection=blog&host=www.example.test` })
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toMatchObject({
+    liveState: 'available', stagedState: 'available',
+    live: { name: 'Live title', fieldData: { body: '<p>Live body</p>' }, url: 'https://www.example.test/folder/news/old-slug' },
+    staged: { name: 'Draft title', changedSincePublish: true, fieldData: { body: '<p>Draft body</p>' } },
+  })
+
+  stubProvider((url) => url.pathname.endsWith('/post/live') ? new Response(null, { status: 409 }) : undefined)
+  const unpublished = await app.inject({ url: `${route}/items/post?collection=blog` })
+  expect(unpublished.statusCode).toBe(200)
+  expect(unpublished.json()).toMatchObject({ live: null, liveState: 'unpublished', stagedState: 'available' })
+})
+
+test('item pagination retains matching duplicate references and rejects a cursor with different filters', async () => {
+  const app = await start()
+  // Simulate a collection bigger than Webflow's 100-record provider page.
+  const rows = Array.from({ length: 230 }, (_, index) => ({
+    ...draft, id: `item-${String(index).padStart(3, '0')}`,
+    fieldData: { ...draft.fieldData, 'canonry-reference': index < 2 ? 'duplicate' : `ref-${index}` },
+  }))
+  stubProvider((url) => url.pathname.endsWith('/blog/items') ? Response.json(providerPage(url, 'items', rows)) : undefined)
+  const query = `${route}/items?collection=blog&source=staged&limit=100`
+  const received: string[] = []
+  let cursor: string | null = null
+  let firstCursor: string | null = null
+  for (const expectation of [100, 100, 30]) {
+    const response = await app.inject({ url: cursor ? `${query}&cursor=${encodeURIComponent(cursor)}` : query })
+    expect(response.statusCode).toBe(200)
+    const page = response.json<{ total: number; rows: Array<{ id: string }>; nextCursor: string | null }>()
+    expect(page.total).toBe(230)
+    expect(page.rows).toHaveLength(expectation)
+    received.push(...page.rows.map(({ id }) => id))
+    firstCursor ??= page.nextCursor
+    cursor = page.nextCursor
+  }
+  expect(new Set(received).size).toBe(230)
+  expect(cursor).toBeNull()
+
+  const duplicate = await app.inject({ url: `${query}&reference=duplicate` })
+  expect(duplicate.json()).toMatchObject({ total: 2, warnings: [expect.objectContaining({ code: 'duplicateReference' })] })
+  const mismatch = await app.inject({ url: `${query}&reference=duplicate&cursor=${encodeURIComponent(firstCursor!)}` })
+  expect(mismatch.statusCode).toBe(400)
+})
+
+test('page DOM detail preserves source IDs, headings, links and revisions', async () => {
+  const app = await start()
+  const nodes = [
+    { id: 'heading', type: 'text', text: { html: '<h2>Read this</h2>', text: 'Read this' } },
+    { id: 'image', type: 'image', image: { alt: 'A test image', assetId: 'asset' } },
+    { id: 'link', type: 'text', text: { html: '<a href="/links">Link</a>', text: 'Link' } },
+  ]
+  stubProvider((url) => {
+    if (url.pathname.endsWith('/pages/local-page/dom')) {
+      return Response.json({ ...providerPage(url, 'nodes', nodes), pageId: page.id, lastUpdated: at })
+    }
+  })
+  const response = await app.inject({ url: `${route}/pages/local-page?localeId=${localeId}` })
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toMatchObject({
+    domState: 'available', lastUpdated: at,
+    nodes: [
+      { id: 'heading', headingLevels: [2] },
+      { id: 'image', image: { assetId: 'asset', alt: 'A test image' } },
+      { id: 'link', text: { html: '<a href="/links">Link</a>' } },
+    ],
+  })
+  const templateResult = await app.inject({ url: `${route}/pages/template` })
+  expect(templateResult.json()).toMatchObject({ domState: 'template', coverage: 'unavailable' })
+})
+
+test('stored-only mode refuses inventory reads without calling Webflow', async () => {
+  const app = await start()
+  const response = await app.inject({ url: `${route}/inventory`, headers: { 'x-canonry-stored-only': 'true' } })
+  expect(response.statusCode).toBe(403)
+  expect(fetchWebflow).not.toHaveBeenCalled()
+})
+
+test('rejects malformed URL selectors without calling Webflow', async () => {
+  const app = await start()
+  const response = await app.inject({ url: `${route}/pages?url=invalid` })
+  expect(response.statusCode).toBe(400)
+  expect(fetchWebflow).not.toHaveBeenCalled()
+})

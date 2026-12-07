@@ -18,10 +18,11 @@ import {
   type WebflowStatusDto,
 } from '@canonry/canonry-contracts'
 import { createWebflowClient, WebflowApiError, type WebflowSite } from '@canonry/canonry-integration-webflow'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requireAdminSession, requirePaidReadScope, requireScope } from './auth.js'
 import { createGuardedFetch } from './guarded-fetch.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
+import { webflowDomain } from './webflow-evidence.js'
 
 export interface WebflowConnectionStore {
   get(projectName: string): WebflowConnectionRecord | undefined
@@ -55,27 +56,39 @@ export async function probeWebflowConnection(connection: WebflowCredential): Pro
   return { site, collectionCount }
 }
 
+export function webflowProviderError(error: WebflowApiError, siteId: string) {
+  const details = { kind: error.kind, upstreamStatus: error.status }
+  switch (error.kind) {
+    case 'auth': return providerAuthError(error.message, details)
+    case 'scope': return forbidden(error.message, details)
+    case 'validation': return validationError(error.message, details)
+    case 'not_found': return notFound('Webflow resource', siteId)
+    case 'rate_limited': return providerRateLimited(error.message, { ...details, retryAfterMs: error.retryAfterMs })
+    case 'conflict':
+    case 'unknown_outcome':
+    case 'upstream':
+      return providerError(error.message, details)
+  }
+}
+
 async function probeForRoute(connection: WebflowCredential) {
   try {
     return await probeWebflowConnection(connection)
   } catch (error) {
     if (!(error instanceof WebflowApiError)) throw internalError('The Webflow connection check failed')
-    const details = { kind: error.kind, upstreamStatus: error.status }
-    switch (error.kind) {
-      case 'auth': throw providerAuthError(error.message, details)
-      case 'scope': throw forbidden(error.message, { ...details, requiredReadScopes: ['sites:read', 'cms:read'] })
-      case 'validation': throw validationError(error.message, details)
-      case 'not_found': throw notFound('Webflow site', connection.siteId)
-      case 'rate_limited': throw providerRateLimited(error.message, { ...details, retryAfterMs: error.retryAfterMs })
-      case 'conflict':
-      case 'unknown_outcome':
-      case 'upstream':
-        throw providerError(error.message, details)
-    }
+    if (error.kind === 'scope') throw forbidden(error.message, {
+      kind: error.kind, upstreamStatus: error.status, requiredReadScopes: ['sites:read', 'cms:read'],
+    })
+    throw webflowProviderError(error, connection.siteId)
   }
 }
 
-function withStore<T>(action: () => T): T {
+export function requireWebflowReadAccess(request: FastifyRequest) {
+  requireAdminSession(request)
+  requirePaidReadScope(request, [WEBFLOW_LIVE_READ_SCOPE, WEBFLOW_WRITE_SCOPE], 'This API key was not granted access to live Webflow reads.')
+}
+
+export function webflowStoreCall<T>(action: () => T): T {
   try {
     return action()
   } catch {
@@ -85,21 +98,12 @@ function withStore<T>(action: () => T): T {
 }
 
 function connectionFor(store: WebflowConnectionStore | undefined, project: ProjectIdentity) {
-  const stored = withStore(() => store?.get(project.name))
+  const stored = webflowStoreCall(() => store?.get(project.name))
   return stored?.projectId === project.id ? stored : undefined
 }
 
 function connectionChanged() {
   return operationInProgress('The Webflow connection changed during the read. Retry with the current connection.')
-}
-
-function readPublicHost(value: string): string | null {
-  if (URL.canParse(value)) {
-    const url = new URL(value)
-    if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null
-    return normalizeHostname(url.hostname)
-  }
-  return normalizeHostname(value)
 }
 
 function statusFor(projectName: string, connection: WebflowConnectionRecord, site: WebflowSite, collectionCount: number): ConnectedStatus {
@@ -111,15 +115,15 @@ function statusFor(projectName: string, connection: WebflowConnectionRecord, sit
     subdirectory: clean(locale.subdirectory), enabled: locale.enabled ?? null,
   })
   const customDomains = (site.customDomains ?? []).flatMap((entry) => {
-    const host = entry.url && readPublicHost(entry.url)
+    const host = entry.url && webflowDomain(entry.url)
     if (!host?.includes('.') || host.includes(token.toLowerCase())) return []
     return [{ id: redactKnownSecrets(entry.id, [token]), host, lastPublished: clean(entry.lastPublished) }]
   })
   const customHosts = [...new Set(customDomains.map((domain) => domain.host))]
   const shortName = clean(site.shortName)
   const stageLabel = shortName && normalizeHostname(shortName)
-  const webflowDomain = stageLabel && !stageLabel.includes('.') ? `${stageLabel}.webflow.io` : null
-  const candidates = [...new Set(webflowDomain ? [...customHosts, webflowDomain] : customHosts)]
+  const stagingDomain = stageLabel && !stageLabel.includes('.') ? `${stageLabel}.webflow.io` : null
+  const candidates = [...new Set(stagingDomain ? [...customHosts, stagingDomain] : customHosts)]
   const lastPublished = clean(site.lastPublished)
 
   return {
@@ -129,7 +133,7 @@ function statusFor(projectName: string, connection: WebflowConnectionRecord, sit
     siteId: connection.siteId,
     displayName: clean(site.displayName),
     shortName,
-    webflowDomain,
+    webflowDomain: stagingDomain,
     customDomains,
     locales: { primary: site.locales?.primary ? describeLocale(site.locales.primary) : null, secondary: (site.locales?.secondary ?? []).map(describeLocale) },
     publication: {
@@ -203,7 +207,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
       mappedCollection: existing?.siteId === siteId ? existing.mappedCollection : null,
       writeScopeLastUsedAt: sameCredential?.writeScopeLastUsedAt ?? {},
     }
-    withStore(() => activeStore.set(project.name, connection))
+    webflowStoreCall(() => activeStore.set(project.name, connection))
     writeAuditLog(app.db, {
       projectId: project.id, actor: 'api', action: 'webflow.connected', entityType: 'webflow_connection', entityId: project.name,
     })
@@ -212,8 +216,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
   })
 
   app.get<{ Params: { name: string } }>('/projects/:name/webflow/status', { config: { paidRead: true } }, async (request): Promise<WebflowStatusDto> => {
-    requireAdminSession(request)
-    requirePaidReadScope(request, [WEBFLOW_LIVE_READ_SCOPE, WEBFLOW_WRITE_SCOPE], 'This API key was not granted access to live Webflow reads.')
+    requireWebflowReadAccess(request)
     const project = resolveProject(app.db, request.params.name)
     const connection = connectionFor(store, project)
     if (!store || !connection) return disconnected(project.name)
@@ -224,7 +227,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
     if (!current) return disconnected(project.name)
     if (!sameWebflowConnection(connection, current)) throw connectionChanged()
 
-    withStore(() => store.markRead(project.name, connection, new Date().toISOString()))
+    webflowStoreCall(() => store.markRead(project.name, connection, new Date().toISOString()))
     return statusFor(project.name, connectionFor(store, project) ?? current, site, collectionCount)
   })
 
@@ -233,7 +236,7 @@ export async function webflowRoutes(app: FastifyInstance, opts: WebflowRoutesOpt
     requireScope(request, WEBFLOW_WRITE_SCOPE)
     const activeStore = requireStore()
     const project = resolveProject(app.db, request.params.name)
-    if (connectionFor(activeStore, project) && withStore(() => activeStore.remove(project.name))) {
+    if (connectionFor(activeStore, project) && webflowStoreCall(() => activeStore.remove(project.name))) {
       writeAuditLog(app.db, {
         projectId: project.id, actor: 'api', action: 'webflow.disconnected', entityType: 'webflow_connection', entityId: project.name,
       })

@@ -20734,6 +20734,532 @@ export type WordpressSchemaStatusResultDto = {
     }>;
 };
 
+export type WebflowAssetsDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        fileName: string;
+        hostedUrl: string;
+        altText: string | null;
+        size: number | null;
+        uploadedAt: string | null;
+    }>;
+};
+
+export type WebflowCollectionsDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+        lastUpdated: string | null;
+        fields: Array<{
+            id: string;
+            type: string;
+            slug: string | null;
+            displayName: string;
+            required: boolean;
+            isEditable: boolean | null;
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            validations: {
+                [key: string]: unknown;
+            } | null;
+        }> | null;
+    }>;
+};
+
+export type WebflowInventoryDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    section: 'urls' | 'pages' | 'collections' | 'items' | 'assets' | 'locales';
+    rows: Array<{
+        id: string;
+        identity: string;
+        url: string;
+        urlState: 'candidate';
+        title: string | null;
+        localeId: string | null;
+        cmsLocaleId: string | null;
+        kind: 'page' | 'cms';
+        collectionId: string | null;
+        publication: 'reported_published' | 'live_api';
+        lastPublished: string | null;
+    } | {
+        id: string;
+        identity: string;
+        title: string | null;
+        slug: string | null;
+        parentId: string | null;
+        collectionId: string | null;
+        localeId: string | null;
+        lastUpdated: string | null;
+        draft: boolean | null;
+        archived: boolean | null;
+        isBranch: boolean | null;
+        isCollectionTemplate: boolean;
+        shouldPublish: boolean | null;
+        publishedPath: string | null;
+        publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+        seo: {
+            title: string | null;
+            description: string | null;
+        };
+        openGraph: {
+            title: string | null;
+            description: string | null;
+        };
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    } | {
+        id: string;
+        identity: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+        lastUpdated: string | null;
+        fields: Array<{
+            id: string;
+            type: string;
+            slug: string | null;
+            displayName: string;
+            required: boolean;
+            isEditable: boolean | null;
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            validations: {
+                [key: string]: unknown;
+            } | null;
+        }> | null;
+    } | {
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    } | {
+        id: string;
+        identity: string;
+        fileName: string;
+        hostedUrl: string;
+        altText: string | null;
+        size: number | null;
+        uploadedAt: string | null;
+    } | {
+        localeId: string | null;
+        cmsLocaleId: string | null;
+        tag: string | null;
+        subdirectory: string | null;
+        enabled: boolean | null;
+        primary: boolean;
+    }>;
+};
+
+export type WebflowItemDetailDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    collection: {
+        id: string;
+        identity: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+        lastUpdated: string | null;
+        fields: Array<{
+            id: string;
+            type: string;
+            slug: string | null;
+            displayName: string;
+            required: boolean;
+            isEditable: boolean | null;
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            validations: {
+                [key: string]: unknown;
+            } | null;
+        }> | null;
+    };
+    staged: {
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+        fieldData: {
+            [key: string]: unknown;
+        };
+        references: Array<{
+            path: Array<string>;
+            collectionId: string;
+            itemId: string;
+            name: string | null;
+            slug: string | null;
+            coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+        }>;
+    } | null;
+    live: {
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+        fieldData: {
+            [key: string]: unknown;
+        };
+        references: Array<{
+            path: Array<string>;
+            collectionId: string;
+            itemId: string;
+            name: string | null;
+            slug: string | null;
+            coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+        }>;
+    } | null;
+    stagedState: 'available' | 'missing' | 'unrequested' | 'unavailable';
+    liveState: 'available' | 'missing' | 'unrequested' | 'unpublished' | 'unavailable';
+};
+
+export type WebflowItemsDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    }>;
+};
+
+export type WebflowPageDetailDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    page: {
+        id: string;
+        identity: string;
+        title: string | null;
+        slug: string | null;
+        parentId: string | null;
+        collectionId: string | null;
+        localeId: string | null;
+        lastUpdated: string | null;
+        draft: boolean | null;
+        archived: boolean | null;
+        isBranch: boolean | null;
+        isCollectionTemplate: boolean;
+        shouldPublish: boolean | null;
+        publishedPath: string | null;
+        publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+        seo: {
+            title: string | null;
+            description: string | null;
+        };
+        openGraph: {
+            title: string | null;
+            description: string | null;
+        };
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    };
+    domState: 'available' | 'template' | 'unavailable';
+    lastUpdated: string | null;
+    branchId: string | null;
+    nodes: Array<{
+        id: string;
+        type: string;
+        nodeType?: string;
+        attributes?: {
+            [key: string]: unknown;
+        } | null;
+        text?: {
+            html?: string | null;
+            text?: string | null;
+        };
+        html?: string | null;
+        image?: {
+            alt?: string | null;
+            assetId?: string | null;
+        };
+        componentId?: string;
+        propertyOverrides?: Array<{
+            propertyId: string;
+            type: string;
+            label: string;
+            text?: {
+                html?: string | null;
+                text?: string | null;
+            } | null;
+        }>;
+        placeholder?: string | null;
+        choices?: Array<{
+            value: string;
+            text: string;
+        }>;
+        value?: string | null;
+        waitingText?: string | null;
+        headingLevels?: Array<number>;
+    }>;
+    components: Array<{
+        instancePath: Array<string>;
+        componentId: string;
+        coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+        nodes: Array<{
+            id: string;
+            type: string;
+            nodeType?: string;
+            attributes?: {
+                [key: string]: unknown;
+            } | null;
+            text?: {
+                html?: string | null;
+                text?: string | null;
+            };
+            html?: string | null;
+            image?: {
+                alt?: string | null;
+                assetId?: string | null;
+            };
+            componentId?: string;
+            propertyOverrides?: Array<{
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            }>;
+            placeholder?: string | null;
+            choices?: Array<{
+                value: string;
+                text: string;
+            }>;
+            value?: string | null;
+            waitingText?: string | null;
+            headingLevels?: Array<number>;
+        }>;
+        properties: Array<{
+            propertyId: string;
+            default: {
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            } | null;
+            override: {
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            } | null;
+            effective: {
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            };
+        }>;
+    }> | null;
+};
+
+export type WebflowPagesDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        title: string | null;
+        slug: string | null;
+        parentId: string | null;
+        collectionId: string | null;
+        localeId: string | null;
+        lastUpdated: string | null;
+        draft: boolean | null;
+        archived: boolean | null;
+        isBranch: boolean | null;
+        isCollectionTemplate: boolean;
+        shouldPublish: boolean | null;
+        publishedPath: string | null;
+        publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+        seo: {
+            title: string | null;
+            description: string | null;
+        };
+        openGraph: {
+            title: string | null;
+            description: string | null;
+        };
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    }>;
+};
+
 export type WebflowConnectRequest = {
     siteId: string;
 };
@@ -35854,6 +36380,507 @@ export type DeleteApiV1ProjectsByNameWebflowDisconnectResponses = {
 };
 
 export type DeleteApiV1ProjectsByNameWebflowDisconnectResponse = DeleteApiV1ProjectsByNameWebflowDisconnectResponses[keyof DeleteApiV1ProjectsByNameWebflowDisconnectResponses];
+
+export type GetApiV1ProjectsByNameWebflowPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/pages';
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesError = GetApiV1ProjectsByNameWebflowPagesErrors[keyof GetApiV1ProjectsByNameWebflowPagesErrors];
+
+export type GetApiV1ProjectsByNameWebflowPagesResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowPagesDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesResponse = GetApiV1ProjectsByNameWebflowPagesResponses[keyof GetApiV1ProjectsByNameWebflowPagesResponses];
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Page ID or its inventory identity.
+         */
+        pageId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: 'components';
+    };
+    url: '/api/v1/projects/{name}/webflow/pages/{pageId}';
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdError = GetApiV1ProjectsByNameWebflowPagesByPageIdErrors[keyof GetApiV1ProjectsByNameWebflowPagesByPageIdErrors];
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowPageDetailDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdResponse = GetApiV1ProjectsByNameWebflowPagesByPageIdResponses[keyof GetApiV1ProjectsByNameWebflowPagesByPageIdResponses];
+
+export type GetApiV1ProjectsByNameWebflowCollectionsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/collections';
+};
+
+export type GetApiV1ProjectsByNameWebflowCollectionsErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowCollectionsError = GetApiV1ProjectsByNameWebflowCollectionsErrors[keyof GetApiV1ProjectsByNameWebflowCollectionsErrors];
+
+export type GetApiV1ProjectsByNameWebflowCollectionsResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowCollectionsDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowCollectionsResponse = GetApiV1ProjectsByNameWebflowCollectionsResponses[keyof GetApiV1ProjectsByNameWebflowCollectionsResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow source filter.
+         */
+        source?: 'staged' | 'live' | 'both';
+        /**
+         * Optional Webflow state filter.
+         */
+        state?: 'draft' | 'published' | 'changed' | 'archived';
+        /**
+         * Optional Webflow reference filter.
+         */
+        reference?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/items';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsError = GetApiV1ProjectsByNameWebflowItemsErrors[keyof GetApiV1ProjectsByNameWebflowItemsErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowItemsDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsResponse = GetApiV1ProjectsByNameWebflowItemsResponses[keyof GetApiV1ProjectsByNameWebflowItemsResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Item ID or its inventory identity.
+         */
+        itemId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow source filter.
+         */
+        source?: 'staged' | 'live' | 'both';
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: 'references';
+    };
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdError = GetApiV1ProjectsByNameWebflowItemsByItemIdErrors[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowItemDetailDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdResponses];
+
+export type GetApiV1ProjectsByNameWebflowAssetsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/assets';
+};
+
+export type GetApiV1ProjectsByNameWebflowAssetsErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowAssetsError = GetApiV1ProjectsByNameWebflowAssetsErrors[keyof GetApiV1ProjectsByNameWebflowAssetsErrors];
+
+export type GetApiV1ProjectsByNameWebflowAssetsResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowAssetsDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowAssetsResponse = GetApiV1ProjectsByNameWebflowAssetsResponses[keyof GetApiV1ProjectsByNameWebflowAssetsResponses];
+
+export type GetApiV1ProjectsByNameWebflowInventoryData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow section filter.
+         */
+        section?: 'urls' | 'pages' | 'collections' | 'items' | 'assets' | 'locales';
+    };
+    url: '/api/v1/projects/{name}/webflow/inventory';
+};
+
+export type GetApiV1ProjectsByNameWebflowInventoryErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowInventoryError = GetApiV1ProjectsByNameWebflowInventoryErrors[keyof GetApiV1ProjectsByNameWebflowInventoryErrors];
+
+export type GetApiV1ProjectsByNameWebflowInventoryResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowInventoryDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowInventoryResponse = GetApiV1ProjectsByNameWebflowInventoryResponses[keyof GetApiV1ProjectsByNameWebflowInventoryResponses];
 
 export type PostApiV1ProjectsByNameWordpressConnectData = {
     body: {
