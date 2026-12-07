@@ -23,6 +23,7 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
   'gbp.reviews.delivery': 'Review alert not delivered',
   'bing.auth.connection': 'Bing sign-in',
   'bing.auth.site-access': 'Bing site access',
+  'webflow.publish.connection': 'Webflow connection',
   'wordpress.publish.connection': 'WordPress publishing',
   'ga.auth.connection': 'GA4 sign-in',
   'ga.data.recent-data': 'GA4 data stopped',
