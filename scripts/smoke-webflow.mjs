@@ -4,6 +4,7 @@
  * Remote requests read Webflow and the selected staging pages. All connections live in an isolated HOME.
  */
 import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -125,7 +126,9 @@ async function inspectSeo(stdio, hosted, inventory, pair, host) {
     const response = await direct(row.url, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000) })
     assert.equal(response.status, 200)
     const html = await response.text()
-    const title = html.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]?.trim()
+    const document = new JSDOM(html).window.document
+    const title = document.title
+    document.defaultView.close()
     assert.ok(title)
     stage = 'public HTML and editor comparison for ' + row.kind
     const include = row.kind === 'cms' ? 'source,public,crawl' : 'metadata,links,images,content'
