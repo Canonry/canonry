@@ -94,7 +94,10 @@ export const webflowCmsImageValueSchema = z.object({
 })
 export type WebflowCmsImageValue = z.infer<typeof webflowCmsImageValueSchema>
 export const webflowImagePlacementSchema = z.object({
-  locator: z.string(), assetId: z.string().nullable(), url: z.string().nullable(),
+  locator: z.string(),
+  assetId: z.string().nullable().describe('Verified source library asset ID, when known.'),
+  fileId: z.string().nullable().describe('File ID observed on the CMS placement.'),
+  url: z.string().nullable(),
   alt: z.string().nullable(), altState: webflowAltStateSchema,
   libraryAlt: z.string().nullable().optional(), libraryAltState: webflowAltStateSchema.optional(),
 })

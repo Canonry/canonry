@@ -20999,7 +20999,14 @@ export type WebflowItemDetailDto = {
         };
         imagePlacements?: Array<{
             locator: string;
+            /**
+             * Verified source library asset ID, when known.
+             */
             assetId: string | null;
+            /**
+             * File ID observed on the CMS placement.
+             */
+            fileId: string | null;
             url: string | null;
             alt: string | null;
             altState: 'missing' | 'empty' | 'text';
@@ -21036,7 +21043,14 @@ export type WebflowItemDetailDto = {
         };
         imagePlacements?: Array<{
             locator: string;
+            /**
+             * Verified source library asset ID, when known.
+             */
             assetId: string | null;
+            /**
+             * File ID observed on the CMS placement.
+             */
+            fileId: string | null;
             url: string | null;
             alt: string | null;
             altState: 'missing' | 'empty' | 'text';
@@ -21456,7 +21470,14 @@ export type WebflowDraftReceipt = {
     mismatched: Array<string>;
     imagePlacements?: Array<{
         locator: string;
+        /**
+         * Verified source library asset ID, when known.
+         */
         assetId: string | null;
+        /**
+         * File ID observed on the CMS placement.
+         */
+        fileId: string | null;
         url: string | null;
         alt: string | null;
         altState: 'missing' | 'empty' | 'text';
@@ -21499,7 +21520,14 @@ export type WebflowDraftPreview = {
     }>;
     imagePlacements?: Array<{
         locator: string;
+        /**
+         * Verified source library asset ID, when known.
+         */
         assetId: string | null;
+        /**
+         * File ID observed on the CMS placement.
+         */
+        fileId: string | null;
         url: string | null;
         alt: string | null;
         altState: 'missing' | 'empty' | 'text';

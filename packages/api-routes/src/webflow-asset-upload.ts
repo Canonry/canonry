@@ -60,6 +60,27 @@ export function webflowHostedAssetUrl(value: string | null | undefined, siteId: 
   return path && siteKey(path, siteId) && cdnHosts.has(url.hostname) ? url : null
 }
 
+/** CMS copy URLs are evidence only. Asset transfer still requires the connected site's path. */
+export function webflowCmsImageUrl(value: string | undefined): URL | null {
+  const url = value ? URL.parse(value) : null
+  return url && isSecureAssetUrl(url) && cdnHosts.has(url.hostname)
+    && !/%2f/iu.test(url.pathname) && decodeAssetPath(url) ? url : null
+}
+
+export function matchesWebflowCmsImageCopy(observed: { fileId: string; url?: string }, source: { fileId: string; url?: string }): boolean {
+  if (!source.url || !observed.url) return false
+  if (observed.fileId === source.fileId) return observed.url === source.url
+  const copy = webflowCmsImageUrl(observed.url)
+  if (!copy || !/^[a-f\d]{24}$/i.test(observed.fileId)) return false
+
+  // The connected library URL was already checked before the write.
+  const original = new URL(source.url)
+  const originalName = decodeAssetPath(original)?.split('/').at(-1)
+  const copyPath = decodeAssetPath(copy)?.split('/')
+  return Boolean(originalName?.startsWith(source.fileId + '_') && copyPath && copyPath.length >= 2
+    && copyPath.at(-1) === observed.fileId + '_' + originalName)
+}
+
 function signedTarget(receipt: WebflowAssetUpload, siteId: string, token: string) {
   const url = URL.parse(receipt.uploadUrl)
   const storage = url && storageEndpoint(url)

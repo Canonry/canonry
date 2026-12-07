@@ -20,6 +20,8 @@ const siteId = 'abcdef0123456789abcdef01'
 const collectionPath = '/v2/collections/blog'
 const imageId = '660d907ab9e91e3e9f56385e'
 const imageUrl = `https://cdn.prod.website-files.com/${siteId}/${imageId}_slide.webp`
+const placementId = 'eeeeeeeeeeeeeeeeeeeeeeee'
+const placementUrl = `https://cdn.prod.website-files.com/${'a'.repeat(24)}/${placementId}_${imageId}_slide.webp`
 const route = '/api/v1/projects/test/webflow/items'
 const fields = [
   ['title', 'name', 'PlainText'], ['slug', 'slug', 'PlainText'], ['reference', 'canonry-reference', 'PlainText'],
@@ -51,7 +53,7 @@ afterEach(async () => {
   provider.mockReset()
 })
 
-async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit-summary' = 'normal', published?: Item) {
+async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit-summary' | 'wrong-image-name' | 'wrong-image-host' | 'wrong-image-alt' = 'normal', published?: Item) {
   const folder = mkdtempSync(join(tmpdir(), 'canonry-webflow-drafts-'))
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }))
   const databasePath = join(folder, 'test.db')
@@ -95,6 +97,15 @@ async function setup(initial: Item[] = [], outcome: 'normal' | 'timeout' | 'omit
       const payload = JSON.parse(String(init?.body)) as (typeof writes)[number]['payload']
       writes.push({ method, payload })
       const savedFields = { ...payload.fieldData }
+      for (const slug of ['main-image', 'tile-image']) {
+        const image = savedFields[slug]
+        if (image && typeof image === 'object') {
+          let url = placementUrl
+          if (outcome === 'wrong-image-name') url = url.replace('_slide.webp', '_different.webp')
+          if (outcome === 'wrong-image-host') url = url.replace('cdn.prod.website-files.com', 'example.test')
+          savedFields[slug] = { ...image, fileId: placementId, url, ...(outcome === 'wrong-image-alt' ? { alt: null } : {}) }
+        }
+      }
       if (outcome === 'omit-summary') delete savedFields.dek
       const saved = method === 'POST' ? item(savedFields) : {
         ...items[0]!, lastUpdated: editTime, isDraft: payload.isDraft, fieldData: { ...items[0]!.fieldData, ...savedFields },
@@ -204,8 +215,8 @@ it('verifies a reused asset with two placement alts and updates one without alte
   expect(created.json()).toMatchObject({
     warnings: [{ code: 'webp-cover-image', locator: 'fieldData/main-image' }],
     imagePlacements: [
-      { locator: 'fieldData/main-image', assetId: imageId, alt: 'Cover alt', altState: 'text', libraryAlt: 'Library default' },
-      { locator: 'fieldData/tile-image', assetId: imageId, alt: '', altState: 'empty', libraryAlt: 'Library default' },
+      { locator: 'fieldData/main-image', assetId: imageId, fileId: placementId, url: placementUrl, alt: 'Cover alt', altState: 'text', libraryAlt: 'Library default' },
+      { locator: 'fieldData/tile-image', assetId: imageId, fileId: placementId, url: placementUrl, alt: '', altState: 'empty', libraryAlt: 'Library default' },
     ],
   })
   const updated = await app.inject({ method: 'PATCH', url: route + '/draft', payload: {
@@ -216,4 +227,20 @@ it('verifies a reused asset with two placement alts and updates one without alte
     'main-image': { alt: 'Revised cover' }, 'tile-image': { alt: '' },
   })
   expect(provider.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1)
+  const preview = await app.inject({ method: 'GET', url: route + '/draft/preview' })
+  expect(preview.statusCode).toBe(200)
+  expect(preview.json().imagePlacements[0]).toMatchObject({
+    locator: 'fieldData/main-image', fileId: placementId, assetId: null, url: placementUrl, alt: 'Revised cover',
+  })
 })
+
+it.each(['wrong-image-name', 'wrong-image-host', 'wrong-image-alt'] as const)(
+  'reports a staged image mismatch for %s', async outcome => {
+    const { app } = await setup([], outcome)
+    const response = await app.inject({ method: 'POST', url: route, payload: { ...request, images: [
+      { slug: 'main-image', assetId: imageId, alt: '' },
+    ] } })
+    expect(response.statusCode).toBe(502)
+    expect(response.json().error.details.mismatched).toContain('main-image')
+  },
+)
