@@ -316,6 +316,11 @@ For the inventory checks, use a site with a homepage, a CMS collection that cont
 and one asset or more. The smoke test also reads the Webflow API directly and compares identifiers,
 node order and CMS values with the corresponding Canonry reads. For SEO checks, publish the disposable collection template with Name bound to the H1 and Post Body bound to Rich Text on your Webflow staging domain. The script requires a published item, checks public HTML independently and compares all four transports. Change the staged title and slug without publishing and rerun to verify the public page retains the live title and URL.
 
+The smoke test also collects two full snapshots of the simple project and one of the advanced project.
+It restarts the test server and blocks external DNS and socket connections in the test processes.
+It verifies identical stored inventory, article evidence and changes through HTTP, CLI, stdio MCP and hosted MCP.
+Keep the public test site unchanged during the run. The two simple snapshots should produce an empty diff.
+
 ### General verification
 
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key

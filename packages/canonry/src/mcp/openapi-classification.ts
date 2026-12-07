@@ -421,6 +421,9 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   // Site tokens must never enter tool arguments or a transcript.
   'POST /api/v1/projects/{name}/webflow/connect': 'deferred',
   'GET /api/v1/projects/{name}/webflow/status': 'included',
+  'POST /api/v1/projects/{name}/webflow/sync': 'included',
+  'GET /api/v1/projects/{name}/webflow/seo-context': 'included',
+  'GET /api/v1/projects/{name}/webflow/changes': 'included',
   'GET /api/v1/projects/{name}/webflow/seo-page': 'included',
   'GET /api/v1/projects/{name}/webflow/assets': 'included',
   'GET /api/v1/projects/{name}/webflow/collections': 'included',

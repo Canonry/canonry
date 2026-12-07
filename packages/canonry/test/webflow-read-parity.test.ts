@@ -1,8 +1,8 @@
-import type { WebflowPageDetailDto, WebflowReadMetadata, WebflowSeoPageDto } from '@canonry/canonry-contracts'
+import type { WebflowPageDetailDto, WebflowReadMetadata, WebflowSeoPageDto, WebflowChangesDto, WebflowSeoContextDto, WebflowSnapshotDto, WebflowSyncDto } from '@canonry/canonry-contracts'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ApiClient } from '../src/client.js'
-import { createCanonryMcpServer } from '../src/mcp/server.js'
+import { type CanonryMcpScope, createCanonryMcpServer } from '../src/mcp/server.js'
 import { invokeCli } from './cli-test-utils.js'
 
 let api: ApiClient
@@ -40,8 +40,8 @@ function mockHttp(body: unknown) {
   return requests
 }
 
-async function callMcp(name: string, args: Record<string, unknown>, scope: 'all' | 'stored-only' = 'all') {
-  const server = createCanonryMcpServer({ scope, clientFactory: () => api })
+async function callMcp(name: string, args: Record<string, unknown>, scope: CanonryMcpScope = 'all', credentialScopes?: readonly string[]) {
+  const server = createCanonryMcpServer({ scope, credentialScopes, clientFactory: () => api })
   const client = new Client({ name: 'webflow-read-parity', version: '1' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   try {
@@ -55,13 +55,16 @@ async function callMcp(name: string, args: Record<string, unknown>, scope: 'all'
   }
 }
 
-function expectReadRequests(requests: readonly Request[], count: number, suffix: string, query: Record<string, string>) {
+function expectReadRequests(requests: readonly Request[], count: number, suffix: string, query: Record<string, string | string[]>) {
   expect(requests).toHaveLength(count)
   for (const request of requests) {
     const url = new URL(request.url)
     expect(request.method).toBe('GET')
     expect(url.pathname).toBe(`/canonry/api/v1/projects/${PROJECT}/webflow/${suffix}`)
-    expect(Object.fromEntries(url.searchParams)).toEqual(query)
+    const expected = Object.entries(query).flatMap(([key, value]) => (
+      Array.isArray(value) ? value.map(entry => [key, entry]) : [[key, value]]
+    ))
+    expect([...url.searchParams].sort()).toEqual(expected.sort())
     expect(request.headers.get('authorization')).toBe(`Bearer ${TOKEN}`)
   }
 }
@@ -208,4 +211,86 @@ it('rejects Webflow SEO page inspection in stored-only mode before HTTP', async 
   await expect(callMcp('canonry_webflow_seo_page', { project: PROJECT, url }, 'stored-only'))
     .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_seo_page not found' })
   expect(requests).toEqual([])
+})
+
+const savedSnapshot: WebflowSnapshotDto = {
+  id: 'snapshot-public-42', projectId: 'project-1', siteId: metadata.siteId, localeId: LOCALE_ID, host: metadata.host,
+  status: 'completed', full: true, catalogComplete: true, startedAt: observedAt, finishedAt: observedAt,
+  analysisCoverage: 'pinned', analysisWarning: null,
+  sourceRevision: 'public-42', total: 0, seen: 0, failure: null,
+}
+
+it('reads the same pinned SEO context through stored-only CLI and MCP', async () => {
+  const receipt: WebflowSeoContextDto = {
+    snapshot: savedSnapshot, latestAttempt: savedSnapshot, missing: null, urlMatch: { state: 'missing', identities: [] },
+    rows: [], projectSignals: null, freshness: { startedAt: observedAt, finishedAt: observedAt },
+    total: 0, returned: 0, truncated: false, nextCursor: null,
+  }
+  const requests = mockHttp(receipt)
+  const url = 'https://www.shop.example/news/launch?version=1'
+  const query = { snapshot: savedSnapshot.id, url, from: '2026-10-01', to: '2026-11-01', localeId: LOCALE_ID, collection: 'news' }
+  vi.stubEnv('CANONRY_STORED_ONLY', undefined)
+  const cli = await invokeCli([
+    'webflow', 'seo-context', PROJECT, '--snapshot', query.snapshot, '--url', query.url,
+    '--from', query.from, '--to', query.to, '--locale', query.localeId, '--collection', query.collection,
+    '--include', 'content,links', '--stored-only', '--format', 'json',
+  ])
+  vi.unstubAllEnvs()
+  const mcp = await callMcp('canonry_webflow_seo_context', { project: PROJECT, ...query, include: ['content', 'links'] }, 'stored-only')
+
+  expect(cli.exitCode).toBeUndefined()
+  expect(JSON.parse(cli.stdout)).toEqual(receipt)
+  expect(mcp.structuredContent).toEqual(receipt)
+  expectReadRequests(requests, 2, 'seo-context', { ...query, include: ['content', 'links'] })
+})
+
+it('keeps sync’s resume receipt on a narrow MCP grant and sends no request for a read-only credential', async () => {
+  const resume = 'remaining-evidence-cursor'
+  const retryAt = '2026-11-06T10:45:00.000Z'
+  const receipt: WebflowSyncDto = {
+    snapshot: {
+      ...savedSnapshot, status: 'running', failure: 'provider_rate_limited',
+      catalogComplete: false, total: null, finishedAt: null,
+    },
+    resume,
+    retryAt,
+  }
+  const requests = mockHttp(receipt)
+  const body = { localeId: LOCALE_ID, resume: CURSOR }
+  const cli = await invokeCli([
+    'webflow', 'sync', PROJECT, '--locale', LOCALE_ID, '--resume', CURSOR, '--format', 'json',
+  ])
+  const mcp = await callMcp('canonry_webflow_sync', { project: PROJECT, ...body }, 'all', ['webflow.sync'])
+  await expect(callMcp('canonry_webflow_sync', { project: PROJECT, ...body }, 'read-only'))
+    .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_webflow_sync not found' })
+
+  expect(cli.exitCode).toBeUndefined()
+  expect(JSON.parse(cli.stdout)).toEqual(receipt)
+  expect(mcp.structuredContent).toEqual(receipt)
+  expect(requests).toHaveLength(2)
+  for (const request of requests) {
+    expect(request.method).toBe('POST')
+    expect(new URL(request.url).pathname).toBe(`/canonry/api/v1/projects/${PROJECT}/webflow/sync`)
+    expect(await request.json()).toEqual(body)
+  }
+})
+
+it('returns a saved change page without rewriting its observation or evidence IDs', async () => {
+  const receipt: WebflowChangesDto = {
+    since: { ...savedSnapshot, id: 'snapshot-public-41' }, snapshot: savedSnapshot, removalsMeasured: true,
+    rows: [{
+      identity: 'cms-item-14-translation-fr', kind: 'changed', localeId: LOCALE_ID,
+      oldObservationId: 'observation-41', newObservationId: 'observation-42',
+      oldUrl: 'https://www.shop.example/news/old', newUrl: 'https://www.shop.example/news/new',
+      urlChanged: true, publicationChanged: false,
+      fields: [{ field: 'metadata', oldEvidenceIds: ['old-title'], newEvidenceIds: ['new-title'] }],
+    }],
+    total: 1, returned: 1, truncated: false, nextCursor: null,
+  }
+  const requests = mockHttp(receipt)
+  const query = { since: receipt.since.id, snapshot: receipt.snapshot.id }
+  const mcp = await callMcp('canonry_webflow_changes', { project: PROJECT, ...query }, 'stored-only')
+
+  expect(mcp.structuredContent).toEqual(receipt)
+  expectReadRequests(requests, 1, 'changes', query)
 })

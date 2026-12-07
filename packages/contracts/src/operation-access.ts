@@ -117,6 +117,8 @@ export const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
 
 /** Stored reads and pure previews that retain write-scope authorization. */
 export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAgentReadinessPaths([
+  'GET /api/v1/projects/{name}/webflow/seo-context',
+  'GET /api/v1/projects/{name}/webflow/changes',
   'GET /api/v1/seo/operator/tasks/{id}',
   'GET /api/v1/projects/{name}/seo/context',
   'GET /api/v1/projects/{name}/seo/status',

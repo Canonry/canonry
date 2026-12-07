@@ -42,6 +42,7 @@ import { TRENDS_CLI_COMMANDS } from './cli-commands/trends.js'
 import { SITEMAPS_CLI_COMMANDS } from './cli-commands/sitemaps.js'
 import { VISIBILITY_STATS_CLI_COMMANDS } from './cli-commands/visibility-stats.js'
 import { WEBFLOW_READ_CLI_COMMANDS } from './cli-commands/webflow-read.js'
+import { WEBFLOW_SNAPSHOT_CLI_COMMANDS } from './cli-commands/webflow-snapshot.js'
 import { WEBFLOW_CLI_COMMANDS } from './cli-commands/webflow.js'
 import { WORDPRESS_CLI_COMMANDS } from './cli-commands/wordpress.js'
 import { AGENT_CLI_COMMANDS } from './cli-commands/agent.js'
@@ -74,6 +75,7 @@ const REGISTERED_COMMANDS: readonly CliCommandSpec[] = [
   ...BING_CLI_COMMANDS,
   ...WEBFLOW_CLI_COMMANDS,
   ...WEBFLOW_READ_CLI_COMMANDS,
+  ...WEBFLOW_SNAPSHOT_CLI_COMMANDS,
   ...WORDPRESS_CLI_COMMANDS,
   ...CDP_CLI_COMMANDS,
   ...ADS_CLI_COMMANDS,

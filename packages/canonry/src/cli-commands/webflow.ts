@@ -70,7 +70,7 @@ export const WEBFLOW_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['webflow'],
-    usage: 'canonry webflow <connect|status|disconnect|pages|page|collections|items|item|assets|inventory|seo-page> <project>',
+    usage: 'canonry webflow <connect|status|disconnect|pages|page|collections|items|item|assets|inventory|seo-page|sync|seo-context|changes> <project>',
     redactParseErrors: true,
     run: async () => {
       throw usageError('Choose a Webflow subcommand. Run canonry webflow --help for available commands.')

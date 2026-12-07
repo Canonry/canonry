@@ -81,6 +81,12 @@ and saved Agent Readiness evidence distinct. The public reader sends no site tok
 links, image sources or JSON-LD contexts. The saved crawl join uses the exact URL and published attempt.
 Cursors bind the resource, authorized selection and evidence revisions. Page size only changes the window.
 
+`webflow-snapshot-routes.ts` separates explicit collection from replay. Only sync may read Webflow
+and public HTML. Store the projection from `webflow-snapshot-evidence.ts` and capture existing
+project signals at collection time. Context and changes must use the active connection identity
+and stored observations. Keep project totals separate from URL evidence. Use a complete catalog
+before reporting removals and keep the cursor bound to the original snapshot and filters.
+
 ## Patterns
 
 ### Routed providers and answer services

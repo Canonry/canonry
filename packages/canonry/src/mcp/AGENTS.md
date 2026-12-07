@@ -109,7 +109,10 @@ candidate; preserve its resolution and publication evidence. Use a detail read
 for page content or staged and live CMS fields. `canonry_webflow_seo_page`
 requires one URL or inventory identity. Public HTML is fetched only when the
 caller selects a public section. Keep provenance, unavailable evidence and the
-original cursor selectors. Webflow connect is deferred from MCP
+original cursor selectors. `canonry_webflow_sync` collects local snapshots
+with the narrow `webflow.sync` grant. The `canonry_webflow_seo_context` and
+`canonry_webflow_changes` tools consume saved snapshots, including in
+stored-only mode. Webflow connect is deferred from MCP
 because tool arguments must never carry site tokens. Use the CLI's
 `--token-stdin` or `--token-env` option.
 

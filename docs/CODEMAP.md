@@ -93,6 +93,8 @@ bundled into this one.
 | Path | Role |
 |------|------|
 | `src/index.ts` | Plugin entry, `ApiRoutesOptions`, global error handler |
+| `src/webflow-read-service.ts`, `src/webflow-seo-page.ts` | Project inventory, CMS and page content, public HTML and saved crawl evidence |
+| `src/webflow-snapshot-routes.ts`, `src/webflow-sync.ts`, `src/webflow-snapshot-reads.ts` | Collect public evidence, replay saved observations and compare snapshots |
 | `src/helpers.ts` | `resolveProject()`, `writeAuditLog()`, and `notProbeRun()`. Apply `notProbeRun()` to aggregate reads. Operator run lists and explicit run detail include probes. |
 | `src/auth.ts` | API key + session, `hashApiKey`, `requireScope`, read-only gate (method-based), `requirePaidReadScope` for billed GETs |
 | `src/projects.ts` | `PUT /projects/:name` upsert |

@@ -78,7 +78,9 @@ function cli(args, source) {
 }
 async function api(project, path, key = keys.admin, expected = 200) {
   const response = await fetch(base + '/api/v1/projects/' + project + '/webflow/' + path, {
-    signal: AbortSignal.timeout(90000), headers: { authorization: 'Bearer ' + key },
+    signal: AbortSignal.timeout(90000), headers: {
+      authorization: 'Bearer ' + key, ...(env.CANONRY_STORED_ONLY && { 'x-canonry-stored-only': '1' }),
+    },
   })
   const body = await response.text()
   safe(body)
@@ -179,6 +181,114 @@ async function inspectSeo(stdio, hosted, inventory, pair, host) {
   }
 }
 
+async function syncSnapshot(project, host, client) {
+  stage = project + ' live snapshot collection'
+  let resume
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const result = client
+      ? await tool(client, 'sync', { project, host, full: true, ...(resume && { resume }) })
+      : cli(['webflow', 'sync', project, '--host', host, '--full', ...(resume ? ['--resume', resume] : [])])
+    if (!result.resume) {
+      assert.equal(result.snapshot.status, 'completed')
+      assert.equal(result.snapshot.catalogComplete, true)
+      assert.equal(result.snapshot.seen, result.snapshot.total)
+      assert(result.snapshot.seen > 0)
+      return result.snapshot.id
+    }
+    resume = result.resume
+    const delay = result.retryAt ? Date.parse(result.retryAt) - Date.now() : 0
+    assert(delay < 120000, 'Provider asked for a long pause')
+    if (delay > 0) await wait(delay + 100)
+  }
+  throw new Error('Snapshot collection exceeded the test request budget')
+}
+
+// Restrict the isolated server, CLI and stdio MCP processes to loopback during replay.
+// Count attempts even when the application catches the resulting error.
+async function offlineReplay(stdio, hosted, inventory, pair, host) {
+  const before = await syncSnapshot('simple', host)
+  const after = await syncSnapshot('simple', host, hosted)
+  const other = await syncSnapshot('advanced', host, stdio)
+  assert.notEqual(before, after)
+  const article = inventory.rows.find(row => row.kind === 'cms' && row.id === pair.live.id)
+  const guard = join(home, 'loopback-only.mjs')
+  const attempts = join(home, 'attempts')
+  await writeFile(attempts, '')
+  await writeFile(guard, `
+    import { appendFileSync } from 'node:fs'
+    import { Socket } from 'node:net'
+    import dns from 'node:dns'
+    import { syncBuiltinESMExports } from 'node:module'
+    const allow = host => {
+      if (['127.0.0.1', '::1', 'localhost'].includes(host)) return
+      appendFileSync(new URL('./attempts', import.meta.url), '!')
+      throw new Error('External network disabled during stored replay')
+    }
+    const connect = Socket.prototype.connect
+    Socket.prototype.connect = function (...args) {
+      const [target, host] = Array.isArray(args[0]) ? args[0] : args
+      allow(typeof target === 'object' ? target.host : host)
+      return connect.apply(this, args)
+    }
+    for (const api of [dns, dns.promises]) {
+      for (const name of Object.keys(api).filter(key => key === 'lookup' || key.startsWith('resolve'))) {
+        const original = api[name]
+        api[name] = function (host, ...args) {
+          allow(host)
+          return original.call(this, host, ...args)
+        }
+      }
+    }
+    syncBuiltinESMExports()
+    appendFileSync(new URL('./guard-loaded', import.meta.url), '1')
+  `)
+  stage = 'isolated server restart without external network'
+  env.NODE_OPTIONS = '--import=' + pathToFileURL(guard).href
+  await restart()
+  env.CANONRY_STORED_ONLY = '1'
+  const readers = [await mcp('stdio'), await mcp('stored')]
+  async function compare(project, command, options) {
+    stage = 'offline ' + project + ' ' + command + (options.url ? ' article' : '')
+    const flags = Object.entries(options).flatMap(([k, v]) => ['--' + k, String(v)])
+    const record = await api(project, command + '?' + new URLSearchParams(options), keys.read)
+    assert.deepEqual(cli(['webflow', command, project, ...flags]), record)
+    for (const reader of readers) {
+      assert.deepEqual(await tool(reader, command.replace('-', '_'), { project, ...options }), record)
+    }
+    return record
+  }
+  const list = await compare('simple', 'seo-context', { snapshot: after, host, limit: 1 })
+  assert.equal(list.total, inventory.total)
+  assert.ok(list.nextCursor)
+  await api('advanced', 'seo-context?' + new URLSearchParams({ host, cursor: list.nextCursor }), keys.read, 404)
+  await api('advanced', 'seo-context?snapshot=' + after, keys.read, 404)
+  const detail = await compare('simple', 'seo-context', {
+    snapshot: after, url: article.url, include: ['metadata', 'content', 'links', 'assets', 'schema', 'signals'],
+  })
+  assert.equal(detail.urlMatch.state, 'exact')
+  assert.equal(detail.rows.length, 1)
+  const [saved] = detail.rows
+  assert.equal(saved.identity, article.identity)
+  assert.equal(saved.authoredUrl, article.url)
+  assert.equal(saved.publicEvidence.transport.status, 200)
+  assert.ok(saved.publicEvidence.headings.some(h => h.level === 1 && h.text === pair.live.name))
+  assert(!JSON.stringify(detail).includes('"fieldData"'))
+  if (pair.staged.name !== pair.live.name) assert(!JSON.stringify(detail).includes(pair.staged.name))
+  const changes = await compare('simple', 'changes', { since: before, snapshot: after })
+  assert.equal(changes.removalsMeasured, true)
+  assert.equal(changes.total, 0)
+  const advanced = await compare('advanced', 'seo-context', { snapshot: other, host, limit: 1 })
+  assert.equal(advanced.total, list.total)
+  assert.notEqual(advanced.snapshot.projectId, list.snapshot.projectId)
+  await stop()
+  assert((await readFile(join(home, 'guard-loaded'), 'utf8')).length >= 6)
+  assert.equal(await readFile(attempts, 'utf8'), '')
+  delete env.NODE_OPTIONS
+  delete env.CANONRY_STORED_ONLY
+  await restart()
+  console.log('PASS three snapshots, offline inventory, article, empty diff and cross-project denial with zero external attempts')
+}
+
 async function readInventory(stdio, hosted) {
   stage = 'independent Webflow reads'
   const provider = createWebflowClient({ siteId, token, fetchImpl: createGuardedFetch({ honorErrorRedirect: true }) })
@@ -276,6 +386,7 @@ async function readInventory(stdio, hosted) {
   }
   await api(project, 'pages', keys.read, 403)
   await inspectSeo(stdio, hosted, inventory, pair, host)
+  await offlineReplay(stdio, hosted, inventory, pair, host)
   console.log('PASS Webflow parity. Pages', pages.total, 'DOM nodes', nodes.length, 'assets', assets.total,
     'staged items', items.total, 'CMS live state', pair.liveState, 'link candidates', inventory.total)
 }
@@ -297,7 +408,8 @@ async function exercise() {
   const stored = await mcp('stored')
   const listed = await stored.listTools()
   safe(listed)
-  assert(!listed.tools.some(t => t.name.startsWith('canonry_webflow_')))
+  assert.deepEqual(listed.tools.map(t => t.name).filter(name => name.startsWith('canonry_webflow_')).sort(),
+    ['canonry_webflow_changes', 'canonry_webflow_seo_context'])
   const stdio = await mcp('stdio')
   const hosted = await mcp('http')
   for (const project of ['simple', 'advanced']) {
@@ -315,7 +427,7 @@ async function exercise() {
   }
   await readInventory(stdio, hosted)
   stage = 'project isolation after disconnect'
-  await tool(stdio, 'disconnect', { project: 'simple' })
+  await tool(await mcp('stdio'), 'disconnect', { project: 'simple' })
   await restart()
   assert.equal((await api('simple', 'status')).status, 'not_connected')
   assert.equal((await api('advanced', 'status')).connected, true)

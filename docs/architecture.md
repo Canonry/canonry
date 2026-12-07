@@ -114,7 +114,7 @@ flowchart TD
 
   routes --> db
   routes --> contracts
-  routes --> gsc & ga4 & bing & wp & webflow & webflow
+  routes --> gsc & ga4 & bing & wp & webflow
 
   gemini & openai & openrouter & muse & claude & local & perplexity & cdp & answerServices --> contracts
   gsc & ga4 & bing & wp & webflow --> contracts

@@ -113,6 +113,7 @@ import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
 import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
 import { webflowRoutes, type WebflowConnectionStore } from './webflow.js'
+import { webflowSnapshotRoutes } from './webflow-snapshot-routes.js'
 import { webflowReadRoutes } from './webflow-read-routes.js'
 export type { WebflowConnectionStore } from './webflow.js'
 import { backlinksRoutes } from './backlinks.js'
@@ -898,6 +899,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       routePrefix: opts.routePrefix,
     } satisfies GoogleMarketingRoutesOptions)
     await api.register(webflowRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowSnapshotRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(webflowReadRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(wordpressRoutes, {
       wordpressConnectionStore: opts.wordpressConnectionStore,

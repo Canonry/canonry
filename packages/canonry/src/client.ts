@@ -201,6 +201,12 @@ import type {
   WebflowPagesQuery,
   WebflowPagesDto,
   WebflowStatusDto,
+  WebflowChangesDto,
+  WebflowChangesQuery,
+  WebflowSeoContextDto,
+  WebflowSeoContextQuery,
+  WebflowSyncDto,
+  WebflowSyncRequest,
   WebflowSeoPageDto,
   WebflowSeoPageQuery,
   WordpressStatusDto,
@@ -675,6 +681,9 @@ import {
   // Webflow
   deleteApiV1ProjectsByNameWebflowDisconnect,
   getApiV1ProjectsByNameWebflowStatus,
+  getApiV1ProjectsByNameWebflowChanges,
+  getApiV1ProjectsByNameWebflowSeoContext,
+  postApiV1ProjectsByNameWebflowSync,
   getApiV1ProjectsByNameWebflowSeoPage,
   getApiV1ProjectsByNameWebflowAssets,
   getApiV1ProjectsByNameWebflowCollections,
@@ -5182,6 +5191,24 @@ export class ApiClient {
   async getWebflowSeoPage(project: string, query: WebflowSeoPageQuery): Promise<WebflowSeoPageDto> {
     return this.invoke<WebflowSeoPageDto>(() =>
       getApiV1ProjectsByNameWebflowSeoPage({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async syncWebflow(project: string, body: WebflowSyncRequest): Promise<WebflowSyncDto> {
+    return this.invoke<WebflowSyncDto>(() =>
+      postApiV1ProjectsByNameWebflowSync({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async getWebflowSeoContext(project: string, query: WebflowSeoContextQuery): Promise<WebflowSeoContextDto> {
+    return this.invoke<WebflowSeoContextDto>(() =>
+      getApiV1ProjectsByNameWebflowSeoContext({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowChanges(project: string, query: WebflowChangesQuery): Promise<WebflowChangesDto> {
+    return this.invoke<WebflowChangesDto>(() =>
+      getApiV1ProjectsByNameWebflowChanges({ client: this.heyClient, path: { name: project }, query }),
     )
   }
 

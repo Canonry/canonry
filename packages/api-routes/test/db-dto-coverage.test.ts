@@ -3,6 +3,8 @@ import { getTableColumns, getTableName, is, Table } from 'drizzle-orm'
 import { z } from 'zod'
 import * as dbSchema from '@canonry/canonry-db'
 import {
+  webflowSnapshotSchema,
+  webflowSnapshotObservationSchema,
   adsAdDtoSchema,
   adsAdGroupDtoSchema,
   adsCampaignDtoSchema,
@@ -229,6 +231,31 @@ const COVERAGE: Record<string, CoverageEntry> = {
   runtimeLogs: {
     kind: 'internal-only',
     reason: 'Storage rows are projected into OperationalLogEntryDto; sequence, raw storage columns, and byte accounting never leave the log store.',
+  },
+  webflowSnapshotRuns: {
+    kind: 'dto',
+    dto: webflowSnapshotSchema,
+    internal: {
+      connectionCreatedAt: 'Binds observations to the same connection generation.',
+      resolvedHost: 'The snapshot host resolves to this value when the caller omitted the host.',
+      resumeKey: 'Only an authorized writer receives a resume cursor in the sync response.',
+      leaseOwner: 'Internal sync lease identity.',
+      leaseUntil: 'Lease expiry controls concurrent requests.',
+      nextCursor: 'Continuation into the live inventory, never a stored-read cursor.',
+      updatedAt: 'Checkpoint time for lease recovery.',
+      retryAt: 'Returned in the sync response envelope.',
+      projectSignals: 'Returned separately by the context read with the selected date window.',
+      analysisRevision: 'Internal ingestion fingerprint for previously saved integrations.',
+      analysisSourceChanged: 'Projected into analysisCoverage and analysisWarning.',
+    },
+  },
+  webflowSnapshotObservations: {
+    kind: 'dto',
+    dto: webflowSnapshotObservationSchema,
+    internal: {
+      snapshotId: 'Parent snapshot is returned once in the context envelope.',
+      observation: 'Stored JSON projected into the selected public evidence sections and signal window.',
+    },
   },
   socialMentions: {
     kind: 'internal-only',
