@@ -4662,3 +4662,14 @@ export const agentSearchDocs = sqliteTable('agent_search_docs', {
 ])
 
 export { seoProfiles, seoJobs, seoTasks, seoBudgets } from './seo-schema.js'
+
+/** Staged Webflow create attempts. Hashes represent CMS destination identities, not credentials. */
+export const webflowDraftCreateAttempts = sqliteTable('webflow_draft_create_attempts', {
+  destination: text('destination').notNull(),
+  referenceHash: text('reference_hash').notNull(),
+  slugHash: text('slug_hash').notNull(),
+  itemId: text('item_id'),
+}, table => [
+  primaryKey({ columns: [table.destination, table.referenceHash] }),
+  uniqueIndex('idx_webflow_draft_pending_slug').on(table.destination, table.slugHash).where(sql`${table.itemId} IS NULL`),
+])

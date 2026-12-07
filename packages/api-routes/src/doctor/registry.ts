@@ -23,6 +23,7 @@ import { PROVIDER_ACCOUNT_CHECKS } from './checks/provider-accounts.js'
 import { RUNTIME_STATE_CHECKS } from './checks/runtime-state.js'
 import { TRAFFIC_SOURCE_CHECKS } from './checks/traffic-source.js'
 import { WORDPRESS_PUBLISH_CHECKS } from './checks/wordpress-publish.js'
+import { WEBFLOW_PUBLISH_CHECKS } from './checks/webflow-publish.js'
 import { GOOGLE_MARKETING_DOCTOR_CHECKS } from './checks/google-marketing.js'
 import { INTEGRATION_SYNC_CHECKS } from './checks/integration-sync.js'
 import { VERSION_CHECKS } from './checks/version.js'
@@ -39,6 +40,7 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...GBP_REVIEWS_CHECKS,
   ...BING_AUTH_CHECKS,
   ...WORDPRESS_PUBLISH_CHECKS,
+  ...WEBFLOW_PUBLISH_CHECKS,
   ...GA_AUTH_CHECKS,
   ...DATA_FRESHNESS_CHECKS,
   ...SEO_REFRESH_CHECKS,

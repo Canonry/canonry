@@ -102,6 +102,28 @@ MCP parity is the default for every new public API/CLI capability. When adding a
 
 Cloudflare connect is intentionally deferred. It is a local deployment workflow that reads Canonry's local credential store. Direct push installs Worker secret bindings; Queue pull keeps its API token server-side. Do not add `canonry_traffic_connect_cloudflare` to MCP or Aero; agents may instruct the operator to run the CLI, inspect the exact zone route, attach it manually with Fail open, and pass both acknowledgement flags. Credentials and deployment material must not enter a transcript.
 
+Webflow page metadata preview is a live read. The apply tool needs
+`webflow.write` and verifies configured metadata independently from public
+HTML. Neither tool publishes. Both use the public API contract.
+
+The `webflow` toolkit exposes live reads for connection status, inventory,
+pages, page DOM, collections, CMS items and assets, plus the disconnect write.
+Pass cursor, locale and other filters through unchanged. An inventory URL is a
+candidate; preserve its resolution and publication evidence. Use a detail read
+for page content or staged and live CMS fields. `canonry_webflow_seo_page`
+requires one URL or inventory identity. Public HTML is fetched only when the
+caller selects a public section. Keep provenance, unavailable evidence and the
+original cursor selectors. `canonry_webflow_sync` collects local snapshots
+with the narrow `webflow.sync` grant. The `canonry_webflow_seo_context` and
+`canonry_webflow_changes` tools consume saved snapshots, including in
+stored-only mode. Webflow connect is deferred from MCP
+because tool arguments must never carry site tokens. Use the CLI's
+`--token-stdin` or `--token-env` option.
+
+Use `canonry_webflow_onboard` to preview mappings and `canonry_webflow_onboard_apply` to save them. Draft create/update tools write only staged items and need `webflow.write`. Pass the staged preview's exact `lastUpdated` to updates. Preview is a live read, so a stored-only catalog excludes it. Its HTML is for private review.
+
+Webflow item release and withdrawal require `webflow.publish`. Pass the reviewed staged timestamp to publish and preserve the distinct API and public outcomes.
+
 The `connections` help workflow discovers project setup in the `gsc`, `ga`,
 `bing` and `traffic` toolkits. Google returns a browser consent URL. Bing
 uses the saved Settings key. Cloud Run reuses a credential bound to the exact
@@ -205,3 +227,9 @@ Disconnect requires the preview's `expectedImpactRevision`; updates can bind
 `settings.write`. Keep all provider mutations excluded from native Aero. New
 credentials and new endpoints stay in the secure operator setup flow; a reset can
 only restore a connection's built-in endpoint (`reset.baseUrl`).
+
+### Webflow structured data
+
+Webflow draft tools accept JSON text in `structuredData`. The `canonry_webflow_schema_check` tool compares CMS data with public HTML and needs live read access.
+
+The Webflow asset upload tool accepts base64 bytes and returns verified public image metadata. Keep signed storage parameters outside tool arguments and responses.

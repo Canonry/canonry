@@ -1,5 +1,6 @@
 export const CANONRY_MCP_TIERS = [
   'seo',
+  'webflow',
   'core',
   'monitoring',
   'setup',
@@ -21,6 +22,7 @@ export type CanonryMcpTier = typeof CANONRY_MCP_TIERS[number]
 
 export const CANONRY_MCP_TOOLKIT_NAMES = [
   'seo',
+  'webflow',
   'monitoring',
   'setup',
   'gsc',
@@ -50,6 +52,12 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
     title: 'SEO data',
     description: 'Keyword metrics, ranked keywords, organic competitors, keyword gaps, market rankings, domain intelligence, saved profiles and explicit refreshes from the host\'s SEO source, named by its connection label.',
     whenToLoad: 'Load to inspect saved organic-search estimates, manage exact SEO profiles or explicitly refresh evidence. Search Console observations and AI citation and mention coverage remain separate.',
+  },
+  {
+    name: 'webflow',
+    title: 'Webflow site and CMS',
+    description: 'Read site inventory and SEO evidence, collect and compare local snapshots, and manage approved CMS drafts and item releases.',
+    whenToLoad: 'Load for Webflow inventory, staged and live CMS comparison, public SEO and JSON-LD checks, offline snapshot changes, or approved edits and publication.',
   },
   {
     name: 'monitoring',

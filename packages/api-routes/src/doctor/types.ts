@@ -3,6 +3,7 @@ import type { AgentPluginState, AgentProviderOption, InstallMethod, BundledSkill
 import type { GoogleConnectionStore } from '../google.js'
 import type { BingConnectionStore } from '../bing.js'
 import type { WordpressConnectionStore } from '../wordpress.js'
+import type { WebflowConnectionStore } from '../webflow.js'
 import type { AdsCredentialStore } from '../ads.js'
 import type { Ga4CredentialStore } from '../ga.js'
 import type { ProviderSummaryEntry } from '../settings.js'
@@ -68,6 +69,7 @@ export interface DoctorContext {
   googleConnectionStore?: GoogleConnectionStore
   bingConnectionStore?: BingConnectionStore
   wordpressConnectionStore?: WordpressConnectionStore
+  webflowConnectionStore?: WebflowConnectionStore
   /**
    * The host's `allowLoopbackWebhooks`, so a check that dials an
    * operator-configured site admits loopback exactly where the routes do.
