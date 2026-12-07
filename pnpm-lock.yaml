@@ -839,6 +839,15 @@ importers:
         specifier: workspace:*
         version: link:../contracts
 
+  packages/integration-webflow:
+    dependencies:
+      '@canonry/canonry-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/integration-wordpress:
     dependencies:
       '@canonry/canonry-contracts':

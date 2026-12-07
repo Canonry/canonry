@@ -99,6 +99,7 @@ flowchart TD
     ga4["integration-google-analytics"]
     bing["integration-bing"]
     wp["integration-wordpress"]
+    webflow["integration-webflow"]
   end
 
   web -.-> contracts
@@ -116,7 +117,7 @@ flowchart TD
   routes --> gsc & ga4 & bing & wp
 
   gemini & openai & openrouter & muse & claude & local & perplexity & cdp & answerServices --> contracts
-  gsc & ga4 & bing & wp --> contracts
+  gsc & ga4 & bing & wp & webflow --> contracts
   db --> contracts
 ```
 

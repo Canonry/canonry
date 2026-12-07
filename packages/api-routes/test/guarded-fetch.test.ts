@@ -248,6 +248,25 @@ describe('createGuardedFetch', () => {
     })
   })
 
+  test('does not send a redirected write when redirect is set to error', async () => {
+    site = await startRecordingSite((request, response) => {
+      if (request.path === '/start') {
+        response.writeHead(307, { Location: '/next' }).end()
+        return
+      }
+      response.writeHead(200).end('ok')
+    })
+
+    await expect(createGuardedFetch({ allowLoopback: true, honorErrorRedirect: true })(`http://127.0.0.1:${site.port}/start`, {
+      method: 'POST',
+      redirect: 'error',
+      body: 'draft',
+    })).rejects.toBeInstanceOf(EgressFailedError)
+    expect(site.requests.map(({ path, method, body }) => ({ path, method, body }))).toEqual([
+      { path: '/start', method: 'POST', body: 'draft' },
+    ])
+  })
+
   test.each([
     [301, 'POST', 'GET', ''],
     [302, 'POST', 'GET', ''],

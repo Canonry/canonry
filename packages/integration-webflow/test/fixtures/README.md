@@ -1,0 +1,18 @@
+# Webflow test site captures
+
+Captured on December 7, 2026 from a disposable Webflow site. The site and resource IDs and URLs use placeholders. The tests use the following response bodies.
+
+| Method and path | Status | Fixture keys |
+|---|---:|---|
+| GET `/v2/sites/{site_id}` | 200 | `site` |
+| GET `/v2/sites/{site_id}/pages?limit=1&offset=0` | 200 | `pages` |
+| GET `/v2/pages/{page_id}` | 200 | `page`, `templatePage`, `homePage` |
+| GET `/v2/sites/{site_id}/assets?limit=1&offset=0` | 200 | `assets` |
+| GET `/v2/assets/{asset_id}` | 200 | `asset` |
+| GET `/v2/sites/{site_id}/collections` | 200 | `collections` |
+| GET `/v2/collections/{collection_id}` | 200 | `collection` |
+| POST `/v2/collections/{collection_id}/fields` | 200 | `createField` |
+| GET `/v2/collections/{collection_id}/items?limit=100&offset=0` | 200 | `items` |
+| GET `/v2/collections/{collection_id}/items/{item_id}` | 200 | `item` |
+| POST `/v2/collections/{collection_id}/items` | 202 | `createItem` |
+| PATCH `/v2/collections/{collection_id}/items/{item_id}` | 200 | `updateItem` |

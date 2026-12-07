@@ -1,0 +1,254 @@
+import { isRetryableHttpError, redactKnownSecrets, retryAfterDelayMs, withRetry } from '@canonry/canonry-contracts'
+import { z, type ZodType } from 'zod'
+import {
+  assetSchema,
+  assetUploadSchema,
+  collectionSchema,
+  collectionSummarySchema,
+  fieldSchema,
+  itemSchema,
+  pageSchema,
+  paginationSchema,
+  publicationSchema,
+  siteSchema,
+  WebflowApiError,
+  type WebflowConnection,
+  type WebflowCreateAsset,
+  type WebflowCreateField,
+  type WebflowCreateItem,
+  type WebflowErrorKind,
+  type WebflowList,
+  type WebflowListItemsOptions,
+  type WebflowListOptions,
+  type WebflowPageSettings,
+  type WebflowUpdateItem,
+} from './types.js'
+
+const API_ROOT = 'https://api.webflow.com/v2'
+const REQUEST_TIMEOUT_MS = 30_000
+const WEBFLOW_RATE_LIMIT_WINDOW_MS = 60_000
+const MAX_RETRY_DELAY_MS = 2_147_483_647
+const PAGE_SIZE = 100
+const MAX_PAGES = 100
+const MAX_ROWS = PAGE_SIZE * MAX_PAGES
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+type Query = Record<string, string | number | undefined>
+
+const errorCodeSchema = z.object({ code: z.string() })
+const errorKindsByCode: ReadonlyMap<string, WebflowErrorKind> = new Map([
+  ['invalid_credentials', 'auth'],
+  ['invalid_auth_version', 'auth'],
+  ['not_authorized', 'auth'],
+  ['missing_scopes', 'scope'],
+  ['insufficient_permissions', 'scope'],
+  ['forbidden', 'scope'],
+  ['collection_not_found', 'not_found'],
+  ['item_not_found', 'not_found'],
+  ['resource_not_found', 'not_found'],
+  ['conflict', 'conflict'],
+  ['duplicate_collection', 'conflict'],
+  ['validation_error', 'validation'],
+  ['bad_request', 'validation'],
+  ['too_many_requests', 'rate_limited'],
+  ['internal_error', 'upstream'],
+  ['service_unavailable', 'upstream'],
+])
+const errorKindsByStatus: ReadonlyMap<number, WebflowErrorKind> = new Map([
+  [400, 'validation'],
+  [401, 'auth'],
+  [403, 'scope'],
+  [404, 'not_found'],
+  [409, 'conflict'],
+  [422, 'validation'],
+])
+
+const collectionsSchema = z.object({ collections: z.array(collectionSummarySchema).default([]) })
+
+function pathId(id: string): string {
+  // IDs are path segments. In particular, URL parsing would resolve dot segments.
+  if (!/^[\w-]+$/.test(id)) throw new WebflowApiError('validation')
+  return id
+}
+
+function listBounds({ offset = 0, cap = MAX_ROWS }: WebflowListOptions) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(cap) || cap < 1) {
+    throw new WebflowApiError('validation')
+  }
+  return { offset, cap: Math.min(cap, MAX_ROWS) }
+}
+
+function requestUrl(path: string, query: Query): URL {
+  const url = new URL(`${API_ROOT}${path}`)
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) url.searchParams.set(key, String(value))
+  }
+  return url
+}
+
+async function responseError(response: Response): Promise<WebflowApiError> {
+  const status = response.status
+  // The HTTP status is sufficient for a throttle. Its body need not be readable.
+  if (status === 429) {
+    await response.body?.cancel().catch(() => {})
+    const delayMs = retryAfterDelayMs({ retryAfter: response.headers.get('retry-after') })
+    return new WebflowApiError('rate_limited', status, delayMs ?? undefined)
+  }
+
+  const code = errorCodeSchema.safeParse(await response.json().catch(() => undefined))
+  const kind = (code.success ? errorKindsByCode.get(code.data.code) : undefined)
+    ?? errorKindsByStatus.get(status)
+    ?? 'upstream'
+  return new WebflowApiError(kind, status)
+}
+
+export type WebflowClient = ReturnType<typeof createWebflowClient>
+
+export function createWebflowClient(connection: WebflowConnection) {
+  const sitePath = `/sites/${pathId(connection.siteId)}`
+  const { token, fetchImpl } = connection
+  // Bearer tokens use RFC 6750 characters. Reject before constructing headers or dialing.
+  if (!/^[\w.~+/-]+=*$/.test(token)) throw new WebflowApiError('auth')
+
+  async function fetchOnce<T>(url: URL, method: Method, schema: ZodType<T> | null, body?: object): Promise<T | undefined> {
+    const headers = new Headers({ Accept: 'application/json', Authorization: `Bearer ${token}` })
+    let encodedBody: string | undefined
+    if (body !== undefined) {
+      try {
+        const json: unknown = JSON.stringify(body)
+        if (typeof json === 'string') encodedBody = json
+      } catch {
+        throw new WebflowApiError('validation')
+      }
+      if (encodedBody === undefined) throw new WebflowApiError('validation')
+      headers.set('Content-Type', 'application/json')
+    }
+
+    const unconfirmed = method === 'GET' ? 'upstream' : 'unknown_outcome'
+    let response: Response
+    try {
+      response = await fetchImpl(url, {
+        method,
+        headers,
+        body: encodedBody,
+        redirect: 'error',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch {
+      throw new WebflowApiError(unconfirmed)
+    }
+    if (!response.ok) throw await responseError(response)
+
+    if (schema === null) {
+      await response.body?.cancel().catch(() => {})
+      return
+    }
+
+    const payload: unknown = await response.json().catch(() => undefined)
+    const decoded = schema.safeParse(payload)
+    if (!decoded.success) throw new WebflowApiError(unconfirmed, response.status)
+    return decoded.data
+  }
+
+  function request<T>(path: string, method: Method, schema: ZodType<T>, query?: Query, body?: object): Promise<T>
+  function request(path: string, method: 'DELETE', schema: null, query?: Query): Promise<void>
+  function request<T>(path: string, method: Method, schema: ZodType<T> | null, query: Query = {}, body?: object): Promise<T | undefined> {
+    const url = requestUrl(path, query)
+    const send = () => fetchOnce(url, method, schema, body)
+    if (method !== 'GET') return send()
+    return withRetry(send, {
+      maxRetries: 2,
+      baseDelayMs: WEBFLOW_RATE_LIMIT_WINDOW_MS,
+      maxDelayMs: WEBFLOW_RATE_LIMIT_WINDOW_MS,
+      jitter: false,
+      isRetryable: (error) => error instanceof WebflowApiError
+        && error.kind === 'rate_limited'
+        && (error.retryAfterMs ?? 0) <= MAX_RETRY_DELAY_MS
+        && isRetryableHttpError(error),
+      computeDelayMs: (_attempt, error, defaultMs) => error instanceof WebflowApiError
+        ? error.retryAfterMs ?? defaultMs
+        : defaultMs,
+    })
+  }
+
+  async function readPages<T>(
+    path: string,
+    key: string,
+    row: ZodType<T>,
+    options: WebflowListOptions,
+    query: Query = {},
+  ): Promise<WebflowList<T>> {
+    const { offset, cap } = listBounds(options)
+    const schema = z.looseObject({ pagination: paginationSchema })
+    const entriesSchema = z.array(row)
+    const rows: T[] = []
+    let cursor = offset
+    let total = 0
+    let canAdvance = true
+
+    for (let pageIndex = 0; pageIndex < MAX_PAGES && rows.length < cap; pageIndex++) {
+      const limit = Math.min(PAGE_SIZE, cap - rows.length)
+      const page = await request(path, 'GET', schema, { ...query, offset: cursor, limit })
+      const entries = entriesSchema.safeParse(page[key])
+      const paging = page.pagination
+      if (!entries.success || paging.offset !== cursor) throw new WebflowApiError('upstream')
+      total = paging.total
+
+      const chunk = entries.data.slice(0, limit)
+      rows.push(...chunk)
+      cursor += chunk.length
+      canAdvance = chunk.length > 0
+      if (!canAdvance || cursor >= total) break
+    }
+
+    const truncated = cursor < total
+    return { rows, total, truncated, nextOffset: truncated && canAdvance ? cursor : null }
+  }
+
+  const collectionPath = (collectionId: string) => `/collections/${pathId(collectionId)}`
+  const itemsPath = (collectionId: string) => `${collectionPath(collectionId)}/items`
+  const itemPath = (collectionId: string, itemId: string) => `${itemsPath(collectionId)}/${pathId(itemId)}`
+
+  return {
+    getSite: () => request(sitePath, 'GET', siteSchema),
+    listPages: (options: WebflowListOptions & { localeId?: string } = {}) =>
+      readPages(`${sitePath}/pages`, 'pages', pageSchema, options, { localeId: options.localeId }),
+    getPage: async (pageId: string, localeId?: string) =>
+      request(`/pages/${pathId(pageId)}`, 'GET', pageSchema, { localeId }),
+    updatePageSettings: async (pageId: string, settings: WebflowPageSettings, localeId?: string) =>
+      request(`/pages/${pathId(pageId)}`, 'PUT', pageSchema, { localeId }, settings),
+    async listCollections(options: WebflowListOptions = {}) {
+      // Webflow returns every collection in one response and accepts no paging parameters.
+      const { offset, cap } = listBounds(options)
+      const { collections } = await request(`${sitePath}/collections`, 'GET', collectionsSchema)
+      const end = offset + cap
+      const truncated = end < collections.length
+      return { rows: collections.slice(offset, end), total: collections.length, truncated, nextOffset: truncated ? end : null }
+    },
+    getCollection: async (collectionId: string) => request(collectionPath(collectionId), 'GET', collectionSchema),
+    createField: async (collectionId: string, field: WebflowCreateField) =>
+      request(`${collectionPath(collectionId)}/fields`, 'POST', fieldSchema, {}, field),
+    listItems: async (collectionId: string, { offset, cap, ...query }: WebflowListItemsOptions = {}) =>
+      readPages(itemsPath(collectionId), 'items', itemSchema, { offset, cap }, query),
+    getItem: async (collectionId: string, itemId: string, cmsLocaleId?: string) =>
+      request(itemPath(collectionId, itemId), 'GET', itemSchema, { cmsLocaleId }),
+    createItem: async (collectionId: string, item: WebflowCreateItem) =>
+      request(itemsPath(collectionId), 'POST', itemSchema, { skipInvalidFiles: 'false' }, item),
+    updateItem: async (collectionId: string, itemId: string, item: WebflowUpdateItem) =>
+      request(itemPath(collectionId, itemId), 'PATCH', itemSchema, { skipInvalidFiles: 'false' }, item),
+    async publishItem(collectionId: string, itemId: string) {
+      const receipt = await request(`${itemsPath(collectionId)}/publish`, 'POST', publicationSchema, {}, { itemIds: [pathId(itemId)] })
+      return { ...receipt, errors: receipt.errors?.map((error) => redactKnownSecrets(error, [token])) }
+    },
+    getLiveItem: async (collectionId: string, itemId: string, cmsLocaleId?: string) =>
+      request(`${itemPath(collectionId, itemId)}/live`, 'GET', itemSchema, { cmsLocaleId }),
+    deleteLiveItem: async (collectionId: string, itemId: string, cmsLocaleId?: string) =>
+      request(`${itemPath(collectionId, itemId)}/live`, 'DELETE', null, { cmsLocaleId }),
+    listAssets: (options: WebflowListOptions & { localeId?: string; folderId?: string } = {}) =>
+      readPages(`${sitePath}/assets`, 'assets', assetSchema, options, { localeId: options.localeId, folderId: options.folderId }),
+    createAssetMetadata: (asset: WebflowCreateAsset) =>
+      request(`${sitePath}/assets`, 'POST', assetUploadSchema, {}, asset),
+    getAsset: async (assetId: string, localeId?: string) =>
+      request(`/assets/${pathId(assetId)}`, 'GET', assetSchema, { localeId }),
+  }
+}
