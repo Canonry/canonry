@@ -36,11 +36,36 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.141.0',
+    version: '7.143.0',
     // Adding an engine to a project needs write authority and a self-hosted provider connection.
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
       title: 'Track Meta AI through cloro',
       text: 'With a cloro connection, add the cloro:meta-ai engine to a project to record the answers Meta AI gives a logged-out visitor. A query that Meta AI does not answer stays unmeasured and is not billed.',
+    }],
+  },
+  {
+    version: '7.141.0',
+    // Every reader can ask which social posts get cited; naming an owner needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Cited social posts and who owns them',
+      text: 'Ask your agent which Reddit threads, YouTube videos and other social posts AI answers cite, with the title, community or channel behind each one.',
+      bullets: [
+        'A video or thread counts once however it was linked, with the queries and engines that cite it.',
+        ...(canWrite ? ['Mark a channel, community or profile as yours or a competitor\'s to see whose posts get cited.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry citations social <project>' } : {}),
+    }],
+  },
+  {
+    version: '7.140.0',
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Webflow SEO and page changes',
+      text: 'Ask your agent to compare saved Webflow snapshots and show which pages changed.',
+      bullets: [
+        'Check titles, headings, links and image descriptions against the page visitors saw.',
+        ...(canWrite ? ['With publishing access, preview a draft and publish one approved post while other edits stay staged.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry webflow seo-context <project> --stored-only' } : {}),
     }],
   },
   {

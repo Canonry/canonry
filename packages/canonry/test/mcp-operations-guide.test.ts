@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { OperationAccesses } from '@canonry/canonry-contracts'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +11,7 @@ import type { ApiClient } from '../src/client.js'
 import { createCanonryMcpServerWithCatalog, type CanonryMcpServerOptions } from '../src/mcp/server.js'
 import { OPERATIONS_GUIDE } from '../src/mcp/operations-guide.generated.js'
 import { operationsHelp } from '../src/mcp/operations-guide.js'
-import { canonryMcpTools } from '../src/mcp/tool-registry.js'
+import { canonryMcpTools, toolOperationAccess } from '../src/mcp/tool-registry.js'
 import { CANONRY_MCP_TIERS } from '../src/mcp/toolkits.js'
 
 const cleanups: Array<() => Promise<void>> = []
@@ -43,7 +44,13 @@ describe('universal MCP operations guidance', () => {
     expect(help).toMatchObject({ guideVersion: 'v1', mode: 'hosted-fixed-catalog', next: ['canonry_status', 'canonry_answerability', 'canonry_projects_list', 'canonry_project_overview'] })
     expect(help).not.toHaveProperty('loadToolkits')
     expect(help).not.toHaveProperty('toolkits')
-    expect(JSON.stringify(help).length).toBeLessThan(2000)
+    // The approval list must grow with the live catalog. Bound the guidance independently.
+    const { liveTools, ...guidance } = help
+    const offered = new Set((await client.listTools()).tools.map(tool => tool.name))
+    expect(liveTools).toEqual(canonryMcpTools
+      .filter(tool => offered.has(tool.name) && toolOperationAccess(tool) === OperationAccesses.live)
+      .map(tool => tool.name).sort())
+    expect(JSON.stringify(guidance).length).toBeLessThan(1500)
     expect(JSON.parse((response.content as Array<{ text: string }>)[0]!.text)).toEqual(help)
     expect(listProjects).not.toHaveBeenCalled()
     expect(getProjectOverview).not.toHaveBeenCalled()

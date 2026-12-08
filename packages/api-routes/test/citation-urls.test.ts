@@ -21,6 +21,17 @@ describe('canonicalCitedUrl', () => {
     ['https://www.reddit.com/r/AskNYC/comments/ABC/x/?share_id=xyz&rdt=123', 'https://reddit.com/r/asknyc/comments/abc'],
     ['https://example.com/a?srsltid=AfmBOo&gclid=1&page=2', 'https://example.com/a?page=2'],
     ['https://www.youtube.com/watch?v=abc&si=share', 'https://youtube.com/watch?v=abc'],
+    // One YouTube video, however the link is written.
+    ['https://www.youtube.com/watch?v=mxqBK5TdsmA&vl=en', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://m.youtube.com/watch?list=PL1&index=2&v=mxqBK5TdsmA&t=42s', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://youtu.be/mxqBK5TdsmA?t=42', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://www.youtube.com/shorts/mxqBK5TdsmA', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://www.youtube.com/embed/mxqBK5TdsmA?feature=oembed', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://music.youtube.com/watch?v=mxqBK5TdsmA', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    // Not a video: a playlist player, a playlist and a channel keep their own links.
+    ['https://www.youtube.com/embed/videoseries?list=PL123', 'https://youtube.com/embed/videoseries?list=PL123'],
+    ['https://www.youtube.com/playlist?list=PL123', 'https://youtube.com/playlist?list=PL123'],
+    ['https://www.youtube.com/@Northwind/videos', 'https://youtube.com/@Northwind/videos'],
   ])('writes %s as %s', (input, expected) => {
     expect(canonicalCitedUrl(input)).toBe(expected)
   })

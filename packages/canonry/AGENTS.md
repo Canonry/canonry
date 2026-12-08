@@ -151,6 +151,21 @@ response is 204; CLI and MCP acknowledge it with `{ targetRef, restored: true }`
 Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `canonry_content_dismiss` and `canonry_content_restore` (write).
 
+### Cited social posts and source owners
+
+`citations social` reads `/projects/:name/citations/social` through the SDK:
+JSON preserves the full response, JSONL streams one post per line with the
+project and latest run id, and text prints the roll-ups before the rows.
+`citations social-lookup` posts to `/citations/social/lookup`, which sends one
+request per cited YouTube video to YouTube's public oEmbed endpoint; it is a
+write and never runs as part of another command. `source-owners list`,
+`source-owners set` and `source-owners remove` use the public source-owner
+client methods. Set and remove require write scope. Remove's API response is
+204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
+equivalents live in monitoring: `canonry_citation_social` and
+`canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
+`canonry_source_owner_set` and `canonry_source_owner_remove` (write).
+
 ### Stored run history
 
 `run preview <project>` and MCP `canonry_run_preview` read the stored-only `/projects/:name/run-preview`. They describe the default full manual sweep, not scoped, forced, or all-location overrides. Preserve both planned answer slots and currently runnable requests, each class's own assignment count, published revision, and account holds. The read never reserves work or grants launch authority.
@@ -930,6 +945,43 @@ attribution and no provider calls or sync.
 - Both require `--zone-id --confirm-route --confirm-fail-open`, deploy no route, and require explicit `traffic activate` cutover when staged.
 - Other commands: `traffic sync`, async `backfill`, explicit `reset --advance-to-now`, `sources`, `status`, and windowed `events`.
 
+`webflow connect <project> --site-id <id> (--token-stdin | --token-env <VAR>)`
+reads the site token from one private input, validates without printing input values,
+and calls the public API. `webflow status` is a live read. `webflow disconnect`
+removes the saved connection. Never accept site tokens in positional arguments
+or tool calls.
+
+`webflow pages|page|collections|items|item|assets|inventory` are live, bounded
+reads through the generated API client. Pagination passes the opaque cursor with
+the original filters. CLI JSON and the `webflow` MCP toolkit carry the API's
+publication, URL resolution, coverage and revision evidence unchanged. Static
+page DOM and component evidence use `webflow page --include components`; CMS
+detail keeps staged and live responses distinct and can expand references with
+`webflow item --include references`. Never derive a live URL from a
+staged slug or require a mapping to read inventory.
+
+`webflow create-item` and `update-item` send staged writes through the public API.
+Use the exact `lastUpdated` from `webflow preview` as the update guard.
+`--out` writes a new private HTML artifact. MCP returns the same preview but
+cannot write to a client file system.
+`webflow set-meta` reads one row from flags or a bounded JSON/CSV batch.
+`--dry-run` calls the live preview route. Apply prints every configured
+read-back before returning a nonzero exit for failed rows. Keep the API JSON
+receipt intact and do not imply a successful public publish.
+
+`webflow seo-page` selects one authorized page by URL or inventory identity.
+It preserves the distinct editor, live Webflow, stored crawl and public server
+HTML sources. Default reads omit public HTTP. Request named sections to fetch
+public evidence explicitly and keep the returned cursor with its selectors.
+
+`webflow sync` collects a bounded local snapshot with `webflow.sync` authority
+and a read-capable Webflow site token. Pass the returned resume cursor after
+the cooldown indicated by `retryAt`. `webflow seo-context` and
+`webflow changes` are stored reads and return the API's exact snapshot,
+provenance and pagination evidence. They never refresh provider data.
+
+`webflow publish-item` and `webflow unpublish-item` act on one mapped CMS item. Publish takes the reviewed staged timestamp. The JSON receipt reports API publication and public delivery separately.
+
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 
 - Cloudflare direct bearer/HMAC and Queue API tokens stay only in local config; generated source/TOML, stdout, API descriptions, and transcripts must never contain them.
@@ -1251,3 +1303,9 @@ entry point has saved reads but reports SEO execution unavailable without a runt
 SEO completion does not trigger Aero or another paid workflow.
 
 Feedback delivery requires a valid positive collector receipt with a non-empty id; HTTP success alone is not confirmation. `src/feedback.ts` preserves the explicit-submission path while telemetry is disabled, omitting the anonymous install id.
+
+### Webflow structured data
+
+Webflow draft writes accept a bounded local JSON document with `--structured-data-file`. The API and MCP receive JSON text. Keep `webflow schema-check` a live read.
+
+Webflow image upload reads a bounded regular local file in the CLI and sends base64 using the public API. MCP receives only bytes. Draft Image attachments use site-owned asset IDs and separate placement alt.
