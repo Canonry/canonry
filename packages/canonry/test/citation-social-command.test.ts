@@ -158,6 +158,7 @@ describe('canonry citations social and source-owners', () => {
     const text = await invokeCli(['citations', 'social', 'test-proj', '--query', 'best four season tent'])
     expect(text.stdout).toContain('Cited social posts for "test-proj" (query "best four season tent")')
     expect(text.stdout).toContain('No source owner on record for 1 tracked competitor: summitgear.example.')
+    expect(text.stdout).toContain('canonry source-owners set test-proj youtube.com/@handle --owner competitor --competitor summitgear.example')
 
     const unknown = await invokeCli(['citations', 'social', 'test-proj', '--query', 'best 4 season tent'])
     expect(unknown.exitCode).toBe(1)
@@ -170,6 +171,7 @@ describe('canonry citations social and source-owners', () => {
 
     const listed = await invokeCli(['source-owners', 'list', 'test-proj'])
     expect(listed.stdout).toMatch(/tiktok\.com\/@summitgear\s+competitor summitgear\.example\s+\(stale\)/)
+    expect(listed.stdout).toContain('canonry source-owners remove test-proj tiktok.com/@summitgear')
     const text = await invokeCli(['citations', 'social', 'test-proj'])
     expect(text.stdout).toContain('1 source owner names a competitor that is no longer tracked and decided nothing here.')
     expect(text.stdout).toMatch(/TikTok video · @summitgear · owner: other/)

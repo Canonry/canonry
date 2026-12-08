@@ -266,8 +266,9 @@ export async function showCitedSocial(
       console.log(`  ${countOf(lookupUnavailable, 'is a YouTube video', 'are YouTube videos')} with no public record on YouTube. Ask again with: canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`)
     }
   }
-  if (competitorsWithoutSourceOwner.length > 0) {
-    console.log(`  No source owner on record for ${countOf(competitorsWithoutSourceOwner.length, 'tracked competitor')}: ${firstFew(competitorsWithoutSourceOwner)}. Their posts cannot read as competitor until one is set (canonry source-owners set).`)
+  const [competitorWithoutSourceOwner] = competitorsWithoutSourceOwner
+  if (competitorWithoutSourceOwner !== undefined) {
+    console.log(`  No source owner on record for ${countOf(competitorsWithoutSourceOwner.length, 'tracked competitor')}: ${firstFew(competitorsWithoutSourceOwner)}. Their posts cannot read as competitor until one is set, such as: canonry source-owners set ${shellQuote(project)} youtube.com/@handle --owner competitor --competitor ${shellQuote(competitorWithoutSourceOwner)}`)
   }
   if (staleSourceOwners > 0) {
     console.log(`  ${countOf(staleSourceOwners, 'source owner names', 'source owners name')} a competitor that is no longer tracked and decided nothing here. See: canonry source-owners list ${shellQuote(project)}`)
