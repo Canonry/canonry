@@ -16,10 +16,13 @@ New public API/CLI capabilities should get MCP parity by default. If a capabilit
 
 Connected agents start with initialization guidance and `canonry_help`, not a
 skill installation. Call `canonry_help({intent: "status"})`, or use `diagnose`,
-`prospecting`, `measurement`, `integrations`, `reports`, `seo`, `webflow`, `operations`,
+`citations`, `prospecting`, `measurement`, `integrations`, `reports`, `seo`, `webflow`, `operations`,
 `start`, or a short task description. Use `start` when the user is new or unsure
 what to ask: it routes to the first-run setup read and the `getting-started`
-playbook. The default response is a compact route, not the full catalog:
+playbook. Use `citations` for what the stored answers cite: it routes to the
+cited pages, the cited videos, threads and posts with their owners, and the
+source-owner list in the `monitoring` toolkit. The default response is a compact
+route, not the full catalog:
 
 Operation boundaries are visible without executing a tool. REST responses carry
 `x-canonry-access: stored|live|write`, CLI help and the machine catalog show the
@@ -54,7 +57,7 @@ When a newer canonry is published, both stdio and hosted MCP tell the agent with
   "scope": "read-only",
   "workflow": "status",
   "next": ["canonry_projects_list", "canonry_project_overview"],
-  "workflows": ["seo", "webflow", "operations", "status", "diagnose", "prospecting", "measurement", "integrations", "reports", "start"],
+  "workflows": ["webflow", "connections", "seo", "operations", "status", "diagnose", "citations", "prospecting", "measurement", "integrations", "reports", "start"],
   "approvalBoundary": ["provider reads", "sweeps", "writes"],
   "operationsGuideUrl": "https://github.com/Canonry/canonry/blob/main/docs/agent-operations/v1.md"
 }
