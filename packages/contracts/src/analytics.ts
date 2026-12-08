@@ -577,6 +577,29 @@ export const surfaceClassCountSchema = z.object({
 })
 export type SurfaceClassCount = z.infer<typeof surfaceClassCountSchema>
 
+/** Domains listed per category in `byCategory[].topDomains`. */
+export const SOURCE_CATEGORY_TOP_DOMAIN_LIMIT = 5
+
+/**
+ * One source category in a scope, counted in answers. An answer that cites
+ * three forum domains counts once, so `answerShare` reads as "the share of
+ * answers that cite at least one forum". An answer that cites a forum and a
+ * video counts in both rows, so the rows never sum to `answerTotal`.
+ */
+export const sourceCategoryAnswerCountSchema = z.object({
+  category: sourceCategorySchema,
+  label: z.string(),
+  /** Answers in scope that cite at least one domain of this category. */
+  answers: z.number().int(),
+  /** `answers` over the list's `answerTotal`, 0..1 (at wire precision). */
+  answerShare: fraction(),
+  /** Distinct domains of this category cited in scope. */
+  domainCount: z.number().int(),
+  /** The category's most cited domains, up to `SOURCE_CATEGORY_TOP_DOMAIN_LIMIT`, each with the answers that cite it. */
+  topDomains: z.array(z.object({ domain: z.string(), answers: z.number().int() })),
+})
+export type SourceCategoryAnswerCount = z.infer<typeof sourceCategoryAnswerCountSchema>
+
 /**
  * A ranked list of cited domains over a scope (overall or a single provider),
  * with an explicit long-tail rollup so a `limit` never hides totals:
@@ -605,6 +628,13 @@ export const rankedSourceListSchema = z.object({
   truncatedCitedSlots: z.number().int(),
   /** Surface-class roll-up over the FULL scope (not just `entries`). */
   bySurfaceClass: z.array(surfaceClassCountSchema),
+  /**
+   * Category mix over the FULL scope, counted in answers: how many answers
+   * cite at least one domain of each category, most answers first. A category
+   * no answer cites is absent. Optional only so an older server's response
+   * still parses.
+   */
+  byCategory: z.array(sourceCategoryAnswerCountSchema).optional(),
 })
 export type RankedSourceList = z.infer<typeof rankedSourceListSchema>
 
@@ -629,6 +659,8 @@ export const sourceBreakdownCountUnitsSchema = z.object({
   /** One per answer per cited domain. */
   answerDomainPairs: z.array(z.string()),
   runs: z.array(z.string()),
+  /** Sweeps: one per sweep, however many per-location runs it fanned out to. Absent from servers before it existed. */
+  sweeps: z.array(z.string()).optional(),
 })
 export type SourceBreakdownCountUnits = z.infer<typeof sourceBreakdownCountUnitsSchema>
 
@@ -639,11 +671,18 @@ export type SourceBreakdownCountUnits = z.infer<typeof sourceBreakdownCountUnits
  * envelope.
  */
 export const SOURCE_BREAKDOWN_COUNT_UNITS: SourceBreakdownCountUnits = {
-  answers: ['answerTotal', 'unclassifiedAnswers', 'citationNotMeasuredAnswers', 'answersWithSources', 'entries[].count', 'overall[].topDomains[].count'],
-  distinctDomains: ['domainTotal', 'truncatedDomainCount', 'bySurfaceClass[].domainCount'],
+  answers: [
+    'answerTotal', 'unclassifiedAnswers', 'citationNotMeasuredAnswers', 'answersWithSources', 'entries[].count',
+    'byCategory[].answers', 'byCategory[].topDomains[].answers', 'overall[].topDomains[].count',
+  ],
+  distinctDomains: ['domainTotal', 'truncatedDomainCount', 'bySurfaceClass[].domainCount', 'byCategory[].domainCount'],
   answerDomainPairs: ['totalCitedSlots', 'truncatedCitedSlots', 'bySurfaceClass[].count', 'overall[].count'],
   runs: ['runCount'],
+  sweeps: ['sweepCount'],
 }
+
+/** The most sweeps `lastSweeps` accepts. A longer span is a `window`. */
+export const SOURCE_BREAKDOWN_MAX_LAST_SWEEPS = 100
 
 /** How `queryClass` placed each answer in a class. */
 export const sourceBreakdownQueryClassBasisSchema = z.enum(['measurement-plan', 'query-text'])
@@ -668,6 +707,11 @@ export const sourceBreakdownQuerySchema = z.object({
   queryClass: queryClassFilterSchema.optional(),
   /** `false` omits the per-query breakdown (`byQuery`), which is large. Defaults to `true`. */
   includeByQuery: z.enum(['true', 'false', '1', '0']).optional(),
+  /**
+   * Pool only the newest N sweeps in the window. A multi-location sweep counts
+   * once, with every location's run. Cannot be combined with `runId`.
+   */
+  lastSweeps: z.coerce.number().int().positive().max(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS).optional(),
 })
 export type SourceBreakdownQuery = z.infer<typeof sourceBreakdownQuerySchema>
 
@@ -710,6 +754,12 @@ export const sourceBreakdownDtoSchema = z.object({
   /** Runs pooled into this response. More than one means several sweeps are pooled. */
   runCount: z.number().int().optional(),
   /**
+   * Sweeps pooled into this response. A multi-location sweep counts once,
+   * though it adds one run per location to `runCount`. With `lastSweeps` it is
+   * below the number asked for when the window holds fewer sweeps.
+   */
+  sweepCount: z.number().int().optional(),
+  /**
    * True when more than one run is pooled: several sweeps, or the per-location
    * runs of one multi-location sweep (they share a timestamp). Every count then
    * sums over all of them, so no single `runId` is the scope.
@@ -728,6 +778,8 @@ export const sourceBreakdownDtoSchema = z.object({
     /** Null when `queryClass` is `all` and no classification was applied. */
     queryClassBasis: z.union([sourceBreakdownQueryClassBasisSchema, z.null()]),
     includeByQuery: z.boolean(),
+    /** Null when every sweep in the window is pooled. Absent from servers before it existed. */
+    lastSweeps: z.number().int().nullable().optional(),
   }).optional(),
   /**
    * The requested run, or else the latest run in the window (the

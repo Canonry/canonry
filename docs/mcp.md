@@ -556,7 +556,10 @@ only that market's queries, as the dashboard counts it. `scope: group` reads
 every query of the group's Properties, so a group figure is never a market's
 figure even when the two share a name. `canonry_analytics_sources` and `canonry_competitor_landscape` read the
 latest sweep (`runId=latest`) when `queryClass` is `branded` or `non-brand` and
-neither `runId` nor `window` is given.
+neither `runId` nor `window` is given. On `canonry_analytics_sources`,
+`lastSweeps` also turns that default off and pools the newest N sweeps; its
+`byCategory` rows count the answers that cite at least one domain of each
+source category, overall and per engine.
 Competitor reads with `answers: not-mentioned` preserve evidence counts but
 withhold competitive shares with reason `answer-selection`, including model
 groups. A population selected by the project's mention cannot measure its

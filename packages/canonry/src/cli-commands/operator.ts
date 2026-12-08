@@ -194,6 +194,7 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
       'query-class': stringOption(),
       'run-id': stringOption(),
       'include-by-query': stringOption(),
+      'last-sweeps': stringOption(),
     },
     run: async (input) => {
       const project = requireProject(input, 'sources', SOURCES_USAGE)
@@ -202,6 +203,11 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
         byProvider: getBoolean(input.values, 'by-provider'),
         limit: parseIntegerOption(input, 'limit', {
           message: '--limit must be an integer',
+          usage: SOURCES_USAGE,
+          command: 'sources',
+        }),
+        lastSweeps: parseIntegerOption(input, 'last-sweeps', {
+          message: '--last-sweeps must be an integer',
           usage: SOURCES_USAGE,
           command: 'sources',
         }),

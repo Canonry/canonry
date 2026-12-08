@@ -8,12 +8,12 @@ import {
   effectiveDomains, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
-  prepareBrandMatchText, LATEST_RUN_ID, SOURCE_BREAKDOWN_COUNT_UNITS, RatioUnits, roundRatio,
+  prepareBrandMatchText, LATEST_RUN_ID, SOURCE_BREAKDOWN_COUNT_UNITS, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT, RatioUnits, roundRatio,
 } from '@canonry/canonry-contracts'
 import type {
   BrandMetricsDto, CitationState, GapAnalysisDto, SourceBreakdownDto,
   TimeBucket, TrendDirection, GapQuery, GapCategory,
-  SourceCategory, SourceCategoryCount, ProviderMetric, QueryChangeEvent, QueryClass,
+  SourceCategory, SourceCategoryAnswerCount, SourceCategoryCount, ProviderMetric, QueryChangeEvent, QueryClass,
   RankedSourceList, SourceRankEntry, SurfaceClass, SurfaceClassCount, ModelEvidenceState,
   ModelExposureWindow, ModelPointerChangeDisclosure, ModelServiceMismatch, ExecutionIdentityChangeEvent,
   WindowChange, WindowRateChange,
@@ -781,11 +781,12 @@ export async function analyticsRoutes(app: FastifyInstance) {
   // GET /projects/:name/analytics/sources — source origin breakdown.
   // `?limit=N` caps the ranked / per-provider lists to the top N domains
   // (with an explicit long-tail rollup); omitted = the full ranked list.
-  // `?runId=` reads one run (`latest` = the latest sweep), `?queryClass=` one
-  // query class, and `?includeByQuery=false` drops the large per-query breakdown.
+  // `?runId=` reads one run (`latest` = the latest sweep), `?lastSweeps=N` the
+  // newest N sweeps in the window, `?queryClass=` one query class, and
+  // `?includeByQuery=false` drops the large per-query breakdown.
   app.get<{
     Params: { name: string }
-    Querystring: { window?: string; limit?: string; runId?: string; queryClass?: string; includeByQuery?: string }
+    Querystring: { window?: string; limit?: string; runId?: string; queryClass?: string; includeByQuery?: string; lastSweeps?: string }
   }>('/projects/:name/analytics/sources', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
@@ -803,9 +804,14 @@ export async function analyticsRoutes(app: FastifyInstance) {
       runId: request.query.runId,
       queryClass: request.query.queryClass,
       includeByQuery: request.query.includeByQuery,
+      lastSweeps: request.query.lastSweeps,
     })
     if (!parsedFilters.success) {
       throw validationError('Invalid source breakdown query', { issues: parsedFilters.error.issues })
+    }
+    const lastSweeps = parsedFilters.data.lastSweeps ?? null
+    if (lastSweeps !== null && parsedFilters.data.runId !== undefined) {
+      throw validationError('"lastSweeps" cannot be combined with "runId": name one run, or the newest sweeps, not both.')
     }
     // `latest` resolves to the sweep the measurement reads display, so a
     // class-scoped read can name the current sweep without knowing its id.
@@ -831,6 +837,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       queryClass,
       queryClassBasis: !splitByClass ? null : planClassified ? 'measurement-plan' as const : 'query-text' as const,
       includeByQuery,
+      lastSweeps,
     }
 
     // Deterministic classification context — own/competitor membership is read
@@ -899,7 +906,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     }
 
     // All sweep runs in window (or the one requested run)
-    const windowRuns = app.db
+    const runsInWindow = app.db
       .select()
       .from(runs)
       .where(and(
@@ -913,16 +920,22 @@ export async function analyticsRoutes(app: FastifyInstance) {
       .filter(r => r.status === 'completed' || r.status === 'partial')
       .filter(r => measuredWhole(app.db, r))
       .filter(r => !cutoff || r.createdAt >= cutoff)
+    // A sweep is every run that shares a timestamp: one per location of a
+    // multi-location sweep. `lastSweeps` keeps the newest N of them whole.
+    const sweepsInWindow = groupRunsByCreatedAt(runsInWindow)
+    const pooledSweeps = lastSweeps === null ? sweepsInWindow : sweepsInWindow.slice(0, lastSweeps)
+    const windowRuns = pooledSweeps.flat()
 
     if (windowRuns.length === 0) {
       return reply.send({
-        ranked: buildRankedList(new Map(), limit, 0, 0),
+        ranked: buildRankedList(new Map(), limit, 0, 0, new Map()),
         byProvider: {},
         providersWithoutSources: [],
         providersCitationNotMeasured: [],
         answerTotal: 0,
         citationNotMeasuredAnswers: 0,
         runCount: 0,
+        sweepCount: 0,
         pooledAcrossRuns: false,
         unclassifiedAnswers: 0,
         filters,
@@ -940,7 +953,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // run in the window — per-query consistency aggregation operates on the
     // full window so multi-location and single-location callers see the same
     // shape. See #480.
-    const latestGroup = groupRunsByCreatedAt(windowRuns)[0] ?? []
+    const latestGroup = pooledSweeps[0] ?? []
     const latestRunId = pickGroupRepresentative(latestGroup)?.id ?? windowRuns[0]!.id
     const windowRunIds = windowRuns.map(r => r.id)
 
@@ -1003,6 +1016,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const queryCounts = new Map<string, Map<SourceCategory, Map<string, number>>>()
     const overallDomains = new Map<string, DomainAgg>()
     const providerDomains = new Map<string, Map<string, DomainAgg>>()
+    // Answers citing at least one domain of each category: one credit per
+    // (answer, category), however many of the category's domains it cites.
+    const overallCategoryAnswers = new Map<SourceCategory, number>()
+    const providerCategoryAnswers = new Map<string, Map<SourceCategory, number>>()
     const answersByProvider = new Map<string, { total: number; withSources: number }>()
     const providersAnswering = new Set<string>()
     let answersWithSources = 0
@@ -1030,8 +1047,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
         if (!qCounts) { qCounts = new Map(); queryCounts.set(queryKey, qCounts) }
       }
 
+      const answerCategories = new Set<SourceCategory>()
       for (const host of domains) {
         const { category, label, domain } = categorizeSource(host)
+        answerCategories.add(category)
         const surfaceClass = classifySurfaceFromCategory(
           domain, category, classifyCtx, storedSurfaceClasses.get(normalizeProjectDomain(domain)),
         )
@@ -1048,14 +1067,24 @@ export async function analyticsRoutes(app: FastifyInstance) {
         if (!pm) { pm = new Map(); providerDomains.set(snap.provider, pm) }
         bumpDomain(pm, domain, category, label, surfaceClass)
       }
+      if (answerCategories.size > 0) {
+        let providerCategories = providerCategoryAnswers.get(snap.provider)
+        if (!providerCategories) { providerCategories = new Map(); providerCategoryAnswers.set(snap.provider, providerCategories) }
+        for (const category of answerCategories) {
+          overallCategoryAnswers.set(category, (overallCategoryAnswers.get(category) ?? 0) + 1)
+          providerCategories.set(category, (providerCategories.get(category) ?? 0) + 1)
+        }
+      }
     }
 
     const answerTotal = snapshots.length - citationNotMeasuredAnswers
-    const ranked = buildRankedList(overallDomains, limit, answerTotal, answersWithSources)
+    const ranked = buildRankedList(overallDomains, limit, answerTotal, answersWithSources, overallCategoryAnswers)
     const byProvider: Record<string, RankedSourceList> = {}
     for (const [provider, domains] of providerDomains) {
       const answers = answersByProvider.get(provider)!
-      byProvider[provider] = buildRankedList(domains, limit, answers.total, answers.withSources)
+      byProvider[provider] = buildRankedList(
+        domains, limit, answers.total, answers.withSources, providerCategoryAnswers.get(provider) ?? new Map(),
+      )
     }
     const providersWithoutSources = [...answersByProvider]
       .filter(([, answers]) => answers.withSources === 0)
@@ -1082,6 +1111,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       answerTotal,
       citationNotMeasuredAnswers,
       runCount: windowRuns.length,
+      sweepCount: pooledSweeps.length,
       pooledAcrossRuns: windowRuns.length > 1,
       unclassifiedAnswers,
       filters,
@@ -1488,12 +1518,15 @@ function bumpDomain(
  * including answers that cite nothing, so `answerShare` reads as "share of
  * answers citing this domain". An answer from an engine that returns no sources
  * is not in it: it could not have cited any domain.
+ * `categoryAnswers` holds, per category, the answers in the scope that cite at
+ * least one of its domains; it feeds `byCategory`, which no `limit` touches.
  */
 function buildRankedList(
   domains: Map<string, DomainAgg>,
   limit: number | null,
   answerTotal: number,
   answersWithSources: number,
+  categoryAnswers: ReadonlyMap<SourceCategory, number>,
 ): RankedSourceList {
   const all = [...domains.values()]
   const totalCitedSlots = all.reduce((sum, d) => sum + d.count, 0)
@@ -1537,6 +1570,28 @@ function buildRankedList(
     }))
     .sort((a, b) => b.count - a.count || a.surfaceClass.localeCompare(b.surfaceClass))
 
+  // Category mix in answers over the FULL scope. `all` is already ranked, so
+  // each category's first domains are its most cited ones.
+  const categoryDomains = new Map<SourceCategory, DomainAgg[]>()
+  for (const d of all) {
+    const list = categoryDomains.get(d.category)
+    if (list) list.push(d)
+    else categoryDomains.set(d.category, [d])
+  }
+  const byCategory: SourceCategoryAnswerCount[] = [...categoryAnswers.entries()]
+    .map(([category, answers]) => {
+      const cited = categoryDomains.get(category) ?? []
+      return {
+        category,
+        label: categoryLabel(category),
+        answers,
+        answerShare: answerTotal > 0 ? roundRatio(answers / answerTotal, RatioUnits.fraction) : 0,
+        domainCount: cited.length,
+        topDomains: cited.slice(0, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT).map(d => ({ domain: d.domain, answers: d.count })),
+      }
+    })
+    .sort((a, b) => b.answers - a.answers || a.category.localeCompare(b.category))
+
   return {
     totalCitedSlots,
     answerTotal,
@@ -1546,6 +1601,7 @@ function buildRankedList(
     truncatedDomainCount: domainTotal - shownEntries.length,
     truncatedCitedSlots: totalCitedSlots - shownSlots,
     bySurfaceClass,
+    byCategory,
   }
 }
 

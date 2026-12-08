@@ -36,6 +36,18 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.141.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Source mix by category',
+      text: 'Ask your agent what share of AI answers cite a forum, a video or a social post, for each engine.',
+      bullets: [
+        'An answer counts once per source category, so each share reads as answers that cite at least one.',
+        'Limit the read to the newest sweeps, so older answers do not dilute it.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry sources <project> --last-sweeps 4 --by-provider' } : {}),
+    }],
+  },
+  {
     version: '7.140.0',
     highlights: ({ whatsNewOnly, canWrite }) => [{
       title: 'Webflow SEO and page changes',
