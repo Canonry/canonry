@@ -271,11 +271,11 @@ test('project route renders a concise visibility summary with progressive detail
   expect(visibleTabs).toEqual([
     'AI Visibility', 'Search engines', 'SEO', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Queries', 'More',
   ])
-  const projectSettings = [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('a.sidebar-link')]
-    .find(link => link.textContent?.includes('Project settings'))
-  expect(projectSettings?.getAttribute('href')).toBe('/projects/Citypoint%20Dental%20NYC/settings')
   // The trend chart is the first card after the tabs: no Visibility card above it.
   const doc = new DOMParser().parseFromString(html, 'text/html')
+  const sidebar = doc.querySelector('#desktop-sidebar')!
+  expect(sidebar.querySelector('a[href$="/settings"]:not([href="/settings"])')).toBeNull()
+  expect(sidebar.querySelector('a[href="/settings"]')?.textContent).toBe('Settings')
   expect(doc.getElementById('overview-brief-title')).toBeNull()
   expect([...doc.querySelectorAll('.av-card-title')].map(title => title.textContent)).toEqual([
     'AI answers over time', 'Where competitors are winning', 'By engine', 'By topic', 'Past checks', 'Competitors over time',

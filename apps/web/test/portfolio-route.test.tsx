@@ -2672,7 +2672,8 @@ test('saving the project provider allowlist refreshes server-owned sweep readine
   )
 
   expect(await page.findByRole('button', { name: 'Set up AI Visibility' })).toBeTruthy()
-  fireEvent.click(await page.findByRole('link', { name: 'Project settings', exact: true }))
+  const menu = openProjectMenu(page.getByRole('navigation', { name: 'Project sections' }))
+  fireEvent.click(menu.getByRole('menuitem', { name: 'Project settings' }))
   fireEvent.click(await page.findByLabelText('All connected engines'))
   const readsBeforeSave = setupReads
   await act(async () => { fireEvent.click(page.getByRole('button', { name: 'Save engines' })) })
@@ -3404,7 +3405,7 @@ test('Simple tracked Queries have no scope trigger', async () => {
   expect(within(nav).getByRole('link', { name: 'Queries' }).getAttribute('aria-current')).toBe('page')
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
   expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-    'Conversions', 'Local presence', 'Backlinks', 'Change history',
+    'Conversions', 'Local presence', 'Backlinks', 'Change history', 'Project settings',
   ])
 })
 
@@ -4075,7 +4076,12 @@ function projectSettingsReads(mode: 'simple' | 'advanced') {
   }
 }
 
-test.each(['simple', 'advanced'] as const)('%s project gives a writer a sidebar Project settings link that keeps the dashboard URL state', async mode => {
+function openProjectMenu(nav: HTMLElement) {
+  fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
+  return within(within(nav).getByRole('menu', { name: 'More project sections' }))
+}
+
+test.each(['simple', 'advanced'] as const)('%s project keeps Project settings in More and preserves the dashboard URL state', async mode => {
   const dashboardState = { queryClass: 'branded', measurementScope: 'market', measurementScopeKey: 'metro-alpha' }
   const { page, router, projectName } = await renderScopeRoute(
     `/projects/project_citypoint?${new URLSearchParams({ ...dashboardState, onboarding: 'first-run' })}`,
@@ -4083,11 +4089,20 @@ test.each(['simple', 'advanced'] as const)('%s project gives a writer a sidebar 
     { accountRole: 'admin' },
   )
 
-  fireEvent.click(await page.findByRole('link', { name: 'Project settings', exact: true }))
+  const menu = openProjectMenu(await page.findByRole('navigation', { name: 'Project sections' }))
+  fireEvent.click(menu.getByRole('menuitem', { name: 'Project settings' }))
   await waitFor(() => expect(decodeURIComponent(router.state.location.pathname)).toBe(`/projects/${projectName}/settings`))
   expect(router.state.location.search).toMatchObject(dashboardState)
   // A one-shot onboarding trigger is not dashboard state.
   expect(router.state.location.search.onboarding).toBeUndefined()
+  await page.findByRole('heading', { name: 'Project settings' })
+  const nav = page.getByRole('navigation', { name: 'Project sections' })
+  expect(within(nav).queryByRole('link', { name: 'Project settings' })).toBeNull()
+  const more = within(nav).getByRole('button', { name: 'More', current: true })
+  fireEvent.keyDown(more, { key: 'ArrowUp' })
+  const settings = within(nav).getByRole('menuitem', { name: 'Project settings', current: 'page' })
+  expect(document.activeElement).toBe(settings)
+  expect(within(nav).getAllByRole('menuitem', { current: 'page' })).toEqual([settings])
 })
 
 test.each(['simple', 'advanced'] as const)('%s project hides Settings navigation and configuration from a viewer', async mode => {
@@ -4104,7 +4119,8 @@ test.each(['simple', 'advanced'] as const)('%s project hides Settings navigation
 
   fireEvent.click(page.getByRole('link', { name: 'Return to overview' }))
   await waitFor(() => expect(router.state.location.pathname).toBe(`/projects/${projectName}`))
-  expect(page.queryByRole('link', { name: 'Project settings', exact: true })).toBeNull()
+  const menu = openProjectMenu(await page.findByRole('navigation', { name: 'Project sections' }))
+  expect(menu.queryByRole('menuitem', { name: 'Project settings' })).toBeNull()
 })
 
 test.each(['simple', 'advanced'] as const)('%s Settings shows the saved page budget read-only to a managed project writer and an embed', async mode => {

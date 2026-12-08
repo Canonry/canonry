@@ -231,13 +231,18 @@ test('What changed names a project whose overview could not be read, after the p
 
 // The failure keeps the destination's one name, the sidebar link's.
 test('when the project list cannot load, the page is named Overview and offers a retry', async () => {
-  await renderUnavailableOverview()
+  const { projectReads } = await renderUnavailableOverview()
 
   expect(await screen.findByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
   expect(screen.getByText('Canonry could not load the project list.')).toBeTruthy()
   expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry loading projects' })).toBeTruthy()
   const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' })
   expect(within(sidebar).getByRole('link', { name: 'Overview', exact: true }).getAttribute('href')).toBe('/')
+  expect(within(sidebar).queryByRole('link', { name: 'Setup' })).toBeNull()
+  const retry = await within(sidebar).findByRole('button', { name: 'Retry' })
+  const before = projectReads()
+  fireEvent.click(retry)
+  await waitFor(() => expect(projectReads()).toBeGreaterThan(before))
 })
 
 // A failed read retries through `pending`. The shell used to swap the page for

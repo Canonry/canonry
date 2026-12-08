@@ -156,9 +156,9 @@ it('excludes future, malformed or inapplicable release highlights', () => {
 
 it('tells every reader about the source mix and shows the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
-  for (const build of ['7.145.0', '8.0.0-rc.1']) {
+  for (const build of ['7.146.0', '8.0.0-rc.1']) {
     const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
-    expect(reader?.version).toBe('7.145.0')
+    expect(reader?.version).toBe('7.146.0')
     expect(reader?.highlights).toHaveLength(1)
     expect(reader?.highlights[0]).toMatchObject({
       title: 'Source mix by category',
@@ -166,7 +166,7 @@ it('tells every reader about the source mix and shows the command only on a self
     })
     expect(reader?.highlights[0]?.command).toBeUndefined()
   }
-  expect(availableReleaseNotes('7.145.0', operator)[0]?.highlights[0]?.command)
+  expect(availableReleaseNotes('7.146.0', operator)[0]?.highlights[0]?.command)
     .toBe('canonry sources <project> --last-sweeps 4 --by-provider')
 })
 
@@ -211,4 +211,12 @@ it('shows results by topic to every reader and keeps topic editing and the CLI c
   expect(writer?.bullets).toContainEqual(expect.stringContaining('move queries between them on the Queries tab'))
   expect(writer?.command).toBeUndefined()
   expect(availableReleaseNotes('7.142.0', operator)[0]?.highlights[0]?.command).toBe('canonry visibility-stats <project> --by topic')
+})
+
+it('announces project search to every reader and the settings move to writers', () => {
+  const viewer = availableReleaseNotes('7.145.0', { ...operator, whatsNewOnly: true, canWrite: false })[0]
+  expect(viewer?.highlights[0]?.text).toContain('by name or domain')
+  expect(JSON.stringify(viewer)).not.toContain('Project settings')
+  const writer = availableReleaseNotes('7.145.0', operator)[0]
+  expect(writer?.highlights[0]?.bullets).toContainEqual(expect.stringContaining('More, then Project settings'))
 })

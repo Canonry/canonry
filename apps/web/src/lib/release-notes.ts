@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.145.0',
+    version: '7.146.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'Source mix by category',
       text: 'Ask your agent what share of AI answers cite a forum, a video or a social post, for each engine.',
@@ -45,6 +45,17 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'Limit the read to the newest sweeps, so older answers do not dilute it.',
       ],
       ...(!whatsNewOnly ? { command: 'canonry sources <project> --last-sweeps 4 --by-provider' } : {}),
+    }],
+  },
+  {
+    version: '7.145.0',
+    highlights: ({ canWrite }) => [{
+      title: 'Find projects in the sidebar',
+      text: 'Search tracked projects by name or domain.',
+      bullets: [
+        'Scroll through projects without losing the main links, or collapse the list.',
+        ...(canWrite ? ['Open a project and choose More, then Project settings.'] : []),
+      ],
     }],
   },
   {

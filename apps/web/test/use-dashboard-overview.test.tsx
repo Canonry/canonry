@@ -249,12 +249,14 @@ describe('useDashboardOverview', () => {
     expect(projectReads).toBe(1)
   })
 
-  test('builds the metadata dashboard without fetching or refetching project overviews', async () => {
+  test('refreshes run history by project in the metadata dashboard without loading overviews', async () => {
+    const beta = { ...metadataProject, id: 'beta-id', name: 'beta', displayName: 'Beta' }
+    let sweeps: RunDto[] = []
     const paths: string[] = []
     const restoreFetch = mockFetch((path) => {
       paths.push(path)
-      if (path.startsWith('/api/v1/projects')) return jsonResponse([metadataProject])
-      if (path.startsWith('/api/v1/runs')) return jsonResponse([])
+      if (path.startsWith('/api/v1/projects')) return jsonResponse([metadataProject, beta])
+      if (path.startsWith('/api/v1/runs')) return jsonResponse(sweeps)
       return jsonResponse({ error: `unexpected ${path}` }, 404)
     })
     onTestFinished(restoreFetch)
@@ -264,12 +266,24 @@ describe('useDashboardOverview', () => {
       { wrapper },
     )
 
-    await waitFor(() => expect(result.current.dashboard?.projects.map(project => project.project.name)).toEqual(['alpha']))
+    await waitFor(() => expect(result.current.dashboard?.projects.map(project => project.project.name)).toEqual(['alpha', 'beta']))
     expect(paths.some(path => /\/overview(?:\?|$)/.test(path))).toBe(false)
     expect(paths.filter(path => path.startsWith('/api/v1/runs')).every(path =>
       new URL(path, 'http://localhost').searchParams.get('kind') === RunKinds['answer-visibility'])).toBe(true)
 
+    const first: RunDto = {
+      id: 'alpha-west', projectId: metadataProject.id, kind: RunKinds['answer-visibility'],
+      status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: '2026-02-01T00:00:00.000Z',
+    }
+    // Runs in one multi-location sweep share a timestamp. Keep their server order.
+    sweeps = [first, { ...first, id: 'beta-only', projectId: beta.id }, { ...first, id: 'alpha-east' }]
     await result.current.refetch()
+    await waitFor(() => expect(result.current.dashboard?.projects.map(project => [
+      project.project.name, project.recentRuns.map(run => run.id),
+    ])).toEqual([
+      ['alpha', ['alpha-west', 'alpha-east']],
+      ['beta', ['beta-only']],
+    ]))
     expect(paths.some(path => /\/overview(?:\?|$)/.test(path))).toBe(false)
     expect(paths.filter(path => path.startsWith('/api/v1/runs')).every(path =>
       new URL(path, 'http://localhost').searchParams.get('kind') === RunKinds['answer-visibility'])).toBe(true)
