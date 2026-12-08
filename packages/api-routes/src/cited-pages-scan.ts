@@ -1,0 +1,333 @@
+import crypto from 'node:crypto'
+import { and, desc, eq, inArray } from 'drizzle-orm'
+import type { FastifyInstance } from 'fastify'
+import { groupRunsByCreatedAt, pickGroupRepresentative, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import {
+  canonicalCitedUrl,
+  citationUrlSortSchema,
+  isCitationStateMeasured,
+  metricsWindowSchema,
+  queryClassFilterSchema,
+  readCitationState,
+  RunKinds,
+  RunStatuses,
+  validationError,
+  windowCutoff,
+  type CitationUrlSort,
+  type MetricsWindow,
+  type QueryClassFilter,
+} from '@canonry/canonry-contracts'
+import { isProviderInfraDomain, measuredWhole } from './analytics.js'
+import { planQueryClassesByRun } from './competitor-landscape.js'
+import { notProbeRun, snapshotMentionObserver, type resolveProject } from './helpers.js'
+import { projectQueryClassifier } from './mention-share-inputs.js'
+import { activeMeasurementPlan } from './measurement-overview.js'
+
+type Project = ReturnType<typeof resolveProject>
+
+/** One query-string value, trimmed; null when absent. Refuses a repeated or empty value. */
+export function optionalQueryString(query: Record<string, unknown>, name: string): string | null {
+  const value = query[name]
+  if (value === undefined) return null
+  if (typeof value !== 'string' || value.trim() === '') throw validationError(`"${name}" must be one non-empty value`)
+  return value.trim()
+}
+
+export function refuseUnknownQueryParams(query: Record<string, unknown>, known: ReadonlySet<string>): void {
+  for (const key of Object.keys(query)) {
+    if (!known.has(key)) throw validationError(`Unknown query parameter "${key}"`)
+  }
+}
+
+function cursorDigest(basis: unknown): string {
+  return crypto.createHash('sha256').update(JSON.stringify(basis)).digest('hex').slice(0, 16)
+}
+
+/** A paging cursor bound to the filters it was issued for. */
+export function encodePageCursor(basis: unknown, offset: number): string {
+  return Buffer.from(JSON.stringify({ v: 1, offset, check: cursorDigest([basis, offset]) })).toString('base64url')
+}
+
+export function decodePageCursor(raw: string, basis: unknown): number {
+  try {
+    const body = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as { v?: unknown; offset?: unknown; check?: unknown }
+    if (body.v === 1 && typeof body.offset === 'number' && Number.isInteger(body.offset) && body.offset >= 0
+      && body.check === cursorDigest([basis, body.offset])) {
+      return body.offset
+    }
+  } catch {
+    // fall through to the refusal below
+  }
+  throw validationError('"cursor" belongs to a read with different filters. Pass the nextCursor of the previous page with the same filters.')
+}
+
+export interface CitedPagesScope {
+  window: MetricsWindow
+  provider: string | null
+  queryClass: QueryClassFilter
+  newInLatest: boolean
+  sort: CitationUrlSort
+}
+
+/** The scope parameters every cited-page read shares: `window`, `provider`, `queryClass`, `newInLatest`, `sort`. */
+export function parseCitedPagesScope(query: Record<string, unknown>): CitedPagesScope {
+  const windowParsed = metricsWindowSchema.safeParse(optionalQueryString(query, 'window') ?? 'all')
+  if (!windowParsed.success) throw validationError(`"window" must be one of: ${metricsWindowSchema.options.join(', ')}`)
+
+  const provider = optionalQueryString(query, 'provider')
+
+  const queryClassParsed = queryClassFilterSchema.safeParse(optionalQueryString(query, 'queryClass') ?? 'all')
+  if (!queryClassParsed.success) throw validationError(`"queryClass" must be one of: ${queryClassFilterSchema.options.join(', ')}`)
+
+  const newInLatestParam = optionalQueryString(query, 'newInLatest')
+  if (newInLatestParam !== null && !['true', 'false', '1', '0'].includes(newInLatestParam)) {
+    throw validationError('"newInLatest" must be true or false')
+  }
+
+  const sortParsed = citationUrlSortSchema.safeParse(optionalQueryString(query, 'sort') ?? 'answers')
+  if (!sortParsed.success) throw validationError(`"sort" must be one of: ${citationUrlSortSchema.options.join(', ')}`)
+
+  return {
+    window: windowParsed.data,
+    provider,
+    queryClass: queryClassParsed.data,
+    newInLatest: newInLatestParam === 'true' || newInLatestParam === '1',
+    sort: sortParsed.data,
+  }
+}
+
+export function parsePageLimit(query: Record<string, unknown>, defaultLimit: number, maxLimit: number): number {
+  const limitParam = optionalQueryString(query, 'limit')
+  const limit = limitParam === null ? defaultLimit : Number(limitParam)
+  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
+    throw validationError(`"limit" must be an integer from 1 to ${maxLimit}`)
+  }
+  return limit
+}
+
+/** One stored answer with at least one captured page. */
+export interface CitedPagesAnswer {
+  /** The stored answer's id. */
+  id: string
+  runId: string
+  provider: string
+  /** The tracked query's current text, or `''` when the answer has none. */
+  query: string
+  /** Whether the answer's text mentions the brand; null when it was never checked. */
+  mentioned: boolean | null
+  /** Each cited page written one way (`canonicalCitedUrl`), with the links as the answer cited them. */
+  pages: Map<string, string[]>
+}
+
+export interface CitedPagesTimeline {
+  sweeps: number
+  firstSeenAt: string
+  firstRunId: string
+  lastSeenAt: string
+  lastRunId: string
+  newInLatest: boolean
+  citedInLatest: boolean
+}
+
+export interface CitedPagesScan {
+  /** The latest sweep in scope, or null when no sweep is. */
+  latestRun: { id: string; createdAt: string } | null
+  /** Sweeps in scope. A multi-location sweep is one sweep. */
+  runCount: number
+  /** Answers whose engine returns sources and whose pages were captured, with or without a page. */
+  answerTotal: number
+  sweepsWithPages: number
+  answersPagesNotCaptured: number
+  answersPagesIncomplete: number
+  unclassifiedAnswers: number
+  /** The answers that cite at least one page. */
+  answers: CitedPagesAnswer[]
+  /** First and last sweep of a page, from the runs whose answers cite it. */
+  timeline: (runIds: ReadonlySet<string>) => CitedPagesTimeline
+}
+
+/**
+ * The stored answers a cited-page read counts, and the pages each one cites.
+ * The same run selection as the sources read: completed or partial sweeps,
+ * never probes, measured whole, inside the window. An engine that returns no
+ * sources is left out; an answer stored before page capture existed is counted
+ * apart, because which pages it cited is unknown, not "none".
+ */
+export function scanCitedPages(
+  app: FastifyInstance,
+  project: Project,
+  scope: Pick<CitedPagesScope, 'window' | 'provider' | 'queryClass'>,
+): CitedPagesScan {
+  const { provider, queryClass } = scope
+  const cutoff = windowCutoff(scope.window)
+  const scopeRuns = app.db
+    .select()
+    .from(runs)
+    .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .all()
+    .filter((run) => run.status === RunStatuses.completed || run.status === RunStatuses.partial)
+    .filter((run) => measuredWhole(app.db, run))
+    .filter((run) => !cutoff || run.createdAt >= cutoff)
+
+  if (scopeRuns.length === 0) {
+    return {
+      latestRun: null, runCount: 0, answerTotal: 0, sweepsWithPages: 0, answersPagesNotCaptured: 0,
+      answersPagesIncomplete: 0, unclassifiedAnswers: 0, answers: [],
+      timeline: () => { throw new Error('No sweep is in scope, so no page has a timeline.') },
+    }
+  }
+
+  // A sweep is a group of runs started together (a multi-location sweep is
+  // several runs); newest first. Pages are counted per sweep, never per run.
+  const sweepGroups = groupRunsByCreatedAt(scopeRuns)
+  const latestGroup = sweepGroups[0] ?? []
+  const latestRepresentative = pickGroupRepresentative(latestGroup) ?? scopeRuns[0]!
+  const sweepOf = new Map<string, number>()
+  sweepGroups.forEach((group, index) => {
+    for (const run of group) sweepOf.set(run.id, index)
+  })
+  const runCreatedAt = new Map(scopeRuns.map((run) => [run.id, run.createdAt]))
+
+  // Same class rule as the sources read: a published v2 plan classifies by
+  // each run's frozen assignments; otherwise the brand classifier reads the
+  // query text.
+  const splitByClass = queryClass !== 'all'
+  const planClassified = splitByClass && activeMeasurementPlan(app.db, project.id)?.plan.schemaVersion === 2
+  const classifyQueryText = splitByClass && !planClassified ? projectQueryClassifier(project) : null
+  if (splitByClass && !planClassified && !classifyQueryText) {
+    throw validationError(`Query class "${queryClass}" needs a brand name or alias on this project. Add one, or omit queryClass.`)
+  }
+  const planClasses = planClassified ? planQueryClassesByRun(app.db, project.id, scopeRuns) : null
+
+  const snapshots = app.db
+    .select({
+      id: querySnapshots.id,
+      runId: querySnapshots.runId,
+      query: queries.query,
+      queryText: querySnapshots.queryText,
+      provider: querySnapshots.provider,
+      citationState: querySnapshots.citationState,
+      retrievalStatus: querySnapshots.retrievalStatus,
+      citedDomains: querySnapshots.citedDomains,
+      citedUrls: querySnapshots.citedUrls,
+      measurementExecutionId: querySnapshots.measurementExecutionId,
+      answerText: querySnapshots.answerText,
+      captureStatus: querySnapshots.captureStatus,
+      answerMentioned: querySnapshots.answerMentioned,
+      mentionIdentity: querySnapshots.mentionIdentity,
+    })
+    .from(querySnapshots)
+    .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
+    .where(inArray(querySnapshots.runId, scopeRuns.map((run) => run.id)))
+    .all()
+
+  const mentionOf = snapshotMentionObserver(project)
+  const answers: CitedPagesAnswer[] = []
+  let answerTotal = 0
+  let unclassifiedAnswers = 0
+  let answersPagesNotCaptured = 0
+  let answersPagesIncomplete = 0
+  const sweepsWithPages = new Set<number>()
+
+  for (const snap of snapshots) {
+    if (provider !== null && snap.provider !== provider) continue
+    const queryText = snap.query ?? snap.queryText ?? ''
+    if (splitByClass) {
+      const classes = planClasses
+        ? snap.measurementExecutionId ? planClasses.get(snap.runId)?.get(snap.measurementExecutionId) : undefined
+        : queryText.trim() ? new Set([classifyQueryText!(queryText)]) : undefined
+      if (!classes || classes.size === 0) {
+        unclassifiedAnswers += 1
+        continue
+      }
+      if (!classes.has(queryClass)) continue
+    }
+    if (!isCitationStateMeasured(readCitationState(snap))) continue
+    // Stored before page capture existed: which pages it cited is unknown,
+    // which is not the same as citing none. Counting it would make the
+    // first sweep with captured pages read as all new.
+    if (snap.captureStatus === null) {
+      answersPagesNotCaptured += 1
+      continue
+    }
+    if (snap.captureStatus !== 'complete') answersPagesIncomplete += 1
+    answerTotal += 1
+    sweepsWithPages.add(sweepOf.get(snap.runId)!)
+
+    const pages = new Map<string, string[]>()
+    for (const raw of snap.citedUrls ?? []) {
+      if (typeof raw !== 'string') continue
+      const url = canonicalCitedUrl(raw)
+      if (!url || isProviderInfraDomain(url)) continue
+      const cited = pages.get(url)
+      if (cited) cited.push(raw)
+      else pages.set(url, [raw])
+    }
+    if (pages.size === 0) continue
+    answers.push({ id: snap.id, runId: snap.runId, provider: snap.provider, query: queryText, mentioned: mentionOf(snap), pages })
+  }
+
+  // Oldest first, ties by id, so first and last are stable.
+  const runOrder = (a: string, b: string) => {
+    const at = runCreatedAt.get(a)!
+    const bt = runCreatedAt.get(b)!
+    return at < bt ? -1 : at > bt ? 1 : a < b ? -1 : a > b ? 1 : 0
+  }
+  // Something to be new against: a sweep older than the latest that captured pages.
+  const earlierSweepWithPages = [...sweepsWithPages].some((sweep) => sweep > 0)
+
+  return {
+    latestRun: { id: latestRepresentative.id, createdAt: latestRepresentative.createdAt },
+    runCount: sweepGroups.length,
+    answerTotal,
+    sweepsWithPages: sweepsWithPages.size,
+    answersPagesNotCaptured,
+    answersPagesIncomplete,
+    unclassifiedAnswers,
+    answers,
+    timeline: (runIds) => {
+      const ordered = [...runIds].sort(runOrder)
+      const firstRunId = ordered[0]!
+      const lastRunId = ordered[ordered.length - 1]!
+      const sweeps = new Set(ordered.map((id) => sweepOf.get(id)!))
+      const citedInLatest = sweeps.has(0)
+      return {
+        sweeps: sweeps.size,
+        firstSeenAt: runCreatedAt.get(firstRunId)!,
+        firstRunId,
+        lastSeenAt: runCreatedAt.get(lastRunId)!,
+        lastRunId,
+        newInLatest: citedInLatest && sweeps.size === 1 && earlierSweepWithPages,
+        citedInLatest,
+      }
+    },
+  }
+}
+
+/** Counts by key, written as a record with the keys in text order. */
+export function sortedCountRecord(counts: ReadonlyMap<string, number>): Record<string, number> {
+  return Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+}
+
+/** Queries with their answer counts, most answers first, ties by text. */
+export function rankedQueryCounts(counts: ReadonlyMap<string, number>): Array<{ query: string; answers: number }> {
+  return [...counts]
+    .map(([text, answers]) => ({ query: text, answers }))
+    .sort((a, b) => b.answers - a.answers || (a.query < b.query ? -1 : a.query > b.query ? 1 : 0))
+}
+
+interface TimelineSortable {
+  url: string
+  answers: number
+  firstSeenAt: string
+  lastSeenAt: string
+}
+
+/** `answers`: most citing answers first, then most recently cited. `newest`: most recent first citation first. Ties by link. */
+export function sortCitedPageEntries<T extends TimelineSortable>(entries: T[], sort: CitationUrlSort): T[] {
+  const byUrlText = (a: T, b: T) => (a.url < b.url ? -1 : a.url > b.url ? 1 : 0)
+  return entries.sort(sort === 'newest'
+    ? (a, b) => (a.firstSeenAt < b.firstSeenAt ? 1 : a.firstSeenAt > b.firstSeenAt ? -1 : 0) || b.answers - a.answers || byUrlText(a, b)
+    : (a, b) => b.answers - a.answers || (a.lastSeenAt < b.lastSeenAt ? 1 : a.lastSeenAt > b.lastSeenAt ? -1 : 0) || byUrlText(a, b))
+}

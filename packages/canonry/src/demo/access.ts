@@ -41,6 +41,7 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/bing/inspections',
   '/api/v1/projects/:name/bing/performance',
   '/api/v1/projects/:name/bing/status',
+  '/api/v1/projects/:name/citations/social',
   '/api/v1/projects/:name/citations/urls',
   '/api/v1/projects/:name/citations/visibility',
   '/api/v1/projects/:name/competitors',
@@ -133,6 +134,7 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/schedule',
   '/api/v1/projects/:name/schedules',
   '/api/v1/projects/:name/search',
+  '/api/v1/projects/:name/source-owners',
   // Stored SEO evidence only. Refresh intents, sync, cancellation, and operator reads stay closed.
   '/api/v1/projects/:name/seo/context',
   '/api/v1/projects/:name/seo/status',

@@ -26,6 +26,24 @@ export function citedUrlHost(value: string): string | null {
   return host.replace(/^(?:www|m|old)\./, '') || null
 }
 
+const YOUTUBE_VIDEO_HOSTS: ReadonlySet<string> = new Set(['youtube.com', 'music.youtube.com', 'youtube-nocookie.com'])
+
+/**
+ * The video a YouTube link names, or null when it names none. `host` is
+ * lowercase without `www.` or `m.`, `path` has no trailing slash. Covers
+ * `watch?v=`, `youtu.be/<id>`, `/shorts/<id>`, `/embed/<id>`, `/live/<id>` and
+ * `/v/<id>`. An id is 11 characters; `/embed/videoseries` is a playlist player.
+ */
+export function youtubeVideoId(host: string, path: string, params: URLSearchParams): string | null {
+  let id: string | null = null
+  if (host === 'youtu.be') {
+    id = path.split('/')[1] ?? null
+  } else if (YOUTUBE_VIDEO_HOSTS.has(host)) {
+    id = path === '/watch' ? params.get('v') : /^\/(?:shorts|embed|live|v)\/([^/]+)$/.exec(path)?.[1] ?? null
+  }
+  return id !== null && id !== 'videoseries' && /^[\w-]{11}$/.test(id) ? id : null
+}
+
 /**
  * One cited page, as the cited-URL read groups it. Two links to the same page
  * written differently count as one URL:
@@ -35,7 +53,10 @@ export function citedUrlHost(value: string): string | null {
  *   parameters (`gclid`, `srsltid`, `share_id`, ...) are dropped, while every
  *   other parameter is kept, because some pages are named by one (YouTube's `?v=`);
  * - a Reddit thread keeps only `/r/<sub>/comments/<id>`, lowercased, because
- *   engines cite the same thread with and without its title slug.
+ *   engines cite the same thread with and without its title slug;
+ * - a YouTube video becomes `youtube.com/watch?v=<id>`, whether the link is a
+ *   watch page with extra parameters, a `youtu.be` link, a Short, an embed or
+ *   a live link (see `youtubeVideoId`).
  * Returns null for a value that is not an http(s) URL.
  */
 export function canonicalCitedUrl(value: string): string | null {
@@ -52,6 +73,8 @@ export function canonicalCitedUrl(value: string): string | null {
   if ((host === 'reddit.com' || host.endsWith('.reddit.com')) && reddit) {
     path = `/r/${reddit[1]!.toLowerCase()}/comments/${reddit[2]!.toLowerCase()}`
   }
+  const video = youtubeVideoId(host, path, url.searchParams)
+  if (video) return `https://youtube.com/watch?v=${video}`
   const params = [...url.searchParams.entries()]
     .filter(([key]) => !/^utm_/i.test(key) && !CITED_URL_TRACKING_KEYS.has(key.toLowerCase()))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))

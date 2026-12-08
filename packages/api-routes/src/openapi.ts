@@ -7858,6 +7858,119 @@ const routeCatalog: OpenApiOperation[] = [
       404: errorResponse('Project not found.'),
     },
   },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/citations/social',
+    summary: 'Cited social posts, one row per thread, video or post, with who owns each',
+    description:
+      'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and the other platforms in the shared platform list), one row per link across the sweeps in scope. The run selection, capture rules and counts match the cited pages read (`/citations/urls`). A YouTube video is one row however it was linked (watch page, youtu.be, Shorts, embed). Each row carries its platform and kind, a title (`titleSource` says where it came from), the community (a subreddit) or account (a channel or handle), and `owner`: `own`, `competitor` (with `ownerCompetitor`), `other` (the link names its community or account and no source owner covers it) or `unknown` (nothing on record says whose it is). Owners come from the project\'s source owners (`/source-owners`). A YouTube video\'s channel is in no stored answer, so it reads `unknown` until the lookup (`POST /citations/social/lookup`) stores it; `lookupPending` counts those videos and `ownerUnknown` every unplaced row, both before the `owner` filter. `byPlatform`, `byOwner` and `groups` roll the matching rows up, counting an answer once per entry, against `answerTotal`.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'window', in: 'query', description: 'Sweeps in scope: 7d, 30d, 90d or all (default).', schema: { type: 'string', enum: ['7d', '30d', '90d', 'all'] } },
+      { name: 'platform', in: 'query', description: 'Comma-separated platforms, e.g. youtube,reddit.', schema: stringSchema },
+      { name: 'owner', in: 'query', description: 'Comma-separated owners: own, competitor, other, unknown.', schema: stringSchema },
+      { name: 'competitor', in: 'query', description: 'Only rows owned by this tracked competitor\'s domain. Implies owner=competitor.', schema: stringSchema },
+      { name: 'provider', in: 'query', description: 'Only answers from this engine, e.g. gemini or openai.', schema: stringSchema },
+      { name: 'queryClass', in: 'query', description: 'all (default), branded or non-brand, classified as the sources read does.', schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] } },
+      { name: 'newInLatest', in: 'query', description: 'true keeps only rows the latest sweep cited and no earlier sweep in scope did.', schema: { type: 'string', enum: ['true', 'false'] } },
+      { name: 'sort', in: 'query', description: 'answers (default): most citing answers first. newest: most recent first citation first.', schema: { type: 'string', enum: ['answers', 'newest'] } },
+      { name: 'limit', in: 'query', description: 'Rows per response, 1 to 1000 (default 100).', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous response\'s nextCursor; repeat the same filters.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Cited social posts returned.', 'CitedSocialResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/citations/social/lookup',
+    summary: 'Look up the title and channel of cited YouTube videos',
+    description:
+      'Stores the title and channel of cited YouTube videos that have no record yet, so the cited social read can say who owns them. Makes one request per video to YouTube\'s public oEmbed endpoint (no key), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding turned off) is stored as unavailable and not asked again; a failed request stores nothing and is asked again next time. A call stops early once every request in a group of four fails or after a minute, so `attempted` can be below `limit`. Returns the counts and how many videos remain.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            properties: {
+              limit: { type: 'integer', minimum: 1, maximum: 200 },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Lookup finished.', 'CitedSocialLookupResponse'),
+      400: errorResponse('Invalid request body.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'List the project\'s source owners',
+    description:
+      'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a `pattern` (a lowercase link on a social platform with no scheme, such as `youtube.com/@northwind` or `reddit.com/r/northwind`) assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. The cited social read uses them to set each row\'s `owner`.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Source owners returned.', 'SourceOwnersResponse'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'Set who owns a cited social channel, community, profile or post',
+    description:
+      'Assigns one pattern to the project\'s own brand (`owner: own`) or to a tracked competitor (`owner: competitor` with `competitor`, the competitor\'s domain). The pattern may be pasted as a link: the scheme, `www.`, tracking parameters and a trailing slash are dropped. Idempotent: setting the same pattern again replaces its owner. Only links on a social platform are accepted (a site\'s own domain already belongs to the project or to a competitor), and a whole platform (`youtube.com`) is refused: name the channel, community or profile. Reads apply the change at once; no stored answer is rewritten.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['pattern', 'owner'],
+            properties: {
+              pattern: stringSchema,
+              owner: { type: 'string', enum: ['own', 'competitor'] },
+              competitor: stringSchema,
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Source owner saved.', 'SourceOwnerDto'),
+      400: errorResponse('Invalid request body.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'Remove a source owner',
+    description:
+      'Removes the source owner for one pattern. Rows it covered read as `other` or `unknown` again, or take the owner of a shorter pattern that still covers them. 404 when the project has no source owner for that pattern.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'pattern', in: 'query', required: true, description: 'The pattern to remove, as listed or as a link.', schema: stringSchema },
+    ],
+    responses: {
+      204: { description: 'Source owner removed.' },
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project or source owner not found.'),
+    },
+  },
 
   // Content opportunity engine
   {

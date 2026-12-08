@@ -151,6 +151,21 @@ response is 204; CLI and MCP acknowledge it with `{ targetRef, restored: true }`
 Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `canonry_content_dismiss` and `canonry_content_restore` (write).
 
+### Cited social posts and source owners
+
+`citations social` reads `/projects/:name/citations/social` through the SDK:
+JSON preserves the full response, JSONL streams one post per line with the
+project and latest run id, and text prints the roll-ups before the rows.
+`citations social-lookup` posts to `/citations/social/lookup`, which sends one
+request per cited YouTube video to YouTube's public oEmbed endpoint; it is a
+write and never runs as part of another command. `source-owners list`,
+`source-owners set` and `source-owners remove` use the public source-owner
+client methods. Set and remove require write scope. Remove's API response is
+204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
+equivalents live in monitoring: `canonry_citation_social` and
+`canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
+`canonry_source_owner_set` and `canonry_source_owner_remove` (write).
+
 ### Stored run history
 
 `run preview <project>` and MCP `canonry_run_preview` read the stored-only `/projects/:name/run-preview`. They describe the default full manual sweep, not scoped, forced, or all-location overrides. Preserve both planned answer slots and currently runnable requests, each class's own assignment count, published revision, and account holds. The read never reserves work or grants launch authority.

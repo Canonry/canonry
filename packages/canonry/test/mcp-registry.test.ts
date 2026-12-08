@@ -95,6 +95,11 @@ const expectedToolNames = [
   'canonry_health_history',
   'canonry_citations_visibility',
   'canonry_citation_urls',
+  'canonry_citation_social',
+  'canonry_citation_social_lookup',
+  'canonry_source_owners_list',
+  'canonry_source_owner_set',
+  'canonry_source_owner_remove',
   'canonry_visibility_stats',
   'canonry_visibility_compare',
   'canonry_content_targets',
@@ -909,7 +914,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(257)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(259)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -980,7 +985,7 @@ describe('MCP tool registry', () => {
       counts.set(tool.tier, (counts.get(tool.tier) ?? 0) + 1)
     }
     // 66 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
-    expect(counts.get('monitoring')).toBe(84)
+    expect(counts.get('monitoring')).toBe(89)
     expect(counts.get('setup')).toBe(76)
     expect(counts.get('gsc')).toBe(15)
     expect(counts.get('ga')).toBe(17)

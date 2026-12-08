@@ -36,6 +36,19 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.141.0',
+    // Every reader can ask which social posts get cited; naming an owner needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Cited social posts and who owns them',
+      text: 'Ask your agent which Reddit threads, YouTube videos and other social posts AI answers cite, with the title, community or channel behind each one.',
+      bullets: [
+        'A video or thread counts once however it was linked, with the queries and engines that cite it.',
+        ...(canWrite ? ['Mark a channel, community or profile as yours or a competitor\'s to see whose posts get cited.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry citations social <project>' } : {}),
+    }],
+  },
+  {
     version: '7.140.0',
     highlights: ({ whatsNewOnly, canWrite }) => [{
       title: 'Webflow SEO and page changes',

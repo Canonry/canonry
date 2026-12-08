@@ -377,6 +377,14 @@ cnry citations visibility <project>            # two-glyph [citation][mention] c
 cnry citations urls <project> --category forum,social,video --format json   # every cited thread/post, one row per page: answers, how many mention the brand, engines, queries, first and last sweep
 cnry citations urls <project> --category forum,social,video --new-in-latest   # only pages the latest sweep cited for the first time (window all by default)
 cnry citations urls <project> --domain reddit.com --sort newest --limit 50    # one site, most recent first citation first; follow nextCursor for more
+cnry citations social <project> --format json                    # cited social posts, one row per thread, video or post: title, community or channel, owner (own, competitor, other, unknown), answers, engines, queries
+cnry citations social <project> --platform youtube --owner own   # only this project's own cited videos; `ownerUnknown` and `lookupPending` say what is not assigned yet
+cnry citations social <project> --competitor summitgear.example --new-in-latest   # one tracked competitor's posts the latest sweep cited for the first time
+cnry citations social-lookup <project> --limit 50                # store title and channel for cited YouTube videos: one request to YouTube per video, most cited first; no provider spend
+cnry source-owners set <project> youtube.com/@northwind --owner own                                    # this channel is the project's own
+cnry source-owners set <project> reddit.com/r/summitgear --owner competitor --competitor summitgear.example   # a tracked competitor's community
+cnry source-owners list <project> --format json                  # who owns which channel, community, profile or page
+cnry source-owners remove <project> youtube.com/@northwind       # rows it covered read as other or unknown again
 cnry evidence <project>                        # latest citation per query (✓ cited / ✗ not-cited / · not measured) + Cited: X / Y
 cnry evidence <project> --format json          # JSON output: each query's runs with citation and mention state
 cnry history <project>                         # audit trail
