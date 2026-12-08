@@ -3087,6 +3087,21 @@
   }
 
   .query-tracking-workspace { container-type: inline-size; }
+  /* Tracked queries under their topics: a heading row opens each group. */
+  .tracking-topic-heading > th {
+    @apply border-y border-default bg-surface-subtle py-2 text-left normal-case;
+  }
+  .tracking-topic-heading-row { @apply flex flex-wrap items-center gap-x-3 gap-y-1; }
+  /* A group heading spans the whole table, which can be wider than a phone:
+     its words and buttons stay in view and wrap there instead. */
+  .tracking-topic-sticky { position: sticky; left: 0.75rem; max-width: calc(100cqi - 1.5rem); }
+  .tracking-topic-form { @apply mt-3 flex flex-wrap items-end gap-2; }
+  .tracking-topic-name-field { @apply block min-w-56 flex-1 sm:max-w-sm; }
+  .topic-field {
+    @apply h-8 min-w-0 rounded-md border border-default bg-surface px-2.5 text-label-14 text-strong transition-colors;
+    @apply hover:border-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500;
+    @apply pointer-coarse:min-h-11;
+  }
   .tracking-query-cell { min-width: 18rem; }
   /* Short labels and badges take only their own width, leaving the rest to the query. */
   .tracking-fit-cell { width: 1px; white-space: nowrap; }
