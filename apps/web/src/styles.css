@@ -1306,6 +1306,129 @@
     @apply flex items-baseline justify-end gap-2.5 tabular-nums;
   }
 
+  /* "By topic": one tbody per topic, with its engines under it once opened.
+     Each figure stacks its rate over its base, so every row reads the same.
+     The filter and both controls share one line on a desktop card. */
+  .topic-table-controls {
+    @apply flex flex-wrap items-center gap-2;
+  }
+
+  .topic-filter-control {
+    @apply w-full sm:w-40;
+  }
+
+  .topic-comparison th,
+  .topic-comparison td {
+    @apply align-top;
+  }
+
+  /* A fixed table takes its widths from the header row: the figures get the
+     room their bases need. */
+  .topic-comparison thead th {
+    @apply w-[30%];
+  }
+
+  .topic-comparison thead th:first-child {
+    @apply w-2/5;
+  }
+
+  .topic-comparison tbody + tbody {
+    @apply border-t border-default;
+  }
+
+  .topic-comparison tbody tr + tr {
+    @apply border-t-0;
+  }
+
+  .topic-figure {
+    @apply flex flex-col items-end tabular-nums;
+  }
+
+  .topic-row-toggle {
+    @apply inline-flex max-w-full items-start gap-1.5 rounded-sm text-left;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/50;
+  }
+
+  .topic-row-chevron {
+    @apply mt-0.5 shrink-0 text-secondary transition-transform motion-reduce:transition-none;
+  }
+
+  .topic-row-toggle[aria-expanded='true'] .topic-row-chevron {
+    @apply rotate-90;
+  }
+
+  .topic-row-meta {
+    @apply mt-0.5 block pl-5 text-label-13 text-secondary;
+  }
+
+  .topic-comparison .topic-engine-row th,
+  .topic-comparison .topic-engine-row td {
+    @apply py-1.5;
+  }
+
+  .topic-comparison .topic-engine-row th,
+  .topic-comparison .topic-engine-row td.topic-engine-note {
+    @apply pl-5;
+  }
+
+  .topic-comparison .topic-engine-row:last-child th,
+  .topic-comparison .topic-engine-row:last-child td {
+    @apply pb-3;
+  }
+
+  .topic-engine-note {
+    @apply text-left text-copy-13 text-secondary;
+  }
+
+  /* By topic on a phone: each topic, or engine, takes its own line and its two
+     figures sit in equal columns under the headers, so a base never wraps
+     word by word in a quarter-width column. */
+  @media (max-width: 639px) {
+    .topic-comparison,
+    .topic-comparison > thead,
+    .topic-comparison > tbody {
+      @apply block;
+    }
+
+    .topic-comparison tr {
+      @apply grid grid-cols-2 gap-x-3;
+    }
+
+    .topic-comparison.engine-comparison th,
+    .topic-comparison.engine-comparison td {
+      @apply w-auto pl-0 text-left;
+    }
+
+    .topic-comparison thead th:first-child {
+      @apply sr-only;
+    }
+
+    .topic-comparison.engine-comparison tbody th {
+      @apply col-span-full pb-1;
+    }
+
+    .topic-comparison .topic-engine-row:last-child th {
+      @apply pb-1;
+    }
+
+    .topic-comparison.engine-comparison tbody td {
+      @apply pt-0;
+    }
+
+    .topic-comparison .topic-engine-row td.topic-engine-note {
+      @apply col-span-full pt-1.5;
+    }
+
+    .topic-comparison .topic-engine-row th,
+    .topic-comparison .topic-engine-row td {
+      @apply pl-5;
+    }
+
+    .topic-comparison .topic-figure {
+      @apply items-start;
+    }
+  }
+
   /* A real space separates the figure for screen readers; the margin tops it
      up to the design's gap. */
   .av-of {

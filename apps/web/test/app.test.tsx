@@ -278,7 +278,7 @@ test('project route renders a concise visibility summary with progressive detail
   const doc = new DOMParser().parseFromString(html, 'text/html')
   expect(doc.getElementById('overview-brief-title')).toBeNull()
   expect([...doc.querySelectorAll('.av-card-title')].map(title => title.textContent)).toEqual([
-    'AI answers over time', 'Where competitors are winning', 'By engine', 'Past checks', 'Competitors over time',
+    'AI answers over time', 'Where competitors are winning', 'By engine', 'By topic', 'Past checks', 'Competitors over time',
   ])
   // The competitive card keeps its own section head, after the trend and before the query table.
   const trend = html.indexOf('class="av-card-title">AI answers over time<')

@@ -272,6 +272,9 @@ test('a completed embed keeps competitor comparison optional and reads engine co
   expect(disallowed).toEqual([])
   expect(Array.from(observed).some(path => path.includes('/analytics/gaps'))).toBe(false)
   expect(Array.from(observed).some(path => path.includes('/citations/visibility'))).toBe(false)
+  // No topic UI in an embed, so no topic read either.
+  expect(screen.queryByRole('heading', { name: 'By topic' })).toBeNull()
+  expect(Array.from(observed).some(path => path.includes('/visibility-stats') || path.includes('/topics'))).toBe(false)
   expect(observedMethods.every(request => request.method === 'GET')).toBe(true)
 })
 
