@@ -116,14 +116,15 @@ Tool surface:
 
 - **Canonry state** (`src/agent/tools.ts` → `mcp-to-agent-tool.ts`) — every
   tool from `src/mcp/tool-registry.ts` minus the `AERO_EXCLUDED_MCP_TOOLS`
-  set and connection-only tools, adapted into pi-agent-core `AgentTool`s. When the install manages
+  set, connection-only tools, and Webflow toolkit operations that call providers or write state.
+  Both operator and viewer Aero can read stored Webflow snapshots and changes. When the install manages
   answer-visibility sweeps (`SessionRegistry` `managedSweeps`, set by
   `server.ts`), every scope and profile also withholds
   `AERO_MANAGED_SWEEP_MCP_TOOLS` (run trigger and fill, schedule set and
   delete, apply config), and `canonry_run_cancel` refuses sweeps. The adapter strips the
   top-level `project` property from each tool's JSON schema and injects
   `ctx.projectName` at call time, so the LLM never sees raw project ids and
-  cannot target the wrong project. Result: **adding a new tool to the MCP
+  cannot target the wrong project. Result: **adding an eligible tool to the MCP
   registry automatically makes it available to Aero — no second
   registration**. Tool intent surfaces via `tool_execution_start` events.
 - **Skill docs** (`src/agent/skill-tools.ts`) — 2 tools (`list_skill_docs`,

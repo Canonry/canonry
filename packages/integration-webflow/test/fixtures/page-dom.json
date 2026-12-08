@@ -1,0 +1,67 @@
+{
+  "pageId": "000000000000000000000013",
+  "branchId": null,
+  "nodes": [
+    {
+      "id": "000000000000000000000110",
+      "type": "component-instance",
+      "componentId": "000000000000000000000111",
+      "propertyOverrides": [
+        {
+          "propertyId": "000000000000000000000112",
+          "type": "Plain Text",
+          "label": "Sample text",
+          "text": {
+            "html": null,
+            "text": "Sample text"
+          }
+        }
+      ]
+    },
+    {
+      "id": "000000000000000000000115",
+      "type": "image",
+      "image": {
+        "alt": "Sample alt",
+        "assetId": "000000000000000000000116"
+      },
+      "attributes": {}
+    },
+    {
+      "id": "000000000000000000000117",
+      "type": "text",
+      "text": {
+        "html": "<h2><span>Sample text</span>Sample text</h2>",
+        "text": "Sample text"
+      },
+      "attributes": {
+        "animation-element": "Sample text"
+      }
+    },
+    {
+      "id": "000000000000000000000120",
+      "type": "html-embed",
+      "html": "<svg>Sample text<path>Sample text</svg>",
+      "attributes": {}
+    },
+    {
+      "id": "000000000000000000000198",
+      "type": "text-input",
+      "placeholder": "Sample text",
+      "attributes": {}
+    },
+    {
+      "id": "000000000000000000000199",
+      "type": "submit-button",
+      "waitingText": "Sample text",
+      "value": "Sample text",
+      "attributes": {}
+    }
+  ],
+  "pagination": {
+    "limit": 100,
+    "offset": 0,
+    "total": 88
+  },
+  "lastUpdated": "2026-06-10T16:31:58.351Z"
+}

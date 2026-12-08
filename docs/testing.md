@@ -304,6 +304,34 @@ canonry citations visibility test               # view mention and citation resu
 
 ## End-to-End Verification
 
+### Webflow
+
+Run `pnpm build:cli`. Supply `WEBFLOW_TEST_SITE_ID` and `WEBFLOW_TEST_TOKEN` from the environment for a dedicated disposable site. Then run:
+
+```bash
+WEBFLOW_SMOKE_PHASE=reads node --import tsx scripts/smoke-webflow.mjs
+```
+
+For a clean package check, build the CLI, pack `packages/canonry` and install that tarball in a fresh npm directory. Set `WEBFLOW_SMOKE_PACKAGE_ROOT` to the absolute path of the installed `node_modules/@canonry/canonry` directory. Use only your own verified package. This runs the CLI, server and stdio MCP adapter from the installed build.
+
+Each phase runs in a temporary home and database with separate keys. The server starts under a base path. The harness checks Simple and Advanced projects, CLI JSON, API, hosted MCP, stdio MCP, denied keys and credential removal. Choose one phase per run.
+
+| Phase | Fixture and inputs |
+| --- | --- |
+| `reads` (default) | Use a read-only site token, homepage, published CMS item, draft revision and asset. Keep the site stable over the two Simple snapshots. To check a localized CMS article, set `WEBFLOW_TEST_LOCALIZED_ARTICLE_URL` and `WEBFLOW_TEST_LOCALIZED_SITE_LOCALE_ID`. If the fixture has a known SEO issue that cites evidence, also set `WEBFLOW_TEST_SEO_FINDING_CODE`. |
+| `draft` | Set `WEBFLOW_TEST_COLLECTION`, `WEBFLOW_TEST_STAGING_SHORT_NAME` and `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1`. The site must have no custom domains. An optional `WEBFLOW_TEST_PUBLISHED_ITEM_ID` checks that changing a staged title leaves its live version unchanged, then restores the original staged title. |
+| `metadata` | Set `WEBFLOW_META_SMOKE_ALLOW_WRITE` to the exact disposable site ID, `WEBFLOW_META_SMOKE_SHORT_NAME` to its short name, and `WEBFLOW_META_SMOKE_PAGE_IDS` to two comma-separated page IDs. The harness restores the original fields. |
+| `assets` | Set the collection and staging short name, and set `WEBFLOW_TEST_ALLOW_ASSET_WRITES` to the exact site ID. To verify two placements, also set `WEBFLOW_TEST_ALLOW_DRAFT_WRITES=1` and the distinct `WEBFLOW_TEST_ASSET_COVER_FIELD` and `WEBFLOW_TEST_ASSET_DECORATIVE_FIELD` Image slugs. |
+| `schema` | Set the collection and staging short name, `WEBFLOW_SCHEMA_SMOKE=missing` or `matched`, and `WEBFLOW_TEST_ALLOW_SCHEMA_WRITES` to the exact disposable site ID. The phase creates and publishes its own item, checks graph evidence, and unpublishes it in cleanup. |
+| `release` | Set the collection and staging short name, `WEBFLOW_TEST_RELEASE=1`, `WEBFLOW_TEST_STAGING_HOST` to the site's `.webflow.io` host, and `WEBFLOW_TEST_DESIGNER_PAGE_ID` to a published static page with a pending Designer edit. Set the distinct `WEBFLOW_TEST_DESIGNER_PENDING_TITLE` and `WEBFLOW_TEST_DESIGNER_PUBLIC_TITLE`. |
+| `controlled-diff` | Use the release inputs. The same two item-only publications produce the two snapshots, with no extra remote writes. The harness unpublishes the disposable item and verifies the exact diff offline. |
+
+For mutation phases, use a disposable collection with a Rich Text body and a Plain Text reference field. Set `WEBFLOW_TEST_ALLOW_FIELD_CREATION=1` only when you intend to exercise creation of a missing reference field. For publication, bind Name to the public title and H1, and Post Body to Rich Text. For the dedicated `/instructions` page, `WEBFLOW_TEST_TEMP_TITLE=1` can provide the pending Designer edit and restore the SEO and Open Graph metadata afterward. It requires `pages:write`.
+
+Offline replay denies external DNS and socket access. The controlled check compares old and new text by evidence ID across all four transports, checks project isolation, and verifies query dates and incoming links using synthetic stored fixtures. Missing integrations remain unavailable. It starts no Google or crawl jobs. The release tests leave a staged item but never publish the site. Record only redacted receipts, fixture coverage and known gaps in the PR.
+
+### General verification
+
 1. `canonry init` creates `~/.canonry/` with SQLite DB and auto-generated API key
 2. `canonry serve` starts server, dashboard loads
 3. `canonry project create`, `query add`, and `run` produce results from the selected providers

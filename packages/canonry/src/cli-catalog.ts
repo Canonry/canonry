@@ -113,6 +113,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Integrations",
     "summary": "Bing Webmaster Tools"
   },
+  "webflow": {
+    section: "Integrations",
+    summary: "Connect a Webflow site and inspect pages, collections, items, assets and published URLs",
+  },
   "wordpress": {
     "section": "Integrations",
     "summary": "WordPress REST API"

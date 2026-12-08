@@ -61,6 +61,9 @@ Shared DTOs, enums, Zod schemas, error codes, config validation, and **generic u
 | `src/sentiment-read.ts` | Tolerant readers for every sentiment response (settings, summary, evidence, comparison, preview, job, jobs), used by the CLI `ApiClient` and as the MCP output schemas; counts keep outcomes a newer server adds. The DTOs in `sentiment.ts` stay strict on the server. |
 | `src/index.ts` | Barrel re-export of all modules |
 
+`src/csv.ts` parses strict CSV records for metadata and measurement imports.
+Callers supply their own error factory and validate their own headers and fields.
+
 ## Patterns
 
 `ui-telemetry.ts` includes `ui.page_time`: a random visit UUID, cumulative integer
@@ -293,3 +296,9 @@ UTC day 3 unless the caller supplies one explicit month.
 ### Stored Agent Readiness issue feed
 
 `technical-aeo.ts` exports `siteCrawlIssueEvidenceSchema` for nullable persisted cross-page evidence and the `siteAuditIssuesResponseSchema` / `siteAuditIssuePagesResponseSchema` bounded read DTOs. Null evidence differs from a measured empty list. The shared strict query schema accepts optional runId/cursor and integer limit 1–100; only HTTP/CLI normalize numeric text. Group disposition is a prioritization hint; severity is retained only for independent critical defects. Recommendation scope distinguishes whole-factor guidance from a defect's own guidance. Responses preserve run/date/attempt, crawl completeness, page/cross-page coverage, omission counts and explicit truncation. The API may return fewer than limit to honor its serialized byte budget; consumers follow nextCursor.
+
+### Webflow structured data
+
+Use `encodeWebflowStructuredData` for the final script-safe JSON-LD value. Validate field limits on the encoded form.
+
+Webflow image contracts and size limits live in `src/webflow-assets.ts`. Reuse the shared signature detector in `src/image-bytes.ts`.

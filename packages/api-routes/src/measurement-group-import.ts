@@ -1,3 +1,4 @@
+import { parseCsvRecords, type CsvRecord } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import {
   MEASUREMENT_GROUP_MEMBERSHIP_CSV_MAX_BYTES,
@@ -82,10 +83,6 @@ export interface ApplyReviewedGroupMembershipResult {
   unchangedMemberships: number
 }
 
-interface CsvRecord {
-  readonly fields: readonly string[]
-  readonly physicalBlank: boolean
-}
 
 interface GroupKeyConflictEvidence {
   readonly source: 'draft-target' | 'draft-group' | 'persisted-segment' | 'retired-segment' | 'proposed-group'
@@ -186,110 +183,6 @@ function csvError(
   throw new MeasurementGroupMembershipImportError(code, message, statusCode, details)
 }
 
-/**
- * A small strict RFC-style parser. A logical CSV record, rather than a physical
- * line, is what later becomes the stable one-based `dataRow` number.
- */
-function parseCsvRecords(value: string): readonly CsvRecord[] {
-  const source = value.charCodeAt(0) === 0xfeff ? value.slice(1) : value
-  if (!source) return []
-
-  const records: CsvRecord[] = []
-  let fields: string[] = []
-  let field = ''
-  let inQuotes = false
-  let closedQuote = false
-  let recordHasInput = false
-  let recordHasStructure = false
-
-  const endRecord = () => {
-    fields.push(field)
-    records.push({
-      fields,
-      physicalBlank: !recordHasStructure && fields.length === 1 && fields[0]!.trim().length === 0,
-    })
-    fields = []
-    field = ''
-    closedQuote = false
-    recordHasInput = false
-    recordHasStructure = false
-  }
-
-  for (let index = 0; index < source.length; index += 1) {
-    const character = source[index]!
-    if (inQuotes) {
-      if (character === '"') {
-        if (source[index + 1] === '"') {
-          field += '"'
-          index += 1
-        } else {
-          inQuotes = false
-          closedQuote = true
-        }
-      } else {
-        field += character
-      }
-      recordHasInput = true
-      continue
-    }
-
-    if (closedQuote) {
-      if (character === ',') {
-        fields.push(field)
-        field = ''
-        closedQuote = false
-        recordHasInput = true
-        continue
-      }
-      if (character === '\n') {
-        endRecord()
-        continue
-      }
-      if (character === '\r' && source[index + 1] === '\n') {
-        index += 1
-        endRecord()
-        continue
-      }
-      csvError('csv-malformed', 'CSV has text after a closing quote before the next delimiter.', 400, { index })
-    }
-
-    if (character === '"') {
-      if (field.length > 0) {
-        csvError('csv-malformed', 'CSV quotes must begin at the start of a field.', 400, { index })
-      }
-      inQuotes = true
-      recordHasInput = true
-      recordHasStructure = true
-      continue
-    }
-    if (character === ',') {
-      fields.push(field)
-      field = ''
-      recordHasInput = true
-      recordHasStructure = true
-      continue
-    }
-    if (character === '\n') {
-      endRecord()
-      continue
-    }
-    if (character === '\r') {
-      if (source[index + 1] !== '\n') {
-        csvError('csv-malformed', 'CSV uses a bare carriage return; use LF or CRLF line endings.', 400, { index })
-      }
-      index += 1
-      endRecord()
-      continue
-    }
-    field += character
-    recordHasInput = true
-  }
-
-  if (inQuotes) csvError('csv-malformed', 'CSV has an unterminated quoted field.')
-  if (recordHasInput || fields.length > 0 || field.length > 0) endRecord()
-  return records.filter(record => !record.physicalBlank)
-}
-
 function parseHeader(records: readonly CsvRecord[]): { readonly indices: ReadonlyMap<string, number>; readonly length: number } {
   const header = records.at(0)
   if (!header) csvError('csv-header-missing', 'CSV must include a property and group header row.')
@@ -324,7 +217,7 @@ export function parseGroupMembershipCsv(csv: string): ParsedGroupMembershipCsv {
       { byteLength, maxBytes: MEASUREMENT_GROUP_MEMBERSHIP_CSV_MAX_BYTES },
     )
   }
-  const records = parseCsvRecords(csv)
+  const records = parseCsvRecords(csv, (message, details) => csvError('csv-malformed', message, 400, details))
   const header = parseHeader(records)
   const dataRecords = records.slice(1)
   if (dataRecords.length > MEASUREMENT_GROUP_MEMBERSHIP_CSV_MAX_DATA_ROWS) {

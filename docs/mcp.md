@@ -16,7 +16,7 @@ New public API/CLI capabilities should get MCP parity by default. If a capabilit
 
 Connected agents start with initialization guidance and `canonry_help`, not a
 skill installation. Call `canonry_help({intent: "status"})`, or use `diagnose`,
-`prospecting`, `measurement`, `integrations`, `reports`, `seo`, `operations`,
+`prospecting`, `measurement`, `integrations`, `reports`, `seo`, `webflow`, `operations`,
 `start`, or a short task description. Use `start` when the user is new or unsure
 what to ask: it routes to the first-run setup read and the `getting-started`
 playbook. The default response is a compact route, not the full catalog:
@@ -54,7 +54,7 @@ When a newer canonry is published, both stdio and hosted MCP tell the agent with
   "scope": "read-only",
   "workflow": "status",
   "next": ["canonry_projects_list", "canonry_project_overview"],
-  "workflows": ["seo", "operations", "status", "diagnose", "prospecting", "measurement", "integrations", "reports", "start"],
+  "workflows": ["seo", "webflow", "operations", "status", "diagnose", "prospecting", "measurement", "integrations", "reports", "start"],
   "approvalBoundary": ["provider reads", "sweeps", "writes"],
   "operationsGuideUrl": "https://github.com/Canonry/canonry/blob/main/docs/agent-operations/v1.md"
 }
@@ -696,6 +696,7 @@ Toolkits (loaded on demand):
 | `google-ads` | connected status, customer discovery, stored conversion-action and effective-goal snapshots, and bounded read-only sync | Discovering Ads customer options or reviewing conversion evidence |
 | `gtm` | account, container, and workspace discovery, sanitized live/draft graphs, and bounded read-only sync | Discovering GTM resource options or reviewing tag-graph evidence |
 | `conversion-tracking` | declared contracts and stored cross-provider integrity assessments with no live provider call | Checking whether stored Google Ads and GTM evidence agrees with a contract |
+| `webflow` | `canonry_webflow_status`, `canonry_webflow_onboard`, `canonry_webflow_pages`, `canonry_webflow_page`, `canonry_webflow_collections`, `canonry_webflow_items`, `canonry_webflow_item`, `canonry_webflow_assets`, `canonry_webflow_inventory`, `canonry_webflow_seo_page`, `canonry_webflow_preview`, `canonry_webflow_schema_check`, `canonry_webflow_page_meta_preview` (live reads), `canonry_webflow_onboard_apply`, `canonry_webflow_create_item`, `canonry_webflow_update_item`, `canonry_webflow_upload_asset`, `canonry_webflow_page_meta_set`, `canonry_webflow_publish_item`, `canonry_webflow_unpublish_item`, `canonry_webflow_disconnect` (writes), `canonry_webflow_sync` (snapshot collection), `canonry_webflow_seo_context` and `canonry_webflow_changes` (stored reads) | Check the saved site and its available domains and locales, onboard a blog collection, review or edit a staged CMS item, or remove the connection. Use the CLI or API to supply credentials. |
 | `traffic` | Complete 7/14/30/90/180-day stored totals and breakdowns (`canonry_traffic_analytics`), referral burst assessment (raw counts, candidate evidence, separate adjusted estimate, coverage limits), list sources, source detail (24h totals + latest run), windowed crawler/AI-referral events, stored AI visitor journeys, Cloud Run / WordPress / Vercel connect, sync, async backfill for Cloud Run/Vercel (replaces hourly rollups in a `--days` window with current classifier output; WordPress requires a retention-aware repair) | Confirming server-log evidence of crawler hits or AI-referral sessions (e.g. GPTBot, ChatGPT-User), reviewing candidate AI-referral bursts before quoting server-side AI referral totals, wiring up / syncing a Cloud Run, WordPress, or Vercel traffic source, or one-shot reclassifying supported historical logs after a classifier change |
 | `agent` | Aero memory list/set/forget, agent clear, agent webhook detach | Reading or writing project-scoped Aero notes, clearing a stuck conversation, removing an agent webhook |
 | `discovery` | **Find queries:** start/inspect ICP discovery sessions, harvest candidate seeds, and optionally promote approved findings into tracking. **Research queries:** start one run with `canonry_research_run_start` or reviewed destinations with `canonry_research_batch_start`. Read results with `canonry_research_runs_list` and `canonry_research_run_get`. Research never adds tracked queries. | Expanding or auditing a project's tracked-query basket, or researching specific queries, models, and locations without changing tracking. |
@@ -722,11 +723,30 @@ Use `--eager` or `CANONRY_MCP_EAGER=1` to register the available stdio catalog a
 
 `--eager` and `--read-only` compose: `canonry-mcp --eager --read-only` registers every read tool eagerly.
 
+### Webflow snapshots
+
+`canonry_webflow_sync` needs `webflow.sync` or full access. It saves public evidence and existing project signals locally. Continue paused syncs with the returned cursor after `retryAt`. Use `canonry_webflow_seo_context` and `canonry_webflow_changes` for stored-only reads. Both require the same project and active connection that collected the evidence.
+
+### Webflow page metadata
+
+Preview static metadata with `canonry_webflow_page_meta_preview`. It reads current settings and public HTML evidence. Both use Canonry’s `webflow.write` grant. Apply explicitly approved rows with `canonry_webflow_page_meta_set` using `webflow.write` and a site token with `pages:write`. A configured read-back can succeed while public HTML still shows the old values. Neither tool publishes.
+
+### Publishing a Webflow item
+
+Use `canonry_webflow_publish_item` and `canonry_webflow_unpublish_item` only after approval and with `webflow.publish` or `*`. The release tool requires the staged preview timestamp and returns distinct API, public delivery, and indexing evidence.
+
+### Webflow image assets
+
+With approval, `canonry_webflow_upload_asset` accepts a filename and base64 JPEG, PNG or WebP bytes. It uses the connected site's asset library and returns downloaded MD5 proof and library alt. Asset upload needs `webflow.write` and Webflow asset read/write scopes. Draft create/update tools accept `images` entries with an editable field `slug`, a site-owned `assetId`, and optional placement `alt`. Empty alt remains distinct from missing alt.
+
 ### Read-only scope and toolkits
 
-`--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. So write tools go, and so do four POST previews (`canonry_apply_config_preview`, `canonry_competitors_change_preview`, `canonry_queries_replace_preview`, `canonry_query_tracking_preview`). They stay in the full catalog, and in the `stored-only` one unless the credential itself is read-only: a catalog built for a read-only credential never lists a tool the read-only gate refuses. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
+`--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. The catalog excludes write tools and protected POST previews. The apply-config, competitor-change, query-replacement, and query-tracking previews remain available in stored-only mode with an authorized credential. The live Webflow page metadata preview requires an authorized full catalog. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
 
-The catalog does not model the gates a route applies on its own. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
+The catalog offers live Webflow GET tools to credentials with `webflow.read-live`,
+`webflow.write` or `*`. Read credentials can use the saved Webflow evidence tools.
+
+Some authorization gates run when a tool is called. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
 
 - Administrator surfaces, which need the `*` key: `canonry_provider_settings_get`, `canonry_bing_sites`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
 - Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_ga_properties`, `canonry_discover_harvest`.
@@ -739,10 +759,9 @@ The `stored-only` catalog for such a key lists five of them: `canonry_provider_s
 ### Read-only API keys (auto-detection)
 
 The same startup probe preserves explicit narrow scopes such as `research.run`
-and filters the catalog to matching capabilities, not general writes. Such a
-key's catalog keeps every read tool, so two kinds of listed tool still answer
-`403`: the four POST previews above, which the server's narrow-credential gate
-refuses, and the tools listed above whose own route asks for a grant the key
+and filters the catalog by grant. Some listed tools still answer `403`:
+the four POST previews above, which the server's narrow-credential gate
+refuses, and the tools listed above whose routes require a grant the key
 lacks (an ads grant passes the five ads paid reads). The query-tracking
 preview's route declares `embed.queries.write`, so an embedded dashboard's
 query key gets past that gate there, and the route's own check then refuses it

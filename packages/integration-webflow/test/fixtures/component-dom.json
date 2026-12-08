@@ -1,0 +1,22 @@
+{
+  "componentId": "000000000000000000000111",
+  "nodes": [
+    {
+      "id": "000000000000000000000105",
+      "type": "component-instance",
+      "componentId": "000000000000000000000106",
+      "propertyOverrides": []
+    },
+    {
+      "id": "000000000000000000000107",
+      "type": "component-instance",
+      "componentId": "000000000000000000000106",
+      "propertyOverrides": []
+    }
+  ],
+  "pagination": {
+    "limit": 100,
+    "offset": 0,
+    "total": 2
+  }
+}

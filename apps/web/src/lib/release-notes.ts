@@ -36,6 +36,18 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.140.0',
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Webflow SEO and page changes',
+      text: 'Ask your agent to compare saved Webflow snapshots and show which pages changed.',
+      bullets: [
+        'Check titles, headings, links and image descriptions against the page visitors saw.',
+        ...(canWrite ? ['With publishing access, preview a draft and publish one approved post while other edits stay staged.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry webflow seo-context <project> --stored-only' } : {}),
+    }],
+  },
+  {
     version: '7.139.0',
     // Every audience gets faster relevance-ranked search across project evidence;
     // write-authorized operators also get Aero note/conversation recall, and

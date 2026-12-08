@@ -5,7 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, emptySeoResults, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, SeoRunStatuses, emptySeoResults, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
@@ -17,8 +17,14 @@ import {
   siteAuditSnapshots,
   siteCrawlSnapshots,
   seoProfiles,
+  seoJobs,
+  seoTasks,
+  gaAcquisitionDaily,
+  gaSearchLandingWindows,
+  gscUrlInspections,
 } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
+import { captureWebflowSeoProjectSignals, captureWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 import { seedSeoEvidence, seoProfileFixture } from './seo-fixture.js'
 
 /**
@@ -188,6 +194,69 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     const { body } = await get<SeoTrends>('/api/v1/projects/probe-excl/seo/trends?profileId=default')
     expect(body.points).toEqual([{ runId: 'real-seo', observedAt, organicKeywords: 33, inTop10: 0, estimatedOrganicTraffic: null, page1: null }])
     expect(body.changes.organicKeywords).toBeNull()
+  })
+
+  it('Webflow signals keep current eligible ranks and ignore probe analytics and inspections', () => {
+    const { db, projectId } = ctx
+    const url = 'https://real-brand.example.com/aeo'
+    const observedAt = '2026-10-10T12:00:00.000Z'
+    const capturedAt = '2026-10-15T12:00:00.000Z'
+    const target = { kind: 'domain', value: 'real-brand.example.com', includeSubdomains: true } as const
+    const capability = SeoCapabilities['ranked-keywords']
+    const profile = { ...seoProfileFixture, targets: [target], capabilities: [capability] }
+    const provenance = { provider: SeoProviders.dataforseo, dataset: 'google-labs', engine: 'google', locationCode: 2840,
+      languageCode: 'en', device: 'unspecified', collectedAt: observedAt, sourceUpdatedAt: null } as const
+    for (const [id, trigger, status, ranks] of [
+      ['real-seo', RunTriggers.manual, SeoRunStatuses.completed, [12, 3]],
+      ['probe-seo', RunTriggers.probe, SeoRunStatuses.completed, [1]],
+      ['failed-seo', RunTriggers.manual, SeoRunStatuses.failed, [2]],
+      ['cancelled-seo', RunTriggers.manual, SeoRunStatuses.completed, [4]],
+    ] as const) {
+      seedSeoEvidence(db, { id, trigger, createdAt: observedAt, finishedAt: observedAt, projectId, profileId: 'default', profile, status,
+        tasks: ranks.map(rankOrganic => ({
+          status: SeoRunStatuses.completed,
+          request: { capability, target, locationCode: 2840, languageCode: 'en', keywords: [], limit: 100, tag: id },
+          results: { ...emptySeoResults(),
+            rankedKeywords: [{ target, keyword: 'best AEO platform', url, rankOrganic, rankAbsolute: rankOrganic + 1,
+              searchVolume: 50, estimatedTraffic: null, cpcUsd: null, keywordDifficulty: null, serpFeatures: [],
+              provenance,
+            }],
+            marketRankings: [{ target, url, marketKey: 'nyc', marketLabel: 'NYC', regionKey: null, regionLabel: null,
+              queryId: null, queryText: 'best AEO platform', queryClass: 'non-brand', searchText: 'best AEO platform',
+              locationLabel: 'New York', searchStatus: 'completed', rankOrganic: rankOrganic + 1, rankAbsolute: rankOrganic + 1,
+              depth: 30, competitors: [], provenance: { ...provenance, dataset: 'google-serp' },
+            }],
+          },
+        })),
+      })
+    }
+    db.update(seoTasks).set({ retryOf: 'real-seo-task-0' }).where(eq(seoTasks.id, 'real-seo-task-1')).run()
+    db.update(seoJobs).set({ status: SeoRunStatuses.cancelled }).where(eq(seoJobs.id, 'cancelled-seo')).run()
+    const day = observedAt.slice(0, 10)
+    for (const [id, trigger] of [['real', RunTriggers.manual], ['probe', RunTriggers.probe]] as const) {
+      for (const [suffix, kind] of [['ga', RunKinds['ga-sync']], ['inspect', RunKinds['inspect-sitemap']]] as const) {
+        db.insert(runs).values({ id: id + suffix, projectId, kind, status: RunStatuses.completed, trigger,
+          createdAt: observedAt, finishedAt: observedAt }).run()
+      }
+      db.insert(gaAcquisitionDaily).values({ id, projectId, date: day, channelGroup: 'Organic Search', source: id, medium: 'organic',
+        hostName: 'real-brand.example.com', landingPage: '/aeo', sessions: id === 'real' ? 4 : 50,
+        syncRunId: id + 'ga', syncedAt: observedAt, createdAt: observedAt }).run()
+      db.insert(gaSearchLandingWindows).values({
+        id, projectId, propertyId: '1234', windowKey: id === 'real' ? '7d' : '28d',
+        periodStart: day, periodEnd: day, syncRunId: id + 'ga', syncedAt: observedAt, createdAt: observedAt,
+      }).run()
+      db.insert(gscUrlInspections).values({ id, projectId, url, syncRunId: id + 'inspect', inspectedAt: observedAt, createdAt: observedAt }).run()
+    }
+
+    const result = captureWebflowSeoSignals(db, { projectId, capturedAt, urls: [url] })[url]!
+    expect(result.rankings.rows).toMatchObject([
+      { grain: 'vendor-estimate', jobId: 'real-seo', taskId: 'real-seo-task-1', result: { url, rankOrganic: 3 } },
+      { grain: 'observed-market-rank', jobId: 'real-seo', taskId: 'real-seo-task-1',
+        result: { url, rankOrganic: 4, marketKey: 'nyc', queryClass: 'non-brand' } },
+    ])
+    expect(result.analytics.sessions).toBe(4)
+    expect(result.search.inspections.map(({ id }) => id)).toEqual(['real'])
+    expect(captureWebflowSeoProjectSignals(db, { projectId, capturedAt }).gaSearchLanding.windows.map(({ id }) => id)).toEqual(['real'])
   })
 
   it('citations/visibility reads the real run, not the newer probe', async () => {
