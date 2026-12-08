@@ -111,6 +111,8 @@ Shows which source categories AI models cite for your queries. Helps identify:
 - Whether competitors dominate specific categories
 - Content format opportunities (FAQ, how-to, comparison pages)
 
+For "what share of answers cite a forum (or a video, or a social post)", read `byCategory` from `cnry sources <project> --format json` or `canonry_analytics_sources`. It counts answers, once per category an answer cites, with `answerShare` over the answers whose sources were checked, overall (`ranked.byCategory`) and per engine (`byProvider.<engine>.byCategory`). Quote it with its `answerTotal`. Scope it with `--query-class non-brand` and `--last-sweeps N`; never pool branded and non-brand answers into one share. The rows overlap (one answer can cite a forum and a video), so do not add them up.
+
 ### Rates by query topic (`visibility-stats --by topic`)
 When the operator has grouped queries into topics (`cnry topics list`), `cnry visibility-stats <project> --by topic` (MCP: `canonry_visibility_stats` with `groupBy: "topic"`) gives one row per topic plus Unassigned, each with per-engine counts. Read it like any other rate:
 - Mention (`mentioned` of `checked`) and citation (`cited` of `citationMeasured`) stay separate, each with its own denominator.

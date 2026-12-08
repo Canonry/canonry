@@ -731,6 +731,10 @@ describe('MCP tool registry', () => {
     const tool = canonryMcpTools.find(candidate => candidate.name === 'canonry_analytics_sources')!
     expect(tool.description).toContain('pass `window` to pool every sweep in it')
     expect(tool.description).toContain('Gemini')
+    // The category mix counts answers, and the legacy breakdown counts pairs: the description keeps them apart.
+    expect(tool.description).toContain('`byCategory`, on `ranked` and on every `byProvider` list, counts answers')
+    expect(tool.description).toContain('`overall[].count` counts answer-domain pairs instead')
+    expect(tool.description).toContain('`lastSweeps` for the newest N sweeps')
     const fixture = await startNativeMcpDispatchFixture()
     try {
       for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'sources-shape')) await fixture.verify(scenario)
@@ -739,7 +743,7 @@ describe('MCP tool registry', () => {
     }
   })
 
-  it('reads the latest sweep for class-scoped sources and landscape unless a run or window is given', async () => {
+  it('reads the latest sweep for class-scoped sources and landscape unless a run, a window or the newest sweeps are given', async () => {
     const sources = canonryMcpTools.find(candidate => candidate.name === 'canonry_analytics_sources')!
     const landscape = canonryMcpTools.find(candidate => candidate.name === 'canonry_competitor_landscape')!
     for (const tool of [sources, landscape]) {

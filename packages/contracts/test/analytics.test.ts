@@ -10,10 +10,15 @@ import {
   timeBucketSchema,
   brandMetricsDtoSchema,
   sourceCategoryCountSchema,
+  sourceCategoryAnswerCountSchema,
   sourceRankEntrySchema,
   surfaceClassCountSchema,
   rankedSourceListSchema,
+  sourceBreakdownCountUnitsSchema,
   sourceBreakdownDtoSchema,
+  sourceBreakdownQuerySchema,
+  SOURCE_BREAKDOWN_COUNT_UNITS,
+  SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
   competitorLandscapeQuerySchema,
   competitorLandscapeResponseSchema,
   competitorLandscapeModelComparisonSchema,
@@ -342,6 +347,37 @@ describe('sources DTO schemas', () => {
       limit: null,
     })
     expect(parsed.limit).toBeNull()
+  })
+
+  it('carries the category mix in answers on a ranked list, and still reads a list without one', () => {
+    const forum = {
+      category: 'forum' as const, label: 'Forums & Q&A', answers: 14, answerShare: 0.35, domainCount: 3,
+      topDomains: [{ domain: 'reddit.com', answers: 9 }, { domain: 'quora.com', answers: 6 }],
+    }
+    expect(sourceCategoryAnswerCountSchema.parse(forum)).toEqual(forum)
+    expect(rankedSourceListSchema.parse({ ...rankedList, answerTotal: 40, byCategory: [forum] }).byCategory).toEqual([forum])
+    // An older server sends no mix.
+    expect(rankedSourceListSchema.parse(rankedList).byCategory).toBeUndefined()
+    expect(() => sourceCategoryAnswerCountSchema.parse({ ...forum, category: 'podcast' })).toThrow()
+  })
+
+  it('reads lastSweeps from a query string as a whole number within its bounds', () => {
+    expect(sourceBreakdownQuerySchema.parse({ lastSweeps: '4' }).lastSweeps).toBe(4)
+    expect(sourceBreakdownQuerySchema.parse({}).lastSweeps).toBeUndefined()
+    expect(sourceBreakdownQuerySchema.parse({ lastSweeps: String(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS) }).lastSweeps).toBe(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS)
+    for (const value of ['0', '-2', '1.5', 'two', '', String(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS + 1)]) {
+      expect(sourceBreakdownQuerySchema.safeParse({ lastSweeps: value }).success, value).toBe(false)
+    }
+  })
+
+  it('files the new counts under their unit, and still reads count units without sweeps', () => {
+    expect(sourceBreakdownCountUnitsSchema.parse(SOURCE_BREAKDOWN_COUNT_UNITS)).toEqual(SOURCE_BREAKDOWN_COUNT_UNITS)
+    expect(SOURCE_BREAKDOWN_COUNT_UNITS.answers).toEqual(expect.arrayContaining(['byCategory[].answers', 'byCategory[].topDomains[].answers']))
+    expect(SOURCE_BREAKDOWN_COUNT_UNITS.distinctDomains).toContain('byCategory[].domainCount')
+    expect(SOURCE_BREAKDOWN_COUNT_UNITS.sweeps).toEqual(['sweepCount'])
+    expect(SOURCE_BREAKDOWN_COUNT_UNITS.runs).toEqual(['runCount'])
+    const older = { answers: [], distinctDomains: [], answerDomainPairs: [], runs: ['runCount'] }
+    expect(sourceBreakdownCountUnitsSchema.parse(older)).toEqual(older)
   })
 })
 

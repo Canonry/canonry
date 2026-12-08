@@ -2829,6 +2829,8 @@ export class ApiClient {
       queryClass?: 'all' | 'branded' | 'non-brand'
       /** Omit to keep the server default (byQuery included). */
       includeByQuery?: boolean
+      /** Pool only the newest N sweeps in the window. */
+      lastSweeps?: number
     } = {},
   ): Promise<SourceBreakdownDto> {
     return this.invoke<SourceBreakdownDto>(() =>
@@ -2841,6 +2843,7 @@ export class ApiClient {
           runId: opts.runId,
           queryClass: opts.queryClass,
           ...(opts.includeByQuery === undefined ? {} : { includeByQuery: opts.includeByQuery ? 'true' : 'false' }),
+          ...(opts.lastSweeps === undefined ? {} : { lastSweeps: opts.lastSweeps }),
         } as never,
       }),
     )

@@ -5,7 +5,7 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createClient, migrate, projects, queries, runs, querySnapshots, competitors, domainClassifications } from '@canonry/canonry-db'
-import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, RatioUnits, SOURCE_BREAKDOWN_COUNT_UNITS, roundRatio } from '@canonry/canonry-contracts'
+import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, RatioUnits, SOURCE_BREAKDOWN_COUNT_UNITS, roundRatio, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
@@ -1995,7 +1995,7 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
     const keys = Object.keys(body)
     expect(keys[0]).toBe('ranked')
     expect(keys.at(-1)).toBe('byQuery')
-    expect(body.filters).toEqual({ runId: null, queryClass: 'all', queryClassBasis: null, includeByQuery: true })
+    expect(body.filters).toEqual({ runId: null, queryClass: 'all', queryClassBasis: null, includeByQuery: true, lastSweeps: null })
     expect(body.runCount).toBe(2)
     expect(body.runId).toBe(RUN_NEW)
     expect(body.answerTotal).toBe(4)
@@ -2100,6 +2100,209 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
     expect(brandedLatest.body.answerTotal).toBe(1)
     expect(brandedLatest.body.byProvider).toHaveProperty('openai')
     expect(brandedLatest.body.byProvider).not.toHaveProperty('gemini')
+  })
+})
+
+describe('GET /projects/:name/analytics/sources: category mix in answers and lastSweeps', () => {
+  let app: ReturnType<typeof Fastify>
+  let db: ReturnType<typeof createClient>
+  let tmpDir: string
+
+  const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
+  const RUN_OLDEST = 'bbbbbbbb-0000-4000-8000-000000000001'
+  // One sweep over two locations: two runs that share a timestamp.
+  const RUN_MIDDLE_EAST = 'bbbbbbbb-0000-4000-8000-000000000002'
+  const RUN_MIDDLE_WEST = 'bbbbbbbb-0000-4000-8000-000000000003'
+  const RUN_NEWEST = 'bbbbbbbb-0000-4000-8000-000000000004'
+  const RUN_PROBE = 'bbbbbbbb-0000-4000-8000-000000000005'
+
+  const get = async (query = '') => {
+    const res = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/sources${query}` })
+    return { status: res.statusCode, body: JSON.parse(res.payload) }
+  }
+  const read = async (query = '') => sourceBreakdownDtoSchema.parse((await get(query)).body)
+  /** [category, answers, answerShare, domainCount, top domains as "domain answers"]. */
+  const mix = (list: RankedSourceList) => (list.byCategory ?? []).map(row => [
+    row.category, row.answers, row.answerShare, row.domainCount, row.topDomains.map(d => `${d.domain} ${d.answers}`),
+  ])
+
+  beforeAll(async () => {
+    const ctx = buildApp()
+    app = ctx.app
+    db = ctx.db
+    tmpDir = ctx.tmpDir
+    await app.ready()
+
+    const projectId = crypto.randomUUID()
+    db.insert(projects).values([
+      {
+        id: projectId, name: 'northwind', displayName: 'Northwind Outfitters', canonicalDomain: 'northwind-outfitters.example',
+        ownedDomains: [], country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini', 'openai', 'local'],
+        locations: [], defaultLocation: null, configSource: 'api', configRevision: 1, createdAt: iso(40), updatedAt: iso(40),
+      },
+      {
+        id: crypto.randomUUID(), name: 'northwind-empty', displayName: 'Northwind Empty', canonicalDomain: 'northwind-empty.example',
+        ownedDomains: [], country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini'],
+        locations: [], defaultLocation: null, configSource: 'api', configRevision: 1, createdAt: iso(40), updatedAt: iso(40),
+      },
+    ]).run()
+    const branded = crypto.randomUUID()
+    const boots = crypto.randomUUID()
+    const tents = crypto.randomUUID()
+    db.insert(queries).values([
+      { id: branded, projectId, query: 'northwind outfitters reviews', createdAt: iso(40) },
+      { id: boots, projectId, query: 'best hiking boots for wide feet', createdAt: iso(40) },
+      { id: tents, projectId, query: 'waterproof tents under 300 dollars', createdAt: iso(40) },
+    ]).run()
+    const middleAt = iso(10)
+    db.insert(runs).values([
+      { id: RUN_OLDEST, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: null, createdAt: iso(30) },
+      { id: RUN_MIDDLE_EAST, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'east', createdAt: middleAt },
+      { id: RUN_MIDDLE_WEST, projectId, kind: 'answer-visibility', status: 'partial', trigger: 'manual', location: 'west', createdAt: middleAt },
+      { id: RUN_NEWEST, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: null, createdAt: iso(2) },
+      { id: RUN_PROBE, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'probe', location: null, createdAt: iso(1) },
+    ]).run()
+    const answer = (runId: string, queryId: string, provider: string, citedDomains: string[], extra: Record<string, unknown> = {}) => ({
+      id: crypto.randomUUID(), runId, queryId, provider, citationState: 'not-cited', retrievalStatus: 'used', answerText: 'answer',
+      citedDomains, citedUrls: null, competitorOverlap: [], location: null, rawResponse: '{}', createdAt: iso(1), ...extra,
+    })
+    db.insert(querySnapshots).values([
+      // Newest sweep: 5 answers with sources checked, 1 from an engine that returns none.
+      answer(RUN_NEWEST, boots, 'openai', ['reddit.com', 'quora.com', 'stackexchange.com']),
+      answer(RUN_NEWEST, tents, 'openai', ['reddit.com'], { citedUrls: ['https://www.youtube.com/watch?v=aaaaaaaaaaa', 'https://www.reddit.com/r/camping/comments/abc123/tents/'] }),
+      answer(RUN_NEWEST, branded, 'openai', ['northwind-outfitters.example']),
+      answer(RUN_NEWEST, boots, 'gemini', ['youtube.com']),
+      answer(RUN_NEWEST, tents, 'gemini', []),
+      answer(RUN_NEWEST, boots, 'local', [], { citationState: 'not-measured', retrievalStatus: 'not-applicable' }),
+      // Middle sweep, two locations: 3 answers.
+      answer(RUN_MIDDLE_EAST, boots, 'openai', ['youtube.com', 'vimeo.com']),
+      answer(RUN_MIDDLE_WEST, boots, 'openai', ['reddit.com']),
+      answer(RUN_MIDDLE_EAST, tents, 'gemini', ['linkedin.com']),
+      // Oldest sweep: 2 answers.
+      answer(RUN_OLDEST, boots, 'openai', ['quora.com']),
+      answer(RUN_OLDEST, boots, 'gemini', ['reddit.com', 'youtube.com']),
+      // A probe never enters the read.
+      answer(RUN_PROBE, boots, 'openai', ['reddit.com', 'facebook.com']),
+    ]).run()
+  })
+
+  afterAll(async () => {
+    await app.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
+  it('counts an answer once per category it cites, with the share of all checked answers', async () => {
+    const body = await read('?window=all')
+
+    expect(body).toMatchObject({ answerTotal: 10, citationNotMeasuredAnswers: 1, runCount: 4, sweepCount: 3 })
+    expect(body.ranked.answerTotal).toBe(10)
+    expect(mix(body.ranked)).toEqual([
+      // The answer that cites three forums counts once, so 5 answers, not 7.
+      ['forum', 5, 0.5, 3, ['reddit.com 4', 'quora.com 2', 'stackexchange.com 1']],
+      ['video', 4, 0.4, 2, ['youtube.com 4', 'vimeo.com 1']],
+      ['other', 1, 0.1, 1, ['northwind-outfitters.example 1']],
+      ['social', 1, 0.1, 1, ['linkedin.com 1']],
+    ])
+    // Two answers cite a forum and a video: each is in both rows, so the rows pass the 9 answers that cite anything.
+    expect((body.ranked.byCategory ?? []).reduce((sum, row) => sum + row.answers, 0)).toBe(11)
+    expect(body.ranked.answersWithSources).toBe(9)
+    expect(body.ranked.byCategory?.[0]?.label).toBe('Forums & Q&A')
+
+    // The legacy breakdown still counts answer and domain pairs.
+    const legacyForum = body.overall.find(row => row.category === 'forum')
+    expect(legacyForum?.count).toBe(7)
+    expect(body.countUnits?.answers).toContain('byCategory[].answers')
+    expect(body.countUnits?.sweeps).toEqual(['sweepCount'])
+  })
+
+  it('gives each provider its own mix over its own answers', async () => {
+    const body = await read('?window=all')
+
+    expect(body.byProvider.openai?.answerTotal).toBe(6)
+    expect(mix(body.byProvider.openai!)).toEqual([
+      ['forum', 4, 0.66666667, 3, ['reddit.com 3', 'quora.com 2', 'stackexchange.com 1']],
+      ['video', 2, 0.33333333, 2, ['youtube.com 2', 'vimeo.com 1']],
+      ['other', 1, 0.16666667, 1, ['northwind-outfitters.example 1']],
+    ])
+    // The gemini answer that cited nothing stays in the denominator.
+    expect(body.byProvider.gemini?.answerTotal).toBe(4)
+    expect(mix(body.byProvider.gemini!)).toEqual([
+      ['video', 2, 0.5, 1, ['youtube.com 2']],
+      ['forum', 1, 0.25, 1, ['reddit.com 1']],
+      ['social', 1, 0.25, 1, ['linkedin.com 1']],
+    ])
+    // The engine that returns no sources has no list and is in no count.
+    expect(body.byProvider).not.toHaveProperty('local')
+    expect(body.providersCitationNotMeasured).toEqual(['local'])
+  })
+
+  it('pools only the newest sweeps with lastSweeps, keeping a multi-location sweep whole', async () => {
+    const body = await read('?lastSweeps=2')
+
+    expect(body).toMatchObject({ sweepCount: 2, runCount: 3, pooledAcrossRuns: true, answerTotal: 8 })
+    expect(body.filters).toEqual({ runId: null, queryClass: 'all', queryClassBasis: null, includeByQuery: true, lastSweeps: 2 })
+    expect(body.runIds).toEqual([RUN_NEWEST, RUN_MIDDLE_WEST, RUN_MIDDLE_EAST])
+    expect(mix(body.ranked).map(([category, answers, answerShare]) => [category, answers, answerShare])).toEqual([
+      ['forum', 3, 0.375], ['video', 3, 0.375], ['other', 1, 0.125], ['social', 1, 0.125],
+    ])
+
+    const newest = await read('?lastSweeps=1')
+    expect(newest).toMatchObject({ sweepCount: 1, runCount: 1, runIds: [RUN_NEWEST], pooledAcrossRuns: false, answerTotal: 5 })
+    expect(newest.ranked).toEqual((await read(`?runId=${RUN_NEWEST}`)).ranked)
+  })
+
+  it('answers "what share of one engine\'s non-brand answers cite a forum" over the last two sweeps', async () => {
+    const body = await read('?lastSweeps=2&queryClass=non-brand&includeByQuery=false')
+
+    expect(body.filters).toMatchObject({ queryClass: 'non-brand', queryClassBasis: 'query-text', lastSweeps: 2 })
+    expect(body.answerTotal).toBe(7)
+    expect(body.byProvider.openai?.answerTotal).toBe(4)
+    expect(mix(body.byProvider.openai!).map(([category, answers, answerShare]) => [category, answers, answerShare])).toEqual([
+      ['forum', 3, 0.75], ['video', 2, 0.5],
+    ])
+  })
+
+  it('says how many sweeps it pooled when the window holds fewer than asked for', async () => {
+    const all = await read('?lastSweeps=5')
+    expect(all).toMatchObject({ sweepCount: 3, runCount: 4, answerTotal: 10 })
+    expect(all.filters?.lastSweeps).toBe(5)
+
+    const inWindow = await read('?lastSweeps=2&window=7d')
+    expect(inWindow).toMatchObject({ sweepCount: 1, runIds: [RUN_NEWEST], answerTotal: 5 })
+  })
+
+  it('keeps the whole mix under a limit that shortens the ranked list', async () => {
+    const full = await read('?window=all')
+    const limited = await read('?window=all&limit=1')
+
+    expect(limited.ranked.entries).toHaveLength(1)
+    expect(limited.ranked.truncatedDomainCount).toBe(6)
+    expect(limited.ranked.byCategory).toEqual(full.ranked.byCategory)
+    expect(limited.byProvider.openai?.byCategory).toEqual(full.byProvider.openai?.byCategory)
+  })
+
+  it.each([
+    ['lastSweeps=0'], ['lastSweeps=-1'], ['lastSweeps=1.5'], ['lastSweeps=two'], ['lastSweeps='], ['lastSweeps=101'],
+  ])('refuses %s', async (query) => {
+    const { status, body } = await get(`?${query}`)
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+  })
+
+  it.each([[RUN_NEWEST], ['latest']])('refuses lastSweeps together with runId=%s', async (runId) => {
+    const { status, body } = await get(`?lastSweeps=2&runId=${runId}`)
+    expect(status).toBe(400)
+    expect(body.error.message).toBe('"lastSweeps" cannot be combined with "runId": name one run, or the newest sweeps, not both.')
+  })
+
+  it('returns an empty mix and zero sweeps for a project with no sweep', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind-empty/analytics/sources?lastSweeps=3' })
+    const body = sourceBreakdownDtoSchema.parse(JSON.parse(res.payload))
+
+    expect(res.statusCode).toBe(200)
+    expect(body).toMatchObject({ answerTotal: 0, runCount: 0, sweepCount: 0 })
+    expect(body.ranked.byCategory).toEqual([])
+    expect(body.filters?.lastSweeps).toBe(3)
   })
 })
 

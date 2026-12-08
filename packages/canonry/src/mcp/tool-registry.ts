@@ -127,6 +127,7 @@ import {
   MEASUREMENT_DEFAULT_QUERY_CLASS,
   type MeasurementQueryClassFilter,
   LATEST_RUN_ID,
+  SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
   measurementPropertyEvidenceQuerySchema,
   measurementPlanDeactivateRequestSchema,
   measurementQuerySetUpsertRequestSchema,
@@ -1078,8 +1079,8 @@ const competitorSuggestionsInputSchema = competitorSuggestionsQuerySchema.safeEx
  * Without an explicit run or window, an agent's class-scoped read takes the
  * latest sweep; the HTTP default still pools, which the dashboard relies on.
  */
-function latestSweepUnlessPooled<T extends { runId?: string; window?: string; queryClass?: string }>(query: T): T {
-  if (query.runId !== undefined || query.window !== undefined) return query
+function latestSweepUnlessPooled<T extends { runId?: string; window?: string; queryClass?: string; lastSweeps?: number }>(query: T): T {
+  if (query.runId !== undefined || query.window !== undefined || query.lastSweeps !== undefined) return query
   if (query.queryClass !== 'branded' && query.queryClass !== 'non-brand') return query
   return { ...query, runId: LATEST_RUN_ID }
 }
@@ -1983,16 +1984,17 @@ const rawCanonryMcpTools = [
     name: 'canonry_analytics_sources',
     title: 'Get cited-source rankings',
     description:
-      'Where AI engines cite from for a project: cited domains ranked by how many answers cite them, each tagged with a category and a surface class (own / direct-competitor / ota-aggregator / editorial-media / other), plus a surface-class roll-up and a per-provider breakdown. Every entry carries rank, its position by count in that list over the whole scope (equal counts share a rank); state where a domain places only from its rank, never by counting rows. Project-wide: without `queryClass` it pools branded and non-brand answers, where branded queries inflate your own domain. With `queryClass` set and neither `runId` nor `window`, this tool reads the latest sweep (`runId` latest); pass `window` to pool every sweep in it. `pooledAcrossRuns` true (`runCount` above 1) means the counts sum several runs and `runIds` is their scope; the legacy `runId` field is then only the newest run in the window. On a v2 measurement plan the class comes from the plan, the same answers as canonry_competitor_landscape with scope=all-markets. `countUnits` says what each count counts: `domainTotal` is distinct domains, never answers or citations. Compare engines by answer count or `answerShare`, never by rank position. Counts come from each answer\'s stored source list, so every engine is included, Gemini too. A domain counts at most once per answer; `answerShare` is the share of the answers in scope whose sources were checked that cite it. `providersWithoutSources` names engines whose checked answers cited nothing. An engine that returns no sources at all (a local model) is in `providersCitationNotMeasured` instead, and its answers are outside every count (`citationNotMeasuredAnswers`). `limit` caps each ranked list (default 10 for this tool, which keeps each engine list whole); a long-tail rollup keeps the totals. The per-query breakdown is omitted unless `includeByQuery` is true. No LLM calls; probe runs excluded.',
+      'Where AI engines cite from for a project: cited domains ranked by how many answers cite them, each tagged with a category and a surface class (own / direct-competitor / ota-aggregator / editorial-media / other), plus a surface-class roll-up, a category mix and a per-provider breakdown. `byCategory`, on `ranked` and on every `byProvider` list, counts answers: how many cite at least one domain of each category (forum, video, social, news and so on), with `answerShare` over that list\'s `answerTotal`. Use it for "what share of answers cite a forum"; an answer counts once per category it cites, so the rows do not sum to `answerTotal`, and `overall[].count` counts answer-domain pairs instead. Every entry carries rank, its position by count in that list over the whole scope (equal counts share a rank); state where a domain places only from its rank, never by counting rows. Project-wide: without `queryClass` it pools branded and non-brand answers, where branded queries inflate your own domain. With `queryClass` set and none of `runId`, `window` and `lastSweeps`, this tool reads the latest sweep (`runId` latest); pass `window` to pool every sweep in it, or `lastSweeps` for the newest N sweeps (`sweepCount` says how many were pooled; a multi-location sweep counts once). `pooledAcrossRuns` true (`runCount` above 1) means the counts sum several runs and `runIds` is their scope; the legacy `runId` field is then only the newest run in the window. On a v2 measurement plan the class comes from the plan, the same answers as canonry_competitor_landscape with scope=all-markets. `countUnits` says what each count counts: `domainTotal` is distinct domains, never answers or citations. Compare engines by answer count or `answerShare`, never by rank position. Counts come from each answer\'s stored source list, so every engine is included, Gemini too. A domain counts at most once per answer; `answerShare` is the share of the answers in scope whose sources were checked that cite it. `providersWithoutSources` names engines whose checked answers cited nothing. An engine that returns no sources at all (a local model) is in `providersCitationNotMeasured` instead, and its answers are outside every count (`citationNotMeasuredAnswers`). `limit` caps each ranked list (default 10 for this tool, which keeps each engine list whole); a long-tail rollup keeps the totals. The per-query breakdown is omitted unless `includeByQuery` is true. No LLM calls; probe runs excluded.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: z.object({
       project: projectNameSchema,
       window: analyticsWindowSchema.optional().describe('Time range: 7d, 30d, 90d, or all (default all).'),
       limit: z.number().int().positive().max(50).optional().describe('Cap each ranked list to the top N domains. Default 10; larger lists can exceed the tool-result cap.'),
-      runId: z.string().trim().min(1).optional().describe(latestSweepRunIdDescription),
+      runId: z.string().trim().min(1).optional().describe(`${latestSweepRunIdDescription} Passing lastSweeps also turns that default off.`),
       queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand answers only. With an active v2 measurement plan the class comes from the plan assignments. Default all pools both classes.'),
       includeByQuery: z.boolean().optional().describe('Include the per-query breakdown. It is large; default false for this tool.'),
+      lastSweeps: z.number().int().positive().max(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS).optional().describe('Pool only the newest N sweeps in the window. A multi-location sweep counts once. Cannot be combined with runId.'),
     }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/analytics/sources'],
@@ -2004,6 +2006,7 @@ const rawCanonryMcpTools = [
       runId: latestSweepUnlessPooled(input).runId,
       queryClass: input.queryClass,
       includeByQuery: input.includeByQuery ?? false,
+      lastSweeps: input.lastSweeps,
     }),
   }),
   defineTool({

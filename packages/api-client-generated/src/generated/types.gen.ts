@@ -19451,6 +19451,17 @@ export type SourceBreakdownDto = {
             percentage: number;
             domainCount: number;
         }>;
+        byCategory?: Array<{
+            category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+            label: string;
+            answers: number;
+            answerShare: number;
+            domainCount: number;
+            topDomains: Array<{
+                domain: string;
+                answers: number;
+            }>;
+        }>;
     };
     byProvider: {
         [key: string]: {
@@ -19477,6 +19488,17 @@ export type SourceBreakdownDto = {
                 percentage: number;
                 domainCount: number;
             }>;
+            byCategory?: Array<{
+                category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                label: string;
+                answers: number;
+                answerShare: number;
+                domainCount: number;
+                topDomains: Array<{
+                    domain: string;
+                    answers: number;
+                }>;
+            }>;
         };
     };
     providersWithoutSources?: Array<string>;
@@ -19484,6 +19506,7 @@ export type SourceBreakdownDto = {
     answerTotal?: number;
     citationNotMeasuredAnswers?: number;
     runCount?: number;
+    sweepCount?: number;
     pooledAcrossRuns?: boolean;
     unclassifiedAnswers?: number;
     filters?: {
@@ -19491,6 +19514,7 @@ export type SourceBreakdownDto = {
         queryClass: 'all' | 'branded' | 'non-brand';
         queryClassBasis: 'measurement-plan' | 'query-text' | null;
         includeByQuery: boolean;
+        lastSweeps?: number | null;
     };
     runId: string;
     runIds?: Array<string>;
@@ -19499,6 +19523,7 @@ export type SourceBreakdownDto = {
         distinctDomains: Array<string>;
         answerDomainPairs: Array<string>;
         runs: Array<string>;
+        sweeps?: Array<string>;
     };
     window: '7d' | '30d' | '90d' | 'all';
     limit: number | null;
@@ -31081,6 +31106,10 @@ export type GetApiV1ProjectsByNameAnalyticsSourcesData = {
          * Set to false to omit the per-query breakdown (byQuery), which grows with every tracked query. Defaults to true.
          */
         includeByQuery?: 'true' | 'false' | '1' | '0';
+        /**
+         * Pool only the newest N sweeps in the window, from 1 to 100. A multi-location sweep counts once, with every location's run. sweepCount says how many were pooled. Cannot be combined with runId.
+         */
+        lastSweeps?: number;
     };
     url: '/api/v1/projects/{name}/analytics/sources';
 };

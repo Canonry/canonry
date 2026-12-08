@@ -9,6 +9,7 @@ import {
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
+  SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
   providerDispatchModeSchema,
@@ -609,6 +610,13 @@ const sourcesIncludeByQueryParameter: OpenApiParameter = {
   in: 'query',
   description: 'Set to false to omit the per-query breakdown (byQuery), which grows with every tracked query. Defaults to true.',
   schema: { type: 'string', enum: ['true', 'false', '1', '0'] },
+}
+
+const sourcesLastSweepsParameter: OpenApiParameter = {
+  name: 'lastSweeps',
+  in: 'query',
+  description: `Pool only the newest N sweeps in the window, from 1 to ${SOURCE_BREAKDOWN_MAX_LAST_SWEEPS}. A multi-location sweep counts once, with every location's run. sweepCount says how many were pooled. Cannot be combined with runId.`,
+  schema: { type: 'integer', minimum: 1, maximum: SOURCE_BREAKDOWN_MAX_LAST_SWEEPS },
 }
 
 const analyticsStartDateParameter: OpenApiParameter = {
@@ -3380,7 +3388,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/analytics/sources',
     summary: 'Get source origin analytics',
     description:
-      'Cited domains ranked by how many answers cite them, read from each answer\'s stored source list (citedDomains plus citedUrls), so every provider is counted, Gemini included. A domain counts at most once per answer. Without runId the response pools every run in the window (runCount says how many); without queryClass it pools branded and non-brand answers. pooledAcrossRuns and runIds name the pooled runs; runId is the latest run in the window, not the scope of a pooled read. countUnits says which counts are answers, distinct domains or answer-domain pairs. Answers from an engine that returns no sources (a local model) cannot cite any domain, so they are excluded from every count, including answerTotal, and reported as citationNotMeasuredAnswers and providersCitationNotMeasured.',
+      'Cited domains ranked by how many answers cite them, read from each answer\'s stored source list (citedDomains plus citedUrls), so every provider is counted, Gemini included. A domain counts at most once per answer. Without runId the response pools every run in the window (runCount says how many); without queryClass it pools branded and non-brand answers. pooledAcrossRuns and runIds name the pooled runs; runId is the latest run in the window, not the scope of a pooled read. countUnits says which counts are answers, distinct domains or answer-domain pairs. byCategory, on ranked and on every byProvider list, is the category mix in answers: how many answers cite at least one domain of each category, with answerShare over that list\'s answerTotal. An answer counts once per category it cites, so the rows do not sum to answerTotal. lastSweeps pools only the newest N sweeps. Answers from an engine that returns no sources (a local model) cannot cite any domain, so they are excluded from every count, including answerTotal, and reported as citationNotMeasuredAnswers and providersCitationNotMeasured.',
     tags: ['analytics'],
     parameters: [
       nameParameter,
@@ -3389,6 +3397,7 @@ const routeCatalog: OpenApiOperation[] = [
       sourcesRunIdParameter,
       sourcesQueryClassParameter,
       sourcesIncludeByQueryParameter,
+      sourcesLastSweepsParameter,
     ],
     responses: {
       200: jsonResponse('Source breakdown returned.', 'SourceBreakdownDto'),
