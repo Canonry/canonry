@@ -5,6 +5,7 @@ import { reportDailyDataCheck } from './checks/report-daily-data.js'
 import { REFERRAL_ASSESSMENT_CHECKS } from './checks/referral-assessment.js'
 import { AGENT_CHECKS } from './checks/agent.js'
 import { BACKLINKS_CHECKS } from './checks/backlinks.js'
+import { QUERY_IDENTITY_CHECKS } from './checks/query-identity.js'
 import { BING_AUTH_CHECKS } from './checks/bing-auth.js'
 import { CONTENT_CHECKS } from './checks/content.js'
 import { ADS_CHECKS } from './checks/ads.js'
@@ -22,6 +23,7 @@ import { PROVIDER_ACCOUNT_CHECKS } from './checks/provider-accounts.js'
 import { RUNTIME_STATE_CHECKS } from './checks/runtime-state.js'
 import { TRAFFIC_SOURCE_CHECKS } from './checks/traffic-source.js'
 import { WORDPRESS_PUBLISH_CHECKS } from './checks/wordpress-publish.js'
+import { WEBFLOW_PUBLISH_CHECKS } from './checks/webflow-publish.js'
 import { GOOGLE_MARKETING_DOCTOR_CHECKS } from './checks/google-marketing.js'
 import { INTEGRATION_SYNC_CHECKS } from './checks/integration-sync.js'
 import { VERSION_CHECKS } from './checks/version.js'
@@ -38,6 +40,7 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...GBP_REVIEWS_CHECKS,
   ...BING_AUTH_CHECKS,
   ...WORDPRESS_PUBLISH_CHECKS,
+  ...WEBFLOW_PUBLISH_CHECKS,
   ...GA_AUTH_CHECKS,
   ...DATA_FRESHNESS_CHECKS,
   ...SEO_REFRESH_CHECKS,
@@ -52,6 +55,7 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...PROVIDER_ACCOUNT_CHECKS,
   ...TRAFFIC_SOURCE_CHECKS,
   ...BACKLINKS_CHECKS,
+  ...QUERY_IDENTITY_CHECKS,
   ...CONTENT_CHECKS,
   ...AGENT_CHECKS,
   ...API_HOST_CHECKS,

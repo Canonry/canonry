@@ -42,7 +42,7 @@ import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
 // with identical behaviour; folding those into this import is a separate change.
 import { formatAxisNumber, formatNumber, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameGaAiReferralDailyOptions, getApiV1ProjectsByNameGaStatusOptions } from '@canonry/canonry-api-client/react-query'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { heyClient } from '../../api.js'
 import type { GA4AiReferralDailyDto } from '../../api.js'
 
@@ -419,7 +419,7 @@ export function AiTrafficHistoryPanel({
   )
   // limit: 1 because this panel reads `series` and never `events`. The default
   // 500 built and shipped ~1,500 event objects per lane that are discarded.
-  const events = useServerTrafficEvents(projectName, { sinceMinutes, granularity: 'day', limit: 1 })
+  const events = useServerTrafficEvents(projectName, { sinceMinutes, granularity: 'day', limit: 1 }, { keepPreviousData: true })
   // Connection state is a FACT about configuration, not something to infer from
   // the absence of recorded events. Only the empty state reads it; the query is
   // shared with the sibling traffic panels under the same key.
@@ -443,6 +443,7 @@ export function AiTrafficHistoryPanel({
     }),
     enabled: Boolean(projectName) && gaConnected,
     staleTime: TRAFFIC_STALE_MS,
+    placeholderData: keepPreviousData,
   })
   const gaMonthly = useQuery({
     ...getApiV1ProjectsByNameGaAiReferralDailyOptions({
@@ -702,8 +703,9 @@ export function AiTrafficHistoryPanel({
     )
   }
 
+  const updatingWindow = events.isPlaceholderData || gaDaily.isPlaceholderData
   return (
-    <div>
+    <div className={updatingWindow ? 'opacity-60 transition-opacity' : undefined} aria-busy={updatingWindow}>
       {dailyNotice ?? <>
       <div className="mb-5">
         <KpiRow
@@ -829,10 +831,11 @@ export function AiTrafficHistoryPanel({
       </ResponsiveContainer>
       </>}
 
-      <div className="flex items-center justify-between gap-3 mt-5 mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 mt-5 mb-2">
         <div className="flex items-center gap-1.5">
           <h3 className="text-heading-14 text-heading">People arriving from AI</h3>
           <InfoTooltip text="Two independent counts of the same thing. Server reads your own logs and misses nothing a browser blocks, but cannot see a page served from cache. GA4 needs the browser to run a tag. They rarely match, and neither is the correction of the other." />
+          {monthly && <span className="ml-1 text-label-12 text-secondary tabular-nums">Last 12 months</span>}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <MetricsWindowPicker

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
-import { CliError, EXIT_SYSTEM_ERROR, printCliError, usageError, type CliFormat } from '../src/cli-error.js'
+import { exitCodeFor, printCliError, usageError, type CliFormat } from '../src/cli-error.js'
 
 vi.mock('../src/commands/agent.js', () => ({
   agentAttach: vi.fn(),
@@ -68,7 +68,8 @@ async function invokeAgentCli(args: string[]): Promise<{ stdout: string; stderr:
       }
     } catch (err) {
       printCliError(err, format)
-      exitCode = err instanceof CliError ? err.exitCode : EXIT_SYSTEM_ERROR
+      // The CLI's own mapping, so an AppError's 4xx exits 1 here as it does in runCli.
+      exitCode = exitCodeFor(err)
     }
   } finally {
     console.log = origLog
@@ -165,6 +166,28 @@ describe('agent CLI contract', () => {
     expect(parsed.error.message).toBe('--value is required')
     expect(parsed.error.details.command).toBe('agent.memory.set')
     expect(parsed.error.details.flag).toBe('value')
+  })
+
+  it('shows --id as required for the conversation actions that refuse without it', async () => {
+    for (const action of ['show', 'resume', 'delete']) {
+      const result = await invokeAgentCli(['agent', 'conversations', action, 'demo', '--format', 'json'])
+
+      expect(result.exitCode).toBe(1)
+      const parsed = JSON.parse(result.stderr) as { error: { code: string; message: string; details: { usage: string } } }
+      expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
+      expect(parsed.error.message).toBe('--id is required')
+      expect(parsed.error.details.usage).toBe(`canonry agent conversations ${action} <project> --id <conversation-id>`)
+    }
+    const usages = Object.fromEntries(AGENT_CLI_COMMANDS
+      .filter(spec => spec.path[1] === 'conversations')
+      .map(spec => [spec.path[2], spec.usage]))
+    expect(usages).toEqual({
+      list: 'canonry agent conversations list <project> [--q <query>] [--offset <n>] [--limit <n>] [--format json]',
+      new: 'canonry agent conversations new <project> [--id <conversation-id>] [--format json]',
+      show: 'canonry agent conversations show <project> --id <conversation-id> [--format json]',
+      resume: 'canonry agent conversations resume <project> --id <conversation-id> [--format json]',
+      delete: 'canonry agent conversations delete <project> --id <conversation-id> [--format json]',
+    })
   })
 })
 

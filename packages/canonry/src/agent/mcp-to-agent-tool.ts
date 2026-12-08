@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   DEFAULT_COMPETITOR_AUTO_ALIAS_MODE,
   MeasurementPortfolioLists,
+  OperationAccesses,
   RunKinds,
   SchedulableRunKinds,
   seoDatasetWithoutVendor,
@@ -14,8 +15,10 @@ import {
 import { CliError } from '../cli-error.js'
 import { runWithUsageTags, type ApiClient } from '../client.js'
 import {
+  canonryMcpTools,
   CanonryMcpToolNames,
   DEPRECATED_MCP_TOOL_ALIAS_NAMES,
+  toolOperationAccess,
   type CanonryMcpRegistryTool,
   type CanonryMcpTool,
   type CanonryMcpToolName,
@@ -1001,6 +1004,11 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   'canonry_seo_profile_set',
   'canonry_seo_sync',
   'canonry_seo_run_cancel',
+  // Built-in Aero can analyze saved Webflow snapshots. Live reads and
+  // mutations need an explicitly authorized CLI, API, or external MCP action.
+  ...canonryMcpTools
+    .filter(tool => tool.tier === 'webflow' && toolOperationAccess(tool) !== OperationAccesses.stored)
+    .map(tool => tool.name),
   // Reloading install-wide credentials remains an explicit operator action.
   CanonryMcpToolNames.canonry_providers_reload,
   CanonryMcpToolNames.canonry_provider_disconnect,
@@ -1195,9 +1203,8 @@ export interface BuildMcpAgentToolsOptions {
 
 /**
  * Build the AgentTool list Aero registers — every MCP tool except the
- * exclusion set, optionally narrowed to reads only. Adding a new tool to
- * `tool-registry.ts` is enough to make it available to Aero; no separate
- * registration is required.
+ * exclusion set, optionally narrowed to reads only.
+ * Adding an eligible tool to `tool-registry.ts` makes it available to Aero.
  */
 export function buildMcpAgentTools(
   registry: readonly CanonryMcpRegistryTool[],

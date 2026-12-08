@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { CLIENT_INFO_META_KEY, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { isReadOnlyKey, restrictedWriteScopes, RESEARCH_RUN_SCOPE, OperationAccesses, upgradeCaveatFor } from '@canonry/canonry-contracts'
+import {
+  ADS_ACTIVATE_SCOPE, ADS_APPROVE_SCOPE, ADS_WRITE_SCOPE, isReadOnlyKey, OperationAccesses,
+  readOnlyKeyMaySend, restrictedWriteScopes, upgradeCaveatFor, WEBFLOW_LIVE_READ_SCOPE,
+  WEBFLOW_WRITE_SCOPE, WILDCARD_SCOPE,
+} from '@canonry/canonry-contracts'
 import { createApiClient, runWithUsageTags, type ApiClient, type ServerUpdateAvailable } from '../client.js'
 import { PACKAGE_VERSION } from '../package-version.js'
 import { canonryMcpTools, toolOperationAccess, type CanonryMcpTool } from './tool-registry.js'
@@ -171,7 +175,7 @@ const loadToolkitInputSchema = z.object({
 })
 
 const helpInputSchema = z.object({
-  intent: z.string().max(200).optional().describe('Workflow (status, diagnose, prospecting, measurement, integrations, reports, seo, operations, start) or a short task description. Use start for a new user.'),
+  intent: z.string().max(200).optional().describe('Workflow (status, diagnose, prospecting, measurement, integrations, reports, seo, webflow, operations, start) or a short task description. Use start for a new user.'),
   includeCatalog: z.boolean().optional().describe('Include full toolkit details. Omit for a compact, actionable route.'),
   playbook: z.string().regex(PLAYBOOK_SLUG).optional().describe('Slug from a help result\'s `playbooks`, such as "regression-playbook". Returns that analyst playbook in full instead of a route.'),
 })
@@ -223,6 +227,15 @@ function registerMetaTools(
   )
 }
 
+const ADS_MUTATION_SCOPES = [ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE]
+
+function webflowToolAuthorized(tool: CanonryMcpTool, scopes: readonly string[] | undefined): boolean {
+  if (tool.tier !== 'webflow' || scopes === undefined || scopes.includes(WILDCARD_SCOPE)) return true
+  if (tool.requiredScope) return scopes.includes(tool.requiredScope)
+  if (toolOperationAccess(tool) !== OperationAccesses.live) return true
+  return scopes.includes(WEBFLOW_LIVE_READ_SCOPE) || scopes.includes(WEBFLOW_WRITE_SCOPE)
+}
+
 export function getCanonryMcpTools(
   scope: CanonryMcpScope = 'all',
   tiers?: readonly CanonryMcpTier[],
@@ -230,19 +243,25 @@ export function getCanonryMcpTools(
   operator = false,
   connectionProfile = false,
 ) {
-  const readOnly = scope === 'read-only' || (credentialScopes !== undefined && isReadOnlyKey(credentialScopes))
+  const readOnlyCredential = credentialScopes !== undefined && isReadOnlyKey(credentialScopes)
+  const readOnly = scope === 'read-only' || readOnlyCredential
   const restricted = credentialScopes && restrictedWriteScopes(credentialScopes)
   const authorized = canonryMcpTools.filter(tool => (!tool.requiresOperator || operator)
-    && (!tool.requiresConnectionProfile || connectionProfile))
+    && (!tool.requiresConnectionProfile || connectionProfile)
+    && webflowToolAuthorized(tool, credentialScopes))
+  // A tool the server's read-only gate refuses (a POST preview that keeps
+  // write-scope authorization) would only 403 for a read-only credential, so
+  // no catalog built for one lists it, stored-only included.
+  const sendable = (tool: CanonryMcpTool) => tool.openApiOperations.every(readOnlyKeyMaySend)
   const byScope = scope === 'stored-only'
-    ? authorized.filter(tool => toolOperationAccess(tool) === OperationAccesses.stored)
+    ? authorized.filter(tool => toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyCredential || sendable(tool)))
     : readOnly
-    ? authorized.filter(tool => tool.access === 'read')
+    ? authorized.filter(tool => tool.access === 'read' && sendable(tool))
     : authorized.filter(tool => {
       if (!restricted || tool.access === 'read') return true
       if (tool.requiredScope && restricted.includes(tool.requiredScope)) return true
       // Preserve existing Ads catalogs; their API handlers enforce individual grants.
-      return restricted.some(grant => grant !== RESEARCH_RUN_SCOPE) && tool.tier === 'ads'
+      return tool.tier === 'ads' && ADS_MUTATION_SCOPES.some(grant => restricted.includes(grant))
     })
   if (!tiers) return byScope
   const wanted = new Set<CanonryMcpTier>(tiers)

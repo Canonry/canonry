@@ -7,6 +7,7 @@ import { competitorAliasProjectIdentity, DEFAULT_COMPETITOR_AUTO_ALIAS_MODE, dif
 import { competitorSetChangeAuditFields, competitorAliasAuditFields, competitorIdentityChanged, competitorNames, competitorWritesFromEntries, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies, pruneProviderDispatchModes, pruneProviderModelsForProviders, validateProviderDispatchModes, validateProviderModels } from './provider-models.js'
+import { requireProjectCreation } from './auth.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
@@ -133,6 +134,38 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       deleteSchedule = true
     }
 
+    const name = config.metadata.name
+    // Whether this caller may apply the spec turns only on the caller and the
+    // project stored under its name, so it is decided before the webhook
+    // lookups below: a caller these gates refuse never makes the server
+    // resolve a host. It is decided again after them, because their await
+    // lets another request delete or create the project in the meantime, and
+    // the writes follow that second answer.
+    const authorizeApply = () => {
+      const stored = app.db
+        .select({ id: projects.id, providerModels: projects.providerModels, providers: projects.providers })
+        .from(projects)
+        .where(eq(projects.name, name))
+        .get()
+      // A project-scoped key may only apply to ITS OWN project — never create a
+      // new project or overwrite a sibling. The target must already exist and
+      // resolve to the key's project (this global route is not under the
+      // /projects/:name auth gate).
+      const scopedProjectId = request.apiKey?.projectId
+      if (scopedProjectId && (!stored || stored.id !== scopedProjectId)) {
+        throw forbidden('This API key is scoped to a single project and cannot apply this config.')
+      }
+      // A spec for a project that does not exist creates it, preview included:
+      // the same gate as POST /projects.
+      if (!stored) requireProjectCreation(request)
+      // Same instance-level gate as PUT /projects/:name — apply may not be a
+      // back door into choosing the execution model.
+      assertProviderModelScope(request, stored?.providerModels ?? {}, providerModels, specProviders)
+      assertProviderRouteScope(request, [...specProviders, ...(config.spec.schedule?.providers ?? [])], stored?.providers ?? [], routeFamilies)
+      return stored
+    }
+    authorizeApply()
+
     // Validate webhook URLs before entering transaction (async I/O)
     const rawSpec = (request.body as { spec?: Record<string, unknown> })?.spec ?? {}
     const hasNotifications = 'notifications' in rawSpec
@@ -145,7 +178,6 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     }
 
     const now = new Date().toISOString()
-    const name = config.metadata.name
     // Absent means "this apply is not managing the basket"; an explicit empty
     // list stays a deliberate clear. Resolving absent to [] made every
     // metadata-only converge (a control plane re-applying provider policy on
@@ -158,22 +190,8 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     const specTopics = config.spec.topics
     const managesTopics = specTopics !== undefined
 
-    const target = app.db
-      .select({ id: projects.id, providerModels: projects.providerModels, providers: projects.providers })
-      .from(projects)
-      .where(eq(projects.name, name))
-      .get()
-
-    // A project-scoped key may only apply to ITS OWN project — never create a
-    // new project or overwrite a sibling. The target must already exist and
-    // resolve to the key's project (this global route is not under the
-    // /projects/:name auth gate).
-    const scopedProjectId = request.apiKey?.projectId
-    if (scopedProjectId) {
-      if (!target || target.id !== scopedProjectId) {
-        throw forbidden('This API key is scoped to a single project and cannot apply this config.')
-      }
-    }
+    // No await from here to the transaction, so this answer holds for its writes.
+    const target = authorizeApply()
 
     let notificationPlan: NotificationSetPlan | undefined
     if (hasNotifications) {
@@ -182,11 +200,6 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         : []
       notificationPlan = planNotificationSet(storedNotifications, config.spec.notifications)
     }
-
-    // Same instance-level gate as PUT /projects/:name — apply may not be a
-    // back door into choosing the execution model.
-    assertProviderModelScope(request, target?.providerModels ?? {}, providerModels, specProviders)
-    assertProviderRouteScope(request, [...specProviders, ...(config.spec.schedule?.providers ?? [])], target?.providers ?? [], routeFamilies)
 
     // Planned only after the project-scope check, so a rejection naming another
     // competitor can never describe a project this key may not read. Planned

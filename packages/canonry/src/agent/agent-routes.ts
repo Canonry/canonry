@@ -11,6 +11,7 @@ import {
   AGENT_MEMORY_VALUE_MAX_BYTES,
   MemorySources,
   agentMemoryDeleteRequestSchema,
+  agentMemoryListQuerySchema,
   agentPromptRequestSchema,
   type AgentPromptRequest,
   agentMemoryUpsertRequestSchema,
@@ -22,7 +23,7 @@ import {
   type OutcomePhase,
 } from '@canonry/canonry-contracts'
 import type { Agent, AgentEvent, AgentMessage } from '@earendil-works/pi-agent-core'
-import { registerAgentConversationRoutes, requireInstanceAdministrator, type OutcomeAttribution } from '@canonry/canonry-api-routes'
+import { narrowKeyRefused, registerAgentConversationRoutes, requireInstanceAdministrator, type OutcomeAttribution } from '@canonry/canonry-api-routes'
 import type { SessionRegistry } from './session-registry.js'
 import { VIEWER_AERO_MAX_PROMPT_CHARS, type ViewerAeroSessions } from './viewer-sessions.js'
 import { aeroTurnStatus, isRunFailureMessage, isSystemMessage } from './runtime.js'
@@ -36,6 +37,7 @@ import {
   COMPACTION_KEY_PREFIX,
   deleteMemoryEntry,
   listMemoryEntries,
+  searchMemoryEntries,
   upsertMemoryEntry,
 } from './memory-store.js'
 
@@ -391,8 +393,10 @@ export function registerAgentRoutes(app: FastifyInstance, opts: AgentRoutesOptio
     '/projects/:name/agent/transcript',
     // For a viewer this writes nothing: it drops their own in-memory
     // conversation. Everyone else still meets the administrator gate below
-    // before anything is written, so the grant widens nothing for them.
-    { config: { readSemantic: true } },
+    // before anything is written, so the grant widens nothing for them. No
+    // project-bound key is an administrator, so the auth hook refuses one
+    // with that gate's answer before any scope gate.
+    { config: { readSemantic: true, projectBoundRefusal: narrowKeyRefused } },
     async (request) => {
       const viewerId = viewerAeroCaller(request, opts)
       if (viewerId) {
@@ -423,8 +427,9 @@ export function registerAgentRoutes(app: FastifyInstance, opts: AgentRoutesOptio
     // A turn is a paid read: it calls the LLM provider. The marker only lets a
     // read-only principal reach this handler; the handler decides. A viewer is
     // served from their own lane when the install allows it, and every other
-    // caller still meets `requireInstanceAdministrator`.
-    config: { paidRead: true },
+    // caller still meets `requireInstanceAdministrator`, which no
+    // project-bound key passes (`projectBoundRefusal`).
+    config: { paidRead: true, projectBoundRefusal: narrowKeyRefused },
   }, async (request, reply) => {
     const viewerId = viewerAeroCaller(request, opts)
     if (!viewerId) requireInstanceAdministrator(request)
@@ -507,17 +512,26 @@ export function registerAgentRoutes(app: FastifyInstance, opts: AgentRoutesOptio
   // so operators and external agents get full CLI/API parity.
   // ──────────────────────────────────────────────────────────────────
 
-  app.get<{ Params: { name: string } }>(
+  app.get<{ Params: { name: string }; Querystring: { q?: string; limit?: string } }>(
     '/projects/:name/agent/memory',
     async (request): Promise<AgentMemoryListResponse> => {
       requireInstanceAdministrator(request)
       const project = resolveProject(opts.db, request.params.name)
-      return { entries: listMemoryEntries(opts.db, project.id) }
+      const parsed = agentMemoryListQuerySchema.safeParse(request.query)
+      if (!parsed.success) {
+        throw validationError(parsed.error.issues.map((i) => i.message).join('; '))
+      }
+      const { q, limit } = parsed.data
+      const entries = q !== undefined
+        ? searchMemoryEntries(opts.db, project.id, q, { limit })
+        : listMemoryEntries(opts.db, project.id, { limit })
+      return { entries }
     },
   )
 
   app.put<{ Params: { name: string }; Body: unknown }>(
     '/projects/:name/agent/memory',
+    { config: { projectBoundRefusal: narrowKeyRefused } },
     async (request) => {
       requireInstanceAdministrator(request)
       const project = resolveProject(opts.db, request.params.name)
@@ -546,6 +560,7 @@ export function registerAgentRoutes(app: FastifyInstance, opts: AgentRoutesOptio
 
   app.delete<{ Params: { name: string }; Body: unknown }>(
     '/projects/:name/agent/memory',
+    { config: { projectBoundRefusal: narrowKeyRefused } },
     async (request) => {
       requireInstanceAdministrator(request)
       const project = resolveProject(opts.db, request.params.name)

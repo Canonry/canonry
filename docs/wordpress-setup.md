@@ -23,8 +23,9 @@ Content operations are CLI/API-first. The dashboard can connect a WordPress serv
 ```bash
 canonry wordpress pages <project>
 canonry wordpress page <project> <slug>
-canonry wordpress create-page <project> --title ... --slug ... --content-file ./page.html
-canonry wordpress update-page <project> <slug> --title ... --content-file ./page.html
+canonry wordpress create-page <project> --title ... --slug ... --content-file ./page.html [--featured-media <id>]
+canonry wordpress update-page <project> <slug> [--title ...] [--content-file ./page.html] [--featured-media <id>]
+canonry wordpress upload-media <project> --file ./hero.png [--filename <name>] [--title ...] [--alt ...]
 canonry wordpress set-meta <project> <slug> --title ... --description ...
 canonry wordpress audit <project>
 canonry wordpress diff <project> <slug>

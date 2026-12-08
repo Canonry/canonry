@@ -3,6 +3,16 @@ import { agentConversationCreateSchema, agentConversationListQuerySchema, agentC
 
 it('titles conversations from human text with bounded whitespace and length', () => {
   expect(agentConversationTitle([])).toBe('New conversation')
+  expect(agentConversationTitle(null)).toBe('New conversation')
+  expect(agentConversationTitle(42)).toBe('New conversation')
+  expect(agentConversationTitle('legacy-scalar-transcript')).toBe('New conversation')
+  expect(agentConversationTitle([
+    'legacy plain transcript line',
+    null,
+    42,
+    [],
+    { role: 'user', content: ['plain block', 99, null, { type: 'text', text: 'structured block' }] },
+  ])).toBe('plain block structured block')
   expect(agentConversationTitle([{ role: 'user', content: '[system] sweep complete' }, { role: 'assistant', content: 'Ignore this' }, { role: 'user', content: [{ type: 'text', text: '  Explain\n London  ' }, { type: 'image', data: 'secret' }, { type: 'text', text: 'results' }] }])).toBe('Explain London results')
   expect(agentConversationTitle([{ role: 'user', content: 'a'.repeat(81) }])).toBe('a'.repeat(79) + '…')
   expect(agentConversationTitle([{ role: 'user', content: 'a'.repeat(80) }])).toBe('a'.repeat(80))

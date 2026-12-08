@@ -1,5 +1,20 @@
 import type { FastifyInstance } from 'fastify'
-import { AppError, bucketDuration, notFound, OutcomeReasonCodes, OutcomeStatuses, providerError, validationError, describeError } from '@canonry/canonry-contracts'
+import {
+  AppError,
+  asRecord,
+  batchItemErrorCode,
+  bucketDuration,
+  decodeWordpressMediaBase64,
+  describeError,
+  notConnectedRefusal,
+  notFound,
+  OutcomeReasonCodes,
+  OutcomeStatuses,
+  providerError,
+  providerRateLimited,
+  validateWordpressMediaBytes,
+  validationError,
+} from '@canonry/canonry-contracts'
 import type {
   OutcomeReasonCode,
   WordpressBulkMetaEntryResultDto,
@@ -26,6 +41,7 @@ import {
   runAudit,
   setSeoMeta,
   updatePageBySlug,
+  uploadMedia,
   verifyWordpressConnection,
   WordpressApiError,
 } from '@canonry/canonry-integration-wordpress'
@@ -44,6 +60,8 @@ interface IndexingErrorBody {
   message?: string
   error?: string
 }
+
+const WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT = 16 * 1024 * 1024
 
 export interface WordpressConnectionStore {
   getConnection: (projectName: string) => WordpressConnectionRecord | undefined
@@ -90,7 +108,10 @@ function toAppError(error: WordpressApiError): AppError {
       return validationError(error.message)
     case 'UPSTREAM_ERROR':
     default:
-      return providerError(error.message, { statusCode: error.statusCode })
+      // The site's rate limit carries the shared reason, as Google's and Bing's do.
+      return error.statusCode === 429
+        ? providerRateLimited(error.message, { statusCode: error.statusCode })
+        : providerError(error.message, { statusCode: error.statusCode })
   }
 }
 
@@ -101,20 +122,29 @@ function wordpressFailureReason(error: unknown): OutcomeReasonCode | undefined {
   return undefined
 }
 
+/**
+ * The refusal an egress guard error stands for, or undefined for any other
+ * error. A whole request refused this way and one page of a schema deploy get
+ * the same code from here.
+ */
+function egressRefusal(error: unknown): AppError | undefined {
+  // The stored site URL now resolves to a refused address: the same refusal
+  // connect gives for such a URL.
+  if (error instanceof EgressRefusedError && !error.redirected) return validationError(error.message)
+  // The site redirected to a refused address, its name stopped resolving, or
+  // it redirected too often: the site or the network failed, not the
+  // caller's input, as the traffic routes report it too.
+  if (error instanceof EgressRefusedError || error instanceof EgressFailedError) return providerError(error.message)
+  return undefined
+}
+
 async function withWordpressErrorHandling<T>(handler: () => Promise<T>, attempt?: ConnectionAttempt): Promise<T> {
   try {
     return await handler()
   } catch (error) {
     attempt?.failed(error, wordpressFailureReason(error))
     if (error instanceof WordpressApiError) throw toAppError(error)
-    // The stored site URL now resolves to a refused address: the same refusal
-    // connect gives for such a URL.
-    if (error instanceof EgressRefusedError && !error.redirected) throw validationError(error.message)
-    // The site redirected to a refused address, its name stopped resolving, or
-    // it redirected too often: the site or the network failed, not the
-    // caller's input, as the traffic routes report it too.
-    if (error instanceof EgressRefusedError || error instanceof EgressFailedError) throw providerError(error.message)
-    throw error
+    throw egressRefusal(error) ?? error
   }
 }
 
@@ -163,7 +193,13 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
   // credential-bearing SSRF. Checking the URL once at connect is not enough.
   const egressFetch = createGuardedFetch({ allowLoopback })
   function guarded(connection: WordpressConnectionRecord): WordpressClientConnection {
-    return { ...connection, fetchImpl: egressFetch }
+    return {
+      ...connection,
+      fetchImpl: egressFetch,
+      // A page of a schema deploy the guard refused gets the code the whole
+      // request would: a refused stored URL is the caller's to fix (exit 1).
+      itemErrorCode: (error) => batchItemErrorCode(egressRefusal(error) ?? error),
+    }
   }
 
   // Refuse such a URL at connect too, with a 400 that names the field, before
@@ -185,7 +221,7 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
     const connection = store.getConnection(projectName)
     if (!connection) {
       settle?.({ status: OutcomeStatuses.failed, reasonCode: OutcomeReasonCodes.NOT_CONNECTED })
-      throw validationError(`No WordPress connection found for project "${projectName}". Run "canonry wordpress connect ${projectName}" first.`)
+      throw notConnectedRefusal(validationError, `No WordPress connection found for project "${projectName}".`, 'wordpress', projectName)
     }
     return guarded(connection)
   }
@@ -339,20 +375,90 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
     })
   })
 
+  const parseFeaturedMediaInput = (value: unknown): number | undefined => {
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      throw validationError('featuredMedia must be a non-negative integer')
+    }
+    return value
+  }
+
   app.post<{
     Params: { name: string }
-    Body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv }
+    Body: unknown
+  }>('/projects/:name/wordpress/media', {
+    bodyLimit: WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT,
+  }, async (request) => {
+    return withWordpressErrorHandling(async () => withFeatureOutcome(app, { feature: 'wordpress', operation: 'publish' }, async (settle) => {
+      const store = requireStore()
+      const project = resolveProject(app.db, request.params.name)
+      const connection = requireConnection(store, project.name, settle)
+      const body = asRecord(request.body)
+      if (!body) {
+        throw validationError('Request body must be a JSON object')
+      }
+      const env = parseEnvInput(body.env)
+      const { filename, mimeType, dataBase64, title, altText } = body
+      if (typeof filename !== 'string' || !filename) {
+        throw validationError('filename is required')
+      }
+      if (typeof mimeType !== 'string' || !mimeType) {
+        throw validationError('mimeType is required')
+      }
+      if (typeof dataBase64 !== 'string' || !dataBase64) {
+        throw validationError('dataBase64 is required')
+      }
+      if (title !== undefined && typeof title !== 'string') {
+        throw validationError('title must be a string')
+      }
+      if (altText !== undefined && typeof altText !== 'string') {
+        throw validationError('altText must be a string')
+      }
+
+      const decoded = decodeWordpressMediaBase64(dataBase64)
+      if (!decoded.ok) {
+        throw validationError(decoded.message)
+      }
+      const validated = validateWordpressMediaBytes(decoded.bytes, { filename, mimeType })
+      if (!validated.ok) {
+        throw validationError(validated.message)
+      }
+
+      const uploaded = await uploadMedia(connection, {
+        filename: validated.filename,
+        mimeType: validated.mimeType,
+        data: decoded.bytes,
+        title,
+        altText,
+      }, env)
+
+      writeAuditLog(app.db, {
+        projectId: project.id,
+        actor: 'api',
+        action: 'wordpress.media-uploaded',
+        entityType: 'wordpress_media',
+        entityId: String(uploaded.id),
+      })
+      settle({ status: OutcomeStatuses.succeeded, counts: { items: 1, bytes: decoded.bytes.byteLength } })
+      return uploaded
+    }, wordpressFailureReason))
+  })
+
+  app.post<{
+    Params: { name: string }
+    Body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number; env?: WordpressEnv }
   }>('/projects/:name/wordpress/pages', async (request) => {
     return withWordpressErrorHandling(async () => withFeatureOutcome(app, { feature: 'wordpress', operation: 'publish' }, async (settle) => {
       const store = requireStore()
       const project = resolveProject(app.db, request.params.name)
       const connection = requireConnection(store, project.name, settle)
       const { title, slug, content, status } = request.body ?? {}
+      const featuredMedia = parseFeaturedMediaInput(request.body?.featuredMedia)
       const env = parseEnvInput(request.body?.env)
       if (!title || !slug || !content) {
         throw validationError('title, slug, and content are required')
       }
-      const created = await createPage(connection, { title, slug, content, status }, env)
+      const created = await createPage(connection, { title, slug, content, status, featuredMedia }, env)
       writeAuditLog(app.db, {
         projectId: project.id,
         actor: 'api',
@@ -367,7 +473,7 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
 
   app.put<{
     Params: { name: string }
-    Body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv }
+    Body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; featuredMedia?: number; env?: WordpressEnv }
   }>('/projects/:name/wordpress/page', async (request) => {
     return withWordpressErrorHandling(async () => withFeatureOutcome(app, { feature: 'wordpress', operation: 'publish' }, async (settle) => {
       const store = requireStore()
@@ -377,12 +483,14 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
       if (!currentSlug) {
         throw validationError('currentSlug is required')
       }
+      const featuredMedia = parseFeaturedMediaInput(request.body?.featuredMedia)
       const env = parseEnvInput(request.body?.env)
       const updated = await updatePageBySlug(connection, currentSlug, {
         title: request.body?.title,
         slug: request.body?.slug,
         content: request.body?.content,
         status: request.body?.status,
+        featuredMedia,
       }, env)
       writeAuditLog(app.db, {
         projectId: project.id,

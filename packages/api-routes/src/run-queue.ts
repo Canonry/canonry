@@ -31,6 +31,7 @@ import {
   resolveMeasurementRunQueryScope,
   resolveMeasurementRunScope,
   resolveProviderModel,
+  shellQuote,
   validationError,
   type LocationContext,
   type MeasurementExecutionIdentity,
@@ -1230,8 +1231,9 @@ export function providersFailingError(projectName: string, failures: ProviderAcc
     `Not starting a run for '${projectName}': every provider it would call failed on its account (a rejected key, `
       + `denied access, or no credit left) in each of its last ${failures.consecutiveRuns} runs: ${named}. `
       + 'Fix it in the provider\'s console or settings. Saving a new key, model or endpoint for the provider '
-      + '(canonry settings provider <name>) lets the next run through; otherwise one run is let through after '
-      + `${failures.retryAfter}. Pass force (canonry run --force) to run now.`,
+      + '(`canonry settings provider <name> --api-key <key>`, or `--model <model>` or `--base-url <url>` in place of the key) '
+      + `lets the next run through; otherwise one run is let through after ${failures.retryAfter}. `
+      + `Pass force to run now (\`canonry run ${shellQuote(projectName)} --force\`).`,
     { projectName, ...failures },
   )
 }

@@ -392,3 +392,34 @@ test('shows an alert with a retry when the read fails', async () => {
   expect(requests).toHaveLength(2)
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+test('keeps the previous table and date range mounted while a newly picked window is loading', async () => {
+  let resolveNext!: (response: Response) => void
+  serve((requestedWindow) => {
+    if (requestedWindow === '7d') {
+      return new Promise<Response>((resolve) => { resolveNext = resolve })
+    }
+    return jsonResponse(readyWindow())
+  })
+
+  renderPanel()
+  await screen.findByRole('table', { name: SEARCH_LANDING_COPY.heading })
+  expect(screen.getByText(`${formatDate('2026-09-10')} to ${formatDate('2026-10-07')} (America/Los_Angeles)`)).toBeTruthy()
+
+  // Switching windows must never collapse the table or hide the date bar while the new window loads.
+  const picker = screen.getByRole('group', { name: SEARCH_LANDING_COPY.windowLabel })
+  fireEvent.click(within(picker).getByRole('button', { name: '7d' }))
+
+  await waitFor(() => expect(resolveNext).toBeTypeOf('function'))
+  expect(screen.getByRole('table', { name: SEARCH_LANDING_COPY.heading })).toBeTruthy()
+  expect(screen.getByText(`${formatDate('2026-09-10')} to ${formatDate('2026-10-07')} (America/Los_Angeles)`)).toBeTruthy()
+  expect(screen.queryByText(SEARCH_LANDING_COPY.loading)).toBeNull()
+
+  resolveNext(jsonResponse(readyWindow({
+    window: '7d',
+    windowStart: '2026-10-01',
+    windowDays: 7,
+    total: { organicGoogleSearchClicks: 99, organicGoogleSearchImpressions: 1200, organicGoogleSearchClickThroughRate: 0.0825, organicGoogleSearchAveragePosition: 4.1, activeUsers: 110 },
+  })))
+  await waitFor(() => expect(bodyRows()[0]).toEqual([TOTAL_CELL, '99', '1,200', '8.3%', '4.1', '110']))
+})

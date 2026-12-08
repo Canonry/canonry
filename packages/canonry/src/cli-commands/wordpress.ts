@@ -33,6 +33,25 @@ function resolveNoindex(input: CliCommandInput, command: string, usage: string):
   return undefined
 }
 
+function resolveFeaturedMedia(input: CliCommandInput, command: string, usage: string): number | undefined {
+  const raw = getString(input.values, 'featured-media')
+  if (raw === undefined) return undefined
+  if (!/^\d+$/u.test(raw)) {
+    throw usageError(`Error: --featured-media must be a non-negative integer\nUsage: ${usage}`, {
+      message: '--featured-media must be a non-negative integer',
+      details: { command, usage, option: 'featured-media', value: raw },
+    })
+  }
+  const parsed = Number(raw)
+  if (!Number.isSafeInteger(parsed)) {
+    throw usageError(`Error: --featured-media must be a non-negative integer\nUsage: ${usage}`, {
+      message: '--featured-media must be a non-negative integer',
+      details: { command, usage, option: 'featured-media', value: raw },
+    })
+  }
+  return parsed
+}
+
 function resolveContent(
   input: CliCommandInput,
   command: string,
@@ -70,6 +89,13 @@ function resolveContent(
   })
 }
 
+// Both commands refuse to run without an Application Password, so their usage lines require it.
+const CONNECT_USAGE = 'canonry wordpress connect <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--default-env live|staging] [--format json]'
+const ONBOARD_USAGE = 'canonry wordpress onboard <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]'
+// One page by slug, or many from a file: the two forms take different arguments.
+const SET_META_USAGE = 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--live|--staging] [--format json]'
+const SET_META_FROM_USAGE = 'canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]'
+
 const envOptions = {
   live: { type: 'boolean', default: false },
   staging: { type: 'boolean', default: false },
@@ -78,7 +104,7 @@ const envOptions = {
 export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['wordpress', 'connect'],
-    usage: 'canonry wordpress connect <project> --url <url> --user <user> [--app-password <password>] [--staging-url <url>] [--default-env live|staging] [--format json]',
+    usage: CONNECT_USAGE,
     options: {
       url: stringOption(),
       user: stringOption(),
@@ -88,7 +114,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { wordpressConnect } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress connect <project> --url <url> --user <user> [--app-password <password>] [--staging-url <url>] [--default-env live|staging] [--format json]'
+      const usage = CONNECT_USAGE
       const project = requireProject(input, 'wordpress.connect', usage)
       const url = requireStringOption(input, 'url', {
         command: 'wordpress.connect',
@@ -170,18 +196,19 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'create-page'],
-    usage: 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]',
+    usage: 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]',
     options: {
       title: stringOption(),
       slug: stringOption(),
       content: stringOption(),
       'content-file': stringOption(),
       status: stringOption(),
+      'featured-media': stringOption(),
       ...envOptions,
     },
     run: async (input) => {
       const { wordpressCreatePage } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]'
+      const usage = 'canonry wordpress create-page <project> --title <title> --slug <slug> [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]'
       const project = requireProject(input, 'wordpress.create-page', usage)
       await wordpressCreatePage(project, {
         title: requireStringOption(input, 'title', {
@@ -196,6 +223,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
         }),
         content: resolveContent(input, 'wordpress.create-page', usage, { required: true })!,
         status: getString(input.values, 'status'),
+        featuredMedia: resolveFeaturedMedia(input, 'wordpress.create-page', usage),
         env: resolveEnv(input, 'wordpress.create-page', usage),
         format: input.format,
       })
@@ -203,18 +231,19 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'update-page'],
-    usage: 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]',
+    usage: 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]',
     options: {
       title: stringOption(),
       slug: stringOption(),
       content: stringOption(),
       'content-file': stringOption(),
       status: stringOption(),
+      'featured-media': stringOption(),
       ...envOptions,
     },
     run: async (input) => {
       const { wordpressUpdatePage } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--live|--staging] [--format json]'
+      const usage = 'canonry wordpress update-page <project> <slug> [--title <title>] [--slug <slug>] [--content <content>|--content-file <path>] [--status draft|publish] [--featured-media <id>] [--live|--staging] [--format json]'
       const project = requireProject(input, 'wordpress.update-page', usage)
       const currentSlug = requirePositional(input, 1, {
         command: 'wordpress.update-page',
@@ -227,14 +256,44 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
         slug: getString(input.values, 'slug'),
         content: resolveContent(input, 'wordpress.update-page', usage),
         status: getString(input.values, 'status'),
+        featuredMedia: resolveFeaturedMedia(input, 'wordpress.update-page', usage),
         env: resolveEnv(input, 'wordpress.update-page', usage),
         format: input.format,
       })
     },
   },
   {
+    path: ['wordpress', 'upload-media'],
+    usage: 'canonry wordpress upload-media <project> --file <path> [--filename <name>] [--title <title>] [--alt <alt>] [--live|--staging] [--format json]',
+    options: {
+      file: stringOption(),
+      filename: stringOption(),
+      title: stringOption(),
+      alt: stringOption(),
+      ...envOptions,
+    },
+    run: async (input) => {
+      const { wordpressUploadMedia } = await import('../commands/wordpress.js')
+      const usage = 'canonry wordpress upload-media <project> --file <path> [--filename <name>] [--title <title>] [--alt <alt>] [--live|--staging] [--format json]'
+      const project = requireProject(input, 'wordpress.upload-media', usage)
+      const file = requireStringOption(input, 'file', {
+        command: 'wordpress.upload-media',
+        usage,
+        message: '--file is required',
+      })
+      await wordpressUploadMedia(project, {
+        file,
+        filename: getString(input.values, 'filename'),
+        title: getString(input.values, 'title'),
+        alt: getString(input.values, 'alt'),
+        env: resolveEnv(input, 'wordpress.upload-media', usage),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['wordpress', 'set-meta'],
-    usage: 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--from <file>] [--live|--staging] [--format json]',
+    usage: `${SET_META_USAGE}\n       ${SET_META_FROM_USAGE}`,
     options: {
       title: stringOption(),
       description: stringOption(),
@@ -247,16 +306,15 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const { wordpressBulkSetMeta, wordpressSetMeta } = await import('../commands/wordpress.js')
       const fromFile = getString(input.values, 'from')
       if (fromFile) {
-        const usage = 'canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]'
-        const project = requireProject(input, 'wordpress.set-meta', usage)
+        const project = requireProject(input, 'wordpress.set-meta', SET_META_FROM_USAGE)
         await wordpressBulkSetMeta(project, {
           from: fromFile,
-          env: resolveEnv(input, 'wordpress.set-meta', usage),
+          env: resolveEnv(input, 'wordpress.set-meta', SET_META_FROM_USAGE),
           format: input.format,
         })
         return
       }
-      const usage = 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--live|--staging] [--format json]'
+      const usage = SET_META_USAGE
       const project = requireProject(input, 'wordpress.set-meta', usage)
       const slug = requirePositional(input, 1, {
         command: 'wordpress.set-meta',
@@ -397,7 +455,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'onboard'],
-    usage: 'canonry wordpress onboard <project> --url <url> --user <user> [--app-password <pw>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]',
+    usage: ONBOARD_USAGE,
     options: {
       url: stringOption(),
       user: stringOption(),
@@ -410,7 +468,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { wordpressOnboard } = await import('../commands/wordpress.js')
-      const usage = 'canonry wordpress onboard <project> --url <url> --user <user> [--app-password <pw>] [--profile <file>] [--format json]'
+      const usage = ONBOARD_USAGE
       const project = requireProject(input, 'wordpress.onboard', usage)
       const url = requireStringOption(input, 'url', {
         message: '--url is required',
@@ -495,12 +553,12 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress'],
-    usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+    usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'wordpress',
-        usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'pages', 'page', 'create-page', 'update-page', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
+        usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+        available: ['connect', 'disconnect', 'status', 'pages', 'page', 'create-page', 'update-page', 'upload-media', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
       })
     },
   },

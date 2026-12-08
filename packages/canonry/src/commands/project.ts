@@ -2,7 +2,7 @@ import type { CompetitorAutoAliasMode, MeasurementConfig, ProjectDto, ProjectPat
 import { DEFAULT_MEASUREMENT_CONFIG, countsKeyEvents, formatPercent, RatioUnits, effectiveDomains, hostOf, measurementConfigSchema, normalizeProjectAliases, normalizeProjectDomain, resolveNegativeReviewMaxStars, formatSiteAuditPageBudget, resolveProjectQualifiedAliases, resolveSiteAuditDomains } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isEndpointMissing, isMachineFormat, usageError } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -50,7 +50,7 @@ export async function createProject(
   warnDroppedDispatchModes(opts.providerDispatchModes ?? {}, result)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -76,7 +76,7 @@ export async function listProjects(format?: string): Promise<void> {
   const projects: ProjectDto[] = await client.listProjects()
 
   if (format === 'json') {
-    console.log(JSON.stringify(projects, null, 2))
+    printJson(projects)
     return
   }
 
@@ -122,7 +122,7 @@ export async function showProject(name: string, format?: string): Promise<void> 
   const project: ProjectDto = await client.getProject(name)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify(project, null, 2))
+    printJson(project)
     return
   }
 
@@ -302,7 +302,7 @@ export async function updateProjectSettings(
       impact: detection.impact,
     }
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(preview, null, 2))
+      printJson(preview)
     } else {
       console.log(`Competitor auto-alias mode preview: ${preview.modeBefore} -> ${preview.modeAfter}`)
       const percentBefore = detection.impact?.before.percent
@@ -476,7 +476,7 @@ export async function updateProjectSettings(
   warnDroppedDispatchModes(touchesDispatch ? providerDispatchModes : (project.providerDispatchModes ?? {}), result)
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -497,7 +497,7 @@ export async function deleteProject(name: string, opts?: { dryRun?: boolean; for
   if (opts?.dryRun) {
     const preview = await client.previewProjectDelete(name)
     if (isJson) {
-      console.log(JSON.stringify({ dryRun: true, ...preview }, null, 2))
+      printJson({ dryRun: true, ...preview })
       return
     }
     const { cascadeRows: cr, detachedRows: dr } = preview
@@ -518,7 +518,7 @@ export async function deleteProject(name: string, opts?: { dryRun?: boolean; for
   await client.deleteProject(name)
 
   if (isJson) {
-    console.log(JSON.stringify({ name, deleted: true }, null, 2))
+    printJson({ name, deleted: true })
     return
   }
 
@@ -539,7 +539,7 @@ export async function addLocation(
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(location, null, 2))
+    printJson(location)
     return
   }
 
@@ -551,7 +551,7 @@ export async function listLocations(project: string, format?: string): Promise<v
   const result = await client.listLocations(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -594,7 +594,7 @@ export async function removeLocation(project: string, label: string, format?: st
   await client.removeLocation(project, label)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, label, removed: true }, null, 2))
+    printJson({ project, label, removed: true })
     return
   }
 
@@ -606,7 +606,7 @@ export async function setDefaultLocation(project: string, label: string, format?
   const result = await client.setDefaultLocation(project, label)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, ...result }, null, 2))
+    printJson({ project, ...result })
     return
   }
 

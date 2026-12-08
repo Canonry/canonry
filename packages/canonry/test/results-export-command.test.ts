@@ -54,6 +54,21 @@ describe('canonry results export', () => {
     expect(logs.join('\n')).toContain('Results export written to')
   })
 
+  it('prints the receipt as JSON when the output format is JSON, whatever the file type', async () => {
+    const output = path.join(tmpDir, 'demo.csv')
+    const logs: string[] = []
+    const originalLog = console.log
+    console.log = (...args: unknown[]) => logs.push(args.join(' '))
+    try {
+      await exportResults('demo', { format: 'csv', outputFormat: 'json', output })
+    } finally {
+      console.log = originalLog
+    }
+    expect(logs).toHaveLength(1)
+    expect(JSON.parse(logs[0]!)).toEqual({ project: 'demo', path: output, format: 'csv' })
+    expect(mockDownloadResultsExport).toHaveBeenCalledWith('demo', { format: 'csv' })
+  })
+
   it('writes only the attachment content to stdout when output is -', async () => {
     const writes: string[] = []
     const originalWrite = process.stdout.write

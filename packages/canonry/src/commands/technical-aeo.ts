@@ -1,8 +1,8 @@
 import { stripVTControlCharacters } from 'node:util'
-import { describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
+import { describeSiteCrawlTermination, formatPercent, RatioUnits, RunStatuses, shellQuote, SiteAuditIssueRecommendationScopes, type SiteAuditIssuesResponseDto, type SiteAuditRunProgressDto, type SiteAuditRunRequest, type SiteCrawlAvailableScanDatesDto, type SiteCrawlInventorySummaryDto, type SiteHealthChangeRecordDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -16,22 +16,23 @@ export async function technicalAeoIssues(
   const res = await getClient().getSiteAuditIssues(project, opts)
   if (opts.format === 'jsonl') {
     const { issues, ...context } = res
-    emitJsonl([{ kind: 'site-health-issues-header', ...context }])
-    emitJsonl(issues.map((issue) => ({ kind: 'site-health-issue', ...context, ...issue })))
+    emitJsonlPage({ kind: 'site-health-issues-header', ...context }, issues.map((issue) => ({ kind: 'site-health-issue', ...context, ...issue })))
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const lines = [`Stored audit issues for "${project}":`, ...issueEvidenceProvenance(res)]
   if (res.issues.length === 0) lines.push('No issue groups returned; use the evidence coverage above when interpreting this result.')
+  // An issue id can be specific to its scan, so the pages command reads the same scan and site.
+  const pagesScope = `${res.runId ? ` --run-id ${shellQuote(res.runId)}` : ''}${res.site ? ` --site ${shellQuote(res.site)}` : ''}`
   for (const issue of res.issues) {
     const severity = issue.severity === null ? '' : ` · ${issue.severity}`
     lines.push('', `[${issue.disposition}${severity}] ${issue.code} · ${issue.affectedPages} page(s)`, issue.message)
     lines.push(`Issue: ${issue.id}${issue.stableIdentity ? '' : ' (identity is specific to this scan)'}`)
     for (const example of issue.examples) lines.push(`  ${example.url}`)
-    if (issue.examplesTruncated) lines.push('More affected pages are available with canonry agent-readiness issue-pages.')
+    if (issue.examplesTruncated) lines.push(`More affected pages are available with \`canonry agent-readiness issue-pages ${shellQuote(project)} --issue-id ${shellQuote(issue.id)}${pagesScope}\`.`)
     if (issue.messageTruncated) lines.push('The saved message is shortened; inspect the affected pages for context.')
   }
   if (res.nextCursor) lines.push('', `Next cursor: ${res.nextCursor}`)
@@ -46,12 +47,11 @@ export async function technicalAeoIssuePages(
   const res = await getClient().getSiteAuditIssuePages(project, opts.issueId, opts)
   if (opts.format === 'jsonl') {
     const { pages, ...context } = res
-    emitJsonl([{ kind: 'site-health-issue-pages-header', ...context }])
-    emitJsonl(pages.map((page) => ({ kind: 'site-health-issue-page', ...context, ...page })))
+    emitJsonlPage({ kind: 'site-health-issue-pages-header', ...context }, pages.map((page) => ({ kind: 'site-health-issue-page', ...context, ...page })))
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const lines = [`Pages for audit issue ${res.issueId}:`, ...issueEvidenceProvenance(res)]
@@ -97,7 +97,7 @@ export async function technicalAeoScore(project: string, opts: { runId?: string;
   const score = await client.getTechnicalAeoScore(project, { runId: opts.runId })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(score, null, 2))
+    printJson(score)
     return
   }
 
@@ -157,7 +157,7 @@ export async function technicalAeoPages(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
 
@@ -188,7 +188,7 @@ export async function technicalAeoTrend(
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
 
@@ -224,7 +224,7 @@ export async function technicalAeoProgress(
 ): Promise<void> {
   const progress = await getClient().getTechnicalAeoProgress(project, opts.runId)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(progress, null, 2))
+    printJson(progress)
     return
   }
 
@@ -253,7 +253,7 @@ export async function technicalAeoCrawl(
 ): Promise<void> {
   const crawl = await getClient().getTechnicalAeoCrawl(project, { runId: opts.runId, date: opts.date })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(crawl, null, 2))
+    printJson(crawl)
     return
   }
   if (!crawl.hasCrawlData) {
@@ -292,7 +292,7 @@ export async function technicalAeoSubgraph(
 ): Promise<void> {
   const res = await getClient().getSiteHealthSubgraph(project, opts)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (!res.hasCrawlData) {
@@ -323,7 +323,7 @@ export async function technicalAeoPath(
 ): Promise<void> {
   const res = await getClient().getSiteHealthPath(project, opts)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'no-crawl') {
@@ -358,15 +358,14 @@ export async function technicalAeoChanges(
   if (opts.format === 'jsonl') {
     if (res.state === 'ready') {
       const { changes, ...header } = res
-      emitJsonl([{ kind: 'site-health-changes-header', ...header }])
-      emitJsonl(changes.map((record) => ({ project, fromRunId: res.fromRunId, toRunId: res.toRunId, ...record })))
+      emitJsonlPage({ kind: 'site-health-changes-header', ...header }, changes.map((record) => ({ project, fromRunId: res.fromRunId, toRunId: res.toRunId, ...record })))
     } else {
-      emitJsonl([{ kind: 'site-health-changes-header', ...res }])
+      emitJsonlPage({ kind: 'site-health-changes-header', ...res }, [])
     }
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'unavailable') {
@@ -459,7 +458,7 @@ export async function technicalAeoCrawlPages(
 ): Promise<void> {
   const res = await getClient().getTechnicalAeoCrawlPages(project, opts)
   if (opts.format === 'jsonl') {
-    emitJsonl([{
+    emitJsonlPage({
       kind: 'technical-aeo-crawl-pages-header',
       project,
       runId: res.runId,
@@ -474,12 +473,11 @@ export async function technicalAeoCrawlPages(
       ...(res.site !== undefined ? { site: res.site } : {}),
       total: res.total,
       nextCursor: res.nextCursor,
-    }])
-    emitJsonl(res.pages.map((page) => ({ project, runId: res.runId, ...page })))
+    }, res.pages.map((page) => ({ project, runId: res.runId, ...page })))
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const note = partialCrawlNote(res)
@@ -511,7 +509,7 @@ export async function technicalAeoPageAudit(
     url: opts.url,
   })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'no-crawl') {
@@ -575,7 +573,7 @@ export async function technicalAeoStructure(
 ): Promise<void> {
   const res = await getClient().getTechnicalAeoStructure(project, opts)
   if (opts.format === 'jsonl') {
-    emitJsonl([{
+    emitJsonlPage({
       kind: 'technical-aeo-structure-header',
       project,
       runId: res.runId,
@@ -585,12 +583,11 @@ export async function technicalAeoStructure(
       parentPath: res.parentPath,
       returned: res.children.length,
       nextCursor: res.nextCursor,
-    }])
-    emitJsonl(res.children.map((child) => ({ project, runId: res.runId, parentPath: res.parentPath, ...child })))
+    }, res.children.map((child) => ({ project, runId: res.runId, parentPath: res.parentPath, ...child })))
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const note = partialCrawlNote(res)
@@ -614,7 +611,7 @@ export async function technicalAeoInternalLinks(
 ): Promise<void> {
   const res = await getClient().getTechnicalAeoInternalLinks(project, opts)
   if (opts.format === 'jsonl') {
-    emitJsonl([{
+    emitJsonlPage({
       kind: 'technical-aeo-internal-links-header',
       project,
       runId: res.runId,
@@ -622,12 +619,11 @@ export async function technicalAeoInternalLinks(
       termination: res.termination,
       total: res.total,
       nextCursor: res.nextCursor,
-    }])
-    emitJsonl(res.edges.map((edge) => ({ project, runId: res.runId, ...edge })))
+    }, res.edges.map((edge) => ({ project, runId: res.runId, ...edge })))
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const note = partialCrawlNote(res)
@@ -651,7 +647,7 @@ export async function technicalAeoLinkNeighbors(
 ): Promise<void> {
   const res = await getClient().getTechnicalAeoInternalLinkNeighbors(project, opts)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   const title = res.url ?? res.nodeKey ?? 'page'
@@ -678,15 +674,14 @@ export async function technicalAeoDeadLinks(
   if (opts.format === 'jsonl') {
     if ('deadLinks' in res) {
       const { deadLinks, ...header } = res
-      emitJsonl([{ kind: 'technical-aeo-dead-links-header', ...header }])
-      emitJsonl(deadLinks.map((finding) => ({ project, runId: res.runId, state: res.state, ...finding })))
+      emitJsonlPage({ kind: 'technical-aeo-dead-links-header', ...header }, deadLinks.map((finding) => ({ project, runId: res.runId, state: res.state, ...finding })))
     } else {
-      emitJsonl([{ kind: 'technical-aeo-dead-links-header', ...res }])
+      emitJsonlPage({ kind: 'technical-aeo-dead-links-header', ...res }, [])
     }
     return
   }
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(res, null, 2))
+    printJson(res)
     return
   }
   if (res.state === 'disabled') {
@@ -775,7 +770,7 @@ export async function technicalAeoRun(
 
   if (!opts.wait) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify({ runId, status }, null, 2))
+      printJson({ runId, status })
       return
     }
     console.log(
@@ -798,12 +793,12 @@ export async function technicalAeoRun(
   if (!machine) process.stderr.write('\n')
 
   if (machine) {
-    console.log(JSON.stringify({
+    printJson({
       runId,
       status: progress.status,
       ...(progress.error && { error: progress.error }),
       ...(progress.termination && { termination: progress.termination }),
-    }, null, 2))
+    })
     return
   }
   const lines = [`Agent Readiness audit scan ${progress.status} (run ${runId}).`, ...scanDiagnosticLines(progress)]

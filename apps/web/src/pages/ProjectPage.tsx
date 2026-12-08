@@ -2758,7 +2758,7 @@ function ProjectPageContent({
       ) : tab === 'history' ? (
         <ProjectHistorySection projectName={model.project.name} />
       ) : tab === 'activity' ? (
-        <ActivitySection projectName={model.project.name} />
+        <ActivitySection key={projectName} projectName={model.project.name} />
       ) : tab === 'traffic' ? (
         <ServerTrafficSection
           key={JSON.stringify([model.project.id, projectSearchParams.connectCloudRun])}

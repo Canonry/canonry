@@ -1,6 +1,7 @@
 import type { EngineSitemapsDto, SitemapCoverageResponseDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 const ENGINE_NAMES = { google: 'Google', bing: 'Bing' } as const
 
@@ -24,7 +25,7 @@ function engineLines(name: string, engine: EngineSitemapsDto | null): string[] {
 export async function sitemapsCommand(project: string, opts: { engine?: 'google' | 'bing'; format?: string }): Promise<void> {
   const result: SitemapCoverageResponseDto = await createApiClient().sitemaps(project)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
   const lines = [

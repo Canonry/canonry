@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, describeError, describeFetchError, isFetchTransportError, isTransientNetworkError, notFound, queryTrackingPreviewStale, researchDailyLimitExceeded, validationError } from '../src/errors.js'
+import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
 
 describe('describeError', () => {
   it('returns the message of an Error', () => {
@@ -222,5 +222,143 @@ describe('research errors', () => {
       statusCode: 429,
       details: { projectName: 'demo', limit: 20, date: '2026-09-08' },
     })
+  })
+})
+
+// An agent reads the message (CLI text output prints nothing else) and
+// branches on details: both carry the cause and the next step. The dashboard
+// shows these messages too, so the plain step comes first and the CLI follows.
+describe('errors that name their cause and next step', () => {
+  it('runInProgress names the run, says wait or cancel, then gives the CLI, keeping the code', () => {
+    const error = runInProgress('demo', 'answer-visibility', 'run-7')
+    expect(error.code).toBe('RUN_IN_PROGRESS')
+    expect(error.statusCode).toBe(409)
+    const remediation = 'Wait for it to finish or cancel it, then retry. From the CLI: `canonry run show run-7`, or `canonry run cancel demo run-7`.'
+    expect(error.message).toBe(`A 'answer-visibility' run (run-7) is already in progress for 'demo'. ${remediation}`)
+    expect(error.details).toEqual({ projectName: 'demo', kind: 'answer-visibility', activeRunId: 'run-7', reason: 'run-in-progress', remediation })
+  })
+
+  it('shell-quotes a project name the CLI would split', () => {
+    expect(runInProgress('Acme UK', 'answer-visibility', 'run-7').message).toContain("`canonry run cancel 'Acme UK' run-7`")
+    expect(trackedQueriesLockedByRun("it's", 'run-7').message).toContain("`canonry run cancel 'it'\\''s' run-7`")
+  })
+
+  it('runInProgress without a run id still says what to do', () => {
+    expect(runInProgress('demo').message).toBe("A 'answer-visibility' run is already in progress for 'demo'. Wait for it to finish or cancel it, then retry. From the CLI: `canonry run cancel demo`.")
+  })
+
+  it('a research run has no cancel command, so it is waited on, not cancelled', () => {
+    const error = runInProgress('demo', 'research', 'research-1')
+    expect(error.message).toBe("A 'research' run (research-1) is already in progress for 'demo'. Wait for it to finish, then retry. From the CLI: `canonry research show demo research-1`.")
+    expect(error.message).not.toContain('cancel')
+  })
+
+  it('trackedQueriesLockedByRun says the queries are locked by a sweep the caller never asked for', () => {
+    const error = trackedQueriesLockedByRun('demo', 'run-7')
+    expect(error.code).toBe('RUN_IN_PROGRESS')
+    expect(error.message).toBe("Tracked queries for 'demo' can't change while sweep run-7 is queued or running. Wait for it to finish or cancel it, then retry. From the CLI: `canonry run show run-7`, or `canonry run cancel demo run-7`.")
+    expect(error.details).toMatchObject({ activeRunId: 'run-7', reason: 'queries-locked-by-run' })
+  })
+
+  it('googleOAuthNotConfigured points at Settings first, then the CLI, with the right connect step for each source', () => {
+    // `--target server` writes the client to the server the CLI talks to; the default writes only the local config file.
+    const setClient = '`canonry settings google --client-id <id> --client-secret <secret> --target server`'
+    const error = googleOAuthNotConfigured()
+    expect(error.code).toBe('VALIDATION_ERROR')
+    expect(error.message).toBe(`Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Search Console from the project. From the CLI: ${setClient}, then \`canonry google connect <project>\`.`)
+    expect(error.details).toEqual({ reason: 'google-oauth-not-configured', remediation: googleOAuthSetupSteps() })
+    // GA4 connects with --type ga4; pointing it at Search Console's connect would set up the wrong source.
+    expect(googleOAuthNotConfigured('ga4').message).toBe(`Google OAuth is not configured on this instance. Set the Google OAuth client in Settings, then connect Google Analytics from the project. From the CLI: ${setClient}, then \`canonry google connect <project> --type ga4\`.`)
+    expect(googleOAuthNotConfigured('gbp').message).toMatch(/then connect Business Profile from the project\. From the CLI: .*, then `canonry gbp connect <project>`\.$/)
+    expect(googleOAuthSetupSteps(null)).toBe(`Set the Google OAuth client in Settings, then retry. From the CLI: ${setClient}.`)
+  })
+
+  it('connectSteps leads with the dashboard action, then the CLI command with every required input', () => {
+    expect(connectSteps('gsc', 'demo')).toBe('Connect Google Search Console from the project. From the CLI: `canonry google connect demo`.')
+    expect(connectSteps('bing', 'demo')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect demo --api-key <key>`.')
+    expect(connectSteps('traffic-vercel', 'demo')).toBe("Connect Vercel from the project's Server traffic tab. From the CLI: `canonry traffic connect vercel demo --project-id <prj> --team-id <team> --token-file <path>`.")
+    // GA4 connects with a service account key, or through Google sign-in and then a property.
+    expect(connectSteps('ga4', 'demo')).toBe('Connect Google Analytics 4 from the project. From the CLI: `canonry ga connect demo --property-id <id> --key-file <path>` with a service account key, or `canonry google connect demo --type ga4`, then `canonry ga connect demo --property-id <id>`.')
+  })
+
+  it('connectSteps gives only the CLI where no dashboard connects the source', () => {
+    expect(connectSteps('openai-ads', 'demo')).toBe('Connect it from the CLI: `canonry ads connect demo --api-key <sdk-key>`.')
+    expect(connectSteps('wordpress', 'demo')).toBe('Connect it from the CLI: `canonry wordpress connect demo --url <url> --user <user> --app-password <password>`.')
+  })
+
+  it('connectSteps shell-quotes a real name, keeps <project> when the name is unknown, and says Reconnect for a broken connection', () => {
+    expect(connectSteps('gbp', "Acme's site")).toBe("Connect Google Business Profile from the project. From the CLI: `canonry gbp connect 'Acme'\\''s site'`.")
+    expect(connectSteps('bing')).toBe('Connect Bing Webmaster Tools from the project. From the CLI: `canonry bing connect <project> --api-key <key>`.')
+    expect(connectSteps('gbp', 'demo', { reconnect: true })).toBe('Reconnect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.')
+    expect(connectSteps('openai-ads', 'demo', { reconnect: true })).toBe('Reconnect it from the CLI: `canonry ads connect demo --api-key <sdk-key>`.')
+  })
+
+  it('connectSteps for Chrome says the server reads the CLI\'s endpoint only when it restarts', () => {
+    expect(connectSteps('cdp')).toBe('Connect Chrome in Settings. From the CLI: `canonry cdp connect`, then restart the server.')
+  })
+
+  it('a refusal for a missing answer provider ends with the command that adds one', () => {
+    const setup = 'Add a provider key in Settings. From the CLI: `canonry settings provider <name> --api-key <key>`.'
+    expect(PROVIDER_SETUP_STEPS).toBe(setup)
+    const run = noProvider('demo')
+    expect(run).toMatchObject({ code: 'NO_PROVIDER', statusCode: 503 })
+    expect(run.message).toBe(`No runnable answer provider is configured for 'demo'. ${setup}`)
+    expect(run.details).toEqual({ reason: 'provider-not-configured', projectName: 'demo', remediation: setup })
+    const snapshot = noSnapshotProvider()
+    expect(snapshot).toMatchObject({ code: 'NO_PROVIDER', statusCode: 503 })
+    expect(snapshot.message).toBe(`No answer provider that runs snapshots is configured. ${setup}`)
+    expect(snapshot.details).toEqual({ reason: 'provider-not-configured', remediation: setup })
+  })
+
+  it('notConnectedRefusal keeps the caller\'s error code and carries the step in details', () => {
+    const notConnected = notConnectedRefusal(integrationNotConnected, 'No GBP connection found for this project.', 'gbp', 'demo')
+    expect(notConnected).toMatchObject({
+      code: 'INTEGRATION_NOT_CONNECTED',
+      statusCode: 400,
+      message: 'No GBP connection found for this project. Connect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.',
+      details: { reason: 'integration-not-connected', integration: 'gbp', remediation: 'Connect Google Business Profile from the project. From the CLI: `canonry gbp connect demo`.' },
+    })
+    expect(notConnectedRefusal(validationError, 'No GA4 connection found.', 'ga4', 'demo').code).toBe('VALIDATION_ERROR')
+  })
+
+  it('quotaExceeded keeps its generic message unless the caller knows the limit', () => {
+    expect(quotaExceeded('provider requests').message).toBe('Quota exceeded for provider requests')
+    const local = quotaExceeded('live reads', { reason: 'min-interval' }, 'Live reads are limited to one a minute. Retry in 5 s.')
+    expect(local).toMatchObject({ code: 'QUOTA_EXCEEDED', statusCode: 429, message: 'Live reads are limited to one a minute. Retry in 5 s.', details: { reason: 'min-interval' } })
+  })
+})
+
+// A provider's rate limit passes, so it is a 502 PROVIDER_ERROR (CLI exit 2)
+// with a reason that tells it from an outage. Canonry's own limits on the
+// caller stay QUOTA_EXCEEDED (429, exit 1).
+describe('provider rate limits', () => {
+  it('providerRateLimited builds a 502 PROVIDER_ERROR that carries the reason and the caller\'s details', () => {
+    const error = providerRateLimited('Bing is throttling the account this key belongs to.', { upstreamStatus: 400 })
+    expect(error).toBeInstanceOf(AppError)
+    expect(error.statusCode).toBe(502)
+    expect(error.toJSON()).toEqual({
+      error: {
+        code: 'PROVIDER_ERROR',
+        message: 'Bing is throttling the account this key belongs to.',
+        details: { upstreamStatus: 400, reason: 'provider-rate-limited' },
+      },
+    })
+    expect(providerRateLimited('Try again later.').details).toEqual({ reason: 'provider-rate-limited' })
+  })
+
+  it('keeps its reason when the caller\'s details name another', () => {
+    expect(providerRateLimited('Try again later.', { reason: 'bing-throttled' }).details).toEqual({ reason: 'provider-rate-limited' })
+  })
+
+  it('isProviderRateLimited tells a provider rate limit from every other error', () => {
+    expect(isProviderRateLimited(providerRateLimited('Try again later.'))).toBe(true)
+    // The envelope's fields as a client holds them, with no AppError class.
+    expect(isProviderRateLimited({ code: 'PROVIDER_ERROR', details: { reason: 'provider-rate-limited' } })).toBe(true)
+    expect(isProviderRateLimited(providerError('Bing could not read this query.'))).toBe(false)
+    expect(isProviderRateLimited(quotaExceeded('preview requests'))).toBe(false)
+    expect(isProviderRateLimited({ code: 'QUOTA_EXCEEDED', details: { reason: 'provider-rate-limited' } })).toBe(false)
+    expect(isProviderRateLimited({ code: 'PROVIDER_ERROR', details: null })).toBe(false)
+    expect(isProviderRateLimited(null)).toBe(false)
+    expect(isProviderRateLimited('provider-rate-limited')).toBe(false)
   })
 })

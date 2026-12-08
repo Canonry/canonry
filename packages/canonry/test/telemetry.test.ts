@@ -556,7 +556,7 @@ describe('telemetry', () => {
       }
 
       try {
-        showFirstRunNotice()
+        showFirstRunNotice('text')
         const output = Buffer.concat(chunks).toString()
         expect(output.includes('anonymous telemetry')).toBeTruthy()
         expect(output.includes('canonry telemetry disable')).toBeTruthy()
@@ -564,6 +564,25 @@ describe('telemetry', () => {
         expect(stdout).not.toHaveBeenCalled()
       } finally {
         process.stderr.write = originalWrite
+      }
+    })
+
+    it('keeps the human lines in text, and is one JSON line with a stable code in json and jsonl', async () => {
+      const { formatFirstRunNotice, TELEMETRY_ENABLED_NOTICE_CODE } = await import('../src/telemetry.js')
+      expect(TELEMETRY_ENABLED_NOTICE_CODE).toBe('TELEMETRY_ENABLED')
+      expect(formatFirstRunNotice('text')).toBe(
+        '\nCanonry collects anonymous telemetry to prioritize features.\n'
+        + 'Disable any time: canonry telemetry disable\n'
+        + 'Learn more: https://canonry.ai/telemetry\n\n',
+      )
+      for (const format of ['json', 'jsonl'] as const) {
+        const line = formatFirstRunNotice(format)
+        // One compact line, so a caller that merges stderr into stdout still reads a stream of JSON documents.
+        expect(line, format).toBe(
+          '{"notice":{"code":"TELEMETRY_ENABLED","message":"Canonry collects anonymous telemetry to prioritize features.",'
+          + '"disableCommand":"canonry telemetry disable","url":"https://canonry.ai/telemetry"}}\n',
+        )
+        expect(line.trimEnd().split('\n'), format).toHaveLength(1)
       }
     })
   })
@@ -1201,7 +1220,7 @@ describe('telemetry', () => {
         createdAt: now,
       }).run()
 
-      // Empty registry → triggers "No providers configured" error
+      // Empty registry → the run is refused with NO_PROVIDER
       const registry = new ProviderRegistry()
       const runner = new JobRunner(db, registry)
 
@@ -1246,7 +1265,11 @@ describe('telemetry', () => {
         // the change is purely in the telemetry stream.
         const failedRun = db.select().from(runs).all().find(r => r.id === runId)
         expect(failedRun?.status).toBe('failed')
-        expect(failedRun?.error?.includes('No providers configured')).toBeTruthy()
+        // The stored error names the cause and the step that fixes it.
+        expect(failedRun?.error).toBe(
+          "No runnable answer provider is configured for 'test-project'. "
+            + 'Add a provider key in Settings. From the CLI: `canonry settings provider <name> --api-key <key>`.',
+        )
       } finally {
         globalThis.fetch = originalFetch
       }

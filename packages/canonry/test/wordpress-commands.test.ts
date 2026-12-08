@@ -15,6 +15,8 @@ interface WordpressSiteRequest {
   method: string
   path: string
   body: string
+  headers: http.IncomingHttpHeaders
+  rawBody: Buffer
 }
 
 /**
@@ -30,7 +32,14 @@ async function startWordpressSite(
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
-      const request = { method: req.method ?? '', path: req.url ?? '', body: Buffer.concat(chunks).toString('utf8') }
+      const rawBody = Buffer.concat(chunks)
+      const request: WordpressSiteRequest = {
+        method: req.method ?? '',
+        path: req.url ?? '',
+        body: rawBody.toString('utf8'),
+        headers: req.headers,
+        rawBody,
+      }
       requests.push(request)
       respond(request, res)
     })
@@ -193,6 +202,19 @@ describe('wordpress CLI commands', () => {
     const error = parseJsonOutput(result.stderr) as { error: { code: string; message: string } }
     expect(error.error.code).toBe('WORDPRESS_APP_PASSWORD_REQUIRED')
     expect(error.error.message).toContain('Application Password is required')
+  })
+
+  it('names every option wordpress connect requires when the project has no connection', async () => {
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+
+    const harness = await startHarness()
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+
+    const result = await invokeCli(['wordpress', 'status', 'test-proj', '--format', 'text'])
+
+    expect(result.exitCode).toBeUndefined()
+    expect(result.stdout).toContain('Run "canonry wordpress connect test-proj --url <url> --user <user> --app-password <password>" to connect.')
   })
 
   it('shows an actionable error when wordpress connect fails with invalid credentials', async () => {
@@ -600,5 +622,284 @@ describe('wordpress CLI commands', () => {
     expect(result.exitCode).toBe(1)
     const error = parseJsonOutput(result.stderr) as { error: { message: string } }
     expect(error.error.message).toContain('does not expose writable SEO meta fields')
+  })
+
+  it('updates a page featured image via --featured-media and rejects invalid values', async () => {
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+    let featuredMedia = 4329
+
+    const site = await startWordpressSite((request, response) => {
+      const page = {
+        id: 1306,
+        slug: 'contact',
+        status: 'publish',
+        link: `${site.url}/contact/`,
+        modified: '2026-12-05T12:00:00Z',
+        title: { rendered: 'Contact' },
+        content: { raw: '<p>Contact</p>' },
+        featured_media: featuredMedia,
+        meta: {},
+      }
+      if (request.path === '/wp-json/wp/v2/pages/1306' && request.method === 'POST') {
+        const parsed = JSON.parse(request.body) as { featured_media?: number }
+        if (typeof parsed.featured_media === 'number') featuredMedia = parsed.featured_media
+        return sendJson(response, { ...page, featured_media: featuredMedia })
+      }
+      if (request.path === '/wp-json/wp/v2/pages' && request.method === 'POST') {
+        const parsed = JSON.parse(request.body) as { featured_media?: number }
+        if (typeof parsed.featured_media === 'number') featuredMedia = parsed.featured_media
+        return sendJson(response, { ...page, status: 'draft', featured_media: featuredMedia })
+      }
+      if (request.path.startsWith('/wp-json/wp/v2/pages?slug=contact')) return sendJson(response, [page])
+      if (request.path === '/contact/') {
+        return response.writeHead(200).end('<html><head><title>Contact</title></head><body>Contact</body></html>')
+      }
+      response.writeHead(404).end('Not found')
+    })
+    closeSite = site.close
+
+    const now = new Date().toISOString()
+    const harness = await startHarness({
+      wordpress: {
+        connections: [
+          {
+            projectName: 'test-proj',
+            url: site.url,
+            username: 'admin',
+            appPassword: 'app-pass',
+            defaultEnv: 'live',
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      },
+    })
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+
+    const updated = await invokeCli([
+      'wordpress',
+      'update-page',
+      'test-proj',
+      'contact',
+      '--featured-media',
+      '1964',
+      '--live',
+      '--format',
+      'json',
+    ])
+    expect(updated.exitCode).toBeUndefined()
+    const body = parseJsonOutput(updated.stdout) as { slug: string; featuredMedia?: number }
+    expect(body.slug).toBe('contact')
+    expect(body.featuredMedia).toBe(1964)
+    const postRequests = () => site.requests.filter((request) => request.method === 'POST')
+    expect(JSON.parse(postRequests()[0]!.body)).toEqual({ featured_media: 1964 })
+
+    // Clearing via 0 must work in both JSON and human-readable output (no falsy-0 trap).
+    const cleared = await invokeCli([
+      'wordpress',
+      'update-page',
+      'test-proj',
+      'contact',
+      '--featured-media',
+      '0',
+      '--live',
+      '--format',
+      'text',
+    ])
+    expect(cleared.exitCode).toBeUndefined()
+    expect(cleared.stdout).toContain('Featured media:  0')
+    expect(JSON.parse(postRequests()[1]!.body)).toEqual({ featured_media: 0 })
+
+    // create-page --featured-media must map to featured_media without leaking format or featuredMedia.
+    const created = await invokeCli([
+      'wordpress',
+      'create-page',
+      'test-proj',
+      '--title',
+      'Contact',
+      '--slug',
+      'contact',
+      '--content',
+      '<p>Contact</p>',
+      '--featured-media',
+      '1964',
+      '--live',
+      '--format',
+      'json',
+    ])
+    expect(created.exitCode).toBeUndefined()
+    expect(parseJsonOutput(created.stdout)).toMatchObject({ slug: 'contact', featuredMedia: 1964 })
+    expect(JSON.parse(postRequests()[2]!.body)).toEqual({
+      title: 'Contact',
+      slug: 'contact',
+      content: '<p>Contact</p>',
+      status: 'draft',
+      featured_media: 1964,
+    })
+
+    const postsBeforeInvalid = postRequests().length
+    for (const bad of ['--featured-media=-5', '--featured-media=1964abc', '--featured-media=', '--featured-media=1.5']) {
+      const invalid = await invokeCli([
+        'wordpress',
+        'update-page',
+        'test-proj',
+        'contact',
+        bad,
+        '--format',
+        'json',
+      ])
+      expect(invalid.exitCode).toBe(1)
+      expect(invalid.stderr).toContain('--featured-media must be a non-negative integer')
+    }
+    expect(postRequests()).toHaveLength(postsBeforeInvalid)
+  })
+
+  it('uploads media end-to-end via wordpress upload-media and refuses missing or invalid files before calling WordPress', async () => {
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ])
+    let uploadedCount = 0
+
+    const site = await startWordpressSite((request, response) => {
+      if (request.path === '/wp-json/wp/v2/media' && request.method === 'POST') {
+        uploadedCount += 1
+        const contentType = String(request.headers['content-type'] ?? '')
+        expect(contentType).toMatch(/^multipart\/form-data;\s*boundary=/i)
+        const filenameMatch = /filename="([^"]+)"/.exec(request.body)
+        const uploadedName = filenameMatch?.[1] ?? 'unknown.png'
+        const hasTitle = request.body.includes('name="title"\r\n\r\nHero Banner')
+        const hasAlt = request.body.includes('name="alt_text"\r\n\r\nClinic reception')
+        return sendJson(response, {
+          id: 900 + uploadedCount,
+          source_url: `${site.url}/wp-content/uploads/2026/12/${uploadedName}`,
+          mime_type: 'image/png',
+          title: { raw: hasTitle ? 'Hero Banner' : uploadedName },
+          alt_text: hasAlt ? 'Clinic reception' : '',
+          media_details: { width: 1200, height: 630 },
+        })
+      }
+      response.writeHead(404).end('Not found')
+    })
+    closeSite = site.close
+
+    const now = new Date().toISOString()
+    const harness = await startHarness({
+      wordpress: {
+        connections: [
+          {
+            projectName: 'test-proj',
+            url: site.url,
+            username: 'admin',
+            appPassword: 'app-pass',
+            defaultEnv: 'live',
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      },
+    })
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+
+    const pngFile = path.join(harness.tmpDir, 'hero.png')
+    fs.writeFileSync(pngFile, pngBytes)
+
+    const jsonResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      pngFile,
+      '--title',
+      'Hero Banner',
+      '--alt',
+      'Clinic reception',
+      '--live',
+      '--format',
+      'json',
+    ])
+
+    expect(jsonResult.exitCode).toBeUndefined()
+    expect(parseJsonOutput(jsonResult.stdout)).toEqual({
+      id: 901,
+      sourceUrl: `${site.url}/wp-content/uploads/2026/12/hero.png`,
+      mimeType: 'image/png',
+      title: 'Hero Banner',
+      altText: 'Clinic reception',
+      width: 1200,
+      height: 630,
+    })
+    expect(site.requests).toHaveLength(1)
+    expect(site.requests[0]?.rawBody.includes(pngBytes)).toBe(true)
+
+    // Text format + explicit --filename override
+    const textResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      pngFile,
+      '--filename',
+      'custom-hero.png',
+      '--live',
+      '--format',
+      'text',
+    ])
+    expect(textResult.exitCode).toBeUndefined()
+    expect(textResult.stdout.trim()).toBe(`Uploaded media #902: ${site.url}/wp-content/uploads/2026/12/custom-hero.png`)
+    expect(site.requests).toHaveLength(2)
+
+    // Missing file -> fails locally before hitting WordPress
+    const missingResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      path.join(harness.tmpDir, 'does-not-exist.png'),
+      '--format',
+      'json',
+    ])
+    expect(missingResult.exitCode).toBe(1)
+    const missingErr = parseJsonOutput(missingResult.stderr) as { error: { code: string } }
+    expect(missingErr.error.code).toBe('FILE_READ_ERROR')
+
+    // Bad file (non-image magic bytes disguised as .png) -> fails locally before hitting WordPress
+    const badFile = path.join(harness.tmpDir, 'disguised.png')
+    fs.writeFileSync(badFile, 'this is plain text, not a png', 'utf8')
+    const badResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      badFile,
+      '--format',
+      'json',
+    ])
+    expect(badResult.exitCode).toBe(1)
+    const badErr = parseJsonOutput(badResult.stderr) as { error: { code: string; message: string } }
+    expect(badErr.error.code).toBe('INVALID_MEDIA_FILE')
+    expect(badErr.error.message).toContain('magic bytes')
+
+    // Path traversal --filename -> fails locally before hitting WordPress
+    const traversalResult = await invokeCli([
+      'wordpress',
+      'upload-media',
+      'test-proj',
+      '--file',
+      pngFile,
+      '--filename',
+      '../evil.png',
+      '--format',
+      'json',
+    ])
+    expect(traversalResult.exitCode).toBe(1)
+    const traversalErr = parseJsonOutput(traversalResult.stderr) as { error: { code: string } }
+    expect(traversalErr.error.code).toBe('INVALID_MEDIA_FILE')
+
+    expect(site.requests).toHaveLength(2)
   })
 })

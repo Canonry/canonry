@@ -23,11 +23,7 @@ import { createClient, migrate, MIGRATION_VERSIONS } from '../src/index.js'
  * reserved. Anything else missing is a mistake, and an entry here that has stopped
  * being a gap is stale — both fail.
  */
-const JUSTIFIED_GAPS: ReadonlyArray<{ versions: number[]; reason: string }> = [
-  // 99-103 (the ads-operator migrations) were once reserved here while they
-  // were only on main; that entry went when they merged. Add an entry only when
-  // a version is genuinely reserved-but-absent.
-]
+const JUSTIFIED_GAPS: ReadonlyArray<{ versions: number[]; reason: string }> = []
 
 /** Every problem with a candidate version list, as human-readable strings. */
 function findVersionProblems(

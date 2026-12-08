@@ -29,12 +29,25 @@ import {
  *    turn a POST into a GET, 303 turns anything but GET or HEAD into a GET, and
  *    307 and 308 send the same method and body again.
  *
- * The caller's `redirect` mode is not read: redirects are always followed,
- * checked, up to {@link GUARDED_FETCH_MAX_REDIRECTS}. Use only `http:` and
- * `https:` URLs; the policy refuses every other scheme. The caller's `signal`
- * also bounds the name lookups, so a slow resolver cannot outlast its timeout.
+ * Redirects are checked up to {@link GUARDED_FETCH_MAX_REDIRECTS}. Opt in to
+ * honoring the caller's `redirect: 'error'` mode for requests that must be sent
+ * once. Use only `http:` and `https:` URLs; the policy refuses every other scheme.
+ * The caller's `signal` also bounds the name lookups, so a slow resolver cannot
+ * outlast its timeout.
  */
-export type GuardedFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
+export interface GuardedFetchHop {
+  from: URL
+  to: URL
+  status: number
+}
+
+export interface GuardedFetchRequestPolicy {
+  /** Additional origin boundary, checked before DNS for the initial URL and every hop. */
+  allowTarget?: (url: URL) => boolean
+  onRedirect?: (hop: GuardedFetchHop) => void
+}
+
+export type GuardedFetch = (input: string | URL, init?: RequestInit, policy?: GuardedFetchRequestPolicy) => Promise<Response>
 
 export const GUARDED_FETCH_MAX_REDIRECTS = 5
 
@@ -52,6 +65,8 @@ export interface GuardedFetchOptions {
    * stays refused.
    */
   allowLoopback?: boolean
+  /** Refuse redirects when the request sets redirect: 'error'. */
+  honorErrorRedirect?: boolean
   /**
    * The per-hop decision. Defaults to `resolveWebhookTarget` with
    * `allowLoopback`. Injected in tests, so a fixture on loopback can stand in
@@ -118,7 +133,7 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
     return agent
   }
 
-  return async (input, init = {}) => {
+  return async (input, init = {}, policy) => {
     // The policy parses the URL, so a malformed one is a refusal like any other.
     let href = String(input)
     let method = (init.method ?? 'GET').toUpperCase()
@@ -135,6 +150,11 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
       // undici honors the signal while it connects and reads, but not while
       // the policy resolves the name, so the lookup races it here.
       signal?.throwIfAborted()
+      if (policy?.allowTarget) {
+        if (!URL.canParse(href) || !policy.allowTarget(new URL(href))) {
+          throw new EgressRefusedError('Request target is outside the allowed origins', redirects > 0)
+        }
+      }
       const check = await untilAborted(resolveTarget(href), signal)
       if (!check.ok) {
         const parsed = URL.canParse(href) ? new URL(href) : null
@@ -147,12 +167,27 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
         throw new EgressRefusedError(`Refused to connect to ${url.host}: a redirect from a site that is not on loopback must not lead to loopback`, true)
       }
       mayRedirectToLoopback = !onLoopback.includes(false)
+      // Node's global FormData is a distinct class from npm undici's FormData;
+      // passing it straight to undiciFetch serializes it as "[object FormData]".
+      // Materialize lazily only after abort/target/loopback checks pass, and
+      // overwrite any conflicting Content-Type / stale Content-Length headers.
+      // Once materialized into Uint8Array, later 307/308 hops reuse the bytes.
+      if (typeof FormData !== 'undefined' && body instanceof FormData) {
+        const encoded = new Response(body)
+        const contentType = encoded.headers.get('content-type')
+        headers.delete('content-length')
+        if (contentType) headers.set('content-type', contentType)
+        body = new Uint8Array(await untilAborted(encoded.arrayBuffer(), signal))
+      }
       const response = await requestPinned(check.target, agentFor(check.target), { method, headers, body, signal })
       const location = isLocationRedirectStatus(response.status) ? response.headers.get('location') : null
       if (location === null) return response
 
       // The redirect's own body is never read, so release its connection now.
       await response.body?.cancel()
+      if (options.honorErrorRedirect && init.redirect === 'error') {
+        throw new EgressFailedError(`${url.host} returned a redirect with redirect: 'error'`)
+      }
       if (redirects >= GUARDED_FETCH_MAX_REDIRECTS) {
         throw new EgressFailedError(`${url.host} redirected more than ${GUARDED_FETCH_MAX_REDIRECTS} times`)
       }
@@ -164,6 +199,7 @@ export function createGuardedFetch(options: GuardedFetchOptions = {}): GuardedFe
       }
 
       const status = response.status
+      policy?.onRedirect?.({ from: new URL(url), to: new URL(next), status })
       if ((status === 303 && method !== 'GET' && method !== 'HEAD') || ((status === 301 || status === 302) && method === 'POST')) {
         method = 'GET'
         body = null

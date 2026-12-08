@@ -1,6 +1,6 @@
 import { formatPercent } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { citedBase } from '../snapshot-cell.js'
 
 /**
@@ -22,7 +22,7 @@ export async function showHealth(
     const snapshots = await client.getHealthHistory(project, opts.limit)
 
     if (opts.format === 'json') {
-      console.log(JSON.stringify(snapshots, null, 2))
+      printJson(snapshots)
       return
     } else if (opts.format === 'jsonl') {
       // Stream one self-contained snapshot per line. Prepend `project` (which
@@ -60,7 +60,7 @@ export async function showHealth(
   // onto json here (one machine object, same bytes) rather than falling
   // through to human text.
   if (opts.format === 'json' || opts.format === 'jsonl') {
-    console.log(JSON.stringify(health, null, 2))
+    printJson(health)
     return
   }
 

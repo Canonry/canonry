@@ -11,3 +11,44 @@ export function snapshotKey(snap: Pick<Snapshot, 'query' | 'provider' | 'locatio
   const loc = snap.location ?? '__none__'
   return JSON.stringify([snap.query, snap.provider, loc])
 }
+
+/**
+ * One answer per `snapshotKey`, as every detector compares one answer per
+ * key. Merging two spellings of a tracked query moves both spellings'
+ * answers onto the kept one, so a run from before the merge can hold two
+ * answers for one key. The key was cited if either answer was, not cited if
+ * either was checked, and otherwise not measured; the mention reads the same
+ * way; its sources are both answers' sources. Keys keep their first position.
+ */
+export function oneSnapshotPerKey(snapshots: readonly Snapshot[]): Snapshot[] {
+  const byKey = new Map<string, Snapshot>()
+  for (const snap of snapshots) {
+    const key = snapshotKey(snap)
+    const first = byKey.get(key)
+    if (!first) {
+      byKey.set(key, snap)
+      continue
+    }
+    byKey.set(key, {
+      ...first,
+      cited: either(first.cited, snap.cited) ?? null,
+      answerMentioned: either(first.answerMentioned, snap.answerMentioned),
+      citationUrl: first.citationUrl ?? snap.citationUrl,
+      snippet: first.snippet ?? snap.snippet,
+      citedCompetitorDomains: union(first.citedCompetitorDomains, snap.citedCompetitorDomains),
+      citedDomains: union(first.citedDomains, snap.citedDomains),
+    })
+  }
+  return [...byKey.values()]
+}
+
+function either(left: boolean | null | undefined, right: boolean | null | undefined): boolean | null | undefined {
+  if (left === true || right === true) return true
+  if (left === false || right === false) return false
+  return left ?? right
+}
+
+function union(left: readonly string[] | undefined, right: readonly string[] | undefined): readonly string[] | undefined {
+  if (left === undefined || right === undefined) return left ?? right
+  return [...new Set([...left, ...right])]
+}

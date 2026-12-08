@@ -32,6 +32,7 @@ import {
   measurementQuerySetUpsertRequestSchema,
   measurementQueryTemplateApplyRequestSchema,
   measurementQueryTemplateUpsertRequestSchema,
+  normalizeQueryText,
   notFound,
   OutcomeReasonCodes,
   OutcomeStatuses,
@@ -1678,21 +1679,29 @@ export async function measurementDraftRoutes(app: FastifyInstance, opts: Measure
         template.variables.map(variable => [variable, binding[variable]!]),
       ))
       if (!trimmed) throw validationError(`Binding ${index} expands to an empty question.`)
-      if (!expansions.includes(trimmed)) expansions.push(trimmed)
+      // One query per text, ignoring case and surrounding spaces: two bindings
+      // that expand to `Root canal` and `root canal` are one query.
+      if (!expansions.some(expansion => normalizeQueryText(expansion) === normalizeQueryText(trimmed))) expansions.push(trimmed)
     })
 
-    const byText = new Map(trackedQueriesFor(app.db, gate.project.id).map(row => [row.query, row.id]))
+    // A tracked query in another spelling is that query: reported as existing,
+    // under the spelling it is tracked as, never stored a second time.
+    const tracked = new Map<string, { id: string; query: string }>()
+    for (const row of trackedQueriesFor(app.db, gate.project.id)) {
+      const key = normalizeQueryText(row.query)
+      if (!tracked.has(key)) tracked.set(key, row)
+    }
     const created: Array<{ queryId: string; queryText: string }> = []
     const existing: Array<{ queryId: string; queryText: string }> = []
     // Expansion order, kept separately from the created/existing split: a set
     // holds ORDERED references, so appending the new ones first would reorder
     // the basket around an accident of which questions happened to exist.
     const ordered = expansions.map(queryText => {
-      const found = byText.get(queryText)
+      const found = tracked.get(normalizeQueryText(queryText))
       // Expansion is additive: an existing question is reported, never
       // duplicated, and a new id is minted here so the response and the row it
       // writes below agree.
-      const entry = { queryId: found ?? crypto.randomUUID(), queryText }
+      const entry = found ? { queryId: found.id, queryText: found.query } : { queryId: crypto.randomUUID(), queryText }
       ;(found ? existing : created).push(entry)
       return entry
     })

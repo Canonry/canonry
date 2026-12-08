@@ -13,6 +13,7 @@ import {
   formatIsoDateInTimeZone,
   formatRunErrorOneLine,
   parseRunError,
+  shellQuote,
   truncateUtf16,
 } from '@canonry/canonry-contracts'
 import { currentSeoTasks, runs, schedules, seoJobs, seoTasks } from '@canonry/canonry-db'
@@ -48,7 +49,14 @@ const DAY_MS = 24 * 60 * 60 * 1000
  * to an earlier firing.
  */
 const FIRING_SPAN_MS = 60_000
-const REASON_LIMIT = 300
+/**
+ * How much reason text the summary holds. A stored refusal ends with its next
+ * step (when the budget resets, what to run), so the summary names whole
+ * reasons and never cuts one: the longest a refusal stores (a spent budget,
+ * under a 100-character profile id) is about 640 characters. Reasons past the
+ * limit are counted, and each is in `details.latestScheduledRuns`.
+ */
+const REASON_LIMIT = 1_000
 
 type ScheduleRow = typeof schedules.$inferSelect
 
@@ -148,6 +156,25 @@ function unsettledRuns(ctx: DoctorContext, projectId: string, firing: RefreshRun
 const COUNT_LIST = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' })
 
 /**
+ * The reasons a summary shows: whole ones, in order, while they fit the limit,
+ * then a count of the rest. A reason longer than the limit on its own is the
+ * only one cut.
+ */
+function summaryReasons(reasons: readonly string[]): string {
+  const shown: string[] = []
+  let length = 0
+  for (const reason of reasons) {
+    const added = (shown.length > 0 ? 1 : 0) + reason.length
+    if (shown.length > 0 && length + added > REASON_LIMIT) break
+    shown.push(reason)
+    length += added
+  }
+  const text = shown[0]!.length > REASON_LIMIT ? `${truncateUtf16(shown[0]!, REASON_LIMIT)}...` : shown.join(' ')
+  const more = reasons.length - shown.length
+  return more > 0 ? `${text} ${more} more ${more === 1 ? 'reason is' : 'reasons are'} in details.latestScheduledRuns.` : text
+}
+
+/**
  * Why a refresh did not fully complete. One that never started stores the
  * reason on its run; one that ran keeps it on its requests, and a partial
  * result stores no text, so it is named from the outcome. A refresh of many
@@ -191,7 +218,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
   if (!schedule) return skipped('seo.data.not-scheduled', 'No SEO refresh schedule is set for this project.')
   if (!schedule.enabled) return skipped('seo.data.not-scheduled', 'The SEO refresh schedule is disabled.')
 
-  const name = project.name
+  const name = shellQuote(project.name)
   // Dates read in the schedule's own timezone, the one its firing times were set in.
   const day = (iso: string) => formatIsoDateInTimeZone(iso, schedule.timezone)
   const now = Date.now()
@@ -236,7 +263,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
       alert: {
         label: 'SEO schedule invalid',
         line: 'The SEO refresh schedule has no time it can run, so SEO data never refreshes.',
-        next: `Set it again with canonry schedule set ${name} --kind seo-sync.`,
+        next: `Set it again with \`canonry schedule set ${name} --kind seo-sync --cron <expr>\`.`,
       },
     }
   }
@@ -247,8 +274,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
   if (newestFired && unsettled.length > 0) {
     const failed = unsettled.some(run => run.status === RunStatuses.failed)
     const firedOn = day(newestFired.createdAt)
-    const reasons = [...new Set(unsettled.map(run => refreshReason(ctx, run)))].join(' ')
-    const reason = reasons.length > REASON_LIMIT ? `${truncateUtf16(reasons, REASON_LIMIT)}...` : reasons
+    const reason = summaryReasons([...new Set(unsettled.map(run => refreshReason(ctx, run)))])
     const outcome = firing.length === 1
       ? `The scheduled SEO refresh on ${firedOn} ${failed ? 'failed' : 'only partly completed'}`
       : `${unsettled.length} of ${firing.length} profile refreshes in the scheduled SEO refresh on ${firedOn} did not fully complete`
@@ -260,7 +286,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
       status: CheckStatuses.warn,
       code: failed ? 'seo.data.refresh-failed' : 'seo.data.refresh-partial',
       summary: `${outcome}. Reason: ${reason} ${last ? `The last completed SEO refresh was on ${day(last.at)}.` : 'No SEO refresh has completed yet.'}`,
-      remediation: `Fix what the reason names, then refresh now with \`canonry seo refresh-intent ${name} <profile-id>\` and \`canonry seo sync\`, or wait for the next scheduled refresh${next}. A completed refresh of the same profile clears this warning.`,
+      remediation: `Fix what the reason names, then refresh now with \`canonry seo refresh-intent ${name} <profile-id>\` and \`canonry seo sync ${name} --intent-token <token> --idempotency-key <key>\` (the token the intent returns and a key you choose), or wait for the next scheduled refresh${next}. A completed refresh of the same profile clears this warning.`,
       details,
       alert: {
         label: failed ? 'SEO refresh failed' : 'SEO refresh incomplete',
@@ -290,7 +316,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
       summary: `${since} ${missed}${active ? ` A refresh started ${day(active.createdAt)} has not finished, and scheduled refreshes wait for it.` : ''}`,
       remediation: active
         ? `Check that refresh with \`canonry seo run show ${name} ${active.id}\`, and cancel it with \`canonry seo run cancel ${name} ${active.id}\` if it is stuck.`
-        : `Check that the server was running on ${day(dueAt)} and what \`canonry runs ${name} --kind seo-sync\` shows for that day. To refresh now, run \`canonry seo refresh-intent ${name} <profile-id>\`, then \`canonry seo sync\`.`,
+        : `Check that the server was running on ${day(dueAt)} and what \`canonry runs ${name} --kind seo-sync\` shows for that day. To refresh now, run \`canonry seo refresh-intent ${name} <profile-id>\`, then \`canonry seo sync ${name} --intent-token <token> --idempotency-key <key>\` with the token it returns and a key you choose.`,
       details: { ...details, activeRunId: active?.id ?? null },
       alert: {
         label: 'SEO refresh overdue',

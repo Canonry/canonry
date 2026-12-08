@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { describeError } from './errors.js'
+import { describeError, isProviderRateLimited } from './errors.js'
 import { notificationEventSchema } from './notification.js'
 import { PROVIDER_NAMES } from './provider.js'
 import { classifyProviderErrorMessage, type ProviderErrorCode } from './provider-errors.js'
@@ -429,7 +429,15 @@ export function statusClassOf(status: number | undefined | null): StatusClass {
 const NETWORK_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE', 'EPROTO', 'UND_ERR_SOCKET'])
 const TIMEOUT_CODES = new Set(['ETIMEDOUT', 'ESOCKETTIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'])
 
-function httpStatusOf(err: Record<string, unknown>): number | undefined {
+/**
+ * The HTTP status a thrown value carries, wherever its client put it: `status`
+ * (fetch-style errors), `statusCode` (`AppError`, WordPress), `response.status`
+ * (SDK errors) or `details.httpStatus` (`CliError`). Undefined when it carries
+ * none, which for a failed request means no HTTP answer arrived at all.
+ */
+export function httpStatusOf(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const err = error as Record<string, unknown>
   for (const value of [err.status, err.statusCode, (err.response as Record<string, unknown> | undefined)?.status, (err.details as Record<string, unknown> | undefined)?.httpStatus]) {
     if (typeof value === 'number' && value >= 100 && value <= 599) return value
   }
@@ -457,6 +465,8 @@ export function classifyOutcomeError(err: unknown): { reasonCode: OutcomeReasonC
     || (code && TIMEOUT_CODES.has(code)) || (causeCode && TIMEOUT_CODES.has(causeCode))) return { reasonCode: 'TIMEOUT', errorName }
   if ((code && NETWORK_CODES.has(code)) || (causeCode && NETWORK_CODES.has(causeCode))) return { reasonCode: 'NETWORK', errorName }
   if (errorName === 'TypeError' && e.message === 'fetch failed') return { reasonCode: 'NETWORK', errorName }
+  // A provider's rate limit is a 502, so the status below would file it as HTTP_5XX.
+  if (isProviderRateLimited(e)) return { reasonCode: 'RATE_LIMITED', errorName }
   if (code === 'PROVIDER_AUTH' || code === 'AUTH_INVALID' || code === 'AUTH_REQUIRED') return { reasonCode: 'INVALID_CREDENTIALS', errorName }
   if (code === 'FORBIDDEN') return { reasonCode: 'PERMISSION_MISSING', errorName }
   if (code === 'PROVIDER_BILLING') return { reasonCode: 'BILLING', errorName }

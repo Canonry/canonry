@@ -12,8 +12,8 @@ import {
   type VisibilityCompareMetricPeriod,
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { isMachineFormat, usageError } from '../cli-error.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { citedBase } from '../snapshot-cell.js'
 
 export interface VisibilityStatsOptions {
@@ -57,7 +57,7 @@ export async function showVisibilityStats(project: string, opts: VisibilityStats
     return
   }
   if (opts.format === 'json') {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
 
@@ -75,12 +75,17 @@ export interface VisibilityCompareOptions extends VisibilityCompareSelection {
 
 /** `canonry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>` — object command; jsonl degrades to json. */
 export async function showVisibilityCompare(project: string, opts: VisibilityCompareOptions): Promise<void> {
-  if (!opts.from || !opts.to) throw new Error('visibility-compare requires --from <YYYY-MM> and --to <YYYY-MM>')
+  if (!opts.from || !opts.to) {
+    throw usageError('Error: visibility-compare requires --from <YYYY-MM> and --to <YYYY-MM>', {
+      message: 'visibility-compare requires --from <YYYY-MM> and --to <YYYY-MM>',
+      details: { command: 'visibility-compare' },
+    })
+  }
   const client = createApiClient()
   const data = await client.getVisibilityCompare(project, opts.from, opts.to, { scope: opts.scope, scopeKey: opts.scopeKey, marketKey: opts.marketKey, provider: opts.provider, location: opts.location })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(data, null, 2))
+    printJson(data)
     return
   }
   printVisibilityCompare(data)

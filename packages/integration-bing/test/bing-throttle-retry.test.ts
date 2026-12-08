@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getUrlInfo, getSites, submitUrlBatch, __resetBingThrottleCooldownForTest } from '../src/bing-client.js'
-import { BingApiError, BING_THROTTLE_ERROR_CODES } from '../src/types.js'
+import { BingApiError, BingErrorCodes, BING_SERVER_FAULT_ERROR_CODES, BING_THROTTLE_ERROR_CODES } from '../src/types.js'
 import { isRetryableHttpError } from '@canonry/canonry-contracts'
 
 /**
@@ -40,7 +40,45 @@ describe('Bing throttle classification', () => {
   })
 
   it('leaves a genuine 400 non-retryable', () => {
-    const err = new BingApiError('Bing API error (400): {"ErrorCode":2,"Message":"Invalid site"}', 400, 2)
+    const err = new BingApiError('Bing API error (400): {"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}', 400, 7)
+    expect(isRetryableHttpError(err)).toBe(false)
+  })
+
+  it('keys the throttle codes to the names Microsoft publishes for them', () => {
+    expect(BingErrorCodes.ThrottleUser).toBe(4)
+    expect(BingErrorCodes.ThrottleHost).toBe(5)
+    expect(BING_THROTTLE_ERROR_CODES).toEqual(new Set([BingErrorCodes.ThrottleUser, BingErrorCodes.ThrottleHost]))
+  })
+})
+
+describe('Bing server-fault classification', () => {
+  it('marks InternalError and UnknownError as a failure on Bing\'s side, though Bing answers them with 400', () => {
+    expect(BingErrorCodes.InternalError).toBe(1)
+    expect(BingErrorCodes.UnknownError).toBe(2)
+    expect([...BING_SERVER_FAULT_ERROR_CODES].sort()).toEqual([1, 2])
+    expect(new BingApiError('x', 400, BingErrorCodes.InternalError).isServerFault).toBe(true)
+    expect(new BingApiError('x', 400, BingErrorCodes.UnknownError).isServerFault).toBe(true)
+    expect(new BingApiError('x', 503).isServerFault).toBe(true)
+  })
+
+  it('does not mark a refused request or a throttle as a failure on Bing\'s side', () => {
+    const refused = [
+      BingErrorCodes.InvalidApiKey,
+      BingErrorCodes.ThrottleUser,
+      BingErrorCodes.ThrottleHost,
+      BingErrorCodes.InvalidUrl,
+      BingErrorCodes.InvalidParameter,
+      BingErrorCodes.NotFound,
+      BingErrorCodes.NotAuthorized,
+    ]
+    expect(refused.filter((code) => new BingApiError('x', 400, code).isServerFault)).toEqual([])
+    expect(new BingApiError('x', 400, null).isServerFault).toBe(false)
+    expect(new BingApiError('x', 429).isServerFault).toBe(false)
+  })
+
+  it('does not make the client retry a server fault: retries are unchanged', () => {
+    const err = new BingApiError('Bing API error (400): {"ErrorCode":1,"Message":"ERROR!!! InternalError"}', 400, 1)
+    expect(err.isThrottle).toBe(false)
     expect(isRetryableHttpError(err)).toBe(false)
   })
 })
@@ -319,7 +357,7 @@ describe('throttle cooldown', () => {
   it('is not opened by a non-throttle failure', async () => {
     // A 404 says something about the URL, not about the account.
     globalThis.fetch = vi.fn(async () =>
-      errorResponse(404, '{"ErrorCode":2,"Message":"Not found"}'),
+      errorResponse(404, '{"ErrorCode":11,"Message":"ERROR!!! NotFound"}'),
     ) as unknown as typeof globalThis.fetch
     await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toThrow()
 

@@ -62,6 +62,16 @@ how to fix a leaky faucet  cm      ·m     cm      0/2   0/3   ← neither: info
 - `--new-in-latest` keeps pages the latest sweep cited for the first time. "First" means within the window; the default window is `all`. It needs an earlier sweep that captured pages: answers stored before page capture (August 2026) are left out and counted in `answersPagesNotCaptured`.
 - Reading a cited thread itself is a separate step: Canonry stores the link, not the thread's text.
 
+### Which social posts engines cite, and whose they are
+
+`cnry citations social <project>` is the same read for social links only, with what a person needs to act on each one: the platform, the kind of link (`thread`, `video`, `post`, `community`, `account` or `page`), the title, the community or channel, and the owner. `byPlatform` and `byOwner` count answers, each answer once; `groups` ranks the communities and channels behind the rows.
+
+- **Owner** is `own` or `competitor` only when a source owner covers the link. `other` means the link names its community or channel and nobody claimed it. `unknown` means nothing says whose it is yet: a YouTube video link carries no channel until its details are looked up. Never read `unknown` as "not ours".
+- **Assign owners** with `cnry source-owners set <project> <pattern> --owner own` or `--owner competitor --competitor <domain>`. A pattern is a channel, community or profile on a social platform, or one video or thread link (`youtube.com/@handle`, `reddit.com/r/name`, `linkedin.com/company/name`); the longest pattern covering a link wins. A link on any other site and a whole platform are refused. A competitor must already be tracked.
+- **YouTube titles and channels** come from `cnry citations social-lookup <project>`: one request to YouTube's public video record per cited video, stored once. It spends no provider quota but it is an outbound call and a write, so ask before running it. `lookupPending` counts the owner-unknown videos a lookup would fill. Removed and private videos are stored as unavailable and not asked again.
+- **Titles elsewhere** come from the answer's own source list (`titleSource: "answer-source"`) or, for a Reddit thread, from the words in its link (`"link"`). `title: null` means none was stored: never invent one.
+- Filter with `--platform`, `--owner`, `--competitor`, `--provider`, `--query-class`, `--window` and `--new-in-latest`. `ownerUnknown` and `lookupPending` are counted before the owner filter, so a filtered read still says how much is unassigned.
+
 ### Query Categories
 
 **Branded/direct queries** (e.g., "[business name] [city]"):

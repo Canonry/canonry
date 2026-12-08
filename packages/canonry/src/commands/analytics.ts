@@ -1,6 +1,7 @@
 import { buildModelChangeNotice, formatPercent, formatSignedPointDelta, queryClassFilterSchema, type ModelPointerChangeDisclosure, type ProviderMetric, type QueryClassFilter, type WindowRateChange } from '@canonry/canonry-contracts'
 import { createApiClient, type BrandMetricsDto, type GapAnalysisDto, type SourceBreakdownDto } from '../client.js'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -65,7 +66,7 @@ export async function showAnalytics(
   }
 
   if (isMachineFormat(options.format)) {
-    console.log(JSON.stringify(results, null, 2))
+    printJson(results)
   }
 }
 

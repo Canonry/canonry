@@ -587,6 +587,11 @@ export type SeoOverview = {
         organicKeywords: number | null;
         inTop10: number | null;
         estimatedOrganicTraffic: number | null;
+        top1?: number | null;
+        top2To3?: number | null;
+        top4To10?: number | null;
+        top11To20?: number | null;
+        beyond20?: number | null;
         provenance: {
             provider: 'dataforseo';
             dataset: string;
@@ -604,6 +609,49 @@ export type SeoOverview = {
     marketRankingCount: number;
     competitorCount: number;
     keywordGapCount: number;
+    rankedKeywordBands?: {
+        top3: number;
+        pos4To10: number;
+        pos11To20: number;
+        pos21Plus: number;
+        unranked: number;
+    };
+    keywordGapCounts?: {
+        missing: number;
+        outranked: number;
+        shared: number;
+    };
+    topRankedKeywords?: Array<{
+        keyword: string;
+        url: string | null;
+        rankOrganic: number | null;
+        searchVolume: number | null;
+        estimatedTraffic: number | null;
+        trackedInAiVisibility: boolean;
+    }>;
+    closeToPage1Keywords?: Array<{
+        keyword: string;
+        url: string | null;
+        rankOrganic: number | null;
+        searchVolume: number | null;
+        estimatedTraffic: number | null;
+        trackedInAiVisibility: boolean;
+    }>;
+    marketRankingSummary?: {
+        depth: number | null;
+        totals: {
+            queries: number;
+            page1: number;
+            ranks11To20: number;
+            ranks21Plus: number;
+            notRanked: number;
+            partlyChecked: number;
+            failed: number;
+            cancelled: number;
+            needsWork: number;
+            rivalAhead: number;
+        };
+    } | null;
 };
 
 export type SeoTrends = {
@@ -864,7 +912,25 @@ export type SeoRankedKeywordList = {
             collectedAt: string;
             sourceUpdatedAt: string | null;
         };
+        trackedInAiVisibility?: boolean;
     }>;
+    bandCounts?: {
+        top3: number;
+        pos4To10: number;
+        pos11To20: number;
+        pos21Plus: number;
+        unranked: number;
+    };
+    pages?: Array<{
+        url: string | null;
+        keywordCount: number;
+        top3Count: number;
+        top10Count: number;
+        bestRank: number | null;
+        totalEstimatedTraffic: number | null;
+        topKeyword: string;
+    }>;
+    totalPages?: number;
 };
 
 export type SeoMarketRankingList = {
@@ -3102,6 +3168,14 @@ export type ApplyPreviewDto = {
         managed: boolean;
         added: Array<string>;
         removed: Array<string>;
+        merged?: Array<{
+            query: string;
+            into: string;
+        }>;
+        respelled?: Array<{
+            from: string;
+            to: string;
+        }>;
         unchangedCount: number;
         snapshotsDetached: number;
     };
@@ -4853,6 +4927,14 @@ export type BingIndexingRequestResponseDto = {
         status: 'success' | 'error';
         submittedAt: string;
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
+        /**
+         * false when the provider never took this URL's request: Canonry held it back (a spent daily allowance, or a throttle cooldown on the account) or the provider turned it away as a rate limit, which it does before acting. Asking for that URL again cannot submit it twice. true on success, on a refusal, and on any failure the provider may have acted on (an upstream 5xx, no answer, or an unusable answer).
+         */
+        sent: boolean;
     }>;
     quota?: {
         dailyQuota: number;
@@ -5302,6 +5384,125 @@ export type CitationUrlsResponse = {
         newInLatest: boolean;
         citedInLatest: boolean;
     }>;
+};
+
+export type CitedSocialResponse = {
+    filters: {
+        window: '7d' | '30d' | '90d' | 'all';
+        platforms: Array<'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk'>;
+        owners: Array<'own' | 'competitor' | 'other' | 'unknown'>;
+        competitor: string | null;
+        provider: string | null;
+        queryClass: 'all' | 'branded' | 'non-brand';
+        newInLatest: boolean;
+        sort: 'answers' | 'newest';
+    };
+    latestRun: {
+        id: string;
+        createdAt: string;
+    } | null;
+    runCount: number;
+    answerTotal: number;
+    answersCitingSocial: number;
+    sweepsWithPages: number;
+    answersPagesNotCaptured: number;
+    answersPagesIncomplete: number;
+    unclassifiedAnswers: number;
+    ownerUnknown: number;
+    lookupPending: number;
+    byPlatform: Array<{
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        label: string;
+        posts: number;
+        answers: number;
+    }>;
+    byOwner: Array<{
+        owner: 'own' | 'competitor' | 'other' | 'unknown';
+        competitor: string | null;
+        posts: number;
+        answers: number;
+    }>;
+    groups: Array<{
+        type: 'community' | 'account';
+        key: string;
+        name: string;
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        owner: 'own' | 'competitor' | 'other' | 'unknown';
+        ownerCompetitor: string | null;
+        posts: number;
+        answers: number;
+    }>;
+    groupTotal: number;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    posts: Array<{
+        url: string;
+        answers: number;
+        answersMentioned: number;
+        answersMentionUnchecked: number;
+        providers: {
+            [key: string]: number;
+        };
+        queries: Array<{
+            query: string;
+            answers: number;
+        }>;
+        sweeps: number;
+        firstSeenAt: string;
+        firstRunId: string;
+        lastSeenAt: string;
+        lastRunId: string;
+        newInLatest: boolean;
+        citedInLatest: boolean;
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        platformLabel: string;
+        kind: 'thread' | 'video' | 'post' | 'community' | 'account' | 'page';
+        title: string | null;
+        titleSource: 'lookup' | 'answer-source' | 'link' | null;
+        community: {
+            key: string;
+            name: string;
+        } | null;
+        account: {
+            key: string;
+            name: string;
+        } | null;
+        owner: 'own' | 'competitor' | 'other' | 'unknown';
+        ownerCompetitor: string | null;
+        ownerPattern: string | null;
+    }>;
+};
+
+export type CitedSocialLookupResponse = {
+    pending: number;
+    attempted: number;
+    found: number;
+    unavailable: number;
+    failed: number;
+    remaining: number;
+};
+
+export type SourceOwnerDto = {
+    id: string;
+    pattern: string;
+    owner: 'own' | 'competitor';
+    competitorDomain: string | null;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type SourceOwnersResponse = {
+    owners: Array<{
+        id: string;
+        pattern: string;
+        owner: 'own' | 'competitor';
+        competitorDomain: string | null;
+        createdAt: string;
+        updatedAt: string;
+    }>;
+    total: number;
 };
 
 export type CompetitorAliasBlockRequest = {
@@ -8956,6 +9157,10 @@ export type GscSubmitSitemapsResponseDto = {
         status: 'accepted' | 'error';
         submittedAt?: string;
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
 };
 
@@ -9875,6 +10080,14 @@ export type IndexingRequestResponseDto = {
         notifiedAt: string;
         status: 'success' | 'error';
         error?: string;
+        /**
+         * Set only on a failed item: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix (the CLI exits 1); PROVIDER_ERROR (rate limited, upstream 5xx, or no answer) is worth retrying later (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
+        /**
+         * false when the provider never took this URL's request: Canonry held it back (a spent daily allowance, or a throttle cooldown on the account) or the provider turned it away as a rate limit, which it does before acting. Asking for that URL again cannot submit it twice. true on success, on a refusal, and on any failure the provider may have acted on (an upstream 5xx, no answer, or an unusable answer).
+         */
+        sent: boolean;
     }>;
 };
 
@@ -16131,7 +16344,19 @@ export type ProjectSearchResponseDto = {
         query: string;
         provider: string;
         model: string | null;
-        citationState: 'cited' | 'not-cited' | 'not-measured';
+        citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
+        measurement?: {
+            revision: number;
+            executionId: string;
+            targets: Array<{
+                targetKey: string;
+                label: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                marketKeys: Array<string>;
+                citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
+                mentioned: boolean | null;
+            }>;
+        };
         matchedField: 'answerText' | 'citedDomains' | 'citedUrls' | 'searchQueries' | 'query';
         snippet: string;
         createdAt: string;
@@ -16147,6 +16372,40 @@ export type ProjectSearchResponseDto = {
         matchedField: 'title' | 'query' | 'recommendation' | 'cause';
         snippet: string;
         dismissed: boolean;
+        createdAt: string;
+    } | {
+        kind: 'research';
+        id: string;
+        researchRunId: string;
+        query: string;
+        provider: string;
+        model: string;
+        citationState: 'cited' | 'not-cited' | 'not-measured' | null;
+        matchedField: 'answerText' | 'citedDomains' | 'searchQueries' | 'query';
+        snippet: string;
+        createdAt: string;
+    } | {
+        kind: 'social';
+        id: string;
+        runId: string;
+        platform: 'x' | 'reddit' | 'linkedin';
+        externalUrl: string;
+        authorHandle: string | null;
+        title: string | null;
+        community: string | null;
+        matchedField: 'title' | 'contentText' | 'matchedQuery' | 'linkedUrls' | 'community' | 'author';
+        snippet: string;
+        postedAt: string;
+        createdAt: string;
+    } | {
+        kind: 'review';
+        id: string;
+        locationName: string;
+        origin: 'gbp' | 'places';
+        starRating: number | null;
+        reviewerName: string | null;
+        matchedField: 'comment' | 'reply' | 'reviewer';
+        snippet: string;
         createdAt: string;
     }>;
 };
@@ -20608,6 +20867,7 @@ export type WordpressDiffDto = {
         link?: string | null;
         env: 'live' | 'staging';
         content: string;
+        featuredMedia?: number | null;
         seo: {
             title: string | null;
             description: string | null;
@@ -20633,6 +20893,7 @@ export type WordpressDiffDto = {
         link?: string | null;
         env: 'live' | 'staging';
         content: string;
+        featuredMedia?: number | null;
         seo: {
             title: string | null;
             description: string | null;
@@ -20675,6 +20936,16 @@ export type WordpressManualAssistDto = {
     nextSteps: Array<string>;
 };
 
+export type WordpressMediaDto = {
+    id: number;
+    sourceUrl: string;
+    mimeType: string;
+    title?: string;
+    altText?: string;
+    width?: number;
+    height?: number;
+};
+
 export type WordpressOnboardResultDto = {
     projectName: string;
     steps: Array<{
@@ -20694,6 +20965,7 @@ export type WordpressPageDetailDto = {
     link?: string | null;
     env: 'live' | 'staging';
     content: string;
+    featuredMedia?: number | null;
     seo: {
         title: string | null;
         description: string | null;
@@ -20742,6 +21014,10 @@ export type WordpressSchemaDeployResultDto = {
             nextSteps: Array<string>;
         };
         error?: string;
+        /**
+         * Set on every page not deployed: FORBIDDEN when WordPress stripped the schema (the user lacks unfiltered_html) or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write (the CLI exits 1); PROVIDER_ERROR when WordPress was rate limited, failed (5xx) or did not answer (the CLI exits 2).
+         */
+        code?: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'FORBIDDEN' | 'PROVIDER_ERROR';
     }>;
 };
 
@@ -20754,6 +21030,2443 @@ export type WordpressSchemaStatusResultDto = {
         thirdPartySchemas: Array<string>;
         hasCanonrySchema: boolean;
     }>;
+};
+
+export type WebflowAssetsDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        fileName: string;
+        hostedUrl: string;
+        altText: string | null;
+        size: number | null;
+        uploadedAt: string | null;
+        format?: string | null;
+        width?: number | null;
+        height?: number | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
+        variants?: Array<{
+            hostedUrl: string;
+            format: string | null;
+            width: number | null;
+            height: number | null;
+        }>;
+    }>;
+};
+
+export type WebflowCollectionsDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+        lastUpdated: string | null;
+        fields: Array<{
+            id: string;
+            type: string;
+            slug: string | null;
+            displayName: string;
+            required: boolean;
+            isEditable: boolean | null;
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            validations: {
+                [key: string]: unknown;
+            } | null;
+        }> | null;
+    }>;
+};
+
+export type WebflowInventoryDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    section: 'urls' | 'pages' | 'collections' | 'items' | 'assets' | 'locales';
+    rows: Array<{
+        id: string;
+        identity: string;
+        url: string;
+        urlState: 'candidate';
+        title: string | null;
+        localeId: string | null;
+        cmsLocaleId: string | null;
+        kind: 'page' | 'cms';
+        collectionId: string | null;
+        publication: 'reported_published' | 'live_api';
+        lastPublished: string | null;
+    } | {
+        id: string;
+        identity: string;
+        title: string | null;
+        slug: string | null;
+        parentId: string | null;
+        collectionId: string | null;
+        localeId: string | null;
+        lastUpdated: string | null;
+        draft: boolean | null;
+        archived: boolean | null;
+        isBranch: boolean | null;
+        isCollectionTemplate: boolean;
+        shouldPublish: boolean | null;
+        publishedPath: string | null;
+        publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+        seo: {
+            title: string | null;
+            description: string | null;
+        };
+        openGraph: {
+            title: string | null;
+            description: string | null;
+        };
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    } | {
+        id: string;
+        identity: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+        lastUpdated: string | null;
+        fields: Array<{
+            id: string;
+            type: string;
+            slug: string | null;
+            displayName: string;
+            required: boolean;
+            isEditable: boolean | null;
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            validations: {
+                [key: string]: unknown;
+            } | null;
+        }> | null;
+    } | {
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    } | {
+        id: string;
+        identity: string;
+        fileName: string;
+        hostedUrl: string;
+        altText: string | null;
+        size: number | null;
+        uploadedAt: string | null;
+        format?: string | null;
+        width?: number | null;
+        height?: number | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
+        variants?: Array<{
+            hostedUrl: string;
+            format: string | null;
+            width: number | null;
+            height: number | null;
+        }>;
+    } | {
+        localeId: string | null;
+        cmsLocaleId: string | null;
+        tag: string | null;
+        subdirectory: string | null;
+        enabled: boolean | null;
+        primary: boolean;
+    }>;
+};
+
+export type WebflowSeoPageDto = {
+    projectName: string;
+    siteId: string;
+    resourceId: string;
+    identity: string;
+    kind: 'page' | 'cms';
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    url: string | null;
+    observedAt: string;
+    revision: string;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    editorTitle: string | null;
+    liveTitle: string | null;
+    publicTitle: string | null;
+    source: {
+        staged: {
+            id: string;
+            identity: string;
+            collectionId: string;
+            cmsLocaleId: string | null;
+            source: 'staged' | 'live';
+            reference: string | null;
+            name: string;
+            slug: string;
+            isDraft: boolean | null;
+            isArchived: boolean | null;
+            lastUpdated: string;
+            lastPublished: string | null;
+            changedSincePublish: boolean;
+            url: string | null;
+            urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+            fieldData: {
+                [key: string]: unknown;
+            };
+            imagePlacements?: Array<{
+                locator: string;
+                /**
+                 * Verified source library asset ID, when known.
+                 */
+                assetId: string | null;
+                /**
+                 * File ID observed on the CMS placement.
+                 */
+                fileId: string | null;
+                url: string | null;
+                alt: string | null;
+                altState: 'missing' | 'empty' | 'text';
+                libraryAlt?: string | null;
+                libraryAltState?: 'missing' | 'empty' | 'text';
+            }>;
+            references: Array<{
+                path: Array<string>;
+                collectionId: string;
+                itemId: string;
+                name: string | null;
+                slug: string | null;
+                coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+            }>;
+        } | null;
+        live: {
+            id: string;
+            identity: string;
+            collectionId: string;
+            cmsLocaleId: string | null;
+            source: 'staged' | 'live';
+            reference: string | null;
+            name: string;
+            slug: string;
+            isDraft: boolean | null;
+            isArchived: boolean | null;
+            lastUpdated: string;
+            lastPublished: string | null;
+            changedSincePublish: boolean;
+            url: string | null;
+            urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+            fieldData: {
+                [key: string]: unknown;
+            };
+            imagePlacements?: Array<{
+                locator: string;
+                /**
+                 * Verified source library asset ID, when known.
+                 */
+                assetId: string | null;
+                /**
+                 * File ID observed on the CMS placement.
+                 */
+                fileId: string | null;
+                url: string | null;
+                alt: string | null;
+                altState: 'missing' | 'empty' | 'text';
+                libraryAlt?: string | null;
+                libraryAltState?: 'missing' | 'empty' | 'text';
+            }>;
+            references: Array<{
+                path: Array<string>;
+                collectionId: string;
+                itemId: string;
+                name: string | null;
+                slug: string | null;
+                coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+            }>;
+        } | null;
+        stagedState: 'available' | 'missing' | 'unrequested' | 'unavailable';
+        liveState: 'available' | 'missing' | 'unrequested' | 'unpublished' | 'unavailable';
+        page: {
+            projectName: string;
+            siteId: string;
+            source: 'webflow-data-api';
+            observedAt: string;
+            localeId: string | null;
+            cmsLocaleId: string | null;
+            host: string | null;
+            hostState: 'selected' | 'ambiguous' | 'unavailable';
+            revision: string | null;
+            coverage: 'complete' | 'partial' | 'unavailable';
+            warnings: Array<{
+                code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+                resource: string;
+                detail: string;
+            }>;
+            total: number;
+            truncated: boolean;
+            nextCursor: string | null;
+            page: {
+                id: string;
+                identity: string;
+                title: string | null;
+                slug: string | null;
+                parentId: string | null;
+                collectionId: string | null;
+                localeId: string | null;
+                lastUpdated: string | null;
+                draft: boolean | null;
+                archived: boolean | null;
+                isBranch: boolean | null;
+                isCollectionTemplate: boolean;
+                shouldPublish: boolean | null;
+                publishedPath: string | null;
+                publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+                seo: {
+                    title: string | null;
+                    description: string | null;
+                };
+                openGraph: {
+                    title: string | null;
+                    description: string | null;
+                };
+                url: string | null;
+                urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+            };
+            domState: 'available' | 'template' | 'unavailable';
+            lastUpdated: string | null;
+            branchId: string | null;
+            nodes: Array<{
+                id: string;
+                type: string;
+                nodeType?: string;
+                attributes?: {
+                    [key: string]: unknown;
+                } | null;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                };
+                html?: string | null;
+                image?: {
+                    alt?: string | null;
+                    assetId?: string | null;
+                };
+                componentId?: string;
+                propertyOverrides?: Array<{
+                    propertyId: string;
+                    type: string;
+                    label: string;
+                    text?: {
+                        html?: string | null;
+                        text?: string | null;
+                    } | null;
+                }>;
+                placeholder?: string | null;
+                choices?: Array<{
+                    value: string;
+                    text: string;
+                }>;
+                value?: string | null;
+                waitingText?: string | null;
+                headingLevels?: Array<number>;
+            }>;
+            components: Array<{
+                instancePath: Array<string>;
+                componentId: string;
+                coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+                nodes: Array<{
+                    id: string;
+                    type: string;
+                    nodeType?: string;
+                    attributes?: {
+                        [key: string]: unknown;
+                    } | null;
+                    text?: {
+                        html?: string | null;
+                        text?: string | null;
+                    };
+                    html?: string | null;
+                    image?: {
+                        alt?: string | null;
+                        assetId?: string | null;
+                    };
+                    componentId?: string;
+                    propertyOverrides?: Array<{
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    }>;
+                    placeholder?: string | null;
+                    choices?: Array<{
+                        value: string;
+                        text: string;
+                    }>;
+                    value?: string | null;
+                    waitingText?: string | null;
+                    headingLevels?: Array<number>;
+                }>;
+                properties: Array<{
+                    propertyId: string;
+                    default: {
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    } | null;
+                    override: {
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    } | null;
+                    effective: {
+                        propertyId: string;
+                        type: string;
+                        label: string;
+                        text?: {
+                            html?: string | null;
+                            text?: string | null;
+                        } | null;
+                    };
+                }>;
+            }> | null;
+        } | null;
+        collection: {
+            id: string;
+            identity: string;
+            displayName: string;
+            singularName: string;
+            slug: string | null;
+            lastUpdated: string | null;
+            fields: Array<{
+                id: string;
+                type: string;
+                slug: string | null;
+                displayName: string;
+                required: boolean;
+                isEditable: boolean | null;
+                metadata: {
+                    [key: string]: unknown;
+                } | null;
+                validations: {
+                    [key: string]: unknown;
+                } | null;
+            }> | null;
+        } | null;
+        differences: Array<{
+            field: string;
+            stagedEvidenceId: string;
+            liveEvidenceId: string;
+        }>;
+    } | null;
+    publicHtml: {
+        transport: {
+            source: 'server-html';
+            state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+            coverage: 'complete' | 'partial' | 'unavailable';
+            observedAt: string;
+            requestedUrl: string;
+            finalUrl: string | null;
+            status: number | null;
+            retryAfterMs?: number | null;
+            contentType: string | null;
+            contentHash: string | null;
+            redirects: Array<{
+                from: string;
+                to: string;
+                status: number;
+            }>;
+        };
+        metadata: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            kind: 'language' | 'title' | 'description' | 'canonical' | 'hreflang' | 'open-graph' | 'social' | 'robots' | 'x-robots-tag';
+            name: string | null;
+            value: string | null;
+            resolvedUrl: string | null;
+        }>;
+        headings: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            level: number;
+            text: string;
+        }>;
+        content: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            text: string;
+        }>;
+        links: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            authoredUrl: string;
+            resolvedUrl: string | null;
+            text: string;
+            rel: Array<string>;
+            kind: 'internal' | 'external' | 'non-http' | 'unresolved';
+        }>;
+        images: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            authoredSrc: string | null;
+            resolvedSrc: string | null;
+            alt: string | null;
+            hasAlt: boolean;
+            width: number | null;
+            height: number | null;
+        }>;
+        schema: Array<{
+            id: string;
+            location: {
+                tag: string;
+                offset: number;
+                line: number;
+                column: number;
+            } | null;
+            state: 'valid' | 'invalid' | 'truncated';
+            error: string | null;
+            entities: Array<{
+                pointer: string;
+                entityId: string | null;
+                types: Array<string>;
+                observedFactCount?: number;
+                factHashes?: {
+                    [key: string]: string;
+                };
+                references: Array<{
+                    pointer: string;
+                    entityId: string;
+                }>;
+            }>;
+        }>;
+        findings: Array<{
+            code: 'missing-title' | 'conflicting-title' | 'missing-description' | 'conflicting-description' | 'missing-canonical' | 'invalid-canonical' | 'conflicting-canonical' | 'noindex-conflict' | 'missing-h1' | 'heading-gap' | 'missing-image-alt' | 'missing-structured-data' | 'invalid-structured-data';
+            source: 'server-html';
+            evidenceIds: Array<string>;
+        }>;
+    } | null;
+    crawl: {
+        source: 'agent-readiness';
+        runId: string;
+        attemptId: string;
+        observedAt: string;
+        coverage: 'complete' | 'partial';
+        agent: string | null;
+        url: string;
+        finalUrl: string | null;
+        fetchState: string;
+        httpStatus: number | null;
+        discoverySource: string;
+        sitemapMetadata: {
+            [key: string]: unknown;
+        };
+        directives: {
+            [key: string]: unknown;
+        };
+        canonicalUrl: string | null;
+        indexabilityState: string;
+        indexabilityReasons: Array<string>;
+        inboundUniqueEdges: number;
+        inboundOccurrences: number;
+        robotsAccess: 'blocked' | 'fetched' | 'unobserved';
+        searchIndexing: 'unobserved';
+    } | null;
+    findings: Array<{
+        code: 'missing-title' | 'conflicting-title' | 'missing-description' | 'conflicting-description' | 'missing-canonical' | 'invalid-canonical' | 'conflicting-canonical' | 'noindex-conflict' | 'missing-h1' | 'heading-gap' | 'missing-image-alt' | 'missing-structured-data' | 'invalid-structured-data';
+        source: 'server-html';
+        evidenceIds: Array<string>;
+    }>;
+    canonicalIssues: Array<{
+        code: 'broken-canonical-target';
+        target: string;
+        source: 'agent-readiness';
+        runId: string;
+        observedAt: string;
+        httpStatus: number;
+        evidenceId: string;
+    }>;
+    sections: Array<{
+        section: 'content' | 'links' | 'images' | 'metadata' | 'schema' | 'crawl' | 'source' | 'public';
+        total: number;
+        returned: number;
+        truncated: boolean;
+    }>;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+};
+
+export type WebflowItemDetailDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    collection: {
+        id: string;
+        identity: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+        lastUpdated: string | null;
+        fields: Array<{
+            id: string;
+            type: string;
+            slug: string | null;
+            displayName: string;
+            required: boolean;
+            isEditable: boolean | null;
+            metadata: {
+                [key: string]: unknown;
+            } | null;
+            validations: {
+                [key: string]: unknown;
+            } | null;
+        }> | null;
+    };
+    staged: {
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+        fieldData: {
+            [key: string]: unknown;
+        };
+        imagePlacements?: Array<{
+            locator: string;
+            /**
+             * Verified source library asset ID, when known.
+             */
+            assetId: string | null;
+            /**
+             * File ID observed on the CMS placement.
+             */
+            fileId: string | null;
+            url: string | null;
+            alt: string | null;
+            altState: 'missing' | 'empty' | 'text';
+            libraryAlt?: string | null;
+            libraryAltState?: 'missing' | 'empty' | 'text';
+        }>;
+        references: Array<{
+            path: Array<string>;
+            collectionId: string;
+            itemId: string;
+            name: string | null;
+            slug: string | null;
+            coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+        }>;
+    } | null;
+    live: {
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+        fieldData: {
+            [key: string]: unknown;
+        };
+        imagePlacements?: Array<{
+            locator: string;
+            /**
+             * Verified source library asset ID, when known.
+             */
+            assetId: string | null;
+            /**
+             * File ID observed on the CMS placement.
+             */
+            fileId: string | null;
+            url: string | null;
+            alt: string | null;
+            altState: 'missing' | 'empty' | 'text';
+            libraryAlt?: string | null;
+            libraryAltState?: 'missing' | 'empty' | 'text';
+        }>;
+        references: Array<{
+            path: Array<string>;
+            collectionId: string;
+            itemId: string;
+            name: string | null;
+            slug: string | null;
+            coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+        }>;
+    } | null;
+    stagedState: 'available' | 'missing' | 'unrequested' | 'unavailable';
+    liveState: 'available' | 'missing' | 'unrequested' | 'unpublished' | 'unavailable';
+};
+
+export type WebflowItemsDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        collectionId: string;
+        cmsLocaleId: string | null;
+        source: 'staged' | 'live';
+        reference: string | null;
+        name: string;
+        slug: string;
+        isDraft: boolean | null;
+        isArchived: boolean | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        changedSincePublish: boolean;
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    }>;
+};
+
+export type WebflowPageDetailDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    page: {
+        id: string;
+        identity: string;
+        title: string | null;
+        slug: string | null;
+        parentId: string | null;
+        collectionId: string | null;
+        localeId: string | null;
+        lastUpdated: string | null;
+        draft: boolean | null;
+        archived: boolean | null;
+        isBranch: boolean | null;
+        isCollectionTemplate: boolean;
+        shouldPublish: boolean | null;
+        publishedPath: string | null;
+        publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+        seo: {
+            title: string | null;
+            description: string | null;
+        };
+        openGraph: {
+            title: string | null;
+            description: string | null;
+        };
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    };
+    domState: 'available' | 'template' | 'unavailable';
+    lastUpdated: string | null;
+    branchId: string | null;
+    nodes: Array<{
+        id: string;
+        type: string;
+        nodeType?: string;
+        attributes?: {
+            [key: string]: unknown;
+        } | null;
+        text?: {
+            html?: string | null;
+            text?: string | null;
+        };
+        html?: string | null;
+        image?: {
+            alt?: string | null;
+            assetId?: string | null;
+        };
+        componentId?: string;
+        propertyOverrides?: Array<{
+            propertyId: string;
+            type: string;
+            label: string;
+            text?: {
+                html?: string | null;
+                text?: string | null;
+            } | null;
+        }>;
+        placeholder?: string | null;
+        choices?: Array<{
+            value: string;
+            text: string;
+        }>;
+        value?: string | null;
+        waitingText?: string | null;
+        headingLevels?: Array<number>;
+    }>;
+    components: Array<{
+        instancePath: Array<string>;
+        componentId: string;
+        coverage: 'complete' | 'truncated' | 'cycle' | 'scope' | 'unavailable';
+        nodes: Array<{
+            id: string;
+            type: string;
+            nodeType?: string;
+            attributes?: {
+                [key: string]: unknown;
+            } | null;
+            text?: {
+                html?: string | null;
+                text?: string | null;
+            };
+            html?: string | null;
+            image?: {
+                alt?: string | null;
+                assetId?: string | null;
+            };
+            componentId?: string;
+            propertyOverrides?: Array<{
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            }>;
+            placeholder?: string | null;
+            choices?: Array<{
+                value: string;
+                text: string;
+            }>;
+            value?: string | null;
+            waitingText?: string | null;
+            headingLevels?: Array<number>;
+        }>;
+        properties: Array<{
+            propertyId: string;
+            default: {
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            } | null;
+            override: {
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            } | null;
+            effective: {
+                propertyId: string;
+                type: string;
+                label: string;
+                text?: {
+                    html?: string | null;
+                    text?: string | null;
+                } | null;
+            };
+        }>;
+    }> | null;
+};
+
+export type WebflowPagesDto = {
+    projectName: string;
+    siteId: string;
+    source: 'webflow-data-api';
+    observedAt: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    host: string | null;
+    hostState: 'selected' | 'ambiguous' | 'unavailable';
+    revision: string | null;
+    coverage: 'complete' | 'partial' | 'unavailable';
+    warnings: Array<{
+        code: 'missingScope' | 'unavailable' | 'duplicateReference' | 'incompleteSource' | 'unmappedReference';
+        resource: string;
+        detail: string;
+    }>;
+    total: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        title: string | null;
+        slug: string | null;
+        parentId: string | null;
+        collectionId: string | null;
+        localeId: string | null;
+        lastUpdated: string | null;
+        draft: boolean | null;
+        archived: boolean | null;
+        isBranch: boolean | null;
+        isCollectionTemplate: boolean;
+        shouldPublish: boolean | null;
+        publishedPath: string | null;
+        publication: 'reported_published' | 'reported_unpublished' | 'unknown';
+        seo: {
+            title: string | null;
+            description: string | null;
+        };
+        openGraph: {
+            title: string | null;
+            description: string | null;
+        };
+        url: string | null;
+        urlState: 'candidate' | 'unresolved' | 'unpublished' | 'excluded';
+    }>;
+};
+
+export type WebflowChangesDto = {
+    since: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    };
+    snapshot: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    };
+    removalsMeasured: boolean;
+    rows: Array<{
+        identity: string;
+        kind: 'added' | 'removed' | 'changed';
+        localeId: string | null;
+        oldObservationId: string | null;
+        newObservationId: string | null;
+        oldUrl: string | null;
+        newUrl: string | null;
+        urlChanged: boolean;
+        publicationChanged: boolean;
+        fields: Array<{
+            field: 'text' | 'headings' | 'metadata' | 'canonicals' | 'links' | 'images' | 'structuredData';
+            oldEvidenceIds: Array<string>;
+            newEvidenceIds: Array<string>;
+        }>;
+    }>;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+};
+
+export type WebflowSeoContextDto = {
+    snapshot: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    } | null;
+    latestAttempt: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    } | null;
+    missing: {
+        reason: string;
+        command: string;
+    } | null;
+    rows: Array<{
+        id: string;
+        identity: string;
+        kind: 'page' | 'cms';
+        resourceId: string;
+        localeId: string | null;
+        cmsLocaleId: string | null;
+        collectionId: string | null;
+        title: string | null;
+        authoredUrl: string;
+        resolvedUrl: string | null;
+        canonical: string | null;
+        observedAt: string;
+        sourceRevision: string | null;
+        contentHash: string | null;
+        publication: 'reported_published' | 'live_api';
+        coverage: 'complete' | 'partial' | 'unavailable';
+        publicEvidence: {
+            transport: {
+                source: 'server-html';
+                state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+                coverage: 'complete' | 'partial' | 'unavailable';
+                observedAt: string;
+                requestedUrl: string;
+                finalUrl: string | null;
+                status: number | null;
+                retryAfterMs?: number | null;
+                contentType: string | null;
+                contentHash: string | null;
+                redirects: Array<{
+                    from: string;
+                    to: string;
+                    status: number;
+                }>;
+            };
+            metadata: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                kind: 'language' | 'title' | 'description' | 'canonical' | 'hreflang' | 'open-graph' | 'social' | 'robots' | 'x-robots-tag';
+                name: string | null;
+                value: string | null;
+                resolvedUrl: string | null;
+            }>;
+            headings: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                level: number;
+                text: string;
+            }>;
+            content: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                text: string;
+            }>;
+            links: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                authoredUrl: string;
+                resolvedUrl: string | null;
+                text: string;
+                rel: Array<string>;
+                kind: 'internal' | 'external' | 'non-http' | 'unresolved';
+            }>;
+            images: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                authoredSrc: string | null;
+                resolvedSrc: string | null;
+                alt: string | null;
+                hasAlt: boolean;
+                width: number | null;
+                height: number | null;
+            }>;
+            schema: Array<{
+                id: string;
+                location: {
+                    tag: string;
+                    offset: number;
+                    line: number;
+                    column: number;
+                } | null;
+                state: 'valid' | 'invalid' | 'truncated';
+                error: string | null;
+                entities: Array<{
+                    pointer: string;
+                    entityId: string | null;
+                    types: Array<string>;
+                    observedFactCount?: number;
+                    factHashes?: {
+                        [key: string]: string;
+                    };
+                    references: Array<{
+                        pointer: string;
+                        entityId: string;
+                    }>;
+                }>;
+            }>;
+            findings: Array<{
+                code: 'missing-title' | 'conflicting-title' | 'missing-description' | 'conflicting-description' | 'missing-canonical' | 'invalid-canonical' | 'conflicting-canonical' | 'noindex-conflict' | 'missing-h1' | 'heading-gap' | 'missing-image-alt' | 'missing-structured-data' | 'invalid-structured-data';
+                source: 'server-html';
+                evidenceIds: Array<string>;
+            }>;
+        } | null;
+        signals: {
+            url: string;
+            capturedAt: string;
+            window: {
+                from: string;
+                to: string;
+            };
+            crawl: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                runId: string | null;
+                snapshotId: string | null;
+                attemptId: string | null;
+                page: {
+                    id: string;
+                    url: string;
+                    resolvedUrl: string | null;
+                    canonicalUrl: string | null;
+                    discoverySource: string;
+                    fetchState: string;
+                    httpStatus: number | null;
+                    fetchedAt: string | null;
+                    indexabilityState: string;
+                    indexabilityReasons: Array<string>;
+                    auditScore: number | null;
+                    depth: number | null;
+                    inboundOccurrences: number;
+                    outboundOccurrences: number;
+                } | null;
+                incoming: Array<{
+                    id: string;
+                    sourceUrl: string;
+                    targetUrl: string;
+                    occurrences: number;
+                    followableOccurrences: number;
+                    anchors: Array<string>;
+                    template: boolean | null;
+                    navigationOccurrences: number | null;
+                    contentOccurrences: number | null;
+                    unknownOccurrences: number | null;
+                }>;
+                outgoing: Array<{
+                    id: string;
+                    sourceUrl: string;
+                    targetUrl: string;
+                    occurrences: number;
+                    followableOccurrences: number;
+                    anchors: Array<string>;
+                    template: boolean | null;
+                    navigationOccurrences: number | null;
+                    contentOccurrences: number | null;
+                    unknownOccurrences: number | null;
+                }>;
+                orphan: 'linked' | 'candidate' | 'unverified';
+                deadLinks: Array<{
+                    id: string;
+                    sourceUrl: string | null;
+                    targetUrl: string | null;
+                    severity: string;
+                }>;
+            };
+            search: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                grain: 'named-page-query-rows';
+                property: string | null;
+                timeZone: 'America/Los_Angeles';
+                rows: Array<{
+                    clicks: number;
+                    impressions: number;
+                    ctr: number | null;
+                    position: number | null;
+                    id: string;
+                    date: string;
+                    syncedAt: string;
+                    runId: string;
+                    page: string;
+                    query: string;
+                    country: string | null;
+                    device: string | null;
+                }>;
+                daily: Array<{
+                    clicks: number;
+                    impressions: number;
+                    ctr: number | null;
+                    position: number | null;
+                    date: string;
+                }>;
+                observedTotals: {
+                    clicks: number;
+                    impressions: number;
+                    ctr: number | null;
+                    position: number | null;
+                } | null;
+                inspections: Array<{
+                    id: string;
+                    runId: string | null;
+                    url: string;
+                    inspectedAt: string;
+                    indexingState: string | null;
+                    verdict: string | null;
+                    coverageState: string | null;
+                    pageFetchState: string | null;
+                    robotsTxtState: string | null;
+                    referringUrls: Array<string>;
+                }>;
+            };
+            analytics: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                grain: 'host-and-landing-page';
+                sessions: number | null;
+                daily: Array<{
+                    date: string;
+                    sessions: number;
+                }>;
+                rows: Array<{
+                    id: string;
+                    date: string;
+                    syncedAt: string;
+                    runId: string | null;
+                    hostName: string;
+                    landingPage: string;
+                    channel: string;
+                    source: string;
+                    medium: string;
+                    sessions: number;
+                    propertyId: string | null;
+                    timeZone: string | null;
+                }>;
+                outcomes: Array<{
+                    id: string;
+                    date: string;
+                    syncedAt: string;
+                    runId: string | null;
+                    hostName: string;
+                    landingPage: string;
+                    channel: string;
+                    source: string;
+                    medium: string;
+                    propertyId: string | null;
+                    timeZone: string | null;
+                    eventName: string;
+                    eventCount: number;
+                }>;
+            };
+            rankings: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    grain: 'vendor-estimate';
+                    jobId: string;
+                    profileId: string;
+                    profileRevision: number;
+                    taskId: string;
+                    observedAt: string;
+                    result: {
+                        target: {
+                            kind: 'domain' | 'host';
+                            value: string;
+                            includeSubdomains: boolean;
+                        };
+                        keyword: string;
+                        url: string | null;
+                        rankOrganic: number | null;
+                        rankAbsolute: number | null;
+                        searchVolume: number | null;
+                        estimatedTraffic: number | null;
+                        cpcUsd: number | null;
+                        /**
+                         * Provider difficulty score on a 0–100 scale; not a percentage.
+                         */
+                        keywordDifficulty: number | null;
+                        serpFeatures: Array<string>;
+                        provenance: {
+                            provider: 'dataforseo';
+                            dataset: string;
+                            engine: 'google';
+                            locationCode: number;
+                            languageCode: string;
+                            device: 'unspecified' | 'desktop' | 'mobile';
+                            collectedAt: string;
+                            sourceUpdatedAt: string | null;
+                        };
+                    };
+                } | {
+                    grain: 'observed-market-rank';
+                    jobId: string;
+                    profileId: string;
+                    profileRevision: number;
+                    taskId: string;
+                    observedAt: string;
+                    result: {
+                        marketKey: string;
+                        marketLabel: string;
+                        regionKey: string | null;
+                        regionLabel: string | null;
+                        queryId: string | null;
+                        queryText: string;
+                        queryClass: 'branded' | 'non-brand';
+                        searchText: string;
+                        locationLabel: string;
+                        target: {
+                            kind: 'domain' | 'host';
+                            value: string;
+                            includeSubdomains: boolean;
+                        };
+                        searchStatus: 'completed' | 'partial' | 'failed' | 'cancelled';
+                        rankOrganic: number | null;
+                        rankAbsolute: number | null;
+                        url: string | null;
+                        depth: number;
+                        competitors: Array<{
+                            domain: string;
+                            rankOrganic: number;
+                        }>;
+                        provenance: {
+                            provider: 'dataforseo';
+                            dataset: string;
+                            engine: 'google';
+                            locationCode: number;
+                            languageCode: string;
+                            device: 'unspecified' | 'desktop' | 'mobile';
+                            collectedAt: string;
+                            sourceUpdatedAt: string | null;
+                        } | null;
+                    };
+                }>;
+            };
+            backlinks: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    id: string;
+                    grain: 'domain';
+                    targetDomain: string;
+                    source: string;
+                    release: string;
+                    observedAt: string;
+                    linkingDomains: number;
+                    linkingHosts: number;
+                    referringDomains: Array<{
+                        id: string;
+                        domain: string;
+                        hosts: number;
+                    }>;
+                }>;
+            };
+            citations: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    id: string;
+                    runId: string;
+                    observedAt: string;
+                    url: string;
+                    queryId: string | null;
+                    query: string;
+                    provider: string;
+                    model: string | null;
+                    queryClass: 'branded' | 'non-brand' | null;
+                    planVersionId: string | null;
+                    answerMeasurement: {
+                        revision: number;
+                        executionId: string;
+                        targets: Array<{
+                            targetKey: string;
+                            label: string;
+                            queryClass: 'branded' | 'non-brand' | null;
+                            marketKeys: Array<string>;
+                            citationState: 'cited' | 'not-cited' | 'not-measured' | 'unchecked';
+                            mentioned: boolean | null;
+                        }>;
+                    } | null;
+                    citationState: 'cited' | 'not-cited' | 'not-measured';
+                    mentioned: boolean | null;
+                }>;
+            };
+            traffic: {
+                coverage: {
+                    state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                    sourceAt: string | null;
+                    matched: number | null;
+                    returned: number;
+                    truncated: boolean;
+                    reason: string | null;
+                    collect: string | null;
+                };
+                rows: Array<{
+                    kind: 'crawler';
+                    id: string;
+                    sourceId: string;
+                    hour: string;
+                    path: string;
+                    actor: string;
+                    status: number;
+                    verification: string;
+                    hits: number;
+                } | {
+                    kind: 'referral';
+                    id: string;
+                    sourceId: string;
+                    hour: string;
+                    path: string;
+                    actor: string;
+                    status: number;
+                    evidenceType: string;
+                    sourceDomain: string;
+                    hits: number;
+                }>;
+            };
+            findings: Array<{
+                code: string;
+                summary: string;
+                peers: Array<string>;
+                evidenceIds: Array<string>;
+            }>;
+        } | null;
+        duplicates?: {
+            title: Array<{
+                id: string;
+                url: string;
+            }>;
+            description: Array<{
+                id: string;
+                url: string;
+            }>;
+            body: Array<{
+                id: string;
+                url: string;
+            }>;
+        };
+    }>;
+    urlMatch: {
+        state: 'exact' | 'ambiguous' | 'canonical-only' | 'missing';
+        identities: Array<string>;
+    } | null;
+    projectSignals: {
+        capturedAt: string;
+        window: {
+            from: string;
+            to: string;
+        };
+        search: {
+            coverage: {
+                state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                sourceAt: string | null;
+                matched: number | null;
+                returned: number;
+                truncated: boolean;
+                reason: string | null;
+                collect: string | null;
+            };
+            grain: 'property';
+            property: string | null;
+            timeZone: 'America/Los_Angeles';
+            totals: {
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+            } | null;
+            daily: Array<{
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                date: string;
+                id: string;
+                sourceAt: string;
+            }>;
+        };
+        gaSearchLanding: {
+            coverage: {
+                state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                sourceAt: string | null;
+                matched: number | null;
+                returned: number;
+                truncated: boolean;
+                reason: string | null;
+                collect: string | null;
+            };
+            grain: 'property-window';
+            windows: Array<{
+                clicks: number;
+                impressions: number;
+                ctr: number | null;
+                position: number | null;
+                id: string;
+                propertyId: string;
+                timeZone: string | null;
+                window: string;
+                start: string;
+                end: string;
+                observedAt: string;
+                runId: string | null;
+                activeUsers: number;
+                rowsCapped: boolean;
+                subjectToThresholding: boolean;
+                dataLossFromOtherRow: boolean;
+            }>;
+        };
+        traffic: {
+            coverage: {
+                state: 'observed' | 'partial' | 'stale' | 'unavailable' | 'unauthorized';
+                sourceAt: string | null;
+                matched: number | null;
+                returned: number;
+                truncated: boolean;
+                reason: string | null;
+                collect: string | null;
+            };
+            grain: 'source-and-path';
+            rows: Array<{
+                kind: 'crawler';
+                id: string;
+                sourceId: string;
+                hour: string;
+                path: string;
+                actor: string;
+                status: number;
+                verification: string;
+                hits: number;
+            } | {
+                kind: 'referral';
+                id: string;
+                sourceId: string;
+                hour: string;
+                path: string;
+                actor: string;
+                status: number;
+                evidenceType: string;
+                sourceDomain: string;
+                hits: number;
+            }>;
+        };
+    } | null;
+    freshness: {
+        startedAt: string;
+        finishedAt: string | null;
+    } | null;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+};
+
+export type WebflowSyncDto = {
+    snapshot: {
+        id: string;
+        projectId: string;
+        siteId: string;
+        localeId: string | null;
+        host: string | null;
+        status: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
+        full: boolean;
+        catalogComplete: boolean;
+        analysisCoverage: 'pinned' | 'partial';
+        analysisWarning: 'storedSourcesChanged' | null;
+        startedAt: string;
+        finishedAt: string | null;
+        sourceRevision: string | null;
+        total: number | null;
+        seen: number;
+        failure: 'provider_rate_limited' | 'interrupted' | 'source_changed' | 'inventory_partial' | 'expired' | 'storage_limit' | null;
+    };
+    resume: string | null;
+    retryAt: string | null;
+};
+
+export type WebflowSyncRequest = {
+    localeId?: string;
+    host?: string;
+    resume?: string;
+    full?: boolean;
+};
+
+export type WebflowConnectRequest = {
+    siteId: string;
+};
+
+export type WebflowOnboardApplyRequest = {
+    collection?: string;
+    map?: Array<{
+        field: 'title' | 'slug' | 'body' | 'summary' | 'coverImage' | 'author' | 'publishedDate' | 'structuredData' | 'reference' | 'seoTitle' | 'seoDescription' | 'socialImage' | 'imageAlt' | 'canonicalUrl' | 'category' | 'tags' | 'modifiedDate';
+        slug: string;
+    }>;
+    structuredData?: boolean;
+    /**
+     * Explicitly confirm creating the missing Canonry fields and saving the mapping.
+     */
+    apply: true;
+};
+
+export type WebflowOnboardDto = {
+    projectName: string;
+    siteId: string;
+    status: 'ready' | 'blocked' | 'designer_required' | 'collection_required' | 'applied';
+    collection: {
+        id: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+    } | null;
+    collections: Array<{
+        id: string;
+        displayName: string;
+        singularName: string;
+        slug: string | null;
+    }>;
+    fields: Array<{
+        id: string;
+        slug: string | null;
+        type: string;
+        displayName: string;
+        helpText: string | null;
+        required: boolean;
+        editable: boolean | null;
+        referenceCollectionId: string | null;
+        metadata: {
+            [key: string]: unknown;
+        } | null;
+        validations: {
+            [key: string]: unknown;
+        } | null;
+    }>;
+    locales: {
+        primary: {
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        } | null;
+        secondary: Array<{
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        }>;
+    };
+    templateBinding: 'unverified';
+    mappings: Array<{
+        field: 'title' | 'slug' | 'body' | 'summary' | 'coverImage' | 'author' | 'publishedDate' | 'structuredData' | 'reference' | 'seoTitle' | 'seoDescription' | 'socialImage' | 'imageAlt' | 'canonicalUrl' | 'category' | 'tags' | 'modifiedDate';
+        status: 'inferred' | 'explicit' | 'confirmed' | 'ambiguous' | 'absent' | 'will_create';
+        target: {
+            id: string;
+            slug: string;
+            type: string;
+        } | null;
+        candidates: Array<{
+            id: string;
+            slug: string;
+            type: string;
+        }>;
+    }>;
+    missingRequired: Array<'title' | 'slug' | 'body' | 'summary' | 'coverImage' | 'author' | 'publishedDate' | 'structuredData' | 'reference' | 'seoTitle' | 'seoDescription' | 'socialImage' | 'imageAlt' | 'canonicalUrl' | 'category' | 'tags' | 'modifiedDate'>;
+    fieldsToCreate: Array<{
+        field: 'reference' | 'structuredData';
+        slug: string;
+        displayName: string;
+        type: 'PlainText';
+        isRequired: false;
+    }>;
+    createdFields: Array<{
+        id: string;
+        slug: string;
+        type: string;
+        field: 'reference' | 'structuredData';
+    }>;
+    guidance: string | null;
+};
+
+export type WebflowCreateDraft = {
+    localeId?: string;
+    title: string;
+    slug: string;
+    body: {
+        format: 'markdown' | 'html';
+        content: string;
+    };
+    summary?: string;
+    publishedDate?: string;
+    fields?: Array<{
+        slug: string;
+        value: string | number | boolean | null | Array<string>;
+    }>;
+    /**
+     * A self-contained JSON-LD document encoded as JSON text.
+     */
+    structuredData?: string;
+    images?: Array<{
+        slug: string;
+        assetId: string;
+        alt?: string;
+    }>;
+    reference: string;
+};
+
+export type WebflowUpdateDraft = {
+    localeId?: string;
+    title?: string;
+    slug?: string;
+    body?: {
+        format: 'markdown' | 'html';
+        content: string;
+    };
+    summary?: string;
+    publishedDate?: string;
+    fields?: Array<{
+        slug: string;
+        value: string | number | boolean | null | Array<string>;
+    }>;
+    /**
+     * A self-contained JSON-LD document encoded as JSON text.
+     */
+    structuredData?: string;
+    images?: Array<{
+        slug: string;
+        assetId: string;
+        alt?: string;
+    }>;
+    expectedUpdated: string;
+};
+
+export type WebflowDraftReceipt = {
+    itemId: string;
+    collectionId: string;
+    cmsLocaleId: string | null;
+    lastUpdated: string;
+    reference: string | null;
+    adopted: boolean;
+    /**
+     * The write targeted the staged item. It did not publish anything.
+     */
+    live: false;
+    applied: Array<string>;
+    mismatched: Array<string>;
+    imagePlacements?: Array<{
+        locator: string;
+        /**
+         * Verified source library asset ID, when known.
+         */
+        assetId: string | null;
+        /**
+         * File ID observed on the CMS placement.
+         */
+        fileId: string | null;
+        url: string | null;
+        alt: string | null;
+        altState: 'missing' | 'empty' | 'text';
+        libraryAlt?: string | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
+    }>;
+    warnings?: Array<{
+        code: 'webp-cover-image';
+        locator: string;
+    }>;
+};
+
+export type WebflowDraftPreview = {
+    itemId: string;
+    collectionId: string;
+    cmsLocaleId: string | null;
+    lastUpdated: string;
+    liveLastUpdated: string | null;
+    comparison: 'compared' | 'no_live_item' | 'unavailable';
+    changedFields: Array<string> | null;
+    title: {
+        field: string;
+        value: string;
+    } | null;
+    description: {
+        field: string;
+        value: string;
+    } | null;
+    headings: Array<{
+        level: number;
+        text: string;
+    }>;
+    links: Array<{
+        url: string;
+        text: string;
+    }>;
+    images: Array<{
+        url: string;
+        alt: string | null;
+    }>;
+    imagePlacements?: Array<{
+        locator: string;
+        /**
+         * Verified source library asset ID, when known.
+         */
+        assetId: string | null;
+        /**
+         * File ID observed on the CMS placement.
+         */
+        fileId: string | null;
+        url: string | null;
+        alt: string | null;
+        altState: 'missing' | 'empty' | 'text';
+        libraryAlt?: string | null;
+        libraryAltState?: 'missing' | 'empty' | 'text';
+    }>;
+    schemaReferences: Array<string>;
+    html: string;
+};
+
+export type WebflowSchemaCheckDto = {
+    siteId: string;
+    projectName: string;
+    itemId: string;
+    collectionId: string;
+    localeId: string | null;
+    cmsLocaleId: string | null;
+    url: string | null;
+    observedAt: string;
+    field: string;
+    lastPublished: string | null;
+    lastUpdated: string | null;
+    transport: {
+        source: 'server-html';
+        state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+        coverage: 'complete' | 'partial' | 'unavailable';
+        observedAt: string;
+        requestedUrl: string;
+        finalUrl: string | null;
+        status: number | null;
+        retryAfterMs?: number | null;
+        contentType: string | null;
+        contentHash: string | null;
+        redirects: Array<{
+            from: string;
+            to: string;
+            status: number;
+        }>;
+    } | null;
+    staged: {
+        id: string;
+        location: {
+            tag: string;
+            offset: number;
+            line: number;
+            column: number;
+        } | null;
+        state: 'valid' | 'invalid' | 'truncated';
+        error: string | null;
+        entities: Array<{
+            pointer: string;
+            entityId: string | null;
+            types: Array<string>;
+            observedFactCount?: number;
+            factHashes?: {
+                [key: string]: string;
+            };
+            references: Array<{
+                pointer: string;
+                entityId: string;
+            }>;
+        }>;
+    } | null;
+    live: {
+        id: string;
+        location: {
+            tag: string;
+            offset: number;
+            line: number;
+            column: number;
+        } | null;
+        state: 'valid' | 'invalid' | 'truncated';
+        error: string | null;
+        entities: Array<{
+            pointer: string;
+            entityId: string | null;
+            types: Array<string>;
+            observedFactCount?: number;
+            factHashes?: {
+                [key: string]: string;
+            };
+            references: Array<{
+                pointer: string;
+                entityId: string;
+            }>;
+        }>;
+    } | null;
+    blocks: Array<{
+        id: string;
+        location: {
+            tag: string;
+            offset: number;
+            line: number;
+            column: number;
+        } | null;
+        state: 'valid' | 'invalid' | 'truncated';
+        error: string | null;
+        entities: Array<{
+            pointer: string;
+            entityId: string | null;
+            types: Array<string>;
+            observedFactCount?: number;
+            factHashes?: {
+                [key: string]: string;
+            };
+            references: Array<{
+                pointer: string;
+                entityId: string;
+            }>;
+        }>;
+    }>;
+    publicTypes: Array<string>;
+    stagedMatchesLive: boolean | null;
+    state: 'unavailable' | 'unset' | 'missing' | 'matched' | 'malformed' | 'stale' | 'conflict';
+    templateEmbedMissing: boolean;
+    differences: Array<{
+        field: string;
+        blockId: string;
+        pointer: string;
+        expected: string | null;
+        observed: string | null;
+    }>;
+};
+
+export type WebflowStatusDto = {
+    status: 'not_connected';
+    connected: false;
+    projectName: string;
+} | {
+    status: 'connected';
+    connected: true;
+    projectName: string;
+    siteId: string;
+    displayName: string | null;
+    shortName: string | null;
+    webflowDomain: string | null;
+    customDomains: Array<{
+        id: string;
+        host: string;
+        lastPublished: string | null;
+    }>;
+    locales: {
+        primary: {
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        } | null;
+        secondary: Array<{
+            id: string | null;
+            cmsLocaleId: string | null;
+            displayName: string | null;
+            tag: string | null;
+            subdirectory: string | null;
+            enabled: boolean | null;
+        }>;
+    };
+    publication: {
+        status: 'reported_published' | 'reported_unpublished' | 'unknown';
+        lastPublished: string | null;
+        delivery: 'unverified';
+    };
+    domainSelection: {
+        status: 'unavailable' | 'selection_required' | 'ambiguous';
+        candidates: Array<string>;
+        selectedHost: null;
+        reason: string;
+    };
+    mappedCollection: string | null;
+    collectionCount: number;
+    lastReadAt: string | null;
+    lastWriteAt: string | null;
+    writeScopes: Array<{
+        scope: 'cms:write' | 'pages:write' | 'assets:write';
+        status: 'unverified' | 'verified';
+        lastUsedAt: string | null;
+    }>;
+    reads: Array<{
+        resource: 'site' | 'collections' | 'pages' | 'assets';
+        requiredScope: 'sites:read' | 'cms:read' | 'pages:read' | 'assets:read';
+        status: 'verified' | 'unverified';
+    }>;
+    nextRead: {
+        resource: 'collections';
+        requiredScope: 'cms:read';
+    };
+};
+
+export type WebflowMetaRequest = {
+    pages: Array<{
+        title?: string;
+        slug?: string;
+        seoTitle?: string;
+        description?: string;
+        ogTitle?: string;
+        ogDescription?: string;
+        ogTitleCopied?: boolean;
+        ogDescriptionCopied?: boolean;
+        page: string;
+        localeId?: string;
+        host?: string;
+        expectedLastUpdated?: string;
+        body?: string;
+    }>;
+};
+
+export type WebflowMetaDto = {
+    dryRun: boolean;
+    rows: Array<{
+        page: string;
+        pageId: string | null;
+        localeId: string | null;
+        locale: 'primary' | 'secondary' | null;
+        status: 'preview' | 'updated' | 'unchanged' | 'ignored' | 'not_found' | 'conflict' | 'scope' | 'refused' | 'failed' | 'unverified';
+        ignoredFields: Array<'title' | 'slug' | 'seoTitle' | 'description' | 'ogTitle' | 'ogDescription' | 'ogTitleCopied' | 'ogDescriptionCopied'>;
+        changedFields: Array<'title' | 'slug' | 'seoTitle' | 'description' | 'ogTitle' | 'ogDescription' | 'ogTitleCopied' | 'ogDescriptionCopied'>;
+        mismatchedFields: Array<string>;
+        findings: Array<{
+            code: 'missing-seo-title' | 'missing-description' | 'duplicate-seo-title' | 'duplicate-description';
+            peerPageIds: Array<string>;
+        }>;
+        before: {
+            title: string | null;
+            slug: string | null;
+            seoTitle: string | null;
+            description: string | null;
+            ogTitle: string | null;
+            ogDescription: string | null;
+            ogTitleCopied: boolean | null;
+            ogDescriptionCopied: boolean | null;
+            ogImageUrl: string | null;
+            ogImageAssetId: string | null;
+            lastUpdated: string | null;
+        } | null;
+        proposed: {
+            title: string | null;
+            slug: string | null;
+            seoTitle: string | null;
+            description: string | null;
+            ogTitle: string | null;
+            ogDescription: string | null;
+            ogTitleCopied: boolean | null;
+            ogDescriptionCopied: boolean | null;
+            ogImageUrl: string | null;
+            ogImageAssetId: string | null;
+            lastUpdated: string | null;
+        } | null;
+        after: {
+            title: string | null;
+            slug: string | null;
+            seoTitle: string | null;
+            description: string | null;
+            ogTitle: string | null;
+            ogDescription: string | null;
+            ogTitleCopied: boolean | null;
+            ogDescriptionCopied: boolean | null;
+            ogImageUrl: string | null;
+            ogImageAssetId: string | null;
+            lastUpdated: string | null;
+        } | null;
+        publicMetadata: {
+            source: 'server-html';
+            state: string;
+            status: number | null;
+            url: string | null;
+            observedAt: string;
+            declarations: Array<{
+                kind: string;
+                name: string | null;
+                value: string | null;
+            }>;
+        } | null;
+        publication: 'not_requested' | 'may_require_designer_publish';
+        message: string | null;
+    }>;
+};
+
+export type WebflowPublishItemRequest = {
+    /**
+     * Site or CMS locale ID. Uses the primary locale by default.
+     */
+    localeId?: string;
+    /**
+     * Connected Webflow site hostname for public verification.
+     */
+    host?: string;
+    /**
+     * Last-updated timestamp of the reviewed staged item.
+     */
+    expectedUpdated: string;
+};
+
+export type WebflowPublishItemDto = {
+    collectionId: string;
+    itemId: string;
+    cmsLocaleId: string | null;
+    requestedAt: string;
+    observedAt: string;
+    submission: 'accepted' | 'rejected' | 'unknown' | 'already-live';
+    published: boolean;
+    served: boolean;
+    url: string | null;
+    previous: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    current: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    previousUrlState: 'same-url' | 'unresolved' | null;
+    public: {
+        attempts: number;
+        observedAt: string;
+        state: 'available' | 'unavailable' | 'refused' | 'non-html' | 'truncated' | 'busy';
+        status: number | null;
+        finalUrl: string | null;
+        redirects: Array<{
+            from: string;
+            to: string;
+            status: number;
+        }>;
+        title: string | null;
+        titleMatches: boolean;
+        bodyMatches: boolean | null;
+        bodyMarker: string | null;
+        canonical: Array<string>;
+        robots: Array<{
+            name: string | null;
+            value: string;
+        }>;
+        indexDirective: 'noindex' | 'index' | 'unspecified';
+        crawlability: 'unverified';
+        indexing: 'unverified';
+        headings: Array<{
+            level: number;
+            text: string;
+        }>;
+        schema: Array<{
+            state: 'valid' | 'invalid' | 'truncated';
+            types: Array<string>;
+        }>;
+    } | null;
+};
+
+export type WebflowUnpublishItemRequest = {
+    /**
+     * Site or CMS locale ID. Uses the primary locale by default.
+     */
+    localeId?: string;
+    /**
+     * Connected Webflow site hostname for public verification.
+     */
+    host?: string;
+};
+
+export type WebflowUnpublishItemDto = {
+    collectionId: string;
+    itemId: string;
+    cmsLocaleId: string | null;
+    requestedAt: string;
+    observedAt: string;
+    submission: 'accepted' | 'unknown' | 'already-absent';
+    unpublished: boolean;
+    previous: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    current: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+    staged: {
+        itemId: string;
+        cmsLocaleId: string | null;
+        url: string | null;
+        lastUpdated: string;
+        lastPublished: string | null;
+        observedAt: string;
+    } | null;
+};
+
+export type WebflowUploadAssetRequest = {
+    fileName: string;
+    dataBase64: string;
+    alt?: string;
+    folderId?: string;
+};
+
+export type WebflowUploadedAsset = {
+    id: string;
+    siteId: string;
+    fileName: string;
+    hostedUrl: string;
+    format: 'png' | 'jpeg' | 'webp';
+    mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+    size: number;
+    width: number;
+    height: number;
+    libraryAlt: string | null;
+    libraryAltState: 'missing' | 'empty' | 'text';
+    variants: Array<{
+        hostedUrl: string;
+        format: string | null;
+        width: number | null;
+        height: number | null;
+    }>;
+    folderId: string | null;
+    md5: string;
+    verifiedAt: string;
 };
 
 export type WordpressStatusDto = {
@@ -20793,6 +23506,11 @@ export type ErrorEnvelope = {
         message: string;
         details?: unknown;
     };
+};
+
+export type WebflowConnectRequestWritable = {
+    siteId: string;
+    token: string;
 };
 
 export type GetApiV1SeoOperatorTasksByIdData = {
@@ -21435,6 +24153,22 @@ export type GetApiV1ProjectsByNameSeoRankedKeywordsData = {
          * Evidence page offset.
          */
         offset?: number;
+        /**
+         * Only rows whose search term or ranking URL contains this text, ignoring case.
+         */
+        q?: string;
+        /**
+         * Only rows in this organic position band.
+         */
+        band?: 'top-3' | '4-10' | '11-20' | '21-plus';
+        /**
+         * Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.
+         */
+        sort?: 'keyword' | '-keyword' | 'rank' | '-rank' | 'volume' | '-volume' | 'traffic' | '-traffic' | 'difficulty' | '-difficulty';
+        /**
+         * Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.
+         */
+        includePages?: boolean;
     };
     url: '/api/v1/projects/{name}/seo/ranked-keywords';
 };
@@ -21557,6 +24291,10 @@ export type GetApiV1ProjectsByNameSeoKeywordGapsData = {
          * shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.
          */
         kind?: 'shared' | 'missing' | 'outranked';
+        /**
+         * Only rows whose search term or comparison competitor domain contains this text, ignoring case.
+         */
+        q?: string;
         /**
          * Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.
          */
@@ -26635,9 +29373,17 @@ export type PostApiV1ProjectsByNameQueriesGenerateData = {
 
 export type PostApiV1ProjectsByNameQueriesGenerateErrors = {
     /**
+     * Invalid request, an unknown provider, or a provider that is not configured. The message names the command that adds one.
+     */
+    400: ErrorEnvelope;
+    /**
      * Query generation is not available.
      */
     501: ErrorEnvelope;
+    /**
+     * The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameQueriesGenerateError = PostApiV1ProjectsByNameQueriesGenerateErrors[keyof PostApiV1ProjectsByNameQueriesGenerateErrors];
@@ -26773,6 +29519,10 @@ export type PostApiV1ProjectsByNameKeywordsGenerateErrors = {
      * Legacy keyword generation is not available.
      */
     501: ErrorEnvelope;
+    /**
+     * The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameKeywordsGenerateError = PostApiV1ProjectsByNameKeywordsGenerateErrors[keyof PostApiV1ProjectsByNameKeywordsGenerateErrors];
@@ -29353,6 +32103,10 @@ export type PostApiV1SnapshotErrors = {
      * Snapshot reporting is not supported.
      */
     501: ErrorEnvelope;
+    /**
+     * No answer provider that runs snapshots is configured. The message names the command that adds one.
+     */
+    503: ErrorEnvelope;
 };
 
 export type PostApiV1SnapshotError = PostApiV1SnapshotErrors[keyof PostApiV1SnapshotErrors];
@@ -30114,7 +32868,7 @@ export type PostApiV1CdpScreenshotData = {
 
 export type PostApiV1CdpScreenshotErrors = {
     /**
-     * Invalid CDP screenshot request.
+     * Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.
      */
     400: ErrorEnvelope;
     /**
@@ -32207,9 +34961,13 @@ export type PostApiV1ProjectsByNameGbpLocationsDiscoverErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * GBP API quota exceeded (access form may not be approved).
+     * Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).
      */
     429: ErrorEnvelope;
+    /**
+     * Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGbpLocationsDiscoverError = PostApiV1ProjectsByNameGbpLocationsDiscoverErrors[keyof PostApiV1ProjectsByNameGbpLocationsDiscoverErrors];
@@ -32467,9 +35225,13 @@ export type GetApiV1ProjectsByNameGbpAccountsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * GBP API quota exceeded (access form may not be approved).
+     * Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).
      */
     429: ErrorEnvelope;
+    /**
+     * Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.
+     */
+    502: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameGbpAccountsError = GetApiV1ProjectsByNameGbpAccountsErrors[keyof GetApiV1ProjectsByNameGbpAccountsErrors];
@@ -34853,6 +37615,10 @@ export type PostApiV1ProjectsByNameBingInspectUrlErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * Bing throttled the inspection or failed on its own side; it may pass on a retry.
+     */
+    502: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameBingInspectUrlError = PostApiV1ProjectsByNameBingInspectUrlErrors[keyof PostApiV1ProjectsByNameBingInspectUrlErrors];
@@ -35070,11 +37836,7 @@ export type PostApiV1ProjectsByNameBingSitemapsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling this key.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused the sitemap.
+     * Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35465,11 +38227,7 @@ export type GetApiV1ProjectsByNameBingQueryPagesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35512,11 +38270,7 @@ export type GetApiV1ProjectsByNameBingPageQueriesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35563,11 +38317,7 @@ export type GetApiV1ProjectsByNameBingQueryHistoryErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35618,11 +38368,7 @@ export type GetApiV1ProjectsByNameBingUrlTrafficErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35669,11 +38415,7 @@ export type GetApiV1ProjectsByNameBingUrlChildrenErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35720,11 +38462,7 @@ export type GetApiV1ProjectsByNameBingLinksErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35767,11 +38505,7 @@ export type GetApiV1ProjectsByNameBingFetchedUrlsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35830,11 +38564,7 @@ export type GetApiV1ProjectsByNameBingKeywordsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing is throttling the account this key belongs to.
-     */
-    429: ErrorEnvelope;
-    /**
-     * Bing refused or failed the read.
+     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -35849,6 +38579,1421 @@ export type GetApiV1ProjectsByNameBingKeywordsResponses = {
 };
 
 export type GetApiV1ProjectsByNameBingKeywordsResponse = GetApiV1ProjectsByNameBingKeywordsResponses[keyof GetApiV1ProjectsByNameBingKeywordsResponses];
+
+export type PostApiV1ProjectsByNameWebflowConnectData = {
+    body: WebflowConnectRequestWritable;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/connect';
+};
+
+export type PostApiV1ProjectsByNameWebflowConnectErrors = {
+    /**
+     * Invalid request or connection storage is unavailable.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks authority or the Webflow token lacks a required read scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow site not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection changed during verification.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused the credential, throttled, or failed the connection check.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowConnectError = PostApiV1ProjectsByNameWebflowConnectErrors[keyof PostApiV1ProjectsByNameWebflowConnectErrors];
+
+export type PostApiV1ProjectsByNameWebflowConnectResponses = {
+    /**
+     * Webflow connection verified and stored.
+     */
+    200: WebflowStatusDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowConnectResponse = PostApiV1ProjectsByNameWebflowConnectResponses[keyof PostApiV1ProjectsByNameWebflowConnectResponses];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewData = {
+    body: WebflowMetaRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/page-meta/preview';
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewErrors = {
+    /**
+     * Invalid request or the project has no connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks access to this Webflow operation.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The Webflow connection changed or a write is already active.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The initial Webflow site read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewError = PostApiV1ProjectsByNameWebflowPageMetaPreviewErrors[keyof PostApiV1ProjectsByNameWebflowPageMetaPreviewErrors];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewResponses = {
+    /**
+     * Per-page configured metadata and publication evidence.
+     */
+    200: WebflowMetaDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaPreviewResponse = PostApiV1ProjectsByNameWebflowPageMetaPreviewResponses[keyof PostApiV1ProjectsByNameWebflowPageMetaPreviewResponses];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaData = {
+    body: WebflowMetaRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/page-meta';
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaErrors = {
+    /**
+     * Invalid request or the project has no connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks access to this Webflow operation.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The Webflow connection changed or a write is already active.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The initial Webflow site read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaError = PostApiV1ProjectsByNameWebflowPageMetaErrors[keyof PostApiV1ProjectsByNameWebflowPageMetaErrors];
+
+export type PostApiV1ProjectsByNameWebflowPageMetaResponses = {
+    /**
+     * Per-page configured metadata and publication evidence.
+     */
+    200: WebflowMetaDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowPageMetaResponse = PostApiV1ProjectsByNameWebflowPageMetaResponses[keyof PostApiV1ProjectsByNameWebflowPageMetaResponses];
+
+export type GetApiV1ProjectsByNameWebflowStatusData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/status';
+};
+
+export type GetApiV1ProjectsByNameWebflowStatusErrors = {
+    /**
+     * The caller lacks live read authority or the Webflow token lacks a required read scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow site not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection changed during verification.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused the credential, throttled, or failed the connection check.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowStatusError = GetApiV1ProjectsByNameWebflowStatusErrors[keyof GetApiV1ProjectsByNameWebflowStatusErrors];
+
+export type GetApiV1ProjectsByNameWebflowStatusResponses = {
+    /**
+     * Webflow status and verified read capabilities returned.
+     */
+    200: WebflowStatusDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowStatusResponse = GetApiV1ProjectsByNameWebflowStatusResponses[keyof GetApiV1ProjectsByNameWebflowStatusResponses];
+
+export type GetApiV1ProjectsByNameWebflowOnboardData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Exact collection ID or slug within the connected site.
+         */
+        collection?: string;
+        /**
+         * Repeated explicit Canonry field=Webflow field slug overrides.
+         */
+        map?: Array<string>;
+        /**
+         * Include an optional Canonry structured data field in the plan.
+         */
+        structuredData?: boolean;
+    };
+    url: '/api/v1/projects/{name}/webflow/onboard';
+};
+
+export type GetApiV1ProjectsByNameWebflowOnboardErrors = {
+    /**
+     * Invalid options, incompatible field mapping, or no connected Webflow site.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live read authority is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or selected collection was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connected credential or project changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowOnboardError = GetApiV1ProjectsByNameWebflowOnboardErrors[keyof GetApiV1ProjectsByNameWebflowOnboardErrors];
+
+export type GetApiV1ProjectsByNameWebflowOnboardResponses = {
+    /**
+     * Collection field inventory and plan with its readiness and mapping evidence.
+     */
+    200: WebflowOnboardDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowOnboardResponse = GetApiV1ProjectsByNameWebflowOnboardResponses[keyof GetApiV1ProjectsByNameWebflowOnboardResponses];
+
+export type PostApiV1ProjectsByNameWebflowOnboardData = {
+    body: WebflowOnboardApplyRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/onboard';
+};
+
+export type PostApiV1ProjectsByNameWebflowOnboardErrors = {
+    /**
+     * Invalid options, incompatible field mapping, or no connected Webflow site.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or the Webflow token lacks the authority required to apply the plan.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or selected collection was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connected credential, project, or collection changed during apply.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow operation failed or reported an unknown write outcome.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowOnboardError = PostApiV1ProjectsByNameWebflowOnboardErrors[keyof PostApiV1ProjectsByNameWebflowOnboardErrors];
+
+export type PostApiV1ProjectsByNameWebflowOnboardResponses = {
+    /**
+     * The latest plan, including whether it was applied and which fields were actually created.
+     */
+    200: WebflowOnboardDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowOnboardResponse = PostApiV1ProjectsByNameWebflowOnboardResponses[keyof PostApiV1ProjectsByNameWebflowOnboardResponses];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishData = {
+    body: WebflowPublishItemRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/publish';
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishErrors = {
+    /**
+     * Invalid Webflow item selection or release options.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow site token lacks release authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or mapped Webflow collection not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged item, project, connection, or mapping changed, or the staged item is archived.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow operation failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishError = PostApiV1ProjectsByNameWebflowItemsByItemIdPublishErrors[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdPublishErrors];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponses = {
+    /**
+     * The item release receipt and independent read-back observations.
+     */
+    200: WebflowPublishItemDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponse = PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponses[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdPublishResponses];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishData = {
+    body: WebflowUnpublishItemRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/unpublish';
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishErrors = {
+    /**
+     * Invalid Webflow item selection or release options.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow site token lacks release authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or mapped Webflow collection not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged item, project, connection, or mapping changed, or the staged item is archived.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The Webflow operation failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishError = PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishErrors[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishErrors];
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponses = {
+    /**
+     * The item release receipt and independent read-back observations.
+     */
+    200: WebflowUnpublishItemDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponse = PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponses[keyof PostApiV1ProjectsByNameWebflowItemsByItemIdUnpublishResponses];
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/disconnect';
+};
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectErrors = {
+    /**
+     * Connection storage is unavailable.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks write authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectError = DeleteApiV1ProjectsByNameWebflowDisconnectErrors[keyof DeleteApiV1ProjectsByNameWebflowDisconnectErrors];
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectResponses = {
+    /**
+     * The project has no Webflow connection.
+     */
+    204: void;
+};
+
+export type DeleteApiV1ProjectsByNameWebflowDisconnectResponse = DeleteApiV1ProjectsByNameWebflowDisconnectResponses[keyof DeleteApiV1ProjectsByNameWebflowDisconnectResponses];
+
+export type GetApiV1ProjectsByNameWebflowPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/pages';
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesError = GetApiV1ProjectsByNameWebflowPagesErrors[keyof GetApiV1ProjectsByNameWebflowPagesErrors];
+
+export type GetApiV1ProjectsByNameWebflowPagesResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowPagesDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesResponse = GetApiV1ProjectsByNameWebflowPagesResponses[keyof GetApiV1ProjectsByNameWebflowPagesResponses];
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Page ID or its inventory identity.
+         */
+        pageId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: 'components';
+    };
+    url: '/api/v1/projects/{name}/webflow/pages/{pageId}';
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdError = GetApiV1ProjectsByNameWebflowPagesByPageIdErrors[keyof GetApiV1ProjectsByNameWebflowPagesByPageIdErrors];
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowPageDetailDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowPagesByPageIdResponse = GetApiV1ProjectsByNameWebflowPagesByPageIdResponses[keyof GetApiV1ProjectsByNameWebflowPagesByPageIdResponses];
+
+export type GetApiV1ProjectsByNameWebflowCollectionsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/collections';
+};
+
+export type GetApiV1ProjectsByNameWebflowCollectionsErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowCollectionsError = GetApiV1ProjectsByNameWebflowCollectionsErrors[keyof GetApiV1ProjectsByNameWebflowCollectionsErrors];
+
+export type GetApiV1ProjectsByNameWebflowCollectionsResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowCollectionsDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowCollectionsResponse = GetApiV1ProjectsByNameWebflowCollectionsResponses[keyof GetApiV1ProjectsByNameWebflowCollectionsResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow source filter.
+         */
+        source?: 'staged' | 'live' | 'both';
+        /**
+         * Optional Webflow state filter.
+         */
+        state?: 'draft' | 'published' | 'changed' | 'archived';
+        /**
+         * Optional Webflow reference filter.
+         */
+        reference?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/items';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsError = GetApiV1ProjectsByNameWebflowItemsErrors[keyof GetApiV1ProjectsByNameWebflowItemsErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowItemsDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsResponse = GetApiV1ProjectsByNameWebflowItemsResponses[keyof GetApiV1ProjectsByNameWebflowItemsResponses];
+
+export type PostApiV1ProjectsByNameWebflowItemsData = {
+    body: WebflowCreateDraft;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items';
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged revision, slug or reference conflicts with the current item.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsError = PostApiV1ProjectsByNameWebflowItemsErrors[keyof PostApiV1ProjectsByNameWebflowItemsErrors];
+
+export type PostApiV1ProjectsByNameWebflowItemsResponses = {
+    /**
+     * Returns verified staged item evidence.
+     */
+    200: WebflowDraftReceipt;
+};
+
+export type PostApiV1ProjectsByNameWebflowItemsResponse = PostApiV1ProjectsByNameWebflowItemsResponses[keyof PostApiV1ProjectsByNameWebflowItemsResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Item ID or its inventory identity.
+         */
+        itemId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow source filter.
+         */
+        source?: 'staged' | 'live' | 'both';
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: 'references';
+    };
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdError = GetApiV1ProjectsByNameWebflowItemsByItemIdErrors[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowItemDetailDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdResponses];
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdData = {
+    body: WebflowUpdateDraft;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Stable Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}';
+};
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged revision, slug or reference conflicts with the current item.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdError = PatchApiV1ProjectsByNameWebflowItemsByItemIdErrors[keyof PatchApiV1ProjectsByNameWebflowItemsByItemIdErrors];
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdResponses = {
+    /**
+     * Returns verified staged item evidence.
+     */
+    200: WebflowDraftReceipt;
+};
+
+export type PatchApiV1ProjectsByNameWebflowItemsByItemIdResponse = PatchApiV1ProjectsByNameWebflowItemsByItemIdResponses[keyof PatchApiV1ProjectsByNameWebflowItemsByItemIdResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Stable Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/preview';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The staged revision, slug or reference conflicts with the current item.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewError = GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewErrors[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses = {
+    /**
+     * Returns verified staged item evidence.
+     */
+    200: WebflowDraftPreview;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdPreviewResponses];
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadData = {
+    body: WebflowUploadAssetRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/assets/upload';
+};
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadErrors = {
+    /**
+     * Invalid image, filename, or upload options.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The Canonry caller or Webflow site token lacks the required scope.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The connection changed or an upload is already active.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow or storage failed, or downloaded bytes did not match.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadError = PostApiV1ProjectsByNameWebflowAssetsUploadErrors[keyof PostApiV1ProjectsByNameWebflowAssetsUploadErrors];
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadResponses = {
+    /**
+     * Verified public asset with its library alt, metadata, and content hash.
+     */
+    200: WebflowUploadedAsset;
+};
+
+export type PostApiV1ProjectsByNameWebflowAssetsUploadResponse = PostApiV1ProjectsByNameWebflowAssetsUploadResponses[keyof PostApiV1ProjectsByNameWebflowAssetsUploadResponses];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * Stable Webflow CMS item ID.
+         */
+        itemId: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/items/{itemId}/schema-check';
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckErrors = {
+    /**
+     * Invalid request, missing mapping, or unsupported field content.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller or Webflow token lacks the required authority.
+     */
+    403: ErrorEnvelope;
+    /**
+     * The project or Webflow item was not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The Webflow connection or mapping changed during this read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow failed or the result could not be confirmed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckError = GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckErrors[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckErrors];
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponses = {
+    /**
+     * Staged, live and public schema observations with per-field differences.
+     */
+    200: WebflowSchemaCheckDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponse = GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponses[keyof GetApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheckResponses];
+
+export type GetApiV1ProjectsByNameWebflowAssetsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+    };
+    url: '/api/v1/projects/{name}/webflow/assets';
+};
+
+export type GetApiV1ProjectsByNameWebflowAssetsErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowAssetsError = GetApiV1ProjectsByNameWebflowAssetsErrors[keyof GetApiV1ProjectsByNameWebflowAssetsErrors];
+
+export type GetApiV1ProjectsByNameWebflowAssetsResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowAssetsDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowAssetsResponse = GetApiV1ProjectsByNameWebflowAssetsResponses[keyof GetApiV1ProjectsByNameWebflowAssetsResponses];
+
+export type GetApiV1ProjectsByNameWebflowSeoPageData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: string;
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+    };
+    url: '/api/v1/projects/{name}/webflow/seo-page';
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoPageErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoPageError = GetApiV1ProjectsByNameWebflowSeoPageErrors[keyof GetApiV1ProjectsByNameWebflowSeoPageErrors];
+
+export type GetApiV1ProjectsByNameWebflowSeoPageResponses = {
+    /**
+     * Webflow page evidence with coverage and source attribution.
+     */
+    200: WebflowSeoPageDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoPageResponse = GetApiV1ProjectsByNameWebflowSeoPageResponses[keyof GetApiV1ProjectsByNameWebflowSeoPageResponses];
+
+export type GetApiV1ProjectsByNameWebflowInventoryData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow id filter.
+         */
+        id?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow section filter.
+         */
+        section?: 'urls' | 'pages' | 'collections' | 'items' | 'assets' | 'locales';
+    };
+    url: '/api/v1/projects/{name}/webflow/inventory';
+};
+
+export type GetApiV1ProjectsByNameWebflowInventoryErrors = {
+    /**
+     * Invalid selection or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Live Webflow access is required.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Webflow resource not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The connection or selected content changed during the read.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused, throttled, or failed the read.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowInventoryError = GetApiV1ProjectsByNameWebflowInventoryErrors[keyof GetApiV1ProjectsByNameWebflowInventoryErrors];
+
+export type GetApiV1ProjectsByNameWebflowInventoryResponses = {
+    /**
+     * Webflow data returned with coverage and provenance.
+     */
+    200: WebflowInventoryDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowInventoryResponse = GetApiV1ProjectsByNameWebflowInventoryResponses[keyof GetApiV1ProjectsByNameWebflowInventoryResponses];
+
+export type PostApiV1ProjectsByNameWebflowSyncData = {
+    body?: WebflowSyncRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/webflow/sync';
+};
+
+export type PostApiV1ProjectsByNameWebflowSyncErrors = {
+    /**
+     * Invalid or expired cursor, invalid input or missing Webflow connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller lacks snapshot collection authority or the site token lacks read access.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * A sync is active, paused until its retry time or the connection changed.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Webflow refused the site token or failed a provider request.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWebflowSyncError = PostApiV1ProjectsByNameWebflowSyncErrors[keyof PostApiV1ProjectsByNameWebflowSyncErrors];
+
+export type PostApiV1ProjectsByNameWebflowSyncResponses = {
+    /**
+     * Snapshot checkpoint returned.
+     */
+    200: WebflowSyncDto;
+};
+
+export type PostApiV1ProjectsByNameWebflowSyncResponse = PostApiV1ProjectsByNameWebflowSyncResponses[keyof PostApiV1ProjectsByNameWebflowSyncResponses];
+
+export type GetApiV1ProjectsByNameWebflowSeoContextData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Optional Webflow snapshot filter.
+         */
+        snapshot?: string;
+        /**
+         * Optional Webflow url filter.
+         */
+        url?: string;
+        /**
+         * Optional Webflow localeId filter.
+         */
+        localeId?: string;
+        /**
+         * Optional Webflow collection filter.
+         */
+        collection?: string;
+        /**
+         * Optional Webflow host filter.
+         */
+        host?: string;
+        /**
+         * Optional Webflow from filter.
+         */
+        from?: string;
+        /**
+         * Optional Webflow to filter.
+         */
+        to?: string;
+        /**
+         * Optional Webflow include filter.
+         */
+        include?: Array<'inventory' | 'content' | 'metadata' | 'links' | 'assets' | 'schema' | 'queries' | 'competitors' | 'signals'>;
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+    };
+    url: '/api/v1/projects/{name}/webflow/seo-context';
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoContextErrors = {
+    /**
+     * Invalid dates, scope or cursor, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or snapshot not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoContextError = GetApiV1ProjectsByNameWebflowSeoContextErrors[keyof GetApiV1ProjectsByNameWebflowSeoContextErrors];
+
+export type GetApiV1ProjectsByNameWebflowSeoContextResponses = {
+    /**
+     * Stored Webflow context or a missing evidence result.
+     */
+    200: WebflowSeoContextDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowSeoContextResponse = GetApiV1ProjectsByNameWebflowSeoContextResponses[keyof GetApiV1ProjectsByNameWebflowSeoContextResponses];
+
+export type GetApiV1ProjectsByNameWebflowChangesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query: {
+        /**
+         * Required Webflow since filter.
+         */
+        since: string;
+        /**
+         * Optional Webflow snapshot filter.
+         */
+        snapshot?: string;
+        /**
+         * Optional Webflow cursor filter.
+         */
+        cursor?: string;
+        /**
+         * Optional Webflow limit filter.
+         */
+        limit?: number;
+    };
+    url: '/api/v1/projects/{name}/webflow/changes';
+};
+
+export type GetApiV1ProjectsByNameWebflowChangesErrors = {
+    /**
+     * Invalid cursor or comparison, or Webflow is not connected.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or comparable snapshot not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWebflowChangesError = GetApiV1ProjectsByNameWebflowChangesErrors[keyof GetApiV1ProjectsByNameWebflowChangesErrors];
+
+export type GetApiV1ProjectsByNameWebflowChangesResponses = {
+    /**
+     * Stored Webflow changes and removal coverage.
+     */
+    200: WebflowChangesDto;
+};
+
+export type GetApiV1ProjectsByNameWebflowChangesResponse = GetApiV1ProjectsByNameWebflowChangesResponses[keyof GetApiV1ProjectsByNameWebflowChangesResponses];
 
 export type PostApiV1ProjectsByNameWordpressConnectData = {
     body: {
@@ -35995,6 +40140,7 @@ export type PostApiV1ProjectsByNameWordpressPagesData = {
         slug: string;
         content: string;
         status?: string;
+        featuredMedia?: number;
         env?: 'live' | 'staging';
     };
     path: {
@@ -36079,6 +40225,7 @@ export type PutApiV1ProjectsByNameWordpressPageData = {
         slug?: string;
         content?: string;
         status?: string;
+        featuredMedia?: number;
         env?: 'live' | 'staging';
     };
     path: {
@@ -36112,6 +40259,47 @@ export type PutApiV1ProjectsByNameWordpressPageResponses = {
 };
 
 export type PutApiV1ProjectsByNameWordpressPageResponse = PutApiV1ProjectsByNameWordpressPageResponses[keyof PutApiV1ProjectsByNameWordpressPageResponses];
+
+export type PostApiV1ProjectsByNameWordpressMediaData = {
+    body: {
+        env?: 'live' | 'staging';
+        filename: string;
+        mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+        dataBase64: string;
+        title?: string;
+        altText?: string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/wordpress/media';
+};
+
+export type PostApiV1ProjectsByNameWordpressMediaErrors = {
+    /**
+     * Invalid media upload request.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or connection not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWordpressMediaError = PostApiV1ProjectsByNameWordpressMediaErrors[keyof PostApiV1ProjectsByNameWordpressMediaErrors];
+
+export type PostApiV1ProjectsByNameWordpressMediaResponses = {
+    /**
+     * WordPress media uploaded.
+     */
+    200: WordpressMediaDto;
+};
+
+export type PostApiV1ProjectsByNameWordpressMediaResponse = PostApiV1ProjectsByNameWordpressMediaResponses[keyof PostApiV1ProjectsByNameWordpressMediaResponses];
 
 export type PostApiV1ProjectsByNameWordpressPageMetaData = {
     body: {
@@ -37550,9 +41738,9 @@ export type GetApiV1ProjectsByNameTrafficAnalyticsData = {
     };
     query?: {
         /**
-         * Window in days: 7, 14, 30 or 90. Defaults to 30. Selects stored evidence only.
+         * Window in days: 7, 14, 30, 90 or 180. Defaults to 30. Selects stored evidence only.
          */
-        period?: 7 | 14 | 30 | 90;
+        period?: 7 | 14 | 30 | 90 | 180;
     };
     url: '/api/v1/projects/{name}/traffic/analytics';
 };
@@ -37744,6 +41932,224 @@ export type GetApiV1ProjectsByNameCitationsUrlsResponses = {
 };
 
 export type GetApiV1ProjectsByNameCitationsUrlsResponse = GetApiV1ProjectsByNameCitationsUrlsResponses[keyof GetApiV1ProjectsByNameCitationsUrlsResponses];
+
+export type GetApiV1ProjectsByNameCitationsSocialData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Sweeps in scope: 7d, 30d, 90d or all (default).
+         */
+        window?: '7d' | '30d' | '90d' | 'all';
+        /**
+         * Comma-separated platforms, e.g. youtube,reddit.
+         */
+        platform?: string;
+        /**
+         * Comma-separated owners: own, competitor, other, unknown.
+         */
+        owner?: string;
+        /**
+         * Only rows owned by this tracked competitor's domain. Implies owner=competitor.
+         */
+        competitor?: string;
+        /**
+         * Only answers from this engine, e.g. gemini or openai.
+         */
+        provider?: string;
+        /**
+         * all (default), branded or non-brand, classified as the sources read does.
+         */
+        queryClass?: 'all' | 'branded' | 'non-brand';
+        /**
+         * true keeps only rows the latest sweep cited and no earlier sweep in scope did.
+         */
+        newInLatest?: 'true' | 'false';
+        /**
+         * answers (default): most citing answers first. newest: most recent first citation first.
+         */
+        sort?: 'answers' | 'newest';
+        /**
+         * Rows per response, 1 to 1000 (default 100).
+         */
+        limit?: string;
+        /**
+         * The previous response's nextCursor; repeat the same filters.
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/projects/{name}/citations/social';
+};
+
+export type GetApiV1ProjectsByNameCitationsSocialErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameCitationsSocialError = GetApiV1ProjectsByNameCitationsSocialErrors[keyof GetApiV1ProjectsByNameCitationsSocialErrors];
+
+export type GetApiV1ProjectsByNameCitationsSocialResponses = {
+    /**
+     * Cited social posts returned.
+     */
+    200: CitedSocialResponse;
+};
+
+export type GetApiV1ProjectsByNameCitationsSocialResponse = GetApiV1ProjectsByNameCitationsSocialResponses[keyof GetApiV1ProjectsByNameCitationsSocialResponses];
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupData = {
+    body?: {
+        limit?: number;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/citations/social/lookup';
+};
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupErrors = {
+    /**
+     * Invalid request body.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupError = PostApiV1ProjectsByNameCitationsSocialLookupErrors[keyof PostApiV1ProjectsByNameCitationsSocialLookupErrors];
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupResponses = {
+    /**
+     * Lookup finished.
+     */
+    200: CitedSocialLookupResponse;
+};
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupResponse = PostApiV1ProjectsByNameCitationsSocialLookupResponses[keyof PostApiV1ProjectsByNameCitationsSocialLookupResponses];
+
+export type DeleteApiV1ProjectsByNameSourceOwnersData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query: {
+        /**
+         * The pattern to remove, as listed or as a link.
+         */
+        pattern: string;
+    };
+    url: '/api/v1/projects/{name}/source-owners';
+};
+
+export type DeleteApiV1ProjectsByNameSourceOwnersErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or source owner not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameSourceOwnersError = DeleteApiV1ProjectsByNameSourceOwnersErrors[keyof DeleteApiV1ProjectsByNameSourceOwnersErrors];
+
+export type DeleteApiV1ProjectsByNameSourceOwnersResponses = {
+    /**
+     * Source owner removed.
+     */
+    204: void;
+};
+
+export type DeleteApiV1ProjectsByNameSourceOwnersResponse = DeleteApiV1ProjectsByNameSourceOwnersResponses[keyof DeleteApiV1ProjectsByNameSourceOwnersResponses];
+
+export type GetApiV1ProjectsByNameSourceOwnersData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/source-owners';
+};
+
+export type GetApiV1ProjectsByNameSourceOwnersErrors = {
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameSourceOwnersError = GetApiV1ProjectsByNameSourceOwnersErrors[keyof GetApiV1ProjectsByNameSourceOwnersErrors];
+
+export type GetApiV1ProjectsByNameSourceOwnersResponses = {
+    /**
+     * Source owners returned.
+     */
+    200: SourceOwnersResponse;
+};
+
+export type GetApiV1ProjectsByNameSourceOwnersResponse = GetApiV1ProjectsByNameSourceOwnersResponses[keyof GetApiV1ProjectsByNameSourceOwnersResponses];
+
+export type PostApiV1ProjectsByNameSourceOwnersData = {
+    body: {
+        pattern: string;
+        owner: 'own' | 'competitor';
+        competitor?: string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/source-owners';
+};
+
+export type PostApiV1ProjectsByNameSourceOwnersErrors = {
+    /**
+     * Invalid request body.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameSourceOwnersError = PostApiV1ProjectsByNameSourceOwnersErrors[keyof PostApiV1ProjectsByNameSourceOwnersErrors];
+
+export type PostApiV1ProjectsByNameSourceOwnersResponses = {
+    /**
+     * Source owner saved.
+     */
+    200: SourceOwnerDto;
+};
+
+export type PostApiV1ProjectsByNameSourceOwnersResponse = PostApiV1ProjectsByNameSourceOwnersResponses[keyof PostApiV1ProjectsByNameSourceOwnersResponses];
 
 export type GetApiV1ProjectsByNameContentTargetsData = {
     body?: never;
@@ -38188,20 +42594,40 @@ export type GetApiV1ProjectsByNameSearchData = {
     };
     query: {
         /**
-         * Search term (>= 2 chars).
+         * Search query (>= 2 chars; supports multi-word, stemming, diacritics, and "quoted phrases").
          */
         q: string;
         /**
          * Max combined hits (1-50, default 25).
          */
         limit?: string;
+        /**
+         * Optional comma-separated hit kinds (`snapshot,insight,research,social,review` or `all`). Defaults to `snapshot,insight` when omitted.
+         */
+        kinds?: string;
+        /**
+         * Optional Custom-portfolio Property/Target key to scope hits and attribute snapshot citationState to that Property.
+         */
+        targetKey?: string;
+        /**
+         * Optional Custom-portfolio reporting-scope market key.
+         */
+        marketKey?: string;
+        /**
+         * Optional provider filter (e.g. openai, gemini, claude, perplexity).
+         */
+        provider?: string;
+        /**
+         * Optional query class filter (`branded` or `non-brand`).
+         */
+        queryClass?: 'branded' | 'non-brand';
     };
     url: '/api/v1/projects/{name}/search';
 };
 
 export type GetApiV1ProjectsByNameSearchErrors = {
     /**
-     * Query string missing or too short.
+     * Query string missing/too short, repeated parameter, or invalid filter.
      */
     400: ErrorEnvelope;
     /**
@@ -42272,13 +46698,17 @@ export type GetApiV1ProjectsByNameAgentConversationsData = {
     };
     query?: {
         /**
-         * Archived conversations to skip.
+         * Conversations to skip.
          */
         offset?: number;
         /**
-         * Archive page size (1–100, default 50).
+         * Page size (1–100, default 50).
          */
         limit?: number;
+        /**
+         * Optional full-text search query (>= 2 chars) over conversation titles and message text.
+         */
+        q?: string;
     };
     url: '/api/v1/projects/{name}/agent/conversations';
 };
@@ -42606,11 +47036,24 @@ export type GetApiV1ProjectsByNameAgentMemoryData = {
          */
         name: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Optional full-text search query (>= 2 chars) over note keys and values.
+         */
+        q?: string;
+        /**
+         * Optional maximum entries to return (1–100).
+         */
+        limit?: number;
+    };
     url: '/api/v1/projects/{name}/agent/memory';
 };
 
 export type GetApiV1ProjectsByNameAgentMemoryErrors = {
+    /**
+     * Invalid query parameter.
+     */
+    400: ErrorEnvelope;
     /**
      * Project not found.
      */

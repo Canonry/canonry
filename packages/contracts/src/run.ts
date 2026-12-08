@@ -473,7 +473,8 @@ export function skippedProviderRunError(provider: string, streak: ProviderAccoun
   return {
     message: `Not called: ${provider} failed on its account (${streak.code}) in each of its last ${streak.consecutiveRuns} runs. `
       + `It is called again after ${streak.retryAfter}, or as soon as a new key, model or endpoint is saved for it `
-      + `(canonry settings provider ${provider}). Pass force (canonry run --force) to call it now.`,
+      + `(\`canonry settings provider ${provider} --api-key <key>\`, or \`--model <model>\` or \`--base-url <url>\` in place of the key). `
+      + 'Pass force to call it now (`canonry run <project> --force`).',
     code: streak.code,
     skipped: true,
   }

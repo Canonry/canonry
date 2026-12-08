@@ -28,6 +28,13 @@ const ADDITIVE = [
   // v164 only protects the new sentiment definition table from mutation.
   // Old writers do not know this table and retain their original behavior.
   /^CREATE TRIGGER IF NOT EXISTS sentiment_definitions_immutable BEFORE UPDATE ON sentiment_definitions/i,
+  // v226 adds the external-content FTS5 virtual tables (`project_search_fts`
+  // and admin-only `agent_search_fts`) plus sync triggers over their backing
+  // projection tables. Every trigger guards nullable/JSON columns with
+  // COALESCE + json_valid, so an older rolled-back binary's writes continue to
+  // succeed while keeping both search indexes synchronized.
+  /^CREATE VIRTUAL TABLE IF NOT EXISTS (project_search_fts|agent_search_fts) USING fts5\(/i,
+  /^CREATE TRIGGER IF NOT EXISTS (project_search_docs|agent_search_docs)_(ai|ad|au)\b/i,
   /^ALTER TABLE \S+ ADD COLUMN/i,
 ]
 
@@ -240,6 +247,16 @@ const RUN_HOOK_ALLOWLIST: ReadonlySet<number> = new Set([
   // legacy database that resumes past the migrations creating the hourly
   // tables must skip the stamp. Idempotent: it only fills a NULL stamp.
   222,
+  // v226 creates `project_search_docs` + `project_search_fts` and admin-only
+  // `agent_search_docs` + `agent_search_fts` in statements[], and uses run() to
+  // install table-existence-guarded sync triggers on source tables (so partial
+  // legacy DBs stamped past earlier migrations upgrade cleanly) and backfill
+  // existing rows into the new projection tables. Downgrade-safe: touches no
+  // existing tables or columns, every trigger guards nullable/JSON columns with
+  // COALESCE + json_valid so older rolled-back writers continue to succeed, and
+  // backfill uses `INSERT OR IGNORE` on `UNIQUE(doc_kind, doc_id)` so retries
+  // are idempotent.
+  226,
 ])
 
 test(`migrations after v${DOWNGRADE_BASELINE} define no run() hook unless explicitly allowlisted`, () => {
@@ -301,6 +318,53 @@ test('an older writer INSERT that omits post-baseline discovery columns still su
       .get() as Record<string, unknown>
     expect(row.seed_brand_filtered_count).toBeNull()
     expect(row.buyer_description).toBeNull()
+  } finally {
+    db.$client.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('an older writer INSERT into query_snapshots and insights succeeds with v226 FTS5 triggers active', () => {
+  const { db, tmpDir } = tempDb()
+  try {
+    migrate(db)
+    const now = new Date().toISOString()
+    db.$client
+      .prepare(`INSERT INTO projects (id, name, display_name, canonical_domain, country, language, created_at, updated_at)
+                VALUES ('p1','old-writer','Old','example.com','US','en',?,?)`)
+      .run(now, now)
+    db.$client
+      .prepare(`INSERT INTO queries (id, project_id, query, created_at) VALUES ('q1','p1','best roofing',?)`)
+      .run(now)
+    db.$client
+      .prepare(`INSERT INTO runs (id, project_id, kind, status, trigger, created_at)
+                VALUES ('r1','p1','answer-visibility','completed','manual',?)`)
+      .run(now)
+    // Minimal pre-v89 column set omitting query_text, cited_urls, answer_evidence,
+    // plus malformed non-JSON raw_response to verify json_valid() guards.
+    db.$client
+      .prepare(`INSERT INTO query_snapshots (id, run_id, query_id, provider, citation_state, answer_text, cited_domains, competitor_overlap, raw_response, created_at)
+                VALUES ('s1','r1','q1','gemini','cited','Example roofing guide.','["example.com"]','[]','not-json',?)`)
+      .run(now)
+    db.$client
+      .prepare(`INSERT INTO insights (id, project_id, run_id, type, severity, title, query, provider, recommendation, cause, dismissed, created_at)
+                VALUES ('i1','p1','r1','gain','high','Cited on roofing','best roofing','gemini',NULL,'not-json',0,?)`)
+      .run(now)
+    db.$client
+      .prepare(`INSERT INTO agent_memory (id, project_id, key, value, source, created_at, updated_at)
+                VALUES ('m1','p1','roofing-note','Keep warranty claim prominent','user',?,?)`)
+      .run(now, now)
+    db.$client
+      .prepare(`INSERT INTO agent_sessions (id, project_id, system_prompt, model_provider, model_id, messages, follow_up_queue, created_at, updated_at)
+                VALUES ('sess1','p1','sys','openai','gpt-5','not-json','[]',?,?)`)
+      .run(now, now)
+
+    const count = (db.$client.prepare(`SELECT COUNT(*) AS n FROM project_search_docs WHERE project_id = 'p1'`).get() as { n: number }).n
+    expect(count).toBe(2)
+    const agentCount = (db.$client.prepare(`SELECT COUNT(*) AS n FROM agent_search_docs WHERE project_id = 'p1'`).get() as { n: number }).n
+    expect(agentCount).toBe(2)
+    expect(() => db.$client.exec(`INSERT INTO project_search_fts(project_search_fts) VALUES('integrity-check')`)).not.toThrow()
+    expect(() => db.$client.exec(`INSERT INTO agent_search_fts(agent_search_fts) VALUES('integrity-check')`)).not.toThrow()
   } finally {
     db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })

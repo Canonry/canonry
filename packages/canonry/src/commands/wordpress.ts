@@ -1,16 +1,21 @@
-import type {
-  WordpressAuditIssueDto,
-  WordpressDiffDto,
-  WordpressEnv,
-  WordpressManualAssistDto,
-  WordpressPageDetailDto,
-  WordpressPageSummaryDto,
-  WordpressSchemaBlockDto,
-  WordpressSiteStatusDto,
-  WordpressStatusDto,
+import {
+  WORDPRESS_MEDIA_MAX_BYTES,
+  validateWordpressMediaBytes,
+  type WordpressAuditIssueDto,
+  type WordpressDiffDto,
+  type WordpressEnv,
+  type WordpressManualAssistDto,
+  type WordpressPageDetailDto,
+  type WordpressPageSummaryDto,
+  type WordpressSchemaBlockDto,
+  type WordpressSchemaDeployEntryResultDto,
+  type WordpressSiteStatusDto,
+  type WordpressStatusDto,
 } from '@canonry/canonry-contracts'
+import { batchIncompleteError, failedItemOutcome, type FailedBatchItem } from '../batch-item-failures.js'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -24,10 +29,6 @@ async function loadYamlModule(): Promise<YamlModule | null> {
   return (await import('yaml' as string).catch(() => null)) as YamlModule | null
 }
 
-
-function printJson(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2))
-}
 
 function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): void {
   if (!status) {
@@ -48,7 +49,7 @@ function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): 
 function printWordpressStatus(project: string, status: WordpressStatusDto): void {
   if (!status.connected) {
     console.log(`No WordPress connection for project "${project}".`)
-    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user>" to connect.`)
+    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>" to connect.`)
     return
   }
 
@@ -88,6 +89,8 @@ function printSchemaBlocks(blocks: WordpressSchemaBlockDto[]): void {
   console.log(`Detected ${blocks.length} JSON-LD block(s):\n`)
   for (const [index, block] of blocks.entries()) {
     console.log(`  [${index + 1}] ${block.type}`)
+    // Part of the text report, for a person to read wherever it is printed;
+    // not a JSON document, so printJson's compact-when-piped rule does not apply.
     console.log(JSON.stringify(block.json, null, 2))
     if (index < blocks.length - 1) {
       console.log()
@@ -102,6 +105,9 @@ function printPageDetail(page: WordpressPageDetailDto): void {
   console.log(`Env:      ${page.env}`)
   console.log(`Modified: ${page.modifiedAt ?? '-'}`)
   console.log(`Link:     ${page.link ?? '-'}`)
+  if (page.featuredMedia !== undefined && page.featuredMedia !== null) {
+    console.log(`Featured media:  ${page.featuredMedia}`)
+  }
   console.log(`SEO title:       ${page.seo.title ?? '-'}`)
   console.log(`SEO description: ${page.seo.description ?? '-'}`)
   console.log(`Noindex:         ${page.seo.noindex == null ? '-' : page.seo.noindex ? 'yes' : 'no'}`)
@@ -255,12 +261,21 @@ export async function wordpressPage(project: string, slug: string, opts: { env?:
 
 export async function wordpressCreatePage(
   project: string,
-  body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv; format?: string },
+  body: {
+    title: string
+    slug: string
+    content: string
+    status?: string
+    featuredMedia?: number
+    env?: WordpressEnv
+    format?: string
+  },
 ): Promise<void> {
   const client = getClient()
-  const result = await client.wordpressCreatePage(project, body)
+  const { format, ...payload } = body
+  const result = await client.wordpressCreatePage(project, payload)
 
-  if (isMachineFormat(body.format)) {
+  if (isMachineFormat(format)) {
     printJson(result)
     return
   }
@@ -271,18 +286,123 @@ export async function wordpressCreatePage(
 
 export async function wordpressUpdatePage(
   project: string,
-  body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv; format?: string },
+  body: {
+    currentSlug: string
+    title?: string
+    slug?: string
+    content?: string
+    status?: string
+    featuredMedia?: number
+    env?: WordpressEnv
+    format?: string
+  },
 ): Promise<void> {
   const client = getClient()
-  const result = await client.wordpressUpdatePage(project, body)
+  const { format, ...payload } = body
+  const result = await client.wordpressUpdatePage(project, payload)
 
-  if (isMachineFormat(body.format)) {
+  if (isMachineFormat(format)) {
     printJson(result)
     return
   }
 
   console.log(`Updated WordPress page "${body.currentSlug}" in ${result.env}.\n`)
   printPageDetail(result)
+}
+
+export async function wordpressUploadMedia(
+  project: string,
+  opts: {
+    file: string
+    filename?: string
+    title?: string
+    alt?: string
+    env?: WordpressEnv
+    format?: string
+  },
+): Promise<void> {
+  const fs = await import('node:fs/promises')
+  const path = await import('node:path')
+
+  const filePath = path.resolve(opts.file)
+  let stat: Awaited<ReturnType<typeof fs.stat>>
+  try {
+    stat = await fs.stat(filePath)
+  } catch {
+    throw new CliError({
+      code: 'FILE_READ_ERROR',
+      message: `Cannot read file: ${filePath}`,
+      displayMessage: `Error: cannot read file "${opts.file}". Check the path and permissions.`,
+      details: { path: filePath },
+    })
+  }
+
+  if (!stat.isFile()) {
+    throw new CliError({
+      code: 'FILE_READ_ERROR',
+      message: `Not a regular file: ${filePath}`,
+      displayMessage: `Error: "${opts.file}" is not a regular file.`,
+      details: { path: filePath },
+    })
+  }
+
+  if (stat.size === 0) {
+    throw new CliError({
+      code: 'INVALID_MEDIA_FILE',
+      message: `Media file is empty: ${filePath}`,
+      displayMessage: `Error: media file "${opts.file}" is empty.`,
+      details: { path: filePath },
+    })
+  }
+
+  if (stat.size > WORDPRESS_MEDIA_MAX_BYTES) {
+    throw new CliError({
+      code: 'FILE_TOO_LARGE',
+      message: `Media file exceeds maximum allowed size of 10 MB: ${filePath}`,
+      displayMessage: `Error: media file "${opts.file}" exceeds the maximum allowed size of 10 MB.`,
+      details: { path: filePath, size: stat.size, maxBytes: WORDPRESS_MEDIA_MAX_BYTES },
+    })
+  }
+
+  let bytes: Buffer
+  try {
+    bytes = await fs.readFile(filePath)
+  } catch {
+    throw new CliError({
+      code: 'FILE_READ_ERROR',
+      message: `Cannot read file: ${filePath}`,
+      displayMessage: `Error: cannot read file "${opts.file}". Check the path and permissions.`,
+      details: { path: filePath },
+    })
+  }
+
+  const filename = opts.filename !== undefined ? opts.filename : path.basename(filePath)
+  const validated = validateWordpressMediaBytes(bytes, { filename })
+  if (!validated.ok) {
+    throw new CliError({
+      code: 'INVALID_MEDIA_FILE',
+      message: validated.message,
+      displayMessage: `Error: ${validated.message}`,
+      details: { path: filePath, filename },
+    })
+  }
+
+  const client = getClient()
+  const result = await client.wordpressUploadMedia(project, {
+    filename: validated.filename,
+    mimeType: validated.mimeType,
+    dataBase64: bytes.toString('base64'),
+    title: opts.title,
+    altText: opts.alt,
+    env: opts.env,
+  })
+
+  if (isMachineFormat(opts.format)) {
+    printJson(result)
+    return
+  }
+
+  console.log(`Uploaded media #${result.id}: ${result.sourceUrl}`)
 }
 
 export async function wordpressSetMeta(
@@ -423,6 +543,33 @@ export async function wordpressSetSchema(
   printManualAssist(`Schema update for "${body.slug}"`, result)
 }
 
+type FailedSchemaDeploy = FailedBatchItem & { slug: string; status: WordpressSchemaDeployEntryResultDto['status'] }
+
+/** Why a page was not deployed. A stripped page carries manual steps rather than error text. */
+function notDeployedReason(entry: WordpressSchemaDeployEntryResultDto): string {
+  if (entry.error) return entry.error
+  if (entry.status === 'stripped') {
+    return 'WordPress removed the schema <script> tags; the connected user likely lacks the unfiltered_html capability'
+  }
+  if (entry.status === 'skipped') return `Page "${entry.slug}" not found`
+  return 'The schema was not deployed'
+}
+
+/** Every page whose schema is not live (stripped, skipped, or failed), with the code and exit code it counts as. */
+function failedSchemaDeploys(results: readonly WordpressSchemaDeployEntryResultDto[]): FailedSchemaDeploy[] {
+  return results.filter((r) => r.status !== 'deployed').map((r) => {
+    const error = notDeployedReason(r)
+    return { slug: r.slug, status: r.status, ...failedItemOutcome(r.code, error), error }
+  })
+}
+
+/**
+ * Deploys the profile's schema page by page and prints each page's result.
+ * When a page's schema is not live (WordPress stripped it, the page was not
+ * found, or the write failed) it then exits with the most severe such page's
+ * code (`WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE`): 2 if any may pass on a retry,
+ * otherwise 1.
+ */
 export async function wordpressSchemaDeploy(
   project: string,
   opts: { profile: string; env?: WordpressEnv; format?: string },
@@ -472,12 +619,25 @@ export async function wordpressSchemaDeploy(
 
   const client = getClient()
   const result = await client.wordpressSchemaDeploy(project, { profile: parsed, env: opts.env })
+  const notDeployed = failedSchemaDeploys(result.results)
+  const incomplete = notDeployed.length > 0
+    ? batchIncompleteError({
+      code: 'WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE',
+      project,
+      total: result.results.length,
+      failed: notDeployed,
+      labelOf: (item) => item.slug,
+      noun: ['page deploy', 'page deploys'],
+    })
+    : undefined
 
   if (isMachineFormat(opts.format)) {
     printJson(result)
+    if (incomplete) throw incomplete
     return
   }
 
+  const codeOf = (r: WordpressSchemaDeployEntryResultDto) => failedItemOutcome(r.code, notDeployedReason(r)).code
   console.log(`Schema deploy (${result.env}):\n`)
   for (const r of result.results) {
     const types = r.schemasInjected?.join(', ') ?? ''
@@ -486,7 +646,7 @@ export async function wordpressSchemaDeploy(
         console.log(`  ${r.slug}: deployed (${types})`)
         break
       case 'stripped':
-        console.log(`  ${r.slug}: STRIPPED — WordPress removed <script> tags. Manual action required.`)
+        console.log(`  ${r.slug}: STRIPPED (${codeOf(r)}) — WordPress removed <script> tags. Manual action required.`)
         if (r.manualAssist) {
           console.log(`    Admin: ${r.manualAssist.adminUrl ?? '-'}`)
           for (const step of r.manualAssist.nextSteps) {
@@ -495,10 +655,10 @@ export async function wordpressSchemaDeploy(
         }
         break
       case 'skipped':
-        console.log(`  ${r.slug}: skipped — ${r.error ?? 'unknown'}`)
+        console.log(`  ${r.slug}: skipped (${codeOf(r)}) — ${r.error ?? 'unknown'}`)
         break
       case 'failed':
-        console.log(`  ${r.slug}: FAILED — ${r.error ?? 'unknown'}`)
+        console.log(`  ${r.slug}: FAILED (${codeOf(r)}) — ${r.error ?? 'unknown'}`)
         break
     }
   }
@@ -508,6 +668,7 @@ export async function wordpressSchemaDeploy(
   const skipped = result.results.filter((r) => r.status === 'skipped').length
   const failed = result.results.filter((r) => r.status === 'failed').length
   console.log(`\nTotal: ${deployed} deployed, ${stripped} stripped, ${skipped} skipped, ${failed} failed`)
+  if (incomplete) throw incomplete
 }
 
 export async function wordpressSchemaStatus(

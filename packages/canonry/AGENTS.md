@@ -151,6 +151,21 @@ response is 204; CLI and MCP acknowledge it with `{ targetRef, restored: true }`
 Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `canonry_content_dismiss` and `canonry_content_restore` (write).
 
+### Cited social posts and source owners
+
+`citations social` reads `/projects/:name/citations/social` through the SDK:
+JSON preserves the full response, JSONL streams one post per line with the
+project and latest run id, and text prints the roll-ups before the rows.
+`citations social-lookup` posts to `/citations/social/lookup`, which sends one
+request per cited YouTube video to YouTube's public oEmbed endpoint; it is a
+write and never runs as part of another command. `source-owners list`,
+`source-owners set` and `source-owners remove` use the public source-owner
+client methods. Set and remove require write scope. Remove's API response is
+204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
+equivalents live in monitoring: `canonry_citation_social` and
+`canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
+`canonry_source_owner_set` and `canonry_source_owner_remove` (write).
+
 ### Stored run history
 
 `run preview <project>` and MCP `canonry_run_preview` read the stored-only `/projects/:name/run-preview`. They describe the default full manual sweep, not scoped, forced, or all-location overrides. Preserve both planned answer slots and currently runnable requests, each class's own assignment count, published revision, and account holds. The read never reserves work or grants launch authority.
@@ -165,9 +180,11 @@ With no project positional, `run list` retains the sweep of a project named `lis
 
 ### Command output
 
-All commands that produce output must support `--format json` for machine-parseable output. Use the format flag to switch between human-friendly tables and JSON.
+All commands that produce output must support `--format json` for machine-parseable output. Agents are the main users, so the default follows stdout (`src/cli-format.ts`): JSON when it is not a terminal, text at a terminal; `--format` wins, then `CANONRY_FORMAT`. Print a JSON document with `printJson` (`src/cli-output.ts`), which is compact off a terminal and under `--format jsonl` and indented otherwise at a terminal (the dispatcher sets the command's format with `withOutputFormat`), never `console.log(JSON.stringify(x, null, 2))`. The format is the call's, not only stdout's: errors (one JSON line each in `json` and `jsonl`, like the update notice and setup nudge) and notices on stderr follow it. Help stays text unless `--format` or `--fields` is passed, and help and `--version` refuse a value they cannot print (`helpFormatOf` in `src/cli.ts`), because no command's format check sees it. Init's dashboard hand-off runs `serve` in the format init ran in (`src/serve-handoff.ts`), never the call's, so `CANONRY_FORMAT=json` cannot drop the one-time setup link. A command whose text output is a document, a running process or a bare value (a YAML config, a paste-ready snippet, a server banner, `init`'s piped answers, `get`'s scalar for shell capture) sets `textByDefault` on its spec, and its errors and notices are text too. A command whose `--format` names the file it writes rather than its output (`results export`: `json`, `csv`) lists those values in `fileFormats`; they are the only values it takes, and its receipt follows the default format whichever file it writes. Code that reads a global option before the command parses (the output format, `--fields`, help's `--access`, `--stored-only`, `--help`/`-h`, `--version`/`-v`) uses `readGlobalOption` / `globalFlagPassed` / `helpFlagPassed` / `versionFlagPassed` in `src/cli-format.ts`, which read argv as parseArgs will: `--name value` or `--name=value`, the last value wins, nothing after `--` counts (`search demo -- -v` searches for `-v`; `test/cli-end-of-options.test.ts`), and a missing value is refused. Tests live in `test/cli-default-format.test.ts`. The shared test setup pins `CANONRY_FORMAT=text`, so CLI tests read text unless they pass `--format`.
 
-There is a third, agent-first format: **`--format jsonl`** (newline-delimited JSON). Where `json` returns the whole envelope as one pretty-printed document, `jsonl` streams the command's **primary collection** one compact, self-contained record per line. It exists so an agent can read
+`--fields` (field selection) works only through the output helpers: `printJson`, `printJsonLine` (an object command's one-line `jsonl` form), `emitJsonl` and `emitJsonlPage` trim what they print to the requested paths (`withFieldSelection` in `src/cli-output.ts`; the path logic is `field-selection.ts` in contracts). JSON printed any other way is not trimmed, and `runCli` then writes a `FIELDS_NOT_APPLIED` notice to stderr, so print JSON only through those helpers. A handler reports a failure by throwing, never by printing the error and setting `process.exitCode` itself: `runCli` prints the one error in the call's format and exits nonzero, while a handler that returns after failing reads as a success, and under `--fields` adds a false `FIELDS_NOT_APPLIED` notice. A JSONL stream that opens with a header line goes through `emitJsonlPage(header, rows)`, never two `emitJsonl` calls: it checks `--fields` against the header and the rows together before anything prints, keeps the header's `kind` and paging fields, and writes once. The dispatcher refuses `--fields` on a live or write command before it runs, because fields can only be checked against the response, and on a stored read that writes a local file first: such a spec declares `writesLocalFile` (`results export` unless `--output -`), and `test/cli-fields-file-writes.test.ts` fails when any module under `src/` writes a file, directly or through a writer helper the test names (`saveConfig`, `writeSnapshotPdf`), until it is listed: a command module with its commands and the flags that make them write, any other module with the reason its writes are no command's output. A spec that runs several operations resolves its access per call with `accessFor` (`measurement-plan advanced` reads `ADVANCED_MEASUREMENT_OPERATION_ACCESS`, which `test/measurement-plan-access.test.ts` checks, operation by operation, against the routes the client sends). `pickFields` keeps page context around every selected list, at any depth; contracts' `test/field-selection.test.ts` fails on a new DTO key that reads like page context (a total, a cursor, a cut flag) until it is in `LIST_COMPLETENESS_KEYS` or named as something else. Tests live in `test/cli-fields.test.ts` and `test/cli-fields-list.test.ts`.
+
+There is a third, agent-first format: **`--format jsonl`** (newline-delimited JSON). Where `json` returns the whole envelope as one document (compact off a terminal, indented at one), `jsonl` streams the command's **primary collection** one compact, self-contained record per line. It exists so an agent can read
 
 ```
 canonry doctor --check 'google.auth.*' --format jsonl
@@ -188,17 +205,36 @@ Conventions when adding `jsonl` to a command:
 
 The stable, machine-readable formats are `json` and `jsonl`; `text` is decorated and not a parse target. `isMachineFormat(format)` distinguishes them.
 
-### Run `--wait` exit code
+### Whose mistake an error is
 
-`src/commands/run.ts` → `throwIfWaitedRunFailed` decides the exit code of `run <project> --wait`, `--all-locations --wait`, and `run --all --wait`. It runs only after the full output is printed, so stdout is the same for every final status.
+The exit code tells an agent whether to retry: 1 for the caller's mistake, 2 for a failure worth retrying. `exitCodeFor` in `src/cli-error.ts` decides it for everything a command throws, and `printCliError` prints the error's own code:
 
-- A waited run that ended `failed` throws `CliError` `RUN_FAILED` with exit 2. With `--all` or `--all-locations`, one failed run is enough.
+- `usageError` and a `CliError` with its own code exit 1 (or the `exitCode` they set). `systemError` exits 2.
+- An `AppError` from contracts (`validationError`, `notFound`, …) exits 1 when its status is below 500, as on the API, and keeps its code.
+- A provider's rate limit arrives as `PROVIDER_ERROR` (502) with `details.reason: 'provider-rate-limited'`, so it exits 2: waiting fixes it. `QUOTA_EXCEEDED` (429, exit 1) is one of Canonry's own limits on the caller, or Business Profile's access-form gate, which waiting does not lift.
+- A plain `Error` prints `CLI_ERROR` and exits 2, so a missing option would read like an outage. Command code (`src/commands/`, `src/cli-commands/`) never lets one reach the reader: `test/command-error-classes.test.ts` allows it only inside a `try` whose `catch` reclassifies, which means every `throw` in the `catch` is classified. Rethrowing the caught error counts only under an `instanceof CliError` (or `AppError`) check; one raw rethrow on any branch lets the plain error through.
+- Input the caller supplies (a file, stdin, a flag value) is checked with `parseCliInput(schema, input, what)` from `src/cli-error.ts`, or with `safeParse`, never with a bare `schema.parse`: a raw `ZodError` is a plain error, exit 2. `parseCliInput` refuses with `VALIDATION_ERROR` and exit 1, names each failed field, and puts the issues in `details.issues` in the MCP envelope's shape. A file the caller names, and stdin for `-`, is read with `readInputText` or `readInputDocument` from `src/cli-input.ts`: a path that cannot be read (missing, a directory, no permission) is `FILE_READ_ERROR` and JSON or YAML that does not parse is `VALIDATION_ERROR`, both exit 1, never a raw `EISDIR` or `SyntaxError` reported as `CLI_ERROR` with exit 2. The same test holds every `…Schema.parse` in command code to a reclassifying `try`.
+- Command code throws and leaves the printing to `runCli` (`src/cli.ts`): it never calls `printCliError` or sets `process.exitCode` for an error and returns. A command that did returned normally, so `runCli` returned 0 and telemetry counted the failure as a success. `test/command-error-classes.test.ts` refuses a `printCliError` call or a `process.exitCode` assignment in command code (the demo server's shutdown handler is the one allowed setter: it runs after the command returned). `agent ask` ends a turn that did not finish with `AGENT_TURN_FAILED` (exit 2) and the transcript command. Telemetry's `errorCode` reads a contracts `AppError`'s code as it does a `CliError`'s.
+- A command may wrap an API client failure in its own code (`CDP_SCREENSHOT_FAILED`), but it keeps the failure's exit code: the client already made a 4xx refusal exit 1 and a server that is down or failing exit 2. Pass `exitCode: exitCodeFor(err)` and the cause's `details`. `test/command-error-classes.test.ts` refuses a throw in a `catch` around a client call that uses the caught error (or a local computed from it, such as `describeError(err)`) with a fixed or default exit code, unless it sits in the `then` branch of an `if` that looked at the cause. `cdp screenshot`, `cdp status` and `history` reported an outage as exit 1 this way.
+- A missing option is refused with the command module's own code where it has one (`TRAFFIC_SOURCE_REQUIRED`, `GA_PROPERTY_ID_REQUIRED`); the run function passes the raw value through rather than refusing first with a weaker error. `test/cli-option-refusals.test.ts` pins each.
+- A command that acts on several items (projects, URLs) prints every item's result, then exits with the most severe code among the items that failed: `mostSevereExitCode` in `src/cli-error.ts`. Each item counts as the one-item command would exit for it (`exitCodeFor` of its failure, `errorCodeFor` for its code), so 2 if any failure may pass on a retry, else 1, and 0 only when every item succeeded. One stderr line and exit 0 hid a failure from every agent that branches on the exit code. `run --all` (`RUNS_NOT_STARTED`), `bing refresh` (`BING_REFRESH_INCOMPLETE`), `overview --all` (`OVERVIEW_INCOMPLETE`), `google request-indexing` (`GOOGLE_REQUEST_INDEXING_INCOMPLETE`), `bing request-indexing` (`BING_REQUEST_INDEXING_INCOMPLETE`), `google submit-sitemap` (`GOOGLE_SUBMIT_SITEMAP_INCOMPLETE`) and `wordpress schema deploy` (`WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE`) work this way, with each failed item, its code and its exit code in `details`.
+- The last four read a route that answers 200 with one result per item, so the server classifies each failed item: its `code` is `VALIDATION_ERROR`, `NOT_FOUND`, `FORBIDDEN` or `PROVIDER_ERROR` (`batchItemErrorCode` in contracts). `failedItemOutcome` in `src/batch-item-failures.ts` maps that code through `exitCodeFor` exactly as it would a refused request with the same code, so `PROVIDER_ERROR` (a 502) exits 2 and the others exit 1; an item from a server that sends no `code` counts as `CLI_ERROR`, exit 2. `batchIncompleteError` builds the error, with `details.project`, `details.total` and `details.failed` (the item's `url`, `sitemapUrl` or `slug`, then `code`, `exitCode`, `error`). The two indexing-request commands also copy each failed URL's `sent` into `details.failed` when the server sent one, and text prints `Sent: no (asking again cannot submit it twice)` only for `sent: false` (`itemSentLine`): `true` also covers a 5xx the provider may have acted on, so a "yes" would claim more than is known. Each command prints its results in every format, then throws. Two errors keep their own code and take the most severe exit: `google request-indexing --wait` that times out (`GOOGLE_INDEXING_CONFIRMATION_TIMEOUT`, thrown before the results print, adds `details.failed`) and `google submit-sitemap` that stops at a later batch (`GOOGLE_SITEMAP_SUBMISSION_PARTIAL` also counts the sitemaps earlier batches reported failed). `test/batch-exit-codes-cli.test.ts` pins each case. Every code these commands throw is on `TELEMETRY_ERROR_CODES` (`src/cli.ts`), so telemetry names it instead of filing it as `CLI_ERROR`: `test/cli-telemetry.test.ts` reads the commands' functions, and the same-module functions they call, for each `code` an error is built with, and fails on one telemetry does not name.
+
+A next step in CLI output names a command that runs as written: `test/remediation-commands.test.ts` reads the CLI package too. It finds `canonry` and `cnry` commands in backticks, in double quotes, and bare (in parentheses, after a label such as `Poll: canonry run show <id>`, or in a sentence), in templates and in strings joined with `+`. A bare command ends at a comma, semicolon, dash, full stop or closing parenthesis, so a command that prose follows with no break goes in backticks. A refusal's usage line is the command's full one, the same as `--help`.
+
+A usage line shows as required everything the command refuses to run without: `(--a <x> | --b)` for exactly one of several options, `(--a <x> | --b)...` for one or more, and one line per form when the forms require different things (`history <project>` and `history --all`). `test/cli-usage-requirements.test.ts` reads each command's refusals, including a check that every value is missing (`Object.values(changes).every(v => v === undefined)`), and checks every form of its usage line.
+
+### Run exit code
+
+`src/commands/run.ts` decides the exit code of `run <project> --wait`, `--all-locations --wait`, and `run --all` with or without `--wait`. It runs only after the full output is printed, so stdout is the same for every outcome.
+
+- A waited run that ended `failed` throws `CliError` `RUN_FAILED` with exit 2 (`throwIfWaitedRunFailed`). With `--all` or `--all-locations`, one failed run is enough.
 - Machine formats suppress wait progress so stderr keeps its JSON error envelope parseable; text mode keeps its progress messages.
 - `partial` exits 0: its answers are saved, and `run fill --wait` is the command that exits 2 while answers are still missing. `cancelled` exits 0 because an operator stopped the run. A run the wait stops at while it is still `running` also exits 0.
-- An `--all` row with `status: 'error'` (the trigger failed, so no run exists) is not a waited run and does not change the exit code.
-- `test/cli-run-wait-exit.test.ts` pins stdout and the exit code for each case.
+- `run --all` keeps a row with `status: 'error'` for a project whose run could not start. That project counts as `run <project>` with the same flags would exit: 1 for a refusal (`NO_QUERIES`, `RUN_IN_PROGRESS`), 2 for a server failure (`NO_PROVIDER` is a 503) or no connection. `throwIfRunAllFailed` then exits with the most severe code among the projects: `RUN_FAILED` when a waited run failed (exit 2, `details.notStarted` added), otherwise `RUNS_NOT_STARTED` with `details.projectCount` and `details.notStarted` (`project`, `code`, `exitCode`, `error`). Exit 0 means every project started a run and, under `--wait`, that none of them failed.
+- `test/cli-run-wait-exit.test.ts` pins stdout and the exit code for each case, including that `run --all` exits as `run <project>` does for the same start failure.
 
-The update notice is the one piece of chrome that reaches agents as well as people, because an agent is usually the one running an outdated install. `cli.ts` prints it synchronously from the on-disk cache (`readCachedUpdateAvailable`) BEFORE dispatch, so it is always the first stderr line and never interleaves with output; stdout is untouched, and the registry refresh only rewrites the cache in the background. `formatUpdateNotice` picks the shape: the human banner on a terminal, one plain `[canonry] UPDATE_AVAILABLE: ...` line when stderr is captured, and one compact `{"notice":{"code":"UPDATE_AVAILABLE",...}}` line for `--format json|jsonl` (so `2>&1` still yields a valid JSON stream). The upgrade command follows `detectInstallMethod` (`CANONRY_INSTALL_METHOD`, which the published image sets to `docker`; then Homebrew `Cellar/canonry/`; then a container marker; else npm) and comes from `upgradeCommandFor` in contracts, with `upgradeCaveatFor` adding the Homebrew-lags-npm note, and the registry value must pass `isStrictSemver` (contracts) before it is cached or printed, because agents act on this text. Skipped for help and `telemetry`; silenced by the update-check opt-outs. The server-side counterpart is the `canonry.version.current` doctor check (`getServerUpdateStatus`). MCP-only agents never run the CLI, so `canonry-mcp` fetches the connected server's `/health` notice at startup (`createUpdateNoticeSource` in `src/mcp/update-notice.ts`: honours the env opt-outs in the adapter's own environment and refreshes hourly; `ApiClient.getServerUpdateAvailable` reads `/health` and `parseServerUpdateAvailable` keeps only the strict-semver versions and the install-method enum, rebuilding the command and URL from contracts so no server text reaches the initialize instructions, which clients load into the system prompt) and hosted MCP reads the server cache (`McpHttpOptions.getUpdateAvailable`); both append it to the initialize instructions and add `updateAvailable` to every `canonry_help` result. The setup nudge's Agent Readiness handoff is the other one: after `agent-readiness run|score|overview` (or their deprecated names `technical-aeo run|score|crawl` and `site-health overview`) on a provider-less install, `buildSetupNudgeLine` prints the AI Visibility next step in the same three shapes (`[canonry] NO_PROVIDER: ...` when captured, `{"notice":{"code":"NO_PROVIDER",...}}` for machine formats), because most such installs are driven by agents that never open the dashboard, where onboarding makes the same handoff. Its other commands, and the skills auto-sync notice, stay gated on `process.stderr.isTTY`. Errors still go to stderr.
+The update notice is the one piece of chrome that reaches agents as well as people, because an agent is usually the one running an outdated install. `cli.ts` prints it synchronously from the on-disk cache (`readCachedUpdateAvailable`) BEFORE dispatch, so it is always the first stderr line and never interleaves with output; stdout is untouched, and the registry refresh only rewrites the cache in the background. `formatUpdateNotice` picks the shape: the human banner on a terminal, one plain `[canonry] UPDATE_AVAILABLE: ...` line when stderr is captured, and one compact `{"notice":{"code":"UPDATE_AVAILABLE",...}}` line for `--format json|jsonl` (so `2>&1` still yields a valid JSON stream). The upgrade command follows `detectInstallMethod` (`CANONRY_INSTALL_METHOD`, which the published image sets to `docker`; then Homebrew `Cellar/canonry/`; then a container marker; else npm) and comes from `upgradeCommandFor` in contracts, with `upgradeCaveatFor` adding the Homebrew-lags-npm note, and the registry value must pass `isStrictSemver` (contracts) before it is cached or printed, because agents act on this text. Skipped for help and `telemetry`; silenced by the update-check opt-outs. The server-side counterpart is the `canonry.version.current` doctor check (`getServerUpdateStatus`). MCP-only agents never run the CLI, so `canonry-mcp` fetches the connected server's `/health` notice at startup (`createUpdateNoticeSource` in `src/mcp/update-notice.ts`: honours the env opt-outs in the adapter's own environment and refreshes hourly; `ApiClient.getServerUpdateAvailable` reads `/health` and `parseServerUpdateAvailable` keeps only the strict-semver versions and the install-method enum, rebuilding the command and URL from contracts so no server text reaches the initialize instructions, which clients load into the system prompt) and hosted MCP reads the server cache (`McpHttpOptions.getUpdateAvailable`); both append it to the initialize instructions and add `updateAvailable` to every `canonry_help` result. The setup nudge's Agent Readiness handoff is the other one: after `agent-readiness run|score|overview` (or their deprecated names `technical-aeo run|score|crawl` and `site-health overview`) on a provider-less install, `buildSetupNudgeLine` prints the AI Visibility next step in the same three shapes (`[canonry] NO_PROVIDER: ...` when captured, `{"notice":{"code":"NO_PROVIDER",...}}` for machine formats), because most such installs are driven by agents that never open the dashboard, where onboarding makes the same handoff. The first-run telemetry notice follows the call's format too (`formatFirstRunNotice` in `src/telemetry.ts`): the human lines in text, one compact `{"notice":{"code":"TELEMETRY_ENABLED",...}}` line for `--format json|jsonl`. `cli.ts` prints it before the anonymous id exists; `init` prints it itself before `cli.init`, in a JSON init only while telemetry is on, since the code says it is. The setup nudge's other commands, and the skills auto-sync notice, stay gated on `process.stderr.isTTY`. Errors still go to stderr.
 
 Chrome helpers:
 
@@ -894,7 +930,7 @@ Insight date ranges:
 
 ### Server-side traffic
 
-`traffic analytics <project> --period 7|14|30|90` reads complete stored aggregates
+`traffic analytics <project> --period 7|14|30|90|180` reads complete stored aggregates
 through `ApiClient.getTrafficAnalytics`; omitted period is 30 days. JSON and
 JSONL preserve `TrafficAnalyticsResponse`. A null activity means no source;
 connected sources without events return stored aggregate zeros, not proof of
@@ -913,6 +949,43 @@ attribution and no provider calls or sync.
 - Queue tokens are accepted only through `--api-token-file` and remain in local config; direct deployment installs bearer/HMAC through a mode-0600 temporary file, while Queue deployment uses only a producer binding and requires a separate `wrangler queues consumer http add <queue>` step.
 - Both require `--zone-id --confirm-route --confirm-fail-open`, deploy no route, and require explicit `traffic activate` cutover when staged.
 - Other commands: `traffic sync`, async `backfill`, explicit `reset --advance-to-now`, `sources`, `status`, and windowed `events`.
+
+`webflow connect <project> --site-id <id> (--token-stdin | --token-env <VAR>)`
+reads the site token from one private input, validates without printing input values,
+and calls the public API. `webflow status` is a live read. `webflow disconnect`
+removes the saved connection. Never accept site tokens in positional arguments
+or tool calls.
+
+`webflow pages|page|collections|items|item|assets|inventory` are live, bounded
+reads through the generated API client. Pagination passes the opaque cursor with
+the original filters. CLI JSON and the `webflow` MCP toolkit carry the API's
+publication, URL resolution, coverage and revision evidence unchanged. Static
+page DOM and component evidence use `webflow page --include components`; CMS
+detail keeps staged and live responses distinct and can expand references with
+`webflow item --include references`. Never derive a live URL from a
+staged slug or require a mapping to read inventory.
+
+`webflow create-item` and `update-item` send staged writes through the public API.
+Use the exact `lastUpdated` from `webflow preview` as the update guard.
+`--out` writes a new private HTML artifact. MCP returns the same preview but
+cannot write to a client file system.
+`webflow set-meta` reads one row from flags or a bounded JSON/CSV batch.
+`--dry-run` calls the live preview route. Apply prints every configured
+read-back before returning a nonzero exit for failed rows. Keep the API JSON
+receipt intact and do not imply a successful public publish.
+
+`webflow seo-page` selects one authorized page by URL or inventory identity.
+It preserves the distinct editor, live Webflow, stored crawl and public server
+HTML sources. Default reads omit public HTTP. Request named sections to fetch
+public evidence explicitly and keep the returned cursor with its selectors.
+
+`webflow sync` collects a bounded local snapshot with `webflow.sync` authority
+and a read-capable Webflow site token. Pass the returned resume cursor after
+the cooldown indicated by `retryAt`. `webflow seo-context` and
+`webflow changes` are stored reads and return the API's exact snapshot,
+provenance and pagination evidence. They never refresh provider data.
+
+`webflow publish-item` and `webflow unpublish-item` act on one mapped CMS item. Publish takes the reviewed staged timestamp. The JSON receipt reports API publication and public delivery separately.
 
 `src/cloud-run-config.ts` / `src/wordpress-traffic-config.ts` / `src/vercel-traffic-config.ts` / `src/cloudflare-traffic-config.ts` — helpers for provider connection blocks in `~/.canonry/config.yaml`:
 
@@ -1235,3 +1308,9 @@ entry point has saved reads but reports SEO execution unavailable without a runt
 SEO completion does not trigger Aero or another paid workflow.
 
 Feedback delivery requires a valid positive collector receipt with a non-empty id; HTTP success alone is not confirmation. `src/feedback.ts` preserves the explicit-submission path while telemetry is disabled, omitting the anonymous install id.
+
+### Webflow structured data
+
+Webflow draft writes accept a bounded local JSON document with `--structured-data-file`. The API and MCP receive JSON text. Keep `webflow schema-check` a live read.
+
+Webflow image upload reads a bounded regular local file in the CLI and sends base64 using the public API. MCP receives only bytes. Draft Image attachments use site-owned asset IDs and separate placement alt.

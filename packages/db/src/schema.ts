@@ -4648,4 +4648,112 @@ export const socialConnections = sqliteTable('social_connections', {
   uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
 ])
 
+/**
+ * Projected full-text search documents backing the `project_search_fts` FTS5
+ * virtual table (created and trigger-synced by migration 226).
+ *
+ * Uses an explicit `INTEGER PRIMARY KEY` (`doc_rowid`) so `VACUUM` never
+ * renumbers the external-content FTS5 `content_rowid`, and keeps O(log N)
+ * trigger updates/deletes via `UNIQUE(doc_kind, doc_id)`. Holds clean projected
+ * fields for project-readable evidence: `snapshot` (Simple and Custom
+ * portfolios), `insight`, `research`, `social`, and `review`.
+ */
+export const projectSearchDocs = sqliteTable('project_search_docs', {
+  docRowid: integer('doc_rowid').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  docKind: text('doc_kind').notNull(),
+  docId: text('doc_id').notNull(),
+  // Normalized lowercase provider for snapshot/insight/research docs so
+  // `?provider=` filters run inside SQL before BM25 sorting or snippet extraction.
+  provider: text('provider').notNull().default(''),
+  // Populated only for snapshots inheriting `query_text` from `queries.query`
+  // so `queries_search_au` updates them without referencing `query_snapshots`.
+  queryId: text('query_id'),
+  queryText: text('query_text').notNull().default(''),
+  titleText: text('title_text').notNull().default(''),
+  bodyText: text('body_text').notNull().default(''),
+  citedDomains: text('cited_domains').notNull().default(''),
+  citedUrls: text('cited_urls').notNull().default(''),
+  searchQueries: text('search_queries').notNull().default(''),
+  recommendation: text('recommendation').notNull().default(''),
+  cause: text('cause').notNull().default(''),
+  createdAt: text('created_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_project_search_docs_kind_id').on(table.docKind, table.docId),
+  index('idx_project_search_docs_project_created').on(table.projectId, table.createdAt),
+  index('idx_project_search_docs_project_provider').on(table.projectId, table.provider),
+  index('idx_project_search_docs_query_id').on(table.queryId).where(sql`query_id IS NOT NULL`),
+])
+
+/**
+ * Administrator-only projected full-text search documents backing the
+ * `agent_search_fts` FTS5 virtual table (migration 226). Kept strictly
+ * separate from `project_search_docs` so Aero memory notes (`memory`) and
+ * active/archived transcripts (`session` / `conversation`) are never exposed
+ * through project-wide `/search`.
+ */
+export const agentSearchDocs = sqliteTable('agent_search_docs', {
+  docRowid: integer('doc_rowid').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  docKind: text('doc_kind').notNull(),
+  docId: text('doc_id').notNull(),
+  titleText: text('title_text').notNull().default(''),
+  bodyText: text('body_text').notNull().default(''),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_agent_search_docs_kind_id').on(table.docKind, table.docId),
+  index('idx_agent_search_docs_project_updated').on(table.projectId, table.updatedAt),
+])
+
 export { seoProfiles, seoJobs, seoTasks, seoBudgets } from './seo-schema.js'
+
+/** Staged Webflow create attempts. Hashes represent CMS destination identities, not credentials. */
+export const webflowDraftCreateAttempts = sqliteTable('webflow_draft_create_attempts', {
+  destination: text('destination').notNull(),
+  referenceHash: text('reference_hash').notNull(),
+  slugHash: text('slug_hash').notNull(),
+  itemId: text('item_id'),
+}, table => [
+  primaryKey({ columns: [table.destination, table.referenceHash] }),
+  uniqueIndex('idx_webflow_draft_pending_slug').on(table.destination, table.slugHash).where(sql`${table.itemId} IS NULL`),
+])
+
+/**
+ * Who owns a cited social channel, community, profile or post, as the operator
+ * recorded it. `pattern` is a lowercase `host/path` with no scheme (contracts
+ * `normalizeSourceOwnerPattern`) and covers that link and every path under it.
+ * `competitor_domain` is a tracked competitor's domain, kept as text so a
+ * competitor that is removed and added again keeps its sources.
+ */
+export const sourceOwners = sqliteTable('source_owners', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  pattern: text('pattern').notNull(),
+  owner: text('owner').notNull(),
+  competitorDomain: text('competitor_domain'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_source_owners_project_pattern').on(table.projectId, table.pattern),
+])
+
+/**
+ * What a platform's public record says about one cited link: today a YouTube
+ * video's title and channel, which no stored answer carries. One row per
+ * project and canonical link. `status` is `found` or `unavailable` (the
+ * platform has no public record); a failed request stores nothing.
+ */
+export const citedSourceDetails = sqliteTable('cited_source_details', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  platform: text('platform').notNull(),
+  status: text('status').notNull(),
+  title: text('title'),
+  accountKey: text('account_key'),
+  accountName: text('account_name'),
+  httpStatus: integer('http_status'),
+  fetchedAt: text('fetched_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_cited_source_details_project_url').on(table.projectId, table.url),
+])

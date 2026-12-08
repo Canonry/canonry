@@ -3,7 +3,7 @@ import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, internalError, integrationNotConnected, notFound, forbidden, quotaExceeded, providerError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -42,7 +42,7 @@ import {
 import type { GoogleConnectionStore } from './google.js'
 import { connectionRoute } from './connection-telemetry.js'
 import { createRefusalBackoff, createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
-import { refreshAccessToken } from '@canonry/canonry-integration-google'
+import { GoogleAuthError, refreshAccessToken } from '@canonry/canonry-integration-google'
 
 function gaLog(level: 'info' | 'warn' | 'error', action: string, ctx?: Record<string, unknown>): void {
   const entry = { ts: new Date().toISOString(), level, module: 'GA4Routes', action, ...ctx }
@@ -521,7 +521,7 @@ async function refreshOAuthTokenIfNeeded(
   const fiveMinutes = 5 * 60 * 1000
   if (Date.now() > expiresAt - fiveMinutes) {
     if (!authConfig.clientId || !authConfig.clientSecret) {
-      throw validationError('Google OAuth client credentials are not configured — cannot refresh GA4 token.')
+      throw googleOAuthNotConfigured('ga4')
     }
     const tokens = await refreshAccessToken(authConfig.clientId, authConfig.clientSecret, oauthConn.refreshToken)
     const newExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
@@ -536,6 +536,29 @@ async function refreshOAuthTokenIfNeeded(
 }
 
 /**
+ * Google rate-limiting a GA4 call or the token refresh before it. The limit is
+ * the provider's and passes, so it is a 502 PROVIDER_ERROR (CLI exit 2) with
+ * reason `provider-rate-limited`, never the caller's 400 or a reconnect 403.
+ * Null when the failure is anything else.
+ */
+function ga4RateLimit(err: unknown, context: string, details?: Record<string, unknown>): AppError | null {
+  if (err instanceof GA4ApiError && err.status < 500 && isRateLimitError(err)) {
+    return providerRateLimited(
+      `${context}: Google Analytics is rate-limiting this connection. Try again later.`,
+      { ...details, upstreamStatus: err.status },
+    )
+  }
+  // The refresh client keeps Google's 429 on `.statusCode`.
+  if (err instanceof GoogleAuthError && err.statusCode === 429) {
+    return providerRateLimited(
+      `${context}: Google is rate-limiting token refreshes for this connection. Try again later.`,
+      { ...details, upstreamStatus: 429 },
+    )
+  }
+  return null
+}
+
+/**
  * Map a GA4 client failure onto a Canonry error.
  *
  * Without this an upstream 401 propagates as-is and a web caller is treated as
@@ -546,18 +569,21 @@ async function refreshOAuthTokenIfNeeded(
 function ga4ErrorToAppError(err: unknown, context: string): AppError {
   if (err instanceof AppError) return err
 
+  // Before the 401/403 branch: a rate limit can arrive as a 403 with a quota
+  // message, and that is not a credential problem to reconnect for.
+  const limited = ga4RateLimit(err, context)
+  if (limited) return limited
+
   if (err instanceof GA4ApiError) {
-    if (err.status === 429) {
-      return quotaExceeded('Google Analytics Admin API (rate limited; retries exhausted)')
-    }
     if (err.status === 401 || err.status === 403) {
       // Deliberately NOT authRequired(): that is a 401 and logs the dashboard
       // caller out. The Canonry request authenticated fine; the stored Google
       // grant is what failed.
+      // The project name is not known here, so the command keeps `<project>`.
+      const remediation = connectSteps('ga4', undefined, { reconnect: true })
       return forbidden(
-        `${context}: the connected Google account was rejected by Google (${err.status}). ` +
-        'Reconnect with "canonry google connect <project> --type ga4".',
-        { reason: 'ga4-upstream-auth', upstreamStatus: err.status },
+        `${context}: the connected Google account was rejected by Google (${err.status}). ${remediation}`,
+        { reason: 'ga4-upstream-auth', upstreamStatus: err.status, remediation },
       )
     }
     return providerError(`${context}: ${err.message}`)
@@ -571,9 +597,13 @@ function ga4ErrorToAppError(err: unknown, context: string): AppError {
  *
  * Google refusing the property (403) stays refused until someone grants the
  * account access, so it is a 403 with its own reason a client can stop on,
- * not the 400 a malformed body gets. Anything else keeps the 400.
+ * not the 400 a malformed body gets. Google rate-limiting the check passes,
+ * so it is a provider rate limit (502), tested first because Google can send
+ * it as a 403. Anything else keeps the 400.
  */
 function ga4ConnectError(err: unknown, propertyId: string, principal: string, context: string): AppError {
+  const limited = ga4RateLimit(err, context, { propertyId })
+  if (limited) return limited
   if (err instanceof GA4ApiError && err.status === 403) {
     return forbidden(
       `Google refused access to GA4 property ${propertyId} for ${principal}. ` +
@@ -665,7 +695,7 @@ function requireGa4Connection(opts: GA4RoutesOptions, projectName: string, canon
   const saConn = opts.ga4CredentialStore?.getConnection(projectName)
   const oauthConn = opts.googleConnectionStore?.getConnection(canonicalDomain, 'ga4')
   if (!saConn && !(oauthConn?.accessToken && oauthConn?.propertyId)) {
-    throw validationError('No GA4 connection found. Run "canonry ga connect <project>" first.')
+    throw notConnectedRefusal(validationError, 'No GA4 connection found.', 'ga4', projectName)
   }
 }
 
@@ -699,7 +729,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
   // POST /projects/:name/ga/connect
   // Accepts an optional service account key. When omitted, checks for an existing
-  // OAuth token from "canonry google connect --type ga4" and registers the property ID.
+  // OAuth token from `canonry google connect <project> --type ga4` and registers the property ID.
   app.post<{
     Params: { name: string }
     Body: { propertyId: string; keyJson?: string }
@@ -901,9 +931,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const googleStore = opts.googleConnectionStore
     const authConfig = opts.getGoogleAuthConfig?.()
     if (!googleStore || !authConfig) {
-      throw validationError(
-        'Google OAuth is not configured on this instance. Configure it before listing GA4 properties.',
-      )
+      throw googleOAuthNotConfigured('ga4')
     }
 
     const oauthConn = googleStore.getConnection(project.canonicalDomain, 'ga4')
@@ -991,7 +1019,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     if (!serviceAccount && !oauth) {
       const auth = opts.ga4CredentialStore ? undefined : opts.getGoogleAuthConfig?.()
       if (opts.ga4CredentialStore || (opts.googleConnectionStore && auth?.clientId && auth.clientSecret)) {
-        const error = integrationNotConnected('No GA4 connection found. Run "canonry ga connect <project>" first.')
+        const error = notConnectedRefusal(integrationNotConnected, 'No GA4 connection found.', 'ga4', project.name)
         outcome.report({ status: OutcomeStatuses.failed, ...classifyOutcomeError(error) })
         throw error
       }

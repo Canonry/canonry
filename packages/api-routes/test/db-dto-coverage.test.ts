@@ -3,6 +3,8 @@ import { getTableColumns, getTableName, is, Table } from 'drizzle-orm'
 import { z } from 'zod'
 import * as dbSchema from '@canonry/canonry-db'
 import {
+  webflowSnapshotSchema,
+  webflowSnapshotObservationSchema,
   adsAdDtoSchema,
   adsAdGroupDtoSchema,
   adsCampaignDtoSchema,
@@ -31,6 +33,7 @@ import {
   researchRunQuerySchema,
   researchRunSummarySchema,
   seoProfileSchema,
+  sourceOwnerDtoSchema,
   seoRunSchema,
   seoTaskSchema,
   ga4AiReferralDtoSchema,
@@ -230,6 +233,31 @@ const COVERAGE: Record<string, CoverageEntry> = {
   runtimeLogs: {
     kind: 'internal-only',
     reason: 'Storage rows are projected into OperationalLogEntryDto; sequence, raw storage columns, and byte accounting never leave the log store.',
+  },
+  webflowSnapshotRuns: {
+    kind: 'dto',
+    dto: webflowSnapshotSchema,
+    internal: {
+      connectionCreatedAt: 'Binds observations to the same connection generation.',
+      resolvedHost: 'The snapshot host resolves to this value when the caller omitted the host.',
+      resumeKey: 'Only an authorized writer receives a resume cursor in the sync response.',
+      leaseOwner: 'Internal sync lease identity.',
+      leaseUntil: 'Lease expiry controls concurrent requests.',
+      nextCursor: 'Continuation into the live inventory, never a stored-read cursor.',
+      updatedAt: 'Checkpoint time for lease recovery.',
+      retryAt: 'Returned in the sync response envelope.',
+      projectSignals: 'Returned separately by the context read with the selected date window.',
+      analysisRevision: 'Internal ingestion fingerprint for previously saved integrations.',
+      analysisSourceChanged: 'Projected into analysisCoverage and analysisWarning.',
+    },
+  },
+  webflowSnapshotObservations: {
+    kind: 'dto',
+    dto: webflowSnapshotObservationSchema,
+    internal: {
+      snapshotId: 'Parent snapshot is returned once in the context envelope.',
+      observation: 'Stored JSON projected into the selected public evidence sections and signal window.',
+    },
   },
   socialMentions: {
     kind: 'internal-only',
@@ -1323,6 +1351,29 @@ const COVERAGE: Record<string, CoverageEntry> = {
   migrationsTable: {
     kind: 'internal-only',
     reason: 'Internal migration bookkeeping; never exposed.',
+  },
+  webflowDraftCreateAttempts: {
+    kind: 'internal-only',
+    reason: 'Durable staged CMS create fences keyed by destination and hashed reference. Draft receipts expose only the verified Webflow item.',
+  },
+  sourceOwners: {
+    kind: 'dto',
+    dto: sourceOwnerDtoSchema,
+    internal: {
+      projectId: 'Resolved from the project in the route path.',
+    },
+  },
+  citedSourceDetails: {
+    kind: 'internal-only',
+    reason: 'Lookup store for cited links (a YouTube video\'s title and channel). /projects/:name/citations/social projects it into each row\'s title, account and owner.',
+  },
+  projectSearchDocs: {
+    kind: 'internal-only',
+    reason: 'Projected search document table backing the project_search_fts FTS5 virtual table; /projects/:name/search hydrates snapshots, insights, research, social mentions, and reviews into ProjectSearchResponseDto.',
+  },
+  agentSearchDocs: {
+    kind: 'internal-only',
+    reason: 'Administrator-only projected search document table backing agent_search_fts; /projects/:name/agent/memory and /projects/:name/agent/conversations hydrate Aero memory and conversation summaries.',
   },
 }
 

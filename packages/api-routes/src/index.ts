@@ -22,6 +22,7 @@ export {
   type SnapshotMentionIdentityRefresh,
 } from './sentiment-mention-identity.js'
 import { AppError, routeFamiliesOf, runtimeStateMissing, describeError, operationAccess, OperationAccesses, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, matchOperationTemplate, storedOnlyRefused } from '@canonry/canonry-contracts'
+import { errorResponseFor } from './error-response.js'
 import { authPlugin } from './auth.js'
 import { registerRequestContext, type RequestContextOptions } from './request-context.js'
 import { createOutcomeEmitter, type OutcomeTelemetryEvent, type OutcomeTelemetryInput } from './outcome-telemetry.js'
@@ -68,6 +69,7 @@ import { referralAssessmentRoutes } from './referral-assessment.js'
 import { organicEvidenceRoutes } from './organic-evidence.js'
 import { citationRoutes } from './citations.js'
 import { citationUrlRoutes } from './citation-urls.js'
+import { citationSocialRoutes, type CitationSocialRoutesOptions } from './citation-social.js'
 import { visibilityStatsRoutes } from './visibility-stats.js'
 import { resultsExportRoutes } from './results-export.js'
 import { compositeRoutes } from './composites.js'
@@ -112,6 +114,12 @@ import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
 import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
+import { webflowRoutes, type WebflowConnectionStore } from './webflow.js'
+import { webflowDraftRoutes } from './webflow-draft-routes.js'
+import { webflowSnapshotRoutes } from './webflow-snapshot-routes.js'
+import { webflowReleaseRoutes } from './webflow-release-routes.js'
+import { webflowReadRoutes } from './webflow-read-routes.js'
+export type { WebflowConnectionStore } from './webflow.js'
 import { backlinksRoutes } from './backlinks.js'
 import type { BacklinksRoutesOptions } from './backlinks.js'
 import {
@@ -178,6 +186,8 @@ export * from './notifications/destinations.js'
 export { resolveVercelSyncDeadlineMs, resolveCloudflareQueueSyncDeadlineMs, VERCEL_MAX_SYNC_WINDOW_MS, DEFAULT_VERCEL_SYNC_DEADLINE_MS, DEFAULT_CLOUDFLARE_QUEUE_SYNC_DEADLINE_MS, TRAFFIC_SOURCE_MAX_CATCHUP_MS } from './traffic-limits.js'
 export interface ApiRoutesOptions {
   db: DatabaseClient
+  /** Replaces the network for the cited-source lookup (YouTube oEmbed). Injected in tests. */
+  citedSourceLookup?: CitationSocialRoutesOptions['citedSourceLookup']
   /** Host-reported MCP prerequisites; never starts a connection or provider probe. */
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
@@ -412,6 +422,7 @@ export interface ApiRoutesOptions {
   onBingSyncRequested?: BingRoutesOptions['onSyncRequested']
   /** WordPress connection store */
   wordpressConnectionStore?: WordpressRoutesOptions['wordpressConnectionStore']
+  webflowConnectionStore?: WebflowConnectionStore
   /** CDP browser provider callbacks */
   getCdpStatus?: CDPRoutesOptions['getCdpStatus']
   onCdpScreenshot?: CDPRoutesOptions['onCdpScreenshot']
@@ -565,38 +576,10 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
 
   // Global error handler — serializes AppError consistently, prevents stack trace leaks
   app.setErrorHandler((error: FastifyError | AppError, _request, reply) => {
-    if (error instanceof AppError) {
-      return reply.status(error.statusCode).send(error.toJSON())
-    }
-
-    // Derive HTTP status from Fastify's statusCode or a generic .status property
-    // (e.g. GoogleApiError uses .status instead of .statusCode)
-    const httpStatus = error.statusCode
-      ?? (error as unknown as { status?: number }).status
-      ?? 500
-
-    // Client errors (4xx) — forward the message
-    if (httpStatus >= 400 && httpStatus < 500) {
-      return reply.status(httpStatus).send({
-        error: {
-          code: httpStatus === 401 ? 'AUTH_INVALID'
-            : httpStatus === 403 ? 'FORBIDDEN'
-            : httpStatus === 404 ? 'NOT_FOUND'
-            : httpStatus === 429 ? 'QUOTA_EXCEEDED'
-            : 'VALIDATION_ERROR',
-          message: error.message,
-        },
-      })
-    }
-
-    // Unexpected errors — log full detail, return safe message
-    app.log.error(error)
-    return reply.status(500).send({
-      error: {
-        code: 'INTERNAL_ERROR',
-        message: 'An unexpected error occurred',
-      },
-    })
+    const response = errorResponseFor(error)
+    // Unexpected errors: log full detail, answer a safe message.
+    if (response.unexpected) app.log.error(error)
+    return reply.status(response.statusCode).send(response.body)
   })
 
   // Runtime-state guard — fail loud if the DB or config file the daemon
@@ -820,6 +803,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(agentJourneyRoutes, { journeyKeySecret: opts.journeyKeySecret })
     await api.register(citationRoutes)
     await api.register(citationUrlRoutes)
+    await api.register(citationSocialRoutes, { citedSourceLookup: opts.citedSourceLookup } satisfies CitationSocialRoutesOptions)
     await api.register(visibilityStatsRoutes)
     await api.register(resultsExportRoutes)
     await api.register(compositeRoutes, { sentiment: opts.sentiment, getRunnableProviderNames: opts.getRunnableProviderNames, providerRouteFamilies })
@@ -922,6 +906,11 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       publicUrl: opts.publicUrl,
       routePrefix: opts.routePrefix,
     } satisfies GoogleMarketingRoutesOptions)
+    await api.register(webflowRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowSnapshotRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowReadRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowDraftRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowReleaseRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(wordpressRoutes, {
       wordpressConnectionStore: opts.wordpressConnectionStore,
       routePrefix: opts.routePrefix ?? '/api/v1',
@@ -1015,6 +1004,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     } satisfies TechnicalAeoRoutesOptions)
     await api.register(trendsRoutes)
     await api.register(doctorRoutes, {
+      webflowConnectionStore: opts.webflowConnectionStore,
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
@@ -1082,7 +1072,7 @@ export { CHATGPT_SIGN_IN_COOKIE_NAME, safeReturnTo } from './chatgpt-routes.js'
 export { registerResponseCompression } from './compression.js'
 export { anyUsersExist, cookieIsSecure, createCredentialChecker, createUserSession, hashSessionToken, LoginAttemptLimiter, parseCookieHeader, resolveUserSession, serializeUserSessionCookie, USER_SESSION_COOKIE_NAME, USER_SESSION_TTL_MS } from './user-session.js'
 export type { UserSessionCookieOptions } from './user-session.js'
-export { requireAdminSession, requireBroadInstanceKey, requireInstanceAdministrator, isInstanceAdministrator, requirePaidReadScope, requireResearchGrant } from './auth.js'
+export { narrowKeyRefused, requireAdminSession, requireBroadInstanceKey, requireInstanceAdministrator, isInstanceAdministrator, requirePaidReadScope, requireResearchGrant } from './auth.js'
 export { assertSameOriginWrite, assertCookieWriteOrigin, FOREIGN_ORIGIN_MESSAGE } from './same-origin.js'
 // How a host decides which proxy hops may be believed about who is calling.
 export { resolveTrustProxy, resolveCallerKey, hasForwardedHeaders, hasProxyHeaders } from './trust-proxy.js'

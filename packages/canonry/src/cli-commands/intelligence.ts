@@ -1,7 +1,13 @@
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, requireProject, requirePositional, getString, parseIntegerOption, stringOption } from '../cli-command-helpers.js'
+import { usageError } from '../cli-error.js'
 
 const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
+const CITATION_SOCIAL_USAGE = 'canonry citations social <project> [--window 7d|30d|90d|all] [--platform youtube,reddit] [--owner own,competitor,other,unknown] [--competitor <domain>] [--provider <id>] [--query-class all|branded|non-brand] [--new-in-latest] [--sort answers|newest] [--limit <n>] [--cursor <cursor>] [--format json|jsonl]'
+const CITATION_SOCIAL_LOOKUP_USAGE = 'canonry citations social-lookup <project> [--limit <n>] [--format json]'
+const SOURCE_OWNERS_LIST_USAGE = 'canonry source-owners list <project> [--format json]'
+const SOURCE_OWNERS_SET_USAGE = 'canonry source-owners set <project> <pattern> --owner own|competitor [--competitor <domain>] [--format json]'
+const SOURCE_OWNERS_REMOVE_USAGE = 'canonry source-owners remove <project> <pattern> [--format json]'
 
 export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
@@ -95,13 +101,19 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['search'],
-    usage: 'canonry search <project> <query> [--limit <n>] [--format json]',
+    usage: 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review|all>] [--target <key>] [--market <key>] [--provider <name>] [--query-class <branded|non-brand>] [--limit <n>] [--format json]',
     options: {
       limit: { type: 'string' },
+      kinds: { type: 'string' },
+      target: { type: 'string' },
+      market: { type: 'string' },
+      provider: { type: 'string' },
+      'query-class': { type: 'string' },
     },
     run: async (input) => {
       const { searchProject } = await import('../commands/search.js')
-      const usage = 'canonry search <project> <query> [--limit <n>] [--format json]'
+      const { ALL_SEARCH_HIT_KINDS, queryClassSchema, searchHitKindSchema } = await import('@canonry/canonry-contracts')
+      const usage = 'canonry search <project> <query> [--kinds <snapshot,insight,research,social,review|all>] [--target <key>] [--market <key>] [--provider <name>] [--query-class <branded|non-brand>] [--limit <n>] [--format json]'
       const project = requireProject(input, 'search', usage)
       const query = requirePositional(input, 1, { command: 'search', usage, message: 'query is required' })
       const limit = parseIntegerOption(input, 'limit', {
@@ -109,7 +121,56 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         usage,
         message: '--limit must be an integer',
       })
-      await searchProject(project, { query, limit, format: input.format })
+      const rawKinds = getString(input.values, 'kinds')
+      let kinds: Array<import('@canonry/canonry-contracts').SearchHitKind> | undefined
+      if (rawKinds !== undefined) {
+        const parsedKinds: Array<import('@canonry/canonry-contracts').SearchHitKind> = []
+        for (const token of rawKinds.split(',').map(part => part.trim()).filter(Boolean)) {
+          if (token === 'all') {
+            for (const kind of ALL_SEARCH_HIT_KINDS) {
+              if (!parsedKinds.includes(kind)) parsedKinds.push(kind)
+            }
+            continue
+          }
+          const parsed = searchHitKindSchema.safeParse(token)
+          if (!parsed.success) {
+            throw usageError(`Error: invalid --kinds value "${token}" (valid: ${searchHitKindSchema.options.join(', ')}, all)\nUsage: ${usage}`, {
+              message: `invalid --kinds value "${token}"`,
+            })
+          }
+          if (!parsedKinds.includes(parsed.data)) parsedKinds.push(parsed.data)
+        }
+        if (parsedKinds.length === 0) {
+          throw usageError(`Error: --kinds must specify at least one kind (${searchHitKindSchema.options.join(', ')}, all)\nUsage: ${usage}`, {
+            message: '--kinds must specify at least one kind',
+          })
+        }
+        kinds = parsedKinds
+      }
+      const rawQueryClass = getString(input.values, 'query-class')
+      let queryClass: import('@canonry/canonry-contracts').QueryClass | undefined
+      if (rawQueryClass !== undefined) {
+        const parsedClass = queryClassSchema.safeParse(rawQueryClass.trim())
+        if (!parsedClass.success) {
+          throw usageError(`Error: invalid --query-class "${rawQueryClass}" (valid: ${queryClassSchema.options.join(', ')})\nUsage: ${usage}`, {
+            message: `invalid --query-class "${rawQueryClass}"`,
+          })
+        }
+        queryClass = parsedClass.data
+      }
+      const targetKey = getString(input.values, 'target')?.trim() || undefined
+      const marketKey = getString(input.values, 'market')?.trim() || undefined
+      const provider = getString(input.values, 'provider')?.trim() || undefined
+      await searchProject(project, {
+        query,
+        limit,
+        ...(kinds !== undefined ? { kinds } : {}),
+        ...(targetKey !== undefined ? { targetKey } : {}),
+        ...(marketKey !== undefined ? { marketKey } : {}),
+        ...(provider !== undefined ? { provider } : {}),
+        ...(queryClass !== undefined ? { queryClass } : {}),
+        format: input.format,
+      })
     },
   },
   {
@@ -153,6 +214,95 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         cursor: getString(input.values, 'cursor'),
         format: input.format,
       })
+    },
+  },
+  {
+    path: ['citations', 'social'],
+    usage: CITATION_SOCIAL_USAGE,
+    help: 'Cited social posts, one row per thread, video or post, with title, community or channel, and owner.',
+    options: {
+      window: stringOption(),
+      platform: stringOption(),
+      owner: stringOption(),
+      competitor: stringOption(),
+      provider: stringOption(),
+      'query-class': stringOption(),
+      'new-in-latest': { type: 'boolean', default: false },
+      sort: stringOption(),
+      limit: stringOption(),
+      cursor: stringOption(),
+    },
+    run: async (input) => {
+      const { showCitedSocial } = await import('../commands/citations.js')
+      const project = requireProject(input, 'citations social', CITATION_SOCIAL_USAGE)
+      const limit = parseIntegerOption(input, 'limit', { command: 'citations.social', usage: CITATION_SOCIAL_USAGE, message: '--limit must be an integer' })
+      await showCitedSocial(project, {
+        window: getString(input.values, 'window'),
+        platform: getString(input.values, 'platform'),
+        owner: getString(input.values, 'owner'),
+        competitor: getString(input.values, 'competitor'),
+        provider: getString(input.values, 'provider'),
+        queryClass: getString(input.values, 'query-class'),
+        newInLatest: input.values['new-in-latest'] === true ? true : undefined,
+        sort: getString(input.values, 'sort'),
+        limit,
+        cursor: getString(input.values, 'cursor'),
+        format: input.format,
+      })
+    },
+  },
+  {
+    path: ['citations', 'social-lookup'],
+    usage: CITATION_SOCIAL_LOOKUP_USAGE,
+    help: 'Store the title and channel of cited YouTube videos (one request to YouTube per video), so citations social can say who owns them.',
+    options: { limit: stringOption() },
+    run: async (input) => {
+      const { lookupCitedSocial } = await import('../commands/citations.js')
+      const project = requireProject(input, 'citations social-lookup', CITATION_SOCIAL_LOOKUP_USAGE)
+      const limit = parseIntegerOption(input, 'limit', { command: 'citations.social-lookup', usage: CITATION_SOCIAL_LOOKUP_USAGE, message: '--limit must be an integer' })
+      await lookupCitedSocial(project, { limit, format: input.format })
+    },
+  },
+  {
+    path: ['source-owners', 'list'],
+    usage: SOURCE_OWNERS_LIST_USAGE,
+    help: 'List who owns which cited social channel, community, profile or post for this project.',
+    options: {},
+    run: async (input) => {
+      const { listSourceOwners } = await import('../commands/source-owners.js')
+      const project = requireProject(input, 'source-owners list', SOURCE_OWNERS_LIST_USAGE)
+      await listSourceOwners(project, { format: input.format })
+    },
+  },
+  {
+    path: ['source-owners', 'set'],
+    usage: SOURCE_OWNERS_SET_USAGE,
+    help: 'Assign a social channel, community, profile or post to the project\'s own brand or to a tracked competitor. The same pattern again replaces its owner.',
+    options: { owner: stringOption(), competitor: stringOption() },
+    run: async (input) => {
+      const { setSourceOwner } = await import('../commands/source-owners.js')
+      const project = requireProject(input, 'source-owners set', SOURCE_OWNERS_SET_USAGE)
+      const pattern = requirePositional(input, 1, { command: 'source-owners set', usage: SOURCE_OWNERS_SET_USAGE, message: 'pattern is required, such as youtube.com/@handle or reddit.com/r/name' })
+      const owner = getString(input.values, 'owner')
+      if (owner !== 'own' && owner !== 'competitor') {
+        throw usageError(`Error: --owner must be own or competitor\nUsage: ${SOURCE_OWNERS_SET_USAGE}`, {
+          message: '--owner must be own or competitor',
+          details: { command: 'source-owners set', usage: SOURCE_OWNERS_SET_USAGE },
+        })
+      }
+      await setSourceOwner(project, { pattern, owner, competitor: getString(input.values, 'competitor') }, { format: input.format })
+    },
+  },
+  {
+    path: ['source-owners', 'remove'],
+    usage: SOURCE_OWNERS_REMOVE_USAGE,
+    help: 'Remove a source owner. Rows it covered read as other or unknown again.',
+    options: {},
+    run: async (input) => {
+      const { removeSourceOwner } = await import('../commands/source-owners.js')
+      const project = requireProject(input, 'source-owners remove', SOURCE_OWNERS_REMOVE_USAGE)
+      const pattern = requirePositional(input, 1, { command: 'source-owners remove', usage: SOURCE_OWNERS_REMOVE_USAGE, message: 'pattern is required (from source-owners list)' })
+      await removeSourceOwner(project, pattern, { format: input.format })
     },
   },
 ]

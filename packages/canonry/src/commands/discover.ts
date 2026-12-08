@@ -12,7 +12,7 @@ import type {
   DiscoverySessionDto,
 } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { SNAPSHOT_CELL_LEGEND, citationGlyph, mentionGlyph } from '../snapshot-cell.js'
 
 const TERMINAL_DISCOVERY_STATUSES = new Set<DiscoverySessionDto['status']>([
@@ -121,7 +121,7 @@ export async function discoverRun(project: string, opts: DiscoverRunOptions): Pr
 
   if (!opts.wait) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(multiAngle ? runs.map(r => r.start) : runs[0]!.start, null, 2))
+      printJson(multiAngle ? runs.map(r => r.start) : runs[0]!.start)
       return
     }
     for (const { angle, start } of runs) {
@@ -167,7 +167,7 @@ export async function discoverRun(project: string, opts: DiscoverRunOptions): Pr
 
   if (results.length > 0) {
     if (isMachineFormat(opts.format)) {
-      console.log(JSON.stringify(multiAngle ? results.map(r => r.session) : results[0]!.session, null, 2))
+      printJson(multiAngle ? results.map(r => r.session) : results[0]!.session)
     } else {
       for (const { angle, session } of results) {
         if (angle) console.log(`## ICP angle: ${angle}\n`)
@@ -220,7 +220,7 @@ export async function discoverProbe(project: string, sessionId: string, opts: { 
   const client = getClient()
   const session = await client.getDiscoverySession(project, sessionId)
   if (opts.format === 'json') {
-    console.log(JSON.stringify(session, null, 2))
+    printJson(session)
     return
   }
   if (opts.format === 'jsonl') {
@@ -240,7 +240,7 @@ export async function discoverList(project: string, opts: { limit?: number; form
   const client = getClient()
   const sessions = await client.listDiscoverySessions(project, opts.limit !== undefined ? { limit: opts.limit } : undefined)
   if (opts.format === 'json') {
-    console.log(JSON.stringify(sessions, null, 2))
+    printJson(sessions)
     return
   }
   if (opts.format === 'jsonl') {
@@ -272,7 +272,7 @@ export async function discoverShow(project: string, sessionId: string, opts: { f
   const client = getClient()
   const session = await client.getDiscoverySession(project, sessionId)
   if (opts.format === 'json') {
-    console.log(JSON.stringify(session, null, 2))
+    printJson(session)
     return
   }
   if (opts.format === 'jsonl') {
@@ -306,7 +306,7 @@ export async function discoverHarvest(
     anchor: opts.anchor,
   })
   if (opts.format === 'json') {
-    console.log(JSON.stringify(harvest, null, 2))
+    printJson(harvest)
     return
   }
   if (opts.format === 'jsonl') {
@@ -343,7 +343,7 @@ export async function discoverPromotePreview(project: string, sessionId: string,
   const client = getClient()
   const preview: DiscoveryPromotePreview = await client.previewDiscoveryPromote(project, sessionId)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(preview, null, 2))
+    printJson(preview)
     return
   }
   console.log(`Promote preview for session ${sessionId} (status: ${preview.status}):`)
@@ -392,7 +392,7 @@ export async function discoverPromote(
 
   const result = await client.promoteDiscovery(project, sessionId, body)
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 

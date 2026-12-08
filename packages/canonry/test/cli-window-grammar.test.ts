@@ -14,7 +14,7 @@ const selections: Array<[string[], string[]]> = [
   [['analytics'], metrics], [['sources'], metrics], [['competitor', 'landscape'], metrics],
   ...['performance', 'performance-daily', 'top-pages', 'query-totals'].map(name => [['google', name], metrics] as [string[], string[]]),
   [['google-ads', 'performance'], ['7d', '14d', '30d']],
-  [['traffic', 'analytics'], ['7d', '14d', '30d', '90d']],
+  [['traffic', 'analytics'], ['7d', '14d', '30d', '90d', '180d']],
   [['organic-evidence'], ['60d', '90d']],
 ]
 
@@ -65,7 +65,7 @@ it('shows canonical calendar flags and retained aliases in contextual help', asy
   expect(result.stdout).toContain('[--start YYYY-MM-DD] [--end YYYY-MM-DD]')
   expect(result.stdout).toContain('--from for --start; --to for --end')
   const traffic = await invokeCli(['traffic', 'analytics', '--help'])
-  expect(traffic.stdout).toContain('[--window 7d|14d|30d|90d]')
+  expect(traffic.stdout).toContain('[--window 7d|14d|30d|90d|180d]')
   expect(traffic.stdout).toContain('--period for --window')
   expect(createApiClient).not.toHaveBeenCalled()
 })

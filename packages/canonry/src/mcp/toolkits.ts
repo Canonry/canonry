@@ -1,5 +1,6 @@
 export const CANONRY_MCP_TIERS = [
   'seo',
+  'webflow',
   'core',
   'monitoring',
   'setup',
@@ -21,6 +22,7 @@ export type CanonryMcpTier = typeof CANONRY_MCP_TIERS[number]
 
 export const CANONRY_MCP_TOOLKIT_NAMES = [
   'seo',
+  'webflow',
   'monitoring',
   'setup',
   'gsc',
@@ -52,10 +54,16 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
     whenToLoad: 'Load to inspect saved organic-search estimates, manage exact SEO profiles or explicitly refresh evidence. Search Console observations and AI citation and mention coverage remain separate.',
   },
   {
+    name: 'webflow',
+    title: 'Webflow site and CMS',
+    description: 'Read site inventory and SEO evidence, collect and compare local snapshots, and manage approved CMS drafts and item releases.',
+    whenToLoad: 'Load for Webflow inventory, staged and live CMS comparison, public SEO and JSON-LD checks, offline snapshot changes, or approved edits and publication.',
+  },
+  {
     name: 'monitoring',
     title: 'Measurement, runs, insights, health',
-    description: 'Inspect portfolio and Property measurement, question results, branded and non-brand sentiment and evidence, cited pages and threads (new ones per sweep), content opportunities and addressed-target records, run history, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
-    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, listing the threads and pages engines cite, marking or restoring addressed content targets, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
+    description: 'Inspect portfolio and Property measurement, question results, branded and non-brand sentiment and evidence, cited pages and threads (new ones per sweep), cited social posts with their channel or community and who owns each, content opportunities and addressed-target records, run history, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
+    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, listing the threads and pages engines cite, finding which own or competitor videos and posts get cited, recording who owns a channel or community, marking or restoring addressed content targets, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
   },
   {
     name: 'setup',
@@ -114,7 +122,7 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'traffic',
     title: 'Server-side traffic ingestion',
-    description: 'Read complete 7/14/30/90-day traffic analytics and crawler / AI-referral hourly rollups straight from server logs (no GA dependency), assess AI-referral bursts from stored evidence (raw counts, candidate bursts, a separate adjusted estimate, coverage limits), connect Cloud Run / WordPress / Vercel sources, trigger syncs, and backfill Cloud Run / Vercel windows.',
+    description: 'Read complete 7/14/30/90/180-day traffic analytics and crawler / AI-referral hourly rollups straight from server logs (no GA dependency), assess AI-referral bursts from stored evidence (raw counts, candidate bursts, a separate adjusted estimate, coverage limits), connect Cloud Run / WordPress / Vercel sources, trigger syncs, and backfill Cloud Run / Vercel windows.',
     whenToLoad: 'Load when you need server-log evidence of crawler hits, user-triggered agent request journeys or AI-referral sessions (e.g. confirming GPTBot or ChatGPT-User on a page), when reviewing candidate AI-referral bursts before quoting server-side AI referral totals, or when wiring up / syncing a traffic source.',
   },
   {

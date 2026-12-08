@@ -10,6 +10,7 @@ export const STORED_ONLY_HEADER = 'x-canonry-stored-only'
 
 /** Provider reads and diagnostics whose result is not satisfied by stored data. */
 export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
+  'POST /api/v1/projects/{name}/webflow/page-meta/preview',
   'GET /api/v1/projects/{name}/google/properties',
   'GET /api/v1/projects/{name}/google/gsc/sitemaps',
   'GET /api/v1/projects/{name}/gbp/accounts',
@@ -39,6 +40,18 @@ export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/projects/{name}/ads/conversions/pixels',
   'GET /api/v1/projects/{name}/ads/conversions/event-settings',
   'GET /api/v1/projects/{name}/ads/live-delivery',
+  'GET /api/v1/projects/{name}/webflow/status',
+  'GET /api/v1/projects/{name}/webflow/onboard',
+  'GET /api/v1/projects/{name}/webflow/pages',
+  'GET /api/v1/projects/{name}/webflow/pages/{pageId}',
+  'GET /api/v1/projects/{name}/webflow/collections',
+  'GET /api/v1/projects/{name}/webflow/items',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}/preview',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}/schema-check',
+  'GET /api/v1/projects/{name}/webflow/assets',
+  'GET /api/v1/projects/{name}/webflow/inventory',
+  'GET /api/v1/projects/{name}/webflow/seo-page',
   'GET /api/v1/projects/{name}/wordpress/status',
   'GET /api/v1/projects/{name}/wordpress/pages',
   'GET /api/v1/projects/{name}/wordpress/page',
@@ -69,6 +82,26 @@ export const READ_SEMANTIC_OPERATIONS: ReadonlySet<string> = new Set([
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/diff-preview',
 ])
 
+/** The methods the server's read-only key gate refuses, except for the previews in READ_SEMANTIC_OPERATIONS. */
+const READ_ONLY_KEY_REFUSED_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+/**
+ * Whether a read-only key (`['read']`) may send an operation such as
+ * `POST /api/v1/projects/{name}/schedule/preview`. The server's read-only gate
+ * refuses every POST, PUT, PATCH and DELETE except the pure previews in
+ * READ_SEMANTIC_OPERATIONS, whatever the operation's access class, so a
+ * stored preview that keeps write-scope authorization is refused. A catalog
+ * built for a read-only key lists only tools whose operations all pass. Other
+ * gates (scopes, paid reads, project scope) still apply. The method may be in
+ * any case, as in `operationAccess`.
+ */
+export function readOnlyKeyMaySend(operation: string): boolean {
+  const separator = operation.indexOf(' ')
+  if (separator < 0) return !READ_ONLY_KEY_REFUSED_METHODS.has(operation.toUpperCase())
+  const method = operation.slice(0, separator).toUpperCase()
+  return !READ_ONLY_KEY_REFUSED_METHODS.has(method) || READ_SEMANTIC_OPERATIONS.has(`${method} ${operation.slice(separator + 1)}`)
+}
+
 /** GET callbacks and provider-backed reads that have write side effects. */
 export const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/session',
@@ -88,6 +121,8 @@ export const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
 
 /** Stored reads and pure previews that retain write-scope authorization. */
 export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAgentReadinessPaths([
+  'GET /api/v1/projects/{name}/webflow/seo-context',
+  'GET /api/v1/projects/{name}/webflow/changes',
   'GET /api/v1/seo/operator/tasks/{id}',
   'GET /api/v1/projects/{name}/seo/context',
   'GET /api/v1/projects/{name}/seo/status',
@@ -110,6 +145,8 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/agent-readiness/runs/{runId}/page-health-preview',
   'POST /api/v1/projects/{name}/competitor-changes/preview',
   'POST /api/v1/projects/{name}/queries/replace-preview',
+  // Builds the change and a review token from the stored workspace; only the commit writes.
+  'POST /api/v1/projects/{name}/query-tracking/preview',
   'GET /api/v1/projects/{name}/ga/acquisition',
   'GET /api/v1/projects/{name}/traffic/referral-assessment',
   'GET /api/v1/projects/{name}/traffic/samples',
@@ -274,6 +311,8 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/health/history',
   'GET /api/v1/projects/{name}/citations/visibility',
   'GET /api/v1/projects/{name}/citations/urls',
+  'GET /api/v1/projects/{name}/citations/social',
+  'GET /api/v1/projects/{name}/source-owners',
   'GET /api/v1/projects/{name}/overview',
   'GET /api/v1/projects/{name}/search',
   'GET /api/v1/mcp/profile',

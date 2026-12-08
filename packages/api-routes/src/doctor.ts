@@ -19,6 +19,7 @@ export interface DoctorRoutesOptions {
   googleConnectionStore?: GoogleConnectionStore
   bingConnectionStore?: BingConnectionStore
   wordpressConnectionStore?: WordpressConnectionStore
+  webflowConnectionStore?: DoctorContext['webflowConnectionStore']
   /** See `DoctorContext.allowLoopbackWebhooks`. */
   allowLoopbackWebhooks?: boolean
   ga4CredentialStore?: Ga4CredentialStore
@@ -91,6 +92,7 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
+      webflowConnectionStore: opts.webflowConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,
@@ -133,6 +135,7 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
+      webflowConnectionStore: opts.webflowConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,

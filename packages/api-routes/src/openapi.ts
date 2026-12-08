@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import { z, type ZodObject } from 'zod'
 import {
   WINDOW_SETS,
   AdsAdGroupBillingEventTypes,
@@ -17,12 +18,26 @@ import {
   seoKeywordGapKindSchema,
   seoKeywordGapSortSchema,
   seoCompetitorSortSchema,
+  seoRankedKeywordBandSchema,
+  seoRankedKeywordSortSchema,
   seoMarketRankingFilterSchema,
   seoMarketRankingSortSchema,
   legacyAgentReadinessPath,
   seoTrendDaysSchema,
   SEO_TREND_DEFAULT_DAYS,
   operationAccess,
+  webflowAssetsQuerySchema,
+  webflowCollectionsQuerySchema,
+  webflowInventoryQuerySchema,
+  webflowSeoPageQuerySchema,
+  webflowItemDetailQuerySchema,
+  webflowDraftPreviewQuerySchema,
+  webflowSchemaCheckQuerySchema,
+  webflowItemsQuerySchema,
+  webflowSeoContextQuerySchema,
+  webflowChangesQuerySchema,
+  webflowPageDetailQuerySchema,
+  webflowPagesQuerySchema,
 } from '@canonry/canonry-contracts'
 import {
   buildComponentSchemas,
@@ -75,6 +90,14 @@ interface OpenApiParameter {
 type ResponseDefinition =
   | { description: string }
   | { description: string; content: Record<string, { schema: Record<string, unknown> }> }
+
+function webflowQueryParameters(query: ZodObject): OpenApiParameter[] {
+  const { properties, required = [] } = z.toJSONSchema(query, { target: 'openapi-3.0' })
+  return Object.entries(properties ?? {}).flatMap(([name, schema]) => typeof schema === 'boolean' ? [] : [{
+    name, in: 'query', required: required.includes(name),
+    description: schema.description ?? `${required.includes(name) ? 'Required' : 'Optional'} Webflow ${name} filter.`, schema,
+  }])
+}
 
 interface OpenApiOperation {
   method: HttpMethod
@@ -1060,8 +1083,14 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/seo/ranked-keywords',
     summary: 'Read stored ranked keywords', tags: ['seo'],
-    description: "Stored evidence only; never calls a provider. Preserves the selected profile, target, locale and measurement scope.",
-    parameters: [nameParameter, ...seoEvidenceParameters],
+    description: "Stored evidence only; never calls a provider. Returns Google searches the target ranks for in the SEO provider's organic database (independent of AI Visibility tracked queries; each row sets trackedInAiVisibility when it matches a tracked query in scope). Supports filtering by search text (`q`) and organic rank band (`band`), sorting (`sort`), and optional per-URL roll-up (`includePages=true`).",
+    parameters: [
+      nameParameter, ...seoEvidenceParameters,
+      { name: 'q', in: 'query', description: 'Only rows whose search term or ranking URL contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } },
+      { name: 'band', in: 'query', description: 'Only rows in this organic position band.', schema: { type: 'string', enum: [...seoRankedKeywordBandSchema.options] } },
+      { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, rank, volume, traffic or difficulty. Prefix with - for descending. Missing values stay last in either direction. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoRankedKeywordSortSchema.options] } },
+      { name: 'includePages', in: 'query', description: 'Include server-aggregated per-URL roll-up (`pages`, `totalPages`) over matching rows.', schema: { type: 'boolean' } },
+    ],
     responses: {
       200: jsonResponse('SEO response.', 'SeoRankedKeywordList'),
       400: errorResponse('Invalid scope or input.'),
@@ -1086,7 +1115,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get', path: '/api/v1/projects/{name}/seo/keyword-gaps',
     summary: 'Read stored organic keyword comparisons', tags: ['seo'],
     description: 'Stored whole-domain comparisons only; never calls a provider. Missing means the source database has a competitor ranking and no target ranking, not absence from Google. Shared includes outranked searches where both domains rank; outranked selects only those with the competitor ahead. Filters apply before pagination; total counts saved rows, not the full provider keyword universe. A signed rankGap is target position minus competitor position and is null when the target is missing.',
-    parameters: [nameParameter, ...seoEvidenceParameters, { name: 'kind', in: 'query', description: 'shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.', schema: { type: 'string', enum: [...seoKeywordGapKindSchema.options] } }, { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoKeywordGapSortSchema.options] } }],
+    parameters: [nameParameter, ...seoEvidenceParameters, { name: 'kind', in: 'query', description: 'shared includes outranked; missing and outranked select that exact kind. Omitted returns all saved comparisons.', schema: { type: 'string', enum: [...seoKeywordGapKindSchema.options] } }, { name: 'q', in: 'query', description: 'Only rows whose search term or comparison competitor domain contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } }, { name: 'sort', in: 'query', description: 'Sort after filtering and before pagination: keyword, kind, target rank, competitor rank, rank gap or monthly search volume. Prefix with - for descending. Missing values stay last in both directions. Omitted preserves stored order.', schema: { type: 'string', enum: [...seoKeywordGapSortSchema.options] } }],
     responses: {
       200: jsonResponse('Saved keyword comparison evidence.', 'SeoKeywordGapList'),
       400: errorResponse('Invalid scope or input.'),
@@ -1204,7 +1233,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/google/gsc/sitemaps/submit',
     summary: 'Submit GSC sitemaps',
-    description: 'Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing.',
+    description: "Submits sitemap URLs to Google Search Console sequentially. An accepted result means Google accepted the submit/refetch request; it does not indicate indexing. Answers 200 when some sitemaps fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later.",
     tags: ['google'],
     parameters: [nameParameter],
     requestBody: {
@@ -2440,7 +2469,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/queries/replace-preview',
     summary: 'Preview the impact of replacing tracked queries',
-    description: 'Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, and the count of snapshots that would detach (queryId → NULL; queryText preserved).',
+    description: 'Read-only impact summary backing `canonry query replace --dry-run`. Returns current vs proposed query sets, the added/removed/unchanged diff, the stored queries that differ from a kept one only in case or spaces and merge into it with their snapshots (`merged`), the kept queries stored in the spelling sent (`respelled`), and the count of snapshots that would detach (queryId → NULL; queryText preserved).',
     tags: ['queries'],
     parameters: [nameParameter],
     requestBody: {
@@ -2486,7 +2515,9 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Query suggestions returned.', 'QueryGenerateResponse'),
+      400: errorResponse('Invalid request, an unknown provider, or a provider that is not configured. The message names the command that adds one.'),
       501: errorResponse('Query generation is not available.'),
+      502: errorResponse('The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -2596,6 +2627,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Legacy keyword suggestions returned.', 'KeywordGenerateResponse'),
       501: errorResponse('Legacy keyword generation is not available.'),
+      502: errorResponse('The answer provider failed, could not be reached, or rate-limited the request (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -3900,6 +3932,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Snapshot report returned.', 'SnapshotReportDto'),
       400: errorResponse('Invalid snapshot input.'),
       501: errorResponse('Snapshot reporting is not supported.'),
+      503: errorResponse('No answer provider that runs snapshots is configured. The message names the command that adds one.'),
     },
   },
   {
@@ -4310,7 +4343,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       // TODO: Add `CdpScreenshotResultDto` Zod schema in contracts.
       200: rawJsonResponse('CDP screenshot results returned.', looseObjectSchema),
-      400: errorResponse('Invalid CDP screenshot request.'),
+      400: errorResponse('Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.'),
       501: errorResponse('CDP screenshot support is not available.'),
     },
   },
@@ -5142,6 +5175,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/google/indexing/request',
     summary: 'Request Google indexing notifications',
+    description: "Publishes a URL_UPDATED notification for each URL through the Google Indexing API. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. Every item carries `sent`: false only when Google turned the request away as a rate limit, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Google may have acted on.",
     tags: ['google'],
     parameters: [nameParameter],
     requestBody: {
@@ -5189,7 +5223,8 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid discover request, unknown account, account-switch not opted into, or scope/API problem.'),
       403: errorResponse('The Google connection was rejected; reconnect Google Business Profile.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('GBP API quota exceeded (access form may not be approved).'),
+      429: errorResponse('Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).'),
+      502: errorResponse('Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.'),
     },
   },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Read one bounded page of Local Posts', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: 'pageToken', in: 'query', required: false, description: 'Opaque next-page token; omission starts the scan.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPostList'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
@@ -5208,7 +5243,8 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('No GBP connection or scope/API problem.'),
       403: errorResponse('The Google connection was rejected; reconnect Google Business Profile.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('GBP API quota exceeded (access form may not be approved).'),
+      429: errorResponse('Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).'),
+      502: errorResponse('Google rate-limited the request after retries (error.details.reason is provider-rate-limited), or the Business Profile API is not enabled.'),
     },
   },
   {
@@ -6315,6 +6351,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing inspection result returned.', 'BingUrlInspectionDto'),
       400: errorResponse('Invalid inspection request.'),
       404: errorResponse('Project or connection not found.'),
+      502: errorResponse('Bing throttled the inspection or failed on its own side; it may pass on a retry.'),
     },
   },
   {
@@ -6346,6 +6383,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/bing/request-indexing',
     summary: 'Submit URLs to Bing for indexing',
+    description: "Submits URLs to Bing Webmaster Tools. URLs past the site's remaining Bing allowance are returned as failed without being sent. Answers 200 when some URLs fail. A failed item carries `code`: VALIDATION_ERROR, NOT_FOUND or FORBIDDEN is the caller's to fix; PROVIDER_ERROR (rate limited, an upstream 5xx, or no answer) is worth retrying later. A Bing throttle, including Bing's 400 ThrottleHost answer, and spent allowance are PROVIDER_ERROR. Every item carries `sent`: false when the URL never reached Bing (held back past the allowance or during a throttle cooldown) or Bing throttled it, which it does before acting, so asking for that URL again cannot submit it twice; true on success, on a refusal, and on an upstream 5xx or no answer, which Bing may have acted on.",
     tags: ['bing'],
     parameters: [nameParameter],
     requestBody: {
@@ -6407,8 +6445,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing accepted the sitemap.', 'BingSubmitSitemapResponseDto'),
       400: errorResponse('Invalid sitemap URL, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling this key.'),
-      502: errorResponse('Bing refused the sitemap.'),
+      502: errorResponse('Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6517,8 +6554,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Pages for the query returned.', 'BingQueryPagesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6531,8 +6567,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Queries for the page returned.', 'BingPageQueriesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6545,8 +6580,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Query history returned.', 'BingQueryHistoryResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6559,8 +6593,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('URL traffic returned.', 'BingUrlTrafficResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6573,8 +6606,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Child URL details returned.', 'BingUrlChildrenResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6587,8 +6619,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Inbound links returned.', 'BingLinksResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6601,8 +6632,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Fetch as Bingbot results returned.', 'BingFetchedUrlsResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6615,8 +6645,415 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Keyword research returned.', 'BingKeywordResearchResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      429: errorResponse('Bing is throttling the account this key belongs to.'),
-      502: errorResponse('Bing refused or failed the read.'),
+      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/connect',
+    summary: 'Connect a Webflow site with a site token',
+    description: 'Requires webflow.write or an unrestricted key. Checks Webflow site and collection read access before storing the credential.',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowConnectRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Webflow connection verified and stored.', 'WebflowStatusDto'),
+      400: errorResponse('Invalid request or connection storage is unavailable.'),
+      403: errorResponse('The caller lacks authority or the Webflow token lacks a required read scope.'),
+      404: errorResponse('Project or Webflow site not found.'),
+      409: errorResponse('The connection changed during verification.'),
+      502: errorResponse('Webflow refused the credential, throttled, or failed the connection check.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/page-meta/preview',
+    summary: 'Preview Webflow page metadata changes with a live read',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowMetaRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Per-page configured metadata and publication evidence.', 'WebflowMetaDto'),
+      400: errorResponse('Invalid request or the project has no connection.'),
+      403: errorResponse('The caller lacks access to this Webflow operation.'),
+      409: errorResponse('The Webflow connection changed or a write is already active.'),
+      502: errorResponse('The initial Webflow site read failed.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/page-meta',
+    summary: 'Update Webflow page metadata and verify configured values',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowMetaRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Per-page configured metadata and publication evidence.', 'WebflowMetaDto'),
+      400: errorResponse('Invalid request or the project has no connection.'),
+      403: errorResponse('The caller lacks access to this Webflow operation.'),
+      409: errorResponse('The Webflow connection changed or a write is already active.'),
+      502: errorResponse('The initial Webflow site read failed.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/status',
+    summary: 'Read live Webflow connection status and SEO discovery metadata',
+    description: 'Requires webflow.read-live, webflow.write, or an unrestricted key. Publication and domain metadata do not establish public delivery.',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Webflow status and verified read capabilities returned.', 'WebflowStatusDto'),
+      403: errorResponse('The caller lacks live read authority or the Webflow token lacks a required read scope.'),
+      404: errorResponse('Project or Webflow site not found.'),
+      409: errorResponse('The connection changed during verification.'),
+      502: errorResponse('Webflow refused the credential, throttled, or failed the connection check.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/onboard',
+    summary: 'Preview a Webflow blog collection mapping',
+    description: 'Requires webflow.read-live, webflow.write, or an unrestricted key. Reads the selected CMS schema and estimates which Canonry fields would be added without changing Webflow or saving a mapping.',
+    tags: ['webflow'],
+    parameters: [
+      nameParameter,
+      { name: 'collection', in: 'query', description: 'Exact collection ID or slug within the connected site.', schema: stringSchema },
+      { name: 'map', in: 'query', description: 'Repeated explicit Canonry field=Webflow field slug overrides.', style: 'form', explode: true, schema: { type: 'array', items: stringSchema } },
+      { name: 'structuredData', in: 'query', description: 'Include an optional Canonry structured data field in the plan.', schema: { type: 'boolean' } },
+    ],
+    responses: {
+      200: jsonResponse('Collection field inventory and plan with its readiness and mapping evidence.', 'WebflowOnboardDto'),
+      400: errorResponse('Invalid options, incompatible field mapping, or no connected Webflow site.'),
+      403: errorResponse('Live read authority is required.'),
+      404: errorResponse('The project or selected collection was not found.'),
+      409: errorResponse('The connected credential or project changed during the read.'),
+      502: errorResponse('The Webflow read failed.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/onboard',
+    summary: 'Apply a Webflow blog collection mapping',
+    description: 'Requires webflow.write or an unrestricted key and an explicit apply: true. Refreshes the collection, verifies each permitted field addition, and saves the compatible mapping.',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowOnboardApplyRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('The latest plan, including whether it was applied and which fields were actually created.', 'WebflowOnboardDto'),
+      400: errorResponse('Invalid options, incompatible field mapping, or no connected Webflow site.'),
+      403: errorResponse('The caller or the Webflow token lacks the authority required to apply the plan.'),
+      404: errorResponse('The project or selected collection was not found.'),
+      409: errorResponse('The connected credential, project, or collection changed during apply.'),
+      502: errorResponse('The Webflow operation failed or reported an unknown write outcome.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/items/{itemId}/publish',
+    summary: 'Publish one reviewed Webflow CMS item',
+    description: 'Requires webflow.publish or an unrestricted key. Checks the staged revision, confirms the new live revision and checks the public URL separately.',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'itemId', in: 'path', required: true, description: 'Webflow CMS item ID.', schema: stringSchema }],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowPublishItemRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('The item release receipt and independent read-back observations.', 'WebflowPublishItemDto'),
+      400: errorResponse('Invalid Webflow item selection or release options.'),
+      403: errorResponse('The caller or Webflow site token lacks release authority.'),
+      404: errorResponse('Project or mapped Webflow collection not found.'),
+      409: errorResponse('The staged item, project, connection, or mapping changed, or the staged item is archived.'),
+      502: errorResponse('The Webflow operation failed.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/items/{itemId}/unpublish',
+    summary: 'Withdraw one live Webflow CMS item',
+    description: 'Requires webflow.publish or an unrestricted key. Withdraws the selected live locale and verifies that the staged item remains available.',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'itemId', in: 'path', required: true, description: 'Webflow CMS item ID.', schema: stringSchema }],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowUnpublishItemRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('The item release receipt and independent read-back observations.', 'WebflowUnpublishItemDto'),
+      400: errorResponse('Invalid Webflow item selection or release options.'),
+      403: errorResponse('The caller or Webflow site token lacks release authority.'),
+      404: errorResponse('Project or mapped Webflow collection not found.'),
+      409: errorResponse('The staged item, project, connection, or mapping changed, or the staged item is archived.'),
+      502: errorResponse('The Webflow operation failed.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/webflow/disconnect',
+    summary: 'Remove the project’s Webflow site credential',
+    description: 'Requires webflow.write or an unrestricted key.',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    responses: {
+      204: { description: 'The project has no Webflow connection.' },
+      400: errorResponse('Connection storage is unavailable.'),
+      403: errorResponse('The caller lacks write authority.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/pages',
+    summary: 'List Webflow pages and their SEO metadata',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowPagesQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowPagesDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/pages/{pageId}',
+    summary: 'Read the ordered DOM and metadata for a Webflow page',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'pageId', in: 'path', required: true, description: 'Page ID or its inventory identity.', schema: stringSchema }, ...webflowQueryParameters(webflowPageDetailQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowPageDetailDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/collections',
+    summary: 'List Webflow collections with their field schemas',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowCollectionsQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowCollectionsDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/items',
+    summary: 'List staged or live Webflow CMS items',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowItemsQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowItemsDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/items/{itemId}',
+    summary: 'Read staged and live versions of a Webflow CMS item',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'itemId', in: 'path', required: true, description: 'Item ID or its inventory identity.', schema: stringSchema }, ...webflowQueryParameters(webflowItemDetailQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowItemDetailDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/items',
+    summary: 'Create or adopt a staged Webflow draft',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowCreateDraft' } } } },
+    responses: {
+      200: jsonResponse('Returns verified staged item evidence.', 'WebflowDraftReceipt'),
+      400: errorResponse('Invalid request, missing mapping, or unsupported field content.'),
+      403: errorResponse('The caller or Webflow token lacks the required authority.'),
+      404: errorResponse('The project or Webflow item was not found.'),
+      409: errorResponse('The staged revision, slug or reference conflicts with the current item.'),
+      502: errorResponse('Webflow failed or the result could not be confirmed.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/webflow/items/{itemId}',
+    summary: 'Update one staged Webflow item',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'itemId', in: 'path', required: true, description: 'Stable Webflow CMS item ID.', schema: stringSchema }],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowUpdateDraft' } } } },
+    responses: {
+      200: jsonResponse('Returns verified staged item evidence.', 'WebflowDraftReceipt'),
+      400: errorResponse('Invalid request, missing mapping, or unsupported field content.'),
+      403: errorResponse('The caller or Webflow token lacks the required authority.'),
+      404: errorResponse('The project or Webflow item was not found.'),
+      409: errorResponse('The staged revision, slug or reference conflicts with the current item.'),
+      502: errorResponse('Webflow failed or the result could not be confirmed.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/items/{itemId}/preview',
+    summary: 'Preview one staged Webflow item',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'itemId', in: 'path', required: true, description: 'Stable Webflow CMS item ID.', schema: stringSchema }, ...webflowQueryParameters(webflowDraftPreviewQuerySchema)],
+    responses: {
+      200: jsonResponse('Returns verified staged item evidence.', 'WebflowDraftPreview'),
+      400: errorResponse('Invalid request, missing mapping, or unsupported field content.'),
+      403: errorResponse('The caller or Webflow token lacks the required authority.'),
+      404: errorResponse('The project or Webflow item was not found.'),
+      409: errorResponse('The staged revision, slug or reference conflicts with the current item.'),
+      502: errorResponse('Webflow failed or the result could not be confirmed.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/assets/upload',
+    summary: 'Upload and verify a bounded Webflow image asset',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowUploadAssetRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Verified public asset with its library alt, metadata, and content hash.', 'WebflowUploadedAsset'),
+      400: errorResponse('Invalid image, filename, or upload options.'),
+      403: errorResponse('The Canonry caller or Webflow site token lacks the required scope.'),
+      409: errorResponse('The connection changed or an upload is already active.'),
+      502: errorResponse('Webflow or storage failed, or downloaded bytes did not match.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/items/{itemId}/schema-check',
+    summary: 'Compare CMS structured data with public JSON-LD',
+    tags: ['webflow'],
+    parameters: [nameParameter, { name: 'itemId', in: 'path', required: true, description: 'Stable Webflow CMS item ID.', schema: stringSchema }, ...webflowQueryParameters(webflowSchemaCheckQuerySchema)],
+    responses: {
+      200: jsonResponse('Staged, live and public schema observations with per-field differences.', 'WebflowSchemaCheckDto'),
+      400: errorResponse('Invalid request, missing mapping, or unsupported field content.'),
+      403: errorResponse('The caller or Webflow token lacks the required authority.'),
+      404: errorResponse('The project or Webflow item was not found.'),
+      409: errorResponse('The Webflow connection or mapping changed during this read.'),
+      502: errorResponse('Webflow failed or the result could not be confirmed.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/assets',
+    summary: 'List Webflow assets and image metadata',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowAssetsQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowAssetsDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/seo-page',
+    summary: 'Compare one Webflow page with its live CMS, server HTML and stored crawl evidence',
+    description: 'Supply a site URL or stable identity. Include public, metadata, content, links, images or schema to request a guarded public read. Source and crawl alone do not fetch public HTML.',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowSeoPageQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow page evidence with coverage and source attribution.', 'WebflowSeoPageDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/inventory',
+    summary: 'Inventory Webflow URL candidates and resource summaries',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowInventoryQuerySchema)],
+    responses: {
+      200: jsonResponse('Webflow data returned with coverage and provenance.', 'WebflowInventoryDto'),
+      400: errorResponse('Invalid selection or cursor, or Webflow is not connected.'),
+      403: errorResponse('Live Webflow access is required.'),
+      404: errorResponse('Project or Webflow resource not found.'),
+      409: errorResponse('The connection or selected content changed during the read.'),
+      502: errorResponse('Webflow refused, throttled, or failed the read.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/webflow/sync',
+    summary: 'Collect one bounded batch of public Webflow snapshot evidence',
+    description: 'Requires webflow.sync or an unrestricted key. Repeat with the returned resume cursor to continue the same snapshot.',
+    tags: ['webflow'],
+    parameters: [nameParameter],
+    requestBody: { required: false, content: { 'application/json': { schema: { $ref: '#/components/schemas/WebflowSyncRequest' } } } },
+    responses: {
+      200: jsonResponse('Snapshot checkpoint returned.', 'WebflowSyncDto'),
+      400: errorResponse('Invalid or expired cursor, invalid input or missing Webflow connection.'),
+      403: errorResponse('The caller lacks snapshot collection authority or the site token lacks read access.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('A sync is active, paused until its retry time or the connection changed.'),
+      502: errorResponse('Webflow refused the site token or failed a provider request.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/seo-context',
+    summary: 'Read saved public Webflow evidence and pinned SEO observations',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowSeoContextQuerySchema)],
+    responses: {
+      200: jsonResponse('Stored Webflow context or a missing evidence result.', 'WebflowSeoContextDto'),
+      400: errorResponse('Invalid dates, scope or cursor, or Webflow is not connected.'),
+      404: errorResponse('Project or snapshot not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/webflow/changes',
+    summary: 'Compare saved Webflow snapshots by stable resource identity',
+    tags: ['webflow'],
+    parameters: [nameParameter, ...webflowQueryParameters(webflowChangesQuerySchema)],
+    responses: {
+      200: jsonResponse('Stored Webflow changes and removal coverage.', 'WebflowChangesDto'),
+      400: errorResponse('Invalid cursor or comparison, or Webflow is not connected.'),
+      404: errorResponse('Project or comparable snapshot not found.'),
     },
   },
   {
@@ -6697,6 +7134,37 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'post',
+    path: '/api/v1/projects/{name}/wordpress/media',
+    summary: 'Upload an image to the WordPress media library',
+    tags: ['wordpress'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['filename', 'mimeType', 'dataBase64'],
+            properties: {
+              env: { type: 'string', enum: ['live', 'staging'] },
+              filename: stringSchema,
+              mimeType: { type: 'string', enum: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] },
+              dataBase64: stringSchema,
+              title: stringSchema,
+              altText: stringSchema,
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('WordPress media uploaded.', 'WordpressMediaDto'),
+      400: errorResponse('Invalid media upload request.'),
+      404: errorResponse('Project or connection not found.'),
+    },
+  },
+  {
+    method: 'post',
     path: '/api/v1/projects/{name}/wordpress/pages',
     summary: 'Create a WordPress page',
     tags: ['wordpress'],
@@ -6713,6 +7181,7 @@ const routeCatalog: OpenApiOperation[] = [
               slug: stringSchema,
               content: stringSchema,
               status: stringSchema,
+              featuredMedia: { type: 'integer', minimum: 0 },
               env: { type: 'string', enum: ['live', 'staging'] },
             },
           },
@@ -6744,6 +7213,7 @@ const routeCatalog: OpenApiOperation[] = [
               slug: stringSchema,
               content: stringSchema,
               status: stringSchema,
+              featuredMedia: { type: 'integer', minimum: 0 },
               env: { type: 'string', enum: ['live', 'staging'] },
             },
           },
@@ -6871,6 +7341,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/wordpress/schema/deploy',
     summary: 'Deploy JSON-LD schema to WordPress pages',
+    description: "Answers 200 when some pages are not deployed. Every page that is not deployed carries `code`: FORBIDDEN when WordPress stripped the schema or refused the credentials, NOT_FOUND when the page does not exist, VALIDATION_ERROR for an unsupported schema type or another rejected write; PROVIDER_ERROR (rate limited, a WordPress 5xx, or no answer) is worth retrying later.",
     tags: ['wordpress'],
     parameters: [nameParameter],
     requestBody: {
@@ -7413,8 +7884,8 @@ const routeCatalog: OpenApiOperation[] = [
     parameters: [nameParameter, {
       name: 'period',
       in: 'query',
-      description: 'Window in days: 7, 14, 30 or 90. Defaults to 30. Selects stored evidence only.',
-      schema: { type: 'integer', enum: [7, 14, 30, 90] },
+      description: 'Window in days: 7, 14, 30, 90 or 180. Defaults to 30. Selects stored evidence only.',
+      schema: { type: 'integer', enum: [7, 14, 30, 90, 180] },
     }],
     responses: {
       200: jsonResponse('Traffic analytics returned.', 'TrafficAnalyticsResponse'),
@@ -7485,6 +7956,119 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Cited pages returned.', 'CitationUrlsResponse'),
       400: errorResponse('Invalid query parameters.'),
       404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/citations/social',
+    summary: 'Cited social posts, one row per thread, video or post, with who owns each',
+    description:
+      'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and the other platforms in the shared platform list), one row per link across the sweeps in scope. The run selection, capture rules and counts match the cited pages read (`/citations/urls`). A YouTube video is one row however it was linked (watch page, youtu.be, Shorts, embed). Each row carries its platform and kind, a title (`titleSource` says where it came from), the community (a subreddit) or account (a channel or handle), and `owner`: `own`, `competitor` (with `ownerCompetitor`), `other` (the link names its community or account and no source owner covers it) or `unknown` (nothing on record says whose it is). Owners come from the project\'s source owners (`/source-owners`). A YouTube video\'s channel is in no stored answer, so it reads `unknown` until the lookup (`POST /citations/social/lookup`) stores it; `lookupPending` counts those videos and `ownerUnknown` every unplaced row, both before the `owner` filter. `byPlatform`, `byOwner` and `groups` roll the matching rows up, counting an answer once per entry, against `answerTotal`.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'window', in: 'query', description: 'Sweeps in scope: 7d, 30d, 90d or all (default).', schema: { type: 'string', enum: ['7d', '30d', '90d', 'all'] } },
+      { name: 'platform', in: 'query', description: 'Comma-separated platforms, e.g. youtube,reddit.', schema: stringSchema },
+      { name: 'owner', in: 'query', description: 'Comma-separated owners: own, competitor, other, unknown.', schema: stringSchema },
+      { name: 'competitor', in: 'query', description: 'Only rows owned by this tracked competitor\'s domain. Implies owner=competitor.', schema: stringSchema },
+      { name: 'provider', in: 'query', description: 'Only answers from this engine, e.g. gemini or openai.', schema: stringSchema },
+      { name: 'queryClass', in: 'query', description: 'all (default), branded or non-brand, classified as the sources read does.', schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] } },
+      { name: 'newInLatest', in: 'query', description: 'true keeps only rows the latest sweep cited and no earlier sweep in scope did.', schema: { type: 'string', enum: ['true', 'false'] } },
+      { name: 'sort', in: 'query', description: 'answers (default): most citing answers first. newest: most recent first citation first.', schema: { type: 'string', enum: ['answers', 'newest'] } },
+      { name: 'limit', in: 'query', description: 'Rows per response, 1 to 1000 (default 100).', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous response\'s nextCursor; repeat the same filters.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Cited social posts returned.', 'CitedSocialResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/citations/social/lookup',
+    summary: 'Look up the title and channel of cited YouTube videos',
+    description:
+      'Stores the title and channel of cited YouTube videos that have no record yet, so the cited social read can say who owns them. Makes one request per video to YouTube\'s public oEmbed endpoint (no key), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding turned off) is stored as unavailable and not asked again; a failed request stores nothing and is asked again next time. A call stops early once every request in a group of four fails or after a minute, so `attempted` can be below `limit`. Returns the counts and how many videos remain.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            properties: {
+              limit: { type: 'integer', minimum: 1, maximum: 200 },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Lookup finished.', 'CitedSocialLookupResponse'),
+      400: errorResponse('Invalid request body.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'List the project\'s source owners',
+    description:
+      'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a `pattern` (a lowercase link on a social platform with no scheme, such as `youtube.com/@northwind` or `reddit.com/r/northwind`) assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. The cited social read uses them to set each row\'s `owner`.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Source owners returned.', 'SourceOwnersResponse'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'Set who owns a cited social channel, community, profile or post',
+    description:
+      'Assigns one pattern to the project\'s own brand (`owner: own`) or to a tracked competitor (`owner: competitor` with `competitor`, the competitor\'s domain). The pattern may be pasted as a link: the scheme, `www.`, tracking parameters and a trailing slash are dropped. Idempotent: setting the same pattern again replaces its owner. Only links on a social platform are accepted (a site\'s own domain already belongs to the project or to a competitor), and a whole platform (`youtube.com`) is refused: name the channel, community or profile. Reads apply the change at once; no stored answer is rewritten.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['pattern', 'owner'],
+            properties: {
+              pattern: stringSchema,
+              owner: { type: 'string', enum: ['own', 'competitor'] },
+              competitor: stringSchema,
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Source owner saved.', 'SourceOwnerDto'),
+      400: errorResponse('Invalid request body.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'Remove a source owner',
+    description:
+      'Removes the source owner for one pattern. Rows it covered read as `other` or `unknown` again, or take the owner of a shorter pattern that still covers them. 404 when the project has no source owner for that pattern.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'pattern', in: 'query', required: true, description: 'The pattern to remove, as listed or as a link.', schema: stringSchema },
+    ],
+    responses: {
+      204: { description: 'Source owner removed.' },
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project or source owner not found.'),
     },
   },
 
@@ -7721,18 +8305,23 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/projects/{name}/search',
-    summary: 'Search query snapshots and insights for text',
+    summary: 'Full-text search across project evidence',
     description:
-      'Returns the most recent snapshots and insights whose answer text, cited domains, captured cited URLs, raw response, or insight title/query/recommendation/cause matches the query. Use to find anything mentioning a competitor, term, or URL without paginating snapshots.',
+      'SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Defaults to `snapshot,insight` when `kinds` is omitted for compatibility with existing clients; pass `kinds=all` or a comma-separated list to include `research`, `social`, and `review`. Supports Custom-portfolio scoping via `targetKey`, `marketKey`, `provider`, and `queryClass`.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,
-      { name: 'q', in: 'query', required: true, description: 'Search term (>= 2 chars).', schema: stringSchema },
+      { name: 'q', in: 'query', required: true, description: 'Search query (>= 2 chars; supports multi-word, stemming, diacritics, and "quoted phrases").', schema: stringSchema },
       { name: 'limit', in: 'query', description: 'Max combined hits (1-50, default 25).', schema: stringSchema },
+      { name: 'kinds', in: 'query', description: 'Optional comma-separated hit kinds (`snapshot,insight,research,social,review` or `all`). Defaults to `snapshot,insight` when omitted.', schema: stringSchema },
+      { name: 'targetKey', in: 'query', description: 'Optional Custom-portfolio Property/Target key to scope hits and attribute snapshot citationState to that Property.', schema: stringSchema },
+      { name: 'marketKey', in: 'query', description: 'Optional Custom-portfolio reporting-scope market key.', schema: stringSchema },
+      { name: 'provider', in: 'query', description: 'Optional provider filter (e.g. openai, gemini, claude, perplexity).', schema: stringSchema },
+      { name: 'queryClass', in: 'query', description: 'Optional query class filter (`branded` or `non-brand`).', schema: { type: 'string', enum: ['branded', 'non-brand'] } },
     ],
     responses: {
       200: jsonResponse('Search hits returned.', 'ProjectSearchResponseDto'),
-      400: errorResponse('Query string missing or too short.'),
+      400: errorResponse('Query string missing/too short, repeated parameter, or invalid filter.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -9100,9 +9689,9 @@ const routeCatalog: OpenApiOperation[] = [
 export const canonryLocalRouteCatalog: OpenApiOperation[] = [
   {
     method: 'get', path: '/api/v1/projects/{name}/agent/conversations',
-    summary: 'List Aero conversation history',
-    description: 'Instance administrators only. Shared project notes survive conversation changes. A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.',
-    tags: ['agent'], parameters: [nameParameter, { name: 'offset', in: 'query', description: 'Archived conversations to skip.', schema: { type: 'integer', minimum: 0 } }, { name: 'limit', in: 'query', description: 'Archive page size (1–100, default 50).', schema: { type: 'integer', minimum: 1, maximum: 100 } }],
+    summary: 'List or search Aero conversation history',
+    description: 'Instance administrators only. Shared project notes survive conversation changes. Pass optional `q` (>= 2 chars) to FTS5 full-text search conversation titles and user/assistant message text across active and archived conversations (BM25-ranked). A caller-supplied UUID identifies a create request; retries return that conversation without changing the active one again. Mutations of an active conversation are refused while Aero is busy.',
+    tags: ['agent'], parameters: [nameParameter, { name: 'offset', in: 'query', description: 'Conversations to skip.', schema: { type: 'integer', minimum: 0 } }, { name: 'limit', in: 'query', description: 'Page size (1–100, default 50).', schema: { type: 'integer', minimum: 1, maximum: 100 } }, { name: 'q', in: 'query', description: 'Optional full-text search query (>= 2 chars) over conversation titles and message text.', schema: { type: 'string', minLength: 2 } }],
     responses: { 200: jsonResponse('Conversation result.', 'AgentConversationList'), 400: errorResponse('Invalid request.'), 403: errorResponse('Instance administrator required.'), 404: errorResponse('Project or conversation not found.'), 409: errorResponse('Aero is busy or the ID is already in use.') },
   },
   {
@@ -9165,14 +9754,19 @@ export const canonryLocalRouteCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/projects/{name}/agent/memory',
-    summary: 'List durable Aero memory entries for a project',
+    summary: 'List or search durable Aero memory entries for a project',
     description:
-      'Returns the project-scoped agent_memory rows newest-first. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.',
+      'Returns the project-scoped agent_memory rows newest-first, or BM25-ranked FTS5 matches when optional `q` (>= 2 chars) is provided. Includes both operator-authored notes (source `user`/`aero`) and LLM-authored compaction summaries (source `compaction`, key prefix `compaction:`). The N most-recent rows are also injected into the system prompt at every new session start. Administrator-only: a signed-in viewer, and any API key narrower than the install, are refused with 403.',
     tags: ['agent'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      { name: 'q', in: 'query', description: 'Optional full-text search query (>= 2 chars) over note keys and values.', schema: { type: 'string', minLength: 2 } },
+      { name: 'limit', in: 'query', description: 'Optional maximum entries to return (1–100).', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+    ],
     responses: {
       // TODO: Add `AgentMemoryListResponse` Zod schema in contracts.
       200: rawJsonResponse('Memory entries returned.', looseObjectSchema),
+      400: errorResponse('Invalid query parameter.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -9263,6 +9857,7 @@ export const canonryLocalRouteCatalog: OpenApiOperation[] = [
       400: errorResponse('Missing or empty prompt.'),
       404: errorResponse('Project not found.'),
       409: errorResponse('Another Aero turn is already in flight.'),
+      422: errorResponse('No agent LLM provider has a key. The message names where to add one.'),
     },
   },
 ]

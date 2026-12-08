@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { brandKeyFromText, compileBrandAliases, matcherMatchesText, type BrandAliasMatcher } from './brand-matching.js'
+import { normalizeQueryText } from './query-normalize.js'
 
 /**
  * BRANDED VS NON-BRAND IS THE SAME SPLIT EVERYWHERE.
@@ -81,22 +82,46 @@ export interface ReportedQueryClass {
    * said nothing: it predates the field, or it returned no such row.
    */
   queryClass?: QueryClass | null
+  /**
+   * The spelling the query is tracked under, when it differs from the one
+   * requested: a query that differs from a tracked one only in case or
+   * surrounding spaces is that query, and is not stored again.
+   */
+  trackedAs?: string
 }
 
 /**
  * Read back the class the server reports for each requested query text, from
  * the rows a `/queries` read or write returns. This looks a class up; it never
- * derives one. One entry per distinct text, in request order. An entry carries
- * `queryClass` only when the server sent one for that text (a class, or `null`),
- * so "not reported" is never turned into the server's "no single class".
+ * derives one. A requested text matches the row with the same
+ * `normalizeQueryText` key, the catalog's identity, so one tracked under
+ * another spelling reports that spelling as `trackedAs`. One entry per
+ * distinct key, in request order. An entry carries `queryClass` only when the
+ * server sent one for that row (a class, or `null`), so "not reported" is
+ * never turned into the server's "no single class".
  */
 export function reportedQueryClasses(
   requested: readonly string[],
   rows: ReadonlyArray<{ query: string; queryClass?: QueryClass | null }>,
 ): ReportedQueryClass[] {
-  const classByText = new Map(rows.map(row => [row.query, row.queryClass]))
-  return [...new Set(requested)].map((query) => {
-    const queryClass = classByText.get(query)
-    return queryClass === undefined ? { query } : { query, queryClass }
-  })
+  const rowByKey = new Map<string, { query: string; queryClass?: QueryClass | null }>()
+  for (const row of rows) {
+    const key = normalizeQueryText(row.query)
+    // An exact spelling wins over another row of the same key, as a tracked query does.
+    if (!rowByKey.has(key) || requested.includes(row.query)) rowByKey.set(key, row)
+  }
+  const seen = new Set<string>()
+  const reported: ReportedQueryClass[] = []
+  for (const raw of requested) {
+    const query = raw.trim()
+    const key = normalizeQueryText(query)
+    if (!query || seen.has(key)) continue
+    seen.add(key)
+    const row = rowByKey.get(key)
+    const entry: ReportedQueryClass = { query }
+    if (row?.queryClass !== undefined) entry.queryClass = row.queryClass
+    if (row && row.query !== query) entry.trackedAs = row.query
+    reported.push(entry)
+  }
+  return reported
 }

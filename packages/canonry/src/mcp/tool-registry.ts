@@ -9,7 +9,7 @@ import {
   sentimentEvidencePageReadSchema, sentimentComparisonReadSchema, sentimentBackfillPreviewReadSchema, sentimentJobsReadSchema,
   sentimentJobReadSchema, sentimentSummaryIncludeSchema, sentimentEvidenceOutcomeFilterSchema, queryClassSchema, SENTIMENT_ATTEMPT_PAGE_DEFAULT, SENTIMENT_QUERY_PAGE_DEFAULT, SENTIMENT_QUERY_PAGE_MAX,
 } from '@canonry/canonry-contracts'
-import { agentConversationCreateSchema, reportedQueryClasses } from '@canonry/canonry-contracts'
+import { agentConversationCreateSchema, reportedQueryClasses, searchHitKindSchema } from '@canonry/canonry-contracts'
 import { metricsWindowSchema, trendSurfaceSchema } from '@canonry/canonry-contracts'
 import { PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, WINDOW_SETS } from '@canonry/canonry-contracts'
 import { insightSeveritySchema } from '@canonry/canonry-contracts'
@@ -102,6 +102,12 @@ import {
   TRAFFIC_EVENT_KIND_FILTER_HINT,
   parseCitationUrlCategories,
   CITATION_URL_CATEGORY_HINT,
+  parseCitedSocialPlatforms,
+  parseCitedSocialOwners,
+  CITED_SOCIAL_PLATFORM_HINT,
+  CITED_SOCIAL_OWNER_HINT,
+  citedSocialLookupRequestSchema,
+  sourceOwnerSetRequestSchema,
   parseTrafficEventGroupBy,
   TRAFFIC_EVENT_GROUP_BY_HINT,
   trafficSeriesGranularitySchema,
@@ -166,7 +172,34 @@ import {
 import type { CanonryMcpTier } from './toolkits.js'
 import { seoOperatorTaskSchema, seoReconcileInputSchema, seoReconcileResultSchema } from '@canonry/canonry-contracts'
 import { seoTrendsQuerySchema, seoTrendsSchema } from '@canonry/canonry-contracts'
-import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
+import { seoContextSchema, seoStatusSchema, seoProfileListSchema, seoProfileSchema, seoQuoteSchema, seoRunSchema, seoRunListSchema, seoRunDetailSchema, seoOverviewSchema, seoKeywordMetricsListSchema, seoDomainIntelligenceListSchema, seoRankedKeywordListSchema, seoRankedKeywordQuerySchema, seoCompetitorListSchema, seoCompetitorQuerySchema, seoKeywordGapListSchema, seoKeywordGapQuerySchema, seoMarketRankingListSchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoMarketRankingSummarySchema, seoEvidenceQuerySchema, seoProfileInputSchema, seoRefreshIntentInputSchema, seoSyncInputSchema, SEO_RUN_SCOPE, SEO_WRITE_SCOPE } from '@canonry/canonry-contracts'
+
+import {
+  WEBFLOW_WRITE_SCOPE,
+  WEBFLOW_PUBLISH_SCOPE,
+  webflowPublishItemRequestSchema,
+  webflowUnpublishItemRequestSchema,
+  webflowUploadAssetRequestSchema,
+  webflowOnboardOptionsSchema,
+  webflowCreateDraftSchema,
+  webflowUpdateDraftSchema,
+  webflowDraftPreviewQuerySchema,
+  webflowSchemaCheckQuerySchema,
+  webflowResourceIdSchema,
+  WEBFLOW_SYNC_SCOPE,
+  webflowChangesQuerySchema,
+  webflowSeoContextQuerySchema,
+  webflowSyncRequestSchema,
+  webflowMetaRequestSchema,
+  webflowAssetsQuerySchema,
+  webflowCollectionsQuerySchema,
+  webflowInventoryQuerySchema,
+  webflowItemDetailQuerySchema,
+  webflowItemsQuerySchema,
+  webflowPageDetailQuerySchema,
+  webflowPagesQuerySchema,
+  webflowSeoPageQuerySchema,
+} from '@canonry/canonry-contracts'
 
 export type McpToolAccess = 'read' | 'write'
 
@@ -662,12 +695,15 @@ async function syncGscFromMcp(client: ApiClient, input: GscSyncInput) {
   try {
     run = await client.gscSync(project, { days, full })
   } catch (error) {
-    // The route's message names a CLI command; an MCP caller connects with a tool.
+    // The route's message names a CLI command; an MCP caller connects with a
+    // tool. `details.remediation` carries the same step as the message, so the
+    // tool step replaces the route's CLI step there too.
     if (error instanceof CliError && error.code === 'INTEGRATION_NOT_CONNECTED') {
+      const remediation = 'Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.'
       throw new CliError({
         code: error.code,
-        message: `Search Console is not connected for project "${project}". Connect it with canonry_gsc_connect, then select its site with canonry_gsc_properties and canonry_gsc_set_property.`,
-        details: { ...error.details, project },
+        message: `Search Console is not connected for project "${project}". ${remediation}`,
+        details: { ...error.details, project, remediation },
       })
     }
     throw error
@@ -1533,6 +1569,7 @@ const sentimentBackfillInputSchema = sentimentBackfillRequestSchema.extend({ pro
 const seoIdInputSchema = projectInputSchema.extend({ id: z.string().min(1) })
 const seoEvidenceInputSchema = seoEvidenceQuerySchema.extend({ project: projectNameSchema })
 const seoTrendsInputSchema = seoTrendsQuerySchema.extend({ project: projectNameSchema })
+const seoRankedKeywordInputSchema = seoRankedKeywordQuerySchema.extend({ project: projectNameSchema })
 const seoCompetitorInputSchema = seoCompetitorQuerySchema.extend({ project: projectNameSchema })
 const seoKeywordGapInputSchema = seoKeywordGapQuerySchema.extend({ project: projectNameSchema })
 const seoMarketRankingInputSchema = seoMarketRankingQuerySchema.extend({ project: projectNameSchema })
@@ -1683,9 +1720,9 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_ranked_keywords', title: 'SEO ranked keywords',
-    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence.",
+    description: "Read stored SEO data only. No provider calls. Preserve profile, target, locale, source date, missing values and partial states. Third-party traffic estimates are not analytics or AI citation and mention coverage. Keep runId fixed while paging evidence. Returns Google searches the domain ranks for in the SEO database (independent of AI Visibility tracked queries; rows matching a tracked query set trackedInAiVisibility=true). Filter with q (search or URL substring) and band (top-3, 4-10, 11-20, 21-plus), sort before paging with sort, and pass includePages=true for the server-computed per-URL roll-up. Keep filters and sort fixed while paging.",
     access: 'read', tier: 'seo',
-    inputSchema: seoEvidenceInputSchema, outputSchema: seoRankedKeywordListSchema,
+    inputSchema: seoRankedKeywordInputSchema, outputSchema: seoRankedKeywordListSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/seo/ranked-keywords'],
     handler: (client, input) => { const { project, ...query } = input; return client.getSeoRankedKeywords(project, query) },
@@ -1701,7 +1738,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_keyword_gaps', title: 'SEO keyword gaps',
-    description: 'Read saved whole-domain organic search comparisons only. No provider calls. kind=shared includes all searches where both domains rank, including outranked; missing means the source database has a rival rank and no target rank; outranked means the rival ranks higher. rankGap is target rank minus rival rank and null without both. Preserve exact targets, locale, source date and runId while paging. Results are a bounded source sample, not all possible opportunities. Optional sort orders all filtered rows before paging; a leading minus descends, missing values stay last, and omission preserves source order. Preserve sort while paging.',
+    description: 'Read saved whole-domain organic search comparisons only. No provider calls. kind=shared includes all searches where both domains rank, including outranked; missing means the source database has a rival rank and no target rank; outranked means the rival ranks higher. rankGap is target rank minus rival rank and null without both. Preserve exact targets, locale, source date and runId while paging. Results are a bounded source sample, not all possible opportunities. Optional q filters by search term or competitor domain, and optional sort orders all filtered rows before paging; a leading minus descends, missing values stay last, and omission preserves source order. Preserve filters and sort while paging.',
     access: 'read', tier: 'seo',
     inputSchema: seoKeywordGapInputSchema, outputSchema: seoKeywordGapListSchema,
     annotations: readAnnotations(),
@@ -1830,7 +1867,7 @@ const rawCanonryMcpTools = [
     name: 'canonry_query_tracking_preview',
     title: 'Preview query assignments',
     description: 'Preview manual, template or saved research additions and assignment removals against the exact workspace version. Returns a review token, deduplicated change and next-sweep workload. Does not publish or start provider work. This POST requires write access.',
-    access: 'write', tier: 'setup',
+    access: 'read', tier: 'setup',
     inputSchema: z.object({ project: projectNameSchema, request: queryTrackingPreviewRequestSchema }).strict(),
     annotations: readAnnotations(),
     openApiOperations: ['POST /api/v1/projects/{name}/query-tracking/preview'],
@@ -2014,17 +2051,30 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_search',
     title: 'Search project (composite)',
-    description: 'Search query snapshots and intelligence insights for the given text. Looks at snapshot answer text, cited domains, raw provider responses, and insight title/query/recommendation/cause. Returns ranked hits with snippets — use it instead of paginating snapshots when you need to find a competitor mention or term. A snapshot hit\'s `citationState: not-measured` means its engine returns no sources.',
+    description: 'Full-text search (SQLite FTS5, BM25-ranked) across project evidence: query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Supports multi-word queries, stemming, diacritics, and "quoted phrases". Pass optional `kinds` to narrow hit types, or `targetKey`, `marketKey`, `provider`, and `queryClass` for Custom-portfolio scoping. Returns ranked hits with snippets — use it instead of paginating when you need to find a competitor mention, topic, review theme, or URL. A snapshot or research hit\'s `citationState: not-measured` means its engine returns no sources.',
     access: 'read',
     tier: 'core',
     inputSchema: z.object({
       project: projectNameSchema,
-      q: z.string().min(2).describe('Search term, at least 2 characters.'),
+      q: z.string().min(2).describe('Search query, at least 2 characters.'),
       limit: z.number().int().positive().max(50).optional().describe('Max combined hits (1-50, default 25).'),
+      kinds: z.array(searchHitKindSchema).min(1).optional().describe('Optional hit kinds to include: snapshot, insight, research, social, review. Omit for snapshot and insight (compatibility default); pass all 5 kinds or a subset to include research, social mentions, and GBP reviews.'),
+      targetKey: z.string().trim().min(1).optional().describe('Optional Custom-portfolio Property/Target key to scope hits and attribute snapshot citationState to that Property.'),
+      marketKey: z.string().trim().min(1).optional().describe('Optional Custom-portfolio reporting-scope market key.'),
+      provider: z.string().trim().min(1).optional().describe('Optional provider filter (e.g. openai, gemini, claude, perplexity).'),
+      queryClass: queryClassSchema.optional().describe('Optional query class filter: branded or non-brand.'),
     }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/search'],
-    handler: (client, input) => client.searchProject(input.project, { q: input.q, limit: input.limit }),
+    handler: (client, input) => client.searchProject(input.project, {
+      q: input.q,
+      limit: input.limit,
+      ...(input.kinds !== undefined ? { kinds: input.kinds } : {}),
+      ...(input.targetKey !== undefined ? { targetKey: input.targetKey } : {}),
+      ...(input.marketKey !== undefined ? { marketKey: input.marketKey } : {}),
+      ...(input.provider !== undefined ? { provider: input.provider } : {}),
+      ...(input.queryClass !== undefined ? { queryClass: input.queryClass } : {}),
+    }),
   }),
   defineTool({
     name: 'canonry_doctor',
@@ -2320,6 +2370,90 @@ const rawCanonryMcpTools = [
     handler: (client, input) => {
       const { project, ...query } = input
       return client.getCitationUrls(project, query)
+    },
+  }),
+  defineTool({
+    name: 'canonry_citation_social',
+    title: 'List cited social posts and their owners',
+    description: 'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and more), one row per thread, video or post across the sweeps in scope, counted as canonry_citation_urls counts pages. A YouTube video is one row however it was linked. Each row has a title (titleSource says where it came from), its community (subreddit) or account (channel or handle), and owner: own, competitor (ownerCompetitor names the domain), other (the link names its community or account and no source owner covers it) or unknown (nothing on record says whose it is, so it may still be the project\'s own). Use owner "own" for the project\'s own cited videos and posts, and owner "competitor" or competitor "<domain>" for a competitor\'s, each with the queries behind it. Owners come from canonry_source_owners_list; set them with canonry_source_owner_set. A YouTube video reads unknown until canonry_citation_social_lookup stores its channel: lookupPending counts those and ownerUnknown every unplaced row, both before the owner filter, so check them before reading an owner filter as complete. byPlatform, byOwner and groups count an answer once per entry against answerTotal. Page with nextCursor.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      window: z.enum(['7d', '30d', '90d', 'all']).optional().describe('Sweeps in scope. Defaults to all.'),
+      platform: z.string()
+        .refine((value) => parseCitedSocialPlatforms(value) !== null, { message: `platform must be ${CITED_SOCIAL_PLATFORM_HINT}` })
+        .optional()
+        .describe('Comma-separated platforms, e.g. "youtube,reddit".'),
+      owner: z.string()
+        .refine((value) => parseCitedSocialOwners(value) !== null, { message: `owner must be ${CITED_SOCIAL_OWNER_HINT}` })
+        .optional()
+        .describe('Comma-separated owners: own, competitor, other, unknown.'),
+      competitor: z.string().min(1).optional().describe('Only rows owned by this tracked competitor\'s domain. Implies owner "competitor".'),
+      provider: z.string().min(1).optional().describe('Only answers from this engine id, e.g. "gemini" or "openai".'),
+      queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand queries only, classified as the sources read does. Defaults to all, which pools both classes.'),
+      newInLatest: z.boolean().optional().describe('Only rows the latest sweep cited and no earlier sweep in scope did.'),
+      sort: z.enum(['answers', 'newest']).optional().describe('answers (default): most citing answers first. newest: most recent first citation first.'),
+      limit: z.number().int().min(1).max(1000).optional().describe('Rows per response, default 100.'),
+      cursor: z.string().min(1).optional().describe('nextCursor from the previous response; repeat the same filters.'),
+    }),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/citations/social'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getCitedSocial(project, query)
+    },
+  }),
+  defineTool({
+    name: 'canonry_citation_social_lookup',
+    title: 'Look up cited YouTube videos',
+    description: 'Store the title and channel of cited YouTube videos that have no record yet, so canonry_citation_social can say who owns them. Live: one request per video to YouTube\'s public oEmbed endpoint (no key, no provider spend), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding off) is stored as unavailable and not asked again; a failed request stores nothing and is asked again next call. A call stops early once every request in a group of four fails or after a minute, so attempted can be below limit. Returns pending, attempted, found, unavailable, failed and remaining; call again while remaining is above zero, but when a call ends with failed above zero and nothing found or unavailable, YouTube is limiting or out of reach: wait before calling again. Touches no stored answer.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      limit: citedSocialLookupRequestSchema.shape.limit.describe('Videos to look up in this call, most cited first. Default 50.'),
+    }),
+    annotations: writeAnnotations({ idempotentHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/citations/social/lookup'],
+    handler: (client, input) => client.lookupCitedSocial(input.project, input.limit === undefined ? {} : { limit: input.limit }),
+  }),
+  defineTool({
+    name: 'canonry_source_owners_list',
+    title: 'List source owners',
+    description: 'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a pattern (a lowercase link on a social platform with no scheme, e.g. "youtube.com/@northwind" or "reddit.com/r/northwind") assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. canonry_citation_social uses them to set each row\'s owner. Stored configuration only.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: projectInputSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/source-owners'],
+    handler: (client, input) => client.listSourceOwners(input.project),
+  }),
+  defineTool({
+    name: 'canonry_source_owner_set',
+    title: 'Set a source owner',
+    description: 'Assign one social channel, community, profile or post to the project\'s own brand (owner "own") or to a tracked competitor (owner "competitor" with competitor, that competitor\'s domain; add the competitor first if it is not tracked). pattern is a link on a social platform and may be pasted whole: "youtube.com/@handle", "reddit.com/r/name", "linkedin.com/company/slug", "x.com/handle", or one video or thread link. A link on any other site is refused (a site\'s own domain already belongs to the project or to a competitor), and so is a whole platform ("youtube.com"). Idempotent: the same pattern again replaces its owner. Reads apply it at once and no stored answer changes; verify with canonry_citation_social. Confirm the account really belongs to that brand before setting it.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: sourceOwnerSetRequestSchema.extend({ project: projectNameSchema }),
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/source-owners'],
+    handler: (client, input) => client.setSourceOwner(input.project, {
+      pattern: input.pattern, owner: input.owner, ...(input.competitor !== undefined ? { competitor: input.competitor } : {}),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_source_owner_remove',
+    title: 'Remove a source owner',
+    description: 'Remove the source owner for one pattern (as listed by canonry_source_owners_list, or as a link). Rows it covered read as other or unknown again, or take the owner of a shorter pattern that still covers them. A pattern with no source owner returns NOT_FOUND. No stored answer changes.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: z.object({ project: projectNameSchema, pattern: sourceOwnerSetRequestSchema.shape.pattern }),
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/source-owners'],
+    handler: async (client, input) => {
+      await client.removeSourceOwner(input.project, input.pattern)
+      return { pattern: input.pattern, removed: true }
     },
   }),
   defineTool({
@@ -2764,6 +2898,283 @@ const rawCanonryMcpTools = [
     handler: (client) => client.getTelemetry(),
   }),
   defineTool({
+    name: 'canonry_webflow_status',
+    title: 'Check Webflow connection',
+    description: 'Check a project’s saved Webflow connection. Calls Webflow when connected and returns site identity, domains, locales, CMS mapping and scope evidence. Requires Webflow live-read or write authority. Site tokens never appear in results.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: projectInputSchema,
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/status'],
+    handler: (client, input) => client.getWebflowStatus(input.project),
+  }),
+  defineTool({
+    name: 'canonry_webflow_onboard',
+    title: 'Preview Webflow blog onboarding',
+    description: 'Read a project’s collection schema, inferred post and SEO field mappings, and the fields Canonry would create. A preview needs Webflow live-read or write authority.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowOnboardOptionsSchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/onboard'],
+    handler: (client, { project, ...options }) => client.previewWebflowOnboarding(project, options),
+  }),
+  defineTool({
+    name: 'canonry_webflow_onboard_apply',
+    title: 'Apply Webflow blog onboarding',
+    description: 'After operator approval, create the planned Canonry fields and save the verified collection mapping. Preview with canonry_webflow_onboard first. Requires Webflow write authority.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowOnboardOptionsSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: false, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/onboard'],
+    handler: (client, { project, ...options }) => client.applyWebflowOnboarding(project, options),
+  }),
+  defineTool({
+    name: 'canonry_webflow_pages',
+    title: 'List Webflow pages',
+    description: 'Read a bounded page of static pages and templates, including URL resolution, SEO and Open Graph settings when reported. Follow nextCursor with the same filters. A URL candidate does not establish public delivery. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowPagesQuerySchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/pages'],
+    handler: (client, { project, ...query }) => client.listWebflowPages(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_page',
+    title: 'Read Webflow page content',
+    description: 'Read ordered page DOM evidence with source node IDs, text, HTML, links, images and coverage. Pass include=components to resolve bounded component defaults and instance overrides when the site token has components:read. Follow nextCursor with the same selection. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowPageDetailQuerySchema.extend({ ...projectInputSchema.shape, pageId: z.string().min(1) }),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/pages/{pageId}'],
+    handler: (client, { project, pageId, ...query }) => client.getWebflowPage(project, pageId, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_collections',
+    title: 'List Webflow collections',
+    description: 'Read a bounded page of accessible CMS collections and field schema evidence. An explicit collection ID or slug narrows the read. No blog mapping is needed. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowCollectionsQuerySchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/collections'],
+    handler: (client, { project, ...query }) => client.listWebflowCollections(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_items',
+    title: 'List Webflow CMS items',
+    description: 'Read a bounded page of CMS item evidence. Filter by collection, locale, staged/live source, publication state, reference, stable ID or URL. Preserve duplicate references, warnings, live URLs, and nextCursor with its exact filters. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowItemsQuerySchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/items'],
+    handler: (client, { project, ...query }) => client.listWebflowItems(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_item',
+    title: 'Read a Webflow CMS item',
+    description: 'Read one CMS item by stable ID, with staged and live field evidence kept separate. Use the collection and locale from inventory to identify a translation exactly. Pass include=references for bounded CMS reference resolution. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowItemDetailQuerySchema.extend({ ...projectInputSchema.shape, itemId: z.string().min(1) }),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/items/{itemId}'],
+    handler: (client, { project, itemId, ...query }) => client.getWebflowItem(project, itemId, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_create_item',
+    title: 'Create a Webflow CMS draft',
+    description: 'After operator approval, create a staged item in the confirmed blog collection or adopt its existing reference. Provide HTML or Markdown in body.content. On unknown outcome, search with canonry_webflow_items and the same reference. Requires Webflow write authority.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowCreateDraftSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: false, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/items'],
+    handler: (client, { project, ...body }) => client.createWebflowDraft(project, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_update_item',
+    title: 'Update a staged Webflow CMS item',
+    description: 'After operator approval, change only the supplied draft fields and verify them by reading Webflow. Use the exact lastUpdated from preview as expectedUpdated. Any published version stays live without the edits.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowUpdateDraftSchema.safeExtend({ ...projectInputSchema.shape, itemId: webflowResourceIdSchema }),
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: false, openWorldHint: true }),
+    openApiOperations: ['PATCH /api/v1/projects/{name}/webflow/items/{itemId}'],
+    handler: (client, { project, itemId, ...body }) => client.updateWebflowDraft(project, itemId, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_preview',
+    title: 'Review a staged Webflow CMS item',
+    description: 'Read the exact staged revision with private inert HTML, mapped SEO sources, and differences from the provider’s current live item where available. Calls Webflow. Requires live-read or write authority.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowDraftPreviewQuerySchema.extend({ ...projectInputSchema.shape, itemId: webflowResourceIdSchema }),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/items/{itemId}/preview'],
+    handler: (client, { project, itemId, ...query }) => client.previewWebflowDraft(project, itemId, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_schema_check',
+    title: 'Compare Webflow structured data with public JSON-LD',
+    description: 'Read the mapped staged and live CMS fields and inspect published schema blocks. Check graph identities and article facts. Matching JSON-LD alone does not establish search eligibility.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowSchemaCheckQuerySchema.extend({ ...projectInputSchema.shape, itemId: webflowResourceIdSchema }),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/items/{itemId}/schema-check'],
+    handler: (client, { project, itemId, ...query }) => client.checkWebflowSchema(project, itemId, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_assets',
+    title: 'List Webflow assets',
+    description: 'Read a bounded page of asset metadata, including hosted URL, file name, alt text and timestamps when reported. Follow nextCursor with the same selection. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowAssetsQuerySchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/assets'],
+    handler: (client, { project, ...query }) => client.listWebflowAssets(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_seo_page',
+    title: 'Read Webflow page SEO evidence',
+    description: 'Inspect one authorized Webflow page by resolved inventory ID or URL. Send exactly one of id and url. Keep editor, Webflow live and stored crawl evidence separate. Default reads omit public HTTP. Request public or a public evidence section to observe visitor-facing server HTML. Page with nextCursor and the original selectors. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowSeoPageQuerySchema.safeExtend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/seo-page'],
+    handler: (client, { project, ...query }) => client.getWebflowSeoPage(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_inventory',
+    title: 'Read Webflow site inventory',
+    description: 'Map a connected site before onboarding. Choose a bounded section and keep its warnings, publication evidence and URL resolution. Use the URLs section for published link candidates and page or item detail for content. Follow nextCursor with the same selection. Calls Webflow.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowInventoryQuerySchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/inventory'],
+    handler: (client, { project, ...query }) => client.getWebflowInventory(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_sync',
+    title: 'Collect a Webflow evidence snapshot',
+    description: 'With operator approval, collect bounded Webflow inventory and public page evidence into local snapshots. Requires webflow.sync. The Webflow site token needs read scopes. Resume using the returned cursor and respect retryAt. This tool never publishes or starts other integrations.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_SYNC_SCOPE,
+    inputSchema: webflowSyncRequestSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/sync'],
+    handler: (client, { project, ...body }) => client.syncWebflow(project, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_seo_context',
+    title: 'Read saved Webflow SEO context',
+    description: 'Read immutable site inventory and page evidence without provider calls. Defaults to the latest complete snapshot and reports the latest attempt separately. Use the same snapshot and filters with nextCursor. Coverage distinguishes measured rows from stale, unavailable or partial evidence.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowSeoContextQuerySchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/seo-context'],
+    handler: (client, { project, ...query }) => client.getWebflowSeoContext(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_changes',
+    title: 'Compare saved Webflow snapshots',
+    description: 'Compare two saved snapshots by stable identity and locale without provider calls. Keeps old and new observation and evidence IDs. Removals require complete coverage. Use the returned snapshot and the same comparison filters with nextCursor.',
+    access: 'read',
+    tier: 'webflow',
+    inputSchema: webflowChangesQuerySchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/webflow/changes'],
+    handler: (client, { project, ...query }) => client.getWebflowChanges(project, query),
+  }),
+  defineTool({
+    name: 'canonry_webflow_page_meta_preview',
+    title: 'Preview Webflow page metadata',
+    description: 'Read before and proposed metadata for each page and locale. Shows public HTML separately from configured settings. Requires the Canonry webflow.write grant and sends no Webflow write.',
+    access: 'read',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowMetaRequestSchema.extend(projectInputSchema.shape),
+    annotations: readAnnotations(true),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/page-meta/preview'],
+    handler: (client, { project, ...body }) => client.previewWebflowPageMeta(project, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_page_meta_set',
+    title: 'Apply Webflow page metadata',
+    description: 'After preview and operator approval, write page metadata and verify it through a configuration read-back. Requires webflow.write and a site token with pages:write. A failed row does not stop the remaining rows. Never publishes the site.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowMetaRequestSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/page-meta'],
+    handler: (client, { project, ...body }) => client.setWebflowPageMeta(project, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_publish_item',
+    title: 'Publish one reviewed Webflow CMS item',
+    description: 'After operator approval, release the reviewed staged revision of one mapped CMS item and locale. Report Webflow live publication and public delivery separately.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_PUBLISH_SCOPE,
+    inputSchema: webflowPublishItemRequestSchema.extend({ ...projectInputSchema.shape, itemId: webflowResourceIdSchema }),
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: false, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/items/{itemId}/publish'],
+    handler: (client, { project, itemId, ...body }) => client.publishWebflowItem(project, itemId, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_unpublish_item',
+    title: 'Unpublish one Webflow CMS item',
+    description: 'After operator approval, remove the selected live CMS item and locale. Verify that the staged item remains available.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_PUBLISH_SCOPE,
+    inputSchema: webflowUnpublishItemRequestSchema.extend({ ...projectInputSchema.shape, itemId: webflowResourceIdSchema }),
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/items/{itemId}/unpublish'],
+    handler: (client, { project, itemId, ...body }) => client.unpublishWebflowItem(project, itemId, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_upload_asset',
+    title: 'Upload and verify a Webflow image',
+    description: 'With approval, upload a public JPEG, PNG or WebP image of up to 4 MB. Supply its base64 bytes, not a file path or URL. Requires webflow.write and a site token with assets:write. Returns verified bytes and library alt evidence.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: webflowUploadAssetRequestSchema.extend(projectInputSchema.shape),
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/webflow/assets/upload'],
+    handler: (client, { project, ...body }) => client.uploadWebflowAsset(project, body),
+  }),
+  defineTool({
+    name: 'canonry_webflow_disconnect',
+    title: 'Disconnect Webflow',
+    description: 'After operator approval, remove this project’s saved Webflow connection from Canonry. Requires Webflow write authority.',
+    access: 'write',
+    tier: 'webflow',
+    requiredScope: WEBFLOW_WRITE_SCOPE,
+    inputSchema: projectInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/webflow/disconnect'],
+    handler: async (client, input) => {
+      await client.disconnectWebflow(input.project)
+      return { project: input.project, disconnected: true }
+    },
+  }),
+  defineTool({
     name: 'canonry_google_connections_list',
     title: 'List Google connections',
     description: 'List configured Google connections for a Canonry project.',
@@ -3134,7 +3545,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_sitemaps_submit',
     title: 'Submit GSC sitemaps',
-    description: 'Submit up to 50 explicit sitemap URLs, preferred sitemap indexes, or every standalone top-level file plus index child to Google Search Console for refetching. Parent indexes are not redundantly submitted in all-files mode. Google acceptance does not guarantee indexing.',
+    description: 'Submit up to 50 explicit sitemap URLs, preferred sitemap indexes, or every standalone top-level file plus index child to Google Search Console for refetching. Parent indexes are not redundantly submitted in all-files mode. Google acceptance does not guarantee indexing. Each failed sitemap carries a code: PROVIDER_ERROR (rate limited, a Google 5xx, or no answer) is worth retrying later; VALIDATION_ERROR, NOT_FOUND or FORBIDDEN needs a fix first.',
     access: 'write',
     tier: 'gsc',
     inputSchema: gscSitemapsSubmitInputSchema,
@@ -3579,7 +3990,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_traffic_analytics',
     title: 'Get traffic analytics',
-    description: 'Read complete stored server-traffic totals, daily history, crawler and AI-referral breakdowns, and prior-period changes for 7, 14, 30, or 90 days (default 30). Returns activity null when no traffic source is configured. Project-wide for Simple and Advanced portfolios; Property, Target, and market attribution are unavailable. Never starts provider work or a sync.',
+    description: 'Read complete stored server-traffic totals, daily history, crawler and AI-referral breakdowns, and prior-period changes for 7, 14, 30, 90, or 180 days (default 30). Returns activity null when no traffic source is configured. Project-wide for Simple and Advanced portfolios; Property, Target, and market attribution are unavailable. Never starts provider work or a sync.',
     access: 'read',
     tier: 'traffic',
     inputSchema: z.object({ project: projectNameSchema, period: trafficAnalyticsPeriodSchema.optional() }),
@@ -4485,14 +4896,17 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_memory_list',
-    title: 'List agent memory',
-    description: 'Read project-scoped durable notes Aero has stored via canonry_memory_set (plus compaction summaries). Returns entries newest-first. The N most-recent entries are also injected into the system prompt at session start, so you usually do not need to call this — reach for it when you need older context or the full note value.',
+    title: 'List or search agent memory',
+    description: 'Read or full-text search project-scoped durable notes Aero has stored via canonry_memory_set (plus compaction summaries). Without `q`, returns entries newest-first. Pass `q` (>= 2 chars) to BM25-ranked FTS5 search older notes and compaction summaries by topic — use this when recalling context outside the N most-recent entries hydrated into the system prompt.',
     access: 'read',
     tier: 'agent',
-    inputSchema: projectInputSchema,
+    inputSchema: projectInputSchema.extend({
+      q: z.string().trim().min(2).optional().describe('Optional full-text search query (>= 2 chars) across note keys and values.'),
+      limit: z.number().int().min(1).max(100).optional().describe('Optional maximum entries to return (1-100).'),
+    }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/agent/memory'],
-    handler: (client, input) => client.listAgentMemory(input.project),
+    handler: (client, input) => client.listAgentMemory(input.project, { q: input.q, limit: input.limit }),
   }),
   defineTool({
     name: 'canonry_memory_set',
@@ -4517,12 +4931,16 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.forgetAgentMemory(input.project, input.key),
   }),
   defineTool({
-    name: 'canonry_agent_conversations_list', title: 'List Aero conversations',
-    description: 'List Aero conversations. Instance administrators only. New and resume preserve the previous conversation; shared project notes are retained. Creation requires a UUID that must be reused on retries.',
-    access: 'read', tier: 'agent', inputSchema: projectInputSchema.extend({ offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }),
+    name: 'canonry_agent_conversations_list', title: 'List or search Aero conversations',
+    description: 'List or full-text search Aero conversations. Instance administrators only. Pass optional `q` (>= 2 chars) to FTS5 search conversation titles and user/assistant messages across active and archived conversations (BM25-ranked). New and resume preserve the previous conversation; shared project notes are retained. Creation requires a UUID that must be reused on retries.',
+    access: 'read', tier: 'agent', inputSchema: projectInputSchema.extend({
+      q: z.string().trim().min(2).optional().describe('Optional full-text search query (>= 2 chars) over conversation titles and message text.'),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+    }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/agent/conversations'],
-    handler: (client, input) => client.listAgentConversations(input.project, { offset: input.offset, limit: input.limit }),
+    handler: (client, input) => client.listAgentConversations(input.project, { offset: input.offset, limit: input.limit, q: input.q }),
   }),
   defineTool({
     name: 'canonry_agent_conversations_get', title: 'Read an Aero conversation',

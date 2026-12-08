@@ -248,6 +248,25 @@ describe('createGuardedFetch', () => {
     })
   })
 
+  test('does not send a redirected write when redirect is set to error', async () => {
+    site = await startRecordingSite((request, response) => {
+      if (request.path === '/start') {
+        response.writeHead(307, { Location: '/next' }).end()
+        return
+      }
+      response.writeHead(200).end('ok')
+    })
+
+    await expect(createGuardedFetch({ allowLoopback: true, honorErrorRedirect: true })(`http://127.0.0.1:${site.port}/start`, {
+      method: 'POST',
+      redirect: 'error',
+      body: 'draft',
+    })).rejects.toBeInstanceOf(EgressFailedError)
+    expect(site.requests.map(({ path, method, body }) => ({ path, method, body }))).toEqual([
+      { path: '/start', method: 'POST', body: 'draft' },
+    ])
+  })
+
   test.each([
     [301, 'POST', 'GET', ''],
     [302, 'POST', 'GET', ''],
@@ -316,4 +335,119 @@ describe('createGuardedFetch', () => {
     await expect(failed).rejects.toThrow(`127.0.0.1:${site.port} redirected more than ${GUARDED_FETCH_MAX_REDIRECTS} times`)
     expect(site.requests).toHaveLength(GUARDED_FETCH_MAX_REDIRECTS + 1)
   })
+
+  test('does not materialize FormData when the target is refused or the signal is already aborted', async () => {
+    const arrayBufferSpy = vi.spyOn(Response.prototype, 'arrayBuffer')
+    try {
+      const refusedForm = new FormData()
+      refusedForm.append('file', new Blob(['secret'], { type: 'image/png' }), 'hero.png')
+      await expect(createGuardedFetch()('http://127.0.0.1:1/upload', {
+        method: 'POST',
+        body: refusedForm,
+      })).rejects.toBeInstanceOf(EgressRefusedError)
+      expect(arrayBufferSpy).not.toHaveBeenCalled()
+
+      const abortReason = new Error('caller aborted')
+      const abortedForm = new FormData()
+      abortedForm.append('file', new Blob(['secret'], { type: 'image/png' }), 'hero.png')
+      await expect(createGuardedFetch({ allowLoopback: true })('http://127.0.0.1:1/upload', {
+        method: 'POST',
+        body: abortedForm,
+        signal: AbortSignal.abort(abortReason),
+      })).rejects.toBe(abortReason)
+      expect(arrayBufferSpy).not.toHaveBeenCalled()
+    } finally {
+      arrayBufferSpy.mockRestore()
+    }
+  })
+
+  test('materializes FormData with a multipart boundary content-type and strips stale content-length', async () => {
+    site = await startRecordingSite((_request, response) => response.writeHead(200).end('uploaded'))
+    const guardedFetch = createGuardedFetch({ allowLoopback: true })
+    const form = new FormData()
+    form.append('file', new Blob(['png-bytes'], { type: 'image/png' }), 'hero.png')
+    form.append('title', 'Hero')
+
+    const res = await guardedFetch(`http://127.0.0.1:${site.port}/wp-json/wp/v2/media`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': '99999',
+      },
+      body: form,
+    })
+
+    expect(res.status).toBe(200)
+    const [req] = site.requests
+    expect(req!.headers['content-type']).toMatch(/^multipart\/form-data;\s*boundary=/i)
+    expect(Number(req!.headers['content-length'])).toBe(Buffer.byteLength(req!.body, 'utf8'))
+    expect(req!.body).toContain('filename="hero.png"')
+    expect(req!.body).toContain('png-bytes')
+    expect(req!.body).toContain('name="title"')
+  })
+
+  test('drops FormData body and content-type on 301/302 and strips Authorization cross-origin on 307', async () => {
+    for (const status of [301, 302] as const) {
+      site = await startRecordingSite((request, response) => {
+        if (request.path === '/upload') {
+          response.writeHead(status, { Location: '/after' }).end()
+          return
+        }
+        response.writeHead(200).end('ok')
+      })
+      const guardedFetch = createGuardedFetch({ allowLoopback: true })
+      const form = new FormData()
+      form.append('file', new Blob(['payload'], { type: 'image/png' }), 'hero.png')
+
+      const res = await guardedFetch(`http://127.0.0.1:${site.port}/upload`, {
+        method: 'POST',
+        body: form,
+      })
+      expect(res.status).toBe(200)
+      const followed = site.requests[1]!
+      expect(followed.method).toBe('GET')
+      expect(followed.body).toBe('')
+      expect(followed.headers['content-type']).toBeUndefined()
+      await site.close()
+      site = undefined
+    }
+
+    otherSite = await startRecordingSite((_request, response) => response.writeHead(200).end('landed'))
+    const landing = `http://127.0.0.1:${otherSite.port}/landing`
+    site = await startRecordingSite((_request, response) => response.writeHead(307, { Location: landing }).end())
+    const guardedFetch = createGuardedFetch({ allowLoopback: true })
+    const form = new FormData()
+    form.append('file', new Blob(['multipart-bytes'], { type: 'image/png' }), 'hero.png')
+
+    const res = await guardedFetch(`http://127.0.0.1:${site.port}/start`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Basic d3A6cGFzcw==',
+        Cookie: 'session=1',
+      },
+      body: form,
+    })
+
+    expect(await res.text()).toBe('landed')
+    expect(site.requests[0]!.headers.authorization).toBe('Basic d3A6cGFzcw==')
+    const [landed] = otherSite.requests
+    expect(landed!.method).toBe('POST')
+    expect(landed!.headers['content-type']).toMatch(/^multipart\/form-data;\s*boundary=/i)
+    expect(landed!.body).toContain('multipart-bytes')
+    expect(landed!.headers.authorization).toBeUndefined()
+    expect(landed!.headers.cookie).toBeUndefined()
+  })
+})
+
+test('checks the per-request destination boundary before DNS at every redirect', async () => {
+  site = await startRecordingSite((_request, response) => {
+    response.writeHead(302, { Location: 'https://outside.example.test/asset' }).end()
+  })
+  const resolveTarget = vi.fn(publicFixturePolicy())
+  const guarded = createGuardedFetch({ resolveTarget })
+  await expect(guarded(`http://${PUBLIC_SITE}:${site.port}/asset`, {}, {
+    allowTarget: url => url.hostname === PUBLIC_SITE,
+  })).rejects.toMatchObject({ redirected: true })
+  expect(resolveTarget).toHaveBeenCalledTimes(1)
+  expect(site.requests.map(request => request.path)).toEqual(['/asset'])
 })

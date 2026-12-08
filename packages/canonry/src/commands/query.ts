@@ -1,8 +1,9 @@
 import fs from 'node:fs'
-import { reportedQueryClasses, type QueryClass } from '@canonry/canonry-contracts'
+import { queryTextMatcher, reportedQueryClasses, uniqueQueryTexts, untrackedQueryTexts, type QueryClass } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl } from '../cli-output.js'
+import { readInputText } from '../cli-input.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
   return createApiClient()
@@ -11,7 +12,7 @@ function getClient() {
 /** Shown where the server reports no class. The CLI never fills one in. */
 const NO_CLASS = '-'
 const CLASS_COLUMN_WIDTH = 'non-brand'.length
-const NO_CLASS_NOTE = `${NO_CLASS} = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (canonry query workspace shows the class per Property).`
+const NO_CLASS_NOTE = `${NO_CLASS} = no class: the project has no usable brand name, or its measurement plan holds no single class for that query (\`canonry query workspace <project>\` shows the class per Property).`
 const CLASS_NOT_REPORTED_NOTE = `${NO_CLASS} = class not reported: this server version does not send a query class. Upgrade the server to see it.`
 
 function classCell(queryClass: QueryClass | null | undefined): string {
@@ -32,22 +33,31 @@ function dashNotes(rows: ReadonlyArray<{ queryClass?: QueryClass | null }>): str
 
 export async function addQueries(project: string, queries: string[], format?: string): Promise<void> {
   const client = getClient()
+  // The append answers with the whole list, which cannot tell a query this
+  // add stored from one already tracked in the same spelling, so read first.
+  const tracked = (await client.listQueries(project)).map(row => row.query)
   // The API answers an append with the project's query list, already classed.
   const queryClasses = reportedQueryClasses(queries, await client.appendQueries(project, queries))
 
+  // A query tracked before, in any spelling, is that query, not a new one.
+  const added = new Set(untrackedQueryTexts(tracked, queries))
+  const addedCount = added.size
+
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
-      addedCount: queries.length,
+      addedCount,
       queryClasses,
-    }, null, 2))
+    })
     return
   }
 
-  console.log(`Added ${queries.length} ${queries.length === 1 ? 'query' : 'queries'} to "${project}".`)
+  console.log(`Added ${addedCount} ${addedCount === 1 ? 'query' : 'queries'} to "${project}".`)
   for (const entry of queryClasses) {
-    console.log(`  ${classCell(entry.queryClass)}  ${entry.query}`)
+    const note = entry.trackedAs !== undefined ? `  (already tracked as "${entry.trackedAs}")`
+      : added.has(entry.query) ? '' : '  (already tracked)'
+    console.log(`  ${classCell(entry.queryClass)}  ${entry.query}${note}`)
   }
   for (const note of dashNotes(queryClasses)) console.log(`  ${note}`)
 }
@@ -63,7 +73,7 @@ export async function replaceQueries(
   if (opts?.dryRun) {
     const preview = await client.previewReplaceQueries(project, queries)
     if (isJson) {
-      console.log(JSON.stringify({ dryRun: true, ...preview }, null, 2))
+      printJson({ dryRun: true, ...preview })
       return
     }
     const { diff, snapshotImpact } = preview
@@ -74,47 +84,55 @@ export async function replaceQueries(
     console.log(`    + added:     ${diff.added.length}${diff.added.length ? `  (${diff.added.join(', ')})` : ''}`)
     console.log(`    - removed:   ${diff.removed.length}${diff.removed.length ? `  (${diff.removed.join(', ')})` : ''}`)
     console.log(`    = unchanged: ${diff.unchanged.length}${diff.unchanged.length ? `  (${diff.unchanged.join(', ')})` : ''}`)
+    const merged = diff.merged ?? []
+    const respelled = diff.respelled ?? []
+    if (merged.length) console.log(`    ~ merged:    ${merged.length}  (${merged.map(entry => `"${entry.query}" into "${entry.into}"`).join(', ')})`)
+    if (respelled.length) console.log(`    ~ respelled: ${respelled.length}  (${respelled.map(entry => `"${entry.from}" as "${entry.to}"`).join(', ')})`)
     console.log(`  Snapshot impact:`)
-    console.log(`    Replace wipes every queries row and re-inserts with new IDs, so ALL`)
-    console.log(`    existing snapshots get detached (queryId → NULL; queryText preserved).`)
-    console.log(`    Snapshots affected: ${snapshotImpact.snapshotsDetached} across ${snapshotImpact.affectedQueries} ${snapshotImpact.affectedQueries === 1 ? 'query' : 'queries'}`)
+    console.log(`    Kept and merged queries keep their snapshots; a removed query's snapshots`)
+    console.log(`    are detached (queryId → NULL; queryText preserved).`)
+    console.log(`    Snapshots detached: ${snapshotImpact.snapshotsDetached} across ${snapshotImpact.affectedQueries} ${snapshotImpact.affectedQueries === 1 ? 'query' : 'queries'}`)
     console.log(``)
     console.log(`No DB writes performed. Re-run without --dry-run to apply.`)
     return
   }
 
   await client.putQueries(project, queries)
+  // A replace stores each query once, trimmed, and drops a blank one.
+  const replacedCount = uniqueQueryTexts(queries).length
 
   if (isJson) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
-      replacedCount: queries.length,
-    }, null, 2))
+      replacedCount,
+    })
     return
   }
 
-  console.log(`Set ${queries.length} ${queries.length === 1 ? 'query' : 'queries'} for "${project}".`)
+  console.log(`Set ${replacedCount} ${replacedCount === 1 ? 'query' : 'queries'} for "${project}".`)
 }
 
 export async function removeQueries(project: string, queries: string[], format?: string): Promise<void> {
   const client = getClient()
-  const existing = await client.listQueries(project) as Array<{ query: string }>
-  const existingSet = new Set(existing.map(q => q.query))
-  const removedQueries = queries.filter(q => existingSet.has(q))
+  // The server removes a query named in any spelling, so report each stored
+  // spelling it removes: "root canal" removes, and names, "Root canal".
+  const named = queryTextMatcher(queries)
+  const removedQueries = (await client.listQueries(project)).map(row => row.query).filter(named)
   await client.deleteQueries(project, queries)
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       queries,
       removedQueries,
       removedCount: removedQueries.length,
-    }, null, 2))
+    })
     return
   }
 
   console.log(`Removed ${removedQueries.length} ${removedQueries.length === 1 ? 'query' : 'queries'} from "${project}".`)
+  for (const query of removedQueries) console.log(`  ${query}`)
 }
 
 export async function listQueries(project: string, format?: string): Promise<void> {
@@ -122,7 +140,7 @@ export async function listQueries(project: string, format?: string): Promise<voi
   const qs = await client.listQueries(project)
 
   if (format === 'json') {
-    console.log(JSON.stringify(qs, null, 2))
+    printJson(qs)
     return
   } else if (format === 'jsonl') {
     // One self-contained query per line. Each line carries `project` so a line
@@ -158,7 +176,7 @@ export async function importQueries(project: string, filePath: string, format?: 
     })
   }
 
-  const content = fs.readFileSync(filePath, 'utf-8')
+  const content = readInputText(filePath, `The query import file ${filePath}`)
   const queries = content
     .split('\n')
     .map(line => line.trim())
@@ -166,12 +184,12 @@ export async function importQueries(project: string, filePath: string, format?: 
 
   if (queries.length === 0) {
     if (isMachineFormat(format)) {
-      console.log(JSON.stringify({
+      printJson({
         project,
         filePath,
         queries: [],
         importedCount: 0,
-      }, null, 2))
+      })
       return
     }
 
@@ -180,19 +198,23 @@ export async function importQueries(project: string, filePath: string, format?: 
   }
 
   const client = getClient()
+  // The append skips a query the basket holds in any spelling, so count only
+  // the ones it did not hold.
+  const tracked = (await client.listQueries(project)).map(row => row.query)
   await client.appendQueries(project, queries)
+  const importedCount = untrackedQueryTexts(tracked, queries).length
 
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       filePath,
       queries,
-      importedCount: queries.length,
-    }, null, 2))
+      importedCount,
+    })
     return
   }
 
-  console.log(`Imported ${queries.length} ${queries.length === 1 ? 'query' : 'queries'} to "${project}".`)
+  console.log(`Imported ${importedCount} ${importedCount === 1 ? 'query' : 'queries'} to "${project}".`)
 }
 
 export async function generateQueries(
@@ -215,21 +237,25 @@ export async function generateQueries(
     }
   }
 
+  let savedCount = 0
   if (saved) {
+    // The append skips a query the basket already holds, in any spelling.
+    const tracked = (await client.listQueries(project)).map(row => row.query)
     await client.appendQueries(project, result.queries)
+    savedCount = untrackedQueryTexts(tracked, result.queries).length
     if (!isMachineFormat(opts.format)) {
-      console.log(`\nSaved ${result.queries.length} ${result.queries.length === 1 ? 'query' : 'queries'} to "${project}".`)
+      console.log(`\nSaved ${savedCount} ${savedCount === 1 ? 'query' : 'queries'} to "${project}".`)
     }
   }
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify({
+    printJson({
       project,
       provider: result.provider,
       queries: result.queries,
       generatedCount: result.queries.length,
       saved,
-      savedCount: saved ? result.queries.length : 0,
-    }, null, 2))
+      savedCount,
+    })
   }
 }

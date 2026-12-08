@@ -10,6 +10,8 @@ import type {
   WordpressEnv,
   WordpressLlmsTxtDto,
   WordpressManualAssistDto,
+  WordpressMediaDto,
+  WordpressMediaMimeType,
   WordpressPageDetailDto,
   WordpressPageSummaryDto,
   WordpressSchemaBlockDto,
@@ -20,8 +22,8 @@ import type {
   WordpressSeoStateDto,
   WordpressSiteStatusDto,
 } from '@canonry/canonry-contracts'
-import { wordpressEnvSchema, describeError, escapeRegExp } from '@canonry/canonry-contracts'
-import type { WordpressClientConnection, WordpressConnectionRecord, WordpressRestPage, WordpressSiteContext } from './types.js'
+import { asRecord, wordpressEnvSchema, describeError, escapeRegExp, batchItemErrorCode, BatchItemErrorCodes, validateWordpressMediaBytes } from '@canonry/canonry-contracts'
+import type { WordpressClientConnection, WordpressConnectionRecord, WordpressRestMedia, WordpressRestPage, WordpressSiteContext, WordpressUploadMediaInput } from './types.js'
 import { WordpressApiError } from './types.js'
 import type { SchemaPageEntry, SchemaProfileFile } from './schema-templates.js'
 import { generateSchema, isSupportedSchemaType, parseSchemaPageEntry } from './schema-templates.js'
@@ -62,14 +64,15 @@ function validateConnection(connection: WordpressConnectionRecord, siteUrl: stri
   validateSiteUrl(siteUrl)
 }
 
-// HTTP request timeout (30 s for authenticated REST calls, 15 s for public HTML fetches).
+// HTTP request timeout (30 s for authenticated REST calls, 60 s for media uploads, 15 s for public HTML fetches).
 // Prevents the process from hanging indefinitely on a slow or unresponsive WordPress site.
 const WP_REQUEST_TIMEOUT_MS = 30_000
+const WP_MEDIA_UPLOAD_TIMEOUT_MS = 60_000
 const WP_FETCH_TEXT_TIMEOUT_MS = 15_000
 const WP_MAX_TEXT_BYTES = 5 * 1024 * 1024
 const WP_MAX_ERROR_BODY_CHARS = 500
 
-const PAGE_FIELDS = 'id,slug,status,link,modified,modified_gmt,title,content,meta'
+const PAGE_FIELDS = 'id,slug,status,link,modified,modified_gmt,title,content,meta,featured_media'
 const PAGE_LIST_FIELDS = 'id,slug,status,link,modified,modified_gmt,title'
 const VERIFY_PAGE_FIELDS = 'id,status'
 const VERIFY_USER_FIELDS = 'id,slug'
@@ -131,6 +134,7 @@ async function fetchJson<T>(
   siteUrl: string,
   path: string,
   init?: RequestInit,
+  timeoutMs = WP_REQUEST_TIMEOUT_MS,
 ): Promise<{ body: T; response: Response }> {
   // Recommendation: Use HTTPS for authenticated REST calls to protect Basic Auth credentials
   if (siteUrl.startsWith('http:')) {
@@ -138,6 +142,7 @@ async function fetchJson<T>(
     // The credentials (Basic Auth) are being sent over plaintext.
   }
 
+  const isFormDataBody = typeof FormData !== 'undefined' && init?.body instanceof FormData
   const res = await (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
     ...init,
     // Defense-in-depth for direct callers without createGuardedFetch: never
@@ -145,10 +150,10 @@ async function fetchJson<T>(
     redirect: 'error',
     headers: {
       'Authorization': `Basic ${encodeBasicAuth(connection.username, connection.appPassword)}`,
-      ...(init?.body != null ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.body != null && !isFormDataBody ? { 'Content-Type': 'application/json' } : {}),
       ...(init?.headers ?? {}),
     },
-    signal: AbortSignal.timeout(WP_REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   })
 
   if (res.status === 401 || res.status === 403) {
@@ -181,8 +186,15 @@ async function fetchJson<T>(
     throw new WordpressApiError('UPSTREAM_ERROR', `WordPress API error (${res.status}): ${detail}`, res.status)
   }
 
+  let body: T
+  try {
+    body = (await res.json()) as T
+  } catch {
+    throw new WordpressApiError('UPSTREAM_ERROR', `WordPress API returned a non-JSON response (${res.status})`, 502)
+  }
+
   return {
-    body: (await res.json()) as T,
+    body,
     response: res,
   }
 }
@@ -591,7 +603,7 @@ export async function getPageBySlug(
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  const host = hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase()
   return (
     host === 'localhost'
     || host.endsWith('.localhost')
@@ -599,7 +611,7 @@ function isLoopbackHostname(hostname: string): boolean {
     || host === '0.0.0.0'
     || host === '::'
     || /^127\./.test(host)
-    || /^::ffff:127\./.test(host)
+    || /^::ffff:(?:127\.|7f[0-9a-f]{2}:|0\.0\.0\.0$|0:0$)/i.test(host)
   )
 }
 
@@ -653,29 +665,271 @@ export async function getPageDetail(
     link: page.link ?? null,
     env: site.env,
     content: page.content?.raw ?? page.content?.rendered ?? '',
+    ...(typeof page.featured_media === 'number' && Number.isSafeInteger(page.featured_media) && page.featured_media >= 0
+      ? { featuredMedia: page.featured_media }
+      : {}),
     seo,
     schemaBlocks,
   }
 }
 
+function validateFeaturedMedia(value: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new WordpressApiError('VALIDATION_ERROR', 'featuredMedia must be a non-negative integer', 400)
+  }
+  return value
+}
+
+function normalizeHostForComparison(hostname: string): string {
+  return hostname.replace(/\.+$/, '').toLowerCase()
+}
+
+function isCanonicalSiteHostMatch(siteHostname: string, candidateHostname: string): boolean {
+  const siteHost = normalizeHostForComparison(siteHostname)
+  const candidateHost = normalizeHostForComparison(candidateHostname)
+  if (siteHost === candidateHost) return true
+  if (isLoopbackHostname(siteHost) || isLoopbackHostname(candidateHost)) return false
+
+  const isApexAndWwwPair = (apex: string, wwwHost: string): boolean => (
+    !apex.startsWith('www.')
+    && apex.includes('.')
+    && !apex.startsWith('[')
+    && !/^\d+(?:\.\d+)*$/.test(apex)
+    && wwwHost === `www.${apex}`
+  )
+
+  return isApexAndWwwPair(siteHost, candidateHost) || isApexAndWwwPair(candidateHost, siteHost)
+}
+
+function isAllowedSiteRedirectTarget(parsedSite: URL, candidate: URL): boolean {
+  if (candidate.protocol !== 'http:' && candidate.protocol !== 'https:') return false
+  if (candidate.username !== '' || candidate.password !== '') return false
+  if (parsedSite.protocol === 'https:' && candidate.protocol !== 'https:') return false
+  if (isLoopbackHostname(candidate.hostname) && !isLoopbackHostname(parsedSite.hostname)) return false
+  if (candidate.origin === parsedSite.origin) return true
+  if (!isCanonicalSiteHostMatch(parsedSite.hostname, candidate.hostname)) return false
+  if (candidate.protocol === parsedSite.protocol) {
+    return candidate.port === parsedSite.port
+  }
+  return parsedSite.protocol === 'http:'
+    && candidate.protocol === 'https:'
+    && parsedSite.port === ''
+    && candidate.port === ''
+}
+
+function validateUploadedMediaSourceUrl(siteUrl: string, responseUrl: string, rawSourceUrl: unknown): string {
+  if (typeof rawSourceUrl !== 'string' || rawSourceUrl.trim().length === 0) {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response is missing a valid source_url', 502)
+  }
+
+  let parsedSite: URL
+  let parsedSource: URL
+  try {
+    parsedSite = new URL(siteUrl)
+    parsedSource = new URL(rawSourceUrl.trim())
+  } catch {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response returned an invalid source_url', 502)
+  }
+
+  if (parsedSource.protocol !== 'http:' && parsedSource.protocol !== 'https:') {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response returned an unsupported source_url protocol', 502)
+  }
+  if (parsedSource.username !== '' || parsedSource.password !== '') {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response returned a source_url with embedded credentials', 502)
+  }
+  if (parsedSite.protocol === 'https:' && parsedSource.protocol !== 'https:') {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response returned a non-HTTPS source_url for an HTTPS site', 502)
+  }
+  if (isLoopbackHostname(parsedSource.hostname) && !isLoopbackHostname(parsedSite.hostname)) {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response returned a loopback source_url for a remote site', 502)
+  }
+
+  let expectedUrl = parsedSite
+  if (responseUrl) {
+    let parsedResponse: URL
+    try {
+      parsedResponse = new URL(responseUrl)
+    } catch {
+      throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload returned an invalid response URL', 502)
+    }
+    if (!isAllowedSiteRedirectTarget(parsedSite, parsedResponse)) {
+      throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload redirected to an unexpected origin', 502)
+    }
+    expectedUrl = parsedResponse
+  }
+
+  const sameOrigin = parsedSource.origin === expectedUrl.origin
+  const upgradedSameHost = expectedUrl.protocol === 'http:'
+    && parsedSource.protocol === 'https:'
+    && expectedUrl.port === ''
+    && parsedSource.port === ''
+    && normalizeHostForComparison(parsedSource.hostname) === normalizeHostForComparison(expectedUrl.hostname)
+
+  if (!sameOrigin && !upgradedSameHost) {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response returned a source_url from an unexpected origin', 502)
+  }
+
+  return parsedSource.toString()
+}
+
+function parseUploadedMediaResponse(
+  raw: unknown,
+  siteUrl: string,
+  responseUrl: string,
+  fallbackMimeType: WordpressMediaMimeType,
+): WordpressMediaDto {
+  const payload = asRecord(raw)
+  if (!payload) {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload returned an invalid JSON payload', 502)
+  }
+
+  const id = payload.id
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+    throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response is missing a valid media id', 502)
+  }
+
+  const sourceUrl = validateUploadedMediaSourceUrl(siteUrl, responseUrl, payload.source_url)
+
+  let mimeType: string = fallbackMimeType
+  if (typeof payload.mime_type === 'string' && payload.mime_type.trim().length > 0) {
+    const trimmedMime = payload.mime_type.trim()
+    const normalizedMime = trimmedMime.toLowerCase().split(';', 1)[0]!.trim()
+    if (!normalizedMime.startsWith('image/') || normalizedMime === 'image/svg+xml' || normalizedMime.includes('svg')) {
+      throw new WordpressApiError('UPSTREAM_ERROR', 'WordPress media upload response returned an unsupported or non-image mime_type', 502)
+    }
+    mimeType = trimmedMime
+  }
+
+  let title: string | undefined
+  if (typeof payload.title === 'string') {
+    const trimmed = payload.title.trim()
+    if (trimmed.length > 0) title = trimmed
+  } else {
+    const titleObj = asRecord(payload.title)
+    if (typeof titleObj?.raw === 'string' && titleObj.raw.length > 0) {
+      title = titleObj.raw
+    } else if (typeof titleObj?.rendered === 'string') {
+      const stripped = stripHtml(titleObj.rendered)
+      if (stripped.length > 0) title = stripped
+    }
+  }
+
+  const altText = typeof payload.alt_text === 'string' && payload.alt_text.length > 0
+    ? payload.alt_text
+    : undefined
+
+  const mediaDetails = asRecord(payload.media_details)
+  const width = typeof mediaDetails?.width === 'number' && Number.isSafeInteger(mediaDetails.width) && mediaDetails.width > 0
+    ? mediaDetails.width
+    : undefined
+  const height = typeof mediaDetails?.height === 'number' && Number.isSafeInteger(mediaDetails.height) && mediaDetails.height > 0
+    ? mediaDetails.height
+    : undefined
+
+  return {
+    id,
+    sourceUrl,
+    mimeType,
+    ...(title !== undefined ? { title } : {}),
+    ...(altText !== undefined ? { altText } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+  }
+}
+
+export async function uploadMedia(
+  connection: WordpressClientConnection,
+  body: WordpressUploadMediaInput,
+  env?: WordpressEnv,
+): Promise<WordpressMediaDto> {
+  const site = resolveEnvironment(connection, env)
+  validateConnection(connection, site.siteUrl)
+
+  const validated = validateWordpressMediaBytes(body.data, {
+    filename: body.filename,
+    mimeType: body.mimeType,
+  })
+  if (!validated.ok) {
+    throw new WordpressApiError('VALIDATION_ERROR', validated.message, 400)
+  }
+
+  const formData = new FormData()
+  const fileBytes = Uint8Array.from(body.data)
+  formData.append('file', new Blob([fileBytes], { type: validated.mimeType }), validated.filename)
+  if (body.title !== undefined) {
+    formData.append('title', body.title)
+  }
+  if (body.altText !== undefined) {
+    formData.append('alt_text', body.altText)
+  }
+
+  // At-most-once write discipline: never auto-retry POST /wp-json/wp/v2/media on
+  // timeout or network uncertainty, since the media item may already have been created.
+  const { body: created, response } = await fetchJson<WordpressRestMedia>(
+    connection,
+    site.siteUrl,
+    '/wp-json/wp/v2/media',
+    {
+      method: 'POST',
+      body: formData,
+    },
+    WP_MEDIA_UPLOAD_TIMEOUT_MS,
+  )
+
+  const uploaded = parseUploadedMediaResponse(created, site.siteUrl, response.url, validated.mimeType)
+
+  if (
+    body.altText !== undefined
+    && body.altText.trim().length > 0
+    && (uploaded.altText ?? '').trim() !== body.altText.trim()
+  ) {
+    try {
+      const { body: updated, response: updatedResponse } = await fetchJson<WordpressRestMedia>(
+        connection,
+        site.siteUrl,
+        `/wp-json/wp/v2/media/${uploaded.id}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ alt_text: body.altText }),
+        },
+      )
+      return parseUploadedMediaResponse(updated, site.siteUrl, updatedResponse.url, validated.mimeType)
+    } catch (error) {
+      const statusCode = error instanceof WordpressApiError ? error.statusCode : 502
+      const code = error instanceof WordpressApiError ? error.code : 'UPSTREAM_ERROR'
+      throw new WordpressApiError(
+        code,
+        `Uploaded media #${uploaded.id} (${uploaded.sourceUrl}), but setting alt_text failed: ${describeError(error)}`,
+        statusCode,
+      )
+    }
+  }
+
+  return uploaded
+}
+
 export async function createPage(
   connection: WordpressClientConnection,
-  body: { title: string; slug: string; content: string; status?: string },
+  body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number },
   env?: WordpressEnv,
 ): Promise<WordpressPageDetailDto> {
   const site = resolveEnvironment(connection, env)
+  const payload: Record<string, unknown> = {
+    title: body.title,
+    slug: body.slug,
+    content: body.content,
+    status: body.status ?? 'draft',
+  }
+  if (body.featuredMedia !== undefined) {
+    payload.featured_media = validateFeaturedMedia(body.featuredMedia)
+  }
   const { body: created } = await fetchJson<WordpressRestPage>(
     connection,
     site.siteUrl,
     '/wp-json/wp/v2/pages',
     {
       method: 'POST',
-      body: JSON.stringify({
-        title: body.title,
-        slug: body.slug,
-        content: body.content,
-        status: body.status ?? 'draft',
-      }),
+      body: JSON.stringify(payload),
     },
   )
 
@@ -685,10 +939,18 @@ export async function createPage(
 export async function updatePageBySlug(
   connection: WordpressClientConnection,
   slug: string,
-  body: { title?: string; slug?: string; content?: string; status?: string },
+  body: { title?: string; slug?: string; content?: string; status?: string; featuredMedia?: number },
   env?: WordpressEnv,
 ): Promise<WordpressPageDetailDto> {
   const site = resolveEnvironment(connection, env)
+  const payload: Record<string, unknown> = {}
+  if (body.title !== undefined) payload.title = body.title
+  if (body.slug !== undefined) payload.slug = body.slug
+  if (body.content !== undefined) payload.content = body.content
+  if (body.status !== undefined) payload.status = body.status
+  if (body.featuredMedia !== undefined) {
+    payload.featured_media = validateFeaturedMedia(body.featuredMedia)
+  }
   const page = await getPageBySlug(connection, slug, site.env)
   const { body: updated } = await fetchJson<WordpressRestPage>(
     connection,
@@ -696,7 +958,7 @@ export async function updatePageBySlug(
     `/wp-json/wp/v2/pages/${page.id}`,
     {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
     },
   )
 
@@ -958,6 +1220,9 @@ export async function deploySchema(
       return {
         slug,
         status: 'stripped',
+        // The write was accepted but the user's role cannot keep <script>
+        // tags: a permission to grant, not a call to retry.
+        code: BatchItemErrorCodes.FORBIDDEN,
         schemasInjected: schemas.map((s) => typeof s['@type'] === 'string' ? s['@type'] : 'Unknown'),
         manualAssist: {
           manualRequired: true,
@@ -980,12 +1245,13 @@ export async function deploySchema(
     }
   } catch (error) {
     if (error instanceof WordpressApiError && error.code === 'NOT_FOUND') {
-      return { slug, status: 'skipped', error: `Page "${slug}" not found` }
+      return { slug, status: 'skipped', error: `Page "${slug}" not found`, code: BatchItemErrorCodes.NOT_FOUND }
     }
     return {
       slug,
       status: 'failed',
       error: describeError(error),
+      code: (connection.itemErrorCode ?? batchItemErrorCode)(error),
     }
   }
 }
@@ -1012,6 +1278,7 @@ export async function deploySchemaFromProfile(
           slug,
           status: 'failed',
           error: `Unsupported schema type(s): ${unsupported.map((u) => u.type).join(', ')}`,
+          code: BatchItemErrorCodes.VALIDATION_ERROR,
         }
       }
 

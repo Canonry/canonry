@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, shellQuote } from '@canonry/canonry-contracts'
 import { adsConnections } from '@canonry/canonry-db'
 import type { CheckDefinition } from '../types.js'
 
@@ -48,7 +48,7 @@ const adsConnectionCheck: CheckDefinition = {
         status: CheckStatuses.fail,
         code: 'ads.auth.missing-key',
         summary: 'An ads connection row exists but no SDK key is stored in the local config.',
-        remediation: `Re-run \`canonry ads connect ${ctx.project.name} --api-key <sdk-key>\` to restore the credential.`,
+        remediation: `Re-run \`canonry ads connect ${shellQuote(ctx.project.name)} --api-key <sdk-key>\` to restore the credential.`,
         details: { adAccountId: row.adAccountId },
       }
     }
@@ -91,7 +91,7 @@ const adsRecentSyncCheck: CheckDefinition = {
         status: CheckStatuses.warn,
         code: 'ads.data.never-synced',
         summary: 'The connected ad account has never been synced.',
-        remediation: `Run \`canonry ads sync ${ctx.project.name}\` (and schedule it: \`canonry schedule set ${ctx.project.name} --kind ads-sync --preset daily\`).`,
+        remediation: `Run \`canonry ads sync ${shellQuote(ctx.project.name)}\` (and schedule it: \`canonry schedule set ${shellQuote(ctx.project.name)} --kind ads-sync --preset daily\`).`,
       }
     }
     const syncedAtMs = new Date(row.lastSyncedAt).getTime()
@@ -102,7 +102,7 @@ const adsRecentSyncCheck: CheckDefinition = {
         status: CheckStatuses.fail,
         code: 'ads.data.stale',
         summary: `Last ads sync was ${Math.round(ageDays)} days ago (> ${ADS_RECENT_SYNC_FAIL_DAYS}d).`,
-        remediation: `Run \`canonry ads sync ${ctx.project.name}\` and check the ads-sync schedule.`,
+        remediation: `Run \`canonry ads sync ${shellQuote(ctx.project.name)}\` and check the ads-sync schedule.`,
         details,
       }
     }
@@ -111,7 +111,7 @@ const adsRecentSyncCheck: CheckDefinition = {
         status: CheckStatuses.warn,
         code: 'ads.data.aging',
         summary: `Last ads sync was ${Math.round(ageDays)} days ago (> ${ADS_RECENT_SYNC_WARN_DAYS}d).`,
-        remediation: `Schedule daily syncs: \`canonry schedule set ${ctx.project.name} --kind ads-sync --preset daily\`.`,
+        remediation: `Schedule daily syncs: \`canonry schedule set ${shellQuote(ctx.project.name)} --kind ads-sync --preset daily\`.`,
         details,
       }
     }

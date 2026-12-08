@@ -423,6 +423,28 @@ export async function historyRoutes(app: FastifyInstance) {
       else dedupedByQuery.set(combined.resolvedQueryId, [combined])
     }
 
+    // A run asks a query once per engine and location, but merging two
+    // spellings of a query moves both spellings' answers onto the kept one,
+    // so a run that asked both holds two answers in one engine's slot. Read
+    // them as one answer, as `runs` does (mentioned if either was, cited if
+    // either was), so an engine's history never changes inside one run.
+    function oneAnswerPerRunAndLocation(snaps: readonly ResolvedTimelineSnapshot[]): ResolvedTimelineSnapshot[] {
+      const slots = new Map<string, { snap: ResolvedTimelineSnapshot; states: CitationState[] }>()
+      for (const snap of snaps) {
+        const key = JSON.stringify([snap.runId, snap.location])
+        const slot = slots.get(key)
+        if (!slot) {
+          slots.set(key, { snap, states: [snap.citationState] })
+          continue
+        }
+        slot.states.push(snap.citationState)
+        if (!slot.snap.answerMentioned && snap.answerMentioned) slot.snap = snap
+      }
+      return [...slots.values()]
+        .map(({ snap, states }) => ({ ...snap, citationState: combineCitationStates(states)! }))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    }
+
     function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[]) {
       // The last measured citation state. An answer without sources neither
       // gains nor loses a citation, so a measured answer after one compares
@@ -479,8 +501,7 @@ export async function historyRoutes(app: FastifyInstance) {
       const byProvider = rawByQueryProvider.get(q.id)
       if (byProvider) {
         for (const [provider, provSnaps] of byProvider) {
-          provSnaps.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-          providerRuns[provider] = computeTransitions(provSnaps)
+          providerRuns[provider] = computeTransitions(oneAnswerPerRunAndLocation(provSnaps))
         }
       }
 
@@ -489,8 +510,7 @@ export async function historyRoutes(app: FastifyInstance) {
       const byModel = rawByQueryModel.get(q.id)
       if (byModel) {
         for (const [modelKey, modelSnaps] of byModel) {
-          modelSnaps.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-          modelRuns[modelKey] = computeTransitions(modelSnaps)
+          modelRuns[modelKey] = computeTransitions(oneAnswerPerRunAndLocation(modelSnaps))
         }
       }
 

@@ -1,5 +1,5 @@
 import { createApiClient } from '../client.js'
-import { emitJsonl } from '../cli-output.js'
+import { emitJsonl, printJson } from '../cli-output.js'
 import { isMachineFormat, usageError } from '../cli-error.js'
 import { NOTIFICATION_EVENT_DESCRIPTIONS, notificationEventSchema, type NotificationEvent } from '@canonry/canonry-contracts'
 
@@ -31,7 +31,7 @@ export async function addNotification(project: string, opts: {
   }) as NotificationResponse
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -44,7 +44,7 @@ export async function listNotifications(project: string, format?: string): Promi
   const results = await client.listNotifications(project) as NotificationResponse[]
 
   if (format === 'json') {
-    console.log(JSON.stringify(results, null, 2))
+    printJson(results)
     return
   } else if (format === 'jsonl') {
     // Each notification already carries `projectId`, so a line stands alone
@@ -69,7 +69,7 @@ export async function removeNotification(project: string, id: string, format?: s
   const client = getClient()
   await client.deleteNotification(project, id)
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, id, removed: true }, null, 2))
+    printJson({ project, id, removed: true })
     return
   }
   console.log(`Notification ${id} removed from "${project}"`)
@@ -91,7 +91,7 @@ export async function updateNotification(project: string, id: string, opts: {
   })
 
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 
@@ -103,7 +103,7 @@ export async function testNotification(project: string, id: string, format?: str
   const client = getClient()
   const result = await client.testNotification(project, id) as { status: number; ok: boolean }
   if (isMachineFormat(format)) {
-    console.log(JSON.stringify({ project, id, ...result }, null, 2))
+    printJson({ project, id, ...result })
     return
   }
   if (result.ok) {
@@ -128,7 +128,7 @@ function describeEvent(event: string): string {
 function printEvents(events: readonly string[], format?: string): void {
   const catalog = events.map(e => ({ event: e, description: describeEvent(e) }))
   if (format === 'json') {
-    console.log(JSON.stringify(catalog, null, 2))
+    printJson(catalog)
     return
   } else if (format === 'jsonl') {
     // Each record self-identifies via `event`, so it's

@@ -3,6 +3,8 @@ import { CANONRY_COMMUNITY_LINKS, compareSemver, isStrictSemver } from '@canonry
 interface ReleaseHighlight {
   title?: string
   text: string
+  /** Optional scannable bullet points rendered beneath `text`. */
+  bullets?: readonly string[]
   /** A terminal command shown on its own line, never inside `text`. */
   command?: string
   action?: { label: string; href: string; icon: 'Discord' }
@@ -33,6 +35,70 @@ export interface ReleaseNotes {
 
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
+  {
+    version: '7.141.0',
+    // Every reader can ask which social posts get cited; naming an owner needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Cited social posts and who owns them',
+      text: 'Ask your agent which Reddit threads, YouTube videos and other social posts AI answers cite, with the title, community or channel behind each one.',
+      bullets: [
+        'A video or thread counts once however it was linked, with the queries and engines that cite it.',
+        ...(canWrite ? ['Mark a channel, community or profile as yours or a competitor\'s to see whose posts get cited.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry citations social <project>' } : {}),
+    }],
+  },
+  {
+    version: '7.140.0',
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Webflow SEO and page changes',
+      text: 'Ask your agent to compare saved Webflow snapshots and show which pages changed.',
+      bullets: [
+        'Check titles, headings, links and image descriptions against the page visitors saw.',
+        ...(canWrite ? ['With publishing access, preview a draft and publish one approved post while other edits stay staged.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry webflow seo-context <project> --stored-only' } : {}),
+    }],
+  },
+  {
+    version: '7.139.0',
+    // Every audience gets faster relevance-ranked search across project evidence;
+    // write-authorized operators also get Aero note/conversation recall, and
+    // self-hosted dashboards include the CLI command.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Faster full-text search across project evidence',
+      text: whatsNewOnly
+        ? 'Search stored answers, insights, research, social mentions, and reviews by relevance through your connected AI agent.'
+        : 'Search stored answers, insights, research, social mentions, and reviews by relevance from your AI agent or terminal.',
+      bullets: [
+        'Supports multi-word queries, word stemming, accents, and quoted phrases with much faster lookups on large histories.',
+        'Filter by Property, market, provider, or branded vs non-brand query class with per-Property citation status.',
+        ...(canWrite ? ['Aero can search saved notes and past conversations by relevance while keeping them separate from project search.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry search <project> "<query>" --kinds all' } : {}),
+    }],
+  },
+  {
+    version: '7.135.0',
+    // Every dashboard shows Activity and SEO, hosted and read-only views included.
+    highlights: () => [{
+      title: 'Activity: sticky date bar and Landing pages',
+      text: 'Keep date controls visible while scrolling and inspect where page activity came from.',
+      bullets: [
+        'Date bar stays pinned as you scroll (7d, 30d, 90d, 180d).',
+        'Top landing pages is now Landing pages with 4 tabs: All traffic, AI visitors, Google organic search, and AI crawlers.',
+        'Click a channel total to jump to its pages, or expand a page to see its traffic sources.',
+      ],
+    }, {
+      title: 'SEO: clearer rank progress and query views',
+      text: 'Read Google rank progress and saved searches without confusing them with AI Visibility queries.',
+      bullets: [
+        'Overview groups rank distribution, saved searches, and search gaps together.',
+        'Filter Searches you rank for by position band, search text, or landing page.',
+        'Saved searches that match your AI Visibility tracked queries are marked AI Visibility.',
+      ],
+    }],
+  },
   {
     version: '7.128.0',
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
@@ -100,5 +166,25 @@ export function availableReleaseNotes(current: string, audience: ReleaseAudience
     if (!/^\d+\.\d+\.0$/.test(version) || compareReleaseBoundaries(current, version) < 0) return []
     const visible = highlights(audience)
     return visible.length ? [{ version, highlights: visible }] : []
+  })
+}
+
+/** Case-insensitive search across release highlights (and version labels unless hidden in hosted mode). */
+export function filterReleaseNotes(
+  items: readonly ReleaseNotes[],
+  query: string,
+  options: { includeVersion?: boolean } = {},
+): ReleaseNotes[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return [...items]
+  const includeVersion = options.includeVersion !== false
+  return items.filter(release => {
+    if (includeVersion && (`v${release.version}`).toLowerCase().includes(needle)) return true
+    return release.highlights.some(highlight =>
+      (highlight.title?.toLowerCase().includes(needle) ?? false)
+      || highlight.text.toLowerCase().includes(needle)
+      || (highlight.bullets?.some(bullet => bullet.toLowerCase().includes(needle)) ?? false)
+      || (highlight.command?.toLowerCase().includes(needle) ?? false),
+    )
   })
 }

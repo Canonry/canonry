@@ -454,6 +454,46 @@ describe('GBP routes (Phase 1)', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1)
     })
 
+    // The per-minute cap passes, so once the retries run out it is the
+    // provider's 502 (CLI exit 2), unlike the gate above (429, exit 1).
+    it('maps a per-minute cap that outlasts the retries to a 502 provider rate limit', async () => {
+      ctx.seedProject('hotels', 'hotels.example.com')
+      ctx.seedGbpConnection('hotels.example.com', 'valid-access-token')
+      // No jitter, so the five backoff sleeps take no time.
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+      fetchSpy.mockResolvedValue({
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({
+          error: {
+            code: 429,
+            message: "Quota exceeded for quota metric 'Requests'",
+            status: 'RESOURCE_EXHAUSTED',
+            details: [{
+              reason: 'RATE_LIMIT_EXCEEDED',
+              metadata: { quota_limit_value: '300', quota_unit: '1/min/{project}' },
+            }],
+          },
+        }),
+      })
+
+      try {
+        const res = await ctx.app.inject({ method: 'POST', url: '/projects/hotels/gbp/locations/discover', payload: {} })
+        expect(res.statusCode).toBe(502)
+        expect(res.json()).toEqual({
+          error: {
+            code: 'PROVIDER_ERROR',
+            message: 'Google Business Profile API rate limit exceeded (300 QPM cap). Retries exhausted; try again shortly.',
+            details: { reason: 'provider-rate-limited', upstreamStatus: 429, quotaLimitValue: 300 },
+          },
+        })
+        // The first call and five retries.
+        expect(fetchSpy).toHaveBeenCalledTimes(6)
+      } finally {
+        random.mockRestore()
+      }
+    })
+
     it('writes an audit log entry on successful discover', async () => {
       const projectId = ctx.seedProject('hotels', 'hotels.example.com')
       ctx.seedGbpConnection('hotels.example.com', 'valid-access-token')
@@ -716,7 +756,8 @@ describe('GBP routes (Phase 1)', () => {
         expect(res.json()).toMatchObject({
           error: {
             code: 'INTEGRATION_NOT_CONNECTED',
-            message: 'No GBP connection found for this project. Run "canonry gbp connect" first.',
+            message: 'No GBP connection found for this project. Connect Google Business Profile from the project. From the CLI: `canonry gbp connect hotels`.',
+            details: { reason: 'integration-not-connected', integration: 'gbp', remediation: 'Connect Google Business Profile from the project. From the CLI: `canonry gbp connect hotels`.' },
           },
         })
       }

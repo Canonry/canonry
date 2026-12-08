@@ -9,6 +9,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
+import { printJson } from '../cli-output.js'
 
 const SURFACE_TITLES: Record<TrendSurface, string> = {
   'index-coverage': 'Index coverage',
@@ -38,7 +39,7 @@ export async function trendsCommand(
 ): Promise<void> {
   const result = await createApiClient().getTrends(project, { surface: opts.surface, window: opts.window, startDate: opts.startDate, endDate: opts.endDate })
   if (isMachineFormat(opts.format)) {
-    console.log(JSON.stringify(result, null, 2))
+    printJson(result)
     return
   }
 

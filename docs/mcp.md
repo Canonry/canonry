@@ -16,7 +16,7 @@ New public API/CLI capabilities should get MCP parity by default. If a capabilit
 
 Connected agents start with initialization guidance and `canonry_help`, not a
 skill installation. Call `canonry_help({intent: "status"})`, or use `diagnose`,
-`prospecting`, `measurement`, `integrations`, `reports`, `seo`, `operations`,
+`prospecting`, `measurement`, `integrations`, `reports`, `seo`, `webflow`, `operations`,
 `start`, or a short task description. Use `start` when the user is new or unsure
 what to ask: it routes to the first-run setup read and the `getting-started`
 playbook. The default response is a compact route, not the full catalog:
@@ -54,7 +54,7 @@ When a newer canonry is published, both stdio and hosted MCP tell the agent with
   "scope": "read-only",
   "workflow": "status",
   "next": ["canonry_projects_list", "canonry_project_overview"],
-  "workflows": ["seo", "operations", "status", "diagnose", "prospecting", "measurement", "integrations", "reports", "start"],
+  "workflows": ["seo", "webflow", "operations", "status", "diagnose", "prospecting", "measurement", "integrations", "reports", "start"],
   "approvalBoundary": ["provider reads", "sweeps", "writes"],
   "operationsGuideUrl": "https://github.com/Canonry/canonry/blob/main/docs/agent-operations/v1.md"
 }
@@ -686,7 +686,7 @@ Toolkits (loaded on demand):
 
 | Toolkit | What's in it | When to load |
 | --- | --- | --- |
-| `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest/get, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
+| `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest/get, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, cited social posts with owners (`canonry_citation_social`), its YouTube title and channel lookup, source owners list/set/remove, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
 | `setup` | project export/upsert, first-run setup status (`canonry_project_setup`), sitemap Target discovery, measurement setup/overview, draft get + paginated Targets/assignments/groups, guarded draft actions, query sets/templates, measurement-plan get/history/compile/diff/publish/deactivate, revision-pinned measurement report, queries list/add/remove/replace/generate, query topics (`canonry_topics_list`, `_create`, `_update`, `_delete`, `_assign`), legacy keyword aliases, competitors list/add/remove plus `canonry_competitors_aliases_set` (curated answer-text names) and the answer-derived auto-alias tools (`canonry_competitors_auto_aliases_detect`, `_apply`, `canonry_competitors_aliases_block`, `_unblock`), schedule get/list/set/delete plus `canonry_schedule_preview` (the next occurrence of proposed timing), answer-engine provider connections (`canonry_provider_settings_get`, `canonry_provider_settings_update`, `canonry_provider_disconnect`, `canonry_provider_test`, `canonry_providers_reload`), notification event names, notification webhooks (`canonry_notifications_list`, and `canonry_notification_update` to change an existing webhook's events or turn it on or off), telemetry status, insight dismiss, backlinks domains | Onboarding a project, discovering and publishing its Target measurement plan, reviewing stored Target evidence, editing queries/competitors/schedules, reviewing, testing or disconnecting a provider connection, reviewing notification capability or which events a webhook receives, and checking safe setup state |
 | `gsc` | `canonry_gsc_connect`, `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, Google connection status, performance, inspections, coverage and sitemaps | Connecting Search Console, refreshing its stored data, and reviewing search and indexing evidence |
 | `bing` | `canonry_bing_connect`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data | Connecting Bing Webmaster Tools and reviewing evidence for the selected site |
@@ -696,7 +696,8 @@ Toolkits (loaded on demand):
 | `google-ads` | connected status, customer discovery, stored conversion-action and effective-goal snapshots, and bounded read-only sync | Discovering Ads customer options or reviewing conversion evidence |
 | `gtm` | account, container, and workspace discovery, sanitized live/draft graphs, and bounded read-only sync | Discovering GTM resource options or reviewing tag-graph evidence |
 | `conversion-tracking` | declared contracts and stored cross-provider integrity assessments with no live provider call | Checking whether stored Google Ads and GTM evidence agrees with a contract |
-| `traffic` | Complete 7/14/30/90-day stored totals and breakdowns (`canonry_traffic_analytics`), referral burst assessment (raw counts, candidate evidence, separate adjusted estimate, coverage limits), list sources, source detail (24h totals + latest run), windowed crawler/AI-referral events, stored AI visitor journeys, Cloud Run / WordPress / Vercel connect, sync, async backfill for Cloud Run/Vercel (replaces hourly rollups in a `--days` window with current classifier output; WordPress requires a retention-aware repair) | Confirming server-log evidence of crawler hits or AI-referral sessions (e.g. GPTBot, ChatGPT-User), reviewing candidate AI-referral bursts before quoting server-side AI referral totals, wiring up / syncing a Cloud Run, WordPress, or Vercel traffic source, or one-shot reclassifying supported historical logs after a classifier change |
+| `webflow` | `canonry_webflow_status`, `canonry_webflow_onboard`, `canonry_webflow_pages`, `canonry_webflow_page`, `canonry_webflow_collections`, `canonry_webflow_items`, `canonry_webflow_item`, `canonry_webflow_assets`, `canonry_webflow_inventory`, `canonry_webflow_seo_page`, `canonry_webflow_preview`, `canonry_webflow_schema_check`, `canonry_webflow_page_meta_preview` (live reads), `canonry_webflow_onboard_apply`, `canonry_webflow_create_item`, `canonry_webflow_update_item`, `canonry_webflow_upload_asset`, `canonry_webflow_page_meta_set`, `canonry_webflow_publish_item`, `canonry_webflow_unpublish_item`, `canonry_webflow_disconnect` (writes), `canonry_webflow_sync` (snapshot collection), `canonry_webflow_seo_context` and `canonry_webflow_changes` (stored reads) | Check the saved site and its available domains and locales, onboard a blog collection, review or edit a staged CMS item, or remove the connection. Use the CLI or API to supply credentials. |
+| `traffic` | Complete 7/14/30/90/180-day stored totals and breakdowns (`canonry_traffic_analytics`), referral burst assessment (raw counts, candidate evidence, separate adjusted estimate, coverage limits), list sources, source detail (24h totals + latest run), windowed crawler/AI-referral events, stored AI visitor journeys, Cloud Run / WordPress / Vercel connect, sync, async backfill for Cloud Run/Vercel (replaces hourly rollups in a `--days` window with current classifier output; WordPress requires a retention-aware repair) | Confirming server-log evidence of crawler hits or AI-referral sessions (e.g. GPTBot, ChatGPT-User), reviewing candidate AI-referral bursts before quoting server-side AI referral totals, wiring up / syncing a Cloud Run, WordPress, or Vercel traffic source, or one-shot reclassifying supported historical logs after a classifier change |
 | `agent` | Aero memory list/set/forget, agent clear, agent webhook detach | Reading or writing project-scoped Aero notes, clearing a stuck conversation, removing an agent webhook |
 | `discovery` | **Find queries:** start/inspect ICP discovery sessions, harvest candidate seeds, and optionally promote approved findings into tracking. **Research queries:** start one run with `canonry_research_run_start` or reviewed destinations with `canonry_research_batch_start`. Read results with `canonry_research_runs_list` and `canonry_research_run_get`. Research never adds tracked queries. | Expanding or auditing a project's tracked-query basket, or researching specific queries, models, and locations without changing tracking. |
 
@@ -722,16 +723,51 @@ Use `--eager` or `CANONRY_MCP_EAGER=1` to register the available stdio catalog a
 
 `--eager` and `--read-only` compose: `canonry-mcp --eager --read-only` registers every read tool eagerly.
 
+### Webflow snapshots
+
+`canonry_webflow_sync` needs `webflow.sync` or full access. It saves public evidence and existing project signals locally. Continue paused syncs with the returned cursor after `retryAt`. Use `canonry_webflow_seo_context` and `canonry_webflow_changes` for stored-only reads. Both require the same project and active connection that collected the evidence.
+
+### Webflow page metadata
+
+Preview static metadata with `canonry_webflow_page_meta_preview`. It reads current settings and public HTML evidence. Both use Canonry’s `webflow.write` grant. Apply explicitly approved rows with `canonry_webflow_page_meta_set` using `webflow.write` and a site token with `pages:write`. A configured read-back can succeed while public HTML still shows the old values. Neither tool publishes.
+
+### Publishing a Webflow item
+
+Use `canonry_webflow_publish_item` and `canonry_webflow_unpublish_item` only after approval and with `webflow.publish` or `*`. The release tool requires the staged preview timestamp and returns distinct API, public delivery, and indexing evidence.
+
+### Webflow image assets
+
+With approval, `canonry_webflow_upload_asset` accepts a filename and base64 JPEG, PNG or WebP bytes. It uses the connected site's asset library and returns downloaded MD5 proof and library alt. Asset upload needs `webflow.write` and Webflow asset read/write scopes. Draft create/update tools accept `images` entries with an editable field `slug`, a site-owned `assetId`, and optional placement `alt`. Empty alt remains distinct from missing alt.
+
 ### Read-only scope and toolkits
 
-`--read-only` filters out write tools before the catalog is built, so toolkits with no read tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
+`--read-only` keeps only the read tools that pass the server's read-only gate, before the catalog is built. That gate refuses a read-only key every POST, PUT, PATCH and DELETE except the previews in `READ_SEMANTIC_OPERATIONS`, and `readOnlyKeyMaySend` in contracts states the same rule. The catalog excludes write tools and protected POST previews. The apply-config, competitor-change, query-replacement, and query-tracking previews remain available in stored-only mode with an authorized credential. The live Webflow page metadata preview requires an authorized full catalog. The schedule preview and the SEO refresh intent stay, because that gate lets a read-only key send them. Toolkits with no such tools appear as `empty` from `canonry_load_toolkit`. Mixed toolkits load with whatever survives the filter — the `agent` toolkit, for example, drops its writes (`canonry_memory_set`, `canonry_memory_forget`, `canonry_agent_clear`, `canonry_agent_webhook_detach`) and exposes only `canonry_memory_list` under read-only scope.
+
+The catalog offers live Webflow GET tools to credentials with `webflow.read-live`,
+`webflow.write` or `*`. Read credentials can use the saved Webflow evidence tools.
+
+Some authorization gates run when a tool is called. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
+
+- Administrator surfaces, which need the `*` key: `canonry_provider_settings_get`, `canonry_bing_sites`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
+- Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_ga_properties`, `canonry_discover_harvest`.
+- Business Profile post and review reads, which need `gbp.read`: `canonry_gbp_local_posts`, `canonry_gbp_local_post`, `canonry_gbp_local_post_attempt`, `canonry_gbp_reviews_live`.
+- Live Google Ads and Tag Manager reads, which need `google-marketing.read-live`: `canonry_google_ads_customers`, `canonry_gtm_accounts`, `canonry_gtm_containers`, `canonry_gtm_workspaces`.
+- The five OpenAI Ads paid reads, which need an ads grant (see the ads tools above): `canonry_ads_account`, `canonry_ads_geo_search`, `canonry_ads_conversion_pixels`, `canonry_ads_conversion_event_settings`, `canonry_ads_live_delivery`.
+
+The `stored-only` catalog for such a key lists five of them: `canonry_provider_settings_get`, `canonry_gbp_local_post_attempt`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
 
 ### Read-only API keys (auto-detection)
 
 The same startup probe preserves explicit narrow scopes such as `research.run`
-and filters the catalog to matching capabilities, not general writes.
+and filters the catalog by grant. Some listed tools still answer `403`:
+the four POST previews above, which the server's narrow-credential gate
+refuses, and the tools listed above whose routes require a grant the key
+lacks (an ads grant passes the five ads paid reads). The query-tracking
+preview's route declares `embed.queries.write`, so an embedded dashboard's
+query key gets past that gate there, and the route's own check then refuses it
+unless the request comes from the dashboard.
 
-A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method (`403 FORBIDDEN`). To avoid advertising tools that would 403 at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
+A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method except the previews in `READ_SEMANTIC_OPERATIONS` (`403 FORBIDDEN`). To avoid advertising tools that the read-only gate would refuse at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
 
 ## Safety Rules
 
@@ -818,10 +854,40 @@ scope and explicit approval. Their CLI equivalents are `content dismissals`,
 `content dismiss`, and `content restore`. REST restore returns HTTP 204;
 CLI and MCP return `{ targetRef, restored: true }`.
 
+### Cited social posts and source owners
+
+`canonry_citation_social` reads the social links the stored answers cite, one
+row per thread, video or post, with `platform`, `kind`, `title` and
+`titleSource`, `community` (a subreddit), `account` (a channel or handle) and
+`owner`. `byPlatform`, `byOwner` and `groups` count answers, each answer once.
+`owner` is `own` or `competitor` only when a source owner covers the link;
+`other` means the link names its community or account and nobody claimed it;
+`unknown` means nothing on record says whose it is, so it is never a "not
+ours". `ownerUnknown` and `lookupPending` are counted before the owner filters.
+
+`canonry_source_owners_list` reads the project's `{ owners, total }`.
+`canonry_source_owner_set` assigns one pattern on a social platform
+(`youtube.com/@handle`, `reddit.com/r/name`, a profile, or one video or thread
+link) to `own` or to a tracked `competitor`; the same pattern again replaces
+its owner. A link on any other site and a whole platform are refused.
+`canonry_source_owner_remove` deletes one. REST remove returns HTTP 204; CLI
+and MCP return `{ pattern, removed: true }`.
+
+`canonry_citation_social_lookup` stores the title and channel of cited YouTube
+videos that have no record yet. It sends one request per video to YouTube's
+public oEmbed endpoint, most cited first and at most `limit` per call (default
+50, up to 200). A call stops early once every request in a group of four fails
+or after a minute; call again while `remaining` is above zero, and wait first
+when a call ends with only failures. It spends no provider quota, but it is an
+outbound call and a write. All five tools are in `monitoring`; set, remove and
+lookup require write scope and explicit approval. Their CLI equivalents are
+`citations social`, `citations social-lookup`, `source-owners list`,
+`source-owners set` and `source-owners remove`.
+
 ### Traffic analytics
 
 `canonry_traffic_analytics` reads all stored traffic rollups in a selected
-7/14/30/90-day window (default 30), with equal-length prior totals and separate
+7/14/30/90/180-day window (default 30), with equal-length prior totals and separate
 verification and arrival-class counts. `activity` is null without a
 non-archived traffic source. Zero counts mean no matching stored events;
 they do not certify source sync or measurement coverage. `coverageStart` is

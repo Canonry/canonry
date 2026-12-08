@@ -99,6 +99,11 @@ import {
   canGenerateText,
   answerServiceCatalogFields,
   routeFamiliesOf,
+  cdpChromeLaunchHint,
+  googleOAuthNotConfigured,
+  integrationNotConnected,
+  notConnectedRefusal,
+  PROVIDER_SETUP_STEPS,
 } from "@canonry/canonry-contracts";
 import type {
   CanonryConfig,
@@ -172,6 +177,7 @@ import {
   removeWordpressConnection,
   upsertWordpressConnection,
 } from "./wordpress-config.js";
+import { createWebflowConnectionStore, removeWebflowProjectConnections } from "./webflow-config.js";
 import {
   getTelemetryStatus,
   holdAnonymousIdWrites,
@@ -1426,10 +1432,11 @@ export async function createServer(opts: {
     + removeLegacyGtmConnections(opts.config)
     + removeOrphanedGoogleAdsConnections(opts.config, liveProjectIds)
     + removeOrphanedGtmConnections(opts.config, liveProjectIds);
-  if (removedGoogleMarketingCredentials > 0) {
+  const removedWebflowCredentials = removeWebflowProjectConnections(opts.config, projectId => !liveProjectIds.has(projectId));
+  if (removedGoogleMarketingCredentials > 0 || removedWebflowCredentials) {
     persistConfigPatch({
-      googleAds: opts.config.googleAds,
-      gtm: opts.config.gtm,
+      ...(removedGoogleMarketingCredentials > 0 ? { googleAds: opts.config.googleAds, gtm: opts.config.gtm } : {}),
+      ...(removedWebflowCredentials ? { webflow: opts.config.webflow } : {}),
     });
   }
   const googleMarketingRuntime = createGoogleMarketingRuntime({
@@ -1441,45 +1448,43 @@ export async function createServer(opts: {
     saveConfigPatch: persistConfigPatch,
   });
 
-  const prepareGoogleMarketingCredentialDelete = (projectId: string): (() => void) | undefined => {
-    // Config storage is outside SQLite, so credential removal is persisted
-    // before the DB delete. The compensator below is best-effort only: these
-    // stores cannot commit atomically, and a failed compensator deliberately
-    // leaves credentials removed (including from memory) rather than making a
-    // still-uncertain project usable with stale OAuth material.
+  const prepareProjectCredentialDelete = (projectId: string): (() => void) | undefined => {
+    // Persist removal before deleting the SQLite project. If the transaction
+    // fails, restore the credentials; if restoration cannot be saved, keep
+    // them out of memory to match the saved config.
     const previousGoogleAdsConnections = opts.config.googleAds?.connections;
     const previousGtmConnections = opts.config.gtm?.connections;
+    const previousWebflow = opts.config.webflow;
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
+      opts.config.webflow = previousWebflow;
     };
     const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
     const removedGtm = removeGtmConnection(opts.config, projectId);
-    if (!removedGoogleAds && !removedGtm) return undefined;
+    const removedWebflow = removeWebflowProjectConnections(opts.config, id => id === projectId);
+    if (!removedGoogleAds && !removedGtm && !removedWebflow) return undefined;
 
+    const persistCredentials = () => persistConfigPatch({
+      ...(removedGoogleAds ? { googleAds: opts.config.googleAds } : {}),
+      ...(removedGtm ? { gtm: opts.config.gtm } : {}),
+      ...(removedWebflow ? { webflow: opts.config.webflow } : {}),
+    });
     try {
-      persistConfigPatch({
-        googleAds: opts.config.googleAds,
-        gtm: opts.config.gtm,
-      });
+      persistCredentials();
     } catch (error) {
       restore();
       throw error;
     }
 
-    // If the database transaction fails, try to restore the prior config. A
-    // failed restore remains security-first: the project stays in SQLite but
-    // its OAuth credentials stay durably removed until it is reconnected.
     return () => {
       restore();
       try {
-        persistConfigPatch({
-          googleAds: opts.config.googleAds,
-          gtm: opts.config.gtm,
-        });
+        persistCredentials();
       } catch (error) {
         removeGoogleAdsConnection(opts.config, projectId);
         removeGtmConnection(opts.config, projectId);
+        removeWebflowProjectConnections(opts.config, id => id === projectId);
         throw error;
       }
     };
@@ -1496,7 +1501,7 @@ export async function createServer(opts: {
         ? getGoogleAdsAuthConfig(opts.config)
         : getGtmAuthConfig(opts.config);
       if (!auth.clientId || !auth.clientSecret) {
-        throw new Error("Google OAuth client credentials are not configured.");
+        throw googleOAuthNotConfigured(null);
       }
       return getGoogleOAuthUrl(auth.clientId, input.redirectUri, [...input.scopes], input.state);
     },
@@ -1509,7 +1514,7 @@ export async function createServer(opts: {
         ? getGoogleAdsAuthConfig(opts.config)
         : getGtmAuthConfig(opts.config);
       if (!auth.clientId || !auth.clientSecret) {
-        throw new Error("Google OAuth client credentials are not configured.");
+        throw googleOAuthNotConfigured(null);
       }
       const tokens = await exchangeGoogleOAuthCode(
         auth.clientId,
@@ -2441,6 +2446,10 @@ export async function createServer(opts: {
     ) => saveSearchConnection("google", draft => removeGoogleConnection(draft, domain, connectionType)),
   } as const;
 
+  const webflowConnectionStore = createWebflowConnectionStore(
+    opts.config,
+    (webflow) => persistConfigPatch({ webflow }),
+  );
   const wordpressConnectionStore = {
     getConnection: (projectName: string) => {
       return getWordpressConnection(opts.config, projectName);
@@ -3873,6 +3882,7 @@ export async function createServer(opts: {
       });
     },
     wordpressConnectionStore,
+    webflowConnectionStore,
     ga4CredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,
@@ -4012,7 +4022,7 @@ export async function createServer(opts: {
         scheduler.upsert(projectId, SchedulableRunKinds.doctor);
       }
     },
-    onProjectDeleting: prepareGoogleMarketingCredentialDelete,
+    onProjectDeleting: prepareProjectCredentialDelete,
     // The delete cascades away the batch rows, so stop each outstanding batch
     // at the provider first, as a run cancel does. Best effort: a provider
     // refusal is logged inside and never blocks the delete.
@@ -4097,7 +4107,7 @@ export async function createServer(opts: {
     },
     onCdpScreenshot: async (query: string, targets?: string[]) => {
       const conn = registry.get("cdp:chatgpt");
-      if (!conn) throw new Error("CDP provider not configured");
+      if (!conn) throw notConnectedRefusal(integrationNotConnected, `ChatGPT in Chrome is not connected. ${cdpChromeLaunchHint()}`, "cdp");
       const result = await conn.adapter.executeTrackedQuery(
         { query, canonicalDomains: [], competitorDomains: [] },
         conn.config,
@@ -4118,7 +4128,7 @@ export async function createServer(opts: {
     onGenerateQueries: async (providerName, count, project) => {
       const provider = registry.get(providerName);
       if (!provider)
-        throw new Error(`Provider "${providerName}" is not configured`);
+        throw validationError(`Provider "${providerName}" is not configured. ${PROVIDER_SETUP_STEPS}`, { reason: 'provider-not-configured', provider: providerName, remediation: PROVIDER_SETUP_STEPS });
       // Query generation is plain text generation, which answer services do not offer.
       if (!canGenerateText(provider.adapter))
         throw validationError(`${provider.adapter.displayName} cannot generate queries. Choose a provider that generates text.`);

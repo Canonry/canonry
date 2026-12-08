@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify'
-import { and, desc, eq, like } from 'drizzle-orm'
-import { agentConversations, agentMemory, agentSessions, agentToolEvents, llmUsageEvents, parseJsonColumn, type DatabaseClient } from '@canonry/canonry-db'
+import { and, desc, eq, inArray, like } from 'drizzle-orm'
+import { agentConversations, agentMemory, agentSessions, agentToolEvents, llmUsageEvents, parseJsonColumn, searchAgentIndex, type DatabaseClient } from '@canonry/canonry-db'
 import { agentBusy, agentConversationCreateSchema, agentConversationListQuerySchema, agentConversationTitle, alreadyExists, notFound, validationError, type AgentConversation, type AgentConversationSummary } from '@canonry/canonry-contracts'
-import { requireInstanceAdministrator } from './auth.js'
+import { narrowKeyRefused, requireInstanceAdministrator } from './auth.js'
 import { auditFromRequest, resolveProject, writeAuditLog } from './helpers.js'
 
 type ActiveRow = typeof agentSessions.$inferSelect
@@ -16,9 +16,19 @@ export interface AgentConversationRuntime {
   reset(name: string): void
 }
 
+function parseStoredMessages(raw: string): ArchivedRow['messages'] {
+  const parsed: unknown = parseJsonColumn(raw, [])
+  return Array.isArray(parsed) ? (parsed as ArchivedRow['messages']) : []
+}
+
+function parseStoredFollowUpQueue(raw: string): ArchivedRow['followUpQueue'] {
+  const parsed: unknown = parseJsonColumn(raw, [])
+  return Array.isArray(parsed) ? (parsed as ArchivedRow['followUpQueue']) : []
+}
+
 function summary(row: ActiveRow | ArchivedRow, active: boolean): AgentConversationSummary {
   return {
-    id: row.id, active, title: 'title' in row ? row.title : agentConversationTitle(parseJsonColumn(row.messages, [])),
+    id: row.id, active, title: 'title' in row ? row.title : agentConversationTitle(parseStoredMessages(row.messages)),
     modelProvider: row.modelProvider, modelId: row.modelId, createdAt: row.createdAt, updatedAt: row.updatedAt,
   }
 }
@@ -29,27 +39,69 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
   const archivedRow = (projectId: string, id: string) => db.select().from(agentConversations).where(and(eq(agentConversations.projectId, projectId), eq(agentConversations.id, id))).get()
   const detail = (projectId: string, name: string, id: string): AgentConversation => {
     const current = activeRow(projectId)
-    if (current?.id === id) return { ...summary(current, true), messages: parseJsonColumn(current.messages, []), isStreaming: runtime.isBusy(name) }
+    if (current?.id === id) return { ...summary(current, true), messages: parseStoredMessages(current.messages), isStreaming: runtime.isBusy(name) }
     const archived = archivedRow(projectId, id)
     if (!archived) throw notFound('conversation', id)
-    return { ...summary(archived, false), messages: archived.messages, isStreaming: false }
+    return { ...summary(archived, false), messages: Array.isArray(archived.messages) ? archived.messages : [], isStreaming: false }
   }
   const archive = (tx: Pick<DatabaseClient, 'insert'>, row: ActiveRow) => {
-    const messages = parseJsonColumn<ArchivedRow['messages']>(row.messages, [])
-    tx.insert(agentConversations).values({ ...row, title: agentConversationTitle(messages), messages, followUpQueue: parseJsonColumn(row.followUpQueue, []) }).run()
+    const messages = parseStoredMessages(row.messages)
+    tx.insert(agentConversations).values({ ...row, title: agentConversationTitle(messages), messages, followUpQueue: parseStoredFollowUpQueue(row.followUpQueue) }).run()
   }
   const prepare = (name: string) => {
     if (runtime.isBusy(name)) throw agentBusy(name)
     runtime.prepareConversationChange(name)
   }
 
-  app.get<{ Params: { name: string }; Querystring: { offset?: string; limit?: string } }>('/projects/:name/agent/conversations', async request => {
+  app.get<{ Params: { name: string }; Querystring: { offset?: string; limit?: string; q?: string } }>('/projects/:name/agent/conversations', async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const parsed = agentConversationListQuerySchema.safeParse(request.query)
     if (!parsed.success) throw validationError(parsed.error.message)
-    const { offset, limit } = parsed.data
+    const { offset, limit, q } = parsed.data
     const current = activeRow(project.id)
+
+    if (q !== undefined) {
+      const { matches, hasMore } = searchAgentIndex(db, project.id, q, {
+        kinds: ['session', 'conversation'],
+        limit,
+        offset,
+      })
+      const archivedIds = matches.filter(m => m.docKind === 'conversation').map(m => m.docId)
+      const archivedById = new Map(
+        archivedIds.length === 0
+          ? []
+          : db.select({
+              id: agentConversations.id,
+              title: agentConversations.title,
+              modelProvider: agentConversations.modelProvider,
+              modelId: agentConversations.modelId,
+              createdAt: agentConversations.createdAt,
+              updatedAt: agentConversations.updatedAt,
+            })
+              .from(agentConversations)
+              .where(and(eq(agentConversations.projectId, project.id), inArray(agentConversations.id, archivedIds)))
+              .all()
+              .map(row => [row.id, row] as const),
+      )
+      const conversations: AgentConversationSummary[] = []
+      for (const match of matches) {
+        if (match.docKind === 'session') {
+          if (current && current.id === match.docId) {
+            conversations.push(summary(current, true))
+          }
+        } else {
+          const archived = archivedById.get(match.docId)
+          if (archived) conversations.push({ ...archived, active: false })
+        }
+      }
+      return {
+        conversations,
+        currentConversationId: current?.id ?? null,
+        nextOffset: hasMore ? offset + limit : null,
+      }
+    }
+
     // Summaries do not load archived transcript payloads.
     const rows = db.select({ id: agentConversations.id, title: agentConversations.title, modelProvider: agentConversations.modelProvider,
       modelId: agentConversations.modelId, createdAt: agentConversations.createdAt, updatedAt: agentConversations.updatedAt })
@@ -68,7 +120,7 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
     return detail(project.id, project.name, request.params.id)
   })
 
-  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/agent/conversations', async request => {
+  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/agent/conversations', { config: { projectBoundRefusal: narrowKeyRefused } }, async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const parsed = agentConversationCreateSchema.safeParse(request.body)
@@ -101,7 +153,7 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
     return detail(project.id, project.name, id)
   })
 
-  app.post<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id/resume', async request => {
+  app.post<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id/resume', { config: { projectBoundRefusal: narrowKeyRefused } }, async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const { id } = request.params
@@ -122,7 +174,7 @@ export function registerAgentConversationRoutes(app: FastifyInstance, opts: { db
     return detail(project.id, project.name, id)
   })
 
-  app.delete<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id', async request => {
+  app.delete<{ Params: { name: string; id: string } }>('/projects/:name/agent/conversations/:id', { config: { projectBoundRefusal: narrowKeyRefused } }, async request => {
     requireInstanceAdministrator(request)
     const project = resolveProject(db, request.params.name)
     const { id } = request.params

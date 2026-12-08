@@ -2035,6 +2035,25 @@ describe('measurement query assets', () => {
     expect((await request('DELETE', '/measurement-query-templates/tpl-1')).statusCode).toBe(204)
     expect(db.select().from(queries).where(eq(queries.query, 'best gadget supplier')).all()).toHaveLength(1)
   })
+
+  // One tracked query per text, ignoring case and surrounding spaces: a
+  // template expansion that matches a tracked query in another spelling is
+  // that query, and two expansions that differ only in case are one query.
+  it('treats an expansion in another case as the tracked query and dedupes expansions by text', async () => {
+    expect((await request('PUT', '/measurement-query-templates/tpl-case', {
+      payload: { name: 'Supplier questions', pattern: '{thing} supplier', variables: ['thing'] },
+    })).statusCode).toBe(201)
+    const before = db.select().from(queries).all().length
+
+    const applied = await request('POST', '/measurement-query-templates/tpl-case/apply', {
+      payload: { bindings: [{ thing: 'Best Widget' }, { thing: 'best gadget' }, { thing: 'BEST GADGET' }] },
+    })
+    expect(applied.statusCode, applied.body).toBe(200)
+    expect(applied.json().existing).toEqual([{ queryId: queryId('best widget supplier'), queryText: 'best widget supplier' }])
+    expect(applied.json().created).toEqual([{ queryId: expect.any(String), queryText: 'best gadget supplier' }])
+    expect(db.select().from(queries).all()).toHaveLength(before + 1)
+    expect(db.select().from(queries).all().filter(row => row.query.toLowerCase() === 'best widget supplier')).toHaveLength(1)
+  })
 })
 
 describe('measurement operation receipts', () => {

@@ -16,7 +16,7 @@ import type { CanonryConfig } from '../src/config.js'
 import { createServer } from '../src/server.js'
 import { handoffTarget } from './oauth-handoff.js'
 import { canonryMcpTools, toolOperationAccess, type CanonryMcpTool } from '../src/mcp/tool-registry.js'
-import { OperationAccesses } from '@canonry/canonry-contracts'
+import { OperationAccesses, readOnlyKeyMaySend, WEBFLOW_LIVE_READ_SCOPE } from '@canonry/canonry-contracts'
 
 /**
  * MCP over Streamable HTTP. The properties worth pinning are the ones the
@@ -270,6 +270,12 @@ async function toolsFor(built: Built, url: string, key: string): Promise<string[
   return (parsed.result?.tools ?? []).map(tool => tool.name)
 }
 
+// Generic read credentials have no grant to contact Webflow.
+function readToolWithoutWebflowGrant(tool: CanonryMcpTool): boolean {
+  return tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend)
+    && (tool.tier !== 'webflow' || toolOperationAccess(tool) === OperationAccesses.stored)
+}
+
 describe('MCP over OAuth', () => {
   let built: Built
 
@@ -280,6 +286,32 @@ describe('MCP over OAuth', () => {
   afterEach(async () => {
     vi.restoreAllMocks()
     await built.cleanup()
+  })
+
+  it('accepts Webflow image arguments above the ordinary HTTP envelope limit', async () => {
+    routeMcpClientToListener(built)
+    const asset = {
+      id: '660d907ab9e91e3e9f56385e', siteId: '6258612d1ee792848f805dcf', fileName: 'photo.png',
+      hostedUrl: 'https://cdn.prod.website-files.com/example/photo.png', format: 'png' as const,
+      mimeType: 'image/png' as const, size: 1024 * 1024, width: 1, height: 1, libraryAlt: null,
+      libraryAltState: 'missing' as const, variants: [], folderId: null, md5: 'fixture', verifiedAt: '2026-11-06T10:42:00.000Z',
+    }
+    const upload = vi.spyOn(ApiClient.prototype, 'uploadWebflowAsset').mockResolvedValue(asset)
+    const transport = new StreamableHTTPClientTransport(new URL(built.origin + '/api/v1/mcp'), {
+      requestInit: { headers: { authorization: `Bearer ${built.wildcardKey}` } },
+    })
+    const client = new Client({ name: 'webflow-large-image', version: '1' })
+    try {
+      await client.connect(transport)
+      const dataBase64 = Buffer.alloc(1024 * 1024).toString('base64')
+      const result = await client.callTool({
+        name: 'canonry_webflow_upload_asset', arguments: { project: 'demo', fileName: 'photo.png', dataBase64 },
+      })
+      expect(result.structuredContent).toEqual(asset)
+      expect(upload).toHaveBeenCalledExactlyOnceWith('demo', { fileName: 'photo.png', dataBase64 })
+    } finally {
+      await client.close()
+    }
   })
 
   it('keeps Aero notes and provider details private for an admin read-only grant', async () => {
@@ -743,8 +775,40 @@ describe('MCP over Streamable HTTP', () => {
     expect(created.statusCode).toBe(200)
     const key = created.json().key as string
     const tools = await toolsFor(built, '/api/v1/mcp', key)
-    expect(tools).toEqual([...canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
+    expect(tools).toEqual([...canonryMcpTools.filter(tool => readToolWithoutWebflowGrant(tool) && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
     expect(tools).not.toContain('canonry_logs_list')
+  })
+
+  it('forwards a Webflow live-read grant to the tool call on the hosted endpoint', async () => {
+    routeMcpClientToListener(built)
+    const project = 'catalog-webflow'
+    const rootHeaders = { authorization: `Bearer ${built.wildcardKey}` }
+    const created = await request(built, {
+      method: 'PUT', url: '/api/v1/projects/' + project, headers: rootHeaders,
+      payload: { displayName: 'Webflow', canonicalDomain: 'webflow.example', country: 'US', language: 'en' },
+    })
+    expect(created.statusCode).toBe(201)
+    const issued = await request(built, {
+      method: 'POST', url: '/api/v1/keys', headers: rootHeaders,
+      payload: { name: 'Webflow live reader', scopes: [WEBFLOW_LIVE_READ_SCOPE] },
+    })
+    expect(issued.statusCode).toBe(200)
+    const { key } = issued.json<{ key: string }>()
+    const endpoint = new URL(built.origin + '/api/v1/mcp')
+    const client = new Client({ name: 'webflow-scope-test', version: '1' })
+    try {
+      await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: {
+        headers: { authorization: 'Bearer ' + key },
+      } }))
+      const names = (await client.listTools()).tools.map(tool => tool.name)
+      expect(names).toContain('canonry_webflow_status')
+      expect(names).toContain('canonry_webflow_seo_context')
+      expect(names).not.toContain('canonry_webflow_page_meta_preview')
+      const result = await client.callTool({ name: 'canonry_webflow_status', arguments: { project } })
+      expect(result.structuredContent).toEqual({ status: 'not_connected', connected: false, projectName: project })
+    } finally {
+      await client.close()
+    }
   })
 
   it('exposes internal reads only for host-approved bearers, never customer-admin OAuth', async () => {
@@ -807,8 +871,8 @@ describe('MCP over Streamable HTTP', () => {
     const tools = await toolsFor(built, url, readOnlyKey ? built.readOnlyKey : built.wildcardKey)
     const readOnly = readOnlyKey || url.endsWith('/readonly')
     const expected = canonryMcpTools.filter(tool => !tool.requiresOperator && !tool.requiresConnectionProfile && (url.endsWith('/readonly')
-      ? toolOperationAccess(tool) === OperationAccesses.stored
-      : !readOnly || tool.access === 'read')).map(tool => tool.name)
+      ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || tool.openApiOperations.every(readOnlyKeyMaySend))
+      : !readOnly || readToolWithoutWebflowGrant(tool))).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
     expect(tools).toEqual(expect.arrayContaining([
       'canonry_project_overview', 'canonry_visibility_report',
@@ -825,10 +889,10 @@ describe('MCP over Streamable HTTP', () => {
     expect(tools).not.toContain('canonry_load_toolkit')
   })
 
-  it('exposes the entire read catalog to an OAuth reader without write tools', async () => {
+  it('exposes the authorized read tools to an OAuth reader', async () => {
     const token = await mintAccessToken(built, { role: 'admin', scope: 'read' })
     const tools = await toolsFor(built, '/api/v1/mcp', token)
-    const expected = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator).map(tool => tool.name)
+    const expected = canonryMcpTools.filter(tool => readToolWithoutWebflowGrant(tool) && !tool.requiresOperator).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
   })
 

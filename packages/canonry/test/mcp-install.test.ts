@@ -191,6 +191,20 @@ describe('canonry mcp install (claude-desktop)', () => {
     })).rejects.toBeInstanceOf(CliError)
   })
 
+  it('refuses a config path it cannot read with FILE_READ_ERROR and exit 1', async () => {
+    // A directory exists, so it reaches the read, which used to throw a raw
+    // EISDIR that the CLI reported as CLI_ERROR with exit 2.
+    const error = await installMcp({
+      client: 'claude-desktop',
+      configPath: tmpRoot,
+      binPath: '/usr/local/bin/canonry-mcp',
+      dryRun: true,
+    }).then(() => undefined, (caught: unknown) => caught)
+    expect(error).toBeInstanceOf(CliError)
+    expect(error).toMatchObject({ code: 'FILE_READ_ERROR', exitCode: 1, details: { source: tmpRoot } })
+    expect((error as CliError).message).toMatch(new RegExp(`^The MCP client config ${tmpRoot} could not be read: EISDIR`))
+  })
+
   it('treats an existing entry without args as args: []', async () => {
     const configPath = configFile()
     fs.writeFileSync(configPath, JSON.stringify({

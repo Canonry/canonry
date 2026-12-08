@@ -15,7 +15,7 @@ prerequisite or a permission mechanism.
 
 Read the initialization guidance, then call `canonry_help` with an `intent`:
 `status`, `diagnose`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
-`seo`, `reports`, `start`, or a short task
+`seo`, `webflow`, `reports`, `start`, or a short task
 description. Use `start` when the user is new or unsure what to ask. Select an accessible project with `canonry_projects_list` before
 using its exact name in project tools. Inspect each listed tool's input schema;
 help suggests tool names, not invented arguments or authorization.
@@ -264,9 +264,11 @@ server. `schedule list <project>` lists all schedule kinds, and
 MCP returns legacy text JSON plus structured results. Objects keep their shape;
 arrays use `{items: [...]}` in `structuredContent`, and scalars use `{value: ...}`.
 Errors preserve the existing envelope and CLI exit codes: HTTP 4xx (including
-429 policy limits) use exit 1; HTTP 5xx use exit 2. Server-provided `Retry-After`
-and request IDs are exposed as `retryAfterMs` and `requestId` when available;
-clients do not infer retryability from HTTP 429 or retry automatically.
+429 from Canonry's own limits) use exit 1; HTTP 5xx use exit 2, a provider's rate
+limit included (`PROVIDER_ERROR`, `details.reason: provider-rate-limited`).
+Server-provided `Retry-After` and request IDs are exposed as `retryAfterMs` and
+`requestId` when available; clients do not infer retryability from HTTP 429 or
+retry automatically.
 For a write with an ambiguous outcome, inspect saved state or its receipt before
 retrying; a retry hint is not proof that repeating a write is safe.
 

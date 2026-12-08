@@ -6,11 +6,11 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { createClient, migrate, MIGRATION_VERSIONS, projects, queries, queryTopicMembers, queryTopics, type DatabaseClient } from '../src/index.js'
 import { insertLegacyProject, insertLegacyRow } from './legacy-rows.js'
 
-// v226 adds query topics: `query_topics` and `query_topic_members`. Existing
+// v230 adds query topics: `query_topics` and `query_topic_members`. Existing
 // projects start with none, so every query reads as Unassigned, and no
 // existing table changes shape.
 
-const TOPICS_VERSION = 226
+const TOPICS_VERSION = 230
 const NOW = '2026-12-01T00:00:00.000Z'
 
 function tempDb(versions = MIGRATION_VERSIONS): DatabaseClient {
@@ -31,7 +31,7 @@ function addTopic(db: DatabaseClient, id: string, projectId: string, name: strin
   db.insert(queryTopics).values({ id, projectId, name, nameKey, createdAt: NOW, updatedAt: NOW }).run()
 }
 
-describe('query topics (v226)', () => {
+describe('query topics (v230)', () => {
   it('is registered under its name', () => {
     expect(MIGRATION_VERSIONS.find(mv => mv.version === TOPICS_VERSION)?.name).toBe('query-topics')
   })

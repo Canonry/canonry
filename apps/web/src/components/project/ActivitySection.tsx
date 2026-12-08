@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Unplug, Upload } from 'lucide-react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, ChevronRight, RefreshCw, Unplug, Upload, X } from 'lucide-react'
 
 import { Link } from '@tanstack/react-router'
 import { Button } from '../ui/button.js'
@@ -36,6 +36,7 @@ import {
   GA_SEARCH_LANDING_DEFAULT_WINDOW,
   GA_SEARCH_LANDING_MAX_LIMIT,
   GA_SEARCH_LANDING_WINDOWS,
+  formatCalendarDay,
   formatDate,
   formatPercent,
   gaSearchLandingHasSearchData,
@@ -60,12 +61,14 @@ import {
   isPublicDemo,
 } from '../../api.js'
 import {
+  getApiV1ProjectsByNameGaAcquisitionOptions,
   getApiV1ProjectsByNameGaAiReferralDailyOptions,
   getApiV1ProjectsByNameGaOverviewOptions,
   getApiV1ProjectsByNameGaSearchLandingPagesOptions,
   getApiV1ProjectsByNameGaSessionHistoryOptions,
   getApiV1ProjectsByNameGaStatusOptions,
   getApiV1ProjectsByNameGaTrafficOptions,
+  getApiV1ProjectsByNameTrafficAnalyticsOptions,
 } from '@canonry/canonry-api-client/react-query'
 import type { ApiGaStatus, ApiGaTraffic, ApiGaTrafficAiLandingPage, ApiGaTrafficPage, ApiGaTrafficReferral, ApiGaSocialReferral, ApiGaSocialPlatformPerformance, ApiGaSocialPlatformRow, ApiGaSocialPlatformSource, GA4AiReferralDailyDto, GA4SessionHistoryEntry } from '../../api.js'
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
@@ -105,8 +108,10 @@ const EMPTY_AI_DAILY: GA4AiReferralDailyDto = {
 
 // No 'users': GA counts users DISTINCT at the grain requested, so an AI
 // landing-page user total cannot be summed and is no longer emitted.
-type PageSortKey = 'landingPage' | 'sessions' | 'organicSessions'
+type PageSortKey = 'landingPage' | 'sessions' | 'organicSessions' | 'directSessions'
 type AiLandingPageSortKey = 'landingPage' | 'source' | 'sessions'
+type LandingPagesTab = 'all' | 'ai' | 'search' | 'crawlers'
+type LandingChannelFilter = 'organic' | 'direct' | null
 
 export const ACTIVITY_COPY = {
   siteTrafficTooltip: 'GA4\'s own figures for the complete days ending yesterday, as GA4 counts them, each against the period of the same length before it. Pick a figure in any slot to chart it by day.',
@@ -172,12 +177,22 @@ function formatCompact(n: number): string {
   return n.toLocaleString()
 }
 
-/** "Oct 7 to Oct 20, 2026" for the window every figure was measured over. */
+/** "Oct 7 to Oct 20, 2026" (or "Dec 20, 2025 to Jan 18, 2026" across years) in UTC calendar dates. */
 function formatWindow(start: string | null, end: string | null): string | null {
   if (!start || !end) return null
-  const from = new Date(`${start}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-  const to = new Date(`${end}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-  return `${from} to ${to}`
+  const sameYear = start.slice(0, 4) === end.slice(0, 4)
+  const from = sameYear ? formatCalendarDay(start) : formatDate(start)
+  return `${from} to ${formatDate(end)}`
+}
+
+/** Map the sticky Activity period to GA4's Search Console landing-page report windows (30d uses GA4's 28d snapshot). */
+function searchWindowForOverview(window: GaOverviewWindow): GaSearchLandingWindow {
+  switch (window) {
+    case '7d': return '7d'
+    case '30d': return '28d'
+    case '90d': return '90d'
+    case '180d': return '180d'
+  }
 }
 
 function ServerActivityPanel({ projectName }: { projectName: string }) {
@@ -281,6 +296,7 @@ export function ActivitySection({ projectName }: { projectName: string }) {
                 id="ai-traffic-history-heading"
                 title="AI traffic history"
                 tooltip={ACTIVITY_COPY.aiHistoryTooltip}
+                meta={`Last ${GA_OVERVIEW_WINDOW_DAYS[trafficWindow]} days`}
               />
               <AiTrafficHistoryPanel
                 projectName={projectName}
@@ -714,7 +730,7 @@ export function ClickThroughActivity({ projectName, window: windowProp, periodCo
   projectName: string
   /** Owned by ActivitySection, which renders the only picker on the page. */
   window?: GaOverviewWindow | 'all'
-  /** That picker, shown in the Site traffic heading. Absent when mounted alone. */
+  /** That picker, pinned in the sticky Activity period bar above every panel it drives. */
   periodControl?: ReactNode
   /**
    * Rendered between the GA4 overview and the GA4 detail sections, and outside
@@ -726,26 +742,96 @@ export function ClickThroughActivity({ projectName, window: windowProp, periodCo
 }) {
   // Read-only here: ActivitySection owns the control. Defaulted so this
   // component stays independently mountable in tests.
-  const ga = useGaActivity(projectName, windowProp ?? '30d')
+  const activeWindow = windowProp ?? '30d'
+  const ga = useGaActivity(projectName, activeWindow)
+  const overviewSpan = ga.overview
+    ? formatWindow(ga.overview.current.startDate, ga.overview.current.endDate)
+    : ga.traffic ? formatWindow(ga.traffic.windowStart, ga.traffic.windowEnd) : null
+  const periodLabel = overviewSpan ?? (isGaOverviewWindow(activeWindow) ? `Last ${GA_OVERVIEW_WINDOW_DAYS[activeWindow]} days` : 'All time')
+  const connected = ga.status?.connected === true
+
   return (
     <>
-      <GaOverview ga={ga} projectName={projectName} periodControl={periodControl} />
+      {periodControl && (
+        <ActivityPeriodBar
+          periodControl={periodControl}
+          periodLabel={periodLabel}
+          refreshing={ga.loading && Boolean(ga.traffic || ga.overview)}
+          gaConnected={connected}
+        />
+      )}
+      <GaOverview ga={ga} projectName={projectName} />
       {between}
-      <GaDetails ga={ga} projectName={projectName} />
+      <GaDetails ga={ga} projectName={projectName} activeWindow={activeWindow} />
     </>
   )
 }
 
+function jumpToSection(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+/** Sticky period bar below Server activity: keeps the active window, UTC range, and section jumps visible while scrolling. */
+function ActivityPeriodBar({
+  periodControl,
+  periodLabel,
+  refreshing,
+  gaConnected,
+}: {
+  periodControl: ReactNode
+  periodLabel: string
+  refreshing: boolean
+  gaConnected: boolean
+}) {
+  const sections: ReadonlyArray<{ id: string; label: string }> = [
+    { id: 'site-traffic-heading', label: 'Site traffic' },
+    { id: 'ai-traffic-history-heading', label: 'AI history' },
+    ...(gaConnected
+      ? [
+          { id: 'traffic-by-channel-heading', label: 'Channels' },
+          { id: 'landing-pages-heading', label: 'Landing pages' },
+          { id: 'social-heading', label: 'Social' },
+        ]
+      : []),
+  ]
+  return (
+    <div
+      data-testid="activity-period-bar"
+      className="sticky top-0 z-20 -mx-1 mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-subtle bg-bg/95 px-1 py-2.5 backdrop-blur-sm"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        {periodControl}
+        <span className="text-label-13 tabular-nums text-secondary">
+          {periodLabel}
+          {refreshing && <span className="ml-2 text-muted">Updating…</span>}
+        </span>
+      </div>
+      <nav aria-label="Activity sections" className="hidden flex-wrap items-center gap-x-3 gap-y-1 sm:flex">
+        {sections.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => jumpToSection(item.id)}
+            className="cursor-pointer rounded-sm text-label-13 text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  )
+}
+
 /** "Site traffic": the GA4 figures and sessions per day, or the state that stands in for them. */
-function GaOverview({ ga, projectName, periodControl }: {
+function GaOverview({ ga, projectName }: {
   ga: GaActivity
   projectName: string
-  periodControl?: ReactNode
 }) {
   const { status, traffic, syncing, disconnecting, handleSync, handleDisconnect } = ga
   const connected = status?.connected === true
   const canManage = connected && !isEmbed() && !isPublicDemo()
   const windowLabel = traffic ? formatWindow(traffic.windowStart, traffic.windowEnd) : null
+  const syncedAt = traffic?.lastSyncedAt ?? status?.lastSyncedAt ?? null
 
   let body: ReactNode
   if (ga.loading && !status) {
@@ -788,7 +874,7 @@ function GaOverview({ ga, projectName, periodControl }: {
   }
 
   return (
-    <section aria-labelledby="site-traffic-heading">
+    <section aria-labelledby="site-traffic-heading" className="scroll-mt-16">
       <SectionHeading
         id="site-traffic-heading"
         title="Site traffic"
@@ -796,33 +882,29 @@ function GaOverview({ ga, projectName, periodControl }: {
           ? ACTIVITY_COPY.siteTrafficTooltip
           : windowLabel ? `${ACTIVITY_COPY.siteTrafficFallbackTooltip} Data covers ${windowLabel}.` : ACTIVITY_COPY.siteTrafficFallbackTooltip}
         meta={connected ? (
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span aria-hidden="true" className="inline-block size-2 rounded-full bg-positive-500" />
             GA4 property <span className="text-strong">{status.propertyId}</span>
             {status.clientEmail && <span className="text-muted">· {status.clientEmail}</span>}
+            <span className="text-muted">· {syncedAt ? `Last synced ${relativeTime(syncedAt)}` : 'Never synced'}</span>
           </span>
         ) : undefined}
-        actions={periodControl || canManage ? (
+        actions={canManage ? (
           <div className="flex flex-wrap items-center gap-2">
-            {periodControl}
-            {canManage && (
-              <>
-                <Button variant="outline" size="sm" disabled={syncing} onClick={asyncHandler(handleSync)}>
-                  <RefreshCw className={`mr-1.5 size-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                  {syncing ? 'Syncing…' : 'Sync'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-negative-400 hover:text-negative"
-                  disabled={disconnecting}
-                  onClick={asyncHandler(handleDisconnect)}
-                >
-                  <Unplug className="mr-1.5 size-3.5" />
-                  Disconnect
-                </Button>
-              </>
-            )}
+            <Button variant="outline" size="sm" disabled={syncing} onClick={asyncHandler(handleSync)}>
+              <RefreshCw className={`mr-1.5 size-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Syncing…' : 'Sync'}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-negative-400 hover:text-negative"
+              disabled={disconnecting}
+              onClick={asyncHandler(handleDisconnect)}
+            >
+              <Unplug className="mr-1.5 size-3.5" />
+              Disconnect
+            </Button>
           </div>
         ) : undefined}
       />
@@ -842,21 +924,30 @@ function GaOverview({ ga, projectName, periodControl }: {
 }
 
 /** The GA4 sections under the overview. Each section's figures stay in view; its charts and tables open in place. */
-function GaDetails({ ga, projectName }: { ga: GaActivity; projectName: string }) {
+function GaDetails({ ga, projectName, activeWindow }: { ga: GaActivity; projectName: string; activeWindow: GaOverviewWindow | 'all' }) {
   const { traffic, aiDaily, sessionHistory } = ga
   const [pageSort, setPageSort] = useState<{ key: PageSortKey; dir: SortDir }>({ key: 'sessions', dir: 'desc' })
   const [aiLandingSort, setAiLandingSort] = useState<{ key: AiLandingPageSortKey; dir: SortDir }>({ key: 'sessions', dir: 'desc' })
+  const [landingTab, setLandingTab] = useState<LandingPagesTab>('all')
+  const [channelFilter, setChannelFilter] = useState<LandingChannelFilter>(null)
+  const [expandedPage, setExpandedPage] = useState<string | null>(null)
+
+  const filteredPages = useMemo(() => {
+    const pages = traffic?.topPages ?? []
+    if (channelFilter === 'organic') return pages.filter(page => page.organicSessions > 0)
+    if (channelFilter === 'direct') return pages.filter(page => page.directSessions > 0)
+    return pages
+  }, [traffic?.topPages, channelFilter])
 
   const sortedPages = useMemo(() => {
-    if (!traffic?.topPages) return []
     const { key, dir } = pageSort
-    return [...traffic.topPages].sort((a, b) => {
+    return [...filteredPages].sort((a, b) => {
       const av = a[key]
       const bv = b[key]
       const order = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : Number(av) - Number(bv)
       return dir === 'asc' ? order : -order
     })
-  }, [traffic?.topPages, pageSort])
+  }, [filteredPages, pageSort])
 
   const topPagesTable = useClientTable({
     rows: sortedPages,
@@ -898,6 +989,40 @@ function GaDetails({ ga, projectName }: { ga: GaActivity; projectName: string })
     setAiLandingSort((current) => (current.key === key ? { key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: 'desc' }))
   }
 
+  function openChannelPages(channel: 'organic' | 'direct' | 'ai' | 'social' | 'other') {
+    if (channel === 'social') {
+      jumpToSection('social-heading')
+      return
+    }
+    if (channel === 'ai') {
+      setChannelFilter(null)
+      setLandingTab('ai')
+      jumpToSection('landing-pages-heading')
+      return
+    }
+    if (channel === 'organic') {
+      setChannelFilter('organic')
+      setPageSort({ key: 'organicSessions', dir: 'desc' })
+      topPagesTable.setPage(1)
+      setLandingTab('all')
+      jumpToSection('landing-pages-heading')
+      return
+    }
+    if (channel === 'direct') {
+      setChannelFilter('direct')
+      setPageSort({ key: 'directSessions', dir: 'desc' })
+      topPagesTable.setPage(1)
+      setLandingTab('all')
+      jumpToSection('landing-pages-heading')
+      return
+    }
+    setChannelFilter(null)
+    setPageSort({ key: 'sessions', dir: 'desc' })
+    topPagesTable.setPage(1)
+    setLandingTab('all')
+    jumpToSection('landing-pages-heading')
+  }
+
   if (!ga.status?.connected) return null
 
   const windowLabel = traffic ? formatWindow(traffic.windowStart, traffic.windowEnd) : null
@@ -924,13 +1049,67 @@ function GaDetails({ ga, projectName }: { ga: GaActivity; projectName: string })
       ? '0 matches'
       : null
 
-  return (
+  const overviewWindow: GaOverviewWindow = isGaOverviewWindow(activeWindow) ? activeWindow : '30d'
+  const refreshingClass = ga.loading && traffic ? 'opacity-60 transition-opacity' : undefined
+
+  const aiLandingTableView = traffic && traffic.aiReferralLandingPages.length > 0 ? (
     <>
+      <DataTableSearch
+        value={aiLandingTable.query}
+        onChange={aiLandingTable.setQuery}
+        label="Filter landing page URLs or query parameters"
+        placeholder="Filter URL or query parameters"
+        className="mb-4 max-w-md"
+      />
+      {aiLandingTable.totalRows > 0 ? (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-label-14">
+              <thead>
+                <tr className="border-b border-default">
+                  <SortHeader label="Landing page" sortKey="landingPage" current={aiLandingSort.key} dir={aiLandingSort.dir} onSort={sortAiLanding} align="left" />
+                  <SortHeader label="Source" sortKey="source" current={aiLandingSort.key} dir={aiLandingSort.dir} onSort={sortAiLanding} align="left" />
+                  <PlainHeader label="Attribution" align="left" />
+                  <SortHeader label="Sessions" sortKey="sessions" current={aiLandingSort.key} dir={aiLandingSort.dir} onSort={sortAiLanding} align="right" />
+                </tr>
+              </thead>
+              <tbody>
+                {aiLandingTable.rows.map((row) => (
+                  <AiReferralLandingPageRow
+                    key={`${row.landingPage}:${row.source}:${row.medium}:${row.sourceDimension}`}
+                    row={row}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <DataTablePagination
+            page={aiLandingTable.page}
+            pageSize={aiLandingTable.pageSize}
+            visibleRows={aiLandingTable.rows.length}
+            totalRows={aiLandingTable.totalRows}
+            onPageChange={aiLandingTable.setPage}
+            itemLabel={aiLandingTable.hasQuery ? 'matches' : 'rows'}
+          />
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3 py-4">
+          <p className="text-copy-14 text-secondary">No landing pages match this filter</p>
+          <Button variant="outline" size="sm" onClick={() => aiLandingTable.setQuery('')}>Clear filter</Button>
+        </div>
+      )}
+    </>
+  ) : (
+    <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noAiLandingPages}</p>
+  )
+
+  return (
+    <div className={refreshingClass} aria-busy={ga.loading && Boolean(traffic)}>
       {traffic && breakdown && (
         <>
           <div className="page-section-divider" />
 
-          <section aria-labelledby="traffic-by-channel-heading">
+          <section aria-labelledby="traffic-by-channel-heading" className="scroll-mt-16">
             <SectionHeading
               id="traffic-by-channel-heading"
               title="Traffic by channel"
@@ -940,9 +1119,32 @@ function GaDetails({ ga, projectName }: { ga: GaActivity; projectName: string })
             <KpiRow
               label="Sessions by channel"
               items={[
-                { label: 'Organic search', value: breakdown.organic.sharePctDisplay, detail: `${breakdown.organic.sessions.toLocaleString()} sessions`, tooltip: ACTIVITY_COPY.organicTooltip },
-                { label: 'Social', value: breakdown.social.sharePctDisplay, detail: `${breakdown.social.sessions.toLocaleString()} sessions`, tooltip: ACTIVITY_COPY.socialTooltip },
-                { label: 'Direct', value: breakdown.direct.sharePctDisplay, detail: `${breakdown.direct.sessions.toLocaleString()} sessions`, tooltip: ACTIVITY_COPY.directTooltip },
+                {
+                  label: 'Organic search',
+                  value: breakdown.organic.sharePctDisplay,
+                  detail: `${breakdown.organic.sessions.toLocaleString()} sessions`,
+                  tooltip: ACTIVITY_COPY.organicTooltip,
+                  onAction: () => openChannelPages('organic'),
+                  active: landingTab === 'all' && channelFilter === 'organic',
+                  actionHint: 'Show landing pages with Google organic search sessions',
+                },
+                {
+                  label: 'Social',
+                  value: breakdown.social.sharePctDisplay,
+                  detail: `${breakdown.social.sessions.toLocaleString()} sessions`,
+                  tooltip: ACTIVITY_COPY.socialTooltip,
+                  onAction: () => openChannelPages('social'),
+                  actionHint: 'Jump to Social platforms breakdown',
+                },
+                {
+                  label: 'Direct',
+                  value: breakdown.direct.sharePctDisplay,
+                  detail: `${breakdown.direct.sessions.toLocaleString()} sessions`,
+                  tooltip: ACTIVITY_COPY.directTooltip,
+                  onAction: () => openChannelPages('direct'),
+                  active: landingTab === 'all' && channelFilter === 'direct',
+                  actionHint: 'Show landing pages with direct sessions',
+                },
                 {
                   label: 'AI (at least)',
                   value: breakdown.ai.sharePctDisplay,
@@ -950,8 +1152,18 @@ function GaDetails({ ga, projectName }: { ga: GaActivity; projectName: string })
                     ? `${breakdown.ai.sessions.toLocaleString()} sessions · ${paidAiSessions.toLocaleString()} paid`
                     : `${breakdown.ai.sessions.toLocaleString()} sessions`,
                   tooltip: ACTIVITY_COPY.aiTooltip,
+                  onAction: () => openChannelPages('ai'),
+                  active: landingTab === 'ai',
+                  actionHint: 'Show landing pages AI visitors arrived on',
                 },
-                { label: 'Other channels', value: breakdown.other.sharePctDisplay, detail: `${breakdown.other.sessions.toLocaleString()} sessions`, tooltip: ACTIVITY_COPY.otherTooltip },
+                {
+                  label: 'Other channels',
+                  value: breakdown.other.sharePctDisplay,
+                  detail: `${breakdown.other.sessions.toLocaleString()} sessions`,
+                  tooltip: ACTIVITY_COPY.otherTooltip,
+                  onAction: () => openChannelPages('other'),
+                  actionHint: 'Show all landing pages',
+                },
               ]}
             />
 
@@ -1001,63 +1213,157 @@ function GaDetails({ ga, projectName }: { ga: GaActivity; projectName: string })
               </DisclosureRow>
 
               <DisclosureRow label="Pages AI visitors landed on" meta={aiLandingRowCount ?? ACTIVITY_COPY.noneInPeriod}>
-                {traffic.aiReferralLandingPages.length > 0 ? (
-                  <>
-                    <DataTableSearch
-                      value={aiLandingTable.query}
-                      onChange={aiLandingTable.setQuery}
-                      label="Filter landing page URLs or query parameters"
-                      placeholder="Filter URL or query parameters"
-                      className="mb-4 max-w-md"
-                    />
-                    {aiLandingTable.totalRows > 0 ? (
-                      <>
-                        <div className="overflow-x-auto">
-                          <table className="w-full min-w-[36rem] text-label-14">
-                            <thead>
-                              <tr className="border-b border-default">
-                                <SortHeader label="Landing page" sortKey="landingPage" current={aiLandingSort.key} dir={aiLandingSort.dir} onSort={sortAiLanding} align="left" />
-                                <SortHeader label="Source" sortKey="source" current={aiLandingSort.key} dir={aiLandingSort.dir} onSort={sortAiLanding} align="left" />
-                                <PlainHeader label="Attribution" align="left" />
-                                <SortHeader label="Sessions" sortKey="sessions" current={aiLandingSort.key} dir={aiLandingSort.dir} onSort={sortAiLanding} align="right" />
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {aiLandingTable.rows.map((row) => (
-                                <AiReferralLandingPageRow
-                                  key={`${row.landingPage}:${row.source}:${row.medium}:${row.sourceDimension}`}
-                                  row={row}
-                                />
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                        <DataTablePagination
-                          page={aiLandingTable.page}
-                          pageSize={aiLandingTable.pageSize}
-                          visibleRows={aiLandingTable.rows.length}
-                          totalRows={aiLandingTable.totalRows}
-                          onPageChange={aiLandingTable.setPage}
-                          itemLabel={aiLandingTable.hasQuery ? 'matches' : 'rows'}
-                        />
-                      </>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-3 py-4">
-                        <p className="text-copy-14 text-secondary">No landing pages match this filter</p>
-                        <Button variant="outline" size="sm" onClick={() => aiLandingTable.setQuery('')}>Clear filter</Button>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noAiLandingPages}</p>
-                )}
+                {aiLandingTableView}
               </DisclosureRow>
             </DisclosureRows>
           </section>
 
           <div className="page-section-divider" />
 
-          <section aria-labelledby="social-heading">
+          <section aria-labelledby="landing-pages-heading" className="scroll-mt-16">
+            <SectionHeading
+              id="landing-pages-heading"
+              title="Landing pages"
+              tooltip="Where site sessions, AI visitors, Google organic search clicks, and AI crawlers landed in the selected period. Expand any page under All traffic to inspect which channels and sources drove it."
+              meta={windowLabel}
+            />
+
+            <div role="tablist" aria-label="Landing page views" className="mb-4 flex min-w-0 flex-wrap gap-x-5 border-b border-subtle">
+              {(
+                [
+                  { id: 'all', label: 'All traffic', count: traffic.topPages.length },
+                  { id: 'ai', label: 'AI visitors', count: traffic.aiReferralLandingPages.length },
+                  { id: 'search', label: 'Google organic search', count: null },
+                  { id: 'crawlers', label: 'AI crawlers', count: null },
+                ] as const
+              ).map((tab) => {
+                const selected = landingTab === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    id={`landing-tab-${tab.id}`}
+                    aria-selected={selected}
+                    aria-controls={`landing-panel-${tab.id}`}
+                    onClick={() => setLandingTab(tab.id)}
+                    className={`min-h-11 shrink-0 cursor-pointer border-b-2 whitespace-nowrap text-button-14 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 ${
+                      selected ? 'border-strong text-primary' : 'border-transparent text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {tab.label}
+                    {tab.count !== null && (
+                      <span className="ml-1.5 text-label-12 tabular-nums text-muted">{tab.count.toLocaleString()}</span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+
+            {landingTab === 'all' && (
+              <div role="tabpanel" id="landing-panel-all" aria-labelledby="landing-tab-all">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <DataTableSearch
+                    value={topPagesTable.query}
+                    onChange={topPagesTable.setQuery}
+                    label="Filter landing page URLs"
+                    placeholder="Filter landing pages"
+                    className="min-w-48 flex-1 max-w-md"
+                  />
+                  {channelFilter && (
+                    <div className="flex items-center gap-2 text-label-13 text-secondary">
+                      <span>Filtered to <strong className="text-primary">{channelFilter === 'organic' ? 'Organic search' : 'Direct'}</strong></span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setChannelFilter(null)
+                          setPageSort({ key: 'sessions', dir: 'desc' })
+                          topPagesTable.setPage(1)
+                        }}
+                      >
+                        <X aria-hidden="true" className="mr-1 size-3.5" />
+                        Clear channel
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {traffic.topPages.length === 0 ? (
+                  <p className="py-4 text-copy-14 text-secondary">No landing pages recorded in this period.</p>
+                ) : topPagesTable.totalRows === 0 ? (
+                  <div className="flex flex-wrap items-center gap-3 py-4">
+                    <p className="text-copy-14 text-secondary">No landing pages match this filter</p>
+                    {topPagesTable.hasQuery && (
+                      <Button variant="outline" size="sm" onClick={() => topPagesTable.setQuery('')}>Clear filter</Button>
+                    )}
+                    {channelFilter && (
+                      <Button variant="outline" size="sm" onClick={() => setChannelFilter(null)}>Clear channel</Button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[40rem] text-label-14" aria-label="All traffic landing pages">
+                        <thead>
+                          <tr className="border-b border-default">
+                            <SortHeader label="Landing page" sortKey="landingPage" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="left" />
+                            <SortHeader label="Sessions" sortKey="sessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
+                            <SortHeader label="Organic" sortKey="organicSessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
+                            <SortHeader label="Direct" sortKey="directSessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
+                            <PlainHeader label="Organic share" align="right" />
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {topPagesTable.rows.map((page) => (
+                            <LandingPageRow
+                              key={page.landingPage}
+                              page={page}
+                              projectName={projectName}
+                              startDate={traffic.windowStart}
+                              endDate={traffic.windowEnd}
+                              expanded={expandedPage === page.landingPage}
+                              onToggle={() => setExpandedPage(current => current === page.landingPage ? null : page.landingPage)}
+                            />
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <DataTablePagination
+                      page={topPagesTable.page}
+                      pageSize={topPagesTable.pageSize}
+                      visibleRows={topPagesTable.rows.length}
+                      totalRows={topPagesTable.totalRows}
+                      onPageChange={topPagesTable.setPage}
+                      itemLabel={topPagesTable.hasQuery ? 'matches' : 'pages'}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
+            {landingTab === 'ai' && (
+              <div role="tabpanel" id="landing-panel-ai" aria-labelledby="landing-tab-ai">
+                {aiLandingTableView}
+              </div>
+            )}
+
+            {landingTab === 'search' && (
+              <div role="tabpanel" id="landing-panel-search" aria-labelledby="landing-tab-search">
+                <GoogleOrganicSearchPagesPanel projectName={projectName} syncedWindow={overviewWindow} embedded />
+              </div>
+            )}
+
+            {landingTab === 'crawlers' && (
+              <div role="tabpanel" id="landing-panel-crawlers" aria-labelledby="landing-tab-crawlers">
+                <AiCrawlerLandingPagesPanel projectName={projectName} window={overviewWindow} />
+              </div>
+            )}
+          </section>
+
+          <div className="page-section-divider" />
+
+          <section aria-labelledby="social-heading" className="scroll-mt-16">
             <SectionHeading
               id="social-heading"
               title="Social"
@@ -1122,64 +1428,7 @@ function GaDetails({ ga, projectName }: { ga: GaActivity; projectName: string })
           </section>
         </>
       )}
-
-      {traffic && traffic.topPages.length > 0 && (
-        <>
-          <div className="page-section-divider" />
-
-          <section aria-labelledby="top-landing-pages-heading">
-            <SectionHeading
-              id="top-landing-pages-heading"
-              title="Top landing pages"
-              tooltip="Landing pages by sessions. Organic share is the share of a page's sessions that came from Google organic search."
-            />
-            <DataTableSearch
-              value={topPagesTable.query}
-              onChange={topPagesTable.setQuery}
-              label="Filter landing page URLs"
-              placeholder="Filter landing pages"
-              className="mb-4 max-w-md"
-            />
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[36rem] text-label-14">
-                <thead>
-                  <tr className="border-b border-default">
-                    <SortHeader label="Landing page" sortKey="landingPage" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="left" />
-                    <SortHeader label="Sessions" sortKey="sessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
-                    <SortHeader label="Organic" sortKey="organicSessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
-                    <PlainHeader label="Organic share" align="right" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {topPagesTable.rows.map((page) => (
-                    <LandingPageRow key={page.landingPage} page={page} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {topPagesTable.totalRows === 0 && topPagesTable.hasQuery && (
-              <p className="mt-3 text-copy-14 text-secondary">No landing pages match this filter</p>
-            )}
-            <DataTablePagination
-              page={topPagesTable.page}
-              pageSize={topPagesTable.pageSize}
-              visibleRows={topPagesTable.rows.length}
-              totalRows={topPagesTable.totalRows}
-              onPageChange={topPagesTable.setPage}
-              itemLabel={topPagesTable.hasQuery ? 'matches' : 'pages'}
-            />
-          </section>
-        </>
-      )}
-
-      {/* GA4's Search Console landing-page report: its own window picker,
-          because GA4 stores it for 7, 28, 90 and 180 days ending yesterday. */}
-      <GoogleOrganicSearchPagesPanel projectName={projectName} />
-
-      <p className="mt-6 text-copy-13 text-secondary">
-        {traffic?.lastSyncedAt ? `Last synced ${relativeTime(traffic.lastSyncedAt)}` : 'Never synced'}
-      </p>
-    </>
+    </div>
   )
 }
 
@@ -1251,8 +1500,19 @@ function formatSearchLandingCtr(value: number | null): string {
  * own Total, pinned above the rows and untouched by the filter, because a
  * filtered subset's Total cannot be rebuilt from its rows.
  */
-export function GoogleOrganicSearchPagesPanel({ projectName }: { projectName: string }) {
-  const [searchWindow, setSearchWindow] = useState<GaSearchLandingWindow>(GA_SEARCH_LANDING_DEFAULT_WINDOW)
+export function GoogleOrganicSearchPagesPanel({
+  projectName,
+  syncedWindow,
+  embedded = false,
+}: {
+  projectName: string
+  /** When provided, follows the Activity page's sticky period bar (mapping 30d to GA4's 28d report). */
+  syncedWindow?: GaOverviewWindow
+  /** True when rendered inside the unified Landing pages tab panel. */
+  embedded?: boolean
+}) {
+  const [localWindow, setLocalWindow] = useState<GaSearchLandingWindow>(GA_SEARCH_LANDING_DEFAULT_WINDOW)
+  const searchWindow = syncedWindow ? searchWindowForOverview(syncedWindow) : localWindow
   const [sortKey, setSortKey] = useState<SearchLandingSortKey>('clicks')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const query = useQuery({
@@ -1262,6 +1522,7 @@ export function GoogleOrganicSearchPagesPanel({ projectName }: { projectName: st
       query: { window: searchWindow, limit: GA_SEARCH_LANDING_MAX_LIMIT },
     }),
     staleTime: TRAFFIC_STALE_MS,
+    placeholderData: keepPreviousData,
   })
   const data: GaSearchLandingPagesResponse | undefined = query.data
 
@@ -1300,205 +1561,233 @@ export function GoogleOrganicSearchPagesPanel({ projectName }: { projectName: st
   const searchConsoleNotLinked = data?.searchConsoleLink?.state === 'not-linked'
   const canSync = !isEmbed() && !isPublicDemo()
 
-  return (
-    <>
-      <div className="page-section-divider" />
-
-      <section aria-labelledby="ga-search-landing-heading">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            {/* The tooltip is the heading's SIBLING: the section and the table
-                take their accessible name from this heading. */}
-            <div className="flex items-center gap-1.5">
+  const content = (
+    <section
+      aria-labelledby="ga-search-landing-heading"
+      className={query.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined}
+      aria-busy={query.isPlaceholderData}
+    >
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          {/* The tooltip is the heading's SIBLING: the section and the table
+              take their accessible name from this heading. */}
+          <div className="flex items-center gap-1.5">
+            {embedded ? (
+              <h3 id="ga-search-landing-heading" className="text-heading-14 text-primary">
+                {SEARCH_LANDING_COPY.heading}
+              </h3>
+            ) : (
               <h2 id="ga-search-landing-heading" className="text-heading-16 text-primary">
                 {SEARCH_LANDING_COPY.heading}
               </h2>
-              <InfoTooltip text={SEARCH_LANDING_COPY.tooltip} />
-            </div>
-            {data?.windowStart && data.windowEnd && (
-              <p className="text-copy-14 text-secondary mt-1">
-                {formatDate(data.windowStart)} to {formatDate(data.windowEnd)}
-                {data.timeZone ? ` (${data.timeZone})` : ''}
-              </p>
             )}
+            <InfoTooltip text={SEARCH_LANDING_COPY.tooltip} />
           </div>
+          {(data?.windowStart && data.windowEnd) || syncedWindow === '30d' ? (
+            <p className="mt-1 text-copy-13 tabular-nums text-secondary">
+              {data?.windowStart && data.windowEnd ? (
+                <>
+                  {formatDate(data.windowStart)} to {formatDate(data.windowEnd)}
+                  {data.timeZone ? ` (${data.timeZone})` : ''}
+                </>
+              ) : null}
+              {syncedWindow === '30d' && (
+                <span className={data?.windowStart && data.windowEnd ? 'ml-2 text-muted' : 'text-muted'}>
+                  Uses GA4’s 28-day Search Console report.
+                </span>
+              )}
+            </p>
+          ) : null}
+        </div>
+        {!syncedWindow && (
           <MetricsWindowPicker
             windows={GA_SEARCH_LANDING_WINDOWS}
             value={searchWindow}
             onChange={(next) => {
               table.setPage(1)
-              setSearchWindow(next)
+              setLocalWindow(next)
             }}
             label={SEARCH_LANDING_COPY.windowLabel}
           />
+        )}
+      </div>
+
+      {query.isPending ? (
+        <p className="py-6 text-center text-copy-14 text-secondary">{SEARCH_LANDING_COPY.loading}</p>
+      ) : query.isError || !data ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-negative-800/60 bg-negative-900/20 px-4 py-2 text-label-14 text-negative">
+          <span>{SEARCH_LANDING_COPY.loadError}</span>
+          <Button variant="outline" size="sm" onClick={() => { void query.refetch() }}>
+            {SEARCH_LANDING_COPY.retry}
+          </Button>
         </div>
+      ) : (
+        <>
+          {(data.status === 'error' || data.status === 'unavailable' || data.subjectToThresholding || searchConsoleNotLinked) && (
+            <div className="mb-3 flex flex-wrap items-center gap-2" data-testid="ga-search-landing-status">
+              {searchConsoleNotLinked && (
+                <span className="inline-flex items-center gap-1" data-testid="ga-search-landing-not-linked">
+                  <ToneBadge tone="caution">{SEARCH_LANDING_COPY.notLinkedBadge}</ToneBadge>
+                  <InfoTooltip text={SEARCH_LANDING_COPY.notLinked(data.searchConsoleLink?.searchConsoleImpressions ?? 0)} />
+                </span>
+              )}
+              {data.status === 'error' && (
+                <span className="inline-flex items-center gap-1">
+                  <ToneBadge tone="negative">{SEARCH_LANDING_COPY.refreshFailedBadge}</ToneBadge>
+                  {data.error && <InfoTooltip text={data.error} />}
+                </span>
+              )}
+              {data.status === 'unavailable' && (
+                <span className="inline-flex items-center gap-1">
+                  <ToneBadge tone="caution">{SEARCH_LANDING_COPY.unavailableBadge}</ToneBadge>
+                  {data.error && <InfoTooltip text={data.error} />}
+                </span>
+              )}
+              {data.subjectToThresholding && (
+                <span className="inline-flex items-center gap-1">
+                  <ToneBadge tone="caution">{SEARCH_LANDING_COPY.thresholdedBadge}</ToneBadge>
+                  <InfoTooltip text={SEARCH_LANDING_COPY.thresholded} />
+                </span>
+              )}
+              {/* A failed or refused refresh keeps the last good snapshot;
+                  say so, or the old numbers read as current. */}
+              {data.status !== 'ready' && total && data.syncedAt && (
+                <span className="text-label-14 text-secondary">
+                  {SEARCH_LANDING_COPY.previousSnapshot} {relativeTime(data.syncedAt)}.
+                </span>
+              )}
+              {/* Same fix as the no-snapshot card and the CLI give. */}
+              {data.status === 'unavailable' && total && (
+                <p className="w-full text-copy-14 text-secondary">{SEARCH_LANDING_COPY.unavailableAction}</p>
+              )}
+            </div>
+          )}
 
-        {query.isPending ? (
-          <p className="text-copy-14 text-secondary py-6 text-center">{SEARCH_LANDING_COPY.loading}</p>
-        ) : query.isError || !data ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-2 rounded-md bg-negative-900/20 border border-negative-800/60 text-label-14 text-negative">
-            <span>{SEARCH_LANDING_COPY.loadError}</span>
-            <Button variant="outline" size="sm" onClick={() => { void query.refetch() }}>
-              {SEARCH_LANDING_COPY.retry}
-            </Button>
-          </div>
-        ) : (
-          <>
-            {(data.status === 'error' || data.status === 'unavailable' || data.subjectToThresholding || searchConsoleNotLinked) && (
-              <div className="mb-3 flex flex-wrap items-center gap-2" data-testid="ga-search-landing-status">
-                {searchConsoleNotLinked && (
-                  <span className="inline-flex items-center gap-1" data-testid="ga-search-landing-not-linked">
-                    <ToneBadge tone="caution">{SEARCH_LANDING_COPY.notLinkedBadge}</ToneBadge>
-                    <InfoTooltip text={SEARCH_LANDING_COPY.notLinked(data.searchConsoleLink?.searchConsoleImpressions ?? 0)} />
-                  </span>
-                )}
-                {data.status === 'error' && (
-                  <span className="inline-flex items-center gap-1">
-                    <ToneBadge tone="negative">{SEARCH_LANDING_COPY.refreshFailedBadge}</ToneBadge>
-                    {data.error && <InfoTooltip text={data.error} />}
-                  </span>
-                )}
-                {data.status === 'unavailable' && (
-                  <span className="inline-flex items-center gap-1">
-                    <ToneBadge tone="caution">{SEARCH_LANDING_COPY.unavailableBadge}</ToneBadge>
-                    {data.error && <InfoTooltip text={data.error} />}
-                  </span>
-                )}
-                {data.subjectToThresholding && (
-                  <span className="inline-flex items-center gap-1">
-                    <ToneBadge tone="caution">{SEARCH_LANDING_COPY.thresholdedBadge}</ToneBadge>
-                    <InfoTooltip text={SEARCH_LANDING_COPY.thresholded} />
-                  </span>
-                )}
-                {/* A failed or refused refresh keeps the last good snapshot;
-                    say so, or the old numbers read as current. */}
-                {data.status !== 'ready' && total && data.syncedAt && (
-                  <span className="text-label-14 text-secondary">
-                    {SEARCH_LANDING_COPY.previousSnapshot} {relativeTime(data.syncedAt)}.
-                  </span>
-                )}
-                {/* Same fix as the no-snapshot card and the CLI give. */}
-                {data.status === 'unavailable' && total && (
-                  <p className="w-full text-copy-14 text-secondary">{SEARCH_LANDING_COPY.unavailableAction}</p>
-                )}
-              </div>
-            )}
-
-            {!total ? (
-              <Card className="p-5">
-                {data.status === 'unavailable' ? (
-                  <div className="text-label-14 text-secondary space-y-1">
-                    <p className="text-neutral">{SEARCH_LANDING_COPY.unavailable}</p>
-                    <p>{SEARCH_LANDING_COPY.unavailableAction}</p>
-                  </div>
-                ) : data.status === 'error' ? (
-                  <div className="text-label-14 text-secondary space-y-1">
-                    <p className="text-neutral">{SEARCH_LANDING_COPY.refreshFailed}</p>
-                    {data.error && <p>{data.error}</p>}
-                  </div>
-                ) : (
-                  <div className="text-label-14 text-secondary space-y-1">
-                    <p className="text-neutral">{SEARCH_LANDING_COPY.neverSynced}</p>
-                    {canSync && <p>{SEARCH_LANDING_COPY.neverSyncedAction}</p>}
-                  </div>
-                )}
-              </Card>
-            ) : (
-              <>
-                <DataTableSearch
-                  value={table.query}
-                  onChange={table.setQuery}
-                  label="Filter Google organic search landing pages"
-                  placeholder="Filter landing pages"
-                  className="mb-4 max-w-md"
-                />
-
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[40rem] text-label-14" aria-labelledby="ga-search-landing-heading">
-                    <thead>
-                      <tr className="border-b border-default">
-                        <SortHeader label="Landing page" sortKey="landingPage" current={sortKey} dir={sortDir} onSort={handleSort} align="left" />
-                        <SortHeader label="Clicks" sortKey="clicks" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
-                        <SortHeader label="Impressions" sortKey="impressions" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
-                        <SortHeader label="CTR" sortKey="ctr" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
-                        <SortHeader label="Avg. position" sortKey="position" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
-                        <SortHeader label="Active users" sortKey="activeUsers" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr className="border-t border-subtle text-label-14-strong" data-testid="ga-search-landing-total">
-                        <td className="py-1.5 text-primary">
-                          {SEARCH_LANDING_COPY.totalLabel} <span className="text-label-14 text-secondary">{SEARCH_LANDING_COPY.totalScope}</span>
-                        </td>
-                        <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{total.organicGoogleSearchClicks.toLocaleString()}</td>
-                        <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{total.organicGoogleSearchImpressions.toLocaleString()}</td>
-                        <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{formatSearchLandingCtr(total.organicGoogleSearchClickThroughRate)}</td>
-                        <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{formatSearchLandingPosition(total.organicGoogleSearchAveragePosition)}</td>
-                        <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{total.activeUsers.toLocaleString()}</td>
-                      </tr>
-                      {table.rows.map((row) => (
-                        <tr key={row.landingPage} className="border-t border-subtle">
-                          <td className="py-1.5 text-neutral max-w-[400px] truncate" title={gaSearchLandingPageLabel(row.landingPage)}>{gaSearchLandingPageLabel(row.landingPage)}</td>
-                          <td className="py-1.5 pl-4 text-right text-strong tabular-nums">{row.organicGoogleSearchClicks.toLocaleString()}</td>
-                          <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.organicGoogleSearchImpressions.toLocaleString()}</td>
-                          <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatSearchLandingCtr(row.organicGoogleSearchClickThroughRate)}</td>
-                          <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatSearchLandingPosition(row.organicGoogleSearchAveragePosition)}</td>
-                          <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.activeUsers.toLocaleString()}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+          {!total ? (
+            <Card className="p-5">
+              {data.status === 'unavailable' ? (
+                <div className="space-y-1 text-label-14 text-secondary">
+                  <p className="text-neutral">{SEARCH_LANDING_COPY.unavailable}</p>
+                  <p>{SEARCH_LANDING_COPY.unavailableAction}</p>
                 </div>
+              ) : data.status === 'error' ? (
+                <div className="space-y-1 text-label-14 text-secondary">
+                  <p className="text-neutral">{SEARCH_LANDING_COPY.refreshFailed}</p>
+                  {data.error && <p>{data.error}</p>}
+                </div>
+              ) : (
+                <div className="space-y-1 text-label-14 text-secondary">
+                  <p className="text-neutral">{SEARCH_LANDING_COPY.neverSynced}</p>
+                  {canSync && <p>{SEARCH_LANDING_COPY.neverSyncedAction}</p>}
+                </div>
+              )}
+            </Card>
+          ) : (
+            <>
+              <DataTableSearch
+                value={table.query}
+                onChange={table.setQuery}
+                label="Filter Google organic search landing pages"
+                placeholder="Filter landing pages"
+                className="mb-4 max-w-md"
+              />
 
-                {/* GA4's Total, not the row count: pages with active users
-                    and no clicks or impressions are still listed. */}
-                {/* The not-linked badge above already explains a zero Total. */}
-                {!gaSearchLandingHasSearchData(total) && !searchConsoleNotLinked && (
-                  <div className="text-label-14 text-secondary mt-3 space-y-1">
-                    <p>{SEARCH_LANDING_COPY.noSearchTraffic}</p>
-                    <p>
-                      {data.searchConsoleLink?.state === 'no-search-data'
-                        ? SEARCH_LANDING_COPY.noSearchTrafficConfirmed
-                        : SEARCH_LANDING_COPY.noSearchTrafficAction}
-                    </p>
-                  </div>
-                )}
-                {table.totalRows === 0 && table.hasQuery && (
-                  <p className="text-copy-14 text-secondary mt-3">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[40rem] text-label-14" aria-labelledby="ga-search-landing-heading">
+                  <thead>
+                    <tr className="border-b border-default">
+                      <SortHeader label="Landing page" sortKey="landingPage" current={sortKey} dir={sortDir} onSort={handleSort} align="left" />
+                      <SortHeader label="Clicks" sortKey="clicks" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
+                      <SortHeader label="Impressions" sortKey="impressions" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
+                      <SortHeader label="CTR" sortKey="ctr" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
+                      <SortHeader label="Avg. position" sortKey="position" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
+                      <SortHeader label="Active users" sortKey="activeUsers" current={sortKey} dir={sortDir} onSort={handleSort} align="right" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr className="border-t border-subtle text-label-14-strong" data-testid="ga-search-landing-total">
+                      <td className="py-1.5 text-primary">
+                        {SEARCH_LANDING_COPY.totalLabel} <span className="text-label-14 text-secondary">{SEARCH_LANDING_COPY.totalScope}</span>
+                      </td>
+                      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{total.organicGoogleSearchClicks.toLocaleString()}</td>
+                      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{total.organicGoogleSearchImpressions.toLocaleString()}</td>
+                      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{formatSearchLandingCtr(total.organicGoogleSearchClickThroughRate)}</td>
+                      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{formatSearchLandingPosition(total.organicGoogleSearchAveragePosition)}</td>
+                      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{total.activeUsers.toLocaleString()}</td>
+                    </tr>
+                    {table.rows.map((row) => (
+                      <tr key={row.landingPage} className="border-t border-subtle">
+                        <td className="max-w-[400px] truncate py-1.5 text-neutral" title={gaSearchLandingPageLabel(row.landingPage)}>{gaSearchLandingPageLabel(row.landingPage)}</td>
+                        <td className="py-1.5 pl-4 text-right text-strong tabular-nums">{row.organicGoogleSearchClicks.toLocaleString()}</td>
+                        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.organicGoogleSearchImpressions.toLocaleString()}</td>
+                        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatSearchLandingCtr(row.organicGoogleSearchClickThroughRate)}</td>
+                        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatSearchLandingPosition(row.organicGoogleSearchAveragePosition)}</td>
+                        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.activeUsers.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* GA4's Total, not the row count: pages with active users
+                  and no clicks or impressions are still listed. */}
+              {/* The not-linked badge above already explains a zero Total. */}
+              {!gaSearchLandingHasSearchData(total) && !searchConsoleNotLinked && (
+                <div className="mt-3 space-y-1 text-label-14 text-secondary">
+                  <p>{SEARCH_LANDING_COPY.noSearchTraffic}</p>
+                  <p>
+                    {data.searchConsoleLink?.state === 'no-search-data'
+                      ? SEARCH_LANDING_COPY.noSearchTrafficConfirmed
+                      : SEARCH_LANDING_COPY.noSearchTrafficAction}
+                  </p>
+                </div>
+              )}
+              {table.totalRows === 0 && table.hasQuery && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <p className="text-copy-14 text-secondary">
                     {data.totalRows > data.rows.length
                       ? SEARCH_LANDING_COPY.noFilterMatchInLoaded(data.rows.length)
                       : SEARCH_LANDING_COPY.noFilterMatch}
                   </p>
-                )}
+                  <Button variant="outline" size="sm" onClick={() => table.setQuery('')}>Clear filter</Button>
+                </div>
+              )}
 
-                <DataTablePagination
-                  page={table.page}
-                  pageSize={table.pageSize}
-                  visibleRows={table.rows.length}
-                  totalRows={table.totalRows}
-                  onPageChange={table.setPage}
-                  itemLabel={table.hasQuery ? 'matches' : 'pages'}
-                />
+              <DataTablePagination
+                page={table.page}
+                pageSize={table.pageSize}
+                visibleRows={table.rows.length}
+                totalRows={table.totalRows}
+                onPageChange={table.setPage}
+                itemLabel={table.hasQuery ? 'matches' : 'pages'}
+              />
 
-                {(data.totalRows > data.rows.length || data.rowsCapped) && (
-                  <p className="text-copy-14 text-secondary mt-3">
-                    {data.totalRows > data.rows.length
-                      ? `Showing the top ${data.rows.length.toLocaleString()} of ${data.totalRows.toLocaleString()} stored pages by clicks.`
-                      : ''}
-                    {data.totalRows > data.rows.length && data.rowsCapped ? ' ' : ''}
-                    {data.rowsCapped && data.reportRowCount !== null
-                      ? `GA4 reported ${data.reportRowCount.toLocaleString()} pages; the ${data.totalRows.toLocaleString()} with the most clicks are stored.`
-                      : ''}
-                  </p>
-                )}
-                {data.syncedAt && (
-                  <p className="mt-2 text-copy-13 text-muted">Synced {relativeTime(data.syncedAt)}</p>
-                )}
-              </>
-            )}
-          </>
-        )}
-      </section>
+              {(data.totalRows > data.rows.length || data.rowsCapped) && (
+                <p className="mt-3 text-copy-14 text-secondary">
+                  {data.totalRows > data.rows.length
+                    ? `Showing the top ${data.rows.length.toLocaleString()} of ${data.totalRows.toLocaleString()} stored pages by clicks.`
+                    : ''}
+                  {data.totalRows > data.rows.length && data.rowsCapped ? ' ' : ''}
+                  {data.rowsCapped && data.reportRowCount !== null
+                    ? `GA4 reported ${data.reportRowCount.toLocaleString()} pages; the ${data.totalRows.toLocaleString()} with the most clicks are stored.`
+                    : ''}
+                </p>
+              )}
+              {!embedded && data.syncedAt && (
+                <p className="mt-2 text-copy-13 text-muted">Synced {relativeTime(data.syncedAt)}</p>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  )
+
+  if (embedded) return content
+  return (
+    <>
+      <div className="page-section-divider" />
+      {content}
     </>
   )
 }
@@ -1640,16 +1929,263 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
   )
 }
 
-function LandingPageRow({ page }: { page: ApiGaTrafficPage }) {
+function LandingPageRow({
+  page,
+  projectName,
+  startDate,
+  endDate,
+  expanded,
+  onToggle,
+}: {
+  page: ApiGaTrafficPage
+  projectName: string
+  startDate: string | null
+  endDate: string | null
+  expanded: boolean
+  onToggle: () => void
+}) {
+  const detailsId = useId()
   return (
-    <tr className="border-t border-subtle">
-      <td className="max-w-[400px] truncate py-1.5 pr-3 text-strong" title={page.landingPage}>
-        {page.landingPage}
-      </td>
-      <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{page.sessions.toLocaleString()}</td>
-      <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{page.organicSessions.toLocaleString()}</td>
-      <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatPercent(page.organicShare)}</td>
-    </tr>
+    <Fragment>
+      <tr className={`border-t border-subtle ${expanded ? 'bg-surface-subtle' : 'hover:bg-surface-hover/50'}`}>
+        <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={detailsId}
+            onClick={onToggle}
+            className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+          >
+            {expanded
+              ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
+              : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted" />}
+            <MiddleTruncatedText value={page.landingPage} className="min-w-0 truncate" />
+          </button>
+        </td>
+        <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{page.sessions.toLocaleString()}</td>
+        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{page.organicSessions.toLocaleString()}</td>
+        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{page.directSessions.toLocaleString()}</td>
+        <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatPercent(page.organicShare)}</td>
+      </tr>
+      {expanded && (
+        <tr id={detailsId} className="border-t border-subtle bg-surface-subtle">
+          <td colSpan={5} className="px-4 py-3">
+            <LandingPageSourcesPanel
+              projectName={projectName}
+              landingPage={page.landingPage}
+              startDate={startDate}
+              endDate={endDate}
+            />
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  )
+}
+
+/** On-demand channel, source, and medium breakdown for one landing page from `/ga/acquisition`. */
+function LandingPageSourcesPanel({
+  projectName,
+  landingPage,
+  startDate,
+  endDate,
+}: {
+  projectName: string
+  landingPage: string
+  startDate: string | null
+  endDate: string | null
+}) {
+  const query = useQuery({
+    ...getApiV1ProjectsByNameGaAcquisitionOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: {
+        groupBy: 'channelGroup,source,medium',
+        landingPage,
+        ...(startDate && endDate ? { startDate, endDate } : { window: '30d' }),
+        limit: 20,
+      },
+    }),
+    staleTime: TRAFFIC_STALE_MS,
+    placeholderData: keepPreviousData,
+  })
+
+  if (query.isPending) {
+    return <p className="text-copy-13 text-secondary">Loading traffic sources for {landingPage}…</p>
+  }
+  if (query.isError) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-3 text-copy-13 text-negative">
+        <span>Could not load source breakdown for this page.</span>
+        <Button variant="outline" size="sm" onClick={() => { void query.refetch() }}>Retry</Button>
+      </div>
+    )
+  }
+  const data = query.data
+  if (!data || data.status === 'never-synced') {
+    return (
+      <p className="text-copy-13 text-secondary">
+        Channel, source, and medium attribution is not synced yet. Sync GA4 to inspect where sessions for this page came from.
+      </p>
+    )
+  }
+  if (data.rows.length === 0) {
+    return (
+      <p className="text-copy-13 text-secondary">
+        No source attribution rows stored for this page in the selected window.
+      </p>
+    )
+  }
+
+  return (
+    <div className={query.isPlaceholderData ? 'opacity-60 transition-opacity' : undefined} aria-busy={query.isPlaceholderData}>
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-label-12-strong text-secondary">Where sessions for this page came from</p>
+        <p className="text-label-12 tabular-nums text-muted">
+          {data.totalSessions.toLocaleString()} attributed {data.totalSessions === 1 ? 'session' : 'sessions'}
+          {data.totalRows > data.rows.length ? ` · top ${data.rows.length} of ${data.totalRows} sources` : ''}
+        </p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[30rem] text-label-13" aria-label={`Traffic sources for ${landingPage}`}>
+          <thead>
+            <tr className="border-b border-default text-label-12-strong text-muted">
+              <th scope="col" className="py-1.5 pr-3 text-left">Channel</th>
+              <th scope="col" className="py-1.5 pr-3 text-left">Source</th>
+              <th scope="col" className="py-1.5 pr-3 text-left">Medium</th>
+              <th scope="col" className="py-1.5 pl-4 text-right">Sessions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.map((row, index) => (
+              <tr key={`${row.channelGroup ?? ''}:${row.source ?? ''}:${row.medium ?? ''}:${index}`} className="border-t border-subtle">
+                <td className="py-1.5 pr-3 text-primary">{row.channelGroup ?? '(not set)'}</td>
+                <td className="max-w-[220px] truncate py-1.5 pr-3 text-secondary" title={row.source}>{row.source ?? '(not set)'}</td>
+                <td className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{row.medium ?? '(not set)'}</td>
+                <td className="py-1.5 pl-4 text-right tabular-nums text-primary">{row.sessions.toLocaleString()}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+/** Server-observed AI crawler paths and AI referral landing paths from `/traffic/analytics`. */
+function AiCrawlerLandingPagesPanel({
+  projectName,
+  window,
+}: {
+  projectName: string
+  window: GaOverviewWindow
+}) {
+  const period = GA_OVERVIEW_WINDOW_DAYS[window]
+  const query = useQuery({
+    ...getApiV1ProjectsByNameTrafficAnalyticsOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: { period },
+    }),
+    staleTime: TRAFFIC_STALE_MS,
+    placeholderData: keepPreviousData,
+  })
+
+  if (query.isPending) {
+    return <p className="py-4 text-copy-14 text-secondary">Loading AI crawler pages…</p>
+  }
+  if (query.isError) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md border border-negative-800/60 bg-negative-900/20 px-4 py-2 text-label-14 text-negative">
+        <span>Could not load AI crawler activity.</span>
+        <Button variant="outline" size="sm" onClick={() => { void query.refetch() }}>Retry</Button>
+      </div>
+    )
+  }
+  const activity = query.data?.activity ?? null
+  if (!activity) {
+    return (
+      <p className="py-4 text-copy-14 text-secondary">
+        No server-side traffic source connected yet. Connect a traffic source to see which pages AI crawlers fetch.
+      </p>
+    )
+  }
+  const crawled = activity.topCrawledPaths
+  const referrals = activity.topReferralLandingPaths
+  if (crawled.length === 0 && referrals.length === 0) {
+    return (
+      <p className="py-4 text-copy-14 text-secondary">
+        No AI crawler hits or server-observed AI referral landings recorded in the last {period} days.
+      </p>
+    )
+  }
+
+  return (
+    <div className={`space-y-6 ${query.isPlaceholderData ? 'opacity-60 transition-opacity' : ''}`} aria-busy={query.isPlaceholderData}>
+      {crawled.length > 0 && (
+        <div>
+          <div className="mb-2 flex items-center gap-1.5">
+            <h3 className="text-heading-14 text-primary">Most crawled pages by AI bots</h3>
+            <InfoTooltip text="Top paths fetched by AI crawlers from your server traffic logs in this period. Verified hits match published operator IP ranges; unverified hits identify as an AI crawler without IP confirmation." />
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[36rem] text-label-14" aria-label="Most crawled pages by AI bots">
+              <thead>
+                <tr className="border-b border-default">
+                  <PlainHeader label="Path" align="left" />
+                  <PlainHeader label="Verified hits" align="right" />
+                  <PlainHeader label="Unverified hits" align="right" />
+                  <PlainHeader label="Operators" align="right" />
+                </tr>
+              </thead>
+              <tbody>
+                {crawled.map((row) => (
+                  <tr key={row.path} className="border-t border-subtle">
+                    <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+                      <MiddleTruncatedText value={row.path} className="whitespace-nowrap" />
+                    </td>
+                    <td className="py-1.5 pl-4 text-right tabular-nums text-primary">{row.verifiedHits.toLocaleString()}</td>
+                    <td className="py-1.5 pl-4 text-right tabular-nums text-secondary">{row.unverifiedHits.toLocaleString()}</td>
+                    <td className="py-1.5 pl-4 text-right tabular-nums text-secondary">{row.distinctOperators.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {referrals.length > 0 && (
+        <div>
+          <div className="mb-2 flex items-center gap-1.5">
+            <h3 className="text-heading-14 text-primary">Server-observed AI referral landings</h3>
+            <InfoTooltip text="Top landing paths where visitors arrived from AI products according to your server logs, independent of GA4 tags." />
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[30rem] text-label-14" aria-label="Server-observed AI referral landings">
+              <thead>
+                <tr className="border-b border-default">
+                  <PlainHeader label="Path" align="left" />
+                  <PlainHeader label="Arrivals" align="right" />
+                  <PlainHeader label="AI products" align="right" />
+                </tr>
+              </thead>
+              <tbody>
+                {referrals.map((row) => (
+                  <tr key={row.path} className="border-t border-subtle">
+                    <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+                      <MiddleTruncatedText value={row.path} className="whitespace-nowrap" />
+                    </td>
+                    <td className="py-1.5 pl-4 text-right tabular-nums text-primary">{row.arrivals.toLocaleString()}</td>
+                    <td className="py-1.5 pl-4 text-right tabular-nums text-secondary">{row.distinctProducts.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 

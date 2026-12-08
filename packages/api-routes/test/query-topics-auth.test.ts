@@ -34,7 +34,8 @@ const READS: Route[] = [
 ]
 
 const READ_ONLY_MESSAGE = 'This API key is read-only and cannot perform write operations.'
-const NARROW_MESSAGE = 'This credential can only perform operations explicitly granted by its scopes.'
+const NARROW_REMEDIATION = 'Use a key that holds "*" (`canonry key create --name <name>` makes one), or one that holds the scope this operation needs.'
+const NARROW_MESSAGE = `This credential holds only "ads.write", which does not cover this operation. ${NARROW_REMEDIATION}`
 const OTHER_PROJECT_MESSAGE = 'This API key is scoped to a different project.'
 
 function setup() {
@@ -104,17 +105,26 @@ describe('query topic routes: who may read and write', () => {
     const { app, as, state } = setup()
     const before = state()
     const refusals = [
-      { who: 'read-only key', headers: as.key('reader'), project: 'clinic-a', message: READ_ONLY_MESSAGE },
-      { who: 'viewer', headers: as.viewer(), project: 'clinic-a', message: VIEWER_DENIED_MESSAGE },
-      { who: 'ads.write key', headers: as.key('ads-only'), project: 'clinic-a', message: NARROW_MESSAGE },
-      { who: 'key scoped to clinic-a', headers: as.key('clinic-a-only'), project: 'clinic-b', message: OTHER_PROJECT_MESSAGE },
+      { who: 'read-only key', headers: as.key('reader'), project: 'clinic-a', error: { code: 'FORBIDDEN', message: READ_ONLY_MESSAGE } },
+      { who: 'viewer', headers: as.viewer(), project: 'clinic-a', error: { code: 'FORBIDDEN', message: VIEWER_DENIED_MESSAGE } },
+      {
+        who: 'ads.write key',
+        headers: as.key('ads-only'),
+        project: 'clinic-a',
+        error: {
+          code: 'FORBIDDEN',
+          message: NARROW_MESSAGE,
+          details: { reason: 'scope-not-granted', grantedScopes: ['ads.write'], requiredScope: null, remediation: NARROW_REMEDIATION },
+        },
+      },
+      { who: 'key scoped to clinic-a', headers: as.key('clinic-a-only'), project: 'clinic-b', error: { code: 'FORBIDDEN', message: OTHER_PROJECT_MESSAGE } },
     ]
     for (const refusal of refusals) {
       for (const route of WRITES) {
         const res = await send(app, route, refusal.project, refusal.headers)
         const label = `${refusal.who}: ${route.method} ${route.url(refusal.project)}`
         expect(res.status, label).toBe(403)
-        expect(res.error, label).toEqual({ code: 'FORBIDDEN', message: refusal.message })
+        expect(res.error, label).toEqual(refusal.error)
       }
     }
     expect(state()).toEqual(before)

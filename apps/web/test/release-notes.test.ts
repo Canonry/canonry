@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { availableReleaseNotes, type ReleaseAudience } from '../src/lib/release-notes.js'
+import { availableReleaseNotes, filterReleaseNotes, type ReleaseAudience } from '../src/lib/release-notes.js'
 
 const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false, canWrite: true, showFeedback: true }
 const discord = {
@@ -73,12 +73,78 @@ it('shows the Overview note to every reader, hosted and read-only included', () 
 it('shows the scan diagnostics note to hosted read-only viewers starting with its stable release', () => {
   const viewer = { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: false }
   expect(availableReleaseNotes('7.126.0-rc.1', viewer)).toEqual([overview])
-  for (const build of ['7.126.0', '8.0.0-rc.1']) {
+  expect(availableReleaseNotes('7.126.0', viewer)).toEqual([
+    { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+    overview,
+  ])
+  expect(availableReleaseNotes('7.135.0-rc.1', viewer)).toEqual([
+    { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+    overview,
+  ])
+  const activityAndSeo = {
+    version: '7.135.0',
+    highlights: [
+      expect.objectContaining({ title: 'Activity: sticky date bar and Landing pages', bullets: expect.arrayContaining([expect.stringContaining('Landing pages')]) }),
+      expect.objectContaining({ title: 'SEO: clearer rank progress and query views', bullets: expect.arrayContaining([expect.stringContaining('AI Visibility')]) }),
+    ],
+  }
+  const scanDiagnostics = { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] }
+  for (const build of ['7.135.0', '7.139.0-rc.1']) {
+    expect(availableReleaseNotes(build, viewer)).toEqual([activityAndSeo, scanDiagnostics, overview])
+  }
+  for (const build of ['7.139.0', '7.140.0-rc.1']) {
     expect(availableReleaseNotes(build, viewer)).toEqual([
-      { version: '7.126.0', highlights: [expect.objectContaining({ title: 'See why an Agent Readiness audit scan stopped' })] },
+      {
+        version: '7.139.0',
+        highlights: [{
+          title: 'Faster full-text search across project evidence',
+          text: 'Search stored answers, insights, research, social mentions, and reviews by relevance through your connected AI agent.',
+          bullets: [
+            expect.stringContaining('multi-word queries'),
+            expect.stringContaining('per-Property citation status'),
+          ],
+        }],
+      },
+      activityAndSeo,
+      scanDiagnostics,
       overview,
     ])
   }
+  // Self-hosted operators get the CLI command and Aero recall bullet; hosted writers get Aero recall without CLI.
+  expect(availableReleaseNotes('7.139.0', operator)[0]).toEqual({
+    version: '7.139.0',
+    highlights: [{
+      title: 'Faster full-text search across project evidence',
+      text: 'Search stored answers, insights, research, social mentions, and reviews by relevance from your AI agent or terminal.',
+      bullets: [
+        expect.stringContaining('multi-word queries'),
+        expect.stringContaining('per-Property citation status'),
+        expect.stringContaining('Aero can search saved notes and past conversations'),
+      ],
+      command: 'canonry search <project> "<query>" --kinds all',
+    }],
+  })
+  expect(availableReleaseNotes('7.139.0', { ...operator, whatsNewOnly: true })[0]).toEqual({
+    version: '7.139.0',
+    highlights: [{
+      title: 'Faster full-text search across project evidence',
+      text: 'Search stored answers, insights, research, social mentions, and reviews by relevance through your connected AI agent.',
+      bullets: [
+        expect.stringContaining('multi-word queries'),
+        expect.stringContaining('per-Property citation status'),
+        expect.stringContaining('Aero can search saved notes and past conversations'),
+      ],
+    }],
+  })
+})
+
+it('filters release notes by title, bullets, command, and version only when allowed', () => {
+  const all = availableReleaseNotes('7.139.0', operator)
+  expect(filterReleaseNotes(all, 'canonry search').map(item => item.version)).toEqual(['7.139.0'])
+  expect(filterReleaseNotes(all, 'landing pages').map(item => item.version)).toEqual(['7.135.0'])
+  expect(filterReleaseNotes(all, 'canonry serve').map(item => item.version)).toEqual(['7.128.0'])
+  expect(filterReleaseNotes(all, '7.126').map(item => item.version)).toEqual(['7.126.0'])
+  expect(filterReleaseNotes(all, '7.126', { includeVersion: false })).toEqual([])
 })
 
 it('excludes future, malformed or inapplicable release highlights', () => {
@@ -86,4 +152,33 @@ it('excludes future, malformed or inapplicable release highlights', () => {
     expect(availableReleaseNotes(build)).toEqual([])
   }
   expect(availableReleaseNotes('7.118.0', { ...operator, showResourceLinks: false })).toEqual([])
+})
+
+it('shows saved Webflow evidence to readers and limits publishing and CLI guidance to the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.140.0', '7.141.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.140.0')
+    expect(reader?.highlights[0]?.text).toContain('saved Webflow')
+    expect(JSON.stringify(reader)).not.toMatch(/publish|canonry webflow/i)
+  }
+  const writer = availableReleaseNotes('7.140.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('one approved post'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.140.0', operator)[0]?.highlights[0]?.command)
+    .toBe('canonry webflow seo-context <project> --stored-only')
+})
+
+it('shows cited social posts to every reader and keeps owner marking and the CLI command for the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.141.0', '8.0.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.141.0')
+    expect(reader?.highlights[0]?.text).toContain('social posts AI answers cite')
+    expect(JSON.stringify(reader)).not.toMatch(/Mark a channel|canonry citations/i)
+  }
+  const writer = availableReleaseNotes('7.141.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('yours or a competitor'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.141.0', operator)[0]?.highlights[0]?.command).toBe('canonry citations social <project>')
 })

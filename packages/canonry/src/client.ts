@@ -17,7 +17,7 @@ import { getApiV1ProjectsByNameGbpLocalPosts, getApiV1ProjectsByNameGbpLocalPost
 import type { TrafficSamplesQuery, TrafficSamplesResponse, TrafficUnrecognizedAgentsQuery, TrafficUnrecognizedAgentsResponse } from '@canonry/canonry-contracts'
 import type { SeoOperatorTask, SeoReconcileInput, SeoReconcileResult } from '@canonry/canonry-contracts'
 import { getApiV1SeoOperatorTasksById, postApiV1SeoOperatorTasksByIdReconcile } from '@canonry/canonry-api-client'
-import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileInput, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
+import type { SeoContext, SeoStatus, SeoProfileList, SeoProfile, SeoQuote, SeoRun, SeoRunList, SeoRunDetail, SeoOverview, SeoKeywordMetricsList, SeoDomainIntelligenceList, SeoRankedKeywordList, SeoRankedKeywordQuery, SeoCompetitorList, SeoCompetitorQuery, SeoKeywordGapList, SeoKeywordGapQuery, SeoMarketRankingList, SeoMarketRankingQuery, SeoMarketRankingSummary, SeoMarketRankingSummaryQuery, SeoProfileInput, SeoRefreshIntentInput, SeoSyncInput, SeoEvidenceQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoContext, getApiV1ProjectsByNameSeoStatus, getApiV1ProjectsByNameSeoProfiles, getApiV1ProjectsByNameSeoProfilesById, putApiV1ProjectsByNameSeoProfilesById, postApiV1ProjectsByNameSeoRefreshIntents, postApiV1ProjectsByNameSeoSync, getApiV1ProjectsByNameSeoRuns, getApiV1ProjectsByNameSeoRunsById, postApiV1ProjectsByNameSeoRunsByIdCancel, getApiV1ProjectsByNameSeoOverview, getApiV1ProjectsByNameSeoKeywordMetrics, getApiV1ProjectsByNameSeoDomainIntelligence, getApiV1ProjectsByNameSeoRankedKeywords, getApiV1ProjectsByNameSeoCompetitors, getApiV1ProjectsByNameSeoKeywordGaps, getApiV1ProjectsByNameSeoMarketRankings, getApiV1ProjectsByNameSeoMarketRankingsSummary } from '@canonry/canonry-api-client'
 import type { SeoTrends, SeoTrendsQuery } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSeoTrends } from '@canonry/canonry-api-client'
@@ -183,12 +183,55 @@ import type {
   WordpressEnv,
   WordpressLlmsTxtDto,
   WordpressManualAssistDto,
+  WordpressMediaDto,
+  WordpressMediaMimeType,
   WordpressOnboardResultDto,
   WordpressPageDetailDto,
   WordpressPageSummaryDto,
   WordpressSchemaBlockDto,
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
+  WebflowConnectRequest,
+  WebflowOnboardDto,
+  WebflowCreateDraft,
+  WebflowUpdateDraft,
+  WebflowDraftReceipt,
+  WebflowDraftPreview,
+  WebflowDraftPreviewQuery,
+  WebflowSchemaCheckQuery,
+  WebflowSchemaCheckDto,
+  WebflowOnboardOptions,
+  WebflowAssetsQuery,
+  WebflowAssetsDto,
+  WebflowCollectionsQuery,
+  WebflowCollectionsDto,
+  WebflowInventoryQuery,
+  WebflowInventoryDto,
+  WebflowItemDetailQuery,
+  WebflowItemDetailDto,
+  WebflowItemsQuery,
+  WebflowItemsDto,
+  WebflowPageDetailQuery,
+  WebflowPageDetailDto,
+  WebflowPagesQuery,
+  WebflowPagesDto,
+  WebflowStatusDto,
+  WebflowChangesDto,
+  WebflowChangesQuery,
+  WebflowSeoContextDto,
+  WebflowSeoContextQuery,
+  WebflowSyncDto,
+  WebflowSyncRequest,
+  WebflowMetaDto,
+  WebflowMetaRequest,
+  WebflowSeoPageDto,
+  WebflowSeoPageQuery,
+  WebflowPublishItemDto,
+  WebflowPublishItemRequest,
+  WebflowUnpublishItemDto,
+  WebflowUnpublishItemRequest,
+  WebflowUploadAssetRequest,
+  WebflowUploadedAsset,
   WordpressStatusDto,
   GaConnectResponse,
   GA4PropertiesDto,
@@ -282,10 +325,17 @@ import type {
   GscSitemapListResponseDto,
   GscSubmitSitemapsRequestDto,
   GscSubmitSitemapsResponseDto,
+  IndexingRequestResponseDto,
+  BingIndexingRequestResponseDto,
   InsightDto,
   HealthSnapshotDto,
   CitationVisibilityResponse,
   CitationUrlsResponse,
+  CitedSocialLookupResponse,
+  CitedSocialResponse,
+  SourceOwnerDto,
+  SourceOwnerSetRequest,
+  SourceOwnersResponse,
   BingConnectRequest,
   BingConnectResponseDto,
   BingStatusDto,
@@ -323,6 +373,8 @@ import type {
   QueryDto,
   ProjectOverviewDto,
   ProjectSearchResponseDto,
+  QueryClass,
+  SearchHitKind,
   DoctorReportDto,
   InstanceStatusDto,
   TrafficAnalyticsResponse,
@@ -659,12 +711,39 @@ import {
   getApiV1ProjectsByNameAgentReadinessDeadLinks,
   getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgress,
   postApiV1ProjectsByNameAgentReadinessRuns,
-  // Wordpress
+  // Webflow
+  deleteApiV1ProjectsByNameWebflowDisconnect,
+  getApiV1ProjectsByNameWebflowStatus,
+  getApiV1ProjectsByNameWebflowOnboard,
+  postApiV1ProjectsByNameWebflowConnect,
+  postApiV1ProjectsByNameWebflowItemsByItemIdPublish,
+  postApiV1ProjectsByNameWebflowItemsByItemIdUnpublish,
+  postApiV1ProjectsByNameWebflowAssetsUpload,
+  postApiV1ProjectsByNameWebflowOnboard,
+  getApiV1ProjectsByNameWebflowChanges,
+  getApiV1ProjectsByNameWebflowSeoContext,
+  postApiV1ProjectsByNameWebflowSync,
+  getApiV1ProjectsByNameWebflowSeoPage,
+  getApiV1ProjectsByNameWebflowAssets,
+  getApiV1ProjectsByNameWebflowCollections,
+  getApiV1ProjectsByNameWebflowInventory,
+  getApiV1ProjectsByNameWebflowItems,
+  getApiV1ProjectsByNameWebflowItemsByItemId,
+  postApiV1ProjectsByNameWebflowItems,
+  patchApiV1ProjectsByNameWebflowItemsByItemId,
+  getApiV1ProjectsByNameWebflowItemsByItemIdPreview,
+  getApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheck,
+  getApiV1ProjectsByNameWebflowPages,
+  getApiV1ProjectsByNameWebflowPagesByPageId,
+  postApiV1ProjectsByNameWebflowPageMeta,
+  postApiV1ProjectsByNameWebflowPageMetaPreview,
+  // WordPress
   postApiV1ProjectsByNameWordpressConnect,
   deleteApiV1ProjectsByNameWordpressDisconnect,
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
+  postApiV1ProjectsByNameWordpressMedia,
   postApiV1ProjectsByNameWordpressPages,
   putApiV1ProjectsByNameWordpressPage,
   postApiV1ProjectsByNameWordpressPageMeta,
@@ -698,6 +777,11 @@ import {
   getApiV1ProjectsByNameHealthHistory,
   getApiV1ProjectsByNameCitationsVisibility,
   getApiV1ProjectsByNameCitationsUrls,
+  getApiV1ProjectsByNameCitationsSocial,
+  postApiV1ProjectsByNameCitationsSocialLookup,
+  getApiV1ProjectsByNameSourceOwners,
+  postApiV1ProjectsByNameSourceOwners,
+  deleteApiV1ProjectsByNameSourceOwners,
   getApiV1ProjectsByNameVisibilityStats,
   getApiV1ProjectsByNameVisibilityCompare,
   getApiV1Doctor,
@@ -851,7 +935,19 @@ export interface QueriesReplacePreviewDto {
   project: { id: string; name: string }
   current: string[]
   proposed: string[]
-  diff: { added: string[]; removed: string[]; unchanged: string[] }
+  /**
+   * `merged`: stored queries that differ from a kept one only in case or
+   * spaces, which the replace folds into it with their snapshots.
+   * `respelled`: kept queries stored in the spelling sent. Both absent from
+   * an older server.
+   */
+  diff: {
+    added: string[]
+    removed: string[]
+    unchanged: string[]
+    merged?: Array<{ query: string; into: string }>
+    respelled?: Array<{ from: string; to: string }>
+  }
   snapshotImpact: { affectedQueries: number; snapshotsDetached: number }
 }
 
@@ -1301,7 +1397,7 @@ export class ApiClient {
   // endpoint. The SSE `POST /agent/prompt` is intentionally not here — it
   // stays on `streamPost()` below since the SDK can't represent SSE cleanly.
 
-  async listAgentConversations(project: string, query?: { offset?: number; limit?: number }): Promise<AgentConversationList> {
+  async listAgentConversations(project: string, query?: { offset?: number; limit?: number; q?: string }): Promise<AgentConversationList> {
     return this.invoke<AgentConversationList>(() => getApiV1ProjectsByNameAgentConversations({ client: this.heyClient, path: { name: project }, query }))
   }
 
@@ -1339,9 +1435,12 @@ export class ApiClient {
     )
   }
 
-  async listAgentMemory(project: string): Promise<AgentMemoryListResponse> {
+  async listAgentMemory(project: string, opts?: { q?: string; limit?: number }): Promise<AgentMemoryListResponse> {
+    const query = opts && (opts.q !== undefined || opts.limit !== undefined)
+      ? { ...(opts.q !== undefined ? { q: opts.q } : {}), ...(opts.limit !== undefined ? { limit: opts.limit } : {}) }
+      : undefined
     return this.invoke<AgentMemoryListResponse>(() =>
-      getApiV1ProjectsByNameAgentMemory({ client: this.heyClient, path: { name: project } }),
+      getApiV1ProjectsByNameAgentMemory({ client: this.heyClient, path: { name: project }, ...(query ? { query } : {}) }),
     )
   }
 
@@ -1506,12 +1605,32 @@ export class ApiClient {
     )
   }
 
-  async searchProject(project: string, opts: { q: string; limit?: number }): Promise<ProjectSearchResponseDto> {
+  async searchProject(
+    project: string,
+    opts: {
+      q: string
+      limit?: number
+      kinds?: readonly SearchHitKind[]
+      targetKey?: string
+      marketKey?: string
+      provider?: string
+      queryClass?: QueryClass
+    },
+  ): Promise<ProjectSearchResponseDto> {
+    const kinds = opts.kinds && opts.kinds.length > 0 ? opts.kinds.join(',') : undefined
     return this.invoke<ProjectSearchResponseDto>(() =>
       getApiV1ProjectsByNameSearch({
         client: this.heyClient,
         path: { name: project },
-        query: { q: opts.q, limit: opts.limit !== undefined ? String(opts.limit) : undefined } as never,
+        query: {
+          q: opts.q,
+          ...(opts.limit !== undefined ? { limit: String(opts.limit) } : {}),
+          ...(kinds !== undefined ? { kinds } : {}),
+          ...(opts.targetKey !== undefined ? { targetKey: opts.targetKey } : {}),
+          ...(opts.marketKey !== undefined ? { marketKey: opts.marketKey } : {}),
+          ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
+          ...(opts.queryClass !== undefined ? { queryClass: opts.queryClass } : {}),
+        },
       }),
     )
   }
@@ -3900,8 +4019,8 @@ export class ApiClient {
 
   // ── Google Indexing API ────────────────────────────────────────────────
 
-  async googleRequestIndexing(project: string, body: { urls: string[]; allUnindexed?: boolean }): Promise<object> {
-    return this.invoke<object>(() =>
+  async googleRequestIndexing(project: string, body: { urls: string[]; allUnindexed?: boolean }): Promise<IndexingRequestResponseDto> {
+    return this.invoke<IndexingRequestResponseDto>(() =>
       postApiV1ProjectsByNameGoogleIndexingRequest({
         client: this.heyClient,
         path: { name: project },
@@ -3992,8 +4111,8 @@ export class ApiClient {
     )
   }
 
-  async bingRequestIndexing(project: string, body: { urls?: string[]; allUnindexed?: boolean }): Promise<object> {
-    return this.invoke<object>(() =>
+  async bingRequestIndexing(project: string, body: { urls?: string[]; allUnindexed?: boolean }): Promise<BingIndexingRequestResponseDto> {
+    return this.invoke<BingIndexingRequestResponseDto>(() =>
       postApiV1ProjectsByNameBingRequestIndexing({
         client: this.heyClient,
         path: { name: project },
@@ -4662,7 +4781,7 @@ export class ApiClient {
     }))
   }
 
-  async getSeoRankedKeywords(project: string, query?: SeoEvidenceQuery): Promise<SeoRankedKeywordList> {
+  async getSeoRankedKeywords(project: string, query?: SeoRankedKeywordQuery): Promise<SeoRankedKeywordList> {
     return this.invoke<SeoRankedKeywordList>(() => getApiV1ProjectsByNameSeoRankedKeywords({
       client: this.heyClient, path: { name: project }, query,
     }))
@@ -5089,6 +5208,163 @@ export class ApiClient {
     )
   }
 
+  // ── Webflow ────────────────────────────────────────────────────────────
+
+  async connectWebflow(project: string, body: WebflowConnectRequest): Promise<WebflowStatusDto> {
+    return this.invoke<WebflowStatusDto>(() =>
+      postApiV1ProjectsByNameWebflowConnect({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async getWebflowStatus(project: string): Promise<WebflowStatusDto> {
+    return this.invoke<WebflowStatusDto>(() =>
+      getApiV1ProjectsByNameWebflowStatus({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async previewWebflowOnboarding(project: string, options: WebflowOnboardOptions): Promise<WebflowOnboardDto> {
+    return this.invoke<WebflowOnboardDto>(() =>
+      getApiV1ProjectsByNameWebflowOnboard({
+        client: this.heyClient, path: { name: project },
+        query: { ...options, map: options.map?.map(({ field, slug }) => `${field}=${slug}`) },
+      }),
+    )
+  }
+
+  async applyWebflowOnboarding(project: string, options: WebflowOnboardOptions): Promise<WebflowOnboardDto> {
+    return this.invoke<WebflowOnboardDto>(() =>
+      postApiV1ProjectsByNameWebflowOnboard({
+        client: this.heyClient, path: { name: project }, body: { ...options, apply: true },
+      }),
+    )
+  }
+
+  async publishWebflowItem(project: string, itemId: string, body: WebflowPublishItemRequest): Promise<WebflowPublishItemDto> {
+    return this.invoke<WebflowPublishItemDto>(() =>
+      postApiV1ProjectsByNameWebflowItemsByItemIdPublish({ client: this.heyClient, path: { name: project, itemId }, body }),
+    )
+  }
+
+  async unpublishWebflowItem(project: string, itemId: string, body: WebflowUnpublishItemRequest): Promise<WebflowUnpublishItemDto> {
+    return this.invoke<WebflowUnpublishItemDto>(() =>
+      postApiV1ProjectsByNameWebflowItemsByItemIdUnpublish({ client: this.heyClient, path: { name: project, itemId }, body }),
+    )
+  }
+
+  async disconnectWebflow(project: string): Promise<void> {
+    await this.invoke<unknown>(() =>
+      deleteApiV1ProjectsByNameWebflowDisconnect({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async listWebflowPages(project: string, query: WebflowPagesQuery): Promise<WebflowPagesDto> {
+    return this.invoke<WebflowPagesDto>(() =>
+      getApiV1ProjectsByNameWebflowPages({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowPage(project: string, pageId: string, query: WebflowPageDetailQuery): Promise<WebflowPageDetailDto> {
+    return this.invoke<WebflowPageDetailDto>(() =>
+      getApiV1ProjectsByNameWebflowPagesByPageId({ client: this.heyClient, path: { name: project, pageId }, query }),
+    )
+  }
+
+  async listWebflowCollections(project: string, query: WebflowCollectionsQuery): Promise<WebflowCollectionsDto> {
+    return this.invoke<WebflowCollectionsDto>(() =>
+      getApiV1ProjectsByNameWebflowCollections({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async listWebflowItems(project: string, query: WebflowItemsQuery): Promise<WebflowItemsDto> {
+    return this.invoke<WebflowItemsDto>(() =>
+      getApiV1ProjectsByNameWebflowItems({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowItem(project: string, itemId: string, query: WebflowItemDetailQuery): Promise<WebflowItemDetailDto> {
+    return this.invoke<WebflowItemDetailDto>(() =>
+      getApiV1ProjectsByNameWebflowItemsByItemId({ client: this.heyClient, path: { name: project, itemId }, query }),
+    )
+  }
+
+  async createWebflowDraft(project: string, body: WebflowCreateDraft): Promise<WebflowDraftReceipt> {
+    return this.invoke<WebflowDraftReceipt>(() =>
+      postApiV1ProjectsByNameWebflowItems({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async updateWebflowDraft(project: string, itemId: string, body: WebflowUpdateDraft): Promise<WebflowDraftReceipt> {
+    return this.invoke<WebflowDraftReceipt>(() =>
+      patchApiV1ProjectsByNameWebflowItemsByItemId({ client: this.heyClient, path: { name: project, itemId }, body }),
+    )
+  }
+
+  async checkWebflowSchema(project: string, itemId: string, query: WebflowSchemaCheckQuery): Promise<WebflowSchemaCheckDto> {
+    return this.invoke<WebflowSchemaCheckDto>(() =>
+      getApiV1ProjectsByNameWebflowItemsByItemIdSchemaCheck({ client: this.heyClient, path: { name: project, itemId }, query }),
+    )
+  }
+
+  async previewWebflowDraft(project: string, itemId: string, query: WebflowDraftPreviewQuery): Promise<WebflowDraftPreview> {
+    return this.invoke<WebflowDraftPreview>(() =>
+      getApiV1ProjectsByNameWebflowItemsByItemIdPreview({ client: this.heyClient, path: { name: project, itemId }, query }),
+    )
+  }
+
+  async listWebflowAssets(project: string, query: WebflowAssetsQuery): Promise<WebflowAssetsDto> {
+    return this.invoke<WebflowAssetsDto>(() =>
+      getApiV1ProjectsByNameWebflowAssets({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowInventory(project: string, query: WebflowInventoryQuery): Promise<WebflowInventoryDto> {
+    return this.invoke<WebflowInventoryDto>(() =>
+      getApiV1ProjectsByNameWebflowInventory({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowSeoPage(project: string, query: WebflowSeoPageQuery): Promise<WebflowSeoPageDto> {
+    return this.invoke<WebflowSeoPageDto>(() =>
+      getApiV1ProjectsByNameWebflowSeoPage({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async syncWebflow(project: string, body: WebflowSyncRequest): Promise<WebflowSyncDto> {
+    return this.invoke<WebflowSyncDto>(() =>
+      postApiV1ProjectsByNameWebflowSync({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async getWebflowSeoContext(project: string, query: WebflowSeoContextQuery): Promise<WebflowSeoContextDto> {
+    return this.invoke<WebflowSeoContextDto>(() =>
+      getApiV1ProjectsByNameWebflowSeoContext({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async getWebflowChanges(project: string, query: WebflowChangesQuery): Promise<WebflowChangesDto> {
+    return this.invoke<WebflowChangesDto>(() =>
+      getApiV1ProjectsByNameWebflowChanges({ client: this.heyClient, path: { name: project }, query }),
+    )
+  }
+
+  async previewWebflowPageMeta(project: string, body: WebflowMetaRequest): Promise<WebflowMetaDto> {
+    return this.invoke<WebflowMetaDto>(() =>
+      postApiV1ProjectsByNameWebflowPageMetaPreview({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async setWebflowPageMeta(project: string, body: WebflowMetaRequest): Promise<WebflowMetaDto> {
+    return this.invoke<WebflowMetaDto>(() =>
+      postApiV1ProjectsByNameWebflowPageMeta({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async uploadWebflowAsset(project: string, body: WebflowUploadAssetRequest): Promise<WebflowUploadedAsset> {
+    return this.invoke<WebflowUploadedAsset>(() =>
+      postApiV1ProjectsByNameWebflowAssetsUpload({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
   // ── WordPress ──────────────────────────────────────────────────────────
 
   async wordpressConnect(
@@ -5145,9 +5421,29 @@ export class ApiClient {
     )
   }
 
+  async wordpressUploadMedia(
+    project: string,
+    body: {
+      filename: string
+      mimeType: WordpressMediaMimeType
+      dataBase64: string
+      title?: string
+      altText?: string
+      env?: WordpressEnv
+    },
+  ): Promise<WordpressMediaDto> {
+    return this.invoke<WordpressMediaDto>(() =>
+      postApiV1ProjectsByNameWordpressMedia({
+        client: this.heyClient,
+        path: { name: project },
+        body,
+      }),
+    )
+  }
+
   async wordpressCreatePage(
     project: string,
-    body: { title: string; slug: string; content: string; status?: string; env?: WordpressEnv },
+    body: { title: string; slug: string; content: string; status?: string; featuredMedia?: number; env?: WordpressEnv },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       postApiV1ProjectsByNameWordpressPages({
@@ -5160,7 +5456,15 @@ export class ApiClient {
 
   async wordpressUpdatePage(
     project: string,
-    body: { currentSlug: string; title?: string; slug?: string; content?: string; status?: string; env?: WordpressEnv },
+    body: {
+      currentSlug: string
+      title?: string
+      slug?: string
+      content?: string
+      status?: string
+      featuredMedia?: number
+      env?: WordpressEnv
+    },
   ): Promise<WordpressPageDetailDto> {
     return this.invoke<WordpressPageDetailDto>(() =>
       putApiV1ProjectsByNameWordpressPage({
@@ -5510,6 +5814,57 @@ export class ApiClient {
           cursor: query.cursor,
         } as never,
       }),
+    )
+  }
+
+  async getCitedSocial(
+    project: string,
+    query: {
+      window?: string; platform?: string; owner?: string; competitor?: string; provider?: string; queryClass?: string
+      newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
+    } = {},
+  ): Promise<CitedSocialResponse> {
+    return this.invoke<CitedSocialResponse>(() =>
+      getApiV1ProjectsByNameCitationsSocial({
+        client: this.heyClient,
+        path: { name: project },
+        query: {
+          window: query.window,
+          platform: query.platform,
+          owner: query.owner,
+          competitor: query.competitor,
+          provider: query.provider,
+          queryClass: query.queryClass,
+          newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
+          sort: query.sort,
+          limit: query.limit === undefined ? undefined : String(query.limit),
+          cursor: query.cursor,
+        } as never,
+      }),
+    )
+  }
+
+  async lookupCitedSocial(project: string, request: { limit?: number } = {}): Promise<CitedSocialLookupResponse> {
+    return this.invoke<CitedSocialLookupResponse>(() =>
+      postApiV1ProjectsByNameCitationsSocialLookup({ client: this.heyClient, path: { name: project }, body: request }),
+    )
+  }
+
+  async listSourceOwners(project: string): Promise<SourceOwnersResponse> {
+    return this.invoke<SourceOwnersResponse>(() =>
+      getApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async setSourceOwner(project: string, request: SourceOwnerSetRequest): Promise<SourceOwnerDto> {
+    return this.invoke<SourceOwnerDto>(() =>
+      postApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project }, body: request }),
+    )
+  }
+
+  async removeSourceOwner(project: string, pattern: string): Promise<void> {
+    await this.invoke<unknown>(() =>
+      deleteApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project }, query: { pattern } }),
     )
   }
 

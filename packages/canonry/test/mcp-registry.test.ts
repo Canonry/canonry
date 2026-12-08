@@ -3,6 +3,7 @@ import { registryDispatchCases, dedicatedDispatchCases } from './fixtures/mcp-di
 import { createServer, type ServerResponse } from 'node:http'
 import { describe, expect, it, test, vi } from 'vitest'
 import { z } from 'zod'
+import { readOnlyKeyMaySend } from '@canonry/canonry-contracts'
 import { buildOpenApiDocument } from '../../api-routes/src/openapi.js'
 import { CliError } from '../src/cli-error.js'
 import { ApiClient as RealApiClient, type ApiClient } from '../src/client.js'
@@ -94,6 +95,11 @@ const expectedToolNames = [
   'canonry_health_history',
   'canonry_citations_visibility',
   'canonry_citation_urls',
+  'canonry_citation_social',
+  'canonry_citation_social_lookup',
+  'canonry_source_owners_list',
+  'canonry_source_owner_set',
+  'canonry_source_owner_remove',
   'canonry_visibility_stats',
   'canonry_visibility_compare',
   'canonry_content_targets',
@@ -127,6 +133,30 @@ const expectedToolNames = [
   'canonry_providers_reload',
   'canonry_provider_test',
   'canonry_telemetry_get',
+  'canonry_webflow_status',
+  'canonry_webflow_onboard',
+  'canonry_webflow_onboard_apply',
+  'canonry_webflow_pages',
+  'canonry_webflow_page',
+  'canonry_webflow_collections',
+  'canonry_webflow_items',
+  'canonry_webflow_item',
+  'canonry_webflow_create_item',
+  'canonry_webflow_update_item',
+  'canonry_webflow_preview',
+  'canonry_webflow_schema_check',
+  'canonry_webflow_assets',
+  'canonry_webflow_seo_page',
+  'canonry_webflow_inventory',
+  'canonry_webflow_sync',
+  'canonry_webflow_seo_context',
+  'canonry_webflow_changes',
+  'canonry_webflow_page_meta_preview',
+  'canonry_webflow_page_meta_set',
+  'canonry_webflow_publish_item',
+  'canonry_webflow_unpublish_item',
+  'canonry_webflow_upload_asset',
+  'canonry_webflow_disconnect',
   'canonry_google_connections_list',
   'canonry_gsc_connect',
   'canonry_gsc_properties',
@@ -889,11 +919,39 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(242)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(260)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
-    const readNames = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name)
-    expect(getCanonryMcpTools('read-only').map(tool => tool.name)).toEqual(readNames)
+    // The read-only catalog lists the read tools that pass the read-only gate,
+    // which refuses a read-only key every POST except READ_SEMANTIC_OPERATIONS previews.
+    const reads = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile)
+    const sendable = reads.filter(tool => tool.openApiOperations.every(readOnlyKeyMaySend))
+    expect(getCanonryMcpTools('read-only').map(tool => tool.name)).toEqual(sendable.map(tool => tool.name))
+    expect(reads.filter(tool => !sendable.includes(tool)).map(tool => tool.name).sort()).toEqual([
+      'canonry_apply_config_preview',
+      'canonry_competitors_change_preview',
+      'canonry_queries_replace_preview',
+      'canonry_query_tracking_preview',
+      'canonry_webflow_page_meta_preview',
+    ])
+  })
+
+  it('keeps every preview in the stored-only and full catalogs, and only key-sendable previews in the read-only one', () => {
+    const names = (scope: Parameters<typeof getCanonryMcpTools>[0]) => getCanonryMcpTools(scope).map(tool => tool.name)
+    const storedPreviews = ['canonry_query_tracking_preview', 'canonry_queries_replace_preview', 'canonry_competitors_change_preview']
+    for (const name of storedPreviews) {
+      expect(names('all'), name).toContain(name)
+      expect(names('stored-only'), name).toContain(name)
+      expect(names('read-only'), name).not.toContain(name)
+    }
+    for (const name of ['canonry_schedule_preview', 'canonry_seo_refresh_intent']) {
+      expect(names('read-only'), name).toContain(name)
+    }
+    // A read-only credential cannot send the stored POST previews in any scope, stored-only included.
+    const storedForReader = getCanonryMcpTools('stored-only', undefined, ['read']).map(tool => tool.name)
+    for (const name of storedPreviews) expect(storedForReader, name).not.toContain(name)
+    expect(storedForReader).toContain('canonry_schedule_preview')
+    expect(getCanonryMcpTools('stored-only', undefined, ['*']).map(tool => tool.name)).toEqual(expect.arrayContaining(storedPreviews))
   })
 
   it('tags every tool with a tier from the published list', () => {
@@ -932,7 +990,7 @@ describe('MCP tool registry', () => {
       counts.set(tool.tier, (counts.get(tool.tier) ?? 0) + 1)
     }
     // 66 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
-    expect(counts.get('monitoring')).toBe(84)
+    expect(counts.get('monitoring')).toBe(89)
     expect(counts.get('setup')).toBe(81)
     expect(counts.get('gsc')).toBe(15)
     expect(counts.get('ga')).toBe(17)
@@ -1587,7 +1645,7 @@ describe('Dynamic tool catalog', () => {
       'canonry_run_cancel',
       'canonry_agent_webhook_attach',
     ])
-    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
+    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
     expect(help.toolkits.every(t => !t.loaded)).toBe(true)
 
     const monitoringFirst = catalog.loadToolkit('monitoring')
@@ -1613,7 +1671,7 @@ describe('Dynamic tool catalog', () => {
 
     const help = catalog.helpResult()
     expect(help.eager).toBe(true)
-    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic'])
+    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic', 'webflow'])
     expect(help.toolkits.every(t => t.loaded)).toBe(true)
   })
 

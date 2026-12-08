@@ -20,8 +20,9 @@ import {
   calendarDateRange,
   escapeLikePattern,
   linearTrend,
+  normalizeQueryText,
   providerError,
-  quotaExceeded,
+  providerRateLimited,
   roundRatio,
   validationError,
   type BingCrawlStatsResponseDto,
@@ -66,6 +67,7 @@ import {
   getUrlTrafficInfo,
   parseBingDate,
   submitFeed,
+  BingErrorCodes,
   type BingQueryStats,
 } from '@canonry/canonry-integration-bing'
 import { assertForwardRange } from './google.js'
@@ -193,11 +195,15 @@ function round(value: number | null): number | null {
 /** Map a Bing failure on a live call to an API error that says what happened upstream. */
 function bingReadError(err: unknown, what: string, verb = 'read'): unknown {
   if (!(err instanceof BingApiError)) return err
+  // A throttle passes, so it is PROVIDER_ERROR (exit 2), as on request-indexing.
   if (err.isThrottle || err.status === 429) {
-    return quotaExceeded('Bing Webmaster API', { reason: 'bing-throttled', detail: err.message })
+    return providerRateLimited(
+      `Bing is throttling the account this key belongs to, so it did not ${verb} ${what}. Try again later.`,
+      { detail: err.message },
+    )
   }
-  if (err.bingErrorCode === 14) {
-    return providerError(`Bing refused to ${verb} ${what}: this API key is not allowed to (owner-only).`, { bingErrorCode: 14 })
+  if (err.bingErrorCode === BingErrorCodes.NotAuthorized) {
+    return providerError(`Bing refused to ${verb} ${what}: this API key is not allowed to (owner-only).`, { bingErrorCode: BingErrorCodes.NotAuthorized })
   }
   if (err.status === 400 && err.bingErrorCode === null) {
     // Our own pre-flight validation (empty query, bad URL) also raises BingApiError 400.
@@ -610,8 +616,14 @@ export async function bingDataRoutes(app: FastifyInstance, opts: BingDataRoutesO
       }
     }).sort((a, b) => (b.avgWeeklyImpressions ?? -1) - (a.avgWeeklyImpressions ?? -1) || a.query.localeCompare(b.query))
     const requested = request.query.query?.trim()
-    const history = requested
-      ? (byQuery.get(requested) ?? []).map((week) => ({ date: week.date, impressions: week.impressions, broadImpressions: week.broadImpressions }))
+    // Demand is stored under the spelling Bing was asked with. A tracked query
+    // answers to any spelling, as an add does, so a text with no rows of its
+    // own reads the rows of the tracked query it names.
+    const named = requested && !byQuery.has(requested)
+      ? tracked.find((row) => normalizeQueryText(row.query) === normalizeQueryText(requested))?.query ?? requested
+      : requested
+    const history = named
+      ? (byQuery.get(named) ?? []).map((week) => ({ date: week.date, impressions: week.impressions, broadImpressions: week.broadImpressions }))
       : []
     return { market, rows, history }
   })

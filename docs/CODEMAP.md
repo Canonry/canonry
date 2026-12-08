@@ -83,6 +83,7 @@ bundled into this one.
 | `src/mcp/*` | Shared MCP tools and stdio adapter. Read `tool-registry.ts`, `toolkits.ts`, and `dynamic-catalog.ts`. The HTTP transport lives in `src/mcp-http.ts`. |
 | `src/gsc-sitemap-submission.ts` | GSC sitemap helpers (`dedupeGscSitemapUrls`, `resolveDiscoveredGscSitemapUrls`, `submitGscSitemapBatches`) — dedupe + index expansion (4× parallel) + 50-url batched submit |
 | `src/cli.ts` / `src/cli-commands.ts` / `src/commands/*` | CLI dispatch and command implementations. Cloudflare traffic connect writes secret-free direct-push or Queue-pull artifacts; auto-deploy requires explicit route acknowledgement and local credential ownership. |
+| `src/cli-format.ts` / `src/cli-output.ts` | Output format: JSON off a terminal, text at one, `--format` then `CANONRY_FORMAT` override; `readGlobalOption` (argv read as parseArgs reads it, for code that runs before parsing); `printJson` (compact off a terminal), `printJsonLine`, `emitJsonl` and `emitJsonlPage` (a header line and its rows), which apply `--fields` (`withFieldSelection`) |
 | `src/client.ts` | `ApiClient` + `createApiClient()` |
 | `assets/` | Bundled SPA output (do not edit by hand; `build-web.ts` regenerates) |
 | `AGENTS.md` | Per-package agent rules and key files |
@@ -92,6 +93,8 @@ bundled into this one.
 | Path | Role |
 |------|------|
 | `src/index.ts` | Plugin entry, `ApiRoutesOptions`, global error handler |
+| `src/webflow-read-service.ts`, `src/webflow-seo-page.ts` | Project inventory, CMS and page content, public HTML and saved crawl evidence |
+| `src/webflow-snapshot-routes.ts`, `src/webflow-sync.ts`, `src/webflow-snapshot-reads.ts` | Collect public evidence, replay saved observations and compare snapshots |
 | `src/helpers.ts` | `resolveProject()`, `writeAuditLog()`, and `notProbeRun()`. Apply `notProbeRun()` to aggregate reads. Operator run lists and explicit run detail include probes. |
 | `src/auth.ts` | API key + session, `hashApiKey`, `requireScope`, read-only gate (method-based), `requirePaidReadScope` for billed GETs |
 | `src/projects.ts` | `PUT /projects/:name` upsert |
@@ -100,6 +103,7 @@ bundled into this one.
 | `src/provider-batches.ts` | Reads over `provider_batches` (run detail, fill age, scheduler `batch-pending`) |
 | `src/snapshot-evidence-fingerprint.ts` | The evidence fingerprint measurement cursors pin (excludes dispatch provenance columns) |
 | `src/queries.ts` / `src/query-replace.ts` | Query basket ops — `replaceProjectQueries` is only declarative replace (preserves FKs) |
+| `src/query-identity.ts` | One tracked query per text ignoring case: `appendProjectQueries`, startup/hourly merge of stored case-variant pairs |
 | `src/query-class-read.ts` | `readQueryClasses`: the branded / non-brand `queryClass` on every `/queries` row (text classifier for a simple project or a schema v1 plan, stored assignment class under an active schema v2 plan) |
 | `src/query-topics.ts` | Query topics (Simple projects): topic CRUD, `PUT /topic-assignments`, `syncConfigTopics` for `spec.topics`, the current-membership read behind `visibility-stats?groupBy=topic`, and `readQueryTopicScope`, the `topic=` filter on `visibility-stats` and `analytics/metrics` (rules in `contracts/src/query-topics.ts`) |
 | `src/technical-aeo.ts` | Agent Readiness routes, served at `/agent-readiness/…` with deprecated `/technical-aeo/…` twins: exact-identity `POST /agent-readiness/runs`; legacy score/page/trend reads; bounded crawl summary, page inventory, hierarchy, links/neighbors, semantic subgraph/path, complete-run changes, opt-in dead-links, persisted `/agent-readiness/graph` visualization projection (with server-owned `rootNodeKey`), and `GET /agent-readiness/runs` scan history with per-scan `hasCrawlData`. Legacy score-only runs answer crawl-scoped reads with their no-crawl shape; only unknown run ids 404. All use `notProbeRun()`. |
@@ -134,7 +138,7 @@ Provider packages implement `ProviderAdapter` from `packages/contracts/src/provi
 - `packages/provider-answer-services/src/core/` contains the adapter factory, HTTP and SSE readers, and evidence assembly. `packages/provider-answer-services/src/services/index.ts` registers vendors.
 
 ### Integrations (`packages/integration-*`)
-`integration-google`, `integration-google-ads` (read-only Google Ads discovery and snapshots), `integration-google-analytics`, `integration-bing`, `integration-google-business-profile`, `integration-google-places`, `integration-google-tag-manager` (read-only GTM discovery and live-container snapshots), `integration-openai-ads`, `integration-dataforseo`, `integration-typesafe`, `integration-wordpress`, `integration-commoncrawl`, `integration-cloud-run`, `integration-cloudflare-worker` (transport-neutral edge batch + ES-module direct-push / Queue-producer delivery), `integration-cloudflare-queue` (Queues HTTP pull/ack client), `integration-vercel`, `integration-traffic`, `integration-wordpress-traffic`.
+`integration-google`, `integration-google-ads` (read-only Google Ads discovery and snapshots), `integration-google-analytics`, `integration-bing`, `integration-google-business-profile`, `integration-google-places`, `integration-google-tag-manager` (read-only GTM discovery and live-container snapshots), `integration-openai-ads`, `integration-dataforseo`, `integration-typesafe`, `integration-wordpress`, `integration-webflow`, `integration-commoncrawl`, `integration-cloud-run`, `integration-cloudflare-worker` (transport-neutral edge batch + ES-module direct-push / Queue-producer delivery), `integration-cloudflare-queue` (Queues HTTP pull/ack client), `integration-vercel`, `integration-traffic`, `integration-wordpress-traffic`.
 
 ### Other
 `packages/api-client-generated/` — Hey API generated SDK (`src/generated/`), regenerated by `pnpm gen`.
