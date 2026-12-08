@@ -5911,6 +5911,35 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         ON webflow_draft_create_attempts(destination, slug_hash) WHERE item_id IS NULL`,
     ],
   },
+  {
+    version: 229,
+    name: 'source-owners-and-cited-source-details',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS source_owners (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        pattern TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        competitor_domain TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_source_owners_project_pattern ON source_owners(project_id, pattern)`,
+      `CREATE TABLE IF NOT EXISTS cited_source_details (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        status TEXT NOT NULL,
+        title TEXT,
+        account_key TEXT,
+        account_name TEXT,
+        http_status INTEGER,
+        fetched_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_cited_source_details_project_url ON cited_source_details(project_id, url)`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

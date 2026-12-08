@@ -156,7 +156,7 @@ it('excludes future, malformed or inapplicable release highlights', () => {
 
 it('shows saved Webflow evidence to readers and limits publishing and CLI guidance to the right audiences', () => {
   const hosted = { ...operator, whatsNewOnly: true }
-  for (const build of ['7.140.0', '8.0.0-rc.1']) {
+  for (const build of ['7.140.0', '7.141.0-rc.1']) {
     const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
     expect(reader?.version).toBe('7.140.0')
     expect(reader?.highlights[0]?.text).toContain('saved Webflow')
@@ -167,4 +167,18 @@ it('shows saved Webflow evidence to readers and limits publishing and CLI guidan
   expect(writer?.command).toBeUndefined()
   expect(availableReleaseNotes('7.140.0', operator)[0]?.highlights[0]?.command)
     .toBe('canonry webflow seo-context <project> --stored-only')
+})
+
+it('shows cited social posts to every reader and keeps owner marking and the CLI command for the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.141.0', '8.0.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.141.0')
+    expect(reader?.highlights[0]?.text).toContain('social posts AI answers cite')
+    expect(JSON.stringify(reader)).not.toMatch(/Mark a channel|canonry citations/i)
+  }
+  const writer = availableReleaseNotes('7.141.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('yours or a competitor'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.141.0', operator)[0]?.highlights[0]?.command).toBe('canonry citations social <project>')
 })

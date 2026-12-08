@@ -33,6 +33,7 @@ import {
   researchRunQuerySchema,
   researchRunSummarySchema,
   seoProfileSchema,
+  sourceOwnerDtoSchema,
   seoRunSchema,
   seoTaskSchema,
   ga4AiReferralDtoSchema,
@@ -1341,6 +1342,17 @@ const COVERAGE: Record<string, CoverageEntry> = {
   webflowDraftCreateAttempts: {
     kind: 'internal-only',
     reason: 'Durable staged CMS create fences keyed by destination and hashed reference. Draft receipts expose only the verified Webflow item.',
+  },
+  sourceOwners: {
+    kind: 'dto',
+    dto: sourceOwnerDtoSchema,
+    internal: {
+      projectId: 'Resolved from the project in the route path.',
+    },
+  },
+  citedSourceDetails: {
+    kind: 'internal-only',
+    reason: 'Lookup store for cited links (a YouTube video\'s title and channel). /projects/:name/citations/social projects it into each row\'s title, account and owner.',
   },
   projectSearchDocs: {
     kind: 'internal-only',

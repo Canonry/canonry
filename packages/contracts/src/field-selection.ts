@@ -60,6 +60,7 @@ export const LIST_COMPLETENESS_KEYS: readonly string[] = [
   'domainTotal',
   'eventTotal',
   'excludedTotal',
+  'groupTotal',
   'matchingMonthDayTotal',
   'namedInsteadInAnswerTextTotal',
   'namedInsteadTotal',

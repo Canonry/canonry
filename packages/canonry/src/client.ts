@@ -325,6 +325,11 @@ import type {
   HealthSnapshotDto,
   CitationVisibilityResponse,
   CitationUrlsResponse,
+  CitedSocialLookupResponse,
+  CitedSocialResponse,
+  SourceOwnerDto,
+  SourceOwnerSetRequest,
+  SourceOwnersResponse,
   BingConnectRequest,
   BingConnectResponseDto,
   BingStatusDto,
@@ -761,6 +766,11 @@ import {
   getApiV1ProjectsByNameHealthHistory,
   getApiV1ProjectsByNameCitationsVisibility,
   getApiV1ProjectsByNameCitationsUrls,
+  getApiV1ProjectsByNameCitationsSocial,
+  postApiV1ProjectsByNameCitationsSocialLookup,
+  getApiV1ProjectsByNameSourceOwners,
+  postApiV1ProjectsByNameSourceOwners,
+  deleteApiV1ProjectsByNameSourceOwners,
   getApiV1ProjectsByNameVisibilityStats,
   getApiV1ProjectsByNameVisibilityCompare,
   getApiV1Doctor,
@@ -5760,6 +5770,57 @@ export class ApiClient {
           cursor: query.cursor,
         } as never,
       }),
+    )
+  }
+
+  async getCitedSocial(
+    project: string,
+    query: {
+      window?: string; platform?: string; owner?: string; competitor?: string; provider?: string; queryClass?: string
+      newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
+    } = {},
+  ): Promise<CitedSocialResponse> {
+    return this.invoke<CitedSocialResponse>(() =>
+      getApiV1ProjectsByNameCitationsSocial({
+        client: this.heyClient,
+        path: { name: project },
+        query: {
+          window: query.window,
+          platform: query.platform,
+          owner: query.owner,
+          competitor: query.competitor,
+          provider: query.provider,
+          queryClass: query.queryClass,
+          newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
+          sort: query.sort,
+          limit: query.limit === undefined ? undefined : String(query.limit),
+          cursor: query.cursor,
+        } as never,
+      }),
+    )
+  }
+
+  async lookupCitedSocial(project: string, request: { limit?: number } = {}): Promise<CitedSocialLookupResponse> {
+    return this.invoke<CitedSocialLookupResponse>(() =>
+      postApiV1ProjectsByNameCitationsSocialLookup({ client: this.heyClient, path: { name: project }, body: request }),
+    )
+  }
+
+  async listSourceOwners(project: string): Promise<SourceOwnersResponse> {
+    return this.invoke<SourceOwnersResponse>(() =>
+      getApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async setSourceOwner(project: string, request: SourceOwnerSetRequest): Promise<SourceOwnerDto> {
+    return this.invoke<SourceOwnerDto>(() =>
+      postApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project }, body: request }),
+    )
+  }
+
+  async removeSourceOwner(project: string, pattern: string): Promise<void> {
+    await this.invoke<unknown>(() =>
+      deleteApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project }, query: { pattern } }),
     )
   }
 

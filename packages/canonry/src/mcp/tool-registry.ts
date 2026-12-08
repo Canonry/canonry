@@ -101,6 +101,12 @@ import {
   TRAFFIC_EVENT_KIND_FILTER_HINT,
   parseCitationUrlCategories,
   CITATION_URL_CATEGORY_HINT,
+  parseCitedSocialPlatforms,
+  parseCitedSocialOwners,
+  CITED_SOCIAL_PLATFORM_HINT,
+  CITED_SOCIAL_OWNER_HINT,
+  citedSocialLookupRequestSchema,
+  sourceOwnerSetRequestSchema,
   parseTrafficEventGroupBy,
   TRAFFIC_EVENT_GROUP_BY_HINT,
   trafficSeriesGranularitySchema,
@@ -2343,6 +2349,90 @@ const rawCanonryMcpTools = [
     handler: (client, input) => {
       const { project, ...query } = input
       return client.getCitationUrls(project, query)
+    },
+  }),
+  defineTool({
+    name: 'canonry_citation_social',
+    title: 'List cited social posts and their owners',
+    description: 'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and more), one row per thread, video or post across the sweeps in scope, counted as canonry_citation_urls counts pages. A YouTube video is one row however it was linked. Each row has a title (titleSource says where it came from), its community (subreddit) or account (channel or handle), and owner: own, competitor (ownerCompetitor names the domain), other (the link names its community or account and no source owner covers it) or unknown (nothing on record says whose it is, so it may still be the project\'s own). Use owner "own" for the project\'s own cited videos and posts, and owner "competitor" or competitor "<domain>" for a competitor\'s, each with the queries behind it. Owners come from canonry_source_owners_list; set them with canonry_source_owner_set. A YouTube video reads unknown until canonry_citation_social_lookup stores its channel: lookupPending counts those and ownerUnknown every unplaced row, both before the owner filter, so check them before reading an owner filter as complete. byPlatform, byOwner and groups count an answer once per entry against answerTotal. Page with nextCursor.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      window: z.enum(['7d', '30d', '90d', 'all']).optional().describe('Sweeps in scope. Defaults to all.'),
+      platform: z.string()
+        .refine((value) => parseCitedSocialPlatforms(value) !== null, { message: `platform must be ${CITED_SOCIAL_PLATFORM_HINT}` })
+        .optional()
+        .describe('Comma-separated platforms, e.g. "youtube,reddit".'),
+      owner: z.string()
+        .refine((value) => parseCitedSocialOwners(value) !== null, { message: `owner must be ${CITED_SOCIAL_OWNER_HINT}` })
+        .optional()
+        .describe('Comma-separated owners: own, competitor, other, unknown.'),
+      competitor: z.string().min(1).optional().describe('Only rows owned by this tracked competitor\'s domain. Implies owner "competitor".'),
+      provider: z.string().min(1).optional().describe('Only answers from this engine id, e.g. "gemini" or "openai".'),
+      queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand queries only, classified as the sources read does. Defaults to all, which pools both classes.'),
+      newInLatest: z.boolean().optional().describe('Only rows the latest sweep cited and no earlier sweep in scope did.'),
+      sort: z.enum(['answers', 'newest']).optional().describe('answers (default): most citing answers first. newest: most recent first citation first.'),
+      limit: z.number().int().min(1).max(1000).optional().describe('Rows per response, default 100.'),
+      cursor: z.string().min(1).optional().describe('nextCursor from the previous response; repeat the same filters.'),
+    }),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/citations/social'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getCitedSocial(project, query)
+    },
+  }),
+  defineTool({
+    name: 'canonry_citation_social_lookup',
+    title: 'Look up cited YouTube videos',
+    description: 'Store the title and channel of cited YouTube videos that have no record yet, so canonry_citation_social can say who owns them. Live: one request per video to YouTube\'s public oEmbed endpoint (no key, no provider spend), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding off) is stored as unavailable and not asked again; a failed request stores nothing and is asked again next call. A call stops early once every request in a group of four fails or after a minute, so attempted can be below limit. Returns pending, attempted, found, unavailable, failed and remaining; call again while remaining is above zero, but when a call ends with failed above zero and nothing found or unavailable, YouTube is limiting or out of reach: wait before calling again. Touches no stored answer.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      limit: citedSocialLookupRequestSchema.shape.limit.describe('Videos to look up in this call, most cited first. Default 50.'),
+    }),
+    annotations: writeAnnotations({ idempotentHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/citations/social/lookup'],
+    handler: (client, input) => client.lookupCitedSocial(input.project, input.limit === undefined ? {} : { limit: input.limit }),
+  }),
+  defineTool({
+    name: 'canonry_source_owners_list',
+    title: 'List source owners',
+    description: 'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a pattern (a lowercase link on a social platform with no scheme, e.g. "youtube.com/@northwind" or "reddit.com/r/northwind") assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. canonry_citation_social uses them to set each row\'s owner. Stored configuration only.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: projectInputSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/source-owners'],
+    handler: (client, input) => client.listSourceOwners(input.project),
+  }),
+  defineTool({
+    name: 'canonry_source_owner_set',
+    title: 'Set a source owner',
+    description: 'Assign one social channel, community, profile or post to the project\'s own brand (owner "own") or to a tracked competitor (owner "competitor" with competitor, that competitor\'s domain; add the competitor first if it is not tracked). pattern is a link on a social platform and may be pasted whole: "youtube.com/@handle", "reddit.com/r/name", "linkedin.com/company/slug", "x.com/handle", or one video or thread link. A link on any other site is refused (a site\'s own domain already belongs to the project or to a competitor), and so is a whole platform ("youtube.com"). Idempotent: the same pattern again replaces its owner. Reads apply it at once and no stored answer changes; verify with canonry_citation_social. Confirm the account really belongs to that brand before setting it.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: sourceOwnerSetRequestSchema.extend({ project: projectNameSchema }),
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/source-owners'],
+    handler: (client, input) => client.setSourceOwner(input.project, {
+      pattern: input.pattern, owner: input.owner, ...(input.competitor !== undefined ? { competitor: input.competitor } : {}),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_source_owner_remove',
+    title: 'Remove a source owner',
+    description: 'Remove the source owner for one pattern (as listed by canonry_source_owners_list, or as a link). Rows it covered read as other or unknown again, or take the owner of a shorter pattern that still covers them. A pattern with no source owner returns NOT_FOUND. No stored answer changes.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: z.object({ project: projectNameSchema, pattern: sourceOwnerSetRequestSchema.shape.pattern }),
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/source-owners'],
+    handler: async (client, input) => {
+      await client.removeSourceOwner(input.project, input.pattern)
+      return { pattern: input.pattern, removed: true }
     },
   }),
   defineTool({

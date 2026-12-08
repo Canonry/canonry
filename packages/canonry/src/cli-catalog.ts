@@ -207,7 +207,11 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "citations": {
     "section": "Monitoring",
-    "summary": "Read stored citation evidence"
+    "summary": "Read stored citation evidence and look up cited videos"
+  },
+  "source-owners": {
+    "section": "Monitoring",
+    "summary": "List, set, remove who owns a cited social channel or community"
   },
   "visibility-stats": {
     "section": "Monitoring",

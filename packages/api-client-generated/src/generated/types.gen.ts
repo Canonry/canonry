@@ -5358,6 +5358,125 @@ export type CitationUrlsResponse = {
     }>;
 };
 
+export type CitedSocialResponse = {
+    filters: {
+        window: '7d' | '30d' | '90d' | 'all';
+        platforms: Array<'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk'>;
+        owners: Array<'own' | 'competitor' | 'other' | 'unknown'>;
+        competitor: string | null;
+        provider: string | null;
+        queryClass: 'all' | 'branded' | 'non-brand';
+        newInLatest: boolean;
+        sort: 'answers' | 'newest';
+    };
+    latestRun: {
+        id: string;
+        createdAt: string;
+    } | null;
+    runCount: number;
+    answerTotal: number;
+    answersCitingSocial: number;
+    sweepsWithPages: number;
+    answersPagesNotCaptured: number;
+    answersPagesIncomplete: number;
+    unclassifiedAnswers: number;
+    ownerUnknown: number;
+    lookupPending: number;
+    byPlatform: Array<{
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        label: string;
+        posts: number;
+        answers: number;
+    }>;
+    byOwner: Array<{
+        owner: 'own' | 'competitor' | 'other' | 'unknown';
+        competitor: string | null;
+        posts: number;
+        answers: number;
+    }>;
+    groups: Array<{
+        type: 'community' | 'account';
+        key: string;
+        name: string;
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        owner: 'own' | 'competitor' | 'other' | 'unknown';
+        ownerCompetitor: string | null;
+        posts: number;
+        answers: number;
+    }>;
+    groupTotal: number;
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    posts: Array<{
+        url: string;
+        answers: number;
+        answersMentioned: number;
+        answersMentionUnchecked: number;
+        providers: {
+            [key: string]: number;
+        };
+        queries: Array<{
+            query: string;
+            answers: number;
+        }>;
+        sweeps: number;
+        firstSeenAt: string;
+        firstRunId: string;
+        lastSeenAt: string;
+        lastRunId: string;
+        newInLatest: boolean;
+        citedInLatest: boolean;
+        platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
+        platformLabel: string;
+        kind: 'thread' | 'video' | 'post' | 'community' | 'account' | 'page';
+        title: string | null;
+        titleSource: 'lookup' | 'answer-source' | 'link' | null;
+        community: {
+            key: string;
+            name: string;
+        } | null;
+        account: {
+            key: string;
+            name: string;
+        } | null;
+        owner: 'own' | 'competitor' | 'other' | 'unknown';
+        ownerCompetitor: string | null;
+        ownerPattern: string | null;
+    }>;
+};
+
+export type CitedSocialLookupResponse = {
+    pending: number;
+    attempted: number;
+    found: number;
+    unavailable: number;
+    failed: number;
+    remaining: number;
+};
+
+export type SourceOwnerDto = {
+    id: string;
+    pattern: string;
+    owner: 'own' | 'competitor';
+    competitorDomain: string | null;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type SourceOwnersResponse = {
+    owners: Array<{
+        id: string;
+        pattern: string;
+        owner: 'own' | 'competitor';
+        competitorDomain: string | null;
+        createdAt: string;
+        updatedAt: string;
+    }>;
+    total: number;
+};
+
 export type CompetitorAliasBlockRequest = {
     /**
      * Names to block from (or release back to) answer-derived auto-detection for this competitor. Compared by brand key, so case, spacing and punctuation variants are one name.
@@ -41448,6 +41567,224 @@ export type GetApiV1ProjectsByNameCitationsUrlsResponses = {
 };
 
 export type GetApiV1ProjectsByNameCitationsUrlsResponse = GetApiV1ProjectsByNameCitationsUrlsResponses[keyof GetApiV1ProjectsByNameCitationsUrlsResponses];
+
+export type GetApiV1ProjectsByNameCitationsSocialData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Sweeps in scope: 7d, 30d, 90d or all (default).
+         */
+        window?: '7d' | '30d' | '90d' | 'all';
+        /**
+         * Comma-separated platforms, e.g. youtube,reddit.
+         */
+        platform?: string;
+        /**
+         * Comma-separated owners: own, competitor, other, unknown.
+         */
+        owner?: string;
+        /**
+         * Only rows owned by this tracked competitor's domain. Implies owner=competitor.
+         */
+        competitor?: string;
+        /**
+         * Only answers from this engine, e.g. gemini or openai.
+         */
+        provider?: string;
+        /**
+         * all (default), branded or non-brand, classified as the sources read does.
+         */
+        queryClass?: 'all' | 'branded' | 'non-brand';
+        /**
+         * true keeps only rows the latest sweep cited and no earlier sweep in scope did.
+         */
+        newInLatest?: 'true' | 'false';
+        /**
+         * answers (default): most citing answers first. newest: most recent first citation first.
+         */
+        sort?: 'answers' | 'newest';
+        /**
+         * Rows per response, 1 to 1000 (default 100).
+         */
+        limit?: string;
+        /**
+         * The previous response's nextCursor; repeat the same filters.
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/projects/{name}/citations/social';
+};
+
+export type GetApiV1ProjectsByNameCitationsSocialErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameCitationsSocialError = GetApiV1ProjectsByNameCitationsSocialErrors[keyof GetApiV1ProjectsByNameCitationsSocialErrors];
+
+export type GetApiV1ProjectsByNameCitationsSocialResponses = {
+    /**
+     * Cited social posts returned.
+     */
+    200: CitedSocialResponse;
+};
+
+export type GetApiV1ProjectsByNameCitationsSocialResponse = GetApiV1ProjectsByNameCitationsSocialResponses[keyof GetApiV1ProjectsByNameCitationsSocialResponses];
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupData = {
+    body?: {
+        limit?: number;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/citations/social/lookup';
+};
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupErrors = {
+    /**
+     * Invalid request body.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupError = PostApiV1ProjectsByNameCitationsSocialLookupErrors[keyof PostApiV1ProjectsByNameCitationsSocialLookupErrors];
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupResponses = {
+    /**
+     * Lookup finished.
+     */
+    200: CitedSocialLookupResponse;
+};
+
+export type PostApiV1ProjectsByNameCitationsSocialLookupResponse = PostApiV1ProjectsByNameCitationsSocialLookupResponses[keyof PostApiV1ProjectsByNameCitationsSocialLookupResponses];
+
+export type DeleteApiV1ProjectsByNameSourceOwnersData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query: {
+        /**
+         * The pattern to remove, as listed or as a link.
+         */
+        pattern: string;
+    };
+    url: '/api/v1/projects/{name}/source-owners';
+};
+
+export type DeleteApiV1ProjectsByNameSourceOwnersErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or source owner not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type DeleteApiV1ProjectsByNameSourceOwnersError = DeleteApiV1ProjectsByNameSourceOwnersErrors[keyof DeleteApiV1ProjectsByNameSourceOwnersErrors];
+
+export type DeleteApiV1ProjectsByNameSourceOwnersResponses = {
+    /**
+     * Source owner removed.
+     */
+    204: void;
+};
+
+export type DeleteApiV1ProjectsByNameSourceOwnersResponse = DeleteApiV1ProjectsByNameSourceOwnersResponses[keyof DeleteApiV1ProjectsByNameSourceOwnersResponses];
+
+export type GetApiV1ProjectsByNameSourceOwnersData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/source-owners';
+};
+
+export type GetApiV1ProjectsByNameSourceOwnersErrors = {
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameSourceOwnersError = GetApiV1ProjectsByNameSourceOwnersErrors[keyof GetApiV1ProjectsByNameSourceOwnersErrors];
+
+export type GetApiV1ProjectsByNameSourceOwnersResponses = {
+    /**
+     * Source owners returned.
+     */
+    200: SourceOwnersResponse;
+};
+
+export type GetApiV1ProjectsByNameSourceOwnersResponse = GetApiV1ProjectsByNameSourceOwnersResponses[keyof GetApiV1ProjectsByNameSourceOwnersResponses];
+
+export type PostApiV1ProjectsByNameSourceOwnersData = {
+    body: {
+        pattern: string;
+        owner: 'own' | 'competitor';
+        competitor?: string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/source-owners';
+};
+
+export type PostApiV1ProjectsByNameSourceOwnersErrors = {
+    /**
+     * Invalid request body.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameSourceOwnersError = PostApiV1ProjectsByNameSourceOwnersErrors[keyof PostApiV1ProjectsByNameSourceOwnersErrors];
+
+export type PostApiV1ProjectsByNameSourceOwnersResponses = {
+    /**
+     * Source owner saved.
+     */
+    200: SourceOwnerDto;
+};
+
+export type PostApiV1ProjectsByNameSourceOwnersResponse = PostApiV1ProjectsByNameSourceOwnersResponses[keyof PostApiV1ProjectsByNameSourceOwnersResponses];
 
 export type GetApiV1ProjectsByNameContentTargetsData = {
     body?: never;

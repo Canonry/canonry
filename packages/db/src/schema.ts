@@ -4673,3 +4673,43 @@ export const webflowDraftCreateAttempts = sqliteTable('webflow_draft_create_atte
   primaryKey({ columns: [table.destination, table.referenceHash] }),
   uniqueIndex('idx_webflow_draft_pending_slug').on(table.destination, table.slugHash).where(sql`${table.itemId} IS NULL`),
 ])
+
+/**
+ * Who owns a cited social channel, community, profile or post, as the operator
+ * recorded it. `pattern` is a lowercase `host/path` with no scheme (contracts
+ * `normalizeSourceOwnerPattern`) and covers that link and every path under it.
+ * `competitor_domain` is a tracked competitor's domain, kept as text so a
+ * competitor that is removed and added again keeps its sources.
+ */
+export const sourceOwners = sqliteTable('source_owners', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  pattern: text('pattern').notNull(),
+  owner: text('owner').notNull(),
+  competitorDomain: text('competitor_domain'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_source_owners_project_pattern').on(table.projectId, table.pattern),
+])
+
+/**
+ * What a platform's public record says about one cited link: today a YouTube
+ * video's title and channel, which no stored answer carries. One row per
+ * project and canonical link. `status` is `found` or `unavailable` (the
+ * platform has no public record); a failed request stores nothing.
+ */
+export const citedSourceDetails = sqliteTable('cited_source_details', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  url: text('url').notNull(),
+  platform: text('platform').notNull(),
+  status: text('status').notNull(),
+  title: text('title'),
+  accountKey: text('account_key'),
+  accountName: text('account_name'),
+  httpStatus: integer('http_status'),
+  fetchedAt: text('fetched_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_cited_source_details_project_url').on(table.projectId, table.url),
+])

@@ -686,7 +686,7 @@ Toolkits (loaded on demand):
 
 | Toolkit | What's in it | When to load |
 | --- | --- | --- |
-| `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest/get, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
+| `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest/get, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, cited social posts with owners (`canonry_citation_social`), its YouTube title and channel lookup, source owners list/set/remove, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
 | `setup` | project export/upsert, first-run setup status (`canonry_project_setup`), sitemap Target discovery, measurement setup/overview, draft get + paginated Targets/assignments/groups, guarded draft actions, query sets/templates, measurement-plan get/history/compile/diff/publish/deactivate, revision-pinned measurement report, queries list/add/remove/replace/generate, legacy keyword aliases, competitors list/add/remove plus `canonry_competitors_aliases_set` (curated answer-text names) and the answer-derived auto-alias tools (`canonry_competitors_auto_aliases_detect`, `_apply`, `canonry_competitors_aliases_block`, `_unblock`), schedule get/list/set/delete plus `canonry_schedule_preview` (the next occurrence of proposed timing), answer-engine provider connections (`canonry_provider_settings_get`, `canonry_provider_settings_update`, `canonry_provider_disconnect`, `canonry_provider_test`, `canonry_providers_reload`), notification event names, notification webhooks (`canonry_notifications_list`, and `canonry_notification_update` to change an existing webhook's events or turn it on or off), telemetry status, insight dismiss, backlinks domains | Onboarding a project, discovering and publishing its Target measurement plan, reviewing stored Target evidence, editing queries/competitors/schedules, reviewing, testing or disconnecting a provider connection, reviewing notification capability or which events a webhook receives, and checking safe setup state |
 | `gsc` | `canonry_gsc_connect`, `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, Google connection status, performance, inspections, coverage and sitemaps | Connecting Search Console, refreshing its stored data, and reviewing search and indexing evidence |
 | `bing` | `canonry_bing_connect`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data | Connecting Bing Webmaster Tools and reviewing evidence for the selected site |
@@ -853,6 +853,36 @@ removes it. All three are in `monitoring`. Dismiss and restore require write
 scope and explicit approval. Their CLI equivalents are `content dismissals`,
 `content dismiss`, and `content restore`. REST restore returns HTTP 204;
 CLI and MCP return `{ targetRef, restored: true }`.
+
+### Cited social posts and source owners
+
+`canonry_citation_social` reads the social links the stored answers cite, one
+row per thread, video or post, with `platform`, `kind`, `title` and
+`titleSource`, `community` (a subreddit), `account` (a channel or handle) and
+`owner`. `byPlatform`, `byOwner` and `groups` count answers, each answer once.
+`owner` is `own` or `competitor` only when a source owner covers the link;
+`other` means the link names its community or account and nobody claimed it;
+`unknown` means nothing on record says whose it is, so it is never a "not
+ours". `ownerUnknown` and `lookupPending` are counted before the owner filters.
+
+`canonry_source_owners_list` reads the project's `{ owners, total }`.
+`canonry_source_owner_set` assigns one pattern on a social platform
+(`youtube.com/@handle`, `reddit.com/r/name`, a profile, or one video or thread
+link) to `own` or to a tracked `competitor`; the same pattern again replaces
+its owner. A link on any other site and a whole platform are refused.
+`canonry_source_owner_remove` deletes one. REST remove returns HTTP 204; CLI
+and MCP return `{ pattern, removed: true }`.
+
+`canonry_citation_social_lookup` stores the title and channel of cited YouTube
+videos that have no record yet. It sends one request per video to YouTube's
+public oEmbed endpoint, most cited first and at most `limit` per call (default
+50, up to 200). A call stops early once every request in a group of four fails
+or after a minute; call again while `remaining` is above zero, and wait first
+when a call ends with only failures. It spends no provider quota, but it is an
+outbound call and a write. All five tools are in `monitoring`; set, remove and
+lookup require write scope and explicit approval. Their CLI equivalents are
+`citations social`, `citations social-lookup`, `source-owners list`,
+`source-owners set` and `source-owners remove`.
 
 ### Traffic analytics
 
