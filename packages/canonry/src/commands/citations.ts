@@ -1,4 +1,10 @@
-import { shellQuote, type CitationUrlsResponse, type CitationVisibilityResponse, type CitedSocialResponse } from '@canonry/canonry-contracts'
+import {
+  shellQuote,
+  type CitationUrlsResponse,
+  type CitationVisibilityResponse,
+  type CitedSocialLookupResponse,
+  type CitedSocialResponse,
+} from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
@@ -148,18 +154,19 @@ export async function showCitationUrls(
     console.log('No sweep in this window yet. Run one first (canonry run <project>).')
     return
   }
+  const queryFilter = queryFilterOf(data.filters)
   const scope = [
     data.filters.domain ? `on ${data.filters.domain}` : null,
     data.filters.categories.length > 0 ? `in ${data.filters.categories.join(', ')}` : null,
     data.filters.provider ? `from ${data.filters.provider}` : null,
     data.filters.queryClass !== 'all' ? `${data.filters.queryClass} queries` : null,
-    data.filters.query !== null ? `query "${data.filters.query}"` : null,
+    queryFilter !== null ? `query "${queryFilter}"` : null,
     data.filters.newInLatest ? 'new in the latest sweep' : null,
   ].filter((part): part is string => part !== null)
   console.log(`Cited pages for "${project}"${scope.length > 0 ? ` (${scope.join(', ')})` : ''}`)
   console.log(`  ${data.runCount} sweeps in window ${data.filters.window}; latest ${data.latestRun.createdAt}; ${data.answerTotal} answers with captured pages`)
   if (data.answersPagesNotCaptured > 0) console.log(`  ${data.answersPagesNotCaptured} older answers were stored before page capture and are left out`)
-  if (data.filters.query !== null && data.answerTotal === 0) {
+  if (queryFilter !== null && data.answerTotal === 0) {
     console.log(`  ${QUERY_WITHOUT_ANSWERS}`)
     return
   }
@@ -188,6 +195,14 @@ function countOf(count: number, singular: string, plural = `${singular}s`): stri
 
 /** A `--query` read with no counted answer: said outright, so it never reads as "its answers cite nothing". */
 const QUERY_WITHOUT_ANSWERS = 'This query has no answer with captured pages in this window, so there is nothing to count.'
+
+/**
+ * The query a read was narrowed to. A newer CLI can be pointed at an older
+ * server that predates the filter: its `filters` carry no `query`.
+ */
+function queryFilterOf(filters: object): string | null {
+  return (filters as { query?: string | null }).query ?? null
+}
 
 /** The first few names, then how many are left. */
 function firstFew(names: readonly string[], shown = 3): string {
@@ -219,12 +234,15 @@ export async function showCitedSocial(
     console.log('No sweep in this window yet. Run one first (canonry run <project>).')
     return
   }
+  // A newer CLI can be pointed at an older server that predates these fields.
+  const { lookupUnavailable = 0, competitorsWithoutSourceOwner = [], staleSourceOwners = 0 } = data as Partial<CitedSocialResponse>
+  const queryFilter = queryFilterOf(data.filters)
   const scope = [
     data.filters.platforms.length > 0 ? `on ${data.filters.platforms.join(', ')}` : null,
     data.filters.competitor ? `owned by ${data.filters.competitor}` : data.filters.owners.length > 0 ? `owner ${data.filters.owners.join(', ')}` : null,
     data.filters.provider ? `from ${data.filters.provider}` : null,
     data.filters.queryClass !== 'all' ? `${data.filters.queryClass} queries` : null,
-    data.filters.query !== null ? `query "${data.filters.query}"` : null,
+    queryFilter !== null ? `query "${queryFilter}"` : null,
     data.filters.newInLatest ? 'new in the latest sweep' : null,
   ].filter((part): part is string => part !== null)
   console.log(`Cited social posts for "${project}"${scope.length > 0 ? ` (${scope.join(', ')})` : ''}`)
@@ -244,17 +262,17 @@ export async function showCitedSocial(
     if (data.lookupPending > 0) {
       console.log(`  ${countOf(data.lookupPending, 'is a YouTube video', 'are YouTube videos')} never looked up. Store their channels with: canonry citations social-lookup ${shellQuote(project)}`)
     }
-    if (data.lookupUnavailable > 0) {
-      console.log(`  ${countOf(data.lookupUnavailable, 'is a YouTube video', 'are YouTube videos')} with no public record on YouTube. Ask again with: canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`)
+    if (lookupUnavailable > 0) {
+      console.log(`  ${countOf(lookupUnavailable, 'is a YouTube video', 'are YouTube videos')} with no public record on YouTube. Ask again with: canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`)
     }
   }
-  if (data.competitorsWithoutSourceOwner.length > 0) {
-    console.log(`  No source owner on record for ${countOf(data.competitorsWithoutSourceOwner.length, 'tracked competitor')}: ${firstFew(data.competitorsWithoutSourceOwner)}. Their posts cannot read as competitor until one is set (canonry source-owners set).`)
+  if (competitorsWithoutSourceOwner.length > 0) {
+    console.log(`  No source owner on record for ${countOf(competitorsWithoutSourceOwner.length, 'tracked competitor')}: ${firstFew(competitorsWithoutSourceOwner)}. Their posts cannot read as competitor until one is set (canonry source-owners set).`)
   }
-  if (data.staleSourceOwners > 0) {
-    console.log(`  ${countOf(data.staleSourceOwners, 'source owner names', 'source owners name')} a competitor that is no longer tracked and decided nothing here. See: canonry source-owners list ${shellQuote(project)}`)
+  if (staleSourceOwners > 0) {
+    console.log(`  ${countOf(staleSourceOwners, 'source owner names', 'source owners name')} a competitor that is no longer tracked and decided nothing here. See: canonry source-owners list ${shellQuote(project)}`)
   }
-  if (data.filters.query !== null && data.answerTotal === 0) {
+  if (queryFilter !== null && data.answerTotal === 0) {
     console.log(`  ${QUERY_WITHOUT_ANSWERS}`)
     return
   }
@@ -290,17 +308,22 @@ export async function lookupCitedSocial(project: string, opts: { limit?: number;
     printJson(data)
     return
   }
+  // A newer CLI can be pointed at an older server that predates these counts.
+  // Such a server cannot ask again either, so it gets no hint to.
+  const sent = data as Partial<CitedSocialLookupResponse>
+  const retried = sent.retried ?? 0
+  const storedUnavailable = sent.storedUnavailable ?? null
   const retryCommand = `canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`
   if (data.attempted === 0) {
     console.log('Every cited YouTube video already has a record. Nothing to look up.')
-    if (data.storedUnavailable > 0) {
-      console.log(`  ${countOf(data.storedUnavailable, 'of them has', 'of them have')} no public record on YouTube. Ask again with: ${retryCommand}`)
+    if (storedUnavailable !== null && storedUnavailable > 0) {
+      console.log(`  ${countOf(storedUnavailable, 'of them has', 'of them have')} no public record on YouTube. Ask again with: ${retryCommand}`)
     }
     return
   }
-  const neverAsked = data.attempted - data.retried
-  if (neverAsked > 0 || data.retried === 0) console.log(`Looked up ${neverAsked} of ${countOf(data.pending, 'cited YouTube video')} with no record.`)
-  if (data.retried > 0) console.log(`Asked again about ${data.retried} of ${countOf(data.storedUnavailable, 'video')} stored as having no public record.`)
+  const neverAsked = data.attempted - retried
+  if (neverAsked > 0 || retried === 0) console.log(`Looked up ${neverAsked} of ${countOf(data.pending, 'cited YouTube video')} with no record.`)
+  if (retried > 0) console.log(`Asked again about ${retried} of ${countOf(storedUnavailable ?? retried, 'video')} stored as having no public record.`)
   console.log(`  ${data.found} stored with title and channel`)
   if (data.unavailable > 0) console.log(`  ${data.unavailable} have no public record on YouTube (removed, private or not embeddable)`)
   if (data.failed > 0) console.log(`  ${data.failed} failed and will be asked again next time`)
@@ -309,7 +332,7 @@ export async function lookupCitedSocial(project: string, opts: { limit?: number;
   } else if (data.remaining > 0) {
     console.log(`  ${data.remaining} still without a record. Run the command again to continue.`)
   }
-  if (!opts.retryUnavailable && data.storedUnavailable + data.unavailable > 0) {
+  if (!opts.retryUnavailable && storedUnavailable !== null && storedUnavailable + data.unavailable > 0) {
     console.log(`  A video with no public record is not asked again. To ask again: ${retryCommand}`)
   }
 }

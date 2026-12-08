@@ -175,6 +175,40 @@ describe('canonry citations social and source-owners', () => {
     expect(text.stdout).toMatch(/TikTok video · @summitgear · owner: other/)
   })
 
+  it('prints the same lines against a 7.141.0 server, which sends none of the fields added since', async () => {
+    // Stands in for a 7.141.0 server: the reads without the fields added
+    // since, and the six counts its lookup returned.
+    const realFetch = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const { pathname } = new URL(input instanceof Request ? input.url : String(input))
+      if (pathname.endsWith('/citations/social/lookup')) {
+        return Response.json({ pending: 3, attempted: 3, found: 2, unavailable: 1, failed: 0, remaining: 0 })
+      }
+      const response = await realFetch(input, init)
+      if (!pathname.endsWith('/citations/social') && !pathname.endsWith('/citations/urls')) return response
+      const body = await response.json() as Record<string, unknown> & { filters: Record<string, unknown> }
+      for (const added of ['lookupUnavailable', 'competitorsWithoutSourceOwner', 'staleSourceOwners']) delete body[added]
+      delete body.filters.query
+      return Response.json(body)
+    })
+
+    const posts = await invokeCli(['citations', 'social', 'test-proj'])
+    expect(posts.exitCode).toBeUndefined()
+    expect(posts.stdout).toContain('Cited social posts for "test-proj"\n')
+    expect(posts.stdout).toContain('2 of 2 answers with captured pages cite one of these')
+    expect(posts.stdout).not.toMatch(/undefined|No source owner on record/)
+    const pages = await invokeCli(['citations', 'urls', 'test-proj'])
+    expect(pages.stdout).toContain('Cited pages for "test-proj"\n')
+    expect(pages.stdout).not.toContain('undefined')
+
+    // It cannot ask again either, so the output never points to --retry-unavailable.
+    const lookup = await invokeCli(['citations', 'social-lookup', 'test-proj'])
+    expect(lookup.exitCode).toBeUndefined()
+    expect(lookup.stdout).toContain('Looked up 3 of 3 cited YouTube videos with no record.')
+    expect(lookup.stdout).toContain('1 have no public record on YouTube')
+    expect(lookup.stdout).not.toMatch(/NaN|--retry-unavailable/)
+  })
+
   it('refuses a bad owner, an unknown platform and an untracked competitor', async () => {
     const badOwner = await invokeCli(['source-owners', 'set', 'test-proj', 'reddit.com/r/northwind', '--owner', 'ours'])
     expect(badOwner.exitCode).not.toBe(0)
