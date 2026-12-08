@@ -375,8 +375,8 @@ matches no stored assessment. Coverage and confidence belong in closed Details
 disclosures; data-processing disclosure belongs in Enable/Manage sentiment.
 
 Simple projects render `VisibilityTrendSection` ("AI answers over time"), the
-competitive summary, By engine, and `EvidenceTable` directly, in that order,
-including in embeds and when an unpublished Advanced draft exists. The trend chart is the
+competitive summary, By engine, By topic, and `EvidenceTable` directly, in that order,
+including in embeds (which omit By topic) and when an unpublished Advanced draft exists. The trend chart is the
 first section after the tabs; do not put a summary card or table above it. Do
 not replace that layout with `VisibilityWorkspace` when a unified report
 becomes available. Published Advanced plans retain their own report workspace
@@ -453,6 +453,25 @@ and answer denominator. The compact `.engine-comparison` table is shared with
 Advanced Property engine breakdowns: a readable model name above the secondary
 "via OpenRouter" route, then right-aligned percentages and compact fractions.
 Keep full answer counts and query class accessible, and unavailable reasons visible.
+Below it, "By topic" (`TopicVisibilitySection`, GET /visibility-stats
+`groupBy=topic`, the read behind `canonry visibility-stats --by topic`) is an
+operator card: embeds and Advanced projects never render it. One row per topic
+in the server's order, then Unassigned, each opening to its engines. It opens on
+Non-brand and sends `queryClass` only as `branded` or `non-brand`, never `all`;
+the heading names `byTopic.queryClass`, so a pooled answer reads "All queries"
+and hides the class control. Each rate prints the server's figure over
+`mentioned of checked` / `cited of citationMeasured` answers, with the server's
+`citationNotMeasured` as "N not measured" under Cited, and a null rate prints
+its reason ("No answers", "Not checked", "Not measured"), never 0%. An
+Unassigned row with no queries in either class is left out, as in the CLI;
+every topic shows, even an empty one. The window control (Latest check, 30
+days, 90 days, All) changes the read; the topic filter only hides table rows,
+sends no request, and never touches the headline, evidence or other cards.
+Membership is current, so every window wider than the latest check carries the
+caption that earlier answers count under the topic each query is in today.
+With no topics, writers get Create topics (the Queries tab) and viewers are
+told someone with edit access can add them. On a phone each topic or engine
+takes its own line with its two figures under the headers, in CSS only.
 Below query evidence, "Past sweeps"
 (`PastSweeps`, operator only) starts collapsed and retains one line per sweep:
 time, trigger ("Spot check" for a probe) and duration in words, with a partial or failed sweep's error detail kept; the time
@@ -773,6 +792,7 @@ In Advanced Query results, a Cited cell with `uncheckedSources` keeps its rate o
 
 `ProjectPage` owns the shared measurement URL selection and the `/queries` route.
 `QueriesSection` in `DiscoverySection.tsx` owns tracked assignments and the separate Research workspace.
+Simple tracked queries group by topic once the project has one (GET /topics): one `tbody` per topic in the API's order with a `th scope="rowgroup"` heading, then Unassigned, and no pagination; search also matches topic names and hides groups it empties. A heading spans the whole table, so its content is sticky inside the table's scroller and wraps within the visible width on a phone. Writers get New topic, Rename and Delete (an inline confirm that says how many queries move to Unassigned; answers stay) and a Topic menu on each row that moves the query through PUT /topic-assignments, optimistically, reverting with a toast when refused. Topic writes skip the global error toast and update the topics cache from their responses. Viewers see the groups without controls. Advanced workspaces and embeds never read /topics.
 Research retains ICP discovery and bounded tests. Promotion must use query-tracking preview and commit.
 Advanced tracked query scope and class filters must both honor URL selection. Simple tracked rows have no assignment classes, so retain their complete list and omit the class control even when the shared report URL carries a class filter. Retired scope keys require explicit recovery before scoped edit actions are available; the body keeps that recovery while the context row names the saved scope as unavailable. The tracked body renders no scope picker. Expose assignment membership behind an accessible disclosure. Within a Group, expand Subgroups before a collapsed All properties shortcut; leaf Properties remain expanded and collapsible. Reopening restores the selected Group or an explicit parent of the selected Property. Search results remain visible across matching levels.
 Research starts with direct query entry. Run once hides all pattern controls. Repeat modes offer saved patterns as an optional disclosure, not a required Template selector. Allow authorized writers to save named patterns in the browser. Repeat mode selects explicit markets, properties, or configured locations. Never expand groups implicitly. Use the shared research helper for declared variables and reject unresolved placeholders. Show every resolved query and its independent provider location before submission. Preserve editable previews and require a new review after setup changes. Submit exact reviewed queries with explicit provider, model, location, and applicable plan revision to the atomic research batch endpoint. Reuse the request key after an uncertain response. Keep direct and location-only research available without a plan or during hierarchy read failures. Save pattern provenance separately from final text. Show final-text classification and carry saved scope into tracking review. Research labels describe project brand-name/domain checks, not verified property identity. Keep saved answer engine, model, and location visible. Research and both Advanced answer views share `AnswerMarkdown` for contextual heading levels, lists, emphasis, safe external links, and no remote images. Saved answers use normal page scrolling and offer exact-text copying with inline feedback. Keep source details in a counted disclosure, preserve evidence classification, and reflow property answer rows within narrow containers. Closing scoped answers restores focus to their initiating engine button when available.

@@ -36,6 +36,19 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.142.0',
+    // Every reader sees results by topic; making topics and moving queries needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Results by topic',
+      text: 'A By topic table on AI Visibility shows how often each group of your queries gets you mentioned and cited.',
+      bullets: [
+        ...(canWrite ? ['Make topics and move queries between them on the Queries tab.'] : []),
+        'Open a topic to see each engine. Earlier answers count under the topic each query is in today.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry visibility-stats <project> --by topic' } : {}),
+    }],
+  },
+  {
     version: '7.141.0',
     // Every reader can ask which social posts get cited; naming an owner needs write authority.
     highlights: ({ whatsNewOnly, canWrite }) => [{
