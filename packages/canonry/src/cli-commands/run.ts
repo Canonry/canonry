@@ -19,8 +19,28 @@ const RUN_LIST_OPTIONS = {
   until: stringOption(),
 }
 
+/** Words callers put before a run id when they guess how to read one run. */
+const SINGLE_RUN_WORDS: ReadonlySet<string> = new Set(['get', 'show'])
+
+/**
+ * `canonry runs get <id>` reads as the runs of a project named "get" and ends
+ * in "project not found". Name the command that shows one run instead. With
+ * the word alone, a project really named "get" or "show" still lists.
+ */
+function refuseSingleRunGuess(input: CliCommandInput): void {
+  const [word, runId] = input.positionals
+  if (!word || !runId || !SINGLE_RUN_WORDS.has(word)) return
+  const suggestion = `canonry run show ${runId}`
+  const message = `"canonry runs <project>" lists the runs of a project. To show one run, use: ${suggestion}`
+  throw usageError(`Error: ${message}\nUsage: ${RUNS_USAGE}`, {
+    message,
+    details: { command: 'runs', usage: RUNS_USAGE, suggestion },
+  })
+}
+
 async function listRunsCommand(input: CliCommandInput): Promise<void> {
   const { listRuns } = await import('../commands/run.js')
+  refuseSingleRunGuess(input)
   const project = requireProject(input, 'runs', RUNS_USAGE)
   await listRuns(project, {
     format: input.format,

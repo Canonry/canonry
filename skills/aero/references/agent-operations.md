@@ -28,7 +28,7 @@ prerequisite or a permission mechanism.
 ## Connect and choose a route
 
 Read the initialization guidance, then call `canonry_help` with an `intent`:
-`status`, `diagnose`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
+`status`, `diagnose`, `citations`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
 `seo`, `webflow`, `reports`, `start`, or a short task
 description. Use `start` when the user is new or unsure what to ask. Select an accessible project with `canonry_projects_list` before
 using its exact name in project tools. Inspect each listed tool's input schema;
@@ -39,7 +39,7 @@ tools, workflow guidance, approval boundaries, and this guide's URL. It performs
 no provider calls, reads no project data, and changes no permissions.
 `next` lists stored reads. Optional `actions` lists loaded tools for work that
 requires approval; listing an action does not authorize or execute it.
-`includeCatalog: true` additionally returns toolkit details when needed.
+`includeCatalog: true` also returns toolkit details.
 
 Analysis routes also return `playbooks`: Canonry's analyst playbooks for that
 work, the same files its built-in agent reads. Read each one before
@@ -70,8 +70,7 @@ guide plus links to host-native references. It does not replace runtime help.
   no structured sources, as with Local chat completions. Canonry excludes those
   answers from cited rates and counts them in `citationNotMeasured`. The cited
   rate is null when there are no measured citations. Canonry still measures
-  mentions on those answers. Other reads show the
-  same state in their own shape:
+  mentions on those answers. Other reads show not-measured as:
   - visibility report: an answer's `citationUnavailableReason:
     citation-not-measured`, or a rate's `reason: citation-not-measured`;
   - Advanced metrics: `{state: unavailable, reason: citation_not_measured}`;
@@ -122,13 +121,18 @@ settings on a matching running local server and reports whether they became
 active. If the server is offline, start it to apply the saved settings. For an
 explicit reload of the connected server's own config, use
 `canonry settings reload-providers` or `canonry_providers_reload` with install
-administrator authority. Remote servers are never reloaded automatically by
-bootstrap, and a local server that belongs to another install is left alone.
+administrator authority. Bootstrap never reloads a remote server or a local
+server that belongs to another install.
 Ports and database settings still need a restart.
 
 **Diagnose:** inspect stored history and comparable evidence. Explain what
 changed separately from why it might have changed. A hypothesis is not a
 measured cause. Propose bounded verification if stored evidence is insufficient.
+
+**Cited sources:** `canonry_citation_urls` lists cited pages and
+`canonry_citation_social` cited videos and posts with their owner; `query`
+narrows either to one query. Owner `unknown` never means "not ours".
+`byPlatform`, `byOwner` and `groups` overlap: never add them up.
 
 **Agent Readiness:** read `canonry_agent_readiness_issues` for stored findings,
 affected-page counts and example URLs, then `canonry_agent_readiness_issue_pages`
@@ -144,7 +148,7 @@ Inspect stored provider settings first. Agree on the company, domain, selected
 providers, and queries before starting the quota-spending snapshot action.
 Browser-only selection requires manual queries. Progressive stdio help offers
 the discovery toolkit when this connection permits snapshots; load it, then
-call help again. Fixed catalogs offer only already available actions. Read-only
+call help again. Read-only
 and restricted connections must not bypass missing snapshot access.
 
 **Measurement:** inspect the existing setup and results before proposing edits.
@@ -159,6 +163,9 @@ Use a supported preview where available, inspect its exact destination and
 revision, then seek approval for the actual change. A preview may itself require
 write permission; never treat a dry-run flag as a universal safety guarantee.
 
+Query topics (`canonry_topics_list`) group a Simple project's queries. Topic
+writes need approval and never change a query or its history.
+
 `canonry_discover_harvest` reads saved probes and can send query text to Gemini
 to check for paraphrases. Get approval for that live work. Harvest requires an
 administrator account or a bearer key with `*` scope and access to the project.
@@ -166,8 +173,7 @@ Use the saved session read for stored-only work. Promoting candidates needs its
 own approval.
 
 **Integrations:** inspect stored connection state and snapshot freshness first.
-For project setup, call `canonry_help({intent:"connect"})`. Its actions and
-toolkit suggestions reflect the current MCP connection. The getting-started
+For project setup, call `canonry_help({intent:"connect"})`. The getting-started
 playbook covers browser consent, saved credentials and resource selection.
 Provider configuration evidence does not prove a browser event fired or a
 conversion was recorded. Connection, resource selection, refresh/sync, and live
@@ -185,7 +191,8 @@ Properties individually; do not silently replace mention ranking with citation
 ranking. Compact `nextCursor` completes only `pageList`; use `list` to enumerate
 one ranking, markets, observed names or cited domains, preserving filters.
 First-page sibling lists are bounded summaries. Keep sample sizes and ties
-visible. Preparing a report does not
+visible. By topic, read `canonry_visibility_stats` with `groupBy:
+"topic"` and say membership is current. Preparing a report does not
 authorize new measurement.
 
 ## Authority and approval
@@ -206,7 +213,7 @@ optional Local key. Both require `settings.write`; neither accepts credentials.
 A reset, restoring the endpoint and removing the Local key included, also
 requires install administrator authority. Pass the `revision` from
 `canonry_provider_settings_get` as `expectedRevision` to reject a stale edit.
-Server telemetry reads and updates additionally require operator authority.
+Server telemetry reads and updates also require operator authority.
 Ordinary audit-history reads omit internal telemetry events and their state.
 
 Operator authority is deny-by-default and separate from customer admin roles.
@@ -228,12 +235,11 @@ application logger and Fastify request/error logging. It requires an
 instance-wide `logs.read` grant (or wildcard) and a host-approved direct bearer.
 Browser sessions, OAuth/delegated credentials, customer admins, and project-scoped
 keys cannot use it, even with a project filter or a matching allowlist ID.
-A `logs.read`-only key is read-only automatically, without a
+A `logs.read`-only key is read-only without a
 second `read` marker. Named `*.read` scopes cannot grant mutations; an explicit
 write grant is needed and remains subject to its route gates. Returned messages
 are sanitized and bounded; raw request or response bodies, headers, cookies,
-provider payloads, and stacks are not
-part of the queryable surface. The same secret-redaction policy runs before
+provider payloads, and stacks are never queryable. The same secret-redaction policy runs before
 console output and storage. Do not deliberately log secrets: redaction is a
 defense in depth, not permission to put credentials into diagnostic strings.
 Opaque escaped payloads containing secret assignments are omitted when safe

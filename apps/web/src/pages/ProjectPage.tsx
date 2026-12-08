@@ -46,6 +46,7 @@ import { BacklinksSection } from '../components/project/BacklinksSection.js'
 import { SeoDataSection } from '../components/project/SeoDataSection.js'
 import { JourneysSection } from '../components/project/JourneysSection.js'
 import { CitationVisibilitySection } from '../components/project/CitationVisibilitySection.js'
+import { TopicVisibilitySection } from '../components/project/TopicVisibilitySection.js'
 import { PastSweeps } from '../components/project/PastSweeps.js'
 import { useVisibilityReportFirstPage, VisibilityOverview, VisibilityTrendSection } from '../components/project/VisibilityTrendSection.js'
 import { VisibilityScopePicker } from '../components/project/VisibilityScopePicker.js'
@@ -2498,6 +2499,16 @@ function ProjectPageContent({
           <div className="mb-6">
             <CitationVisibilitySection projectName={model.project.name} revision={latestVisibilityRevision} />
           </div>
+          {/* Topics are an operator surface: embeds show no topic UI. */}
+          {!isEmbed() ? (
+            <div className="mb-6">
+              <TopicVisibilitySection
+                projectName={model.project.name}
+                revision={latestVisibilityRevision}
+                onManageTopics={() => { void navigate({ to: '/projects/$projectName/queries', params: { projectName }, search: previous => ({ ...previous, queryWorkspace: 'tracked', trackingQueryId: undefined }) }) }}
+              />
+            </div>
+          ) : null}
 </>}
           <OverviewDisclosure
             id="evidence-section"

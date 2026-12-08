@@ -1,9 +1,9 @@
-import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
+import { formatModelName, normalizeQueryText, openRouterRouteModel, QUERY_TOPIC_NAME_MAX_LENGTH, UNASSIGNED_TOPIC_NAME } from '@canonry/canonry-contracts'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type {
   DiscoveryBucket,
   DiscoverySessionDto,
@@ -25,18 +25,26 @@ import {
   isEmbed,
 } from '../../api.js'
 import type { ViewerResearchConfig } from '../../api.js'
+import type { QueryTopicListDto } from '@canonry/canonry-api-client'
 import {
   getApiV1ProjectsByNameDiscoverSessionsByIdOptions,
   getApiV1ProjectsByNameDiscoverSessionsOptions,
   getApiV1ProjectsByNameMeasurementQueryTemplatesOptions,
   getApiV1ProjectsByNameQueryTrackingOptions,
   getApiV1ProjectsByNameQueryTrackingQueryKey,
+  getApiV1ProjectsByNameTopicsOptions,
+  getApiV1ProjectsByNameTopicsQueryKey,
   getApiV1RunsQueryKey,
+  deleteApiV1ProjectsByNameTopicsByTopicMutation,
+  patchApiV1ProjectsByNameTopicsByTopicMutation,
   postApiV1ProjectsByNameQueryTrackingCommitMutation,
   postApiV1ProjectsByNameQueryTrackingPreviewMutation,
+  postApiV1ProjectsByNameTopicsMutation,
+  putApiV1ProjectsByNameTopicAssignmentsMutation,
 } from '@canonry/canonry-api-client/react-query'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { formatSweepDay, formatTimestamp } from '../../lib/format-helpers.js'
 import { invalidateProjectQueryDomain, invalidateQueryTrackingPublication } from '../../queries/query-invalidation.js'
 import { Button } from '../ui/button.js'
@@ -301,6 +309,7 @@ function QueryResearchWorkspace({
  * class, exact diff, and next-sweep workload.
  */
 function TrackedQueriesWorkspace({
+  projectName,
   workspace,
   selection,
   onSelectionChange,
@@ -316,6 +325,7 @@ function TrackedQueriesWorkspace({
   onCommit,
   publishGuard,
 }: {
+  projectName: string
   workspace: QueryTrackingWorkspaceResponse
   selection: NonNullable<QueriesSectionProps['selection']>
   onSelectionChange?: QueriesSectionProps['onSelectionChange']
@@ -343,10 +353,97 @@ function TrackedQueriesWorkspace({
   // Queries saved before sources were recorded have none. When no query in view
   // has one, a Source column would read "Not recorded" on every row, so it is left out.
   const showSource = rowsInScope.some(row => row.provenance !== null)
+  const { canWrite } = useAccount()
+  // Topics group a Simple project's queries. Advanced portfolios and embeds show none.
+  const topicsEnabled = workspace.mode === 'simple' && !isEmbed()
+  const topicsQuery = useQuery({
+    ...getApiV1ProjectsByNameTopicsOptions({ client: heyClient, path: { name: projectName } }),
+    enabled: topicsEnabled,
+  })
+  const topicList = topicsEnabled ? topicsQuery.data : undefined
+  const topics = topicList?.topics ?? NO_TOPICS
+  const topicIdByQuery = useMemo(() => topicIdsByQuery(topics), [topics])
+  const topicOf = (row: QueryTrackingTrackedRow) => topicIdByQuery.get(normalizeQueryText(row.queryText)) ?? null
+  const topicNames = new Map(topics.map(topic => [topic.id, topic.name]))
+  const topicWrites = useTopicWrites(projectName)
+  const [creatingTopic, setCreatingTopic] = useState(false)
+  const newTopicRef = useRef<HTMLButtonElement>(null)
+  const topicSelects = useRef(new Map<string, HTMLSelectElement>())
+  const refocusTopicSelect = useRef<string | null>(null)
   const table = useClientTable({
     rows: rowsInScope,
-    getSearchText: (row) => `${row.queryText} ${row.provenance?.source ?? ''} ${row.assignments.map(assignment => assignment.queryClass ?? 'unknown').join(' ')}`,
+    getSearchText: (row) => {
+      const topicId = topicOf(row)
+      return `${row.queryText} ${row.provenance?.source ?? ''} ${row.assignments.map(assignment => assignment.queryClass ?? 'unknown').join(' ')} ${topicId ? topicNames.get(topicId) ?? '' : ''}`
+    },
   })
+  const topicGroups = topics.length > 0 ? groupRowsByTopic(table.filteredRows, topics, topicOf, table.hasQuery) : null
+  // Grouped rows show a state every query shares once, beside the count, instead of on each row.
+  const sharedState = topicGroups ? sharedMeasurementState(table.filteredRows) : null
+  const showMeasurement = sharedState === null
+  const columnCount = 2 + (workspace.mode === 'advanced' ? 2 : 0) + (showSource ? 1 : 0) + (showMeasurement ? 1 : 0)
+
+  // Moving a query regroups its row, which remounts its Move menu: keep focus on it.
+  useEffect(() => {
+    const queryId = refocusTopicSelect.current
+    if (!queryId) return
+    refocusTopicSelect.current = null
+    topicSelects.current.get(queryId)?.focus()
+  }, [topicList])
+
+  async function assignTopic(row: QueryTrackingTrackedRow, topicId: string | null) {
+    refocusTopicSelect.current = row.queryId
+    try {
+      await topicWrites.assign.mutateAsync({ client: heyClient, path: { name: projectName }, body: { topic: topicId, queries: [row.queryText] } })
+      addToast({
+        title: `Moved to ${topicId ? topicNames.get(topicId) ?? 'topic' : UNASSIGNED_TOPIC_NAME}`,
+        tone: 'positive',
+        dedupeKey: `query-topics:assign:${projectName}`,
+        dedupeMode: 'replace',
+      })
+    } catch (error) {
+      addToast({ title: 'Could not change the topic', detail: extractErrorMessage(error), tone: 'negative' })
+    }
+  }
+
+  async function renameTopic(topic: QueryTopic, name: string): Promise<string | null> {
+    try {
+      await topicWrites.rename.mutateAsync({ client: heyClient, path: { name: projectName, topic: topic.id }, body: { name } })
+      addToast({ title: 'Topic renamed', tone: 'positive', dedupeKey: `query-topics:rename:${topic.id}`, dedupeMode: 'replace' })
+      return null
+    } catch (error) {
+      return extractErrorMessage(error)
+    }
+  }
+
+  async function deleteTopic(topic: QueryTopic): Promise<boolean> {
+    try {
+      const result = await topicWrites.remove.mutateAsync({ client: heyClient, path: { name: projectName, topic: topic.id } })
+      const moved = result.unassigned.length
+      addToast({
+        title: 'Topic deleted',
+        detail: moved > 0 ? `${moved} ${moved === 1 ? 'query' : 'queries'} moved to ${UNASSIGNED_TOPIC_NAME}.` : undefined,
+        tone: 'positive',
+      })
+      newTopicRef.current?.focus()
+      return true
+    } catch (error) {
+      addToast({ title: 'Could not delete the topic', detail: extractErrorMessage(error), tone: 'negative' })
+      return false
+    }
+  }
+
+  async function createTopic(name: string): Promise<string | null> {
+    try {
+      await topicWrites.create.mutateAsync({ client: heyClient, path: { name: projectName }, body: { name } })
+      addToast({ title: 'Topic created', detail: 'Use Move on a query to add it to this topic.', tone: 'positive' })
+      setCreatingTopic(false)
+      newTopicRef.current?.focus()
+      return null
+    } catch (error) {
+      return extractErrorMessage(error)
+    }
+  }
 
   useEffect(() => {
     if (unavailableScope) return
@@ -434,6 +531,60 @@ function TrackedQueriesWorkspace({
     && !hasMarketOnlyAudience(draft)
   const canReview = mutation !== null && (!needsExplicitContext || draft.contexts.length > 0) && !isPreviewing && !isCommitting
 
+  function renderRow(row: QueryTrackingTrackedRow) {
+    const topicId = topicOf(row)
+    const grouped = topicGroups !== null
+    return (
+      <tr key={row.queryId}>
+        <td className={`tracking-query-cell break-words ${grouped ? 'text-label-14 text-primary' : 'text-label-14-strong text-heading'}`}>{row.queryText}</td>
+        {workspace.mode === 'advanced' ? <td className="tracking-scope-cell text-secondary"><AssignmentScopeDisclosure row={row} workspace={workspace} selection={selection} /></td> : null}
+        {workspace.mode === 'advanced' ? <td className="whitespace-nowrap"><AssignmentClassBadge row={row} /></td> : null}
+        {showSource ? <td className="whitespace-nowrap text-secondary">{provenanceLabel(row)}</td> : null}
+        {showMeasurement ? <td className="whitespace-nowrap"><MeasurementStateBadge row={row} outsidePlan={workspace.mode === 'advanced' && row.assignments.length === 0} dateOnly={grouped} /></td> : null}
+        <td className="measurement-table-actions whitespace-nowrap text-right">
+          {isEmbed() ? null : grouped ? (
+            // Under topics, a row's actions are icons that show on pointing or focus.
+            <div className="tracking-row-icons">
+              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} title="Edit" onClick={() => openEdit(row)}>
+                <Pencil aria-hidden="true" size={16} />
+              </WriteButton>
+              {canWrite ? (
+                <span className="tracking-move" title="Move to topic">
+                  <FolderInput aria-hidden="true" size={16} />
+                  <select
+                    ref={element => {
+                      if (element) topicSelects.current.set(row.queryId, element)
+                      else topicSelects.current.delete(row.queryId)
+                    }}
+                    aria-label={`Move ${row.queryText} to a topic`}
+                    className="tracking-move-select"
+                    value={topicId ?? ''}
+                    onChange={event => { void assignTopic(row, event.target.value || null) }}
+                  >
+                    {topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+                    <option value="">{UNASSIGNED_TOPIC_NAME}</option>
+                  </select>
+                </span>
+              ) : null}
+              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} title="Remove" onClick={() => openRemoval(row)}>
+                <Trash2 aria-hidden="true" size={16} />
+              </WriteButton>
+            </div>
+          ) : (
+            <div className="tracking-row-actions flex min-w-max justify-end gap-2">
+              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} onClick={() => openEdit(row)}>
+                <Pencil aria-hidden="true" size={13} /> Edit
+              </WriteButton>
+              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} onClick={() => openRemoval(row)}>
+                <Trash2 aria-hidden="true" size={13} /> Remove
+              </WriteButton>
+            </div>
+          )}
+        </td>
+      </tr>
+    )
+  }
+
   if (unavailableScope) {
     return <div className="query-tracking-workspace space-y-4"><section aria-label="Tracked queries" className="py-4 text-label-14 text-secondary">
       <p>This saved {selection.measurementScope} filter is unavailable in the current measurement.</p>
@@ -459,56 +610,82 @@ function TrackedQueriesWorkspace({
               Add query
             </WriteButton></div>
           )}
+          {topicsEnabled && canWrite && topicList ? (
+            <Button ref={newTopicRef} type="button" size="sm" variant="outline" aria-expanded={creatingTopic} onClick={() => setCreatingTopic(true)}>
+              <FolderPlus aria-hidden="true" size={14} />
+              New topic
+            </Button>
+          ) : null}
         </div>
-        <p className="mt-2 text-copy-13 text-secondary">
-          {table.totalRows.toLocaleString('en-US')} {table.totalRows === 1 ? 'query' : 'queries'}
+        {creatingTopic && topicsEnabled && canWrite ? (
+          <TopicCreateForm
+            onCreate={createTopic}
+            onCancel={() => {
+              setCreatingTopic(false)
+              newTopicRef.current?.focus()
+            }}
+          />
+        ) : null}
+        {topicsEnabled && topicsQuery.isError ? (
+          <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-copy-13 text-secondary">
+            <span>Could not load topics: {extractErrorMessage(topicsQuery.error)}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => { void topicsQuery.refetch() }}>Retry</Button>
+          </div>
+        ) : null}
+        <p className="tracking-count-line">
+          <span>{table.totalRows.toLocaleString('en-US')} {table.totalRows === 1 ? 'query' : 'queries'}</span>
+          {sharedState ? <><span className="sr-only">, all</span> <MeasurementStateBadge row={sharedState} /></> : null}
         </p>
         {selection.measurementScope === 'group' ? <p className="mt-1 text-copy-13 text-secondary">Queries belong to properties, so a shared query can also cover other groups.</p> : null}
 
         {workspace.mode === 'advanced' && !workspace.active ? <p className="mt-3 text-copy-14 text-caution">Publish your measurement setup before running a sweep.</p> : null}
 
-        {table.rows.length === 0 ? (
+        {(topicGroups ? topicGroups.length === 0 : table.rows.length === 0) ? (
           <p className="mt-5 text-copy-14 text-secondary">
             {table.hasQuery ? 'No tracked queries match that search.' : 'No tracked queries in this scope yet.'}
           </p>
         ) : (
           <div className="mt-5 overflow-x-auto">
-            <table className={`evidence-table measurement-responsive-table table-auto ${workspace.mode === 'advanced' ? 'tracking-table-advanced min-w-[760px]' : 'min-w-[520px]'}`}>
+            <table className={`evidence-table measurement-responsive-table table-auto ${workspace.mode === 'advanced' ? 'tracking-table-advanced min-w-[760px]' : topicGroups && !showMeasurement ? '' : 'min-w-[520px]'}${topicGroups ? ' tracking-table-grouped' : ''}`}>
               <thead>
-                <tr><th>Query</th>{workspace.mode === 'advanced' ? <><th>Scope</th><th className="tracking-fit-cell">Class</th></> : null}{showSource ? <th className="tracking-fit-cell">Source</th> : null}<th className="tracking-fit-cell">Measurement</th><th className="measurement-table-actions"><span className="sr-only">Actions</span></th></tr>
+                <tr><th>Query</th>{workspace.mode === 'advanced' ? <><th>Scope</th><th className="tracking-fit-cell">Class</th></> : null}{showSource ? <th className="tracking-fit-cell">Source</th> : null}{showMeasurement ? <th className="tracking-fit-cell">Measurement</th> : null}<th className="measurement-table-actions"><span className="sr-only">Actions</span></th></tr>
               </thead>
-              <tbody>
-                {table.rows.map(row => (
-                  <tr key={row.queryId}>
-                    <td className="tracking-query-cell break-words text-label-14-strong text-heading">{row.queryText}</td>
-                    {workspace.mode === 'advanced' ? <td className="tracking-scope-cell text-secondary"><AssignmentScopeDisclosure row={row} workspace={workspace} selection={selection} /></td> : null}
-                    {workspace.mode === 'advanced' ? <td className="whitespace-nowrap"><AssignmentClassBadge row={row} /></td> : null}
-                    {showSource ? <td className="whitespace-nowrap text-secondary">{provenanceLabel(row)}</td> : null}
-                    <td className="whitespace-nowrap"><MeasurementStateBadge row={row} outsidePlan={workspace.mode === 'advanced' && row.assignments.length === 0} /></td>
-                    <td className="measurement-table-actions whitespace-nowrap text-right">
-                      {!isEmbed() && <div className="tracking-row-actions flex min-w-max justify-end gap-2">
-                        <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} onClick={() => openEdit(row)}>
-                          <Pencil aria-hidden="true" size={13} /> Edit
-                        </WriteButton>
-                        <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} onClick={() => openRemoval(row)}>
-                          <Trash2 aria-hidden="true" size={13} /> Remove
-                        </WriteButton>
-                      </div>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+              {topicGroups ? topicGroups.map(group => (
+                <tbody key={group.topic?.id ?? 'unassigned'}>
+                  <TopicGroupHeading
+                    topic={group.topic}
+                    queryCount={group.topic ? group.topic.queries.length : topicList?.unassigned.length ?? group.rows.length}
+                    colSpan={columnCount}
+                    canWrite={canWrite}
+                    onRename={renameTopic}
+                    onDelete={deleteTopic}
+                  />
+                  {group.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={columnCount} className="text-copy-13 text-secondary">
+                        <span className="tracking-topic-sticky block">
+                          {canWrite ? 'No queries yet. Use Move on a query to add it here.' : 'No queries in this topic yet.'}
+                        </span>
+                      </td>
+                    </tr>
+                  ) : group.rows.map(row => renderRow(row))}
+                </tbody>
+              )) : (
+                <tbody>{table.rows.map(row => renderRow(row))}</tbody>
+              )}
             </table>
           </div>
         )}
-        <DataTablePagination
-          page={table.page}
-          pageSize={table.pageSize}
-          visibleRows={table.rows.length}
-          totalRows={table.totalRows}
-          itemLabel="queries"
-          onPageChange={table.setPage}
-        />
+        {topicGroups ? null : (
+          <DataTablePagination
+            page={table.page}
+            pageSize={table.pageSize}
+            visibleRows={table.rows.length}
+            totalRows={table.totalRows}
+            itemLabel="queries"
+            onPageChange={table.setPage}
+          />
+        )}
       </section>
 
       {action && !isEmbed() && (
@@ -550,6 +727,284 @@ function TrackedQueriesWorkspace({
         />
       )}
     </div>
+  )
+}
+
+type QueryTopic = QueryTopicListDto['topics'][number]
+type TopicGroup = { topic: QueryTopic | null; rows: QueryTrackingTrackedRow[] }
+
+const NO_TOPICS: readonly QueryTopic[] = []
+
+/** Membership is keyed by the normalized query text, as the API stores it. */
+function topicIdsByQuery(topics: readonly QueryTopic[]): Map<string, string> {
+  const ids = new Map<string, string>()
+  for (const topic of topics) {
+    for (const query of topic.queries) ids.set(normalizeQueryText(query), topic.id)
+  }
+  return ids
+}
+
+/**
+ * Rows under their topic, in the API's topic order, then Unassigned. An empty
+ * topic keeps its heading so it can be renamed or deleted; a search shows only
+ * the groups it matches.
+ */
+function groupRowsByTopic(
+  rows: readonly QueryTrackingTrackedRow[],
+  topics: readonly QueryTopic[],
+  topicOf: (row: QueryTrackingTrackedRow) => string | null,
+  searching: boolean,
+): TopicGroup[] {
+  const rowsByTopic = new Map<string | null, QueryTrackingTrackedRow[]>()
+  for (const row of rows) {
+    const topicId = topicOf(row)
+    const list = rowsByTopic.get(topicId)
+    if (list) list.push(row)
+    else rowsByTopic.set(topicId, [row])
+  }
+  return [
+    ...topics.map(topic => ({ topic, rows: rowsByTopic.get(topic.id) ?? [] })),
+    { topic: null, rows: rowsByTopic.get(null) ?? [] },
+  ].filter(group => group.rows.length > 0 || (!searching && group.topic !== null))
+}
+
+/** The list after the API moved these queries: every spelling of each one leaves its old place. */
+function withQueriesMoved(list: QueryTopicListDto, queries: readonly string[], topicId: string | null): QueryTopicListDto {
+  const keys = new Set(queries.map(normalizeQueryText))
+  const moving: string[] = []
+  const keep = (texts: readonly string[]) => texts.filter(text => {
+    if (!keys.has(normalizeQueryText(text))) return true
+    moving.push(text)
+    return false
+  })
+  const topics = list.topics.map(topic => ({ ...topic, queries: keep(topic.queries) }))
+  const unassigned = keep(list.unassigned)
+  return topicId === null
+    ? { ...list, topics, unassigned: [...unassigned, ...moving] }
+    : { ...list, topics: topics.map(topic => topic.id === topicId ? { ...topic, queries: [...topic.queries, ...moving] } : topic), unassigned }
+}
+
+/**
+ * Topic writes. Each success also refreshes every read of the project (see
+ * `refreshQueriesAfterWrite`); the list is updated from the response first so
+ * a heading or a moved row never shows its old state in between. A move shows
+ * at once and an error reloads the list from the API.
+ */
+function useTopicWrites(projectName: string) {
+  const queryClient = useQueryClient()
+  const listKey = getApiV1ProjectsByNameTopicsQueryKey({ client: heyClient, path: { name: projectName } })
+  const updateList = (update: (list: QueryTopicListDto) => QueryTopicListDto) => {
+    queryClient.setQueryData<QueryTopicListDto>(listKey, list => list ? update(list) : list)
+  }
+  return {
+    create: useMutation({
+      ...postApiV1ProjectsByNameTopicsMutation(),
+      meta: { skipGlobalErrorToast: true },
+      onSuccess: topic => updateList(list => list.topics.some(entry => entry.id === topic.id) ? list : { ...list, topics: [...list.topics, topic] }),
+    }),
+    rename: useMutation({
+      ...patchApiV1ProjectsByNameTopicsByTopicMutation(),
+      meta: { skipGlobalErrorToast: true },
+      onSuccess: topic => updateList(list => ({ ...list, topics: list.topics.map(entry => entry.id === topic.id ? topic : entry) })),
+    }),
+    remove: useMutation({
+      ...deleteApiV1ProjectsByNameTopicsByTopicMutation(),
+      meta: { skipGlobalErrorToast: true },
+      onSuccess: result => updateList(list => ({
+        ...list,
+        topics: list.topics.filter(entry => entry.id !== result.deleted.id),
+        unassigned: [...list.unassigned, ...result.unassigned],
+      })),
+    }),
+    assign: useMutation({
+      ...putApiV1ProjectsByNameTopicAssignmentsMutation(),
+      meta: { skipGlobalErrorToast: true },
+      onMutate: async variables => {
+        await queryClient.cancelQueries({ queryKey: listKey })
+        updateList(list => withQueriesMoved(list, variables.body.queries, variables.body.topic))
+      },
+      onError: () => { void queryClient.invalidateQueries({ queryKey: listKey }) },
+    }),
+  }
+}
+
+function TopicCreateForm({ onCreate, onCancel }: {
+  /** Resolves to the API's refusal, or null once the topic exists. */
+  onCreate: (name: string) => Promise<string | null>
+  onCancel: () => void
+}) {
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+
+  useEffect(() => { inputRef.current?.focus() }, [])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!name.trim() || saving) return
+    setSaving(true)
+    setError(null)
+    const refusal = await onCreate(name.trim())
+    setSaving(false)
+    if (refusal) setError(refusal)
+  }
+
+  return (
+    <form
+      aria-label="New topic"
+      className="tracking-topic-form"
+      onSubmit={event => { void submit(event) }}
+      onKeyDown={(event: KeyboardEvent<HTMLFormElement>) => { if (event.key === 'Escape' && !saving) onCancel() }}
+    >
+      <label className="tracking-topic-name-field">
+        <span className="mb-1 block text-label-12-strong text-secondary">Topic name</span>
+        <input
+          ref={inputRef}
+          className="topic-field w-full"
+          value={name}
+          maxLength={QUERY_TOPIC_NAME_MAX_LENGTH}
+          placeholder="e.g. Urgent care"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          onChange={event => { setName(event.target.value); setError(null) }}
+        />
+      </label>
+      <Button type="submit" size="sm" disabled={saving || !name.trim()}>{saving ? 'Creating…' : 'Create topic'}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
+      {error ? <p id={errorId} role="alert" className="w-full text-copy-13 text-negative">{error}</p> : null}
+    </form>
+  )
+}
+
+/**
+ * The heading row of one topic's queries: its name and query count, and for
+ * people who can change topics, Rename and Delete in place. Unassigned is not
+ * a topic, so it has neither.
+ */
+function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onDelete }: {
+  topic: QueryTopic | null
+  queryCount: number
+  colSpan: number
+  canWrite: boolean
+  /** Resolves to the API's refusal, or null once renamed. */
+  onRename: (topic: QueryTopic, name: string) => Promise<string | null>
+  onDelete: (topic: QueryTopic) => Promise<boolean>
+}) {
+  const name = topic?.name ?? UNASSIGNED_TOPIC_NAME
+  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view')
+  const [draft, setDraft] = useState(name)
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null)
+  const renameRef = useRef<HTMLButtonElement>(null)
+  const deleteRef = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<'rename' | 'delete' | null>(null)
+  const errorId = useId()
+  const count = queryCount === 0 ? 'No queries' : `${queryCount} ${queryCount === 1 ? 'query' : 'queries'}`
+
+  useEffect(() => {
+    if (mode === 'rename') inputRef.current?.focus()
+    else if (mode === 'delete') cancelDeleteRef.current?.focus()
+    else if (returnFocus.current) {
+      ;(returnFocus.current === 'rename' ? renameRef : deleteRef).current?.focus()
+      returnFocus.current = null
+    }
+  }, [mode])
+
+  function close(from: 'rename' | 'delete') {
+    returnFocus.current = from
+    setError(null)
+    setMode('view')
+  }
+
+  async function submitRename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!topic || saving) return
+    const next = draft.trim()
+    if (!next || next === topic.name) {
+      close('rename')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    const refusal = await onRename(topic, next)
+    setSaving(false)
+    if (refusal) setError(refusal)
+    else close('rename')
+  }
+
+  async function confirmDelete() {
+    if (!topic || saving) return
+    setSaving(true)
+    const deleted = await onDelete(topic)
+    setSaving(false)
+    if (!deleted) close('delete')
+  }
+
+  let content: ReactNode
+  if (topic && mode === 'rename') {
+    content = (
+      <form
+        aria-label={`Rename ${name}`}
+        className="tracking-topic-form mt-0"
+        onSubmit={event => { void submitRename(event) }}
+        onKeyDown={(event: KeyboardEvent<HTMLFormElement>) => { if (event.key === 'Escape' && !saving) close('rename') }}
+      >
+        <label className="tracking-topic-name-field">
+          <span className="sr-only">Topic name</span>
+          <input
+            ref={inputRef}
+            className="topic-field w-full"
+            value={draft}
+            maxLength={QUERY_TOPIC_NAME_MAX_LENGTH}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            onChange={event => { setDraft(event.target.value); setError(null) }}
+          />
+        </label>
+        <Button type="submit" size="sm" disabled={saving || !draft.trim()}>{saving ? 'Saving…' : 'Save'}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => close('rename')}>Cancel</Button>
+        {error ? <p id={errorId} role="alert" className="w-full text-copy-13 text-negative">{error}</p> : null}
+      </form>
+    )
+  } else if (topic && mode === 'delete') {
+    content = (
+      <div role="group" aria-label={`Delete ${name}`} className="tracking-topic-heading-row">
+        <span className="text-copy-14 text-primary">
+          Delete “{name}”? {queryCount === 0 ? 'It holds no queries.' : `${queryCount === 1 ? 'Its query moves' : `Its ${count} move`} to ${UNASSIGNED_TOPIC_NAME}; answers stay.`}
+        </span>
+        <span className="flex gap-2">
+          <Button type="button" size="sm" variant="destructive" disabled={saving} onClick={() => { void confirmDelete() }}>{saving ? 'Deleting…' : 'Delete topic'}</Button>
+          <Button ref={cancelDeleteRef} type="button" size="sm" variant="ghost" disabled={saving} onClick={() => close('delete')}>Cancel</Button>
+        </span>
+      </div>
+    )
+  } else {
+    content = (
+      <div className="tracking-topic-heading-row">
+        <span className="min-w-0 break-words text-label-14-strong text-heading">{name}</span>
+        <span className="text-label-13 text-secondary">{count}</span>
+        {topic && canWrite ? (
+          <span className="tracking-topic-actions">
+            <Button ref={renameRef} type="button" variant="ghost" size="icon" className="size-8" aria-label={`Rename ${name}`} title="Rename" onClick={() => { setDraft(name); setError(null); setMode('rename') }}>
+              <Pencil aria-hidden="true" size={16} />
+            </Button>
+            <Button ref={deleteRef} type="button" variant="ghost" size="icon" className="size-8" aria-label={`Delete ${name}`} title="Delete" onClick={() => setMode('delete')}>
+              <Trash2 aria-hidden="true" size={16} />
+            </Button>
+          </span>
+        ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <tr className="tracking-topic-heading">
+      <th scope="rowgroup" colSpan={colSpan}><div className="tracking-topic-sticky">{content}</div></th>
+    </tr>
   )
 }
 
@@ -848,11 +1303,30 @@ function AssignmentClassBadge({ row }: { row: QueryTrackingTrackedRow }) {
   return <ToneBadge tone={classes.includes('unknown') ? 'caution' : 'neutral'}>{value || 'Unknown'}</ToneBadge>
 }
 
-function MeasurementStateBadge({ row, outsidePlan = false }: { row: QueryTrackingTrackedRow; outsidePlan?: boolean }) {
+/**
+ * A row's measurement. `dateOnly` is for a column whose rows differ: a
+ * measured query shows just its day, so the exceptions' badges stand out.
+ */
+function MeasurementStateBadge({ row, outsidePlan = false, dateOnly = false }: { row: QueryTrackingTrackedRow; outsidePlan?: boolean; dateOnly?: boolean }) {
   if (outsidePlan) return <ToneBadge tone="neutral">Not in current plan</ToneBadge>
-  return row.state === 'tracked'
-    ? <span className="inline-flex items-center gap-2"><ToneBadge tone="positive">Measured</ToneBadge>{row.lastMeasuredAt ? <time className="text-copy-13 text-secondary" dateTime={row.lastMeasuredAt} title={formatTimestamp(row.lastMeasuredAt)}>{formatSweepDay(row.lastMeasuredAt)}</time> : null}</span>
-    : <ToneBadge tone="caution">Awaiting check</ToneBadge>
+  if (row.state !== 'tracked') return <ToneBadge tone="caution">Awaiting check</ToneBadge>
+  const day = row.lastMeasuredAt
+    ? <time className="text-copy-13 text-secondary" dateTime={row.lastMeasuredAt} title={formatTimestamp(row.lastMeasuredAt)}>{formatSweepDay(row.lastMeasuredAt)}</time>
+    : null
+  if (dateOnly && day) return day
+  return <span className="inline-flex items-center gap-2"><ToneBadge tone="positive">Measured</ToneBadge>{day}</span>
+}
+
+/**
+ * The row standing for every row's measurement when they all read the same
+ * (one state, one day), the latest-measured of them; null when they differ.
+ */
+function sharedMeasurementState(rows: readonly QueryTrackingTrackedRow[]): QueryTrackingTrackedRow | null {
+  if (rows.length === 0) return null
+  const reading = (row: QueryTrackingTrackedRow) => row.state === 'tracked' && row.lastMeasuredAt ? `tracked ${formatSweepDay(row.lastMeasuredAt)}` : row.state
+  const shared = reading(rows[0])
+  if (!rows.every(row => reading(row) === shared)) return null
+  return rows.reduce((latest, row) => (row.lastMeasuredAt ?? '') > (latest.lastMeasuredAt ?? '') ? row : latest)
 }
 
 function TrackingComposer({
@@ -1502,6 +1976,7 @@ function TrackedQueriesSection({
 
   return (
     <TrackedQueriesWorkspace
+      projectName={projectName}
       workspace={workspaceQuery.data}
       selection={selection}
       onSelectionChange={onSelectionChange}

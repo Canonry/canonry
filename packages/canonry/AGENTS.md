@@ -151,6 +151,30 @@ response is 204; CLI and MCP acknowledge it with `{ targetRef, restored: true }`
 Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `canonry_content_dismiss` and `canonry_content_restore` (write).
 
+### Cited social posts and source owners
+
+`citations social` reads `/projects/:name/citations/social` through the SDK:
+JSON preserves the full response, JSONL streams one post per line with the
+project and latest run id, and text prints the roll-ups before the rows.
+The `By platform` and `By owner` lines say `an answer counts once under each`,
+because their answers can add up to more than the answers line above them.
+Keep that wording when the lines change. Text also names the tracked
+competitors with no source owner and counts the stale source owners.
+`--query <text>` on `citations social` and `citations urls` reads one query by
+its exact text; a query with no counted answer prints that fact in place of
+"no posts match", so it never reads as "its answers cite nothing".
+`citations social-lookup` posts to `/citations/social/lookup`, which sends one
+request per cited YouTube video to YouTube's public oEmbed endpoint; it is a
+write and never runs as part of another command. `--retry-unavailable` also
+asks again about videos stored as having no public record. `source-owners list`,
+`source-owners set` and `source-owners remove` use the public source-owner
+client methods; list marks an entry whose competitor is no longer tracked
+`(stale)`. Set and remove require write scope. Remove's API response is
+204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
+equivalents live in monitoring: `canonry_citation_social` and
+`canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
+`canonry_source_owner_set` and `canonry_source_owner_remove` (write).
+
 ### Stored run history
 
 `run preview <project>` and MCP `canonry_run_preview` read the stored-only `/projects/:name/run-preview`. They describe the default full manual sweep, not scoped, forced, or all-location overrides. Preserve both planned answer slots and currently runnable requests, each class's own assignment count, published revision, and account holds. The read never reserves work or grants launch authority.
@@ -177,7 +201,7 @@ canonry doctor --check 'google.auth.*' --format jsonl
 
 directly — no `2>/dev/null`, no `| jq '(.checks // .results // [])[] | ...'`, no guessing the envelope key. Each line stands alone for `grep`/`head`/per-line `jq`.
 
-`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
+`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
 
 Conventions when adding `jsonl` to a command:
 
@@ -762,7 +786,12 @@ Registered via `src/cli-commands/measurement-plan.ts`.
 - `visibility-stats <project>` — aggregated per-query mention/citation rates with sample size (`--since`/`--until`/`--month <YYYY-MM>`/`--last-runs`/`--by-provider`/`--share-of-voice`); `--share-of-voice` adds pooled project-vs-competitor share of voice to the envelope; collection command → jsonl streams one record per query.
 - Also `visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>` (`showVisibilityCompare`) — month-over-month AEO comparison rendered as the statistician-panel table (share-of-voice-led with `*` drift-robust marker, each cell `point [ci-lo, ci-hi]`, within-noise/moved verdict, basket + low-sweep caveat + model-change note); object command, `--format json` (jsonl degrades to json).
 - Monthly class rates have distinct branded/non-brand metric keys. `--scope`, `--scope-key`, `--market-key`, `--provider`, and `--location` map to the same REST/MCP selection. Print the Advanced `classComparison` cohort separately from the preserved legacy project basket, and print the selection whenever one is set; JSON retains the complete API response. A bad selector is a usage error (exit 1).
+- `--by topic` (`groupBy=topic`) prints one row per query topic plus Unassigned, with per-engine lines, in one query class (`--query-class`, non-brand by default) and says which class and that membership is current; jsonl then streams the topic rows (with `project`, `runCount`, `membership`, `queryClass`). `--by provider` is `--by-provider`; combining `--by-provider` with `--by topic` is a usage error. `--topic <name|id|Unassigned>` narrows every figure to one topic's current queries.
 - Delegates to `ApiClient.getVisibilityStats` / `getVisibilityCompare`. Registered via `src/cli-commands/visibility-stats.ts`.
+
+### Query topics
+
+`src/commands/topics.ts`: `topics list|create|rename|update|delete|assign|unassign` over `GET/POST /projects/:name/topics`, `PATCH`/`DELETE /projects/:name/topics/:topic` and `PUT /projects/:name/topic-assignments` (`ApiClient.listQueryTopics`, `createQueryTopic`, `updateQueryTopic`, `deleteQueryTopic`, `setQueryTopicAssignments`). A topic argument is its name (case and spacing ignored) or id. `assign` moves a query out of its current topic; `unassign` sends `topic: null`. `topics list` is a collection: jsonl streams one record per topic, then one for Unassigned. Writes print the API's JSON with `--format json`. MCP twins: `canonry_topics_list` (read) and `canonry_topics_create`, `canonry_topics_update`, `canonry_topics_delete`, `canonry_topics_assign` (writes). Registered via `src/cli-commands/topics.ts`.
 
 ### Trend figures
 

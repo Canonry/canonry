@@ -5911,6 +5911,68 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         ON webflow_draft_create_attempts(destination, slug_hash) WHERE item_id IS NULL`,
     ],
   },
+  {
+    version: 229,
+    name: 'source-owners-and-cited-source-details',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS source_owners (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        pattern TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        competitor_domain TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_source_owners_project_pattern ON source_owners(project_id, pattern)`,
+      `CREATE TABLE IF NOT EXISTS cited_source_details (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        status TEXT NOT NULL,
+        title TEXT,
+        account_key TEXT,
+        account_name TEXT,
+        http_status INTEGER,
+        fetched_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_cited_source_details_project_url ON cited_source_details(project_id, url)`,
+    ],
+  },
+  {
+    version: 230,
+    name: 'query-topics',
+    // Operator-chosen topics for a Simple project's tracked queries. Membership
+    // is keyed by normalized query text, not by the query row, so a query
+    // removed and added again keeps its topic and topic writes never touch
+    // `queries`. Existing projects start with no topics: every query reads as
+    // Unassigned. A member's topic must be its own project's: the composite
+    // key refuses a row that pairs one project with another's topic.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS query_topics (
+        id          TEXT PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name        TEXT NOT NULL,
+        name_key    TEXT NOT NULL,
+        description TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_query_topics_project_name ON query_topics(project_id, name_key)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_query_topics_project_id ON query_topics(project_id, id)`,
+      `CREATE TABLE IF NOT EXISTS query_topic_members (
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        query_key   TEXT NOT NULL,
+        topic_id    TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        PRIMARY KEY (project_id, query_key),
+        FOREIGN KEY (project_id, topic_id) REFERENCES query_topics(project_id, id) ON DELETE CASCADE
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_query_topic_members_topic ON query_topic_members(topic_id)`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

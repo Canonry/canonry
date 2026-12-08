@@ -21,6 +21,17 @@ describe('canonicalCitedUrl', () => {
     ['https://www.reddit.com/r/AskNYC/comments/ABC/x/?share_id=xyz&rdt=123', 'https://reddit.com/r/asknyc/comments/abc'],
     ['https://example.com/a?srsltid=AfmBOo&gclid=1&page=2', 'https://example.com/a?page=2'],
     ['https://www.youtube.com/watch?v=abc&si=share', 'https://youtube.com/watch?v=abc'],
+    // One YouTube video, however the link is written.
+    ['https://www.youtube.com/watch?v=mxqBK5TdsmA&vl=en', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://m.youtube.com/watch?list=PL1&index=2&v=mxqBK5TdsmA&t=42s', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://youtu.be/mxqBK5TdsmA?t=42', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://www.youtube.com/shorts/mxqBK5TdsmA', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://www.youtube.com/embed/mxqBK5TdsmA?feature=oembed', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    ['https://music.youtube.com/watch?v=mxqBK5TdsmA', 'https://youtube.com/watch?v=mxqBK5TdsmA'],
+    // Not a video: a playlist player, a playlist and a channel keep their own links.
+    ['https://www.youtube.com/embed/videoseries?list=PL123', 'https://youtube.com/embed/videoseries?list=PL123'],
+    ['https://www.youtube.com/playlist?list=PL123', 'https://youtube.com/playlist?list=PL123'],
+    ['https://www.youtube.com/@Northwind/videos', 'https://youtube.com/@Northwind/videos'],
   ])('writes %s as %s', (input, expected) => {
     expect(canonicalCitedUrl(input)).toBe(expected)
   })
@@ -212,6 +223,29 @@ describe('GET /projects/:name/citations/urls', () => {
     // The last page says nothing more follows.
     expect(second).toMatchObject({ nextCursor: null, truncated: false, returned: 1, total: 3 })
     expect((await read(`limit=2&provider=openai&cursor=${first.nextCursor}`)).statusCode).toBe(400)
+  })
+
+  it('reads one query by its text, and binds the cursor to it', async () => {
+    const latest = run(1)
+    answer(latest, 'best white tank', 'gemini', ['https://a.example/1', 'https://a.example/2', 'https://a.example/3'])
+    answer(latest, 'are acme tanks see through', 'gemini', ['https://a.example/1'])
+
+    // Case and outer spaces do not matter, and the tracked spelling comes back.
+    const one = citationUrlsResponseSchema.parse((await read(`query=${encodeURIComponent(' Best White Tank ')}&limit=2`)).json())
+    expect(one.filters.query).toBe('best white tank')
+    // One of the two answers is this query's, and the page both cite counts once.
+    expect(one).toMatchObject({ answerTotal: 1, total: 3, returned: 2, truncated: true })
+    expect(one.urls.map((url) => [url.url, url.answers])).toEqual([['https://a.example/1', 1], ['https://a.example/2', 1]])
+
+    // The cursor pages the same query, and no other read.
+    const next = citationUrlsResponseSchema.parse((await read(`query=best%20white%20tank&limit=2&cursor=${one.nextCursor}`)).json())
+    expect(next.urls.map((url) => url.url)).toEqual(['https://a.example/3'])
+    expect((await read(`limit=2&cursor=${one.nextCursor}`)).statusCode).toBe(400)
+    expect((await read(`query=are%20acme%20tanks%20see%20through&limit=2&cursor=${one.nextCursor}`)).statusCode).toBe(400)
+
+    // The cursor version 7.141.0 issued for the third row of the unfiltered read still pages.
+    const released = 'eyJ2IjoxLCJvZmZzZXQiOjIsImNoZWNrIjoiZjU0MmZjOGQ0Y2NlNWFlMyJ9'
+    expect(citationUrlsResponseSchema.parse((await read(`limit=2&cursor=${released}`)).json()).urls.map((url) => url.url)).toEqual(['https://a.example/3'])
   })
 
   it('sorts newest first citation first on request', async () => {

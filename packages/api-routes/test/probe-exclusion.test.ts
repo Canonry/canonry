@@ -270,6 +270,22 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.summary.totalQueries).toBe(1)
   })
 
+  it('citations/social counts the posts the real run cites, never a probe\'s', async () => {
+    const cite = (runId: string, citedUrls: string[]) => ctx.db.insert(querySnapshots).values({
+      id: crypto.randomUUID(), runId, queryId: ctx.queryId, provider: 'openai', citationState: 'not-cited',
+      citedDomains: [], citedUrls, captureStatus: 'complete', answerMentioned: false, createdAt: new Date().toISOString(),
+    }).run()
+    cite(ctx.realRunId, ['https://www.reddit.com/r/aeo/comments/1real1/real_thread/'])
+    cite(ctx.probeRunId, ['https://www.reddit.com/r/aeo/comments/1probe/probe_thread/'])
+
+    const { body } = await get<{ latestRun: { id: string } | null; runCount: number; posts: Array<{ url: string }> }>(
+      `/api/v1/projects/probe-excl/citations/social`,
+    )
+    expect(body.latestRun?.id).toBe(ctx.realRunId)
+    expect(body.runCount).toBe(1)
+    expect(body.posts.map((post) => post.url)).toEqual(['https://reddit.com/r/aeo/comments/1real1'])
+  })
+
   it('overview composite returns the real run as latest answer-visibility run', async () => {
     const { body } = await get<{ latestRun: { run: { id: string } | null } | null }>(
       `/api/v1/projects/probe-excl/overview`,
@@ -350,6 +366,19 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.totals.checked).toBe(1)
     expect(body.totals.cited).toBe(1)
     expect(body.totals.mentioned).toBe(1)
+  })
+
+  it('visibility-stats by topic counts the real run only (probe excluded from every topic row)', async () => {
+    const { body } = await get<{
+      window: { runCount: number }
+      byTopic: { rows: Array<{ name: string; total: number; checked: number; cited: number; mentioned: number }> }
+    }>(`/api/v1/projects/probe-excl/visibility-stats?groupBy=topic`)
+    // No topics yet, so the one tracked query is in the Unassigned row. A
+    // leaked probe would add a not-cited, not-mentioned answer to it.
+    expect(body.window.runCount).toBe(1)
+    const rows = body.byTopic.rows
+    expect(rows.map(row => row.name)).toEqual(['Unassigned'])
+    expect(rows[0]).toMatchObject({ total: 1, checked: 1, cited: 1, mentioned: 1 })
   })
 
   it('analytics/gaps anchors to the real run (cited), not the probe (not-cited)', async () => {

@@ -168,6 +168,12 @@ import type {
   GapAnalysisDto,
   SourceBreakdownDto,
   VisibilityStatsDto,
+  QueryTopicListDto,
+  QueryTopicDto,
+  QueryTopicCreateRequest,
+  QueryTopicUpdateRequest,
+  QueryTopicDeleteResultDto,
+  QueryTopicAssignmentsResultDto,
   VisibilityCompareDto,
   VisibilityCompareSelection,
   LocationContext,
@@ -325,6 +331,12 @@ import type {
   HealthSnapshotDto,
   CitationVisibilityResponse,
   CitationUrlsResponse,
+  CitedSocialLookupRequest,
+  CitedSocialLookupResponse,
+  CitedSocialResponse,
+  SourceOwnerDto,
+  SourceOwnerSetRequest,
+  SourceOwnersResponse,
   BingConnectRequest,
   BingConnectResponseDto,
   BingStatusDto,
@@ -456,6 +468,11 @@ import {
   deleteApiV1ProjectsByNameKeywords,
   postApiV1ProjectsByNameKeywordsGenerate,
   getApiV1ProjectsByNameCompetitors,
+  getApiV1ProjectsByNameTopics,
+  postApiV1ProjectsByNameTopics,
+  patchApiV1ProjectsByNameTopicsByTopic,
+  deleteApiV1ProjectsByNameTopicsByTopic,
+  putApiV1ProjectsByNameTopicAssignments,
   postApiV1ProjectsByNameCompetitors,
   putApiV1ProjectsByNameCompetitorsByDomainAliases,
   getApiV1ProjectsByNameCompetitorAutoAliases,
@@ -761,6 +778,11 @@ import {
   getApiV1ProjectsByNameHealthHistory,
   getApiV1ProjectsByNameCitationsVisibility,
   getApiV1ProjectsByNameCitationsUrls,
+  getApiV1ProjectsByNameCitationsSocial,
+  postApiV1ProjectsByNameCitationsSocialLookup,
+  getApiV1ProjectsByNameSourceOwners,
+  postApiV1ProjectsByNameSourceOwners,
+  deleteApiV1ProjectsByNameSourceOwners,
   getApiV1ProjectsByNameVisibilityStats,
   getApiV1ProjectsByNameVisibilityCompare,
   getApiV1Doctor,
@@ -1764,6 +1786,39 @@ export class ApiClient {
     )
   }
 
+  async listQueryTopics(project: string): Promise<QueryTopicListDto> {
+    return this.invoke<QueryTopicListDto>(() =>
+      getApiV1ProjectsByNameTopics({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async createQueryTopic(project: string, body: QueryTopicCreateRequest): Promise<QueryTopicDto> {
+    return this.invoke<QueryTopicDto>(() =>
+      postApiV1ProjectsByNameTopics({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  /** `topic` is the topic's id or name. */
+  async updateQueryTopic(project: string, topic: string, body: QueryTopicUpdateRequest): Promise<QueryTopicDto> {
+    return this.invoke<QueryTopicDto>(() =>
+      patchApiV1ProjectsByNameTopicsByTopic({ client: this.heyClient, path: { name: project, topic }, body }),
+    )
+  }
+
+  /** `topic` is the topic's id or name. Its queries return to Unassigned. */
+  async deleteQueryTopic(project: string, topic: string): Promise<QueryTopicDeleteResultDto> {
+    return this.invoke<QueryTopicDeleteResultDto>(() =>
+      deleteApiV1ProjectsByNameTopicsByTopic({ client: this.heyClient, path: { name: project, topic } }),
+    )
+  }
+
+  /** Put tracked queries into `topic` (id or name), or back to Unassigned with `null`. */
+  async setQueryTopicAssignments(project: string, topic: string | null, queries: string[]): Promise<QueryTopicAssignmentsResultDto> {
+    return this.invoke<QueryTopicAssignmentsResultDto>(() =>
+      putApiV1ProjectsByNameTopicAssignments({ client: this.heyClient, path: { name: project }, body: { topic, queries } }),
+    )
+  }
+
   async listCompetitors(project: string): Promise<CompetitorDto[]> {
     return this.invoke<CompetitorDto[]>(() =>
       getApiV1ProjectsByNameCompetitors({ client: this.heyClient, path: { name: project } }),
@@ -2730,13 +2785,13 @@ export class ApiClient {
 
   // ── Analytics ───────────────────────────────────────────────────────────
 
-  /** `queryClass` reads branded or non-brand answers only; omitted pools both (server default). */
-  async getAnalyticsMetrics(project: string, window?: string, queryClass?: 'all' | 'branded' | 'non-brand'): Promise<BrandMetricsDto> {
+  /** `queryClass` reads branded or non-brand answers only; omitted pools both (server default). `topic` narrows to one topic's queries. */
+  async getAnalyticsMetrics(project: string, window?: string, queryClass?: 'all' | 'branded' | 'non-brand', topic?: string): Promise<BrandMetricsDto> {
     return this.invoke<BrandMetricsDto>(() =>
       getApiV1ProjectsByNameAnalyticsMetrics({
         client: this.heyClient,
         path: { name: project },
-        query: { window, queryClass } as never,
+        query: { window, queryClass, topic } as never,
       }),
     )
   }
@@ -5740,7 +5795,7 @@ export class ApiClient {
   async getCitationUrls(
     project: string,
     query: {
-      window?: string; domain?: string; category?: string; provider?: string; queryClass?: string
+      window?: string; domain?: string; category?: string; provider?: string; queryClass?: string; query?: string
       newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
     } = {},
   ): Promise<CitationUrlsResponse> {
@@ -5754,6 +5809,7 @@ export class ApiClient {
           category: query.category,
           provider: query.provider,
           queryClass: query.queryClass,
+          query: query.query,
           newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
           sort: query.sort,
           limit: query.limit === undefined ? undefined : String(query.limit),
@@ -5763,16 +5819,70 @@ export class ApiClient {
     )
   }
 
+  async getCitedSocial(
+    project: string,
+    query: {
+      window?: string; platform?: string; owner?: string; competitor?: string; provider?: string; queryClass?: string
+      query?: string; newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
+    } = {},
+  ): Promise<CitedSocialResponse> {
+    return this.invoke<CitedSocialResponse>(() =>
+      getApiV1ProjectsByNameCitationsSocial({
+        client: this.heyClient,
+        path: { name: project },
+        query: {
+          window: query.window,
+          platform: query.platform,
+          owner: query.owner,
+          competitor: query.competitor,
+          provider: query.provider,
+          queryClass: query.queryClass,
+          query: query.query,
+          newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
+          sort: query.sort,
+          limit: query.limit === undefined ? undefined : String(query.limit),
+          cursor: query.cursor,
+        } as never,
+      }),
+    )
+  }
+
+  async lookupCitedSocial(project: string, request: CitedSocialLookupRequest = {}): Promise<CitedSocialLookupResponse> {
+    return this.invoke<CitedSocialLookupResponse>(() =>
+      postApiV1ProjectsByNameCitationsSocialLookup({ client: this.heyClient, path: { name: project }, body: request }),
+    )
+  }
+
+  async listSourceOwners(project: string): Promise<SourceOwnersResponse> {
+    return this.invoke<SourceOwnersResponse>(() =>
+      getApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async setSourceOwner(project: string, request: SourceOwnerSetRequest): Promise<SourceOwnerDto> {
+    return this.invoke<SourceOwnerDto>(() =>
+      postApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project }, body: request }),
+    )
+  }
+
+  async removeSourceOwner(project: string, pattern: string): Promise<void> {
+    await this.invoke<unknown>(() =>
+      deleteApiV1ProjectsByNameSourceOwners({ client: this.heyClient, path: { name: project }, query: { pattern } }),
+    )
+  }
+
   async getVisibilityStats(
     project: string,
     opts: {
       since?: string
       until?: string
       lastRuns?: number
-      groupBy?: 'provider'
+      groupBy?: 'provider' | 'topic'
       month?: string
       shareOfVoice?: boolean
       queryClass?: 'branded' | 'non-brand'
+      /** A topic id or name, or "Unassigned": narrows every figure to its current queries. */
+      topic?: string
     } = {},
   ): Promise<VisibilityStatsDto> {
     return this.invoke<VisibilityStatsDto>(() =>
@@ -5787,6 +5897,7 @@ export class ApiClient {
           month: opts.month,
           shareOfVoice: opts.shareOfVoice ? '1' : undefined,
           queryClass: opts.queryClass,
+          topic: opts.topic,
         } as never,
       }),
     )

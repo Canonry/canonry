@@ -57,6 +57,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Projects",
     "summary": "Add, remove, list competitors and their aliases"
   },
+  "topics": {
+    "section": "Projects",
+    "summary": "Group tracked queries into topics you choose"
+  },
   "run": {
     "section": "Monitoring",
     "summary": "Trigger visibility sweeps"
@@ -207,7 +211,11 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "citations": {
     "section": "Monitoring",
-    "summary": "Read stored citation evidence"
+    "summary": "Read stored citation evidence and look up cited videos"
+  },
+  "source-owners": {
+    "section": "Monitoring",
+    "summary": "List, set, remove who owns a cited social channel or community"
   },
   "visibility-stats": {
     "section": "Monitoring",
