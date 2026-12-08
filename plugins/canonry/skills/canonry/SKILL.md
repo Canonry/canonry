@@ -14,7 +14,7 @@ prerequisite or a permission mechanism.
 ## Connect and choose a route
 
 Read the initialization guidance, then call `canonry_help` with an `intent`:
-`status`, `diagnose`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
+`status`, `diagnose`, `citations`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
 `seo`, `webflow`, `reports`, `start`, or a short task
 description. Use `start` when the user is new or unsure what to ask. Select an accessible project with `canonry_projects_list` before
 using its exact name in project tools. Inspect each listed tool's input schema;
@@ -115,6 +115,17 @@ Ports and database settings still need a restart.
 **Diagnose:** inspect stored history and comparable evidence. Explain what
 changed separately from why it might have changed. A hypothesis is not a
 measured cause. Propose bounded verification if stored evidence is insufficient.
+
+**Cited sources:** `canonry_citation_urls` lists every page the stored answers
+cite. `canonry_citation_social` lists the cited videos, threads and posts with
+their channel or community and owner. Pass `query` to either for one query.
+An owner is known only where a source owner covers the link, so check
+`ownerUnknown`, `lookupPending` and `competitorsWithoutSourceOwner` before
+reading an owner filter as complete, and never read `unknown` as "not ours".
+`byPlatform`, `byOwner` and `groups` count an answer under each entry it cites:
+never add them up, because `answersCitingSocial` of `answerTotal` is the total.
+A search hit with `probe: true` comes from a probe run that no tracked figure
+counts. The YouTube lookup and source-owner changes need approval.
 
 **Agent Readiness:** read `canonry_agent_readiness_issues` for stored findings,
 affected-page counts and example URLs, then `canonry_agent_readiness_issue_pages`

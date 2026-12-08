@@ -156,11 +156,20 @@ Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `citations social` reads `/projects/:name/citations/social` through the SDK:
 JSON preserves the full response, JSONL streams one post per line with the
 project and latest run id, and text prints the roll-ups before the rows.
+The `By platform` and `By owner` lines say `an answer counts once under each`,
+because their answers can add up to more than the answers line above them.
+Keep that wording when the lines change. Text also names the tracked
+competitors with no source owner and counts the stale source owners.
+`--query <text>` on `citations social` and `citations urls` reads one query by
+its exact text; a query with no counted answer prints that fact in place of
+"no posts match", so it never reads as "its answers cite nothing".
 `citations social-lookup` posts to `/citations/social/lookup`, which sends one
 request per cited YouTube video to YouTube's public oEmbed endpoint; it is a
-write and never runs as part of another command. `source-owners list`,
+write and never runs as part of another command. `--retry-unavailable` also
+asks again about videos stored as having no public record. `source-owners list`,
 `source-owners set` and `source-owners remove` use the public source-owner
-client methods. Set and remove require write scope. Remove's API response is
+client methods; list marks an entry whose competitor is no longer tracked
+`(stale)`. Set and remove require write scope. Remove's API response is
 204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
 equivalents live in monitoring: `canonry_citation_social` and
 `canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
