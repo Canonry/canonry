@@ -752,6 +752,12 @@ export const projectSearchSnapshotHitSchema = z.object({
   citationState: projectSearchTargetCitationStateSchema,
   /** Per-Property attribution from the snapshot's frozen measurement plan revision, when plan-pinned. */
   measurement: projectSearchSnapshotMeasurementSchema.optional(),
+  /**
+   * True when the answer came from a probe run. No tracked figure counts a
+   * probe, so leave these hits out before counting answers. Absent on an
+   * answer from a sweep.
+   */
+  probe: z.literal(true).optional(),
   matchedField: z.enum(['answerText', 'citedDomains', 'citedUrls', 'searchQueries', 'query']),
   snippet: z.string(),
   createdAt: z.string(),

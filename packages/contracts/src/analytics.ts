@@ -6,6 +6,7 @@ import { validationError } from './errors.js'
 import { measurementExecutionIdentitySchema } from './measurement-plan.js'
 import { modelPointerChangeDisclosureSchema } from './model-pointers.js'
 import { queryClassFilterSchema } from './query-class.js'
+import { queryTopicReadFilterSchema } from './query-topics.js'
 import { sourceCategorySchema } from './source-categories.js'
 import { surfaceClassSchema } from './surface-class.js'
 
@@ -391,6 +392,14 @@ export const brandMetricsDtoSchema = z.object({
    * predates the field read `all`.
    */
   queryClass: queryClassFilterSchema.default('all'),
+  /**
+   * Present when the read was narrowed to one topic (`topic=`): every rate,
+   * bucket, change and query-set event covers that topic's current queries.
+   * A query that left tracking keeps the topic it was in (Unassigned if it
+   * had none), so its query-set changes, and any answers of it the trend
+   * still holds, stay under exactly one topic.
+   */
+  topic: queryTopicReadFilterSchema.optional(),
   buckets: z.array(timeBucketSchema),
   overall: providerMetricSchema,
   byProvider: z.record(z.string(), providerMetricSchema),

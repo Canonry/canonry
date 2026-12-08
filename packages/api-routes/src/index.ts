@@ -31,6 +31,7 @@ import { resolveOAuthAccessToken } from './oauth.js'
 import { projectRoutes } from './projects.js'
 import type { ProjectRoutesOptions } from './projects.js'
 import { queryRoutes } from './queries.js'
+import { queryTopicRoutes } from './query-topics.js'
 import type { QueryRoutesOptions } from './queries.js'
 import { competitorRoutes, type CompetitorRoutesOptions } from './competitors.js'
 import type { AppliedCompetitorAutoAliases, CompetitorAnswerAnchorReader } from './competitor-auto-aliases.js'
@@ -68,6 +69,7 @@ import { referralAssessmentRoutes } from './referral-assessment.js'
 import { organicEvidenceRoutes } from './organic-evidence.js'
 import { citationRoutes } from './citations.js'
 import { citationUrlRoutes } from './citation-urls.js'
+import { citationSocialRoutes, type CitationSocialRoutesOptions } from './citation-social.js'
 import { visibilityStatsRoutes } from './visibility-stats.js'
 import { resultsExportRoutes } from './results-export.js'
 import { compositeRoutes } from './composites.js'
@@ -184,6 +186,8 @@ export * from './notifications/destinations.js'
 export { resolveVercelSyncDeadlineMs, resolveCloudflareQueueSyncDeadlineMs, VERCEL_MAX_SYNC_WINDOW_MS, DEFAULT_VERCEL_SYNC_DEADLINE_MS, DEFAULT_CLOUDFLARE_QUEUE_SYNC_DEADLINE_MS, TRAFFIC_SOURCE_MAX_CATCHUP_MS } from './traffic-limits.js'
 export interface ApiRoutesOptions {
   db: DatabaseClient
+  /** Replaces the network for the cited-source lookup (YouTube oEmbed). Injected in tests. */
+  citedSourceLookup?: CitationSocialRoutesOptions['citedSourceLookup']
   /** Host-reported MCP prerequisites; never starts a connection or provider probe. */
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
@@ -716,6 +720,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onGenerateQueries: opts.onGenerateQueries,
       validProviderNames: opts.providerAdapters?.filter(a => a.mode === 'api').map(a => a.name),
     } satisfies QueryRoutesOptions)
+    await api.register(queryTopicRoutes)
     await api.register(competitorRoutes, {
       onCompetitorAliasesChanged: opts.onCompetitorAliasesChanged,
       onCompetitorAutoAliasRescan: opts.onCompetitorAutoAliasRescan,
@@ -798,6 +803,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(agentJourneyRoutes, { journeyKeySecret: opts.journeyKeySecret })
     await api.register(citationRoutes)
     await api.register(citationUrlRoutes)
+    await api.register(citationSocialRoutes, { citedSourceLookup: opts.citedSourceLookup } satisfies CitationSocialRoutesOptions)
     await api.register(visibilityStatsRoutes)
     await api.register(resultsExportRoutes)
     await api.register(compositeRoutes, { sentiment: opts.sentiment, getRunnableProviderNames: opts.getRunnableProviderNames, providerRouteFamilies })

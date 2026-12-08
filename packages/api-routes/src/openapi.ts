@@ -278,6 +278,14 @@ const queryIdParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
+const queryTopicParameter: OpenApiParameter = {
+  name: 'topic',
+  in: 'path',
+  required: true,
+  description: 'Topic id, or its name (case and spacing ignored; URL-encode spaces).',
+  schema: stringSchema,
+}
+
 const competitorIdParameter: OpenApiParameter = {
   name: 'id',
   in: 'path',
@@ -659,8 +667,22 @@ const lastRunsQueryParameter: OpenApiParameter = {
 const groupByProviderQueryParameter: OpenApiParameter = {
   name: 'groupBy',
   in: 'query',
-  description: 'Set to "provider" to include a per-provider breakdown whose counts sum to the pooled counts.',
-  schema: { type: 'string', enum: ['provider'] },
+  description: 'Set to "provider" to include a per-provider breakdown whose counts sum to the pooled counts, or to "topic" for `byTopic`: mention and citation counts per query topic (current membership), in one query class, with per-engine counts in each row. Topics are for Simple projects only.',
+  schema: { type: 'string', enum: ['provider', 'topic'] },
+}
+
+const visibilityTopicQueryParameter: OpenApiParameter = {
+  name: 'topic',
+  in: 'query',
+  description: 'Narrow every figure (totals, query rows, share of voice, byTopic) to one topic\'s current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. An empty value is refused (omit the parameter to read every query). The response echoes it as `topic`. Simple projects only.',
+  schema: stringSchema,
+}
+
+const metricsTopicQueryParameter: OpenApiParameter = {
+  name: 'topic',
+  in: 'query',
+  description: 'Narrow every rate, bucket, query change and query-set change to one topic\'s current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. A query that left tracking keeps the topic it was in (Unassigned if it had none), so its query-set changes stay under that topic. Combines with `queryClass`, which still decides whether a topic holding both classes is split or pooled. An empty value is refused (omit the parameter to read every query). The response echoes it as `topic`. Simple projects only.',
+  schema: stringSchema,
 }
 
 const monthQueryParameter: OpenApiParameter = {
@@ -691,7 +713,7 @@ const shareOfVoiceQueryParameter: OpenApiParameter = {
   name: 'shareOfVoice',
   in: 'query',
   description:
-    'Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window. Scoped by `queryClass`, which defaults to non-brand.',
+    'Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window, with each competitor\'s `share` and `rank` and the project\'s `projectRank`. Scoped by `queryClass`, which defaults to non-brand. With `groupBy=topic`, every `byTopic` row carries its own `shareOfVoice` too, counted against the whole read\'s competitors (tracked, or else the observed ones the whole read selected), so the rows\' mention counts sum to the whole and `topic` reads the same figures as that row.',
   schema: { type: 'string', enum: ['1'] },
 }
 
@@ -699,7 +721,7 @@ const shareOfVoiceQueryClassParameter: OpenApiParameter = {
   name: 'queryClass',
   in: 'query',
   description:
-    'Which query class `shareOfVoice` covers. Defaults to `non-brand`: a branded query names the project, so it is mentioned on nearly all of them and a competitor structurally cannot be, and one shared denominator would report brand recall as category placement. Never pooled across classes.',
+    'Which query class `shareOfVoice` and `byTopic` cover. Defaults to `non-brand`: a branded query names the project, so it is mentioned on nearly all of them and a competitor structurally cannot be, and one shared denominator would report brand recall as category placement. Never pooled across classes; a project with no usable brand name reports `pooled`.',
   schema: { type: 'string', enum: ['branded', 'non-brand'], default: 'non-brand' },
 }
 
@@ -2618,6 +2640,83 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/topics',
+    summary: 'List query topics',
+    description: 'The project\'s query topics in display order, each with the tracked queries in it now, plus the tracked queries with no topic (`unassigned`). A query belongs to at most one topic; membership is keyed by normalized query text, so a query removed and added again keeps its topic.',
+    tags: ['queries'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Query topics returned.', 'QueryTopicListDto'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/topics',
+    summary: 'Create a query topic',
+    description: 'Creates one topic, placed after the existing ones. Names are unique per project with case and spacing ignored; "Unassigned" is reserved. Topics are manual and start empty: set queries with PUT /projects/{name}/topic-assignments. Simple projects only: refused (400) on a project with a published Advanced plan.',
+    tags: ['queries'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/QueryTopicCreateRequest' } } },
+    },
+    responses: {
+      201: jsonResponse('Query topic created.', 'QueryTopicDto'),
+      400: errorResponse('Invalid topic, or an Advanced portfolio.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('A topic with that name already exists.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/topics/{topic}',
+    summary: 'Update a query topic',
+    description: 'Renames, describes (`null` or blank clears) or reorders one topic. Its queries and their history are untouched. Idempotent: an unchanged topic writes nothing. Simple projects only.',
+    tags: ['queries'],
+    parameters: [nameParameter, queryTopicParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/QueryTopicUpdateRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Query topic updated.', 'QueryTopicDto'),
+      400: errorResponse('Invalid topic update, or an Advanced portfolio.'),
+      404: errorResponse('Project or topic not found.'),
+      409: errorResponse('Another topic already has that name.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/topics/{topic}',
+    summary: 'Delete a query topic',
+    description: 'Deletes one topic. Its queries return to Unassigned; no query, answer or history is touched. Allowed on an Advanced portfolio too, to clear topics kept from before its plan was published.',
+    tags: ['queries'],
+    parameters: [nameParameter, queryTopicParameter],
+    responses: {
+      200: jsonResponse('Query topic deleted.', 'QueryTopicDeleteResultDto'),
+      404: errorResponse('Project or topic not found.'),
+    },
+  },
+  {
+    method: 'put',
+    path: '/api/v1/projects/{name}/topic-assignments',
+    summary: 'Set the topic of tracked queries',
+    description: 'Puts tracked queries (matched by text, case and surrounding whitespace ignored) into one topic (its id or name), or back to Unassigned with `topic: null`. A query already in another topic moves, since a query belongs to at most one. Idempotent: a query already where the request puts it is reported as unchanged. A query that is not tracked is refused (400). Never touches a query row. Simple projects only.',
+    tags: ['queries'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/QueryTopicAssignmentsRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Topic assignments set.', 'QueryTopicAssignmentsResultDto'),
+      400: errorResponse('Invalid request, an untracked query, or an Advanced portfolio.'),
+      404: errorResponse('Project or topic not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/competitors',
     summary: 'List competitors',
     tags: ['competitors'],
@@ -3136,8 +3235,8 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/runs/{id}/completeness',
-    summary: 'Get a run\'s answered and missing measurement slots',
-    description: 'Expected, executed and missing slots per provider for a plan run, whether a fill would be admitted now and why not, and the latest fill.',
+    summary: 'Get a run\'s answered and missing measurement slots, and its capture status counts',
+    description: 'Expected, executed and missing slots per provider for a plan run, whether a fill would be admitted now and why not, and the latest fill. For any run, planned or not, `capture` counts the stored answers per provider by the capture status of their cited pages (`complete`, `partial`, `failed`, `unsupported`, and `notRecorded` for answers stored before capture status existed).',
     tags: ['runs'],
     parameters: [runIdParameter],
     responses: {
@@ -3265,7 +3364,7 @@ const routeCatalog: OpenApiOperation[] = [
     description:
       'Citation and mention rates over time, overall and per provider. Mention reads every answer (total). Citation reads only the answers whose sources were checked: an answer from an engine that returns no sources (a local model) is counted in citationNotMeasured and left out, citedTotal carries that base (the answers whose sources were checked), and citationRate is null where no answer had sources, never 0.',
     tags: ['analytics'],
-    parameters: [nameParameter, analyticsWindowParameter, metricsQueryClassParameter],
+    parameters: [nameParameter, analyticsWindowParameter, metricsQueryClassParameter, metricsTopicQueryParameter],
     responses: {
       200: jsonResponse('Citation metrics returned.', 'BrandMetricsDto'),
       400: errorResponse('Invalid query parameters.'),
@@ -3311,7 +3410,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/visibility-stats',
     summary: 'Get aggregated mention/citation stats per query',
     description:
-      'Per-query mention (answer-text) and citation (source-list) counts with a sample size, pooled across many answer-visibility runs (probe-excluded). Tri-state aware: `checked` counts only snapshots where answerMentioned was recorded (null = not checked is excluded). `citationNotMeasured` counts snapshots from an engine that returns no sources (a local model); `citedRate` is cited over `total - citationNotMeasured` and null when nothing was measured. Lets a consumer compute confidence-aware (e.g. Wilson) proportions without N+1 run fetches. With no since/until/lastRuns, EVERY completed/partial answer-visibility run is pooled — `window.runCount` reports how many; bound the window with lastRuns, since/until, or month=YYYY-MM for a recent sample. Set groupBy=provider for a per-provider breakdown whose counts sum to the pooled counts, or shareOfVoice=1 to add share of voice vs tracked competitors (non-brand queries by default; set queryClass=branded for brand recall). `totals` pools branded and non-brand queries; `byQueryClass` splits the same counts by each query\'s class (as the query list reports it), and each query carries `queryClass`. The `queryClass` parameter scopes share of voice only.',
+      'Per-query mention (answer-text) and citation (source-list) counts with a sample size, pooled across many answer-visibility runs (probe-excluded). Tri-state aware: `checked` counts only snapshots where answerMentioned was recorded (null = not checked is excluded). `citationNotMeasured` counts snapshots from an engine that returns no sources (a local model); `citedRate` is cited over `total - citationNotMeasured` and null when nothing was measured. Lets a consumer compute confidence-aware (e.g. Wilson) proportions without N+1 run fetches. With no since/until/lastRuns, EVERY completed/partial answer-visibility run is pooled — `window.runCount` reports how many; bound the window with lastRuns, since/until, or month=YYYY-MM for a recent sample. Set groupBy=provider for a per-provider breakdown whose counts sum to the pooled counts, or shareOfVoice=1 to add share of voice vs tracked competitors (non-brand queries by default; set queryClass=branded for brand recall). `totals` pools branded and non-brand queries; `byQueryClass` splits the same counts by each query\'s class (as the query list reports it), and each query carries `queryClass`. The `queryClass` parameter scopes share of voice and `byTopic` only. Set groupBy=topic for `byTopic`: one row per query topic plus an Unassigned row, read through CURRENT membership (`membership: "current"`: a topic\'s history is how the queries in it now performed), in one query class (non-brand by default, `pooled` when the project has no usable brand name), each row with its query count, answers (`total`), `mentioned`/`checked`, `cited`/`citationMeasured` and per-engine counts; the rows sum to `byQueryClass` for that class. `topic` narrows the whole read to one topic. Topics are for Simple projects: on a project with a published Advanced plan, groupBy=topic and topic are refused (400).',
     tags: ['analytics'],
     parameters: [
       nameParameter,
@@ -3322,11 +3421,12 @@ const routeCatalog: OpenApiOperation[] = [
       monthQueryParameter,
       shareOfVoiceQueryParameter,
       shareOfVoiceQueryClassParameter,
+      visibilityTopicQueryParameter,
     ],
     responses: {
       200: jsonResponse('Aggregated visibility stats returned.', 'VisibilityStatsDto'),
-      400: errorResponse('Invalid query parameters.'),
-      404: errorResponse('Project not found.'),
+      400: errorResponse('Invalid query parameters, or a topic read on an Advanced portfolio.'),
+      404: errorResponse('Project or topic not found.'),
     },
   },
   {
@@ -7847,7 +7947,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/citations/urls',
     summary: 'Cited pages, one row per page, with first and last sweep',
     description:
-      'Every page the stored answers cite, grouped across the sweeps in scope (completed or partial, never probes, inside the window). Each row carries the answers citing it, how many mention the brand, the engines and queries behind it, its first and last sweep, and `newInLatest` when only the latest sweep cites it and an earlier sweep captured pages. Answers stored before page capture are left out (`answersPagesNotCaptured`). Filter by `domain` (host or subdomain), `category` (for example forum,social,video for discussion threads), `provider` and `queryClass`; `newInLatest=true` keeps only pages the latest sweep cited for the first time. Links are compared one way: https, no `www.`, no tracking parameters, and a Reddit thread by its id. "First" means within the window, so read `window=all` for all history.',
+      'Every page the stored answers cite, grouped across the sweeps in scope (completed or partial, never probes, inside the window). Each row carries the answers citing it, how many mention the brand, the engines and queries behind it, its first and last sweep, and `newInLatest` when only the latest sweep cites it and an earlier sweep captured pages. Answers stored before page capture are left out (`answersPagesNotCaptured`). Filter by `domain` (host or subdomain), `category` (for example forum,social,video for discussion threads), `provider`, `queryClass` and `query` (one query by its exact text; every count is then that query\'s own, and a text that matches no query is refused); `newInLatest=true` keeps only pages the latest sweep cited for the first time. Links are compared one way: https, no `www.`, no tracking parameters, and a Reddit thread by its id. "First" means within the window, so read `window=all` for all history.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,
@@ -7856,6 +7956,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'category', in: 'query', description: 'Comma-separated source categories, e.g. forum,social,video.', schema: stringSchema },
       { name: 'provider', in: 'query', description: 'Only answers from this engine, e.g. gemini or openai.', schema: stringSchema },
       { name: 'queryClass', in: 'query', description: 'all (default), branded or non-brand, classified as the sources read does.', schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] } },
+      { name: 'query', in: 'query', description: 'Only answers to this query: its exact text, whatever the case. Refused when it matches no tracked query and no stored answer in the window.', schema: stringSchema },
       { name: 'newInLatest', in: 'query', description: 'true keeps only pages the latest sweep cited and no earlier sweep in scope did.', schema: { type: 'string', enum: ['true', 'false'] } },
       { name: 'sort', in: 'query', description: 'answers (default): most citing answers first. newest: most recent first citation first.', schema: { type: 'string', enum: ['answers', 'newest'] } },
       { name: 'limit', in: 'query', description: 'Pages per response, 1 to 1000 (default 100).', schema: stringSchema },
@@ -7865,6 +7966,121 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Cited pages returned.', 'CitationUrlsResponse'),
       400: errorResponse('Invalid query parameters.'),
       404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/citations/social',
+    summary: 'Cited social posts, one row per thread, video or post, with who owns each',
+    description:
+      'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and the other platforms in the shared platform list), one row per link across the sweeps in scope. The run selection, capture rules and counts match the cited pages read (`/citations/urls`). A YouTube video is one row however it was linked (watch page, youtu.be, Shorts, embed). Each row carries its platform and kind, a title (`titleSource` says where it came from), the community (a subreddit) or account (a channel or handle), and `owner`: `own`, `competitor` (with `ownerCompetitor`), `other` (the link names its community or account and no source owner covers it) or `unknown` (nothing on record says whose it is). Owners come from the project\'s source owners (`/source-owners`). A YouTube video\'s channel is in no stored answer, so it reads `unknown` until the lookup (`POST /citations/social/lookup`) stores it; `lookupPending` counts those videos, `lookupUnavailable` the videos the lookup found no public record for, and `ownerUnknown` every unplaced row, all before the `owner` filter. `competitorsWithoutSourceOwner` lists the tracked competitors with no source owner in force: an `owner=competitor` read cannot include their posts until one is set. `staleSourceOwners` counts source owners left out because their competitor is no longer tracked. `byPlatform`, `byOwner` and `groups` roll the matching rows up against `answerTotal`, counting an answer once per entry, so their `answers` can add up to more than `answersCitingSocial`. `query` reads one query by its exact text: every count is then that query\'s own, and a text that matches no query is refused. A `t.co` or `lnkd.in` short link redirects to another site, so it is a cited page and never a post here.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'window', in: 'query', description: 'Sweeps in scope: 7d, 30d, 90d or all (default).', schema: { type: 'string', enum: ['7d', '30d', '90d', 'all'] } },
+      { name: 'platform', in: 'query', description: 'Comma-separated platforms, e.g. youtube,reddit.', schema: stringSchema },
+      { name: 'owner', in: 'query', description: 'Comma-separated owners: own, competitor, other, unknown.', schema: stringSchema },
+      { name: 'competitor', in: 'query', description: 'Only rows owned by this tracked competitor\'s domain. Implies owner=competitor.', schema: stringSchema },
+      { name: 'provider', in: 'query', description: 'Only answers from this engine, e.g. gemini or openai.', schema: stringSchema },
+      { name: 'queryClass', in: 'query', description: 'all (default), branded or non-brand, classified as the sources read does.', schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] } },
+      { name: 'query', in: 'query', description: 'Only answers to this query: its exact text, whatever the case. Refused when it matches no tracked query and no stored answer in the window.', schema: stringSchema },
+      { name: 'newInLatest', in: 'query', description: 'true keeps only rows the latest sweep cited and no earlier sweep in scope did.', schema: { type: 'string', enum: ['true', 'false'] } },
+      { name: 'sort', in: 'query', description: 'answers (default): most citing answers first. newest: most recent first citation first.', schema: { type: 'string', enum: ['answers', 'newest'] } },
+      { name: 'limit', in: 'query', description: 'Rows per response, 1 to 1000 (default 100).', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous response\'s nextCursor; repeat the same filters.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Cited social posts returned.', 'CitedSocialResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/citations/social/lookup',
+    summary: 'Look up the title and channel of cited YouTube videos',
+    description:
+      'Stores the title and channel of cited YouTube videos that have no record yet, so the cited social read can say who owns them. Makes one request per video to YouTube\'s public oEmbed endpoint (no key), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding turned off) is stored as unavailable and not asked again unless `retryUnavailable` is true: those videos then follow the ones with no record, least recently asked first, and `retried` counts them. A failed request stores nothing and the video is asked again next time. The same holds for a 401 or 403 that refuses the request itself (any body other than the bare status text YouTube sends for one video), because it says nothing about the video. A call stops early once every request in a group of four fails or after a minute, so `attempted` can be below `limit`. Returns the counts, `storedUnavailable` (videos stored as unavailable before the call) and how many videos remain without a record.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: false,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            properties: {
+              limit: { type: 'integer', minimum: 1, maximum: 200 },
+              retryUnavailable: { type: 'boolean', description: 'Also ask again about videos stored as unavailable, after the videos with no record.' },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Lookup finished.', 'CitedSocialLookupResponse'),
+      400: errorResponse('Invalid request body.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'List the project\'s source owners',
+    description:
+      'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a `pattern` (a lowercase link on a social platform with no scheme, such as `youtube.com/@northwind` or `reddit.com/r/northwind`) assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. A pattern for one video keeps the case of its id (`youtube.com/watch?v=<id>`), because two ids can differ only by case. The cited social read uses them to set each row\'s `owner`. `stale` is true for a competitor\'s source owner whose competitor the project no longer tracks: it stays on record, decides nothing, and applies again once the competitor is tracked again.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Source owners returned.', 'SourceOwnersResponse'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'Set who owns a cited social channel, community, profile or post',
+    description:
+      'Assigns one pattern to the project\'s own brand (`owner: own`) or to a tracked competitor (`owner: competitor` with `competitor`, the competitor\'s domain). The pattern may be pasted as a link: the scheme, `www.`, tracking parameters and a trailing slash are dropped. Idempotent: setting the same pattern again replaces its owner. Only links on a social platform are accepted (a site\'s own domain already belongs to the project or to a competitor), and a whole platform (`youtube.com`) is refused: name the channel, community or profile. Reads apply the change at once; no stored answer is rewritten.',
+    tags: ['intelligence'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['pattern', 'owner'],
+            properties: {
+              pattern: stringSchema,
+              owner: { type: 'string', enum: ['own', 'competitor'] },
+              competitor: stringSchema,
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Source owner saved.', 'SourceOwnerDto'),
+      400: errorResponse('Invalid request body.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/source-owners',
+    summary: 'Remove a source owner',
+    description:
+      'Removes the source owner for one pattern. Rows it covered read as `other` or `unknown` again, or take the owner of a shorter pattern that still covers them. 404 when the project has no source owner for that pattern.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'pattern', in: 'query', required: true, description: 'The pattern to remove, as listed or as a link.', schema: stringSchema },
+    ],
+    responses: {
+      204: { description: 'Source owner removed.' },
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project or source owner not found.'),
     },
   },
 
@@ -8103,7 +8319,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/search',
     summary: 'Full-text search across project evidence',
     description:
-      'SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Defaults to `snapshot,insight` when `kinds` is omitted for compatibility with existing clients; pass `kinds=all` or a comma-separated list to include `research`, `social`, and `review`. Supports Custom-portfolio scoping via `targetKey`, `marketKey`, `provider`, and `queryClass`.',
+      'SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Defaults to `snapshot,insight` when `kinds` is omitted for compatibility with existing clients; pass `kinds=all` or a comma-separated list to include `research`, `social`, and `review`. Supports Custom-portfolio scoping via `targetKey`, `marketKey`, `provider`, and `queryClass`. Answers from probe runs are returned too, each with `probe: true`: no tracked figure counts a probe, so leave those hits out before counting answers.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,

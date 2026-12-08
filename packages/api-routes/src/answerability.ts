@@ -119,7 +119,7 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
     label: 'AI answers (mentions and citations)',
     unit: AnswerabilityUnits.check,
     answers: 'Whether the AI engines this project checks name the brand in their answers (mentions) or link its site as a source (citations), which competitors and pages they name or cite, and how each changed between checks.',
-    readWith: ['canonry_project_overview', 'canonry_visibility_stats', 'canonry_competitor_landscape', 'canonry_citation_urls'],
+    readWith: ['canonry_project_overview', 'canonry_visibility_stats', 'canonry_competitor_landscape', 'canonry_citation_urls', 'canonry_citation_social'],
     caveats: ['Only the tracked queries were asked. An engine\'s answer to any other query was never measured.'],
   },
   sentiment: {

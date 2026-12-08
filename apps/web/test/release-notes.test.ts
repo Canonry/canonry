@@ -156,9 +156,9 @@ it('excludes future, malformed or inapplicable release highlights', () => {
 
 it('tells every reader about the source mix and shows the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
-  for (const build of ['7.141.0', '8.0.0-rc.1']) {
+  for (const build of ['7.145.0', '8.0.0-rc.1']) {
     const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
-    expect(reader?.version).toBe('7.141.0')
+    expect(reader?.version).toBe('7.145.0')
     expect(reader?.highlights).toHaveLength(1)
     expect(reader?.highlights[0]).toMatchObject({
       title: 'Source mix by category',
@@ -166,7 +166,7 @@ it('tells every reader about the source mix and shows the command only on a self
     })
     expect(reader?.highlights[0]?.command).toBeUndefined()
   }
-  expect(availableReleaseNotes('7.141.0', operator)[0]?.highlights[0]?.command)
+  expect(availableReleaseNotes('7.145.0', operator)[0]?.highlights[0]?.command)
     .toBe('canonry sources <project> --last-sweeps 4 --by-provider')
 })
 
@@ -183,4 +183,32 @@ it('shows saved Webflow evidence to readers and limits publishing and CLI guidan
   expect(writer?.command).toBeUndefined()
   expect(availableReleaseNotes('7.140.0', operator)[0]?.highlights[0]?.command)
     .toBe('canonry webflow seo-context <project> --stored-only')
+})
+
+it('shows cited social posts to every reader and keeps owner marking and the CLI command for the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.141.0', '7.142.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.141.0')
+    expect(reader?.highlights[0]?.text).toContain('social posts AI answers cite')
+    expect(JSON.stringify(reader)).not.toMatch(/Mark a channel|canonry citations/i)
+  }
+  const writer = availableReleaseNotes('7.141.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('yours or a competitor'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.141.0', operator)[0]?.highlights[0]?.command).toBe('canonry citations social <project>')
+})
+
+it('shows results by topic to every reader and keeps topic editing and the CLI command for the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.142.0', '7.145.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.142.0')
+    expect(reader?.highlights[0]?.text).toContain('By topic table on AI Visibility')
+    expect(JSON.stringify(reader)).not.toMatch(/Make topics|canonry visibility-stats/i)
+  }
+  const writer = availableReleaseNotes('7.142.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('move queries between them on the Queries tab'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.142.0', operator)[0]?.highlights[0]?.command).toBe('canonry visibility-stats <project> --by topic')
 })

@@ -1,4 +1,5 @@
 import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
+import { queryTopicDescriptionSchema, queryTopicNameSchema, queryTopicSortOrderSchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
@@ -101,6 +102,12 @@ import {
   TRAFFIC_EVENT_KIND_FILTER_HINT,
   parseCitationUrlCategories,
   CITATION_URL_CATEGORY_HINT,
+  parseCitedSocialPlatforms,
+  parseCitedSocialOwners,
+  CITED_SOCIAL_PLATFORM_HINT,
+  CITED_SOCIAL_OWNER_HINT,
+  citedSocialLookupRequestSchema,
+  sourceOwnerSetRequestSchema,
   parseTrafficEventGroupBy,
   TRAFFIC_EVENT_GROUP_BY_HINT,
   trafficSeriesGranularitySchema,
@@ -1018,6 +1025,25 @@ const keywordGenerateInputSchema = z.object({
 const competitorsInputSchema = z.object({
   project: projectNameSchema,
   request: competitorBatchRequestSchema,
+})
+const topicRefSchema = z.string().min(1).describe('The topic\'s id, or its name (case and spacing ignored).')
+const topicsCreateInputSchema = z.object({
+  project: projectNameSchema,
+  name: queryTopicNameSchema.describe('Topic name, unique per project (case and spacing ignored). "Unassigned" is reserved.'),
+  description: queryTopicDescriptionSchema.optional().describe('Optional description.'),
+})
+const topicsUpdateInputSchema = z.object({
+  project: projectNameSchema,
+  topic: topicRefSchema,
+  name: queryTopicNameSchema.optional().describe('New name.'),
+  description: queryTopicDescriptionSchema.nullable().optional().describe('New description; null or blank clears it.'),
+  sortOrder: queryTopicSortOrderSchema.optional().describe('Position in topic lists (ascending, 0 to 1000000; ties sort by name).'),
+})
+const topicsDeleteInputSchema = z.object({ project: projectNameSchema, topic: topicRefSchema })
+const topicsAssignInputSchema = z.object({
+  project: projectNameSchema,
+  topic: topicRefSchema.nullable().describe('The topic to put the queries in (id or name), or null to return them to Unassigned.'),
+  queries: z.array(z.string().min(1)).min(1).describe('Tracked queries, matched by text (case and surrounding whitespace ignored).'),
 })
 const competitorsAddInputSchema = z.object({
   project: projectNameSchema,
@@ -1948,10 +1974,11 @@ const rawCanonryMcpTools = [
       project: projectNameSchema,
       window: analyticsWindowSchema.optional().describe('Time range: 7d, 30d, 90d, or all (default all).'),
       queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand answers only, classified from the query text by the project\'s brand names; all (the default) pools both. Mention share is always non-brand.'),
+      topic: z.string().min(1).optional().describe('Narrow every rate, bucket and change to one topic\'s current queries: its name or id, or "Unassigned". Combines with queryClass. Simple projects only.'),
     }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/analytics/metrics'],
-    handler: (client, input) => client.getAnalyticsMetrics(input.project, input.window, input.queryClass),
+    handler: (client, input) => client.getAnalyticsMetrics(input.project, input.window, input.queryClass, input.topic),
   }),
   defineTool({
     name: 'canonry_analytics_sources',
@@ -2027,7 +2054,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_search',
     title: 'Search project (composite)',
-    description: 'Full-text search (SQLite FTS5, BM25-ranked) across project evidence: query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Supports multi-word queries, stemming, diacritics, and "quoted phrases". Pass optional `kinds` to narrow hit types, or `targetKey`, `marketKey`, `provider`, and `queryClass` for Custom-portfolio scoping. Returns ranked hits with snippets — use it instead of paginating when you need to find a competitor mention, topic, review theme, or URL. A snapshot or research hit\'s `citationState: not-measured` means its engine returns no sources.',
+    description: 'Full-text search (SQLite FTS5, BM25-ranked) across project evidence: query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Supports multi-word queries, stemming, diacritics, and "quoted phrases". Pass optional `kinds` to narrow hit types, or `targetKey`, `marketKey`, `provider`, and `queryClass` for Custom-portfolio scoping. Returns ranked hits with snippets. Use it instead of paginating when you need to find a competitor mention, topic, review theme, or URL. A snapshot or research hit\'s `citationState: not-measured` means its engine returns no sources. A snapshot hit with `probe: true` is an answer from a probe run: no tracked figure counts it, so leave those hits out before counting answers.',
     access: 'read',
     tier: 'core',
     inputSchema: z.object({
@@ -2206,7 +2233,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_run_completeness',
     title: 'Get run completeness',
-    description: 'Is a plan run complete? Expected, executed and missing answers (measurement slots, one per query per engine) for the run, missing answers per engine (missingByProvider), whether canonry_run_fill would be admitted now and why not, and the latest fill. Pass run.displayedRunId from canonry_measurement_data_quality, or measurement.displayedRunId from canonry_measurement_overview. Quote expected, executed and missing. A planless run (planned false) has no expected answers, so its zero counts are not a completeness check; readable false means the counts are unknown, not zero.',
+    description: 'Is a plan run complete? Expected, executed and missing answers (measurement slots, one per query per engine) for the run, missing answers per engine (missingByProvider), whether canonry_run_fill would be admitted now and why not, and the latest fill. Pass run.displayedRunId from canonry_measurement_data_quality, or measurement.displayedRunId from canonry_measurement_overview. Quote expected, executed and missing. A planless run (planned false) has no expected answers, so its zero counts are not a completeness check; readable false means the counts are unknown, not zero. For any run, planned or not, capture.byProvider counts the stored answers per engine by the capture status of their cited pages: complete, partial, failed, unsupported, and notRecorded (stored before capture status existed, so unknown, never complete).',
     access: 'read',
     tier: 'monitoring',
     inputSchema: runGetInputSchema,
@@ -2323,7 +2350,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_citation_urls',
     title: 'List cited pages',
-    description: 'Every page the stored answers cite, one row per page across the sweeps in scope: answers citing it, how many mention the brand (answersMentionUnchecked were never checked, never "not mentioned"), engines, queries, first and last sweep, and newInLatest. Answers stored before page capture are left out and counted in answersPagesNotCaptured. Use category "forum,social,video" for discussion threads and posts, domain for one site, and newInLatest=true for pages the latest sweep cited for the first time. "First" is within the window, so pass window "all" for all history. Links are compared one way (https, no www, no utm parameters, a Reddit thread by its id). Page with nextCursor.',
+    description: 'Every page the stored answers cite, one row per page across the sweeps in scope: answers citing it, how many mention the brand (answersMentionUnchecked were never checked, never "not mentioned"), engines, queries, first and last sweep, and newInLatest. Answers stored before page capture are left out and counted in answersPagesNotCaptured. Use category "forum,social,video" for discussion threads and posts, domain for one site, query for one query (answerTotal is then that query\'s own answers), and newInLatest=true for pages the latest sweep cited for the first time. "First" is within the window, so pass window "all" for all history. Links are compared one way (https, no www, no utm parameters, a Reddit thread by its id). Page with nextCursor.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: z.object({
@@ -2336,6 +2363,7 @@ const rawCanonryMcpTools = [
         .describe('Comma-separated source categories, e.g. "forum,social,video" for threads and posts people can reply to.'),
       provider: z.string().min(1).optional().describe('Only answers from this engine id, e.g. "gemini" or "openai".'),
       queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand queries only, classified as the sources read does. Defaults to all, which pools both classes.'),
+      query: z.string().trim().min(1).optional().describe('Only answers to this query: its exact text, whatever the case (canonry_queries_list shows it). Every count is then that query\'s own. Refused when it matches no tracked query and no stored answer in the window.'),
       newInLatest: z.boolean().optional().describe('Only pages the latest sweep cited and no earlier sweep in scope did.'),
       sort: z.enum(['answers', 'newest']).optional().describe('answers (default): most citing answers first. newest: most recent first citation first.'),
       limit: z.number().int().min(1).max(1000).optional().describe('Pages per response, default 100.'),
@@ -2349,10 +2377,99 @@ const rawCanonryMcpTools = [
     },
   }),
   defineTool({
+    name: 'canonry_citation_social',
+    title: 'List cited social posts and their owners',
+    description: 'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and more), one row per thread, video or post across the sweeps in scope, counted as canonry_citation_urls counts pages. A YouTube video is one row however it was linked. Each row has a title (titleSource says where it came from), its community (subreddit) or account (channel or handle), and owner: own, competitor (ownerCompetitor names the domain), other (the link names its community or account and no source owner covers it) or unknown (nothing on record says whose it is, so it may still be the project\'s own). Use owner "own" for the project\'s own cited videos and posts, and owner "competitor" or competitor "<domain>" for a competitor\'s, each with the queries behind it. Owners come from canonry_source_owners_list; set them with canonry_source_owner_set. A YouTube video reads unknown until canonry_citation_social_lookup stores its channel: lookupPending counts those, lookupUnavailable the videos the lookup found no public record for, and ownerUnknown every unplaced row, all before the owner filter, so check them before reading an owner filter as complete. competitorsWithoutSourceOwner lists the tracked competitors with no source owner in force: an owner "competitor" read cannot include their posts, so never read its silence as "that competitor is not cited". staleSourceOwners counts source owners left out because their competitor is no longer tracked. byPlatform, byOwner and groups count an answer once per entry against answerTotal, so their answers can add up to more than answersCitingSocial. query reads one query: every count, answerTotal included, is then that query\'s own. A t.co or lnkd.in short link redirects to another site and is never a post here. Page with nextCursor.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      window: z.enum(['7d', '30d', '90d', 'all']).optional().describe('Sweeps in scope. Defaults to all.'),
+      platform: z.string()
+        .refine((value) => parseCitedSocialPlatforms(value) !== null, { message: `platform must be ${CITED_SOCIAL_PLATFORM_HINT}` })
+        .optional()
+        .describe('Comma-separated platforms, e.g. "youtube,reddit".'),
+      owner: z.string()
+        .refine((value) => parseCitedSocialOwners(value) !== null, { message: `owner must be ${CITED_SOCIAL_OWNER_HINT}` })
+        .optional()
+        .describe('Comma-separated owners: own, competitor, other, unknown.'),
+      competitor: z.string().min(1).optional().describe('Only rows owned by this tracked competitor\'s domain. Implies owner "competitor".'),
+      provider: z.string().min(1).optional().describe('Only answers from this engine id, e.g. "gemini" or "openai".'),
+      queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand queries only, classified as the sources read does. Defaults to all, which pools both classes.'),
+      query: z.string().trim().min(1).optional().describe('Only answers to this query: its exact text, whatever the case (canonry_queries_list shows it). Every count is then that query\'s own. Refused when it matches no tracked query and no stored answer in the window.'),
+      newInLatest: z.boolean().optional().describe('Only rows the latest sweep cited and no earlier sweep in scope did.'),
+      sort: z.enum(['answers', 'newest']).optional().describe('answers (default): most citing answers first. newest: most recent first citation first.'),
+      limit: z.number().int().min(1).max(1000).optional().describe('Rows per response, default 100.'),
+      cursor: z.string().min(1).optional().describe('nextCursor from the previous response; repeat the same filters.'),
+    }),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/citations/social'],
+    handler: (client, input) => {
+      const { project, ...query } = input
+      return client.getCitedSocial(project, query)
+    },
+  }),
+  defineTool({
+    name: 'canonry_citation_social_lookup',
+    title: 'Look up cited YouTube videos',
+    description: 'Store the title and channel of cited YouTube videos that have no record yet, so canonry_citation_social can say who owns them. Live: one request per video to YouTube\'s public oEmbed endpoint (no key, no provider spend), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding off) is stored as unavailable and not asked again, unless retryUnavailable is true: those videos then follow the ones with no record, least recently asked first. A failed request stores nothing and the video is asked again next call. The same holds when YouTube refuses the request for a reason that is not about the video. A call stops early once every request in a group of four fails or after a minute, so attempted can be below limit. Returns pending, storedUnavailable, attempted, retried, found, unavailable, failed and remaining; call again while remaining is above zero, but when a call ends with failed above zero and nothing found or unavailable, YouTube is limiting or refusing requests, or is out of reach: wait before calling again. Touches no stored answer.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      limit: citedSocialLookupRequestSchema.shape.limit.describe('Videos to look up in this call, most cited first. Default 50.'),
+      retryUnavailable: citedSocialLookupRequestSchema.shape.retryUnavailable.describe('Also ask again about videos stored as unavailable, after the videos with no record. Use it when storedUnavailable or lookupUnavailable is above zero and those records may be out of date.'),
+    }),
+    annotations: writeAnnotations({ idempotentHint: true }),
+    openApiOperations: ['POST /api/v1/projects/{name}/citations/social/lookup'],
+    handler: (client, input) => client.lookupCitedSocial(input.project, {
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.retryUnavailable === undefined ? {} : { retryUnavailable: input.retryUnavailable }),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_source_owners_list',
+    title: 'List source owners',
+    description: 'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a pattern (a lowercase link on a social platform with no scheme, e.g. "youtube.com/@northwind" or "reddit.com/r/northwind") assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. A pattern for one video keeps the case of its id. stale is true for a competitor\'s entry whose competitor the project no longer tracks: it stays on record and decides nothing until that competitor is tracked again. canonry_citation_social uses the others to set each row\'s owner. Stored configuration only.',
+    access: 'read',
+    tier: 'monitoring',
+    inputSchema: projectInputSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/source-owners'],
+    handler: (client, input) => client.listSourceOwners(input.project),
+  }),
+  defineTool({
+    name: 'canonry_source_owner_set',
+    title: 'Set a source owner',
+    description: 'Assign one social channel, community, profile or post to the project\'s own brand (owner "own") or to a tracked competitor (owner "competitor" with competitor, that competitor\'s domain; add the competitor first if it is not tracked). pattern is a link on a social platform and may be pasted whole: "youtube.com/@handle", "reddit.com/r/name", "linkedin.com/company/slug", "x.com/handle", or one video or thread link. A link on any other site is refused (a site\'s own domain already belongs to the project or to a competitor), and so is a whole platform ("youtube.com"). Idempotent: the same pattern again replaces its owner. Reads apply it at once and no stored answer changes; verify with canonry_citation_social. Confirm the account really belongs to that brand before setting it.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: sourceOwnerSetRequestSchema.extend({ project: projectNameSchema }),
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/source-owners'],
+    handler: (client, input) => client.setSourceOwner(input.project, {
+      pattern: input.pattern, owner: input.owner, ...(input.competitor !== undefined ? { competitor: input.competitor } : {}),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_source_owner_remove',
+    title: 'Remove a source owner',
+    description: 'Remove the source owner for one pattern (as listed by canonry_source_owners_list, or as a link). Rows it covered read as other or unknown again, or take the owner of a shorter pattern that still covers them. A pattern with no source owner returns NOT_FOUND. No stored answer changes.',
+    access: 'write',
+    tier: 'monitoring',
+    inputSchema: z.object({ project: projectNameSchema, pattern: sourceOwnerSetRequestSchema.shape.pattern }),
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/source-owners'],
+    handler: async (client, input) => {
+      await client.removeSourceOwner(input.project, input.pattern)
+      return { pattern: input.pattern, removed: true }
+    },
+  }),
+  defineTool({
     name: 'canonry_visibility_stats',
     title: 'Get aggregated mention/citation stats',
     description:
-      'Per-query mention (answer-text) and citation (source-list) counts WITH a sample size, pooled across many answer-visibility runs (probe-excluded) — the data to compute a confidence-aware (Wilson) proportion or detect drift without fetching every run. Tri-state aware: `checked` (the n for the mention proportion) counts only snapshots where answerMentioned was recorded; `null` ("not checked") is excluded, never counted as not-mentioned. Returns per-query `total`/`checked`/`mentioned`/`cited` + derived `mentionRate` (mentioned/checked) and `citedRate` (cited over the answers whose sources were checked: `total` minus `citationNotMeasured`, the answers of an engine that returns no sources; null when none), `firstObserved`/`lastObserved`, and pooled `totals`. Window with `since`/`until` (ISO), `lastRuns`, or `month=YYYY-MM` (mutually exclusive); with none set, EVERY completed/partial run is pooled (`window.runCount` says how many) — pass `lastRuns` for a recent sample. Set `groupBy=provider` for a per-provider breakdown whose counts sum to the pooled counts (`groupBy` is omitted from the response otherwise). Set `shareOfVoice=true` for brand-mention share with explicit basis, availability, and reason. Tracked competitors are exclusive when configured; otherwise 3 stored direct competitors must each have 3 answer mentions. Raw names and platforms are excluded. Advanced portfolios use frozen assignments across all markets; Simple sites use the same attributed snapshot set — scoped to NON-BRAND queries by default, because a branded query names the project (it is mentioned on nearly all of them and a competitor cannot be), so a pooled figure reports brand recall as category placement. Pass `queryClass="branded"` for the recall figure; the response echoes which class it served.',
+      'Per-query mention (answer-text) and citation (source-list) counts WITH a sample size, pooled across many answer-visibility runs (probe-excluded) — the data to compute a confidence-aware (Wilson) proportion or detect drift without fetching every run. Tri-state aware: `checked` (the n for the mention proportion) counts only snapshots where answerMentioned was recorded; `null` ("not checked") is excluded, never counted as not-mentioned. Returns per-query `total`/`checked`/`mentioned`/`cited` + derived `mentionRate` (mentioned/checked) and `citedRate` (cited over the answers whose sources were checked: `total` minus `citationNotMeasured`, the answers of an engine that returns no sources; null when none), `firstObserved`/`lastObserved`, and pooled `totals`. Window with `since`/`until` (ISO), `lastRuns`, or `month=YYYY-MM` (mutually exclusive); with none set, EVERY completed/partial run is pooled (`window.runCount` says how many) — pass `lastRuns` for a recent sample. Set `groupBy=provider` for a per-provider breakdown whose counts sum to the pooled counts (`groupBy` is omitted from the response otherwise). Set `shareOfVoice=true` for brand-mention share with explicit basis, availability, and reason. Tracked competitors are exclusive when configured; otherwise 3 stored direct competitors must each have 3 answer mentions. Raw names and platforms are excluded. Advanced portfolios use frozen assignments across all markets; Simple sites use the same attributed snapshot set — scoped to NON-BRAND queries by default, because a branded query names the project (it is mentioned on nearly all of them and a competitor cannot be), so a pooled figure reports brand recall as category placement. Pass `queryClass="branded"` for the recall figure; the response echoes which class it served. Set `groupBy=topic` for `byTopic`: one row per query topic plus an Unassigned row, read through CURRENT membership (`membership: "current"`, so a topic\'s history is how the queries in it now performed), in ONE query class (`queryClass`, non-brand by default; `pooled` only when the project has no usable brand name), each row with `queryCount`, answers (`total`), mention (`mentioned` of `checked`) and citation (`cited` of `citationMeasured`) as separate signals, and per-engine `providers`; the rows sum to `byQueryClass` for that class. With `shareOfVoice=true` as well, each row carries its own `shareOfVoice`, counted against the whole read\'s competitors (tracked, or else the observed ones the whole read selected), so the rows\' mention counts sum to it and `topic` reads the same figures as that row. Every share of voice carries `projectRank` and each competitor\'s `share` and `rank` (equal mentions share a rank). `topic` (a topic name or id, or "Unassigned") narrows every figure to that topic\'s current queries; for a topic\'s trend use `canonry_analytics_metrics` with `topic`. Topics are for Simple projects only.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: z.object({
@@ -2361,9 +2478,10 @@ const rawCanonryMcpTools = [
       until: z.string().optional().describe('Inclusive upper bound on run createdAt (ISO 8601). A date-only value (YYYY-MM-DD) covers the whole UTC day (through 23:59:59.999). Mutually exclusive with lastRuns/month.'),
       lastRuns: z.number().int().positive().optional().describe('Aggregate only the most recent N answer-visibility runs. Mutually exclusive with since/until/month.'),
       month: z.string().optional().describe('Aggregate one calendar month (YYYY-MM), expanded to that month\'s inclusive UTC bounds. Mutually exclusive with since/until/lastRuns.'),
-      groupBy: z.enum(['provider']).optional().describe('Set to "provider" for a per-provider breakdown.'),
+      groupBy: z.enum(['provider', 'topic']).optional().describe('"provider" for a per-provider breakdown; "topic" for byTopic, one row per query topic with per-engine counts.'),
       shareOfVoice: z.boolean().optional().describe('Include brand-mention share with tracked/observed basis and availability across the same window (non-brand queries unless queryClass says otherwise).'),
-      queryClass: z.enum(['branded', 'non-brand']).optional().describe('Query class for shareOfVoice. Defaults to non-brand. There is no "all": branded and non-brand never share a denominator. It does not filter the counts: `totals` pools both classes, and `byQueryClass` (plus `queryClass` on each query) carries the split.'),
+      queryClass: z.enum(['branded', 'non-brand']).optional().describe('Query class for shareOfVoice and byTopic. Defaults to non-brand. There is no "all": branded and non-brand never share a denominator. It does not filter the per-query counts: `totals` pools both classes, and `byQueryClass` (plus `queryClass` on each query) carries the split.'),
+      topic: z.string().min(1).optional().describe('Narrow every figure to one topic\'s current queries: its name or id, or "Unassigned".'),
     }),
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/visibility-stats'],
@@ -2376,6 +2494,7 @@ const rawCanonryMcpTools = [
         month: input.month,
         shareOfVoice: input.shareOfVoice,
         queryClass: input.queryClass,
+        topic: input.topic,
       }),
   }),
   defineTool({
@@ -2518,6 +2637,17 @@ const rawCanonryMcpTools = [
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/keywords'],
     handler: (client, input) => client.listKeywords(input.project),
+  }),
+  defineTool({
+    name: 'canonry_topics_list',
+    title: 'List query topics',
+    description: 'List a project\'s query topics (operator-chosen groups of tracked queries) in display order, each with the tracked queries in it now, plus the tracked queries with no topic (`unassigned`). A query belongs to at most one topic, and topics are manual: nothing assigns one automatically. For mention and citation rates per topic, call canonry_visibility_stats with groupBy "topic". Also lists on an Advanced portfolio (topics kept from before its plan was published, which canonry_topics_delete can clear); creating, updating, assigning and by-topic reads are Simple projects only.',
+    access: 'read',
+    tier: 'setup',
+    inputSchema: projectInputSchema,
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/topics'],
+    handler: (client, input) => client.listQueryTopics(input.project),
   }),
   defineTool({
     name: 'canonry_competitors_list',
@@ -4689,6 +4819,54 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['DELETE /api/v1/projects/{name}/competitors'],
     handler: (client, input) => client.deleteCompetitors(input.project, uniqueStrings(input.request.competitors)),
+  }),
+  defineTool({
+    name: 'canonry_topics_create',
+    title: 'Create a query topic',
+    description: 'Create one query topic (an operator-chosen group of tracked queries), placed after the existing ones. It starts empty: put queries in it with canonry_topics_assign. Names are unique per project (case and spacing ignored); "Unassigned" is reserved. Simple projects only (refused on a published Advanced plan).',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsCreateInputSchema,
+    annotations: writeAnnotations({ idempotentHint: false, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/topics'],
+    handler: (client, input) => client.createQueryTopic(input.project, { name: input.name, ...(input.description !== undefined ? { description: input.description } : {}) }),
+  }),
+  defineTool({
+    name: 'canonry_topics_update',
+    title: 'Update a query topic',
+    description: 'Rename, describe or reorder one query topic. Its queries and their history are untouched; an unchanged topic writes nothing. Simple projects only.',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsUpdateInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['PATCH /api/v1/projects/{name}/topics/{topic}'],
+    handler: (client, input) => client.updateQueryTopic(input.project, input.topic, {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+    }),
+  }),
+  defineTool({
+    name: 'canonry_topics_delete',
+    title: 'Delete a query topic',
+    description: 'Delete one query topic. Its queries return to Unassigned; no query, answer or history is deleted. Returns the queries it held.',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsDeleteInputSchema,
+    annotations: writeAnnotations({ idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+    openApiOperations: ['DELETE /api/v1/projects/{name}/topics/{topic}'],
+    handler: (client, input) => client.deleteQueryTopic(input.project, input.topic),
+  }),
+  defineTool({
+    name: 'canonry_topics_assign',
+    title: 'Set the topic of tracked queries',
+    description: 'Put tracked queries into one topic, or back to Unassigned with topic null. A query already in another topic moves, since a query belongs to at most one. Queries are matched by text (case and surrounding whitespace ignored); an untracked query is refused, so add it first. Idempotent: queries already where the request puts them come back in `unchanged`. Never changes a query or its history. Simple projects only.',
+    access: 'write',
+    tier: 'setup',
+    inputSchema: topicsAssignInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['PUT /api/v1/projects/{name}/topic-assignments'],
+    handler: (client, input) => client.setQueryTopicAssignments(input.project, input.topic, uniqueStrings(input.queries)),
   }),
   defineTool({
     name: 'canonry_schedule_set',

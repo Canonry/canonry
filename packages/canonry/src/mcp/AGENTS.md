@@ -131,6 +131,16 @@ uses the saved Settings key. Cloud Run reuses a credential bound to the exact
 target or returns the dashboard form for private setup. Keep help filtered
 to the caller's catalog and keep account credentials out of agent prompts.
 
+The `citations` help workflow routes a question about what stored answers cite
+(pages, videos, threads, posts and whose they are) to `canonry_citation_social`,
+`canonry_citation_urls` and the source-owner reads in the `monitoring` toolkit.
+Help takes the first workflow with a matching keyword, so its place is its
+priority: after `status` and `diagnose`, which keep their keywords, and before
+`measurement`, `integrations` and `reports`, so a cited-source question that
+also says "queries" or "report" still lands here. The singular "citation" and
+platform names such as YouTube and Reddit are left out of its keywords on
+purpose: a rate question and a traffic question keep their own routes.
+
 `canonry_gsc_sync` mirrors `google sync --wait`: `POST /google/gsc/sync` only queues the run, so the tool polls `GET /runs/{id}` for up to 10 minutes and returns the finished run, whose `syncSummary` (type `gsc`, written by `executeGscSync` on completion) says what was stored. A failed or unfinished run is the CLI's `GOOGLE_SYNC_FAILED` / `GOOGLE_SYNC_TIMEOUT`. Like the GA4 and Bing syncs, it is a write that built-in Aero keeps.
 
 `canonry dashboard reset-password` has no MCP tool and no API route to classify. It edits the local `config.yaml` and exists for an operator who cannot sign in; reopening first-run setup is a root action on the host. Do not add a tool or a route for it: agents tell the operator to run the CLI.

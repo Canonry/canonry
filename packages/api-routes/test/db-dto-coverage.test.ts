@@ -33,6 +33,7 @@ import {
   researchRunQuerySchema,
   researchRunSummarySchema,
   seoProfileSchema,
+  sourceOwnerDtoSchema,
   seoRunSchema,
   seoTaskSchema,
   ga4AiReferralDtoSchema,
@@ -60,6 +61,7 @@ import {
   providerBatchSummaryDtoSchema,
   providerConnectionLastTestDtoSchema,
   queryDtoSchema,
+  queryTopicDtoSchema,
   querySnapshotDtoSchema,
   recommendationExplanationDtoSchema,
   recommendationBriefDtoSchema,
@@ -293,6 +295,18 @@ const COVERAGE: Record<string, CoverageEntry> = {
       projectId: 'Implied by the route scope (/projects/:name/competitors).',
       provenance: 'Discovery provenance tag; internal bookkeeping.',
     },
+  },
+  queryTopics: {
+    kind: 'dto',
+    dto: queryTopicDtoSchema,
+    internal: {
+      projectId: 'Implied by the route scope (/projects/:name/topics).',
+      nameKey: 'Uniqueness key derived from `name` (case and spacing ignored); `name` is the field readers use.',
+    },
+  },
+  queryTopicMembers: {
+    kind: 'internal-only',
+    reason: 'Which topic each query belongs to, keyed by normalized query text so a query removed and added again keeps its topic. Surfaced as each topic\'s `queries` (and the list\'s `unassigned`) on GET /projects/:name/topics, and as the rows of visibility-stats `byTopic`; a member whose query is not tracked now is dormant and shown nowhere.',
   },
   marketCompetitorNames: {
     kind: 'dto',
@@ -1341,6 +1355,17 @@ const COVERAGE: Record<string, CoverageEntry> = {
   webflowDraftCreateAttempts: {
     kind: 'internal-only',
     reason: 'Durable staged CMS create fences keyed by destination and hashed reference. Draft receipts expose only the verified Webflow item.',
+  },
+  sourceOwners: {
+    kind: 'dto',
+    dto: sourceOwnerDtoSchema,
+    internal: {
+      projectId: 'Resolved from the project in the route path.',
+    },
+  },
+  citedSourceDetails: {
+    kind: 'internal-only',
+    reason: 'Lookup store for cited links (a YouTube video\'s title and channel). /projects/:name/citations/social projects it into each row\'s title, account and owner.',
   },
   projectSearchDocs: {
     kind: 'internal-only',

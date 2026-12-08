@@ -42,6 +42,46 @@ describe('buildShareOfVoiceFrame', () => {
     })
     expect([none.reason, none.score]).toEqual(['no-mentions', null])
   })
+
+  it('counts a slice against the whole read\'s observed set, never re-applying the floor', () => {
+    // Harbor has 2 mentions in this slice, under the floor of 3; the whole read selected it.
+    const input = {
+      tracked: false, classSelected: true, projectMentions: 1, answeredResults: 4,
+      competitors: [{ domain: 'harbor.example', mentions: 2 }, { domain: 'summit.example', mentions: 3 }],
+    }
+    const slice = buildShareOfVoiceFrame({
+      ...input,
+      observedFrame: { basis: 'observed', domains: ['harbor.example', 'summit.example', 'lakeside.example'] },
+    })
+    expect(slice).toMatchObject({
+      basis: 'observed', availability: 'measured', reason: null, denominator: 6, competitorMentions: 5, score: 16.666667,
+      domains: ['harbor.example', 'summit.example', 'lakeside.example'],
+    })
+    expect(slice.comparison).toEqual([
+      { domain: 'harbor.example', mentions: 2 },
+      { domain: 'summit.example', mentions: 3 },
+      { domain: 'lakeside.example', mentions: 0 },
+    ])
+    // Selecting from the slice alone keeps 1 competitor and publishes nothing.
+    const alone = buildShareOfVoiceFrame(input)
+    expect([alone.reason, alone.domains, alone.competitorMentions]).toEqual(['insufficient-observed', ['summit.example'], 3])
+  })
+
+  it('keeps an inherited frame\'s own state, and pins ignore it', () => {
+    const base = { tracked: false, classSelected: true, projectMentions: 1, answeredResults: 2 }
+    const under = buildShareOfVoiceFrame({
+      ...base, competitors: [{ domain: 'summit.example', mentions: 5 }],
+      observedFrame: { basis: 'observed', domains: ['summit.example'] },
+    })
+    expect([under.basis, under.reason, under.score]).toEqual(['observed', 'insufficient-observed', null])
+    const none = buildShareOfVoiceFrame({ ...base, competitors: [], observedFrame: { basis: null, domains: [] } })
+    expect([none.basis, none.reason, none.comparison]).toEqual([null, 'no-competitors', []])
+    const pinned = buildShareOfVoiceFrame({
+      ...base, tracked: true, competitors: [{ domain: 'rival.example', mentions: 1 }],
+      observedFrame: { basis: 'observed', domains: ['other.example'] },
+    })
+    expect([pinned.basis, pinned.domains, pinned.score]).toEqual(['tracked', ['rival.example'], 50])
+  })
 })
 
 describe('buildCompetitorLandscapeHistory', () => {
@@ -389,4 +429,51 @@ describe('buildCompetitorLandscapeHistory', () => {
     expect(pooled.evidence.mentionCredits).toBe(scoped.evidence.mentionCredits)
   })
 
+  it('counts slices against the whole read\'s observed frame, so they sum to the whole', () => {
+    // Harbor: 2 answers in each slice, 4 in the whole. Summit and Lakeside: 3 each, one slice each.
+    const a = [
+      snapshot({ id: 'a1', answerText: 'Harbor Health and Summit Care both fit.' }),
+      snapshot({ id: 'a2', answerText: 'Summit Care fits.' }),
+      snapshot({ id: 'a3', answerText: 'Harbor Health and Summit Care, or Acme.', projectMentioned: true }),
+    ]
+    const b = [
+      snapshot({ id: 'b1', answerText: 'Harbor Health and Lakeside Medical both fit.' }),
+      snapshot({ id: 'b2', answerText: 'Lakeside Medical fits.' }),
+      snapshot({ id: 'b3', answerText: 'Harbor Health and Lakeside Medical.' }),
+    ]
+    const options = {
+      project: { domain: 'acme.example', label: 'Acme', domains: ['acme.example'] },
+      pinned: [],
+      shareOfVoiceEligible: true,
+      classifications: new Map([
+        ['harbor-health.example', 'direct-competitor'],
+        ['summit-care.example', 'direct-competitor'],
+        ['lakeside-medical.example', 'direct-competitor'],
+      ] as const),
+    }
+    const whole = buildCompetitorLandscapeHistory({ ...options, snapshots: [...a, ...b] })
+    expect([whole.basis, whole.reason, whole.evidence.mentionCredits]).toEqual(['observed', null, 11])
+    expect(whole.comparison).toEqual([
+      { domain: 'harbor-health.example', mentions: 4 },
+      { domain: 'summit-care.example', mentions: 3 },
+      { domain: 'lakeside-medical.example', mentions: 3 },
+    ])
+    const frame = { basis: 'observed' as const, domains: whole.comparison.map(row => row.domain) }
+    const [left, right] = [a, b].map(snapshots => buildCompetitorLandscapeHistory({ ...options, snapshots, observedFrame: frame }))
+    expect(left!.comparison).toEqual([
+      { domain: 'harbor-health.example', mentions: 2 },
+      { domain: 'summit-care.example', mentions: 3 },
+      { domain: 'lakeside-medical.example', mentions: 0 },
+    ])
+    expect(right!.comparison).toEqual([
+      { domain: 'harbor-health.example', mentions: 2 },
+      { domain: 'summit-care.example', mentions: 0 },
+      { domain: 'lakeside-medical.example', mentions: 3 },
+    ])
+    expect([left!.reason, left!.project.shareOfVoice, right!.reason, right!.project.shareOfVoice]).toEqual([null, 16.666667, null, 0])
+    expect(left!.evidence.mentionCredits + right!.evidence.mentionCredits).toBe(whole.evidence.mentionCredits)
+    // Each slice alone would publish nothing: one competitor clears the floor in each.
+    const leftAlone = buildCompetitorLandscapeHistory({ ...options, snapshots: a })
+    expect([leftAlone.reason, leftAlone.comparison]).toEqual(['insufficient-observed', [{ domain: 'summit-care.example', mentions: 3 }]])
+  })
 })

@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.141.0',
+    version: '7.145.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'Source mix by category',
       text: 'Ask your agent what share of AI answers cite a forum, a video or a social post, for each engine.',
@@ -45,6 +45,32 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'Limit the read to the newest sweeps, so older answers do not dilute it.',
       ],
       ...(!whatsNewOnly ? { command: 'canonry sources <project> --last-sweeps 4 --by-provider' } : {}),
+    }],
+  },
+  {
+    version: '7.142.0',
+    // Every reader sees results by topic; making topics and moving queries needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Results by topic',
+      text: 'A By topic table on AI Visibility shows how often each group of your queries gets you mentioned and cited.',
+      bullets: [
+        ...(canWrite ? ['Make topics and move queries between them on the Queries tab.'] : []),
+        'Open a topic to see each engine. Earlier answers count under the topic each query is in today.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry visibility-stats <project> --by topic' } : {}),
+    }],
+  },
+  {
+    version: '7.141.0',
+    // Every reader can ask which social posts get cited; naming an owner needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Cited social posts and who owns them',
+      text: 'Ask your agent which Reddit threads, YouTube videos and other social posts AI answers cite, with the title, community or channel behind each one.',
+      bullets: [
+        'A video or thread counts once however it was linked, with the queries and engines that cite it.',
+        ...(canWrite ? ['Mark a channel, community or profile as yours or a competitor\'s to see whose posts get cited.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry citations social <project>' } : {}),
     }],
   },
   {

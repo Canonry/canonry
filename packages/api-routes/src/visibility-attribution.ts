@@ -1,3 +1,5 @@
+import { normalizeQueryText } from '@canonry/canonry-contracts'
+
 /** Minimal snapshot identity needed to attribute historical observations. */
 export interface QueryAttributionSnapshot {
   queryId: string | null
@@ -12,26 +14,56 @@ export interface CurrentQuery {
 
 export interface QueryAttribution {
   byId: Map<string, CurrentQuery>
+  /** By exact stored text. The `queries` table is unique on it, per project. */
   byText: Map<string, CurrentQuery>
+  /**
+   * By `normalizeQueryText`, holding only a key exactly one tracked query has.
+   * Two tracked queries can differ only in case ("Root canal" and "root
+   * canal"); their shared key is left out, so neither takes the other's answers.
+   */
+  byNormalizedText: Map<string, CurrentQuery>
 }
 
-/** Build the current-query lookup used by historical visibility readers. */
-export function buildQueryAttribution(projectQueries: CurrentQuery[]): QueryAttribution {
+/**
+ * Build the current-query lookup every historical visibility reader uses
+ * (visibility stats and its by-topic rows, visibility compare, the timeline,
+ * the report-sweeps check), so they all attribute an answer the same way.
+ */
+export function buildQueryAttribution(projectQueries: readonly CurrentQuery[]): QueryAttribution {
   const byId = new Map<string, CurrentQuery>()
   const byText = new Map<string, CurrentQuery>()
+  const byKey = new Map<string, CurrentQuery[]>()
   for (const q of projectQueries) {
     byId.set(q.id, q)
     byText.set(q.query, q)
+    const key = normalizeQueryText(q.query)
+    const group = byKey.get(key)
+    if (group) group.push(q)
+    else byKey.set(key, [q])
   }
-  return { byId, byText }
+  const byNormalizedText = new Map<string, CurrentQuery>()
+  for (const [key, group] of byKey) {
+    if (group.length === 1) byNormalizedText.set(key, group[0]!)
+  }
+  return { byId, byText, byNormalizedText }
 }
 
-/** Resolve by stable id first, then by preserved snapshot text for replaced queries. */
+/**
+ * The tracked query an answer belongs to: by its `query_id`; else, for an
+ * answer whose query row was replaced or removed, by its stored text exactly;
+ * else by that text with case and surrounding spaces ignored, when exactly one
+ * tracked query matches (a query removed and added back in another case). An
+ * answer that matches two tracked queries that way is attributed to neither,
+ * like an answer that matches none.
+ */
 export function resolveCurrentQuery(
   attribution: QueryAttribution,
   snap: QueryAttributionSnapshot,
 ): CurrentQuery | undefined {
-  if (snap.queryId && attribution.byId.has(snap.queryId)) return attribution.byId.get(snap.queryId)
-  if (snap.queryText && attribution.byText.has(snap.queryText)) return attribution.byText.get(snap.queryText)
-  return undefined
+  if (snap.queryId) {
+    const byId = attribution.byId.get(snap.queryId)
+    if (byId) return byId
+  }
+  if (!snap.queryText) return undefined
+  return attribution.byText.get(snap.queryText) ?? attribution.byNormalizedText.get(normalizeQueryText(snap.queryText))
 }
