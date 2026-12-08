@@ -325,6 +325,7 @@ import type {
   HealthSnapshotDto,
   CitationVisibilityResponse,
   CitationUrlsResponse,
+  CitedSocialLookupRequest,
   CitedSocialLookupResponse,
   CitedSocialResponse,
   SourceOwnerDto,
@@ -5750,7 +5751,7 @@ export class ApiClient {
   async getCitationUrls(
     project: string,
     query: {
-      window?: string; domain?: string; category?: string; provider?: string; queryClass?: string
+      window?: string; domain?: string; category?: string; provider?: string; queryClass?: string; query?: string
       newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
     } = {},
   ): Promise<CitationUrlsResponse> {
@@ -5764,6 +5765,7 @@ export class ApiClient {
           category: query.category,
           provider: query.provider,
           queryClass: query.queryClass,
+          query: query.query,
           newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
           sort: query.sort,
           limit: query.limit === undefined ? undefined : String(query.limit),
@@ -5777,7 +5779,7 @@ export class ApiClient {
     project: string,
     query: {
       window?: string; platform?: string; owner?: string; competitor?: string; provider?: string; queryClass?: string
-      newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
+      query?: string; newInLatest?: boolean; sort?: string; limit?: number; cursor?: string
     } = {},
   ): Promise<CitedSocialResponse> {
     return this.invoke<CitedSocialResponse>(() =>
@@ -5791,6 +5793,7 @@ export class ApiClient {
           competitor: query.competitor,
           provider: query.provider,
           queryClass: query.queryClass,
+          query: query.query,
           newInLatest: query.newInLatest === undefined ? undefined : String(query.newInLatest),
           sort: query.sort,
           limit: query.limit === undefined ? undefined : String(query.limit),
@@ -5800,7 +5803,7 @@ export class ApiClient {
     )
   }
 
-  async lookupCitedSocial(project: string, request: { limit?: number } = {}): Promise<CitedSocialLookupResponse> {
+  async lookupCitedSocial(project: string, request: CitedSocialLookupRequest = {}): Promise<CitedSocialLookupResponse> {
     return this.invoke<CitedSocialLookupResponse>(() =>
       postApiV1ProjectsByNameCitationsSocialLookup({ client: this.heyClient, path: { name: project }, body: request }),
     )

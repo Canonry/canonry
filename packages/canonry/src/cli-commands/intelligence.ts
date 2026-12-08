@@ -2,9 +2,9 @@ import type { CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, requireProject, requirePositional, getString, parseIntegerOption, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 
-const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
-const CITATION_SOCIAL_USAGE = 'canonry citations social <project> [--window 7d|30d|90d|all] [--platform youtube,reddit] [--owner own,competitor,other,unknown] [--competitor <domain>] [--provider <id>] [--query-class all|branded|non-brand] [--new-in-latest] [--sort answers|newest] [--limit <n>] [--cursor <cursor>] [--format json|jsonl]'
-const CITATION_SOCIAL_LOOKUP_USAGE = 'canonry citations social-lookup <project> [--limit <n>] [--format json]'
+const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--query <text>] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
+const CITATION_SOCIAL_USAGE = 'canonry citations social <project> [--window 7d|30d|90d|all] [--platform youtube,reddit] [--owner own,competitor,other,unknown] [--competitor <domain>] [--provider <id>] [--query-class all|branded|non-brand] [--query <text>] [--new-in-latest] [--sort answers|newest] [--limit <n>] [--cursor <cursor>] [--format json|jsonl]'
+const CITATION_SOCIAL_LOOKUP_USAGE = 'canonry citations social-lookup <project> [--limit <n>] [--retry-unavailable] [--format json]'
 const SOURCE_OWNERS_LIST_USAGE = 'canonry source-owners list <project> [--format json]'
 const SOURCE_OWNERS_SET_USAGE = 'canonry source-owners set <project> <pattern> --owner own|competitor [--competitor <domain>] [--format json]'
 const SOURCE_OWNERS_REMOVE_USAGE = 'canonry source-owners remove <project> <pattern> [--format json]'
@@ -193,6 +193,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       category: stringOption(),
       provider: stringOption(),
       'query-class': stringOption(),
+      query: stringOption(),
       'new-in-latest': { type: 'boolean', default: false },
       sort: stringOption(),
       limit: stringOption(),
@@ -208,6 +209,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         category: getString(input.values, 'category'),
         provider: getString(input.values, 'provider'),
         queryClass: getString(input.values, 'query-class'),
+        query: getString(input.values, 'query'),
         newInLatest: input.values['new-in-latest'] === true ? true : undefined,
         sort: getString(input.values, 'sort'),
         limit,
@@ -219,7 +221,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['citations', 'social'],
     usage: CITATION_SOCIAL_USAGE,
-    help: 'Cited social posts, one row per thread, video or post, with title, community or channel, and owner.',
+    help: 'Cited social posts, one row per thread, video or post, with title, community or channel, and owner. --query reads one query by its exact text.',
     options: {
       window: stringOption(),
       platform: stringOption(),
@@ -227,6 +229,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       competitor: stringOption(),
       provider: stringOption(),
       'query-class': stringOption(),
+      query: stringOption(),
       'new-in-latest': { type: 'boolean', default: false },
       sort: stringOption(),
       limit: stringOption(),
@@ -243,6 +246,7 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         competitor: getString(input.values, 'competitor'),
         provider: getString(input.values, 'provider'),
         queryClass: getString(input.values, 'query-class'),
+        query: getString(input.values, 'query'),
         newInLatest: input.values['new-in-latest'] === true ? true : undefined,
         sort: getString(input.values, 'sort'),
         limit,
@@ -254,19 +258,19 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['citations', 'social-lookup'],
     usage: CITATION_SOCIAL_LOOKUP_USAGE,
-    help: 'Store the title and channel of cited YouTube videos (one request to YouTube per video), so citations social can say who owns them.',
-    options: { limit: stringOption() },
+    help: 'Store the title and channel of cited YouTube videos (one request to YouTube per video), so citations social can say who owns them. --retry-unavailable also asks again about videos stored as having no public record.',
+    options: { limit: stringOption(), 'retry-unavailable': { type: 'boolean', default: false } },
     run: async (input) => {
       const { lookupCitedSocial } = await import('../commands/citations.js')
       const project = requireProject(input, 'citations social-lookup', CITATION_SOCIAL_LOOKUP_USAGE)
       const limit = parseIntegerOption(input, 'limit', { command: 'citations.social-lookup', usage: CITATION_SOCIAL_LOOKUP_USAGE, message: '--limit must be an integer' })
-      await lookupCitedSocial(project, { limit, format: input.format })
+      await lookupCitedSocial(project, { limit, retryUnavailable: getBoolean(input.values, 'retry-unavailable'), format: input.format })
     },
   },
   {
     path: ['source-owners', 'list'],
     usage: SOURCE_OWNERS_LIST_USAGE,
-    help: 'List who owns which cited social channel, community, profile or post for this project.',
+    help: 'List who owns which cited social channel, community, profile or post for this project. A stale entry names a competitor the project no longer tracks.',
     options: {},
     run: async (input) => {
       const { listSourceOwners } = await import('../commands/source-owners.js')

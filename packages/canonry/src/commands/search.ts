@@ -66,7 +66,8 @@ export async function searchProject(
           : TARGET_CITATION_STATE_LABEL[hit.citationState]
         console.log(`  [snapshot] ${hit.query} (${hit.provider}, ${attribution}) — ${hit.matchedField}`)
         console.log(`    ${hit.snippet}`)
-        console.log(`    run=${hit.runId}  at ${hit.createdAt}`)
+        // A probe's answer is evidence, never a tracked result, so the run is labelled.
+        console.log(`    run=${hit.runId}${hit.probe ? ' (probe run)' : ''}  at ${hit.createdAt}`)
         break
       }
       case SearchHitKinds.insight: {

@@ -99,6 +99,13 @@ describe('canonry citations urls', () => {
     expect(text.stdout).toMatch(/Showing 1 of 2 pages\. Next page: --cursor \S+/)
   })
 
+  it('reads one query with --query', async () => {
+    const json = await invokeCli(['citations', 'urls', 'test-proj', '--query', 'Are Acme Tanks See Through', '--format', 'json'])
+    expect(parseJsonOutput(json.stdout)).toMatchObject({ filters: { query: 'are acme tanks see through' }, answerTotal: 2, total: 3 })
+    const text = await invokeCli(['citations', 'urls', 'test-proj', '--query', 'are acme tanks see through'])
+    expect(text.stdout).toContain('Cited pages for "test-proj" (query "are acme tanks see through")')
+  })
+
   it('refuses an unknown category', async () => {
     const result = await invokeCli(['citations', 'urls', 'test-proj', '--category', 'forums'])
     expect(result.exitCode).not.toBe(0)

@@ -5316,6 +5316,7 @@ export type CitationUrlsResponse = {
         categories: Array<'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other'>;
         provider: string | null;
         queryClass: 'all' | 'branded' | 'non-brand';
+        query: string | null;
         newInLatest: boolean;
         sort: 'answers' | 'newest';
     };
@@ -5366,6 +5367,7 @@ export type CitedSocialResponse = {
         competitor: string | null;
         provider: string | null;
         queryClass: 'all' | 'branded' | 'non-brand';
+        query: string | null;
         newInLatest: boolean;
         sort: 'answers' | 'newest';
     };
@@ -5382,6 +5384,9 @@ export type CitedSocialResponse = {
     unclassifiedAnswers: number;
     ownerUnknown: number;
     lookupPending: number;
+    lookupUnavailable: number;
+    competitorsWithoutSourceOwner: Array<string>;
+    staleSourceOwners: number;
     byPlatform: Array<{
         platform: 'instagram' | 'facebook' | 'pinterest' | 'linkedin' | 'x' | 'youtube' | 'tiktok' | 'reddit' | 'threads' | 'snapchat' | 'nextdoor' | 'quora' | 'shopmy' | 'ltk';
         label: string;
@@ -5449,7 +5454,9 @@ export type CitedSocialResponse = {
 
 export type CitedSocialLookupResponse = {
     pending: number;
+    storedUnavailable: number;
     attempted: number;
+    retried: number;
     found: number;
     unavailable: number;
     failed: number;
@@ -5461,6 +5468,7 @@ export type SourceOwnerDto = {
     pattern: string;
     owner: 'own' | 'competitor';
     competitorDomain: string | null;
+    stale: boolean;
     createdAt: string;
     updatedAt: string;
 };
@@ -5471,6 +5479,7 @@ export type SourceOwnersResponse = {
         pattern: string;
         owner: 'own' | 'competitor';
         competitorDomain: string | null;
+        stale: boolean;
         createdAt: string;
         updatedAt: string;
     }>;
@@ -16307,6 +16316,7 @@ export type ProjectSearchResponseDto = {
                 mentioned: boolean | null;
             }>;
         };
+        probe?: true;
         matchedField: 'answerText' | 'citedDomains' | 'citedUrls' | 'searchQueries' | 'query';
         snippet: string;
         createdAt: string;
@@ -41527,6 +41537,10 @@ export type GetApiV1ProjectsByNameCitationsUrlsData = {
          */
         queryClass?: 'all' | 'branded' | 'non-brand';
         /**
+         * Only answers to this query: its exact text, whatever the case. Refused when it matches no tracked query and no stored answer in the window.
+         */
+        query?: string;
+        /**
          * true keeps only pages the latest sweep cited and no earlier sweep in scope did.
          */
         newInLatest?: 'true' | 'false';
@@ -41602,6 +41616,10 @@ export type GetApiV1ProjectsByNameCitationsSocialData = {
          */
         queryClass?: 'all' | 'branded' | 'non-brand';
         /**
+         * Only answers to this query: its exact text, whatever the case. Refused when it matches no tracked query and no stored answer in the window.
+         */
+        query?: string;
+        /**
          * true keeps only rows the latest sweep cited and no earlier sweep in scope did.
          */
         newInLatest?: 'true' | 'false';
@@ -41646,6 +41664,10 @@ export type GetApiV1ProjectsByNameCitationsSocialResponse = GetApiV1ProjectsByNa
 export type PostApiV1ProjectsByNameCitationsSocialLookupData = {
     body?: {
         limit?: number;
+        /**
+         * Also ask again about videos stored as unavailable, after the videos with no record.
+         */
+        retryUnavailable?: boolean;
     };
     path: {
         /**

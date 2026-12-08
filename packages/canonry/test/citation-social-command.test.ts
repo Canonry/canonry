@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { apiKeys, createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { apiKeys, citedSourceDetails, createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
@@ -14,6 +14,10 @@ describe('canonry citations social and source-owners', () => {
   let origStoredOnly: string | undefined
   let db: ReturnType<typeof createClient>
   let close: () => Promise<void>
+  let client: ApiClient
+  let projectId: string
+  /** One sweep with one answer to the tracked query that cites these links. */
+  let seedRun: (createdAt: string, citedUrls: string[]) => void
 
   beforeEach(async () => {
     origStoredOnly = process.env.CANONRY_STORED_ONLY
@@ -41,16 +45,16 @@ describe('canonry citations social and source-owners', () => {
     config.apiUrl = `http://127.0.0.1:${port}`
     fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
     close = () => app.close()
-    const client = new ApiClient(config.apiUrl, apiKeyPlain)
+    client = new ApiClient(config.apiUrl, apiKeyPlain)
     await client.putProject('test-proj', { displayName: 'Northwind Outfitters', canonicalDomain: 'northwind-outfitters.example', country: 'US', language: 'en' })
     await client.appendCompetitors('test-proj', ['summitgear.example'])
 
-    const project = db.select().from(projects).all()[0]!
+    projectId = db.select().from(projects).all()[0]!.id
     const queryId = crypto.randomUUID()
-    db.insert(queries).values({ id: queryId, projectId: project.id, query: 'best four season tent', createdAt: '2026-10-01T00:00:00.000Z' }).run()
-    const seedRun = (createdAt: string, citedUrls: string[]) => {
+    db.insert(queries).values({ id: queryId, projectId, query: 'best four season tent', createdAt: '2026-10-01T00:00:00.000Z' }).run()
+    seedRun = (createdAt: string, citedUrls: string[]) => {
       const runId = crypto.randomUUID()
-      db.insert(runs).values({ id: runId, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt, finishedAt: createdAt }).run()
+      db.insert(runs).values({ id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt, finishedAt: createdAt }).run()
       db.insert(querySnapshots).values({
         id: crypto.randomUUID(), runId, queryId, provider: 'openai', citationState: 'not-cited', retrievalStatus: 'retrieved',
         citedDomains: [], citedUrls, captureStatus: 'complete', answerMentioned: true, answerText: 'Northwind Outfitters makes a sturdy tent.',
@@ -67,6 +71,7 @@ describe('canonry citations social and source-owners', () => {
   })
 
   afterEach(async () => {
+    vi.unstubAllGlobals()
     await close()
     if (origStoredOnly === undefined) delete process.env.CANONRY_STORED_ONLY
     else process.env.CANONRY_STORED_ONLY = origStoredOnly
@@ -99,6 +104,12 @@ describe('canonry citations social and source-owners', () => {
     expect(text.stdout).toMatch(/TikTok video · @summitgear · owner: competitor summitgear\.example/)
     expect(text.stdout).toMatch(/"best four season tent" \(1\)/)
 
+    // The latest answer cites a post on each platform and of each owner, so it counts under both, and the lines say so.
+    const all = await invokeCli(['citations', 'social', 'test-proj'])
+    expect(all.stdout).toContain('2 of 2 answers with captured pages cite one of these')
+    expect(all.stdout).toContain('By platform (an answer counts once under each): Reddit 1 post in 2 answers · TikTok 1 post in 1 answer')
+    expect(all.stdout).toContain('By owner (an answer counts once under each): own 1 post in 2 answers · summitgear.example 1 post in 1 answer')
+
     const removed = await invokeCli(['source-owners', 'remove', 'test-proj', 'reddit.com/r/northwind', '--format', 'json'])
     expect(parseJsonOutput(removed.stdout)).toEqual({ pattern: 'reddit.com/r/northwind', removed: true })
     const after = await invokeCli(['citations', 'social', 'test-proj', '--owner', 'own', '--format', 'json'])
@@ -108,8 +119,60 @@ describe('canonry citations social and source-owners', () => {
   it('has nothing to look up when no YouTube video is cited', async () => {
     const result = await invokeCli(['citations', 'social-lookup', 'test-proj', '--format', 'json'])
     expect(result.exitCode).toBeUndefined()
-    expect(parseJsonOutput(result.stdout)).toEqual({ pending: 0, attempted: 0, found: 0, unavailable: 0, failed: 0, remaining: 0 })
+    expect(parseJsonOutput(result.stdout)).toEqual({ pending: 0, storedUnavailable: 0, attempted: 0, retried: 0, found: 0, unavailable: 0, failed: 0, remaining: 0 })
     expect((await invokeCli(['citations', 'social-lookup', 'test-proj'])).stdout).toMatch(/Nothing to look up/)
+  })
+
+  it('asks again about a video stored as unavailable only with --retry-unavailable', async () => {
+    seedRun('2026-11-08T00:00:00.000Z', ['https://www.youtube.com/watch?v=AAAAAAAAAAA'])
+    db.insert(citedSourceDetails).values({
+      id: crypto.randomUUID(), projectId, url: 'https://youtube.com/watch?v=AAAAAAAAAAA', platform: 'youtube', status: 'unavailable', httpStatus: 403, fetchedAt: '2026-11-09T00:00:00.000Z',
+    }).run()
+    // Stands in for YouTube only; every other request reaches the local server.
+    const realFetch = globalThis.fetch
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const requested = input instanceof Request ? input.url : String(input)
+      if (!requested.startsWith('https://www.youtube.com/oembed')) return realFetch(input, init)
+      asked.push(new URL(new URL(requested).searchParams.get('url')!).searchParams.get('v')!)
+      return Response.json({ title: 'Winter tent setup in 4 minutes', author_name: 'Northwind Outfitters', author_url: 'https://www.youtube.com/@NorthwindOutfitters', type: 'video', version: '1.0', provider_name: 'YouTube' })
+    })
+
+    const plain = await invokeCli(['citations', 'social-lookup', 'test-proj'])
+    expect(asked).toEqual([])
+    expect(plain.stdout).toMatch(/Nothing to look up/)
+    expect(plain.stdout).toContain('1 of them has no public record on YouTube. Ask again with: canonry citations social-lookup test-proj --retry-unavailable')
+
+    const retried = await invokeCli(['citations', 'social-lookup', 'test-proj', '--retry-unavailable'])
+    expect(retried.exitCode).toBeUndefined()
+    expect(asked).toEqual(['AAAAAAAAAAA'])
+    expect(retried.stdout).toContain('Asked again about 1 of 1 video stored as having no public record.')
+    expect(retried.stdout).toContain('1 stored with title and channel')
+    expect(db.select().from(citedSourceDetails).all().map((row) => [row.status, row.title, row.httpStatus])).toEqual([['found', 'Winter tent setup in 4 minutes', null]])
+  })
+
+  it('reads one query with --query, names a competitor with no source owner, and refuses a text that is no query', async () => {
+    const json = await invokeCli(['citations', 'social', 'test-proj', '--query', 'Best Four Season Tent', '--format', 'json'])
+    expect(parseJsonOutput(json.stdout)).toMatchObject({ filters: { query: 'best four season tent' }, answerTotal: 2, total: 2, competitorsWithoutSourceOwner: ['summitgear.example'] })
+
+    const text = await invokeCli(['citations', 'social', 'test-proj', '--query', 'best four season tent'])
+    expect(text.stdout).toContain('Cited social posts for "test-proj" (query "best four season tent")')
+    expect(text.stdout).toContain('No source owner on record for 1 tracked competitor: summitgear.example.')
+
+    const unknown = await invokeCli(['citations', 'social', 'test-proj', '--query', 'best 4 season tent'])
+    expect(unknown.exitCode).toBe(1)
+    expect(unknown.stderr).toMatch(/matches no query this project tracks/)
+  })
+
+  it('marks a source owner stale once its competitor is no longer tracked', async () => {
+    await invokeCli(['source-owners', 'set', 'test-proj', 'tiktok.com/@summitgear', '--owner', 'competitor', '--competitor', 'summitgear.example'])
+    await client.deleteCompetitors('test-proj', ['summitgear.example'])
+
+    const listed = await invokeCli(['source-owners', 'list', 'test-proj'])
+    expect(listed.stdout).toMatch(/tiktok\.com\/@summitgear\s+competitor summitgear\.example\s+\(stale\)/)
+    const text = await invokeCli(['citations', 'social', 'test-proj'])
+    expect(text.stdout).toContain('1 source owner names a competitor that is no longer tracked and decided nothing here.')
+    expect(text.stdout).toMatch(/TikTok video · @summitgear · owner: other/)
   })
 
   it('refuses a bad owner, an unknown platform and an untracked competitor', async () => {

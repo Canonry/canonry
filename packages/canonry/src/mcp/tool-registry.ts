@@ -2030,7 +2030,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_search',
     title: 'Search project (composite)',
-    description: 'Full-text search (SQLite FTS5, BM25-ranked) across project evidence: query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Supports multi-word queries, stemming, diacritics, and "quoted phrases". Pass optional `kinds` to narrow hit types, or `targetKey`, `marketKey`, `provider`, and `queryClass` for Custom-portfolio scoping. Returns ranked hits with snippets — use it instead of paginating when you need to find a competitor mention, topic, review theme, or URL. A snapshot or research hit\'s `citationState: not-measured` means its engine returns no sources.',
+    description: 'Full-text search (SQLite FTS5, BM25-ranked) across project evidence: query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Supports multi-word queries, stemming, diacritics, and "quoted phrases". Pass optional `kinds` to narrow hit types, or `targetKey`, `marketKey`, `provider`, and `queryClass` for Custom-portfolio scoping. Returns ranked hits with snippets. Use it instead of paginating when you need to find a competitor mention, topic, review theme, or URL. A snapshot or research hit\'s `citationState: not-measured` means its engine returns no sources. A snapshot hit with `probe: true` is an answer from a probe run: no tracked figure counts it, so leave those hits out before counting answers.',
     access: 'read',
     tier: 'core',
     inputSchema: z.object({
@@ -2326,7 +2326,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_citation_urls',
     title: 'List cited pages',
-    description: 'Every page the stored answers cite, one row per page across the sweeps in scope: answers citing it, how many mention the brand (answersMentionUnchecked were never checked, never "not mentioned"), engines, queries, first and last sweep, and newInLatest. Answers stored before page capture are left out and counted in answersPagesNotCaptured. Use category "forum,social,video" for discussion threads and posts, domain for one site, and newInLatest=true for pages the latest sweep cited for the first time. "First" is within the window, so pass window "all" for all history. Links are compared one way (https, no www, no utm parameters, a Reddit thread by its id). Page with nextCursor.',
+    description: 'Every page the stored answers cite, one row per page across the sweeps in scope: answers citing it, how many mention the brand (answersMentionUnchecked were never checked, never "not mentioned"), engines, queries, first and last sweep, and newInLatest. Answers stored before page capture are left out and counted in answersPagesNotCaptured. Use category "forum,social,video" for discussion threads and posts, domain for one site, query for one query (answerTotal is then that query\'s own answers), and newInLatest=true for pages the latest sweep cited for the first time. "First" is within the window, so pass window "all" for all history. Links are compared one way (https, no www, no utm parameters, a Reddit thread by its id). Page with nextCursor.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: z.object({
@@ -2339,6 +2339,7 @@ const rawCanonryMcpTools = [
         .describe('Comma-separated source categories, e.g. "forum,social,video" for threads and posts people can reply to.'),
       provider: z.string().min(1).optional().describe('Only answers from this engine id, e.g. "gemini" or "openai".'),
       queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand queries only, classified as the sources read does. Defaults to all, which pools both classes.'),
+      query: z.string().trim().min(1).optional().describe('Only answers to this query: its exact text, whatever the case (canonry_queries_list shows it). Every count is then that query\'s own. Refused when it matches no tracked query and no stored answer in the window.'),
       newInLatest: z.boolean().optional().describe('Only pages the latest sweep cited and no earlier sweep in scope did.'),
       sort: z.enum(['answers', 'newest']).optional().describe('answers (default): most citing answers first. newest: most recent first citation first.'),
       limit: z.number().int().min(1).max(1000).optional().describe('Pages per response, default 100.'),
@@ -2354,7 +2355,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_citation_social',
     title: 'List cited social posts and their owners',
-    description: 'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and more), one row per thread, video or post across the sweeps in scope, counted as canonry_citation_urls counts pages. A YouTube video is one row however it was linked. Each row has a title (titleSource says where it came from), its community (subreddit) or account (channel or handle), and owner: own, competitor (ownerCompetitor names the domain), other (the link names its community or account and no source owner covers it) or unknown (nothing on record says whose it is, so it may still be the project\'s own). Use owner "own" for the project\'s own cited videos and posts, and owner "competitor" or competitor "<domain>" for a competitor\'s, each with the queries behind it. Owners come from canonry_source_owners_list; set them with canonry_source_owner_set. A YouTube video reads unknown until canonry_citation_social_lookup stores its channel: lookupPending counts those and ownerUnknown every unplaced row, both before the owner filter, so check them before reading an owner filter as complete. byPlatform, byOwner and groups count an answer once per entry against answerTotal. Page with nextCursor.',
+    description: 'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and more), one row per thread, video or post across the sweeps in scope, counted as canonry_citation_urls counts pages. A YouTube video is one row however it was linked. Each row has a title (titleSource says where it came from), its community (subreddit) or account (channel or handle), and owner: own, competitor (ownerCompetitor names the domain), other (the link names its community or account and no source owner covers it) or unknown (nothing on record says whose it is, so it may still be the project\'s own). Use owner "own" for the project\'s own cited videos and posts, and owner "competitor" or competitor "<domain>" for a competitor\'s, each with the queries behind it. Owners come from canonry_source_owners_list; set them with canonry_source_owner_set. A YouTube video reads unknown until canonry_citation_social_lookup stores its channel: lookupPending counts those, lookupUnavailable the videos the lookup found no public record for, and ownerUnknown every unplaced row, all before the owner filter, so check them before reading an owner filter as complete. competitorsWithoutSourceOwner lists the tracked competitors with no source owner in force: an owner "competitor" read cannot include their posts, so never read its silence as "that competitor is not cited". staleSourceOwners counts source owners left out because their competitor is no longer tracked. byPlatform, byOwner and groups count an answer once per entry against answerTotal, so their answers can add up to more than answersCitingSocial. query reads one query: every count, answerTotal included, is then that query\'s own. A t.co or lnkd.in short link redirects to another site and is never a post here. Page with nextCursor.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: z.object({
@@ -2371,6 +2372,7 @@ const rawCanonryMcpTools = [
       competitor: z.string().min(1).optional().describe('Only rows owned by this tracked competitor\'s domain. Implies owner "competitor".'),
       provider: z.string().min(1).optional().describe('Only answers from this engine id, e.g. "gemini" or "openai".'),
       queryClass: z.enum(['all', 'branded', 'non-brand']).optional().describe('Branded or non-brand queries only, classified as the sources read does. Defaults to all, which pools both classes.'),
+      query: z.string().trim().min(1).optional().describe('Only answers to this query: its exact text, whatever the case (canonry_queries_list shows it). Every count is then that query\'s own. Refused when it matches no tracked query and no stored answer in the window.'),
       newInLatest: z.boolean().optional().describe('Only rows the latest sweep cited and no earlier sweep in scope did.'),
       sort: z.enum(['answers', 'newest']).optional().describe('answers (default): most citing answers first. newest: most recent first citation first.'),
       limit: z.number().int().min(1).max(1000).optional().describe('Rows per response, default 100.'),
@@ -2386,21 +2388,25 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_citation_social_lookup',
     title: 'Look up cited YouTube videos',
-    description: 'Store the title and channel of cited YouTube videos that have no record yet, so canonry_citation_social can say who owns them. Live: one request per video to YouTube\'s public oEmbed endpoint (no key, no provider spend), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding off) is stored as unavailable and not asked again; a failed request stores nothing and is asked again next call. A call stops early once every request in a group of four fails or after a minute, so attempted can be below limit. Returns pending, attempted, found, unavailable, failed and remaining; call again while remaining is above zero, but when a call ends with failed above zero and nothing found or unavailable, YouTube is limiting or out of reach: wait before calling again. Touches no stored answer.',
+    description: 'Store the title and channel of cited YouTube videos that have no record yet, so canonry_citation_social can say who owns them. Live: one request per video to YouTube\'s public oEmbed endpoint (no key, no provider spend), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding off) is stored as unavailable and not asked again, unless retryUnavailable is true: those videos then follow the ones with no record, least recently asked first. A failed request stores nothing and is asked again next call, and so does a request YouTube refuses for a reason that is not about the video. A call stops early once every request in a group of four fails or after a minute, so attempted can be below limit. Returns pending, storedUnavailable, attempted, retried, found, unavailable, failed and remaining; call again while remaining is above zero, but when a call ends with failed above zero and nothing found or unavailable, YouTube is limiting or refusing requests, or is out of reach: wait before calling again. Touches no stored answer.',
     access: 'write',
     tier: 'monitoring',
     inputSchema: z.object({
       project: projectNameSchema,
       limit: citedSocialLookupRequestSchema.shape.limit.describe('Videos to look up in this call, most cited first. Default 50.'),
+      retryUnavailable: citedSocialLookupRequestSchema.shape.retryUnavailable.describe('Also ask again about videos stored as unavailable, after the videos with no record. Use it when storedUnavailable or lookupUnavailable is above zero and those records may be out of date.'),
     }),
     annotations: writeAnnotations({ idempotentHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/citations/social/lookup'],
-    handler: (client, input) => client.lookupCitedSocial(input.project, input.limit === undefined ? {} : { limit: input.limit }),
+    handler: (client, input) => client.lookupCitedSocial(input.project, {
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.retryUnavailable === undefined ? {} : { retryUnavailable: input.retryUnavailable }),
+    }),
   }),
   defineTool({
     name: 'canonry_source_owners_list',
     title: 'List source owners',
-    description: 'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a pattern (a lowercase link on a social platform with no scheme, e.g. "youtube.com/@northwind" or "reddit.com/r/northwind") assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. canonry_citation_social uses them to set each row\'s owner. Stored configuration only.',
+    description: 'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a pattern (a lowercase link on a social platform with no scheme, e.g. "youtube.com/@northwind" or "reddit.com/r/northwind") assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. A pattern for one video keeps the case of its id. stale is true for a competitor\'s entry whose competitor the project no longer tracks: it stays on record and decides nothing until that competitor is tracked again. canonry_citation_social uses the others to set each row\'s owner. Stored configuration only.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: projectInputSchema,

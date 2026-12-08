@@ -225,6 +225,29 @@ describe('GET /projects/:name/citations/urls', () => {
     expect((await read(`limit=2&provider=openai&cursor=${first.nextCursor}`)).statusCode).toBe(400)
   })
 
+  it('reads one query by its text, and binds the cursor to it', async () => {
+    const latest = run(1)
+    answer(latest, 'best white tank', 'gemini', ['https://a.example/1', 'https://a.example/2', 'https://a.example/3'])
+    answer(latest, 'are acme tanks see through', 'gemini', ['https://a.example/1'])
+
+    // Case and outer spaces do not matter, and the tracked spelling comes back.
+    const one = citationUrlsResponseSchema.parse((await read(`query=${encodeURIComponent(' Best White Tank ')}&limit=2`)).json())
+    expect(one.filters.query).toBe('best white tank')
+    // One of the two answers is this query's, and the page both cite counts once.
+    expect(one).toMatchObject({ answerTotal: 1, total: 3, returned: 2, truncated: true })
+    expect(one.urls.map((url) => [url.url, url.answers])).toEqual([['https://a.example/1', 1], ['https://a.example/2', 1]])
+
+    // The cursor pages the same query, and no other read.
+    const next = citationUrlsResponseSchema.parse((await read(`query=best%20white%20tank&limit=2&cursor=${one.nextCursor}`)).json())
+    expect(next.urls.map((url) => url.url)).toEqual(['https://a.example/3'])
+    expect((await read(`limit=2&cursor=${one.nextCursor}`)).statusCode).toBe(400)
+    expect((await read(`query=are%20acme%20tanks%20see%20through&limit=2&cursor=${one.nextCursor}`)).statusCode).toBe(400)
+
+    // The cursor version 7.141.0 issued for the third row of the unfiltered read still pages.
+    const released = 'eyJ2IjoxLCJvZmZzZXQiOjIsImNoZWNrIjoiZjU0MmZjOGQ0Y2NlNWFlMyJ9'
+    expect(citationUrlsResponseSchema.parse((await read(`limit=2&cursor=${released}`)).json()).urls.map((url) => url.url)).toEqual(['https://a.example/3'])
+  })
+
   it('sorts newest first citation first on request', async () => {
     const older = run(10)
     const latest = run(1)

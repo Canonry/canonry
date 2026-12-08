@@ -127,7 +127,7 @@ function printGaps(data: CitationVisibilityResponse): void {
 export async function showCitationUrls(
   project: string,
   opts: {
-    window?: string; domain?: string; category?: string; provider?: string; queryClass?: string
+    window?: string; domain?: string; category?: string; provider?: string; queryClass?: string; query?: string
     newInLatest?: boolean; sort?: string; limit?: number; cursor?: string; format?: string
   },
 ): Promise<void> {
@@ -153,11 +153,16 @@ export async function showCitationUrls(
     data.filters.categories.length > 0 ? `in ${data.filters.categories.join(', ')}` : null,
     data.filters.provider ? `from ${data.filters.provider}` : null,
     data.filters.queryClass !== 'all' ? `${data.filters.queryClass} queries` : null,
+    data.filters.query !== null ? `query "${data.filters.query}"` : null,
     data.filters.newInLatest ? 'new in the latest sweep' : null,
   ].filter((part): part is string => part !== null)
   console.log(`Cited pages for "${project}"${scope.length > 0 ? ` (${scope.join(', ')})` : ''}`)
   console.log(`  ${data.runCount} sweeps in window ${data.filters.window}; latest ${data.latestRun.createdAt}; ${data.answerTotal} answers with captured pages`)
   if (data.answersPagesNotCaptured > 0) console.log(`  ${data.answersPagesNotCaptured} older answers were stored before page capture and are left out`)
+  if (data.filters.query !== null && data.answerTotal === 0) {
+    console.log(`  ${QUERY_WITHOUT_ANSWERS}`)
+    return
+  }
   if (data.urls.length === 0) {
     console.log('  No cited pages match.')
     return
@@ -181,12 +186,20 @@ function countOf(count: number, singular: string, plural = `${singular}s`): stri
   return `${count} ${count === 1 ? singular : plural}`
 }
 
+/** A `--query` read with no counted answer: said outright, so it never reads as "its answers cite nothing". */
+const QUERY_WITHOUT_ANSWERS = 'This query has no answer with captured pages in this window, so there is nothing to count.'
+
+/** The first few names, then how many are left. */
+function firstFew(names: readonly string[], shown = 3): string {
+  return names.length > shown ? `${names.slice(0, shown).join(', ')} and ${names.length - shown} more` : names.join(', ')
+}
+
 /** Cited social posts, one row per thread, video or post: its title, community or channel, and who owns it. */
 export async function showCitedSocial(
   project: string,
   opts: {
     window?: string; platform?: string; owner?: string; competitor?: string; provider?: string; queryClass?: string
-    newInLatest?: boolean; sort?: string; limit?: number; cursor?: string; format?: string
+    query?: string; newInLatest?: boolean; sort?: string; limit?: number; cursor?: string; format?: string
   },
 ): Promise<void> {
   const { format, ...query } = opts
@@ -211,23 +224,39 @@ export async function showCitedSocial(
     data.filters.competitor ? `owned by ${data.filters.competitor}` : data.filters.owners.length > 0 ? `owner ${data.filters.owners.join(', ')}` : null,
     data.filters.provider ? `from ${data.filters.provider}` : null,
     data.filters.queryClass !== 'all' ? `${data.filters.queryClass} queries` : null,
+    data.filters.query !== null ? `query "${data.filters.query}"` : null,
     data.filters.newInLatest ? 'new in the latest sweep' : null,
   ].filter((part): part is string => part !== null)
   console.log(`Cited social posts for "${project}"${scope.length > 0 ? ` (${scope.join(', ')})` : ''}`)
   console.log(`  ${countOf(data.runCount, 'sweep')} in window ${data.filters.window}; latest ${data.latestRun.createdAt}`)
   console.log(`  ${data.answersCitingSocial} of ${countOf(data.answerTotal, 'answer')} with captured pages cite one of these`)
   if (data.answersPagesNotCaptured > 0) console.log(`  ${data.answersPagesNotCaptured} older answers were stored before page capture and are left out`)
+  // An answer that cites posts of two platforms counts under both, so these
+  // lines can add up to more than the line above. The label says so.
   if (data.byPlatform.length > 0) {
-    console.log(`  By platform: ${data.byPlatform.map(row => `${row.label} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
+    console.log(`  By platform (an answer counts once under each): ${data.byPlatform.map(row => `${row.label} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
   }
   if (data.byOwner.length > 0) {
-    console.log(`  By owner: ${data.byOwner.map(row => `${row.competitor ?? row.owner} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
+    console.log(`  By owner (an answer counts once under each): ${data.byOwner.map(row => `${row.competitor ?? row.owner} ${countOf(row.posts, 'post')} in ${countOf(row.answers, 'answer')}`).join(' · ')}`)
   }
   if (data.ownerUnknown > 0) {
     console.log(`  ${countOf(data.ownerUnknown, 'post has', 'posts have')} no owner on record.`)
     if (data.lookupPending > 0) {
       console.log(`  ${countOf(data.lookupPending, 'is a YouTube video', 'are YouTube videos')} never looked up. Store their channels with: canonry citations social-lookup ${shellQuote(project)}`)
     }
+    if (data.lookupUnavailable > 0) {
+      console.log(`  ${countOf(data.lookupUnavailable, 'is a YouTube video', 'are YouTube videos')} with no public record on YouTube. Ask again with: canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`)
+    }
+  }
+  if (data.competitorsWithoutSourceOwner.length > 0) {
+    console.log(`  No source owner on record for ${countOf(data.competitorsWithoutSourceOwner.length, 'tracked competitor')}: ${firstFew(data.competitorsWithoutSourceOwner)}. Their posts cannot read as competitor until one is set (canonry source-owners set).`)
+  }
+  if (data.staleSourceOwners > 0) {
+    console.log(`  ${countOf(data.staleSourceOwners, 'source owner names', 'source owners name')} a competitor that is no longer tracked and decided nothing here. See: canonry source-owners list ${shellQuote(project)}`)
+  }
+  if (data.filters.query !== null && data.answerTotal === 0) {
+    console.log(`  ${QUERY_WITHOUT_ANSWERS}`)
+    return
   }
   if (data.posts.length === 0) {
     console.log('  No cited social posts match.')
@@ -251,24 +280,36 @@ export async function showCitedSocial(
   }
 }
 
-/** Store the title and channel of cited YouTube videos that have no record yet. */
-export async function lookupCitedSocial(project: string, opts: { limit?: number; format?: string }): Promise<void> {
-  const data = await createApiClient().lookupCitedSocial(project, opts.limit === undefined ? {} : { limit: opts.limit })
+/** Store the title and channel of cited YouTube videos that have no record yet, or ask again about the unavailable ones. */
+export async function lookupCitedSocial(project: string, opts: { limit?: number; retryUnavailable?: boolean; format?: string }): Promise<void> {
+  const data = await createApiClient().lookupCitedSocial(project, {
+    ...(opts.limit === undefined ? {} : { limit: opts.limit }),
+    ...(opts.retryUnavailable ? { retryUnavailable: true } : {}),
+  })
   if (isMachineFormat(opts.format)) {
     printJson(data)
     return
   }
-  if (data.pending === 0) {
+  const retryCommand = `canonry citations social-lookup ${shellQuote(project)} --retry-unavailable`
+  if (data.attempted === 0) {
     console.log('Every cited YouTube video already has a record. Nothing to look up.')
+    if (data.storedUnavailable > 0) {
+      console.log(`  ${countOf(data.storedUnavailable, 'of them has', 'of them have')} no public record on YouTube. Ask again with: ${retryCommand}`)
+    }
     return
   }
-  console.log(`Looked up ${data.attempted} of ${countOf(data.pending, 'cited YouTube video')} with no record.`)
+  const neverAsked = data.attempted - data.retried
+  if (neverAsked > 0 || data.retried === 0) console.log(`Looked up ${neverAsked} of ${countOf(data.pending, 'cited YouTube video')} with no record.`)
+  if (data.retried > 0) console.log(`Asked again about ${data.retried} of ${countOf(data.storedUnavailable, 'video')} stored as having no public record.`)
   console.log(`  ${data.found} stored with title and channel`)
   if (data.unavailable > 0) console.log(`  ${data.unavailable} have no public record on YouTube (removed, private or not embeddable)`)
   if (data.failed > 0) console.log(`  ${data.failed} failed and will be asked again next time`)
   if (data.failed > 0 && data.found + data.unavailable === 0) {
-    console.log('  Every request failed, so YouTube is limiting requests or out of reach. Try again later.')
+    console.log('  Every request failed, so YouTube is limiting or refusing requests, or is out of reach. Try again later.')
   } else if (data.remaining > 0) {
     console.log(`  ${data.remaining} still without a record. Run the command again to continue.`)
+  }
+  if (!opts.retryUnavailable && data.storedUnavailable + data.unavailable > 0) {
+    console.log(`  A video with no public record is not asked again. To ask again: ${retryCommand}`)
   }
 }
