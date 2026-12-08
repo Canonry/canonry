@@ -247,7 +247,9 @@ Artifacts remain available for seven days; after expiry, rerun CI before retryin
 For a local artifact dry run, set `CANONRY_NPM_PUBLISH_TARBALL` to the absolute tarball path and run
 `CANONRY_NPM_PUBLISH_DRY_RUN=1 node scripts/publish-canonry-npm.mjs`.
 Without the tarball variable, the publisher retains its local build-and-publish workflow.
-Homebrew still waits for npm's public metadata and tarball before dispatching the tap update.
+Homebrew waits up to 30 minutes for npm's public metadata and tarball before dispatching the tap update.
+npm has taken 8 to 13 minutes to serve a new Canonry version, so a shorter wait fails the release.
+If the wait still runs out, npm has the package but the tap does not: once `npm view @canonry/canonry@<version> dist.tarball` answers and that URL downloads, re-run the failed `publish-homebrew` job, or run the tap's "Bump formula" workflow with that version.
 
 ## Package Verification
 

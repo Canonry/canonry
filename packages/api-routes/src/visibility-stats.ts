@@ -1,4 +1,4 @@
-import { readCompetitorIdentityChangedAt, readCompetitorLandscape, readCompetitorSetChangedAt } from './competitor-landscape.js'
+import { readCompetitorIdentityChangedAt, readCompetitorLandscape, readCompetitorSetChangedAt, readCompetitorShareSlices } from './competitor-landscape.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -28,6 +28,12 @@ import {
   type VisibilityStatsProviderEntry,
   type VisibilityStatsQueryEntry,
   type VisibilityStatsShareOfVoice,
+  type VisibilityStatsByTopic,
+  type VisibilityStatsTopicFilter,
+  type VisibilityStatsTopicProvider,
+  type VisibilityStatsTopicQueryClass,
+  type VisibilityStatsTopicRow,
+  UNASSIGNED_TOPIC_NAME,
   normalizeIdentityText as normalizeText,
 } from '@canonry/canonry-contracts'
 import { notProbeRun, resolveProject } from './helpers.js'
@@ -37,6 +43,8 @@ import { computeVisibilityCompare, type VisibilityCompareSnapshotInput } from '.
 import { readVisibilityComparisonRuns } from './visibility-report.js'
 import { visibilityComparisonPopulation, VisibilityReportScopeError, type VisibilityReportReaderSelection } from './visibility-report-reader.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { assertTopicsSupported, EMPTY_TOPIC_MESSAGE, readQueryTopicMembership, readQueryTopicScope } from './query-topics.js'
+import { buildQueryAttribution, resolveCurrentQuery } from './visibility-attribution.js'
 
 /** Snapshot fields the aggregation reads. Tri-state `answerMentioned` is read RAW. */
 export interface VisibilityStatsSnapshotInput {
@@ -50,14 +58,28 @@ export interface VisibilityStatsSnapshotInput {
   createdAt: string
 }
 
+/** What a by-topic read groups by: current topic membership, one class at a time. */
+export interface ComputeVisibilityStatsTopicsInput {
+  /** Topics in display order. */
+  topics: ReadonlyArray<{ id: string; name: string }>
+  /** Topic id per tracked query id, read through current membership; absent = Unassigned. */
+  topicIdByQueryId: ReadonlyMap<string, string>
+  /** The class every row covers; `pooled` counts every query (no usable brand name). */
+  queryClass: VisibilityStatsTopicQueryClass
+  /** Keep only this row: a topic id, or `null` for Unassigned. Omit to keep every row. */
+  onlyRow?: string | null
+}
+
 export interface ComputeVisibilityStatsInput {
   /** Currently tracked queries — snapshots are attributed to these. */
   queries: Array<{ id: string; query: string }>
   snapshots: VisibilityStatsSnapshotInput[]
-  /** `'provider'` to emit per-provider breakdowns, else `null`. */
+  /** `'provider'` to emit per-provider breakdowns, else `null`. `'topic'` is driven by `topics`. */
   groupBy: VisibilityStatsGroupBy | null
   /** Each tracked query's class (`readQueryClasses`); when given, rows carry it and totals are split by it. */
   queryClasses?: ReadonlyMap<string, QueryClass | null>
+  /** When given, the result carries `byTopic`. */
+  topics?: ComputeVisibilityStatsTopicsInput
 }
 
 export interface ComputeVisibilityStatsResult {
@@ -67,6 +89,8 @@ export interface ComputeVisibilityStatsResult {
   queries: VisibilityStatsQueryEntry[]
   /** Present only when `queryClasses` was given. */
   byQueryClass?: { branded: VisibilityStatsCounts; nonBrand: VisibilityStatsCounts; unclassified: VisibilityStatsCounts }
+  /** Present only when `topics` was given. */
+  byTopic?: VisibilityStatsByTopic
 }
 
 interface Agg {
@@ -132,30 +156,12 @@ function providerEntries(byProvider: Map<string, Agg>): VisibilityStatsProviderE
     .sort((a, b) => a.provider.localeCompare(b.provider))
 }
 
-type QueryAttributionSnapshot = Pick<VisibilityStatsSnapshotInput, 'queryId' | 'queryText'>
-type CurrentQuery = { id: string; query: string }
-
-export function buildQueryAttribution(projectQueries: CurrentQuery[]): {
-  byId: Map<string, CurrentQuery>
-  byText: Map<string, CurrentQuery>
-} {
-  const byId = new Map<string, CurrentQuery>()
-  const byText = new Map<string, CurrentQuery>()
-  for (const q of projectQueries) {
-    byId.set(q.id, q)
-    byText.set(q.query, q)
-  }
-  return { byId, byText }
+function topicProviderEntries(byProvider: Map<string, Agg>): VisibilityStatsTopicProvider[] {
+  return providerEntries(byProvider).map(entry => ({ ...entry, citationMeasured: entry.total - entry.citationNotMeasured }))
 }
 
-export function resolveCurrentQuery(
-  attribution: ReturnType<typeof buildQueryAttribution>,
-  snap: QueryAttributionSnapshot,
-): CurrentQuery | undefined {
-  if (snap.queryId && attribution.byId.has(snap.queryId)) return attribution.byId.get(snap.queryId)
-  if (snap.queryText && attribution.byText.has(snap.queryText)) return attribution.byText.get(snap.queryText)
-  return undefined
-}
+/** The `byTopic` row key for queries with no topic. Topic ids are UUIDs, so it cannot collide. */
+const UNASSIGNED_ROW = '\u0000unassigned'
 
 /**
  * Pure aggregation: attribute snapshots to currently-tracked queries (by
@@ -188,6 +194,30 @@ export function computeVisibilityStats(input: ComputeVisibilityStatsInput): Comp
     return queryClass === 'branded' ? 'branded' : queryClass === 'non-brand' ? 'nonBrand' : 'unclassified'
   }
 
+  // By topic: one class only, never pooled across classes unless the project
+  // has no brand name to split by. Rows partition that class's answers.
+  const topicInput = input.topics
+  const inTopicScope = (queryId: string): boolean =>
+    topicInput !== undefined && (topicInput.queryClass === 'pooled' || (input.queryClasses?.get(queryId) ?? null) === topicInput.queryClass)
+  const topicRowKey = (queryId: string): string => topicInput?.topicIdByQueryId.get(queryId) ?? UNASSIGNED_ROW
+  interface TopicBucket { agg: Agg; byProvider: Map<string, Agg>; queryCount: number; otherClassQueryCount: number }
+  const byTopicRow = new Map<string, TopicBucket>()
+  const topicBucket = (key: string): TopicBucket => {
+    let bucket = byTopicRow.get(key)
+    if (!bucket) {
+      bucket = { agg: emptyAgg(), byProvider: new Map(), queryCount: 0, otherClassQueryCount: 0 }
+      byTopicRow.set(key, bucket)
+    }
+    return bucket
+  }
+  if (topicInput) {
+    for (const query of input.queries) {
+      const bucket = topicBucket(topicRowKey(query.id))
+      if (inTopicScope(query.id)) bucket.queryCount++
+      else bucket.otherClassQueryCount++
+    }
+  }
+
   for (const snap of input.snapshots) {
     const resolved = resolveCurrentQuery(attribution, snap)
     if (!resolved) continue
@@ -200,6 +230,13 @@ export function computeVisibilityStats(input: ComputeVisibilityStatsInput): Comp
     addSnapshot(bucket.agg, snap)
     addSnapshot(totals, snap)
     if (input.queryClasses) addSnapshot(byClass[classKey(resolved.id)], snap)
+    if (topicInput && inTopicScope(resolved.id)) {
+      const row = topicBucket(topicRowKey(resolved.id))
+      addSnapshot(row.agg, snap)
+      const providerAgg = row.byProvider.get(snap.provider) ?? emptyAgg()
+      addSnapshot(providerAgg, snap)
+      row.byProvider.set(snap.provider, providerAgg)
+    }
 
     if (wantProviders) {
       const qpAgg = bucket.byProvider.get(snap.provider) ?? emptyAgg()
@@ -224,6 +261,30 @@ export function computeVisibilityStats(input: ComputeVisibilityStatsInput): Comp
     }))
     .sort((a, b) => a.query.localeCompare(b.query))
 
+  let byTopic: VisibilityStatsByTopic | undefined
+  if (topicInput) {
+    const row = (key: string, topicId: string | null, name: string): VisibilityStatsTopicRow => {
+      const bucket = topicBucket(key)
+      const rowCounts = counts(bucket.agg)
+      return {
+        topicId,
+        name,
+        queryCount: bucket.queryCount,
+        otherClassQueryCount: bucket.otherClassQueryCount,
+        ...rowCounts,
+        citationMeasured: rowCounts.total - rowCounts.citationNotMeasured,
+        firstObserved: bucket.agg.first,
+        lastObserved: bucket.agg.last,
+        providers: topicProviderEntries(bucket.byProvider),
+      }
+    }
+    const rows = [
+      ...topicInput.topics.map(topic => row(topic.id, topic.id, topic.name)),
+      row(UNASSIGNED_ROW, null, UNASSIGNED_TOPIC_NAME),
+    ].filter(entry => topicInput.onlyRow === undefined || entry.topicId === topicInput.onlyRow)
+    byTopic = { membership: 'current', queryClass: topicInput.queryClass, rows }
+  }
+
   return {
     totals: counts(totals),
     ...(wantProviders ? { byProvider: providerEntries(totalsByProvider) } : {}),
@@ -231,6 +292,7 @@ export function computeVisibilityStats(input: ComputeVisibilityStatsInput): Comp
     ...(input.queryClasses
       ? { byQueryClass: { branded: counts(byClass.branded), nonBrand: counts(byClass.nonBrand), unclassified: counts(byClass.unclassified) } }
       : {}),
+    ...(byTopic ? { byTopic } : {}),
   }
 }
 
@@ -249,6 +311,7 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
       month?: string
       shareOfVoice?: string
       queryClass?: string
+      topic?: string
     }
   }>('/projects/:name/visibility-stats', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
@@ -261,13 +324,18 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
       month: monthRaw,
       shareOfVoice: shareOfVoiceRaw,
       queryClass: queryClassRaw,
+      topic: topicRaw,
     } = request.query
 
     let groupBy: VisibilityStatsGroupBy | null = null
     if (groupByRaw !== undefined && groupByRaw !== '') {
-      if (groupByRaw !== 'provider') throw validationError('"groupBy" must be "provider"')
-      groupBy = 'provider'
+      if (groupByRaw !== 'provider' && groupByRaw !== 'topic') throw validationError('"groupBy" must be "provider" or "topic"')
+      groupBy = groupByRaw
     }
+    // An empty `topic` is a caller's mistake, never "no filter": reading the
+    // whole project under it would pass the whole off as one topic.
+    if (topicRaw !== undefined && topicRaw.trim() === '') throw validationError(EMPTY_TOPIC_MESSAGE)
+    const hasTopicFilter = topicRaw !== undefined
 
     const hasSince = sinceRaw !== undefined && sinceRaw !== ''
     const hasUntil = untilRaw !== undefined && untilRaw !== ''
@@ -329,11 +397,27 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
       lastRuns = n
     }
 
-    const projectQueries = app.db
+    const trackedQueries = app.db
       .select({ id: queries.id, query: queries.query })
       .from(queries)
       .where(eq(queries.projectId, project.id))
       .all()
+
+    // Topics read through CURRENT membership: a topic's history is how the
+    // queries in it now performed. A topic filter narrows every figure below
+    // to those queries; Simple projects only.
+    let projectQueries = trackedQueries
+    let topicFilter: VisibilityStatsTopicFilter | undefined
+    let membership: ReturnType<typeof readQueryTopicMembership> | undefined
+    if (groupBy === 'topic' || hasTopicFilter) {
+      assertTopicsSupported(app.db, project)
+      membership = readQueryTopicMembership(app.db, project.id, trackedQueries)
+    }
+    if (hasTopicFilter && membership) {
+      const scope = readQueryTopicScope(app.db, project.id, topicRaw as string, trackedQueries, membership)
+      topicFilter = scope.filter
+      projectQueries = trackedQueries.filter(query => scope.queryIds.has(query.id))
+    }
 
     // Answer-visibility runs only (the only kind that writes query_snapshots),
     // probe runs excluded, terminal-with-data statuses only. Newest first so
@@ -373,8 +457,28 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
     // The class each query is measured under, the same read the query list uses,
     // so totals can be split and branded never pools with non-brand unseen.
     const queryClasses = readQueryClasses(app.db, project, projectQueries)
-    const stats = computeVisibilityStats({ queries: projectQueries, snapshots, groupBy, queryClasses })
-    const queryAttribution = buildQueryAttribution(projectQueries)
+    // Non-brand unless asked, like share of voice; pooled only when the
+    // project has no brand name to classify by.
+    const topicQueryClass: VisibilityStatsTopicQueryClass = projectQueryClassifier(project) ? requestedQueryClass : 'pooled'
+    const stats = computeVisibilityStats({
+      queries: projectQueries,
+      snapshots,
+      groupBy,
+      queryClasses,
+      ...(groupBy === 'topic' && membership
+        ? {
+            topics: {
+              topics: membership.topics,
+              topicIdByQueryId: membership.topicIdByQueryId,
+              queryClass: topicQueryClass,
+              ...(topicFilter ? { onlyRow: topicFilter.topicId } : {}),
+            },
+          }
+        : {}),
+    })
+    // Every tracked query, even under a topic filter: a topic's share is one
+    // slice of the class's whole read, which picks the competitor frame.
+    const queryAttribution = buildQueryAttribution(trackedQueries)
 
     // Share of voice (opt-in) — how often the project's brand is named in answer
     // text vs the selected competitor set, across the SAME window of runs,
@@ -382,9 +486,11 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
     // caller asks otherwise); branded and non-brand never share a denominator.
     // Loads answerText only on this path so the default endpoint stays lean.
     let shareOfVoice: VisibilityStatsShareOfVoice | undefined
+    let byTopic = stats.byTopic
     if (wantShareOfVoice) {
       const advanced = activeMeasurementPlan(app.db, project.id)?.plan.schemaVersion === 2
-      const attributedSnapshotIds = !advanced && runIds.length > 0
+      // Each answer this read attributes to a tracked query, with that query.
+      const attributed = !advanced && runIds.length > 0
         ? app.db
             .select({
               id: querySnapshots.id,
@@ -394,21 +500,52 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
             .from(querySnapshots)
             .where(inArray(querySnapshots.runId, runIds))
             .all()
-            .filter((s) => resolveCurrentQuery(queryAttribution, s) !== undefined)
-            .map((snapshot) => snapshot.id)
+            .flatMap((snapshot) => {
+              const query = resolveCurrentQuery(queryAttribution, snapshot)
+              return query ? [{ id: snapshot.id, queryId: query.id }] : []
+            })
         : []
       const queryClass = advanced || projectQueryClassifier(project) ? requestedQueryClass : 'all'
-      const landscape = readCompetitorLandscape(app, project.name, { window: 'all', queryClass }, {
-        runIds,
-        // Advanced assignment edges own attribution; Simple keeps the stats basket.
-        ...(advanced ? {} : { snapshotIds: attributedSnapshotIds }),
-        autoAdvanced: true,
-      })
-      shareOfVoice = shareOfVoiceFromLandscape(landscape, queryClass === 'all' ? 'pooled' : queryClass)
+      const shareClass = queryClass === 'all' ? 'pooled' : queryClass
+      if (membership) {
+        // Every topic's share, and the whole read's, from ONE read of the
+        // stored answers. The whole read picks the competitor frame (the
+        // observed floor applies to it, never to a topic), and each topic is
+        // counted against that frame: the rows' counts sum to the whole, and
+        // `topic=` reads the same figures as that topic's row. Topics are
+        // Simple-only, so attribution is always the stats basket.
+        const rowKey = (topicId: string | null): string => topicId ?? UNASSIGNED_ROW
+        const slices = new Map<string, string[]>()
+        for (const row of byTopic?.rows ?? []) slices.set(rowKey(row.topicId), [])
+        if (topicFilter) slices.set(rowKey(topicFilter.topicId), [])
+        for (const entry of attributed) slices.get(rowKey(membership.topicIdByQueryId.get(entry.queryId) ?? null))?.push(entry.id)
+        const shares = readCompetitorShareSlices(app, project.name, { window: 'all', queryClass }, {
+          runIds,
+          whole: attributed.map(entry => entry.id),
+          slices,
+          autoAdvanced: true,
+        })
+        shareOfVoice = shareOfVoiceFromLandscape(topicFilter ? shares.slices.get(rowKey(topicFilter.topicId))! : shares.whole, shareClass)
+        if (byTopic) {
+          byTopic = {
+            ...byTopic,
+            rows: byTopic.rows.map(row => ({ ...row, shareOfVoice: shareOfVoiceFromLandscape(shares.slices.get(rowKey(row.topicId))!, shareClass) })),
+          }
+        }
+      } else {
+        const landscape = readCompetitorLandscape(app, project.name, { window: 'all', queryClass }, {
+          runIds,
+          // Advanced assignment edges own attribution; Simple keeps the stats basket.
+          ...(advanced ? {} : { snapshotIds: attributed.map(entry => entry.id) }),
+          autoAdvanced: true,
+        })
+        shareOfVoice = shareOfVoiceFromLandscape(landscape, shareClass)
+      }
     }
 
     const response: VisibilityStatsDto = {
       project: project.name,
+      ...(topicFilter ? { topic: topicFilter } : {}),
       window: {
         // A `month` request echoes the resolved inclusive bounds it expanded to,
         // so the window is self-documenting regardless of which input was used.
@@ -420,11 +557,11 @@ export async function visibilityStatsRoutes(app: FastifyInstance) {
       totals: stats.totals,
       ...(stats.byQueryClass ? { byQueryClass: stats.byQueryClass } : {}),
       queries: stats.queries,
-      // `groupBy` + `byProvider` appear together only when a breakdown was
-      // requested; both are OMITTED otherwise (absent = no breakdown) so the
-      // SDK types `groupBy` as `groupBy?: 'provider'` rather than a misleading
-      // always-present literal.
+      // `groupBy` appears only with the breakdown it asked for (`byProvider` or
+      // `byTopic`); all are OMITTED otherwise (absent = no breakdown), so the
+      // SDK types `groupBy` as optional rather than an always-present literal.
       ...(groupBy === 'provider' ? { groupBy, byProvider: stats.byProvider ?? [] } : {}),
+      ...(groupBy === 'topic' && byTopic ? { groupBy, byTopic } : {}),
       ...(shareOfVoice ? { shareOfVoice } : {}),
     }
     return reply.send(response)

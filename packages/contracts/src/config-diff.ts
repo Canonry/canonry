@@ -89,15 +89,25 @@ const configStateNotificationSchema = z.object({
   source: z.string().optional(),
 })
 
+const configStateTopicSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  sortOrder: z.number().int(),
+  /** The tracked queries in the topic, by current text. */
+  queries: z.array(z.string()),
+})
+
 export const projectConfigStateSchema = z.object({
   project: z.object({ id: z.string(), name: z.string() }),
   configRevision: z.number().int(),
   fields: projectFieldsStateSchema,
   queries: z.array(z.object({ id: z.string(), text: z.string() })),
   competitors: z.array(z.object({ id: z.string(), domain: z.string(), aliases: z.array(z.string()) })),
+  topics: z.array(configStateTopicSchema),
   schedule: scheduleStateSchema.nullable(),
   notifications: z.array(configStateNotificationSchema),
-  managed: z.object({ queries: z.boolean(), competitors: z.boolean(), schedule: z.boolean(), notifications: z.boolean() }),
+  managed: z.object({ queries: z.boolean(), competitors: z.boolean(), topics: z.boolean(), schedule: z.boolean(), notifications: z.boolean() }),
   detachedSnapshotCount: z.number().int().nonnegative(),
 })
 
@@ -142,6 +152,23 @@ export const applyPreviewDtoSchema = z.object({
     removed: z.array(z.string()),
     aliasChanges: z.array(z.object({ domain: z.string(), before: z.array(z.string()), after: z.array(z.string()) })),
     droppedAliases: z.array(droppedAliasSchema),
+  }),
+  /**
+   * Topic changes. `added`, `removed` and `changed` move only when the spec
+   * manages topics (`managed`). `assignments` lists every tracked query whose
+   * topic changes (`null` = Unassigned), managed or not: a query the apply adds
+   * back rejoins the topic it had. Topic changes never touch query rows.
+   */
+  topics: z.object({
+    managed: z.boolean(),
+    added: z.array(z.string()),
+    removed: z.array(z.string()),
+    changed: z.array(z.object({
+      name: z.string(),
+      before: z.object({ name: z.string(), description: z.string().nullable(), sortOrder: z.number().int() }),
+      after: z.object({ name: z.string(), description: z.string().nullable(), sortOrder: z.number().int() }),
+    })),
+    assignments: z.array(z.object({ query: z.string(), from: z.string().nullable(), to: z.string().nullable() })),
   }),
   schedule: z.object({
     managed: z.boolean(),
@@ -235,6 +262,51 @@ function competitorDiff(before: ProjectConfigState | null, after: ProjectConfigS
   }
 }
 
+function topicDiff(before: ProjectConfigState | null, after: ProjectConfigState): ApplyPreviewDto['topics'] {
+  const beforeTopics = before?.topics ?? []
+  const beforeById = new Map(beforeTopics.map(topic => [topic.id, topic]))
+  const afterById = new Map(after.topics.map(topic => [topic.id, topic]))
+  const changed: ApplyPreviewDto['topics']['changed'] = []
+  for (const [id, topic] of afterById) {
+    const previous = beforeById.get(id)
+    if (previous && (previous.name !== topic.name || previous.description !== topic.description || previous.sortOrder !== topic.sortOrder)) {
+      changed.push({
+        name: topic.name,
+        before: { name: previous.name, description: previous.description, sortOrder: previous.sortOrder },
+        after: { name: topic.name, description: topic.description, sortOrder: topic.sortOrder },
+      })
+    }
+  }
+  // A query's topic before and after, by normalized text and topic id, so a
+  // topic renamed in place is not read as a move.
+  const topicOf = (topics: ProjectConfigState['topics']) => {
+    const byKey = new Map<string, { id: string; name: string }>()
+    for (const topic of topics) {
+      for (const query of topic.queries) byKey.set(normalizeQueryText(query), { id: topic.id, name: topic.name })
+    }
+    return byKey
+  }
+  const beforeTopicOf = topicOf(beforeTopics)
+  const afterTopicOf = topicOf(after.topics)
+  const assignments: ApplyPreviewDto['topics']['assignments'] = []
+  const seen = new Set<string>()
+  for (const query of after.queries) {
+    const key = normalizeQueryText(query.text)
+    if (seen.has(key)) continue
+    seen.add(key)
+    const from = beforeTopicOf.get(key) ?? null
+    const to = afterTopicOf.get(key) ?? null
+    if ((from?.id ?? null) !== (to?.id ?? null)) assignments.push({ query: query.text, from: from?.name ?? null, to: to?.name ?? null })
+  }
+  return {
+    managed: after.managed.topics,
+    added: [...afterById.values()].filter(topic => !beforeById.has(topic.id)).map(topic => topic.name),
+    removed: beforeTopics.filter(topic => !afterById.has(topic.id)).map(topic => topic.name),
+    changed,
+    assignments,
+  }
+}
+
 function scheduleDiff(before: ProjectConfigState | null, after: ProjectConfigState): ApplyPreviewDto['schedule'] {
   const previous = before?.schedule ?? null
   const next = after.schedule ?? null
@@ -291,6 +363,7 @@ export function diffProjectConfigState(before: ProjectConfigState | null, after:
   }
   const queries = queryDiff(before, after)
   const competitors = competitorDiff(before, after, options.droppedAliases ?? [])
+  const topics = topicDiff(before, after)
   const schedule = scheduleDiff(before, after)
   const notifications = notificationDiff(before, after)
   const effects: ApplyPreviewDto['effects'] = []
@@ -300,6 +373,7 @@ export function diffProjectConfigState(before: ProjectConfigState | null, after:
     || competitors.removed.length > 0 || competitors.aliasChanges.length > 0 || competitors.droppedAliases.length > 0 || schedule.action !== 'none'
     || notifications.added.length > 0 || notifications.removed.length > 0 || notifications.kept.length > 0
     || queries.snapshotsDetached > 0
+    || topics.added.length > 0 || topics.removed.length > 0 || topics.changed.length > 0 || topics.assignments.length > 0
   return {
     project: { id: before?.project.id ?? null, name: after.project.name },
     action: before ? (changed ? 'update' : 'none') : 'create',
@@ -308,6 +382,7 @@ export function diffProjectConfigState(before: ProjectConfigState | null, after:
     fields: fields as ApplyPreviewDto['fields'],
     queries,
     competitors,
+    topics,
     schedule,
     notifications,
     effects,

@@ -111,6 +111,13 @@ Shows which source categories AI models cite for your queries. Helps identify:
 - Whether competitors dominate specific categories
 - Content format opportunities (FAQ, how-to, comparison pages)
 
+### Rates by query topic (`visibility-stats --by topic`)
+When the operator has grouped queries into topics (`cnry topics list`), `cnry visibility-stats <project> --by topic` (MCP: `canonry_visibility_stats` with `groupBy: "topic"`) gives one row per topic plus Unassigned, each with per-engine counts. Read it like any other rate:
+- Mention (`mentioned` of `checked`) and citation (`cited` of `citationMeasured`) stay separate, each with its own denominator.
+- The rows cover ONE class: non-brand by default; ask for `--query-class branded` separately. `otherClassQueryCount` says how many of a topic's queries were left out on purpose.
+- Membership is current: a topic's figure for an old month is how the queries in it NOW performed then. Say so when you compare periods, and do not present a move of queries between topics as a change in performance.
+- A topic holds few queries, so its rates rest on few answers. Quote the counts with the rate, and use `visibility-compare` for any month-over-month claim.
+
 ### Winnability gate + briefs (`canonry content targets|map|brief`)
 Every content target carries a deterministic `winnabilityClass`: **ownable** (worth writing for) or **ceded** (the cited surface is dominated by aggregators/OTAs or editorial media, a head term first-party content cannot realistically win). It is derived (no LLM) by classifying each cited domain through the shared surface classifier (own > tracked competitor > stored discovery class > static allow-list), so well-known aggregators/editorial cede immediately, no discovery run required. **`canonry discover run`** improves recall for niche domains the allow-list misses; a target only fails open to `ownable` when none of its cited surface is recognized. `canonry doctor --project <project> --check content.winnability.coverage` reports recognized-coverage of the cited surface and, when the project has no ICP, nudges you to set one (discovery needs it). It is advice, not an instrument fault: it shows in `canonry doctor` and never sends a health alert.
 - `canonry content targets <project> --ownable` — the winnable shortlist (ownable rows sort first by default).

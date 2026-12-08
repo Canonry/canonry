@@ -237,6 +237,9 @@ jobs:
       github.ref_name == github.event.repository.default_branch && github.event_name == 'push' &&
       needs.version.outputs.version_changed == 'true'
     runs-on: ubuntu-latest
+    # Longer than the tarball wait below, so a slow registry ends in that step's
+    # own error and not in a cancelled job.
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -259,35 +262,46 @@ jobs:
           node-version: 26.12.1
           registry-url: https://registry.npmjs.org
 
-      # npm can accept a scoped publish while its public metadata and tarball
-      # remain unavailable for several minutes. Do not dispatch the tap until
-      # the exact artifact it will hash is publicly readable.
+      # npm accepts a scoped publish minutes before its public metadata and
+      # tarball are readable. Across six releases in December 2026 the version
+      # took 8 to 13 minutes to be listed, and on the last one the tarball
+      # stayed unreadable for over a minute more, so a 10-minute wait failed
+      # two releases in a row. Wait by the clock, well past the slowest release
+      # seen. Do not dispatch the tap until the exact artifact it will hash is
+      # publicly readable.
       - name: Wait for published Canonry tarball
         if: steps.check-token.outputs.configured == 'true'
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          TARBALL_WAIT_SECONDS: 1800
           NPM_CONFIG_FETCH_RETRIES: 0
           NPM_CONFIG_FETCH_TIMEOUT: 10000
         run: |
           set -euo pipefail
           package="@canonry/canonry@$VERSION"
+          SECONDS=0
 
-          for attempt in {1..60}; do
+          while true; do
             tarball_url="$(npm view "$package" dist.tarball 2>/dev/null || true)"
-            if [[ "$tarball_url" == https://registry.npmjs.org/* ]] && \
-              curl -fsSIL --connect-timeout 5 --max-time 10 "$tarball_url" >/dev/null; then
-              echo "$package is publicly available"
-              exit 0
+            if [[ "$tarball_url" == https://registry.npmjs.org/* ]]; then
+              if curl -fsSIL --connect-timeout 5 --max-time 10 "$tarball_url" >/dev/null; then
+                echo "$package is publicly available after ${SECONDS}s"
+                exit 0
+              fi
+              state="listed, but its tarball is not readable yet"
+            else
+              state="not listed yet"
             fi
 
-            echo "$package is still processing (attempt $attempt/60)"
-            if [[ "$attempt" -lt 60 ]]; then
-              sleep 10
+            if (( SECONDS >= TARBALL_WAIT_SECONDS )); then
+              break
             fi
+            echo "$package is $state (${SECONDS}s of ${TARBALL_WAIT_SECONDS}s)"
+            sleep 10
           done
 
-          echo "::error::$package was not publicly available after 10 minutes"
+          echo "::error::$package was not publicly available after $((TARBALL_WAIT_SECONDS / 60)) minutes ($state). When npm serves it, re-run this job, or run the tap's Bump formula workflow with version $VERSION."
           exit 1
 
       - name: Notify Homebrew tap

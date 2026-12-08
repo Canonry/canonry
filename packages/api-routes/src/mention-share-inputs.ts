@@ -11,9 +11,10 @@ import {
   type CompetitorIdentityInput,
   type MentionIdentity,
   type QueryClass,
+  percentOf,
   type VisibilityStatsShareOfVoice,
-  type CompetitorLandscapeResponse,
 } from '@canonry/canonry-contracts'
+import type { LandscapeShareSource } from './competitor-landscape.js'
 import { storedDirectCompetitorDomains, type MentionShareCompetitor, type MentionShareSnapshot, type CompetitorLandscapeSurfaceClass } from '@canonry/canonry-intelligence'
 import { domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
@@ -174,16 +175,40 @@ export function buildMentionShareInputs(opts: {
 }
 
 /** Adapt the full, uncapped comparison set; presentation rows may be truncated. */
-export function shareOfVoiceFromLandscape(landscape: CompetitorLandscapeResponse, queryClass: QueryClass | 'pooled'): VisibilityStatsShareOfVoice {
+/**
+ * Share of voice from one landscape count. Each competitor carries its part
+ * of the frame's mentions (`share`, from the same `percentOf` as the
+ * project's `percent`, so they sum to 100 up to rounding) and its `rank`
+ * among the project and every tracked competitor; the project carries
+ * `projectRank`. Equal mentions share a rank and the next rank skips
+ * (1, 2, 2, 4). Shares and ranks are null whenever `percent` is: without a
+ * competitive frame there is nothing to share or rank.
+ */
+export function shareOfVoiceFromLandscape(landscape: LandscapeShareSource, queryClass: QueryClass | 'pooled'): VisibilityStatsShareOfVoice {
   const comparison = landscape.comparison ?? []
+  const percent = landscape.project.shareOfVoice
+  const projectMentions = landscape.project.mentionCount
+  const mentionCredits = landscape.evidence.mentionCredits
+  const everyBrand = [projectMentions, ...comparison.map(row => row.mentions)]
+  const rankOf = (mentions: number): number | null =>
+    percent === null ? null : 1 + everyBrand.filter(other => other > mentions).length
   return {
     basis: landscape.basis, availability: landscape.availability, reason: landscape.reason,
     measurementScope: landscape.scope.kind === 'all-markets' ? 'all-markets' : 'project',
-    queryClass, percent: landscape.project.shareOfVoice,
+    queryClass, percent,
     competitorCount: comparison.length,
-    projectMentions: landscape.project.mentionCount,
-    competitorMentions: landscape.evidence.mentionCredits - landscape.project.mentionCount,
+    projectMentions,
+    competitorMentions: mentionCredits - projectMentions,
     snapshotsWithAnswerText: landscape.evidence.answeredResults,
-    perCompetitor: comparison.filter(row => row.mentions > 0).sort((a, b) => b.mentions - a.mentions || a.domain.localeCompare(b.domain)),
+    projectRank: rankOf(projectMentions),
+    perCompetitor: comparison
+      .filter(row => row.mentions > 0)
+      .sort((a, b) => b.mentions - a.mentions || a.domain.localeCompare(b.domain))
+      .map(row => ({
+        domain: row.domain,
+        mentions: row.mentions,
+        share: percent === null ? null : percentOf(row.mentions, mentionCredits),
+        rank: rankOf(row.mentions),
+      })),
   }
 }

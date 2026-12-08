@@ -239,6 +239,56 @@ describe('universal MCP operations guidance', () => {
     expect(text).toContain('canonry_project_setup')
   })
 
+  it('routes a question about what the answers cite to the cited-source reads, keeping rate and traffic intents on their own routes', async () => {
+    const intent = 'which YouTube videos do AI answers cite, own vs competitor'
+    const help = { name: 'canonry_help', arguments: { intent } }
+    // Progressive stdio: the reads live in the monitoring toolkit, so help offers it and names them in the guidance.
+    const progressive = await connect()
+    const before = await progressive.client.callTool(help)
+    expect(before.structuredContent).toMatchObject({
+      workflow: 'citations', next: ['canonry_projects_list', 'canonry_project_overview'], loadToolkits: ['monitoring'],
+    })
+    expect(before.structuredContent).not.toHaveProperty('actions')
+    expect(before.structuredContent?.guidance).toContain('canonry_citation_social')
+    await progressive.client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'monitoring' } })
+    const after = await progressive.client.callTool(help)
+    expect(after.structuredContent).toMatchObject({
+      next: ['canonry_projects_list', 'canonry_citation_social', 'canonry_citation_urls', 'canonry_source_owners_list'],
+      actions: ['canonry_citation_social_lookup', 'canonry_source_owner_set'],
+    })
+    expect(after.structuredContent).not.toHaveProperty('loadToolkits')
+
+    // A hosted read-only catalog gets the same reads at once and neither approval-bound action.
+    const { client } = await connect({ tiers: CANONRY_MCP_TIERS, scope: 'read-only' })
+    const hosted = await client.callTool(help)
+    expect(hosted.structuredContent).toMatchObject({
+      workflow: 'citations',
+      next: ['canonry_projects_list', 'canonry_citation_social', 'canonry_citation_urls', 'canonry_source_owners_list'],
+    })
+    expect(hosted.structuredContent).not.toHaveProperty('actions')
+    expect(hosted.structuredContent).not.toHaveProperty('loadToolkits')
+
+    const routes: Array<[string, string]> = [
+      ['citations', 'citations'],
+      ['youtube video citations', 'citations'],
+      ['who owns the cited channels', 'citations'],
+      // Named for what is cited, so it outranks the later routes these words belong to.
+      ['which queries cite a competitor video', 'citations'],
+      ['weekly report of what got cited', 'citations'],
+      // Status and diagnose come first and keep their keywords.
+      ['overview of cited pages', 'status'],
+      ['why did citations change', 'diagnose'],
+      // A rate is not a cited source, and a platform name alone is not a citation question.
+      ['monthly report with mention and citation rates', 'reports'],
+      ['traffic from youtube', 'integrations'],
+      ['citation rate', 'status'],
+    ]
+    for (const [phrase, workflow] of routes) {
+      const result = await client.callTool({ name: 'canonry_help', arguments: { intent: phrase } })
+      expect(result.structuredContent?.workflow, phrase).toBe(workflow)
+    }
+  })
+
   it('keeps eager stdio distinct from hosted mode and validates intents', async () => {
     const { client, catalog } = await connect({ eager: true })
     expect(operationsHelp(catalog.helpResult(), 'stdio-fixed-catalog', 'unknown').workflow).toBe('status')

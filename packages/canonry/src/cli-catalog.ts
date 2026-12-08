@@ -57,6 +57,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Projects",
     "summary": "Add, remove, list competitors and their aliases"
   },
+  "topics": {
+    "section": "Projects",
+    "summary": "Group tracked queries into topics you choose"
+  },
   "run": {
     "section": "Monitoring",
     "summary": "Trigger visibility sweeps"

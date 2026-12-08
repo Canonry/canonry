@@ -112,6 +112,7 @@ const expectedToolNames = [
   'canonry_content_gaps',
   'canonry_queries_list',
   'canonry_keywords_list',
+  'canonry_topics_list',
   'canonry_competitors_list',
   'canonry_schedule_preview',
   'canonry_schedule_get',
@@ -302,6 +303,10 @@ const expectedToolNames = [
   'canonry_competitors_aliases_block',
   'canonry_competitors_aliases_unblock',
   'canonry_competitors_remove',
+  'canonry_topics_create',
+  'canonry_topics_update',
+  'canonry_topics_delete',
+  'canonry_topics_assign',
   'canonry_schedule_set',
   'canonry_schedule_delete',
   'canonry_insight_dismiss',
@@ -914,7 +919,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(259)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(260)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -986,7 +991,7 @@ describe('MCP tool registry', () => {
     }
     // 66 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
     expect(counts.get('monitoring')).toBe(89)
-    expect(counts.get('setup')).toBe(76)
+    expect(counts.get('setup')).toBe(81)
     expect(counts.get('gsc')).toBe(15)
     expect(counts.get('ga')).toBe(17)
     expect(counts.get('gbp')).toBe(18)
@@ -1322,6 +1327,11 @@ describe('MCP tool registry', () => {
     expect(annotations.canonry_competitors_auto_aliases_apply).toMatchObject({ readOnlyHint: false, idempotentHint: true, destructiveHint: false })
     expect(annotations.canonry_competitors_aliases_block).toMatchObject({ readOnlyHint: false, idempotentHint: true, destructiveHint: false })
     expect(annotations.canonry_competitors_aliases_unblock).toMatchObject({ readOnlyHint: false, idempotentHint: true, destructiveHint: false })
+    // Topic writes touch local stored grouping only: no provider, no query row, no answer.
+    expect(annotations.canonry_topics_create).toEqual({ readOnlyHint: false, idempotentHint: false, destructiveHint: false, openWorldHint: false })
+    expect(annotations.canonry_topics_update).toEqual({ readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false })
+    expect(annotations.canonry_topics_delete).toEqual({ readOnlyHint: false, idempotentHint: false, destructiveHint: true, openWorldHint: false })
+    expect(annotations.canonry_topics_assign).toEqual({ readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false })
     expect(annotations.canonry_schedule_set).toMatchObject({ idempotentHint: true, destructiveHint: false })
     expect(annotations.canonry_schedule_delete).toMatchObject({ idempotentHint: false, destructiveHint: true })
     expect(annotations.canonry_insight_dismiss).toMatchObject({ idempotentHint: true, destructiveHint: false })
