@@ -79,11 +79,15 @@ function renderCard({ viewer = false, onManageTopics }: { viewer?: boolean; onMa
 }
 
 function topicRow(table: HTMLElement, name: string): HTMLElement {
-  return within(table).getByRole('button', { name }).closest('tr')!
+  return within(table).getByRole('rowheader', { name: new RegExp(`^${name}`) }).closest('tr')!
+}
+
+function rowHeaders(table: HTMLElement): string[] {
+  return within(table).getAllByRole('rowheader').map(header => header.textContent ?? '')
 }
 
 describe('By topic', () => {
-  test('reads the latest check by topic, non-brand by default, and shows each rate beside its own base', async () => {
+  test('reads the latest check by topic, non-brand by default, and shows a closed topic as its two rates', async () => {
     const reads = installStats()
     renderCard()
 
@@ -95,15 +99,16 @@ describe('By topic', () => {
     expect(screen.getByText('Non-brand queries')).toBeTruthy()
 
     const therapy = topicRow(table, 'Therapy')
-    expect(within(therapy).getByText('3 non-brand queries')).toBeTruthy()
-    expect(within(therapy).getByText('43.0%')).toBeTruthy()
-    expect(within(therapy).getByText('3 of 7 checked answers')).toBeTruthy()
-    expect(within(therapy).getByText('40.0%')).toBeTruthy()
+    const [mentioned, cited] = within(therapy).getAllByRole('cell')
+    // The rate is the API's own; its answers and class stay in the accessible text, out of sight until it opens.
+    expect(mentioned!.textContent).toBe('3 of 7 checked answers 43.0%, non-brand queries')
     // Cited's base is the answers whose engine returns sources; the API's count of the rest says why it is smaller.
-    expect(within(therapy).getByText('2 of 5 answers')).toBeTruthy()
-    expect(within(therapy).getByText('4 not measured')).toBeTruthy()
+    expect(cited!.textContent).toBe('2 of 5 answers, 4 not measured 40.0%, non-brand queries')
+    expect(within(mentioned!).getByText('3 of 7 checked answers').classList.contains('sr-only')).toBe(true)
+    expect(within(cited!).getByText('2 of 5 answers, 4 not measured').classList.contains('sr-only')).toBe(true)
+    expect(within(therapy).queryByText('3 non-brand queries')).toBeNull()
     // Topics first, in the API's order, then Unassigned.
-    expect(within(table).getAllByRole('button').map(button => button.textContent)).toEqual(['Therapy', 'Urgent care', 'Unassigned'])
+    expect(rowHeaders(table)).toEqual(['Therapy', 'Urgent care', 'Unassigned'])
   })
 
   test('says why a figure is empty instead of showing 0%', async () => {
@@ -111,17 +116,18 @@ describe('By topic', () => {
     renderCard()
     const table = await screen.findByRole('table', { name: 'By topic, non-brand queries' })
 
+    // A topic with no queries in this class has nothing to open: one note says why.
     const urgentCare = topicRow(table, 'Urgent care')
-    expect(within(urgentCare).getByText('No non-brand queries')).toBeTruthy()
-    expect(within(urgentCare).getAllByText('No answers')).toHaveLength(2)
+    expect(within(urgentCare).queryByRole('button')).toBeNull()
+    expect(within(urgentCare).getByText('No queries yet')).toBeTruthy()
     const unassigned = topicRow(table, 'Unassigned')
     expect(within(unassigned).getByText('Not checked')).toBeTruthy()
     expect(within(unassigned).getByText('Not measured')).toBeTruthy()
     for (const empty of [urgentCare, unassigned]) expect(within(empty).queryByText(/%/)).toBeNull()
   })
 
-  test('opens one row per engine under a topic and names the queries the class leaves out', async () => {
-    installStats()
+  test('opens a topic to its answer counts and one row per engine, and leads to its queries in the other class', async () => {
+    const reads = installStats(params => jsonResponse(stats(defaultRows(), { queryClass: params.get('queryClass') === 'branded' ? 'branded' : 'non-brand' })))
     renderCard()
     const table = await screen.findByRole('table', { name: 'By topic, non-brand queries' })
     expect(within(table).queryByRole('rowheader', { name: 'OpenAI' })).toBeNull()
@@ -129,6 +135,10 @@ describe('By topic', () => {
     const toggle = within(table).getByRole('button', { name: 'Therapy' })
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const therapy = topicRow(table, 'Therapy')
+    expect(within(therapy).getByText('3 non-brand queries')).toBeTruthy()
+    expect(within(therapy).getByText('3 of 7 checked answers').classList.contains('sr-only')).toBe(false)
+    expect(within(therapy).getByText('2 of 5 answers, 4 not measured').classList.contains('sr-only')).toBe(false)
     const openai = within(table).getByRole('rowheader', { name: 'OpenAI' }).closest('tr')!
     expect(within(openai).getByText('75.0%')).toBeTruthy()
     expect(within(openai).getByText('3 of 4 answers')).toBeTruthy()
@@ -137,12 +147,19 @@ describe('By topic', () => {
     expect(within(local).getByText('0%')).toBeTruthy()
     expect(within(local).getByText('0 of 3 checked answers')).toBeTruthy()
     expect(within(local).getByText('Not measured')).toBeTruthy()
-    expect(within(table).getByText('Also in this topic: 2 branded queries, shown under Branded.')).toBeTruthy()
 
-    fireEvent.click(within(table).getByRole('button', { name: 'Urgent care' }))
-    expect(within(table).getByText('No answers in this window.')).toBeTruthy()
-    fireEvent.click(toggle)
-    expect(within(table).queryByRole('rowheader', { name: 'OpenAI' })).toBeNull()
+    // The topic's queries in the other class are one click away, and the topic stays open there.
+    fireEvent.click(within(table).getByRole('button', { name: 'Plus 2 branded queries: show Branded' }))
+    const branded = await screen.findByRole('table', { name: 'By topic, branded queries' })
+    expect(reads.map(read => read.params.get('queryClass'))).toEqual(['non-brand', 'branded'])
+    expect(screen.getByRole('radio', { name: 'Branded' }).getAttribute('aria-checked')).toBe('true')
+    expect(within(branded).getByRole('button', { name: 'Therapy' }).getAttribute('aria-expanded')).toBe('true')
+    expect(within(branded).getByRole('button', { name: 'Plus 2 non-brand queries: show Non-brand' })).toBeTruthy()
+
+    fireEvent.click(within(branded).getByRole('button', { name: 'Unassigned' }))
+    expect(within(branded).getByText('No answers in this window.')).toBeTruthy()
+    fireEvent.click(within(branded).getByRole('button', { name: 'Therapy' }))
+    expect(within(branded).queryByRole('rowheader', { name: 'OpenAI' })).toBeNull()
   })
 
   test('leaves out an Unassigned row with no queries in either class, and keeps every topic', async () => {
@@ -158,27 +175,17 @@ describe('By topic', () => {
     })
     renderCard()
     const table = await screen.findByRole('table', { name: 'By topic, non-brand queries' })
-    expect(within(table).getAllByRole('button').map(button => button.textContent)).toEqual(['Therapy', 'Pediatrics'])
-    const filter = screen.getByRole('combobox', { name: 'Filter this table by topic' }) as HTMLSelectElement
-    expect([...filter.options].map(option => option.text)).toEqual(['All topics', 'Therapy', 'Pediatrics'])
+    expect(rowHeaders(table)).toEqual(['Therapy', 'Pediatrics'])
 
     fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
     const branded = await screen.findByRole('table', { name: 'By topic, branded queries' })
-    expect(within(branded).getAllByRole('button').map(button => button.textContent)).toEqual(['Therapy', 'Pediatrics', 'Unassigned'])
-  })
+    expect(rowHeaders(branded)).toEqual(['Therapy', 'Pediatrics', 'Unassigned'])
+    expect(within(topicRow(branded, 'Pediatrics')).getByText('No queries yet')).toBeTruthy()
 
-  test('the topic filter narrows only this table, without another read', async () => {
-    const reads = installStats()
-    renderCard()
-    const table = await screen.findByRole('table', { name: 'By topic, non-brand queries' })
-    const filter = screen.getByRole('combobox', { name: 'Filter this table by topic' }) as HTMLSelectElement
-    expect([...filter.options].map(option => option.text)).toEqual(['All topics', 'Therapy', 'Urgent care', 'Unassigned'])
-
-    fireEvent.change(filter, { target: { value: 'topic-urgent-care' } })
-    expect(within(table).getAllByRole('button').map(button => button.textContent)).toEqual(['Urgent care'])
-    fireEvent.change(filter, { target: { value: 'unassigned' } })
-    expect(within(table).getAllByRole('button').map(button => button.textContent)).toEqual(['Unassigned'])
-    expect(reads).toHaveLength(1)
+    // A topic empty in this class still says how many queries it has in the other, and leads there.
+    fireEvent.click(within(topicRow(branded, 'Unassigned')).getByRole('button', { name: '2 non-brand queries only: show Non-brand' }))
+    expect(await screen.findByRole('table', { name: 'By topic, non-brand queries' })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Non-brand' }).getAttribute('aria-checked')).toBe('true')
   })
 
   test('asks only for branded or non-brand, and labels a pooled answer from the response', async () => {
@@ -195,7 +202,12 @@ describe('By topic', () => {
     // A pooled project has no class to choose, so the control steps aside.
     expect(screen.queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
     expect(screen.getByRole('button', { name: /no brand name to split branded from non-brand/ })).toBeTruthy()
-    expect(within(screen.getByRole('table', { name: 'By topic, all queries' })).getByText('3 queries')).toBeTruthy()
+    const pooled = screen.getByRole('table', { name: 'By topic, all queries' })
+    expect(within(topicRow(pooled, 'Therapy')).getAllByRole('cell')[0]!.textContent).toBe('3 of 7 checked answers 43.0%, all queries')
+    fireEvent.click(within(pooled).getByRole('button', { name: 'Therapy' }))
+    expect(within(pooled).getByText('3 queries')).toBeTruthy()
+    // Pooled has no other class to lead to, whatever the row's other-class count says.
+    expect(within(pooled).queryByRole('button', { name: /^Plus / })).toBeNull()
   })
 
   test('labels a longer window as read through each query’s topic today', async () => {
@@ -207,14 +219,14 @@ describe('By topic', () => {
     renderCard()
     await screen.findByRole('table', { name: 'By topic, non-brand queries' })
     expect(screen.queryByText(/^\d+ checks?$/)).toBeNull()
-    expect(screen.queryByText(/Earlier answers count/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Grouped by today’s topics/ })).toBeNull()
 
     fireEvent.click(screen.getByRole('radio', { name: '30 days' }))
     await screen.findByText('12 checks')
     const read = reads.at(-1)!.params
     expect(read.get('since')).toBe('2026-11-08')
     expect(read.has('lastRuns')).toBe(false)
-    expect(screen.getByText('Earlier answers count under the topic each query is in today.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Grouped by today’s topics: earlier answers count under the topic each query is in today.' })).toBeTruthy()
   })
 
   test('a window with no checks says so and keeps its controls', async () => {

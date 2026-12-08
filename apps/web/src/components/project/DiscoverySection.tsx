@@ -3,7 +3,7 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type {
   DiscoveryBucket,
   DiscoverySessionDto,
@@ -378,11 +378,12 @@ function TrackedQueriesWorkspace({
     },
   })
   const topicGroups = topics.length > 0 ? groupRowsByTopic(table.filteredRows, topics, topicOf, table.hasQuery) : null
-  // The Topic column is the assignment control, so only people who can change it see it.
-  const showTopicColumn = topicGroups !== null && canWrite
-  const columnCount = 3 + (workspace.mode === 'advanced' ? 2 : 0) + (showSource ? 1 : 0) + (showTopicColumn ? 1 : 0)
+  // Grouped rows show a state every query shares once, beside the count, instead of on each row.
+  const sharedState = topicGroups ? sharedMeasurementState(table.filteredRows) : null
+  const showMeasurement = sharedState === null
+  const columnCount = 2 + (workspace.mode === 'advanced' ? 2 : 0) + (showSource ? 1 : 0) + (showMeasurement ? 1 : 0)
 
-  // Moving a query regroups its row, which remounts its Topic menu: keep focus on it.
+  // Moving a query regroups its row, which remounts its Move menu: keep focus on it.
   useEffect(() => {
     const queryId = refocusTopicSelect.current
     if (!queryId) return
@@ -435,7 +436,7 @@ function TrackedQueriesWorkspace({
   async function createTopic(name: string): Promise<string | null> {
     try {
       await topicWrites.create.mutateAsync({ client: heyClient, path: { name: projectName }, body: { name } })
-      addToast({ title: 'Topic created', detail: 'Choose it in a query’s Topic menu to add queries.', tone: 'positive' })
+      addToast({ title: 'Topic created', detail: 'Use Move on a query to add it to this topic.', tone: 'positive' })
       setCreatingTopic(false)
       newTopicRef.current?.focus()
       return null
@@ -532,39 +533,53 @@ function TrackedQueriesWorkspace({
 
   function renderRow(row: QueryTrackingTrackedRow) {
     const topicId = topicOf(row)
+    const grouped = topicGroups !== null
     return (
       <tr key={row.queryId}>
-        <td className="tracking-query-cell break-words text-label-14-strong text-heading">{row.queryText}</td>
+        <td className={`tracking-query-cell break-words ${grouped ? 'text-label-14 text-primary' : 'text-label-14-strong text-heading'}`}>{row.queryText}</td>
         {workspace.mode === 'advanced' ? <td className="tracking-scope-cell text-secondary"><AssignmentScopeDisclosure row={row} workspace={workspace} selection={selection} /></td> : null}
         {workspace.mode === 'advanced' ? <td className="whitespace-nowrap"><AssignmentClassBadge row={row} /></td> : null}
         {showSource ? <td className="whitespace-nowrap text-secondary">{provenanceLabel(row)}</td> : null}
-        <td className="whitespace-nowrap"><MeasurementStateBadge row={row} outsidePlan={workspace.mode === 'advanced' && row.assignments.length === 0} /></td>
-        {showTopicColumn ? (
-          <td className="whitespace-nowrap">
-            <select
-              ref={element => {
-                if (element) topicSelects.current.set(row.queryId, element)
-                else topicSelects.current.delete(row.queryId)
-              }}
-              aria-label={`Topic for ${row.queryText}`}
-              className="topic-field max-w-48"
-              value={topicId ?? ''}
-              onChange={event => { void assignTopic(row, event.target.value || null) }}
-            >
-              {topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
-              <option value="">{UNASSIGNED_TOPIC_NAME}</option>
-            </select>
-          </td>
-        ) : null}
+        {showMeasurement ? <td className="whitespace-nowrap"><MeasurementStateBadge row={row} outsidePlan={workspace.mode === 'advanced' && row.assignments.length === 0} dateOnly={grouped} /></td> : null}
         <td className="measurement-table-actions whitespace-nowrap text-right">
-          {!isEmbed() && <div className="tracking-row-actions flex min-w-max justify-end gap-2">
-            <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} onClick={() => openEdit(row)}>
-              <Pencil aria-hidden="true" size={13} /> Edit
-            </WriteButton>
-            <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} onClick={() => openRemoval(row)}>
-              <Trash2 aria-hidden="true" size={13} /> Remove
-            </WriteButton>
-          </div>}
+          {isEmbed() ? null : grouped ? (
+            // Under topics, a row's actions are icons that show on pointing or focus.
+            <div className="tracking-row-icons">
+              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} title="Edit" onClick={() => openEdit(row)}>
+                <Pencil aria-hidden="true" size={16} />
+              </WriteButton>
+              {canWrite ? (
+                <span className="tracking-move" title="Move to topic">
+                  <FolderInput aria-hidden="true" size={16} />
+                  <select
+                    ref={element => {
+                      if (element) topicSelects.current.set(row.queryId, element)
+                      else topicSelects.current.delete(row.queryId)
+                    }}
+                    aria-label={`Move ${row.queryText} to a topic`}
+                    className="tracking-move-select"
+                    value={topicId ?? ''}
+                    onChange={event => { void assignTopic(row, event.target.value || null) }}
+                  >
+                    {topics.map(topic => <option key={topic.id} value={topic.id}>{topic.name}</option>)}
+                    <option value="">{UNASSIGNED_TOPIC_NAME}</option>
+                  </select>
+                </span>
+              ) : null}
+              <WriteButton type="button" variant="ghost" size="icon" className="size-8" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} title="Remove" onClick={() => openRemoval(row)}>
+                <Trash2 aria-hidden="true" size={16} />
+              </WriteButton>
+            </div>
+          ) : (
+            <div className="tracking-row-actions flex min-w-max justify-end gap-2">
+              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Edit ${row.queryText}`} onClick={() => openEdit(row)}>
+                <Pencil aria-hidden="true" size={13} /> Edit
+              </WriteButton>
+              <WriteButton type="button" variant="ghost" size="sm" disabled={isCommitting} aria-label={`Remove ${row.queryText}`} onClick={() => openRemoval(row)}>
+                <Trash2 aria-hidden="true" size={13} /> Remove
+              </WriteButton>
+            </div>
+          )}
         </td>
       </tr>
     )
@@ -617,8 +632,9 @@ function TrackedQueriesWorkspace({
             <Button type="button" size="sm" variant="outline" onClick={() => { void topicsQuery.refetch() }}>Retry</Button>
           </div>
         ) : null}
-        <p className="mt-2 text-copy-13 text-secondary">
-          {table.totalRows.toLocaleString('en-US')} {table.totalRows === 1 ? 'query' : 'queries'}
+        <p className="tracking-count-line">
+          <span>{table.totalRows.toLocaleString('en-US')} {table.totalRows === 1 ? 'query' : 'queries'}</span>
+          {sharedState ? <><span className="sr-only">, all</span> <MeasurementStateBadge row={sharedState} /></> : null}
         </p>
         {selection.measurementScope === 'group' ? <p className="mt-1 text-copy-13 text-secondary">Queries belong to properties, so a shared query can also cover other groups.</p> : null}
 
@@ -630,9 +646,9 @@ function TrackedQueriesWorkspace({
           </p>
         ) : (
           <div className="mt-5 overflow-x-auto">
-            <table className={`evidence-table measurement-responsive-table table-auto ${workspace.mode === 'advanced' ? 'tracking-table-advanced min-w-[760px]' : 'min-w-[520px]'}`}>
+            <table className={`evidence-table measurement-responsive-table table-auto ${workspace.mode === 'advanced' ? 'tracking-table-advanced min-w-[760px]' : topicGroups && !showMeasurement ? '' : 'min-w-[520px]'}${topicGroups ? ' tracking-table-grouped' : ''}`}>
               <thead>
-                <tr><th>Query</th>{workspace.mode === 'advanced' ? <><th>Scope</th><th className="tracking-fit-cell">Class</th></> : null}{showSource ? <th className="tracking-fit-cell">Source</th> : null}<th className="tracking-fit-cell">Measurement</th>{showTopicColumn ? <th className="tracking-fit-cell">Topic</th> : null}<th className="measurement-table-actions"><span className="sr-only">Actions</span></th></tr>
+                <tr><th>Query</th>{workspace.mode === 'advanced' ? <><th>Scope</th><th className="tracking-fit-cell">Class</th></> : null}{showSource ? <th className="tracking-fit-cell">Source</th> : null}{showMeasurement ? <th className="tracking-fit-cell">Measurement</th> : null}<th className="measurement-table-actions"><span className="sr-only">Actions</span></th></tr>
               </thead>
               {topicGroups ? topicGroups.map(group => (
                 <tbody key={group.topic?.id ?? 'unassigned'}>
@@ -648,7 +664,7 @@ function TrackedQueriesWorkspace({
                     <tr>
                       <td colSpan={columnCount} className="text-copy-13 text-secondary">
                         <span className="tracking-topic-sticky block">
-                          {canWrite ? 'No queries yet. Choose this topic in a query’s Topic menu.' : 'No queries in this topic yet.'}
+                          {canWrite ? 'No queries yet. Use Move on a query to add it here.' : 'No queries in this topic yet.'}
                         </span>
                       </td>
                     </tr>
@@ -972,12 +988,12 @@ function TopicGroupHeading({ topic, queryCount, colSpan, canWrite, onRename, onD
         <span className="min-w-0 break-words text-label-14-strong text-heading">{name}</span>
         <span className="text-label-13 text-secondary">{count}</span>
         {topic && canWrite ? (
-          <span className="flex gap-1">
-            <Button ref={renameRef} type="button" variant="ghost" size="sm" aria-label={`Rename ${name}`} onClick={() => { setDraft(name); setError(null); setMode('rename') }}>
-              <Pencil aria-hidden="true" size={13} /> Rename
+          <span className="tracking-topic-actions">
+            <Button ref={renameRef} type="button" variant="ghost" size="icon" className="size-8" aria-label={`Rename ${name}`} title="Rename" onClick={() => { setDraft(name); setError(null); setMode('rename') }}>
+              <Pencil aria-hidden="true" size={16} />
             </Button>
-            <Button ref={deleteRef} type="button" variant="ghost" size="sm" aria-label={`Delete ${name}`} onClick={() => setMode('delete')}>
-              <Trash2 aria-hidden="true" size={13} /> Delete
+            <Button ref={deleteRef} type="button" variant="ghost" size="icon" className="size-8" aria-label={`Delete ${name}`} title="Delete" onClick={() => setMode('delete')}>
+              <Trash2 aria-hidden="true" size={16} />
             </Button>
           </span>
         ) : null}
@@ -1287,11 +1303,30 @@ function AssignmentClassBadge({ row }: { row: QueryTrackingTrackedRow }) {
   return <ToneBadge tone={classes.includes('unknown') ? 'caution' : 'neutral'}>{value || 'Unknown'}</ToneBadge>
 }
 
-function MeasurementStateBadge({ row, outsidePlan = false }: { row: QueryTrackingTrackedRow; outsidePlan?: boolean }) {
+/**
+ * A row's measurement. `dateOnly` is for a column whose rows differ: a
+ * measured query shows just its day, so the exceptions' badges stand out.
+ */
+function MeasurementStateBadge({ row, outsidePlan = false, dateOnly = false }: { row: QueryTrackingTrackedRow; outsidePlan?: boolean; dateOnly?: boolean }) {
   if (outsidePlan) return <ToneBadge tone="neutral">Not in current plan</ToneBadge>
-  return row.state === 'tracked'
-    ? <span className="inline-flex items-center gap-2"><ToneBadge tone="positive">Measured</ToneBadge>{row.lastMeasuredAt ? <time className="text-copy-13 text-secondary" dateTime={row.lastMeasuredAt} title={formatTimestamp(row.lastMeasuredAt)}>{formatSweepDay(row.lastMeasuredAt)}</time> : null}</span>
-    : <ToneBadge tone="caution">Awaiting check</ToneBadge>
+  if (row.state !== 'tracked') return <ToneBadge tone="caution">Awaiting check</ToneBadge>
+  const day = row.lastMeasuredAt
+    ? <time className="text-copy-13 text-secondary" dateTime={row.lastMeasuredAt} title={formatTimestamp(row.lastMeasuredAt)}>{formatSweepDay(row.lastMeasuredAt)}</time>
+    : null
+  if (dateOnly && day) return day
+  return <span className="inline-flex items-center gap-2"><ToneBadge tone="positive">Measured</ToneBadge>{day}</span>
+}
+
+/**
+ * The row standing for every row's measurement when they all read the same
+ * (one state, one day), the latest-measured of them; null when they differ.
+ */
+function sharedMeasurementState(rows: readonly QueryTrackingTrackedRow[]): QueryTrackingTrackedRow | null {
+  if (rows.length === 0) return null
+  const reading = (row: QueryTrackingTrackedRow) => row.state === 'tracked' && row.lastMeasuredAt ? `tracked ${formatSweepDay(row.lastMeasuredAt)}` : row.state
+  const shared = reading(rows[0])
+  if (!rows.every(row => reading(row) === shared)) return null
+  return rows.reduce((latest, row) => (row.lastMeasuredAt ?? '') > (latest.lastMeasuredAt ?? '') ? row : latest)
 }
 
 function TrackingComposer({

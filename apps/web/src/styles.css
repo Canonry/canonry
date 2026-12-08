@@ -1307,14 +1307,11 @@
   }
 
   /* "By topic": one tbody per topic, with its engines under it once opened.
-     Each figure stacks its rate over its base, so every row reads the same.
-     The filter and both controls share one line on a desktop card. */
+     A closed topic shows its two rates. Opening it puts each figure's answers
+     to the left of its rate, so the rates keep one column; answers too long to
+     fit beside their rate drop under it whole instead of breaking mid-phrase. */
   .topic-table-controls {
     @apply flex flex-wrap items-center gap-2;
-  }
-
-  .topic-filter-control {
-    @apply w-full sm:w-40;
   }
 
   .topic-comparison th,
@@ -1322,14 +1319,14 @@
     @apply align-top;
   }
 
-  /* A fixed table takes its widths from the header row: the figures get the
-     room their bases need. */
+  /* A fixed table takes its widths from the header row: an open topic's
+     figures get the room their answers need. */
   .topic-comparison thead th {
-    @apply w-[30%];
+    @apply w-[29%];
   }
 
   .topic-comparison thead th:first-child {
-    @apply w-2/5;
+    @apply w-[42%];
   }
 
   .topic-comparison tbody + tbody {
@@ -1340,8 +1337,22 @@
     @apply border-t-0;
   }
 
+  /* wrap-reverse: when the answers wrap, the rate's line stays on top. */
   .topic-figure {
-    @apply flex flex-col items-end tabular-nums;
+    @apply flex flex-wrap-reverse items-baseline justify-end gap-x-2.5 tabular-nums;
+  }
+
+  .topic-figure-base {
+    @apply min-w-0 text-right text-label-13 text-secondary;
+  }
+
+  .topic-figure-rate {
+    @apply shrink-0 whitespace-nowrap text-primary;
+  }
+
+  /* Why a figure is missing ("No answers", "Not checked"), on the rates' line. */
+  .topic-figure-reason {
+    @apply block text-right text-label-13 leading-5 text-secondary;
   }
 
   .topic-row-toggle {
@@ -1359,6 +1370,12 @@
 
   .topic-row-meta {
     @apply mt-0.5 block pl-5 text-label-13 text-secondary;
+  }
+
+  /* A topic with no queries in this class: its name lines up with the
+     opening topics' names, and one note says why it has no figures. */
+  .topic-row-static {
+    @apply block break-words pl-5 text-label-14 text-secondary;
   }
 
   .topic-comparison .topic-engine-row th,
@@ -1380,9 +1397,25 @@
     @apply text-left text-copy-13 text-secondary;
   }
 
+  /* Opens the same topic in the other query class. */
+  .topic-class-switch {
+    @apply inline-flex items-center gap-1.5 rounded-sm text-label-13 text-secondary underline underline-offset-4 transition-colors hover:text-primary;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/50;
+    text-decoration-color: var(--color-border-strong);
+  }
+
+  /* The labeled help sits flush with the table's left edge. */
+  .topic-caveat {
+    @apply -ml-1 flex items-center;
+  }
+
+  .topic-caveat .info-tooltip-wrapper {
+    @apply ml-0;
+  }
+
   /* By topic on a phone: each topic, or engine, takes its own line and its two
-     figures sit in equal columns under the headers, so a base never wraps
-     word by word in a quarter-width column. */
+     figures sit in equal columns under the headers, rate first, so an open
+     topic's answers wrap under their rate instead of word by word. */
   @media (max-width: 639px) {
     .topic-comparison,
     .topic-comparison > thead,
@@ -1419,13 +1452,26 @@
       @apply col-span-full pt-1.5;
     }
 
+    .topic-comparison .topic-row-empty td {
+      @apply col-span-full;
+    }
+
     .topic-comparison .topic-engine-row th,
     .topic-comparison .topic-engine-row td {
       @apply pl-5;
     }
 
     .topic-comparison .topic-figure {
-      @apply items-start;
+      @apply flex-wrap justify-start;
+    }
+
+    .topic-comparison .topic-figure-rate {
+      @apply order-first;
+    }
+
+    .topic-comparison .topic-figure-base,
+    .topic-comparison .topic-figure-reason {
+      @apply text-left;
     }
   }
 
@@ -3096,6 +3142,32 @@
      its words and buttons stay in view and wrap there instead. */
   .tracking-topic-sticky { position: sticky; left: 0.75rem; max-width: calc(100cqi - 1.5rem); }
   .tracking-topic-form { @apply mt-3 flex flex-wrap items-end gap-2; }
+  /* The query count, and the measurement every query in view shares. */
+  .tracking-count-line { @apply mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-copy-13 text-secondary; }
+  /* Under topics, a row's Edit, Move and Remove are icons. */
+  .tracking-row-icons { @apply flex items-center justify-end gap-0.5; }
+  .tracking-topic-actions { @apply flex gap-0.5; }
+  /* Move is a native select laid over its icon: the platform's own menu
+     lists the topics, and nothing clips it inside the scrolling table. */
+  .tracking-move {
+    @apply relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-secondary transition-colors;
+    @apply hover:bg-bg-elevated hover:text-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11;
+  }
+  .tracking-move:has(.tracking-move-select:focus-visible) { @apply text-primary ring-2 ring-mono-400 ring-offset-2 ring-offset-bg; }
+  .tracking-move-select { @apply absolute inset-0 size-full cursor-pointer appearance-none opacity-0; }
+  .tracking-table-grouped tbody tr:hover > td { background-color: var(--color-bg-elevated); }
+  /* The icons are taller than a line of text: trim their cell so rows stay compact. */
+  .tracking-table-grouped td.measurement-table-actions { @apply py-1; }
+  /* With a fine pointer, the icons wait until their row or heading is pointed
+     at or holds focus; touch screens always show them. */
+  @media (hover: hover) and (pointer: fine) {
+    .tracking-row-icons,
+    .tracking-topic-actions { @apply opacity-0 transition-opacity motion-reduce:transition-none; }
+    .tracking-table-grouped tbody tr:hover .tracking-row-icons,
+    .tracking-row-icons:focus-within,
+    .tracking-topic-heading:hover .tracking-topic-actions,
+    .tracking-topic-actions:focus-within { @apply opacity-100; }
+  }
   .tracking-topic-name-field { @apply block min-w-56 flex-1 sm:max-w-sm; }
   .topic-field {
     @apply h-8 min-w-0 rounded-md border border-default bg-surface px-2.5 text-label-14 text-strong transition-colors;
@@ -3120,6 +3192,8 @@
 
   @container (max-width: 40rem) {
     .tracking-row-actions { flex-direction: column; align-items: flex-start; gap: 0; }
+    /* Grouped rows with no Measurement column fit a phone: the query wraps beside its icons. */
+    .tracking-table-grouped .tracking-query-cell { min-width: 0; }
   }
 
   /* Agent Readiness tables read as prose, not as a spec sheet: sentence-case

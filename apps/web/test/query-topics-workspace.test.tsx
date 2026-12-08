@@ -35,7 +35,7 @@ function initialTopics(): TopicState[] {
   ]
 }
 
-function workspace(mode: 'simple' | 'advanced' = 'simple') {
+function workspace(mode: 'simple' | 'advanced' = 'simple', awaiting: readonly string[] = []) {
   return queryTrackingWorkspaceResponseSchema.parse({
     mode, workspaceVersion: VERSION, active: null, defaultContexts: [], targets: [], groups: [], markets: [],
     savedSources: { research: [], discovery: [] },
@@ -44,17 +44,18 @@ function workspace(mode: 'simple' | 'advanced' = 'simple') {
       queryText: text,
       normalizedText: normalizeQueryText(text),
       provenance: null,
-      state: 'tracked',
-      lastMeasuredAt: AT,
+      ...(awaiting.includes(text) ? { state: 'awaiting-sweep', lastMeasuredAt: null } : { state: 'tracked', lastMeasuredAt: AT }),
       assignments: [],
     })),
   })
 }
 
 /** A fake topics API that keeps state, so a read after a write sees it. */
-function installTopicsApi({ mode = 'simple', topics = initialTopics(), refuse }: {
+function installTopicsApi({ mode = 'simple', topics = initialTopics(), awaiting = [], refuse }: {
   mode?: 'simple' | 'advanced'
   topics?: TopicState[]
+  /** Queries no sweep has checked yet; the rest were measured at AT. */
+  awaiting?: readonly string[]
   refuse?: (call: Call) => Response | undefined
 } = {}) {
   const state = topics.map(topic => ({ ...topic, queries: [...topic.queries] }))
@@ -72,7 +73,7 @@ function installTopicsApi({ mode = 'simple', topics = initialTopics(), refuse }:
     const method = init?.method ?? 'GET'
     const call: Call = { method, path, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) }
     calls.push(call)
-    if (path === '/api/v1/projects/demo/query-tracking' && method === 'GET') return jsonResponse(workspace(mode))
+    if (path === '/api/v1/projects/demo/query-tracking' && method === 'GET') return jsonResponse(workspace(mode, awaiting))
     if (path === '/api/v1/projects/demo/measurement-query-templates') return jsonResponse({ templates: [] })
     const refusal = refuse?.(call)
     if (refusal) return refusal
@@ -156,7 +157,28 @@ describe('Tracked queries by topic', () => {
       expect.stringMatching(/^PediatricsNo queries/),
       'Unassigned1 query',
     ])
-    expect(screen.getByText('No queries yet. Choose this topic in a query’s Topic menu.')).toBeTruthy()
+    expect(screen.getByText('No queries yet. Use Move on a query to add it here.')).toBeTruthy()
+  })
+
+  test('shows a measurement every query shares once, beside the count', async () => {
+    installTopicsApi({ awaiting: TRACKED })
+    renderQueries()
+    await groupedTable()
+    expect(screen.queryByRole('columnheader', { name: 'Measurement' })).toBeNull()
+    expect(screen.getByText('4 queries').closest('p')!.textContent).toBe('4 queries, all Awaiting check')
+    expect(screen.getAllByText('Awaiting check')).toHaveLength(1)
+  })
+
+  test('shows each row’s measurement when they differ, a measured row by its day alone', async () => {
+    installTopicsApi({ awaiting: ['Walk-in clinic hours'] })
+    renderQueries()
+    await groupedTable()
+    expect(screen.getByRole('columnheader', { name: 'Measurement' })).toBeTruthy()
+    expect(screen.getByText('4 queries').closest('p')!.textContent).toBe('4 queries')
+    const row = (query: string) => screen.getByText(query).closest('tr')!
+    expect(within(row('Walk-in clinic hours')).getByText('Awaiting check')).toBeTruthy()
+    expect(within(row('Therapy near me')).queryByText('Measured')).toBeNull()
+    expect(row('Therapy near me').querySelector('time')?.getAttribute('dateTime')).toBe(AT)
   })
 
   test('a viewer sees the groups but no way to change them', async () => {
@@ -168,8 +190,7 @@ describe('Tracked queries by topic', () => {
     expect(screen.queryByRole('button', { name: 'New topic' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Rename / })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Delete / })).toBeNull()
-    expect(screen.queryByRole('columnheader', { name: 'Topic' })).toBeNull()
-    expect(screen.queryByRole('combobox', { name: /^Topic for / })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: /to a topic$/ })).toBeNull()
     expect(screen.getByText('No queries in this topic yet.')).toBeTruthy()
     expect(calls.filter(call => call.method !== 'GET')).toEqual([])
   })
@@ -189,7 +210,6 @@ describe('Tracked queries by topic', () => {
     renderQueries()
     await screen.findByText('Therapy near me')
     expect(document.querySelector('.tracking-topic-heading')).toBeNull()
-    expect(screen.queryByRole('columnheader', { name: 'Topic' })).toBeNull()
 
     fireEvent.click(await screen.findByRole('button', { name: 'New topic' }))
     const name = screen.getByRole('textbox', { name: 'Topic name' })
@@ -257,12 +277,12 @@ describe('Tracked queries by topic', () => {
     expect(getToasts().find(toast => toast.title === 'Topic deleted')?.detail).toBe('2 queries moved to Unassigned.')
   })
 
-  test('moves a query with its Topic menu and keeps focus on that menu', async () => {
+  test('moves a query with its Move menu and keeps focus on that menu', async () => {
     const calls = installTopicsApi()
     renderQueries()
     await groupedTable()
 
-    const menu = screen.getByRole('combobox', { name: 'Topic for Best clinic for kids' }) as HTMLSelectElement
+    const menu = screen.getByRole('combobox', { name: 'Move Best clinic for kids to a topic' }) as HTMLSelectElement
     expect(menu.value).toBe('')
     expect([...menu.options].map(option => option.text)).toEqual(['Therapy', 'Urgent care', 'Pediatrics', 'Unassigned'])
     fireEvent.change(menu, { target: { value: 'topic-pediatrics' } })
@@ -271,13 +291,13 @@ describe('Tracked queries by topic', () => {
     expect(calls.filter(call => call.method === 'PUT')).toEqual([{
       method: 'PUT', path: '/api/v1/projects/demo/topic-assignments', body: { topic: 'topic-pediatrics', queries: ['Best clinic for kids'] },
     }])
-    const moved = screen.getByRole('combobox', { name: 'Topic for Best clinic for kids' }) as HTMLSelectElement
+    const moved = screen.getByRole('combobox', { name: 'Move Best clinic for kids to a topic' }) as HTMLSelectElement
     expect(moved.value).toBe('topic-pediatrics')
     await waitFor(() => expect(document.activeElement).toBe(moved))
     // The last unassigned query left, so the Unassigned group goes with it.
     expect(groups().map(group => group.heading.split(/\d/)[0])).toEqual(['Therapy', 'Urgent care', 'Pediatrics'])
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Topic for Walk-in clinic hours' }), { target: { value: '' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Move Walk-in clinic hours to a topic' }), { target: { value: '' } })
     await waitFor(() => expect(groups().at(-1)?.queries).toEqual(['Walk-in clinic hours']))
     expect(calls.filter(call => call.method === 'PUT').at(-1)?.body).toEqual({ topic: null, queries: ['Walk-in clinic hours'] })
   })
@@ -291,7 +311,7 @@ describe('Tracked queries by topic', () => {
     renderQueries()
     await groupedTable()
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Topic for Best clinic for kids' }), { target: { value: 'topic-therapy' } })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Move Best clinic for kids to a topic' }), { target: { value: 'topic-therapy' } })
     await waitFor(() => expect(getToasts().map(toast => toast.title)).toContain('Could not change the topic'))
     await waitFor(() => expect(groups().at(-1)).toEqual({ heading: 'Unassigned1 query', queries: ['Best clinic for kids'] }))
     expect(getToasts().find(toast => toast.title === 'Could not change the topic')?.detail).toBe('Not tracked by "demo": "Best clinic for kids".')
