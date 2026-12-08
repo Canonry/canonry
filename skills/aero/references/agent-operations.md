@@ -29,7 +29,7 @@ prerequisite or a permission mechanism.
 
 Read the initialization guidance, then call `canonry_help` with an `intent`:
 `status`, `diagnose`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
-`seo`, `reports`, `start`, or a short task
+`seo`, `webflow`, `reports`, `start`, or a short task
 description. Use `start` when the user is new or unsure what to ask. Select an accessible project with `canonry_projects_list` before
 using its exact name in project tools. Inspect each listed tool's input schema;
 help suggests tool names, not invented arguments or authorization.

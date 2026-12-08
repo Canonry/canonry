@@ -10,6 +10,7 @@ export const STORED_ONLY_HEADER = 'x-canonry-stored-only'
 
 /** Provider reads and diagnostics whose result is not satisfied by stored data. */
 export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
+  'POST /api/v1/projects/{name}/webflow/page-meta/preview',
   'GET /api/v1/projects/{name}/google/properties',
   'GET /api/v1/projects/{name}/google/gsc/sitemaps',
   'GET /api/v1/projects/{name}/gbp/accounts',
@@ -39,6 +40,18 @@ export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/projects/{name}/ads/conversions/pixels',
   'GET /api/v1/projects/{name}/ads/conversions/event-settings',
   'GET /api/v1/projects/{name}/ads/live-delivery',
+  'GET /api/v1/projects/{name}/webflow/status',
+  'GET /api/v1/projects/{name}/webflow/onboard',
+  'GET /api/v1/projects/{name}/webflow/pages',
+  'GET /api/v1/projects/{name}/webflow/pages/{pageId}',
+  'GET /api/v1/projects/{name}/webflow/collections',
+  'GET /api/v1/projects/{name}/webflow/items',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}/preview',
+  'GET /api/v1/projects/{name}/webflow/items/{itemId}/schema-check',
+  'GET /api/v1/projects/{name}/webflow/assets',
+  'GET /api/v1/projects/{name}/webflow/inventory',
+  'GET /api/v1/projects/{name}/webflow/seo-page',
   'GET /api/v1/projects/{name}/wordpress/status',
   'GET /api/v1/projects/{name}/wordpress/pages',
   'GET /api/v1/projects/{name}/wordpress/page',
@@ -108,6 +121,8 @@ export const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
 
 /** Stored reads and pure previews that retain write-scope authorization. */
 export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAgentReadinessPaths([
+  'GET /api/v1/projects/{name}/webflow/seo-context',
+  'GET /api/v1/projects/{name}/webflow/changes',
   'GET /api/v1/seo/operator/tasks/{id}',
   'GET /api/v1/projects/{name}/seo/context',
   'GET /api/v1/projects/{name}/seo/status',
@@ -295,6 +310,8 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
   'GET /api/v1/projects/{name}/health/history',
   'GET /api/v1/projects/{name}/citations/visibility',
   'GET /api/v1/projects/{name}/citations/urls',
+  'GET /api/v1/projects/{name}/citations/social',
+  'GET /api/v1/projects/{name}/source-owners',
   'GET /api/v1/projects/{name}/overview',
   'GET /api/v1/projects/{name}/search',
   'GET /api/v1/mcp/profile',

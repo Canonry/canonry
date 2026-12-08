@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createInterface } from 'node:readline'
 import { parse as parseYaml } from 'yaml'
 import { describeError } from '@canonry/canonry-contracts'
 import { CliError } from './cli-error.js'
@@ -24,6 +25,22 @@ export function readInputText(source: string, what: string): string {
       message: `${what} could not be read: ${describeError(error)}`,
       details: { source },
     })
+  }
+}
+
+/** Read one line from piped stdin, without waiting for the writer to close the pipe. */
+export async function readStdinLine(what: string): Promise<string | undefined> {
+  const input = createInterface({ input: process.stdin, terminal: false, crlfDelay: Infinity })
+  try {
+    return await new Promise<string | undefined>((resolve, reject) => {
+      input.once('line', resolve)
+      input.once('close', () => resolve(undefined))
+      input.once('error', reject)
+    })
+  } catch {
+    throw new CliError({ code: 'FILE_READ_ERROR', message: `${what} could not be read from stdin` })
+  } finally {
+    input.close()
   }
 }
 

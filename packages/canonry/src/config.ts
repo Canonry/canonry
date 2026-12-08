@@ -7,7 +7,7 @@ import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agen
 import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/canonry-config'
 import { isChatGptTokenKey, AGENT_PROVIDER_IDS, ProviderNames, isRetiredAgentProviderId } from '@canonry/canonry-contracts'
 import { seoInstallConfigSchema, type SeoInstallConfig } from '@canonry/canonry-config'
-import type { AgentProviderId, EmbedConfigEntry, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind } from '@canonry/canonry-contracts'
+import type { AgentProviderId, EmbedConfigEntry, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, WebflowConnectionRecord } from '@canonry/canonry-contracts'
 import { isAgentModelAccepted } from './agent/providers.js'
 import { CliError } from './cli-error.js'
 import { normalizeProviderBatchSettings } from './provider-batch-config.js'
@@ -195,6 +195,14 @@ export interface GtmConfigEntry {
   clientId?: string
   clientSecret?: string
   connections?: GtmConnectionConfigEntry[]
+}
+
+export interface WebflowConnectionConfigEntry extends WebflowConnectionRecord {
+  projectName: string
+}
+
+export interface WebflowConfigEntry {
+  connections?: WebflowConnectionConfigEntry[]
 }
 
 export type WordpressEnv = 'live' | 'staging'
@@ -542,6 +550,7 @@ export interface CanonryConfig {
   ga4?: Ga4ConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry
+  webflow?: WebflowConfigEntry
   wordpressTraffic?: WordpressTrafficConfigEntry
   vercelTraffic?: VercelTrafficConfigEntry
   /**

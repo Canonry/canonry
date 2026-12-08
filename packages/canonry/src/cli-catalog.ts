@@ -113,6 +113,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Integrations",
     "summary": "Bing Webmaster Tools"
   },
+  "webflow": {
+    section: "Integrations",
+    summary: "Connect a Webflow site and inspect pages, collections, items, assets and published URLs",
+  },
   "wordpress": {
     "section": "Integrations",
     "summary": "WordPress REST API"
@@ -203,7 +207,11 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "citations": {
     "section": "Monitoring",
-    "summary": "Read stored citation evidence"
+    "summary": "Read stored citation evidence and look up cited videos"
+  },
+  "source-owners": {
+    "section": "Monitoring",
+    "summary": "List, set, remove who owns a cited social channel or community"
   },
   "visibility-stats": {
     "section": "Monitoring",

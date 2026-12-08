@@ -7,6 +7,10 @@ import {
   GOOGLE_MARKETING_WRITE_SCOPE,
   READ_ONLY_SCOPE,
   WILDCARD_SCOPE,
+  WEBFLOW_LIVE_READ_SCOPE,
+  WEBFLOW_SYNC_SCOPE,
+  WEBFLOW_WRITE_SCOPE,
+  WEBFLOW_PUBLISH_SCOPE,
   SEO_RUN_SCOPE,
   SEO_WRITE_SCOPE,
   isReadOnlyKey,
@@ -93,4 +97,14 @@ describe('isReadOnlyKey', () => {
     expect(isReadOnlyKey([])).toBe(false)
     expect(isReadOnlyKey(['analytics'])).toBe(false)
   })
+})
+
+it('keeps live Webflow reads read-only and each mutation grant narrow', () => {
+  expect(isReadOnlyKey([WEBFLOW_LIVE_READ_SCOPE])).toBe(true)
+  for (const grant of [WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE, WEBFLOW_PUBLISH_SCOPE]) {
+    const scopes = [WEBFLOW_LIVE_READ_SCOPE, grant]
+    expect(isReadOnlyKey(scopes)).toBe(false)
+    expect(restrictedWriteScopes(scopes)).toEqual([grant])
+    expect(restrictedWriteScopes([...scopes, WILDCARD_SCOPE])).toBeNull()
+  }
 })

@@ -95,6 +95,11 @@ const expectedToolNames = [
   'canonry_health_history',
   'canonry_citations_visibility',
   'canonry_citation_urls',
+  'canonry_citation_social',
+  'canonry_citation_social_lookup',
+  'canonry_source_owners_list',
+  'canonry_source_owner_set',
+  'canonry_source_owner_remove',
   'canonry_visibility_stats',
   'canonry_visibility_compare',
   'canonry_content_targets',
@@ -127,6 +132,30 @@ const expectedToolNames = [
   'canonry_providers_reload',
   'canonry_provider_test',
   'canonry_telemetry_get',
+  'canonry_webflow_status',
+  'canonry_webflow_onboard',
+  'canonry_webflow_onboard_apply',
+  'canonry_webflow_pages',
+  'canonry_webflow_page',
+  'canonry_webflow_collections',
+  'canonry_webflow_items',
+  'canonry_webflow_item',
+  'canonry_webflow_create_item',
+  'canonry_webflow_update_item',
+  'canonry_webflow_preview',
+  'canonry_webflow_schema_check',
+  'canonry_webflow_assets',
+  'canonry_webflow_seo_page',
+  'canonry_webflow_inventory',
+  'canonry_webflow_sync',
+  'canonry_webflow_seo_context',
+  'canonry_webflow_changes',
+  'canonry_webflow_page_meta_preview',
+  'canonry_webflow_page_meta_set',
+  'canonry_webflow_publish_item',
+  'canonry_webflow_unpublish_item',
+  'canonry_webflow_upload_asset',
+  'canonry_webflow_disconnect',
   'canonry_google_connections_list',
   'canonry_gsc_connect',
   'canonry_gsc_properties',
@@ -885,7 +914,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(242)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(259)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -898,6 +927,7 @@ describe('MCP tool registry', () => {
       'canonry_competitors_change_preview',
       'canonry_queries_replace_preview',
       'canonry_query_tracking_preview',
+      'canonry_webflow_page_meta_preview',
     ])
   })
 
@@ -955,7 +985,7 @@ describe('MCP tool registry', () => {
       counts.set(tool.tier, (counts.get(tool.tier) ?? 0) + 1)
     }
     // 66 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
-    expect(counts.get('monitoring')).toBe(84)
+    expect(counts.get('monitoring')).toBe(89)
     expect(counts.get('setup')).toBe(76)
     expect(counts.get('gsc')).toBe(15)
     expect(counts.get('ga')).toBe(17)
@@ -1605,7 +1635,7 @@ describe('Dynamic tool catalog', () => {
       'canonry_run_cancel',
       'canonry_agent_webhook_attach',
     ])
-    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
+    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
     expect(help.toolkits.every(t => !t.loaded)).toBe(true)
 
     const monitoringFirst = catalog.loadToolkit('monitoring')
@@ -1631,7 +1661,7 @@ describe('Dynamic tool catalog', () => {
 
     const help = catalog.helpResult()
     expect(help.eager).toBe(true)
-    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic'])
+    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic', 'webflow'])
     expect(help.toolkits.every(t => t.loaded)).toBe(true)
   })
 

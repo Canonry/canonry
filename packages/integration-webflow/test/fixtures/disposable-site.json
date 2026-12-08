@@ -1,0 +1,432 @@
+{
+  "site": {
+    "id": "000000000000000000000001",
+    "workspaceId": "000000000000000000000002",
+    "displayName": "fixture-site",
+    "shortName": "fixture-site",
+    "previewUrl": "https://example.test/fixture",
+    "timeZone": "America/Toronto",
+    "createdOn": "2026-12-07T17:42:33.299Z",
+    "lastUpdated": "2026-12-07T17:46:08.442Z",
+    "lastPublished": "2026-12-07T17:43:01.440Z",
+    "fullSiteCompiledAt": "2026-12-07T17:43:01.440Z",
+    "parentFolderId": null,
+    "customDomains": [],
+    "locales": null,
+    "dataCollectionEnabled": false,
+    "dataCollectionType": "always",
+    "googleTagIds": []
+  },
+  "pages": {
+    "pages": [
+      {
+        "id": "000000000000000000000003",
+        "siteId": "000000000000000000000001",
+        "parentId": null,
+        "collectionId": null,
+        "title": "Instructions",
+        "slug": "instructions",
+        "createdOn": "2025-05-02T17:22:00.511Z",
+        "lastUpdated": "2026-12-07T17:42:36.983Z",
+        "archived": false,
+        "draft": false,
+        "shouldPublish": true,
+        "canBranch": true,
+        "isBranch": false,
+        "branchId": null,
+        "seo": {
+          "title": "Instructions",
+          "description": null
+        },
+        "openGraph": {
+          "title": null,
+          "titleCopied": true,
+          "description": null,
+          "descriptionCopied": true,
+          "imageUrl": null,
+          "imageAssetId": null
+        },
+        "publishedPath": "/instructions",
+        "localeId": null
+      }
+    ],
+    "pagination": {
+      "limit": 1,
+      "offset": 0,
+      "total": 7
+    }
+  },
+  "page": {
+    "id": "000000000000000000000003",
+    "siteId": "000000000000000000000001",
+    "parentId": null,
+    "collectionId": null,
+    "title": "Instructions",
+    "slug": "instructions",
+    "createdOn": "2025-05-02T17:22:00.511Z",
+    "lastUpdated": "2026-12-07T17:42:36.983Z",
+    "archived": false,
+    "draft": false,
+    "shouldPublish": true,
+    "canBranch": true,
+    "isBranch": false,
+    "branchId": null,
+    "seo": {
+      "title": "Instructions",
+      "description": null
+    },
+    "openGraph": {
+      "title": null,
+      "titleCopied": true,
+      "description": null,
+      "descriptionCopied": true,
+      "imageUrl": null,
+      "imageAssetId": null
+    },
+    "publishedPath": "/instructions",
+    "localeId": null
+  },
+  "assets": {
+    "assets": [
+      {
+        "id": "000000000000000000000004",
+        "originalFileName": "000000000000000000000004_og.webp",
+        "displayName": "og.webp",
+        "contentType": "image/webp",
+        "size": 92110,
+        "siteId": "000000000000000000000001",
+        "createdOn": "2025-05-02T21:06:26.676Z",
+        "lastUpdated": "2026-12-07T17:42:35.706Z",
+        "hostedUrl": "https://example.test/fixture.png",
+        "variants": [
+          {
+            "hostedUrl": "https://example.test/fixture.png",
+            "originalFileName": "og-p-500.webp",
+            "displayName": "000000000000000000000004_og-p-500.webp",
+            "format": "webp",
+            "width": 500,
+            "height": null,
+            "quality": 100,
+            "error": null
+          },
+          {
+            "hostedUrl": "https://example.test/fixture.png",
+            "originalFileName": "og-p-800.webp",
+            "displayName": "000000000000000000000004_og-p-800.webp",
+            "format": "webp",
+            "width": 800,
+            "height": null,
+            "quality": 100,
+            "error": null
+          },
+          {
+            "hostedUrl": "https://example.test/fixture.png",
+            "originalFileName": "og-p-1080.webp",
+            "displayName": "000000000000000000000004_og-p-1080.webp",
+            "format": "webp",
+            "width": 1080,
+            "height": null,
+            "quality": 100,
+            "error": null
+          },
+          {
+            "hostedUrl": "https://example.test/fixture.png",
+            "originalFileName": "og-p-1600.webp",
+            "displayName": "000000000000000000000004_og-p-1600.webp",
+            "format": "webp",
+            "width": 1600,
+            "height": null,
+            "quality": 100,
+            "error": null
+          }
+        ],
+        "altText": null,
+        "folderId": "000000000000000000000005"
+      }
+    ],
+    "pagination": {
+      "total": 38,
+      "limit": 1,
+      "offset": 0
+    }
+  },
+  "asset": {
+    "id": "000000000000000000000004",
+    "originalFileName": "000000000000000000000004_og.webp",
+    "displayName": "og.webp",
+    "contentType": "image/webp",
+    "size": 92110,
+    "siteId": "000000000000000000000001",
+    "createdOn": "2025-05-02T21:06:26.676Z",
+    "lastUpdated": "2026-12-07T17:42:35.706Z",
+    "hostedUrl": "https://example.test/fixture.png",
+    "variants": [
+      {
+        "hostedUrl": "https://example.test/fixture.png",
+        "originalFileName": "og-p-500.webp",
+        "displayName": "000000000000000000000004_og-p-500.webp",
+        "format": "webp",
+        "width": 500,
+        "height": null,
+        "quality": 100,
+        "error": null
+      },
+      {
+        "hostedUrl": "https://example.test/fixture.png",
+        "originalFileName": "og-p-800.webp",
+        "displayName": "000000000000000000000004_og-p-800.webp",
+        "format": "webp",
+        "width": 800,
+        "height": null,
+        "quality": 100,
+        "error": null
+      },
+      {
+        "hostedUrl": "https://example.test/fixture.png",
+        "originalFileName": "og-p-1080.webp",
+        "displayName": "000000000000000000000004_og-p-1080.webp",
+        "format": "webp",
+        "width": 1080,
+        "height": null,
+        "quality": 100,
+        "error": null
+      },
+      {
+        "hostedUrl": "https://example.test/fixture.png",
+        "originalFileName": "og-p-1600.webp",
+        "displayName": "000000000000000000000004_og-p-1600.webp",
+        "format": "webp",
+        "width": 1600,
+        "height": null,
+        "quality": 100,
+        "error": null
+      }
+    ],
+    "altText": null
+  },
+  "collections": {
+    "collections": [
+      {
+        "id": "000000000000000000000006",
+        "displayName": "Canonry Test Posts",
+        "singularName": "Canonry Test Post",
+        "slug": "canonry-test-posts",
+        "createdOn": "2026-12-07T17:47:21.665Z",
+        "lastUpdated": "2026-12-07T17:47:21.966Z"
+      }
+    ]
+  },
+  "collection": {
+    "id": "000000000000000000000006",
+    "displayName": "Canonry Test Posts",
+    "singularName": "Canonry Test Post",
+    "slug": "canonry-test-posts",
+    "createdOn": "2026-12-07T17:47:21.665Z",
+    "lastUpdated": "2026-12-07T17:47:22.399Z",
+    "fields": [
+      {
+        "id": "000000000000000000000007",
+        "isEditable": true,
+        "isRequired": false,
+        "type": "RichText",
+        "slug": "post-body",
+        "displayName": "Post Body",
+        "helpText": null,
+        "validations": null
+      },
+      {
+        "id": "000000000000000000000008",
+        "isEditable": true,
+        "isRequired": false,
+        "type": "PlainText",
+        "slug": "summary",
+        "displayName": "Summary",
+        "helpText": null,
+        "validations": null
+      },
+      {
+        "id": "000000000000000000000011",
+        "isEditable": true,
+        "isRequired": false,
+        "type": "PlainText",
+        "slug": "canonry-reference",
+        "displayName": "Canonry Reference",
+        "helpText": null,
+        "validations": null
+      },
+      {
+        "id": "000000000000000000000009",
+        "isEditable": true,
+        "isRequired": true,
+        "type": "PlainText",
+        "slug": "name",
+        "displayName": "Name",
+        "helpText": null,
+        "validations": {
+          "maxLength": 256
+        }
+      },
+      {
+        "id": "000000000000000000000010",
+        "isEditable": true,
+        "isRequired": true,
+        "type": "PlainText",
+        "slug": "slug",
+        "displayName": "Slug",
+        "helpText": null,
+        "validations": {
+          "maxLength": 256,
+          "pattern": {},
+          "messages": {
+            "pattern": "Must be alphanumerical and not contain any spaces or special characters",
+            "maxLength": "Must be less than 256 characters"
+          }
+        }
+      }
+    ],
+    "fieldGroups": []
+  },
+  "createField": {
+    "id": "000000000000000000000011",
+    "isEditable": true,
+    "isRequired": false,
+    "type": "PlainText",
+    "slug": "canonry-reference",
+    "displayName": "Canonry Reference",
+    "helpText": null,
+    "validations": null
+  },
+  "items": {
+    "items": [
+      {
+        "id": "000000000000000000000012",
+        "cmsLocaleId": "000000000000000000000013",
+        "lastPublished": null,
+        "lastUpdated": "2026-12-07T17:47:22.796Z",
+        "createdOn": "2026-12-07T17:47:22.796Z",
+        "isArchived": false,
+        "isDraft": true,
+        "fieldData": {
+          "post-body": "<p>Test draft.</p>",
+          "summary": "Initial draft",
+          "canonry-reference": "canonry-client-1625",
+          "name": "Canonry client test",
+          "slug": "canonry-client-1625"
+        }
+      }
+    ],
+    "pagination": {
+      "limit": 100,
+      "offset": 0,
+      "total": 1
+    }
+  },
+  "createItem": {
+    "id": "000000000000000000000012",
+    "cmsLocaleId": "000000000000000000000013",
+    "lastPublished": null,
+    "lastUpdated": "2026-12-07T17:47:22.796Z",
+    "createdOn": "2026-12-07T17:47:22.796Z",
+    "isArchived": false,
+    "isDraft": true,
+    "fieldData": {
+      "post-body": "<p>Test draft.</p>",
+      "summary": "Initial draft",
+      "canonry-reference": "canonry-client-1625",
+      "name": "Canonry client test",
+      "slug": "canonry-client-1625"
+    }
+  },
+  "item": {
+    "id": "000000000000000000000012",
+    "cmsLocaleId": "000000000000000000000013",
+    "lastPublished": null,
+    "lastUpdated": "2026-12-07T17:47:23.835Z",
+    "createdOn": "2026-12-07T17:47:22.796Z",
+    "isArchived": false,
+    "isDraft": true,
+    "fieldData": {
+      "post-body": "<p>Test draft.</p>",
+      "summary": "Verified draft",
+      "canonry-reference": "canonry-client-1625",
+      "name": "Canonry client test",
+      "slug": "canonry-client-1625"
+    }
+  },
+  "updateItem": {
+    "id": "000000000000000000000012",
+    "cmsLocaleId": "000000000000000000000013",
+    "lastPublished": null,
+    "lastUpdated": "2026-12-07T17:47:23.835Z",
+    "createdOn": "2026-12-07T17:47:22.796Z",
+    "isArchived": false,
+    "isDraft": true,
+    "fieldData": {
+      "post-body": "<p>Test draft.</p>",
+      "summary": "Verified draft",
+      "canonry-reference": "canonry-client-1625",
+      "name": "Canonry client test",
+      "slug": "canonry-client-1625"
+    }
+  },
+  "templatePage": {
+    "id": "000000000000000000000005",
+    "siteId": "000000000000000000000001",
+    "parentId": null,
+    "collectionId": "000000000000000000000006",
+    "title": "Canonry Test Posts Template",
+    "slug": "detail_canonry-test-posts",
+    "createdOn": "2026-12-07T17:47:21.917Z",
+    "lastUpdated": "2026-12-07T17:47:21.917Z",
+    "archived": false,
+    "draft": false,
+    "shouldPublish": true,
+    "canBranch": true,
+    "isBranch": false,
+    "branchId": null,
+    "seo": {
+      "title": null,
+      "description": null
+    },
+    "openGraph": {
+      "title": null,
+      "titleCopied": null,
+      "description": null,
+      "descriptionCopied": null,
+      "imageUrl": null,
+      "imageAssetId": null
+    },
+    "publishedPath": "/canonry-test-posts",
+    "localeId": "000000000000000000000003"
+  },
+  "homePage": {
+    "id": "000000000000000000000013",
+    "siteId": "000000000000000000000001",
+    "parentId": null,
+    "collectionId": null,
+    "title": "Fixture home",
+    "slug": null,
+    "createdOn": "2021-06-24T03:10:48.542Z",
+    "lastUpdated": "2026-12-07T17:42:36.872Z",
+    "archived": false,
+    "draft": false,
+    "shouldPublish": true,
+    "canBranch": true,
+    "isBranch": false,
+    "branchId": null,
+    "seo": {
+      "title": "Fixture page",
+      "description": "Fixture description."
+    },
+    "openGraph": {
+      "title": null,
+      "titleCopied": false,
+      "description": null,
+      "descriptionCopied": false,
+      "imageUrl": "https://example.test/fixture.png",
+      "imageAssetId": null
+    },
+    "publishedPath": "/",
+    "localeId": "000000000000000000000003"
+  }
+}

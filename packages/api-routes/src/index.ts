@@ -68,6 +68,7 @@ import { referralAssessmentRoutes } from './referral-assessment.js'
 import { organicEvidenceRoutes } from './organic-evidence.js'
 import { citationRoutes } from './citations.js'
 import { citationUrlRoutes } from './citation-urls.js'
+import { citationSocialRoutes, type CitationSocialRoutesOptions } from './citation-social.js'
 import { visibilityStatsRoutes } from './visibility-stats.js'
 import { resultsExportRoutes } from './results-export.js'
 import { compositeRoutes } from './composites.js'
@@ -112,6 +113,12 @@ import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
 import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
+import { webflowRoutes, type WebflowConnectionStore } from './webflow.js'
+import { webflowDraftRoutes } from './webflow-draft-routes.js'
+import { webflowSnapshotRoutes } from './webflow-snapshot-routes.js'
+import { webflowReleaseRoutes } from './webflow-release-routes.js'
+import { webflowReadRoutes } from './webflow-read-routes.js'
+export type { WebflowConnectionStore } from './webflow.js'
 import { backlinksRoutes } from './backlinks.js'
 import type { BacklinksRoutesOptions } from './backlinks.js'
 import {
@@ -178,6 +185,8 @@ export * from './notifications/destinations.js'
 export { resolveVercelSyncDeadlineMs, resolveCloudflareQueueSyncDeadlineMs, VERCEL_MAX_SYNC_WINDOW_MS, DEFAULT_VERCEL_SYNC_DEADLINE_MS, DEFAULT_CLOUDFLARE_QUEUE_SYNC_DEADLINE_MS, TRAFFIC_SOURCE_MAX_CATCHUP_MS } from './traffic-limits.js'
 export interface ApiRoutesOptions {
   db: DatabaseClient
+  /** Replaces the network for the cited-source lookup (YouTube oEmbed). Injected in tests. */
+  citedSourceLookup?: CitationSocialRoutesOptions['citedSourceLookup']
   /** Host-reported MCP prerequisites; never starts a connection or provider probe. */
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
@@ -412,6 +421,7 @@ export interface ApiRoutesOptions {
   onBingSyncRequested?: BingRoutesOptions['onSyncRequested']
   /** WordPress connection store */
   wordpressConnectionStore?: WordpressRoutesOptions['wordpressConnectionStore']
+  webflowConnectionStore?: WebflowConnectionStore
   /** CDP browser provider callbacks */
   getCdpStatus?: CDPRoutesOptions['getCdpStatus']
   onCdpScreenshot?: CDPRoutesOptions['onCdpScreenshot']
@@ -791,6 +801,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(agentJourneyRoutes, { journeyKeySecret: opts.journeyKeySecret })
     await api.register(citationRoutes)
     await api.register(citationUrlRoutes)
+    await api.register(citationSocialRoutes, { citedSourceLookup: opts.citedSourceLookup } satisfies CitationSocialRoutesOptions)
     await api.register(visibilityStatsRoutes)
     await api.register(resultsExportRoutes)
     await api.register(compositeRoutes, { sentiment: opts.sentiment, getRunnableProviderNames: opts.getRunnableProviderNames, providerRouteFamilies })
@@ -893,6 +904,11 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       publicUrl: opts.publicUrl,
       routePrefix: opts.routePrefix,
     } satisfies GoogleMarketingRoutesOptions)
+    await api.register(webflowRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowSnapshotRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowReadRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowDraftRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowReleaseRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(wordpressRoutes, {
       wordpressConnectionStore: opts.wordpressConnectionStore,
       routePrefix: opts.routePrefix ?? '/api/v1',
@@ -986,6 +1002,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     } satisfies TechnicalAeoRoutesOptions)
     await api.register(trendsRoutes)
     await api.register(doctorRoutes, {
+      webflowConnectionStore: opts.webflowConnectionStore,
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
