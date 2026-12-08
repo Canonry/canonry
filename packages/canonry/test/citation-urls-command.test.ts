@@ -104,6 +104,10 @@ describe('canonry citations urls', () => {
     expect(parseJsonOutput(json.stdout)).toMatchObject({ filters: { query: 'are acme tanks see through' }, answerTotal: 2, total: 3 })
     const text = await invokeCli(['citations', 'urls', 'test-proj', '--query', 'are acme tanks see through'])
     expect(text.stdout).toContain('Cited pages for "test-proj" (query "are acme tanks see through")')
+    // A one-query read is often a single answer or a single sweep, so each count agrees with its noun.
+    expect(text.stdout).toContain('2 sweeps in window all')
+    expect(text.stdout).toContain('2 answers with captured pages')
+    expect(text.stdout).toMatch(/\n {4}1 answer \(1 mention the brand\)/)
   })
 
   it('refuses an unknown category', async () => {

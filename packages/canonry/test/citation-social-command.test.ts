@@ -207,7 +207,7 @@ describe('canonry citations social and source-owners', () => {
     const lookup = await invokeCli(['citations', 'social-lookup', 'test-proj'])
     expect(lookup.exitCode).toBeUndefined()
     expect(lookup.stdout).toContain('Looked up 3 of 3 cited YouTube videos with no record.')
-    expect(lookup.stdout).toContain('1 have no public record on YouTube')
+    expect(lookup.stdout).toContain('1 has no public record on YouTube')
     expect(lookup.stdout).not.toMatch(/NaN|--retry-unavailable/)
   })
 

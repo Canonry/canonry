@@ -164,7 +164,7 @@ export async function showCitationUrls(
     data.filters.newInLatest ? 'new in the latest sweep' : null,
   ].filter((part): part is string => part !== null)
   console.log(`Cited pages for "${project}"${scope.length > 0 ? ` (${scope.join(', ')})` : ''}`)
-  console.log(`  ${data.runCount} sweeps in window ${data.filters.window}; latest ${data.latestRun.createdAt}; ${data.answerTotal} answers with captured pages`)
+  console.log(`  ${countOf(data.runCount, 'sweep')} in window ${data.filters.window}; latest ${data.latestRun.createdAt}; ${countOf(data.answerTotal, 'answer')} with captured pages`)
   if (data.answersPagesNotCaptured > 0) console.log(`  ${data.answersPagesNotCaptured} older answers were stored before page capture and are left out`)
   if (queryFilter !== null && data.answerTotal === 0) {
     console.log(`  ${QUERY_WITHOUT_ANSWERS}`)
@@ -179,7 +179,7 @@ export async function showCitationUrls(
     const flag = entry.newInLatest ? '  NEW' : ''
     console.log('')
     console.log(`  ${entry.url}${flag}`)
-    console.log(`    ${entry.answers} answers (${entry.answersMentioned} mention the brand) · ${engines} · first ${entry.firstSeenAt.slice(0, 10)}, last ${entry.lastSeenAt.slice(0, 10)}`)
+    console.log(`    ${countOf(entry.answers, 'answer')} (${entry.answersMentioned} mention the brand) · ${engines} · first ${entry.firstSeenAt.slice(0, 10)}, last ${entry.lastSeenAt.slice(0, 10)}`)
     for (const query of entry.queries.slice(0, 3)) console.log(`    "${query.query}" (${query.answers})`)
     if (entry.queries.length > 3) console.log(`    and ${entry.queries.length - 3} more queries`)
   }
@@ -326,7 +326,7 @@ export async function lookupCitedSocial(project: string, opts: { limit?: number;
   if (neverAsked > 0 || retried === 0) console.log(`Looked up ${neverAsked} of ${countOf(data.pending, 'cited YouTube video')} with no record.`)
   if (retried > 0) console.log(`Asked again about ${retried} of ${countOf(storedUnavailable ?? retried, 'video')} stored as having no public record.`)
   console.log(`  ${data.found} stored with title and channel`)
-  if (data.unavailable > 0) console.log(`  ${data.unavailable} have no public record on YouTube (removed, private or not embeddable)`)
+  if (data.unavailable > 0) console.log(`  ${countOf(data.unavailable, 'has', 'have')} no public record on YouTube (removed, private or not embeddable)`)
   if (data.failed > 0) console.log(`  ${data.failed} failed and will be asked again next time`)
   if (data.failed > 0 && data.found + data.unavailable === 0) {
     console.log('  Every request failed, so YouTube is limiting or refusing requests, or is out of reach. Try again later.')
