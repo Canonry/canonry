@@ -145,6 +145,9 @@ Use a supported preview where available, inspect its exact destination and
 revision, then seek approval for the actual change. A preview may itself require
 write permission; never treat a dry-run flag as a universal safety guarantee.
 
+Query topics (`canonry_topics_list`) group a Simple project's queries. Topic
+writes need approval and never change a query or its history.
+
 `canonry_discover_harvest` reads saved probes and can send query text to Gemini
 to check for paraphrases. Get approval for that live work. Harvest requires an
 administrator account or a bearer key with `*` scope and access to the project.
@@ -171,7 +174,8 @@ Properties individually; do not silently replace mention ranking with citation
 ranking. Compact `nextCursor` completes only `pageList`; use `list` to enumerate
 one ranking, markets, observed names or cited domains, preserving filters.
 First-page sibling lists are bounded summaries. Keep sample sizes and ties
-visible. Preparing a report does not
+visible. For query topics, read `canonry_visibility_stats` with `groupBy:
+"topic"` and say that membership is current. Preparing a report does not
 authorize new measurement.
 
 ## Authority and approval

@@ -22,7 +22,7 @@ import {
   type VisibilityCompareProviderRow,
   type VisibilityStatsShareCompetitor,
 } from '@canonry/canonry-contracts'
-import { buildQueryAttribution, resolveCurrentQuery } from './visibility-stats.js'
+import { buildQueryAttribution, resolveCurrentQuery } from './visibility-attribution.js'
 import { classifyModelEvidence, compareModelContinuity } from './model-evidence.js'
 
 /** Runs below this many sweeps in a month make every interval too wide to resolve a move. */

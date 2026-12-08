@@ -167,6 +167,7 @@ export * from './seo-research-sort.js'
 export * from './gbp-local-posts.js'
 export * from './sitemaps.js'
 export * from './answerability.js'
+export * from './query-topics.js'
 
 export * from './webflow-snapshot.js'
 export * from './csv.js'

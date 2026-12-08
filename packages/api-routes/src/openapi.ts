@@ -277,6 +277,14 @@ const queryIdParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
+const queryTopicParameter: OpenApiParameter = {
+  name: 'topic',
+  in: 'path',
+  required: true,
+  description: 'Topic id, or its name (case and spacing ignored; URL-encode spaces).',
+  schema: stringSchema,
+}
+
 const competitorIdParameter: OpenApiParameter = {
   name: 'id',
   in: 'path',
@@ -651,8 +659,22 @@ const lastRunsQueryParameter: OpenApiParameter = {
 const groupByProviderQueryParameter: OpenApiParameter = {
   name: 'groupBy',
   in: 'query',
-  description: 'Set to "provider" to include a per-provider breakdown whose counts sum to the pooled counts.',
-  schema: { type: 'string', enum: ['provider'] },
+  description: 'Set to "provider" to include a per-provider breakdown whose counts sum to the pooled counts, or to "topic" for `byTopic`: mention and citation counts per query topic (current membership), in one query class, with per-engine counts in each row. Topics are for Simple projects only.',
+  schema: { type: 'string', enum: ['provider', 'topic'] },
+}
+
+const visibilityTopicQueryParameter: OpenApiParameter = {
+  name: 'topic',
+  in: 'query',
+  description: 'Narrow every figure (totals, query rows, share of voice, byTopic) to one topic\'s current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. An empty value is refused (omit the parameter to read every query). The response echoes it as `topic`. Simple projects only.',
+  schema: stringSchema,
+}
+
+const metricsTopicQueryParameter: OpenApiParameter = {
+  name: 'topic',
+  in: 'query',
+  description: 'Narrow every rate, bucket, query change and query-set change to one topic\'s current queries: its id or its name (case and spacing ignored), or "Unassigned" for tracked queries with no topic. A query that left tracking keeps the topic it was in (Unassigned if it had none), so its query-set changes stay under that topic. Combines with `queryClass`, which still decides whether a topic holding both classes is split or pooled. An empty value is refused (omit the parameter to read every query). The response echoes it as `topic`. Simple projects only.',
+  schema: stringSchema,
 }
 
 const monthQueryParameter: OpenApiParameter = {
@@ -683,7 +705,7 @@ const shareOfVoiceQueryParameter: OpenApiParameter = {
   name: 'shareOfVoice',
   in: 'query',
   description:
-    'Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window. Scoped by `queryClass`, which defaults to non-brand.',
+    'Set to "1" to include share of voice (project vs tracked-competitor brand mentions in answer text) across the window, with each competitor\'s `share` and `rank` and the project\'s `projectRank`. Scoped by `queryClass`, which defaults to non-brand. With `groupBy=topic`, every `byTopic` row carries its own `shareOfVoice` too, counted against the whole read\'s competitors (tracked, or else the observed ones the whole read selected), so the rows\' mention counts sum to the whole and `topic` reads the same figures as that row.',
   schema: { type: 'string', enum: ['1'] },
 }
 
@@ -691,7 +713,7 @@ const shareOfVoiceQueryClassParameter: OpenApiParameter = {
   name: 'queryClass',
   in: 'query',
   description:
-    'Which query class `shareOfVoice` covers. Defaults to `non-brand`: a branded query names the project, so it is mentioned on nearly all of them and a competitor structurally cannot be, and one shared denominator would report brand recall as category placement. Never pooled across classes.',
+    'Which query class `shareOfVoice` and `byTopic` cover. Defaults to `non-brand`: a branded query names the project, so it is mentioned on nearly all of them and a competitor structurally cannot be, and one shared denominator would report brand recall as category placement. Never pooled across classes; a project with no usable brand name reports `pooled`.',
   schema: { type: 'string', enum: ['branded', 'non-brand'], default: 'non-brand' },
 }
 
@@ -2610,6 +2632,83 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/topics',
+    summary: 'List query topics',
+    description: 'The project\'s query topics in display order, each with the tracked queries in it now, plus the tracked queries with no topic (`unassigned`). A query belongs to at most one topic; membership is keyed by normalized query text, so a query removed and added again keeps its topic.',
+    tags: ['queries'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Query topics returned.', 'QueryTopicListDto'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/topics',
+    summary: 'Create a query topic',
+    description: 'Creates one topic, placed after the existing ones. Names are unique per project with case and spacing ignored; "Unassigned" is reserved. Topics are manual and start empty: set queries with PUT /projects/{name}/topic-assignments. Simple projects only: refused (400) on a project with a published Advanced plan.',
+    tags: ['queries'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/QueryTopicCreateRequest' } } },
+    },
+    responses: {
+      201: jsonResponse('Query topic created.', 'QueryTopicDto'),
+      400: errorResponse('Invalid topic, or an Advanced portfolio.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('A topic with that name already exists.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/topics/{topic}',
+    summary: 'Update a query topic',
+    description: 'Renames, describes (`null` or blank clears) or reorders one topic. Its queries and their history are untouched. Idempotent: an unchanged topic writes nothing. Simple projects only.',
+    tags: ['queries'],
+    parameters: [nameParameter, queryTopicParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/QueryTopicUpdateRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Query topic updated.', 'QueryTopicDto'),
+      400: errorResponse('Invalid topic update, or an Advanced portfolio.'),
+      404: errorResponse('Project or topic not found.'),
+      409: errorResponse('Another topic already has that name.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/topics/{topic}',
+    summary: 'Delete a query topic',
+    description: 'Deletes one topic. Its queries return to Unassigned; no query, answer or history is touched. Allowed on an Advanced portfolio too, to clear topics kept from before its plan was published.',
+    tags: ['queries'],
+    parameters: [nameParameter, queryTopicParameter],
+    responses: {
+      200: jsonResponse('Query topic deleted.', 'QueryTopicDeleteResultDto'),
+      404: errorResponse('Project or topic not found.'),
+    },
+  },
+  {
+    method: 'put',
+    path: '/api/v1/projects/{name}/topic-assignments',
+    summary: 'Set the topic of tracked queries',
+    description: 'Puts tracked queries (matched by text, case and surrounding whitespace ignored) into one topic (its id or name), or back to Unassigned with `topic: null`. A query already in another topic moves, since a query belongs to at most one. Idempotent: a query already where the request puts it is reported as unchanged. A query that is not tracked is refused (400). Never touches a query row. Simple projects only.',
+    tags: ['queries'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/QueryTopicAssignmentsRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Topic assignments set.', 'QueryTopicAssignmentsResultDto'),
+      400: errorResponse('Invalid request, an untracked query, or an Advanced portfolio.'),
+      404: errorResponse('Project or topic not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/competitors',
     summary: 'List competitors',
     tags: ['competitors'],
@@ -3257,7 +3356,7 @@ const routeCatalog: OpenApiOperation[] = [
     description:
       'Citation and mention rates over time, overall and per provider. Mention reads every answer (total). Citation reads only the answers whose sources were checked: an answer from an engine that returns no sources (a local model) is counted in citationNotMeasured and left out, citedTotal carries that base (the answers whose sources were checked), and citationRate is null where no answer had sources, never 0.',
     tags: ['analytics'],
-    parameters: [nameParameter, analyticsWindowParameter, metricsQueryClassParameter],
+    parameters: [nameParameter, analyticsWindowParameter, metricsQueryClassParameter, metricsTopicQueryParameter],
     responses: {
       200: jsonResponse('Citation metrics returned.', 'BrandMetricsDto'),
       400: errorResponse('Invalid query parameters.'),
@@ -3302,7 +3401,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/visibility-stats',
     summary: 'Get aggregated mention/citation stats per query',
     description:
-      'Per-query mention (answer-text) and citation (source-list) counts with a sample size, pooled across many answer-visibility runs (probe-excluded). Tri-state aware: `checked` counts only snapshots where answerMentioned was recorded (null = not checked is excluded). `citationNotMeasured` counts snapshots from an engine that returns no sources (a local model); `citedRate` is cited over `total - citationNotMeasured` and null when nothing was measured. Lets a consumer compute confidence-aware (e.g. Wilson) proportions without N+1 run fetches. With no since/until/lastRuns, EVERY completed/partial answer-visibility run is pooled — `window.runCount` reports how many; bound the window with lastRuns, since/until, or month=YYYY-MM for a recent sample. Set groupBy=provider for a per-provider breakdown whose counts sum to the pooled counts, or shareOfVoice=1 to add share of voice vs tracked competitors (non-brand queries by default; set queryClass=branded for brand recall). `totals` pools branded and non-brand queries; `byQueryClass` splits the same counts by each query\'s class (as the query list reports it), and each query carries `queryClass`. The `queryClass` parameter scopes share of voice only.',
+      'Per-query mention (answer-text) and citation (source-list) counts with a sample size, pooled across many answer-visibility runs (probe-excluded). Tri-state aware: `checked` counts only snapshots where answerMentioned was recorded (null = not checked is excluded). `citationNotMeasured` counts snapshots from an engine that returns no sources (a local model); `citedRate` is cited over `total - citationNotMeasured` and null when nothing was measured. Lets a consumer compute confidence-aware (e.g. Wilson) proportions without N+1 run fetches. With no since/until/lastRuns, EVERY completed/partial answer-visibility run is pooled — `window.runCount` reports how many; bound the window with lastRuns, since/until, or month=YYYY-MM for a recent sample. Set groupBy=provider for a per-provider breakdown whose counts sum to the pooled counts, or shareOfVoice=1 to add share of voice vs tracked competitors (non-brand queries by default; set queryClass=branded for brand recall). `totals` pools branded and non-brand queries; `byQueryClass` splits the same counts by each query\'s class (as the query list reports it), and each query carries `queryClass`. The `queryClass` parameter scopes share of voice and `byTopic` only. Set groupBy=topic for `byTopic`: one row per query topic plus an Unassigned row, read through CURRENT membership (`membership: "current"`: a topic\'s history is how the queries in it now performed), in one query class (non-brand by default, `pooled` when the project has no usable brand name), each row with its query count, answers (`total`), `mentioned`/`checked`, `cited`/`citationMeasured` and per-engine counts; the rows sum to `byQueryClass` for that class. `topic` narrows the whole read to one topic. Topics are for Simple projects: on a project with a published Advanced plan, groupBy=topic and topic are refused (400).',
     tags: ['analytics'],
     parameters: [
       nameParameter,
@@ -3313,11 +3412,12 @@ const routeCatalog: OpenApiOperation[] = [
       monthQueryParameter,
       shareOfVoiceQueryParameter,
       shareOfVoiceQueryClassParameter,
+      visibilityTopicQueryParameter,
     ],
     responses: {
       200: jsonResponse('Aggregated visibility stats returned.', 'VisibilityStatsDto'),
-      400: errorResponse('Invalid query parameters.'),
-      404: errorResponse('Project not found.'),
+      400: errorResponse('Invalid query parameters, or a topic read on an Advanced portfolio.'),
+      404: errorResponse('Project or topic not found.'),
     },
   },
   {

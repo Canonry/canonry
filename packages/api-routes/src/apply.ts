@@ -18,6 +18,7 @@ import { nextRunFromSchedule, resolvePreset, validateCron, isValidTimezone } fro
 import { resolveWebhookTarget } from './webhooks.js'
 import { notificationAuditDiff, planNotificationSet, syncNotificationSet, type NotificationSetPlan } from './notification-writes.js'
 import { readProjectConfigState } from './project-config-state.js'
+import { assertTopicsSupported, syncConfigTopics } from './query-topics.js'
 
 class ApplyPreviewRollback extends Error {
   constructor(readonly preview: ApplyPreviewDto) {
@@ -185,6 +186,9 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     // Same presence-check pattern as `notifications` above.
     const managesQueries = 'queries' in rawSpec || 'keywords' in rawSpec
     const configQueries = resolveConfigSpecQueries(config.spec)
+    // Present = declarative over the tracked queries; absent leaves topics alone.
+    const specTopics = config.spec.topics
+    const managesTopics = specTopics !== undefined
 
     // No await from here to the transaction, so this answer holds for its writes.
     const target = authorizeApply()
@@ -238,7 +242,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     try {
       app.db.transaction((tx) => {
       const beforeState = mode === 'preview' ? readProjectConfigState(tx, name, {
-        managed: { queries: managesQueries, competitors: true, schedule: true, notifications: hasNotifications },
+        managed: { queries: managesQueries, competitors: true, topics: managesTopics, schedule: true, notifications: hasNotifications },
       }) : null
       // Upsert project
       const existing = tx.select().from(projects).where(eq(projects.name, name)).get()
@@ -368,6 +372,27 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         })
       }
 
+      // Topics converge after the queries they reference are in place. They
+      // never delete or re-create a query row: membership is keyed by text.
+      if (specTopics !== undefined) {
+        const topicProject = { id: projectId, name }
+        assertTopicsSupported(tx, topicProject)
+        const topicSync = syncConfigTopics(tx, topicProject, specTopics, now)
+        writeAuditLog(tx, {
+          projectId,
+          actor: 'api',
+          action: 'query-topics.replaced',
+          entityType: 'query-topic',
+          diff: {
+            topics: specTopics.map(topic => topic.name),
+            added: topicSync.added,
+            removed: topicSync.removed,
+            queriesMoved: topicSync.assignments.length,
+            assignments: topicSync.assignments,
+          },
+        })
+      }
+
       // Domains that stay keep their row (id, provenance, curated aliases);
       // removed domains are deleted and new ones inserted.
       const competitorPlan = syncCompetitorSet(tx, projectId, competitorWrites, {
@@ -481,6 +506,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           managed: {
             queries: managesQueries,
             competitors: true,
+            topics: managesTopics,
             schedule: true,
             notifications: hasNotifications,
           },

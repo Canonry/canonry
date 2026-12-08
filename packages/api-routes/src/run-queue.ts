@@ -132,7 +132,7 @@ interface MeasurementStamp {
 }
 
 /** Whether this project's runs measure a published plan. */
-export function hasActiveMeasurementPlan(db: DatabaseClient, projectId: string): boolean {
+export function hasActiveMeasurementPlan(db: Pick<DatabaseClient, 'select'>, projectId: string): boolean {
   return db.select({ projectId: measurementPlans.projectId }).from(measurementPlans)
     .where(eq(measurementPlans.projectId, projectId)).get() !== undefined
 }
