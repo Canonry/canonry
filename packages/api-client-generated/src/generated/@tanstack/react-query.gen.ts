@@ -3552,9 +3552,9 @@ export const postApiV1RunsByIdFillMutation = (options?: Partial<Options<PostApiV
 export const getApiV1RunsByIdCompletenessQueryKey = (options: Options<GetApiV1RunsByIdCompletenessData>) => createQueryKey('getApiV1RunsByIdCompleteness', options);
 
 /**
- * Get a run's answered and missing measurement slots
+ * Get a run's answered and missing measurement slots, and its capture status counts
  *
- * Expected, executed and missing slots per provider for a plan run, whether a fill would be admitted now and why not, and the latest fill.
+ * Expected, executed and missing slots per provider for a plan run, whether a fill would be admitted now and why not, and the latest fill. For any run, planned or not, `capture` counts the stored answers per provider by the capture status of their cited pages (`complete`, `partial`, `failed`, `unsupported`, and `notRecorded` for answers stored before capture status existed).
  */
 export const getApiV1RunsByIdCompletenessOptions = (options: Options<GetApiV1RunsByIdCompletenessData>) => queryOptions<GetApiV1RunsByIdCompletenessResponse, GetApiV1RunsByIdCompletenessError, GetApiV1RunsByIdCompletenessResponse, ReturnType<typeof getApiV1RunsByIdCompletenessQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {

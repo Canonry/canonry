@@ -261,7 +261,7 @@ cnry run <project> --dispatch-mode batch       # send every eligible provider to
 cnry run <project> --force                     # call every provider, even ones that keep failing on their accounts (see PROVIDERS_FAILING below)
 cnry run --all --wait                          # all projects
 cnry run cancel <project> [run-id]             # force-cancel stuck runs
-cnry run completeness <run-id>                 # answered vs missing answers per provider, and whether a fill is allowed
+cnry run completeness <run-id>                 # answered vs missing answers per provider, whether a fill is allowed, and for any run the stored answers per provider by cited-page capture status
 cnry run fill <run-id> --dry-run               # what a fill would record, without spending quota
 cnry run fill <run-id> [--provider claude] --wait  # record a partial run's missing answers under the SAME run id
 cnry runs <project> --limit 10                 # list recent runs, including probes

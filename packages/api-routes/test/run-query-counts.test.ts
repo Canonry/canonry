@@ -5,7 +5,7 @@ import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
-import { canonicalMeasurementPlanV2Json, CitationStates, RunKinds, RunStatuses, RunTriggers, type RunDetailDto } from '@canonry/canonry-contracts'
+import { canonicalMeasurementPlanV2Json, CitationStates, runCompletenessDtoSchema, RunKinds, RunStatuses, RunTriggers, type CitedUrlCaptureStatus, type RunDetailDto } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -240,5 +240,39 @@ describe('GET /runs/:id planned answers', () => {
     expect(planned.plannedAnswers).toBe(6)
     const unplanned = (await app.inject({ method: 'GET', url: '/api/v1/runs/unplanned' })).json<RunDetailDto>()
     expect(unplanned).not.toHaveProperty('plannedAnswers')
+  })
+})
+
+describe('GET /runs/:id/completeness capture status counts', () => {
+  // [answer id, query, provider, capture status]; null is an answer stored before capture status existed.
+  const ANSWERS: Array<[string, string, string, CitedUrlCaptureStatus | null]> = [
+    ['g1', 'first', 'gemini', 'complete'], ['g2', 'second', 'gemini', 'complete'], ['g3', 'third', 'gemini', 'partial'], ['g4', 'unobserved', 'gemini', 'failed'],
+    ['o1', 'first', 'openai', 'complete'], ['o2', 'second', 'openai', null],
+    ['p1', 'first', 'perplexity', 'unsupported'],
+  ]
+
+  it.each([false, true])('counts the stored answers of one run per provider, with or without a plan (Advanced=%s)', async advanced => {
+    seedRun('counted', advanced)
+    db.insert(runs).values([
+      { id: 'other', projectId: 'counts-project', kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: NOW },
+      { id: 'empty', projectId: 'counts-project', kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: NOW },
+    ]).run()
+    for (const [id, queryId, provider, captureStatus] of ANSWERS) {
+      seedSnapshot({ id, runId: 'counted', queryId, provider, captureStatus, citationState: CitationStates['not-cited'] })
+    }
+    seedSnapshot({ id: 'elsewhere', runId: 'other', queryId: 'first', captureStatus: 'failed', citationState: CitationStates['not-cited'] })
+    const read = async (runId: string) => runCompletenessDtoSchema.parse((await app.inject({ method: 'GET', url: `/api/v1/runs/${runId}/completeness` })).json())
+
+    const counted = await read('counted')
+    expect(counted.planned).toBe(advanced)
+    expect(counted.capture).toEqual({
+      answers: 7,
+      byProvider: [
+        { provider: 'gemini', answers: 4, complete: 2, partial: 1, failed: 1, unsupported: 0, notRecorded: 0 },
+        { provider: 'openai', answers: 2, complete: 1, partial: 0, failed: 0, unsupported: 0, notRecorded: 1 },
+        { provider: 'perplexity', answers: 1, complete: 0, partial: 0, failed: 0, unsupported: 1, notRecorded: 0 },
+      ],
+    })
+    expect((await read('empty')).capture).toEqual({ answers: 0, byProvider: [] })
   })
 })

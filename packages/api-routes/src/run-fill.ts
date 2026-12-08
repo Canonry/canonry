@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { parseJsonColumn, querySnapshots, runFills, runs, usageCounters, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  citedUrlCaptureStatusSchema,
   RUN_FILL_MAX_AGE_MS,
   runFillAgeAnchor,
   RunFillRefusalCodes,
@@ -11,6 +12,8 @@ import {
   isProviderAvailable,
   providerConnectionName,
   type ProviderRouteFamily,
+  type RunCapture,
+  type RunCaptureProvider,
   type RunCompletenessDto,
   type RunFillDto,
   type RunFillRefusalCode,
@@ -256,6 +259,30 @@ function activeSweepFor(db: DatabaseClient, projectId: string): { id: string } |
   )).get()
 }
 
+/** A run's stored answers by the capture status of their cited pages, per provider. */
+function readRunCapture(db: DatabaseClient, runId: string): RunCapture {
+  const counted = db
+    .select({ provider: querySnapshots.provider, captureStatus: querySnapshots.captureStatus, answers: sql<number>`count(*)` })
+    .from(querySnapshots)
+    .where(eq(querySnapshots.runId, runId))
+    .groupBy(querySnapshots.provider, querySnapshots.captureStatus)
+    .all()
+  const byProvider = new Map<string, RunCaptureProvider>()
+  for (const row of counted) {
+    let entry = byProvider.get(row.provider)
+    if (!entry) {
+      entry = { provider: row.provider, answers: 0, complete: 0, partial: 0, failed: 0, unsupported: 0, notRecorded: 0 }
+      byProvider.set(row.provider, entry)
+    }
+    entry.answers += row.answers
+    // A value this version does not know reads as not recorded, never as complete.
+    const status = citedUrlCaptureStatusSchema.safeParse(row.captureStatus)
+    entry[status.success ? status.data : 'notRecorded'] += row.answers
+  }
+  const providers = [...byProvider.values()].sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
+  return { answers: providers.reduce((sum, entry) => sum + entry.answers, 0), byProvider: providers }
+}
+
 export function readRunCompleteness(db: DatabaseClient, run: RunRow, input: RunFillInput = {}): RunCompletenessDto {
   const evaluation = evaluateRunFill(db, run, input)
   const { slots } = evaluation
@@ -275,6 +302,7 @@ export function readRunCompleteness(db: DatabaseClient, run: RunRow, input: RunF
     fillable: evaluation.kind === 'fillable' && !blocked,
     refusal: evaluation.kind === 'refused' ? { code: evaluation.code, message: evaluation.message } : null,
     latestFill: latest ? formatRunFill(latest) : null,
+    capture: readRunCapture(db, run.id),
   }
 }
 

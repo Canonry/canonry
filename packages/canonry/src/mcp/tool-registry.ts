@@ -2230,7 +2230,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_run_completeness',
     title: 'Get run completeness',
-    description: 'Is a plan run complete? Expected, executed and missing answers (measurement slots, one per query per engine) for the run, missing answers per engine (missingByProvider), whether canonry_run_fill would be admitted now and why not, and the latest fill. Pass run.displayedRunId from canonry_measurement_data_quality, or measurement.displayedRunId from canonry_measurement_overview. Quote expected, executed and missing. A planless run (planned false) has no expected answers, so its zero counts are not a completeness check; readable false means the counts are unknown, not zero.',
+    description: 'Is a plan run complete? Expected, executed and missing answers (measurement slots, one per query per engine) for the run, missing answers per engine (missingByProvider), whether canonry_run_fill would be admitted now and why not, and the latest fill. Pass run.displayedRunId from canonry_measurement_data_quality, or measurement.displayedRunId from canonry_measurement_overview. Quote expected, executed and missing. A planless run (planned false) has no expected answers, so its zero counts are not a completeness check; readable false means the counts are unknown, not zero. For any run, planned or not, capture.byProvider counts the stored answers per engine by the capture status of their cited pages: complete, partial, failed, unsupported, and notRecorded (stored before capture status existed, so unknown, never complete).',
     access: 'read',
     tier: 'monitoring',
     inputSchema: runGetInputSchema,
