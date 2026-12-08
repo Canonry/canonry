@@ -3128,8 +3128,8 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/runs/{id}/completeness',
-    summary: 'Get a run\'s answered and missing measurement slots',
-    description: 'Expected, executed and missing slots per provider for a plan run, whether a fill would be admitted now and why not, and the latest fill.',
+    summary: 'Get a run\'s answered and missing measurement slots, and its capture status counts',
+    description: 'Expected, executed and missing slots per provider for a plan run, whether a fill would be admitted now and why not, and the latest fill. For any run, planned or not, `capture` counts the stored answers per provider by the capture status of their cited pages (`complete`, `partial`, `failed`, `unsupported`, and `notRecorded` for answers stored before capture status existed).',
     tags: ['runs'],
     parameters: [runIdParameter],
     responses: {

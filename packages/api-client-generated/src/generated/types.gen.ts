@@ -16728,6 +16728,18 @@ export type RunCompletenessDto = {
         startedAt: string | null;
         finishedAt: string | null;
     } | null;
+    capture: {
+        answers: number;
+        byProvider: Array<{
+            provider: string;
+            answers: number;
+            complete: number;
+            partial: number;
+            failed: number;
+            unsupported: number;
+            notRecorded: number;
+        }>;
+    };
 };
 
 export type RunDetailDto = {
@@ -17065,6 +17077,18 @@ export type RunFillResponseDto = {
             startedAt: string | null;
             finishedAt: string | null;
         } | null;
+        capture: {
+            answers: number;
+            byProvider: Array<{
+                provider: string;
+                answers: number;
+                complete: number;
+                partial: number;
+                failed: number;
+                unsupported: number;
+                notRecorded: number;
+            }>;
+        };
     };
     fill: {
         id: string;

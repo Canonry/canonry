@@ -738,11 +738,30 @@ function missingSummary(completeness: RunCompletenessDto): string {
   return parts.length ? parts.join(', ') : 'none'
 }
 
+/** Stored answers per provider by the capture status of their cited pages. An older server sends none. */
+function printCapture(completeness: RunCompletenessDto): void {
+  const capture = completeness.capture as RunCompletenessDto['capture'] | undefined
+  if (!capture) return
+  if (capture.answers === 0) {
+    console.log('  Cited pages: no stored answers')
+    return
+  }
+  console.log(`  Cited pages captured, of ${capture.answers} stored answers:`)
+  for (const entry of capture.byProvider) {
+    const counts = [
+      [entry.complete, 'complete'], [entry.partial, 'partial'], [entry.failed, 'failed'],
+      [entry.unsupported, 'unsupported'], [entry.notRecorded, 'not recorded'],
+    ] as const
+    console.log(`    ${entry.provider}: ${counts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`).join(', ')}`)
+  }
+}
+
 function printCompleteness(completeness: RunCompletenessDto): void {
   console.log(`Run: ${completeness.runId}`)
   console.log(`  Status:   ${completeness.status}`)
   if (!completeness.planned) {
     console.log('  Not a measurement-plan run: there are no expected answers to count.')
+    printCapture(completeness)
     return
   }
   if (!completeness.readable) {
@@ -757,6 +776,7 @@ function printCompleteness(completeness: RunCompletenessDto): void {
   if (fill) {
     console.log(`  Last fill: ${fill.id} ${fill.status}, ${fill.filled}/${fill.expected} recorded${fill.error ? `. ${fill.error}` : ''}`)
   }
+  printCapture(completeness)
 }
 
 export async function showRunCompleteness(runId: string, format?: string): Promise<void> {
