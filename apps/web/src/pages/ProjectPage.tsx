@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
-import { ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
+import { Check, ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Link } from '@tanstack/react-router'
 
@@ -872,10 +872,10 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
   const navRef = useRef<HTMLElement>(null)
   const measurementRef = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<{ visibleKeys: ProjectPageTab[]; settingsInMore: boolean } | null>(null)
-  // An open section that normally lives in More is shown as a tab before More,
-  // so the row always names the current page.
+  // Report sections move into the row when opened. Project settings keeps
+  // its place at the end of More, including on the settings page.
   const { rowItems, menuOverflowItems } = useMemo(() => {
-    const activeOverflowItem = overflowItems.find(item => item.key === activeTab)
+    const activeOverflowItem = activeTab === 'settings' ? undefined : overflowItems.find(item => item.key === activeTab)
     return {
       rowItems: activeOverflowItem ? [...items, activeOverflowItem] : items,
       menuOverflowItems: overflowItems.filter(item => item !== activeOverflowItem),
@@ -968,7 +968,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         </Link>
       ))}
       <div className="project-subnav-trailing">
-        <ProjectSubnavMore items={menuItems} />
+        <ProjectSubnavMore items={menuItems} activeTab={activeTab} />
         {settingsItem && !settingsInMore && (
           <Link
             to={settingsItem.href}
@@ -991,7 +991,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
  * sit below ProjectPageContent's early returns. Lives here (not in its own
  * file) because it's a one-off for this subnav.
  */
-function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
+function ProjectSubnavMore({ items, activeTab }: { items: ProjectTabItem[]; activeTab: ProjectPageTab }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -999,6 +999,22 @@ function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
   const menuId = useId()
   const itemKeys = items.map(item => item.key).join()
   useEffect(() => { setOpen(false) }, [itemKeys])
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current
+    if (!open || !trigger) return
+    // The topbar can wrap on phones. Size the menu from the actual trigger
+    // so scrolling to the final item never requires a second page scroll.
+    const fit = () => {
+      ref.current?.style.setProperty('--project-menu-top', `${trigger.getBoundingClientRect().bottom}px`)
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    window.addEventListener('scroll', fit, { passive: true })
+    return () => {
+      window.removeEventListener('resize', fit)
+      window.removeEventListener('scroll', fit)
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     const menuItems = ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]')
@@ -1025,13 +1041,20 @@ function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
   }, [open])
 
   if (items.length === 0) return null
+  const currentItem = items.find(item => item.key === activeTab)
 
   return (
-    <div className="project-subnav-more" ref={ref}>
+    <div className="project-subnav-more" ref={ref}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
+      }}
+    >
       <button
         type="button"
         ref={triggerRef}
-        className="project-subnav-link project-subnav-more-trigger"
+        className={`project-subnav-link project-subnav-more-trigger ${currentItem ? 'project-subnav-link-active' : ''}`}
+        aria-current={currentItem ? 'true' : undefined}
+        aria-description={currentItem?.label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -1060,22 +1083,24 @@ function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
               menuItems[next]?.focus()
             }
           }}
-          onBlur={event => {
-            if (!ref.current?.contains(event.relatedTarget as Node | null)) setOpen(false)
-          }}
         >
-          {items.map((item) => (
-            <Link
-              key={item.key}
-              to={item.href}
-              search={previous => ({ ...previous, onboarding: undefined })}
-              role="menuitem"
-              tabIndex={-1}
-              className="project-subnav-menu-item"
-              onClick={() => setOpen(false)}
-            >
-              {item.label}
-            </Link>
+          {items.map((item, index) => (
+            <Fragment key={item.key}>
+              {item.key === 'settings' && index > 0 && <hr className="my-1 border-default" />}
+              <Link
+                to={item.href}
+                search={previous => ({ ...previous, onboarding: undefined })}
+                activeOptions={{ exact: true }}
+                aria-current={item === currentItem ? 'page' : undefined}
+                role="menuitem"
+                tabIndex={-1}
+                className="project-subnav-menu-item"
+                onClick={() => { setOpen(false); triggerRef.current?.focus() }}
+              >
+                {item.label}
+                {item === currentItem && <Check className="size-4 shrink-0" aria-hidden="true" />}
+              </Link>
+            </Fragment>
           ))}
         </div>
       ) : null}
@@ -2044,12 +2069,8 @@ function ProjectPageContent({
     return updated
   }
 
-  // Quiet underline tabs in `projectSectionTabs` order. The bar keeps the
-  // sections an operator returns to; everything else is in More, and an open
-  // More section shows as a tab before it, so the bar always names the current
-  // page. Narrow widths can move primary sections into More, never the open
-  // one. Operators reach Settings from the sidebar; only embeds get a Settings
-  // tab, at the far right.
+  // Standalone dashboards keep Project settings in More. Embeds have their
+  // own allowlisted Settings tab, including settings-only views.
   const projectTabBase = `/projects/${encodeURIComponent(model.project.name)}`
   const sectionTabs = projectSectionTabs(projectTabBase, { journeys: account?.role !== UserRoles.viewer })
   // In embed mode the effective allowlist narrows the subnav to the curated
@@ -2063,8 +2084,9 @@ function ProjectPageContent({
   )
   const canViewProjectSettings = canWrite || isEmbed() || isPublicDemo()
   const projectSettingsTab = canViewProjectSettings && isEmbedProjectTabAllowed('settings', embedProjectTabs)
-    ? { key: 'settings' as const, label: 'Settings', href: `${projectTabBase}/settings` }
+    ? { key: 'settings' as const, label: isEmbed() ? 'Settings' : 'Project settings', href: `${projectTabBase}/settings` }
     : null
+  if (projectSettingsTab && !isEmbed()) projectOverflowTabItems.push(projectSettingsTab)
 
   function renderVisibilityOverview(overview: React.ReactNode) {
     // Simple keeps its own layout even when a unified report is available.

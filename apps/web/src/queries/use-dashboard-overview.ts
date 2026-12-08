@@ -117,13 +117,21 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   })
 
   const projects = projectsQuery.data ?? []
-  const allRuns = runsQuery.data ?? []
+  const runsByProject = useMemo(() => {
+    const groups = new Map<string, ProjectData['runs']>()
+    for (const run of runsQuery.data ?? []) {
+      const group = groups.get(run.projectId)
+      if (group) group.push(run)
+      else groups.set(run.projectId, [run])
+    }
+    return groups
+  }, [runsQuery.data])
 
   // Optional summaries are shared with portfolio-page consumers. Disabled
   // shell observers can use their cached results without starting requests.
   const projectOverviewQueries = useQueries({
     queries: projects.map((project) => {
-      const projectRuns = allRuns.filter(r => r.projectId === project.id)
+      const projectRuns = runsByProject.get(project.id) ?? []
       // Use the latest run id as a cache-bust key so the overview refetches
       // after a sweep completes. Mirrors the pattern in `useDashboard`.
       const completedRuns = projectRuns
@@ -183,7 +191,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
           return {
             ...q.data,
             project,
-            runs: allRuns.filter((r) => r.projectId === project.id),
+            runs: runsByProject.get(project.id) ?? [],
           }
         })
         .filter((d): d is ProjectData => d != null)
@@ -191,7 +199,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
         const cached = projectOverviewQueries[index]?.data
         return {
           project,
-          runs: allRuns.filter((r) => r.projectId === project.id),
+          runs: runsByProject.get(project.id) ?? [],
           queries: [],
           competitors: [],
           timeline: [],
@@ -212,7 +220,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
       built.portfolioOverview.activitySince = activityQuery.data?.since
     }
     return built
-  }, [effectiveInitial, projectsQuery.data, runsQuery.data, settingsQuery.data, includeOverviews, allProjectOverviewsLoaded, projectOverviewQueries, projects, allRuns, loadActivity, activityQuery.data])
+  }, [effectiveInitial, projectsQuery.data, runsQuery.data, settingsQuery.data, includeOverviews, allProjectOverviewsLoaded, projectOverviewQueries, projects, runsByProject, loadActivity, activityQuery.data])
 
   const isError = !effectiveInitial && (projectsQuery.isError || runsQuery.isError)
   const isLoading = !effectiveInitial && !dashboard && !isError

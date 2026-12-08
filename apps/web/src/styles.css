@@ -495,16 +495,28 @@
     }
   }
 
+  /* Only the results normally scroll. A short viewport can scroll the whole
+     navigation when the destinations and minimum list height no longer fit. */
   .sidebar-nav {
-    @apply flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-4;
+    @apply flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-3;
   }
 
-  .sidebar-section-title {
-    @apply mb-1 mt-5 px-2 normal-case text-faint text-label-12-strong;
+  .sidebar-destinations {
+    @apply flex shrink-0 flex-col gap-2.5;
   }
 
-  .sidebar-link {
-    @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-muted transition hover:bg-surface-inset-hover hover:text-neutral text-label-13;
+  .sidebar-group {
+    @apply flex flex-col gap-0.5;
+  }
+
+  .sidebar-group + .sidebar-group {
+    @apply border-t border-subtle pt-2.5;
+  }
+
+  .sidebar-link,
+  .sidebar-project {
+    @apply flex min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-secondary text-label-13 transition-colors hover:bg-surface-inset-hover hover:text-primary;
+    @apply focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current pointer-coarse:min-h-11;
   }
 
   .sidebar-link-active {
@@ -515,12 +527,37 @@
     @apply size-4 shrink-0;
   }
 
-  .sidebar-project {
-    @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-muted transition hover:bg-bg-elevated hover:text-strong text-label-13;
+  .tracked-projects {
+    @apply flex min-h-fit flex-col border-t border-subtle pt-2;
   }
 
-  .sidebar-project-active {
-    @apply text-strong;
+  .tracked-projects:has(.tracked-panel:not([hidden])) {
+    @apply min-h-44 flex-1;
+  }
+
+  .tracked-panel:not([hidden]) {
+    @apply flex min-h-0 flex-1 flex-col gap-1.5 pt-1;
+  }
+
+  .tracked-search {
+    @apply flex h-8 shrink-0 items-center gap-2 rounded-md border border-default bg-surface pl-2 pr-0.5 text-secondary hover:border-strong;
+    @apply focus-within:ring-2 focus-within:ring-mono-400 pointer-coarse:h-11;
+  }
+
+  .tracked-search input {
+    @apply h-full min-w-0 flex-1 bg-transparent text-label-13 text-primary outline-none placeholder:text-secondary;
+  }
+
+  .tracked-search input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+
+  .tracked-results {
+    @apply relative min-h-0 overflow-y-auto;
+  }
+
+  .sidebar-project[aria-current] {
+    @apply bg-surface-active text-strong text-label-13-strong;
   }
 
   .sidebar-dot {
@@ -542,7 +579,7 @@
   /* Who is signed in, and the way out. Only rendered on an install that has
      named accounts — an install without them has nobody to name. */
   .sidebar-account {
-    @apply flex items-center justify-between gap-2 border-t border-default px-4 py-2.5;
+    @apply flex shrink-0 items-center justify-between gap-2 border-t border-default px-4 py-2.5;
   }
 
   .sidebar-account-identity {
@@ -702,31 +739,30 @@
 
   /* mobile nav */
   .mobile-nav {
-    @apply fixed inset-0 z-40 hidden flex-col overflow-y-auto bg-bg/98 p-4 pt-16 backdrop-blur-sm;
-  }
-
-  .mobile-nav-open {
-    @apply flex;
-  }
-
-  .mobile-nav-link {
-    @apply rounded-md px-4 py-3 text-secondary transition hover:bg-bg-elevated hover:text-heading text-label-16-strong;
-  }
-
-  .mobile-nav-link-active {
-    @apply bg-bg-elevated text-heading;
+    @apply fixed inset-0 z-40 flex flex-col bg-bg pt-2;
   }
 
   .mobile-nav-close {
-    @apply absolute right-4 top-4;
+    @apply mr-3 mb-1 shrink-0 self-end;
   }
 
-  .mobile-nav-section {
-    @apply mt-4 border-t border-base pt-4;
+  .mobile-nav .sidebar-link,
+  .mobile-nav .sidebar-project,
+  .mobile-nav .tracked-search input {
+    @apply min-h-11 text-label-16;
   }
 
-  .mobile-nav-section-title {
-    @apply mb-2 px-4 normal-case text-faint text-label-12-strong;
+  .mobile-nav .tracked-search {
+    @apply h-11;
+  }
+
+  .mobile-nav .tracked-projects:has(.tracked-panel:not([hidden])) {
+    min-height: clamp(9rem, 100dvh - 12rem, 13rem);
+  }
+
+  .mobile-nav .sidebar-project[aria-current],
+  .mobile-nav .sidebar-link-active {
+    @apply text-label-16-strong;
   }
 
   /* ── Page content ── */
@@ -2115,7 +2151,12 @@
   }
 
   .project-subnav-link {
-    @apply relative -mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b border-transparent px-3 py-2.5 text-muted transition-colors hover:text-strong focus-visible:outline-none focus-visible:text-heading text-label-14-strong;
+    @apply relative -mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b border-transparent px-3 py-2.5 text-muted transition-colors hover:text-strong focus-visible:text-heading text-label-14-strong pointer-coarse:min-h-11;
+  }
+
+  .project-subnav-link:focus-visible,
+  .project-subnav-menu-item:focus-visible {
+    @apply outline-2 -outline-offset-2 outline-current;
   }
 
   .project-subnav-current {
@@ -2146,11 +2187,26 @@
 
   /* Overflow menu surface — floating, so a real shadow is allowed here. */
   .project-subnav-menu {
-    @apply material-menu absolute right-0 top-full z-20 mt-1 flex min-w-[9rem] max-w-[calc(100vw-2rem)] max-h-[min(28rem,70vh)] flex-col gap-0.5 overflow-y-auto p-1;
+    /* Above sticky report controls and the Aero launcher, below dialogs. */
+    @apply material-menu absolute right-0 top-full z-45 mt-1 flex w-max min-w-[9rem] max-w-[calc(100vw-2rem)] flex-col gap-0.5 overflow-y-auto p-1;
+    max-height: clamp(6rem, 100dvh - var(--project-menu-top, 30dvh) - 1rem - env(safe-area-inset-bottom), 28rem);
+  }
+
+  /* When no tabs fit, More begins at the left edge of the panel. */
+  .project-subnav-measure + .project-subnav-trailing .project-subnav-menu {
+    @apply right-auto left-0;
+  }
+
+  .project-subnav-menu > .project-subnav-menu-item {
+    @apply flex shrink-0 items-center justify-between gap-2 pointer-coarse:min-h-11;
+  }
+
+  .project-subnav-menu-item[aria-current="page"] {
+    @apply bg-surface-active text-primary;
   }
 
   .project-subnav-menu-item {
-    @apply rounded px-3 py-2 text-secondary transition-colors hover:bg-surface-inset hover:text-heading focus-visible:outline-none focus-visible:bg-surface-inset focus-visible:text-heading text-label-14-strong;
+    @apply rounded px-3 py-2 text-secondary transition-colors hover:bg-surface-inset hover:text-heading focus-visible:bg-surface-inset focus-visible:text-heading text-label-14-strong;
   }
 
   /* ── Overview secondary grid (attention + activity) ── */

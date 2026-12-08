@@ -36,6 +36,17 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.145.0',
+    highlights: ({ canWrite }) => [{
+      title: 'Find projects in the sidebar',
+      text: 'Search tracked projects by name or domain.',
+      bullets: [
+        'Scroll through projects without losing the main links, or collapse the list.',
+        ...(canWrite ? ['Open a project and choose More, then Project settings.'] : []),
+      ],
+    }],
+  },
+  {
     version: '7.142.0',
     // Every reader sees results by topic; making topics and moving queries needs write authority.
     highlights: ({ whatsNewOnly, canWrite }) => [{
