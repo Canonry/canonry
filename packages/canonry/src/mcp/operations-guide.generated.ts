@@ -137,6 +137,32 @@ export const OPERATIONS_GUIDE = {
       ],
       "guidance": "Compare stored history in the same project, period, provider/model, location, and query-class scope. Separate observed changes from possible causes; propose any live verification for approval."
     },
+    "citations": {
+      "keywords": [
+        "citations",
+        "cited",
+        "cite",
+        "cites",
+        "citing",
+        "video",
+        "videos",
+        "owner",
+        "owners",
+        "source-owners"
+      ],
+      "next": [
+        "canonry_projects_list",
+        "canonry_citation_social",
+        "canonry_citation_urls",
+        "canonry_source_owners_list",
+        "canonry_analytics_sources"
+      ],
+      "actions": [
+        "canonry_citation_social_lookup",
+        "canonry_source_owner_set"
+      ],
+      "guidance": "Where offered, read canonry_citation_social for the videos, threads and posts stored answers cite, with channel and owner, and canonry_citation_urls for cited pages. Check lookupPending and ownerUnknown before treating an owner filter as complete. Mention and citation rates are in the project overview. Video lookups and owner changes need approval."
+    },
     "prospecting": {
       "keywords": [
         "prospect",
