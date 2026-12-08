@@ -21,7 +21,11 @@ export async function listSourceOwners(project: string, opts: { format?: string 
   console.log(`Source owners for "${project}" (${data.total})`)
   const width = Math.max(...data.owners.map(entry => entry.pattern.length))
   for (const entry of data.owners) {
-    console.log(`  ${entry.pattern.padEnd(width)}  ${ownerLabel(entry.owner, entry.competitorDomain)}`)
+    console.log(`  ${entry.pattern.padEnd(width)}  ${ownerLabel(entry.owner, entry.competitorDomain)}${entry.stale ? '  (stale)' : ''}`)
+  }
+  const stale = data.owners.find(entry => entry.stale)
+  if (stale) {
+    console.log(`  A stale entry names a competitor this project no longer tracks. It decides nothing until the competitor is tracked again. Remove one with: canonry source-owners remove ${shellQuote(project)} ${shellQuote(stale.pattern)}`)
   }
 }
 

@@ -41,8 +41,8 @@ export interface CitedSocialRef {
 /**
  * The hosts that serve each platform's pages. The first is the host its keys
  * are written with, so `twitter.com/acme` and `x.com/acme` are one account.
- * A platform's short-link hosts (t.co, redd.it, lnkd.in) are left out: their
- * paths name no page.
+ * A platform's short-link hosts (redd.it, pin.it, fb.me) are left out: their
+ * paths name no page this parser reads.
  */
 const SOCIAL_SITE_HOSTS: Record<SocialPlatform, readonly string[]> = {
   instagram: ['instagram.com'],
@@ -64,7 +64,17 @@ const SOCIAL_SITE_HOSTS: Record<SocialPlatform, readonly string[]> = {
 /** Subdomains that serve the same pages as the platform's main site. Others (developers., business., help.) are not social pages. */
 const SOCIAL_MIRROR_SUBDOMAINS: ReadonlySet<string> = new Set(['mobile', 'web', 'new', 'np', 'amp', 'music', 'touch', 'mbasic'])
 
+/**
+ * Short-link hosts that redirect to a page on another site: X wraps every
+ * outbound link in t.co and LinkedIn in lnkd.in. A cited one is not a post on
+ * the platform, so the cited social read leaves it to the cited pages read.
+ * (A visit referred by one still comes from the platform, which is why the
+ * shared platform list keeps them.)
+ */
+const OUTBOUND_SHORT_LINK_HOSTS: ReadonlySet<string> = new Set(['t.co', 'lnkd.in'])
+
 function socialPlatformOfHost(host: string): { platform: SocialPlatform; mainSite: boolean } | null {
+  if (OUTBOUND_SHORT_LINK_HOSTS.has(host)) return null
   const platform = SOCIAL_PLATFORM_DEFINITIONS
     .find((definition) => definition.domains.some((domain) => host === domain || host.endsWith(`.${domain}`)))?.platform
   if (!platform) return null
@@ -187,13 +197,21 @@ export function parseCitedSocialUrl(value: string): CitedSocialRef | null {
   return parser ? { ...ref, ...parser(parsed.pathname.split('/').filter(Boolean), parsed) } : ref
 }
 
-/** A cited link as a source-owner key: lowercase `host/path?query`, the platform's host written one way. */
+/**
+ * A cited link as a source-owner key: `host/path?query` with the platform's
+ * host written one way. The host and path are lowercase (handles and
+ * community names ignore case). The query keeps its case, because it carries
+ * ids that do not: `watch?v=AbC` and `watch?v=aBc` are two YouTube videos.
+ */
 export function citedSourceKey(canonicalUrl: string): string {
-  const rest = canonicalUrl.replace(/^https?:\/\//i, '').toLowerCase()
-  const slash = rest.search(/[/?]/)
-  const host = slash === -1 ? rest : rest.slice(0, slash)
+  const rest = canonicalUrl.replace(/^https?:\/\//i, '')
+  const queryStart = rest.indexOf('?')
+  const location = (queryStart === -1 ? rest : rest.slice(0, queryStart)).toLowerCase()
+  const query = queryStart === -1 ? '' : rest.slice(queryStart)
+  const slash = location.indexOf('/')
+  const host = slash === -1 ? location : location.slice(0, slash)
   const site = socialPlatformOfHost(host)
-  return site?.mainSite ? `${SOCIAL_SITE_HOSTS[site.platform][0]!}${slash === -1 ? '' : rest.slice(slash)}` : rest
+  return `${site?.mainSite ? SOCIAL_SITE_HOSTS[site.platform][0]! : host}${slash === -1 ? '' : location.slice(slash)}${query}`
 }
 
 export const SOURCE_OWNER_PATTERN_MAX_LENGTH = 300
@@ -233,11 +251,12 @@ export function isWholeSocialPlatformPattern(pattern: string): boolean {
  * Whether a source owner pattern covers a key: the same key, or a path under
  * it at a `/` or `?` boundary, so `reddit.com/r/acme` never covers
  * `reddit.com/r/acmefans`. A pattern that carries a query covers that one
- * link only.
+ * link only. Version 7.141.0 stored such a pattern all in lowercase; one still
+ * in that form covers its link whatever the case of the link's query.
  */
 export function sourceOwnerPatternCovers(pattern: string, key: string): boolean {
   if (key === pattern) return true
-  if (pattern.includes('?')) return false
+  if (pattern.includes('?')) return pattern === pattern.toLowerCase() && key.toLowerCase() === pattern
   return key.startsWith(`${pattern}/`) || key.startsWith(`${pattern}?`)
 }
 
@@ -287,13 +306,22 @@ export function resolveCitedSocialOwner<T extends { pattern: string; owner: Sour
 }
 
 /**
+ * Text a platform or an engine returned for a cited source (a title, a
+ * channel name) as it is stored and shown: each run of whitespace is one
+ * space and the ends are trimmed. Null when nothing is left.
+ */
+export function cleanCitedSourceText(value: string | null | undefined): string | null {
+  return value?.replace(/\s+/g, ' ').trim() || null
+}
+
+/**
  * The title an engine returned with a cited source, without the platform's
  * own suffix (`... - YouTube`, `... : r/hiking`). Null when the value is not a
  * title: empty, a bare host (Gemini titles a source with its host), a link, or
  * the platform's generic page title.
  */
 export function cleanCitedSourceTitle(title: string, platform: SocialPlatform): string | null {
-  let text = title.replace(/\s+/g, ' ').trim()
+  let text = cleanCitedSourceText(title) ?? ''
   if (!text || /^https?:\/\//i.test(text) || /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(text)) return null
   const label = socialPlatformLabel(platform).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const platformSuffix = new RegExp(`\\s*[-|:/\\u2013\\u2014]\\s*${label}$`, 'i')
@@ -339,11 +367,18 @@ export type YoutubeOembed = z.infer<typeof youtubeOembedSchema>
 /** One stored source owner. */
 export const sourceOwnerDtoSchema = z.object({
   id: z.string(),
-  /** Lowercase `host/path` with no scheme (see `normalizeSourceOwnerPattern`). Covers the link itself and every path under it. */
+  /** `host/path` in lowercase with no scheme (see `normalizeSourceOwnerPattern`). Covers the link itself and every path under it. A pattern for one link keeps the case of the link's query, such as a YouTube video id. */
   pattern: z.string(),
   owner: sourceOwnerSchema,
   /** The tracked competitor's domain when `owner` is `competitor`; null for `own`. */
   competitorDomain: z.string().nullable(),
+  /**
+   * True when `owner` is `competitor` and the project no longer tracks
+   * `competitorDomain`. A stale source owner stays on record and decides
+   * nothing: the rows it covers read `other` or `unknown` until the competitor
+   * is tracked again or the pattern is set to another owner.
+   */
+  stale: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -399,6 +434,8 @@ export const citedSocialResponseSchema = z.object({
     competitor: z.string().nullable(),
     provider: z.string().nullable(),
     queryClass: queryClassFilterSchema,
+    /** Only answers to this query, matched on its exact text whatever the case; null for every query. */
+    query: z.string().nullable(),
     newInLatest: z.boolean(),
     sort: citationUrlSortSchema,
   }),
@@ -406,9 +443,20 @@ export const citedSocialResponseSchema = z.object({
   latestRun: z.object({ id: z.string(), createdAt: z.string() }).nullable(),
   /** Sweeps in scope: completed or partial, never probes, inside the window. */
   runCount: z.number().int().nonnegative(),
-  /** Answers in scope whose engine returns sources and whose pages were captured. The denominator for every `answers` count. */
+  /**
+   * Answers in scope whose engine returns sources and whose pages were
+   * captured. The denominator for every `answers` count. With `query`, only
+   * that query's answers: zero means none of its answers is counted here
+   * (none stored in scope, or none with captured pages), never that its
+   * answers cite nothing.
+   */
   answerTotal: z.number().int().nonnegative(),
-  /** Of `answerTotal`, the answers citing at least one row that matches the filters. */
+  /**
+   * Of `answerTotal`, the answers citing at least one row that matches the
+   * filters, each counted once. The `answers` of `byPlatform`, `byOwner` and
+   * `groups` can add up to more, because an answer that cites rows of two
+   * entries counts under both.
+   */
   answersCitingSocial: z.number().int().nonnegative(),
   sweepsWithPages: z.number().int().nonnegative(),
   /** Answers stored before page capture existed: their pages are unknown, never "cited nothing". Left out of every count. */
@@ -425,14 +473,25 @@ export const citedSocialResponseSchema = z.object({
   ownerUnknown: z.number().int().nonnegative(),
   /** Of those, YouTube videos whose title and channel were never looked up. The lookup action fills them in. */
   lookupPending: z.number().int().nonnegative(),
-  /** Matching rows per platform. `answers` counts an answer once per platform. */
+  /** Of those, YouTube videos the lookup found no public record for. The lookup asks again only with `retryUnavailable`. */
+  lookupUnavailable: z.number().int().nonnegative(),
+  /**
+   * Tracked competitors with no source owner in force, by domain. None of
+   * their channels, communities or profiles is on record, so their posts read
+   * `other` or `unknown` and an `owner=competitor` read cannot include them.
+   * A project fact: no filter changes it.
+   */
+  competitorsWithoutSourceOwner: z.array(z.string()),
+  /** Source owners left out of this read because their competitor is no longer tracked (`stale` in the source owners list). */
+  staleSourceOwners: z.number().int().nonnegative(),
+  /** Matching rows per platform. `answers` counts an answer once per platform, so the entries can add up to more than `answersCitingSocial`. */
   byPlatform: z.array(z.object({
     platform: socialPlatformSchema,
     label: z.string(),
     posts: z.number().int().nonnegative(),
     answers: z.number().int().nonnegative(),
   })),
-  /** Matching rows per owner, one entry per tracked competitor. `answers` counts an answer once per entry. */
+  /** Matching rows per owner, one entry per tracked competitor. `answers` counts an answer once per entry, so the entries can add up to more than `answersCitingSocial`. */
   byOwner: z.array(z.object({
     owner: citedSocialOwnerSchema,
     competitor: z.string().nullable(),
@@ -493,19 +552,29 @@ export function parseCitedSocialOwners(value: string): CitedSocialOwner[] | null
 export const citedSocialLookupRequestSchema = z.object({
   /** Videos to look up in this call, most cited first. */
   limit: z.number().int().min(1).max(CITED_SOCIAL_LOOKUP_MAX_LIMIT).optional(),
+  /**
+   * Also ask again about videos stored as unavailable, after the videos with
+   * no record, least recently asked first. Without it a stored `unavailable`
+   * record is never asked again.
+   */
+  retryUnavailable: z.boolean().optional(),
 }).strict()
 export type CitedSocialLookupRequest = z.infer<typeof citedSocialLookupRequestSchema>
 
 export const citedSocialLookupResponseSchema = z.object({
   /** Cited YouTube videos with no stored record before this call. */
   pending: z.number().int().nonnegative(),
+  /** Cited YouTube videos stored as unavailable before this call. Asked again only with `retryUnavailable`. */
+  storedUnavailable: z.number().int().nonnegative(),
   /** Videos this call asked YouTube about. */
   attempted: z.number().int().nonnegative(),
+  /** Of `attempted`, videos that were stored as unavailable. Zero without `retryUnavailable`. */
+  retried: z.number().int().nonnegative(),
   /** Title and channel stored. */
   found: z.number().int().nonnegative(),
-  /** YouTube has no public record (removed, private, or embedding turned off). Stored, so it is not asked again. */
+  /** YouTube answered that it has no public record of the video (removed, private, or embedding turned off). Stored, so it is not asked again unless `retryUnavailable` is set. */
   unavailable: z.number().int().nonnegative(),
-  /** The request failed (network, rate limit, server error). Nothing stored; the next call asks again. */
+  /** The request failed (network, rate limit, server error) or YouTube refused the request itself. Nothing stored; the next call asks again. */
   failed: z.number().int().nonnegative(),
   /** Videos still without a record after this call. */
   remaining: z.number().int().nonnegative(),

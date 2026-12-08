@@ -548,12 +548,14 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                 supportedContextRaw: sql<string | null>`${querySnapshots.supportedContext}`,
                 wrongSubjectTargetKeysRaw: sql<string | null>`${querySnapshots.wrongSubjectTargetKeys}`,
                 createdAt: querySnapshots.createdAt,
+                runTrigger: runs.trigger,
               })
               .from(querySnapshots)
               .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
+              .leftJoin(runs, eq(querySnapshots.runId, runs.id))
               .where(inArray(querySnapshots.id, snapshotIds))
               .all()
-        const snapshotRows: Array<SearchAttributionSnapshotRow & { trackedQuery: string | null; createdAt: string }> =
+        const snapshotRows: Array<SearchAttributionSnapshotRow & { trackedQuery: string | null; createdAt: string; probe: boolean }> =
           rawSnapshotRows.map(row => ({
             id: row.id,
             runId: row.runId,
@@ -573,6 +575,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
             supportedContext: parseSupportedContextOrNull(row.supportedContextRaw),
             wrongSubjectTargetKeys: parseStringArrayOrNull(row.wrongSubjectTargetKeysRaw),
             createdAt: row.createdAt,
+            probe: row.runTrigger === RunTriggers.probe,
           }))
         const snapshotsById = new Map(snapshotRows.map(row => [row.id, row] as const))
         const planAttributionBySnapshotId: Map<string, SnapshotPlanAttributionResult> = snapshotRows.length === 0
@@ -672,6 +675,9 @@ export async function compositeRoutes(app: FastifyInstance, options: {
             const queryText = row.queryText?.trim() || row.trackedQuery || ''
             const fallbackCitationState = readCitationState(row)
             const planAttr = planAttributionBySnapshotId.get(row.id)
+            // Search finds evidence, so it returns a probe's answer too, and
+            // says so: no tracked figure counts it.
+            const probeLabel = row.probe ? { probe: true as const } : {}
 
             if (planAttr?.kind === 'excluded') {
               if (targetKey !== undefined || marketKey !== undefined || queryClassFilter !== undefined) continue
@@ -685,6 +691,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                   provider: row.provider,
                   model: row.model,
                   citationState: fallbackCitationState,
+                  ...probeLabel,
                   matchedField: m.matchedField,
                   snippet: m.snippet,
                   createdAt: row.createdAt,
@@ -724,6 +731,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                   model: row.model,
                   citationState,
                   measurement,
+                  ...probeLabel,
                   matchedField: m.matchedField,
                   snippet: m.snippet,
                   createdAt: row.createdAt,
@@ -747,6 +755,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
                 provider: row.provider,
                 model: row.model,
                 citationState: fallbackCitationState,
+                ...probeLabel,
                 matchedField: m.matchedField,
                 snippet: m.snippet,
                 createdAt: row.createdAt,

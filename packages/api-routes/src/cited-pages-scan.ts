@@ -7,6 +7,7 @@ import {
   citationUrlSortSchema,
   isCitationStateMeasured,
   metricsWindowSchema,
+  normalizeQueryText,
   queryClassFilterSchema,
   readCitationState,
   RunKinds,
@@ -65,11 +66,22 @@ export interface CitedPagesScope {
   window: MetricsWindow
   provider: string | null
   queryClass: QueryClassFilter
+  /** Only answers to this query, as the caller wrote it; null for every query. */
+  query: string | null
   newInLatest: boolean
   sort: CitationUrlSort
 }
 
-/** The scope parameters every cited-page read shares: `window`, `provider`, `queryClass`, `newInLatest`, `sort`. */
+/**
+ * What a paging cursor is bound to: the read's filters, plus the query when
+ * one is set. A read without `query` binds to exactly the filters it always
+ * did, so a cursor issued before the filter existed still pages.
+ */
+export function citedPagesCursorBasis<T extends object>(filters: T, query: string | null): T | (T & { query: string }) {
+  return query === null ? filters : { ...filters, query: normalizeQueryText(query) }
+}
+
+/** The scope parameters every cited-page read shares: `window`, `provider`, `queryClass`, `query`, `newInLatest`, `sort`. */
 export function parseCitedPagesScope(query: Record<string, unknown>): CitedPagesScope {
   const windowParsed = metricsWindowSchema.safeParse(optionalQueryString(query, 'window') ?? 'all')
   if (!windowParsed.success) throw validationError(`"window" must be one of: ${metricsWindowSchema.options.join(', ')}`)
@@ -91,6 +103,7 @@ export function parseCitedPagesScope(query: Record<string, unknown>): CitedPages
     window: windowParsed.data,
     provider,
     queryClass: queryClassParsed.data,
+    query: optionalQueryString(query, 'query'),
     newInLatest: newInLatestParam === 'true' || newInLatestParam === '1',
     sort: sortParsed.data,
   }
@@ -130,6 +143,8 @@ export interface CitedPagesTimeline {
 }
 
 export interface CitedPagesScan {
+  /** The query the scan was narrowed to, as tracked or as its answers store it; null for every query. */
+  query: string | null
   /** The latest sweep in scope, or null when no sweep is. */
   latestRun: { id: string; createdAt: string } | null
   /** Sweeps in scope. A multi-location sweep is one sweep. */
@@ -152,13 +167,33 @@ export interface CitedPagesScan {
  * never probes, measured whole, inside the window. An engine that returns no
  * sources is left out; an answer stored before page capture existed is counted
  * apart, because which pages it cited is unknown, not "none".
+ *
+ * With `query`, only that query's answers are read, so every count is the
+ * query's own. The text must be a query the project tracks or one a stored
+ * answer in scope carries: a text that is neither is refused, because zeros
+ * for a misspelled query would read as "its answers cite nothing".
  */
 export function scanCitedPages(
   app: FastifyInstance,
   project: Project,
-  scope: Pick<CitedPagesScope, 'window' | 'provider' | 'queryClass'>,
+  scope: Pick<CitedPagesScope, 'window' | 'provider' | 'queryClass'> & { query?: string | null },
 ): CitedPagesScan {
   const { provider, queryClass } = scope
+  const queryFilter = scope.query ?? null
+  const queryKey = queryFilter === null ? null : normalizeQueryText(queryFilter)
+  // The tracked spelling of the query, when the project tracks it.
+  let matchedQuery = queryKey === null
+    ? null
+    : app.db
+      .select({ query: queries.query })
+      .from(queries)
+      .where(eq(queries.projectId, project.id))
+      .all()
+      .find((row) => normalizeQueryText(row.query) === queryKey)?.query ?? null
+  const refuseUnknownQuery = () => validationError(
+    `"query" matches no query this project tracks and no stored answer in this window: ${JSON.stringify(queryFilter)}. `
+    + 'Pass the exact text of one query, as the query list shows it.',
+  )
   const cutoff = windowCutoff(scope.window)
   const scopeRuns = app.db
     .select()
@@ -171,7 +206,9 @@ export function scanCitedPages(
     .filter((run) => !cutoff || run.createdAt >= cutoff)
 
   if (scopeRuns.length === 0) {
+    if (queryKey !== null && matchedQuery === null) throw refuseUnknownQuery()
     return {
+      query: matchedQuery,
       latestRun: null, runCount: 0, answerTotal: 0, sweepsWithPages: 0, answersPagesNotCaptured: 0,
       answersPagesIncomplete: 0, unclassifiedAnswers: 0, answers: [],
       timeline: () => { throw new Error('No sweep is in scope, so no page has a timeline.') },
@@ -231,8 +268,12 @@ export function scanCitedPages(
   const sweepsWithPages = new Set<number>()
 
   for (const snap of snapshots) {
-    if (provider !== null && snap.provider !== provider) continue
     const queryText = snap.query ?? snap.queryText ?? ''
+    if (queryKey !== null) {
+      if (normalizeQueryText(queryText) !== queryKey) continue
+      matchedQuery ??= queryText.trim()
+    }
+    if (provider !== null && snap.provider !== provider) continue
     if (splitByClass) {
       const classes = planClasses
         ? snap.measurementExecutionId ? planClasses.get(snap.runId)?.get(snap.measurementExecutionId) : undefined
@@ -274,10 +315,13 @@ export function scanCitedPages(
     const bt = runCreatedAt.get(b)!
     return at < bt ? -1 : at > bt ? 1 : a < b ? -1 : a > b ? 1 : 0
   }
+  if (queryKey !== null && matchedQuery === null) throw refuseUnknownQuery()
+
   // Something to be new against: a sweep older than the latest that captured pages.
   const earlierSweepWithPages = [...sweepsWithPages].some((sweep) => sweep > 0)
 
   return {
+    query: matchedQuery,
     latestRun: { id: latestRepresentative.id, createdAt: latestRepresentative.createdAt },
     runCount: sweepGroups.length,
     answerTotal,

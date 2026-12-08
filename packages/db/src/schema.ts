@@ -4722,8 +4722,12 @@ export const webflowDraftCreateAttempts = sqliteTable('webflow_draft_create_atte
  * Who owns a cited social channel, community, profile or post, as the operator
  * recorded it. `pattern` is a lowercase `host/path` with no scheme (contracts
  * `normalizeSourceOwnerPattern`) and covers that link and every path under it.
+ * A pattern for one link keeps the case of the link's query, such as a YouTube
+ * video id; version 7.141.0 stored those in lowercase, and such a row still
+ * covers its link.
  * `competitor_domain` is a tracked competitor's domain, kept as text so a
- * competitor that is removed and added again keeps its sources.
+ * competitor that is removed and added again keeps its sources. While that
+ * competitor is not tracked the row is stale: on record, deciding nothing.
  */
 export const sourceOwners = sqliteTable('source_owners', {
   id: text('id').primaryKey(),

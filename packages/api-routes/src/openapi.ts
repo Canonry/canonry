@@ -7938,7 +7938,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/citations/urls',
     summary: 'Cited pages, one row per page, with first and last sweep',
     description:
-      'Every page the stored answers cite, grouped across the sweeps in scope (completed or partial, never probes, inside the window). Each row carries the answers citing it, how many mention the brand, the engines and queries behind it, its first and last sweep, and `newInLatest` when only the latest sweep cites it and an earlier sweep captured pages. Answers stored before page capture are left out (`answersPagesNotCaptured`). Filter by `domain` (host or subdomain), `category` (for example forum,social,video for discussion threads), `provider` and `queryClass`; `newInLatest=true` keeps only pages the latest sweep cited for the first time. Links are compared one way: https, no `www.`, no tracking parameters, and a Reddit thread by its id. "First" means within the window, so read `window=all` for all history.',
+      'Every page the stored answers cite, grouped across the sweeps in scope (completed or partial, never probes, inside the window). Each row carries the answers citing it, how many mention the brand, the engines and queries behind it, its first and last sweep, and `newInLatest` when only the latest sweep cites it and an earlier sweep captured pages. Answers stored before page capture are left out (`answersPagesNotCaptured`). Filter by `domain` (host or subdomain), `category` (for example forum,social,video for discussion threads), `provider`, `queryClass` and `query` (one query by its exact text; every count is then that query\'s own, and a text that matches no query is refused); `newInLatest=true` keeps only pages the latest sweep cited for the first time. Links are compared one way: https, no `www.`, no tracking parameters, and a Reddit thread by its id. "First" means within the window, so read `window=all` for all history.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,
@@ -7947,6 +7947,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'category', in: 'query', description: 'Comma-separated source categories, e.g. forum,social,video.', schema: stringSchema },
       { name: 'provider', in: 'query', description: 'Only answers from this engine, e.g. gemini or openai.', schema: stringSchema },
       { name: 'queryClass', in: 'query', description: 'all (default), branded or non-brand, classified as the sources read does.', schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] } },
+      { name: 'query', in: 'query', description: 'Only answers to this query: its exact text, whatever the case. Refused when it matches no tracked query and no stored answer in the window.', schema: stringSchema },
       { name: 'newInLatest', in: 'query', description: 'true keeps only pages the latest sweep cited and no earlier sweep in scope did.', schema: { type: 'string', enum: ['true', 'false'] } },
       { name: 'sort', in: 'query', description: 'answers (default): most citing answers first. newest: most recent first citation first.', schema: { type: 'string', enum: ['answers', 'newest'] } },
       { name: 'limit', in: 'query', description: 'Pages per response, 1 to 1000 (default 100).', schema: stringSchema },
@@ -7963,7 +7964,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/citations/social',
     summary: 'Cited social posts, one row per thread, video or post, with who owns each',
     description:
-      'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and the other platforms in the shared platform list), one row per link across the sweeps in scope. The run selection, capture rules and counts match the cited pages read (`/citations/urls`). A YouTube video is one row however it was linked (watch page, youtu.be, Shorts, embed). Each row carries its platform and kind, a title (`titleSource` says where it came from), the community (a subreddit) or account (a channel or handle), and `owner`: `own`, `competitor` (with `ownerCompetitor`), `other` (the link names its community or account and no source owner covers it) or `unknown` (nothing on record says whose it is). Owners come from the project\'s source owners (`/source-owners`). A YouTube video\'s channel is in no stored answer, so it reads `unknown` until the lookup (`POST /citations/social/lookup`) stores it; `lookupPending` counts those videos and `ownerUnknown` every unplaced row, both before the `owner` filter. `byPlatform`, `byOwner` and `groups` roll the matching rows up, counting an answer once per entry, against `answerTotal`.',
+      'The social links the stored answers cite (Reddit, YouTube, TikTok, X, LinkedIn, Facebook, Instagram, Threads and the other platforms in the shared platform list), one row per link across the sweeps in scope. The run selection, capture rules and counts match the cited pages read (`/citations/urls`). A YouTube video is one row however it was linked (watch page, youtu.be, Shorts, embed). Each row carries its platform and kind, a title (`titleSource` says where it came from), the community (a subreddit) or account (a channel or handle), and `owner`: `own`, `competitor` (with `ownerCompetitor`), `other` (the link names its community or account and no source owner covers it) or `unknown` (nothing on record says whose it is). Owners come from the project\'s source owners (`/source-owners`). A YouTube video\'s channel is in no stored answer, so it reads `unknown` until the lookup (`POST /citations/social/lookup`) stores it; `lookupPending` counts those videos, `lookupUnavailable` the videos the lookup found no public record for, and `ownerUnknown` every unplaced row, all before the `owner` filter. `competitorsWithoutSourceOwner` lists the tracked competitors with no source owner in force: an `owner=competitor` read cannot include their posts until one is set. `staleSourceOwners` counts source owners left out because their competitor is no longer tracked. `byPlatform`, `byOwner` and `groups` roll the matching rows up against `answerTotal`, counting an answer once per entry, so their `answers` can add up to more than `answersCitingSocial`. `query` reads one query by its exact text: every count is then that query\'s own, and a text that matches no query is refused. A `t.co` or `lnkd.in` short link redirects to another site, so it is a cited page and never a post here.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,
@@ -7973,6 +7974,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'competitor', in: 'query', description: 'Only rows owned by this tracked competitor\'s domain. Implies owner=competitor.', schema: stringSchema },
       { name: 'provider', in: 'query', description: 'Only answers from this engine, e.g. gemini or openai.', schema: stringSchema },
       { name: 'queryClass', in: 'query', description: 'all (default), branded or non-brand, classified as the sources read does.', schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] } },
+      { name: 'query', in: 'query', description: 'Only answers to this query: its exact text, whatever the case. Refused when it matches no tracked query and no stored answer in the window.', schema: stringSchema },
       { name: 'newInLatest', in: 'query', description: 'true keeps only rows the latest sweep cited and no earlier sweep in scope did.', schema: { type: 'string', enum: ['true', 'false'] } },
       { name: 'sort', in: 'query', description: 'answers (default): most citing answers first. newest: most recent first citation first.', schema: { type: 'string', enum: ['answers', 'newest'] } },
       { name: 'limit', in: 'query', description: 'Rows per response, 1 to 1000 (default 100).', schema: stringSchema },
@@ -7989,7 +7991,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/citations/social/lookup',
     summary: 'Look up the title and channel of cited YouTube videos',
     description:
-      'Stores the title and channel of cited YouTube videos that have no record yet, so the cited social read can say who owns them. Makes one request per video to YouTube\'s public oEmbed endpoint (no key), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding turned off) is stored as unavailable and not asked again; a failed request stores nothing and is asked again next time. A call stops early once every request in a group of four fails or after a minute, so `attempted` can be below `limit`. Returns the counts and how many videos remain.',
+      'Stores the title and channel of cited YouTube videos that have no record yet, so the cited social read can say who owns them. Makes one request per video to YouTube\'s public oEmbed endpoint (no key), most cited first, at most `limit` per call (default 50, up to 200). A video YouTube has no public record for (removed, private, embedding turned off) is stored as unavailable and not asked again unless `retryUnavailable` is true: those videos then follow the ones with no record, least recently asked first, and `retried` counts them. A failed request stores nothing and the video is asked again next time. The same holds for a 401 or 403 that refuses the request itself (any body other than the bare status text YouTube sends for one video), because it says nothing about the video. A call stops early once every request in a group of four fails or after a minute, so `attempted` can be below `limit`. Returns the counts, `storedUnavailable` (videos stored as unavailable before the call) and how many videos remain without a record.',
     tags: ['intelligence'],
     parameters: [nameParameter],
     requestBody: {
@@ -8000,6 +8002,7 @@ const routeCatalog: OpenApiOperation[] = [
             type: 'object',
             properties: {
               limit: { type: 'integer', minimum: 1, maximum: 200 },
+              retryUnavailable: { type: 'boolean', description: 'Also ask again about videos stored as unavailable, after the videos with no record.' },
             },
           },
         },
@@ -8016,7 +8019,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/source-owners',
     summary: 'List the project\'s source owners',
     description:
-      'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a `pattern` (a lowercase link on a social platform with no scheme, such as `youtube.com/@northwind` or `reddit.com/r/northwind`) assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. The cited social read uses them to set each row\'s `owner`.',
+      'Who owns which cited social channel, community, profile or post, as recorded for this project. Each entry is a `pattern` (a lowercase link on a social platform with no scheme, such as `youtube.com/@northwind` or `reddit.com/r/northwind`) assigned to the project\'s own brand or to a tracked competitor. A pattern covers that link and every path under it; the longest matching pattern wins. A pattern for one video keeps the case of its id (`youtube.com/watch?v=<id>`), because two ids can differ only by case. The cited social read uses them to set each row\'s `owner`. `stale` is true for a competitor\'s source owner whose competitor the project no longer tracks: it stays on record, decides nothing, and applies again once the competitor is tracked again.',
     tags: ['intelligence'],
     parameters: [nameParameter],
     responses: {
@@ -8307,7 +8310,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/search',
     summary: 'Full-text search across project evidence',
     description:
-      'SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Defaults to `snapshot,insight` when `kinds` is omitted for compatibility with existing clients; pass `kinds=all` or a comma-separated list to include `research`, `social`, and `review`. Supports Custom-portfolio scoping via `targetKey`, `marketKey`, `provider`, and `queryClass`.',
+      'SQLite FTS5 full-text search (BM25-ranked) across query snapshots (Simple and Custom portfolios with per-Property attribution), intelligence insights, ad-hoc research queries, social mentions, and deduplicated Google Business Profile reviews. Defaults to `snapshot,insight` when `kinds` is omitted for compatibility with existing clients; pass `kinds=all` or a comma-separated list to include `research`, `social`, and `review`. Supports Custom-portfolio scoping via `targetKey`, `marketKey`, `provider`, and `queryClass`. Answers from probe runs are returned too, each with `probe: true`: no tracked figure counts a probe, so leave those hits out before counting answers.',
     tags: ['intelligence'],
     parameters: [
       nameParameter,

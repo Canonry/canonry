@@ -358,6 +358,10 @@ After explicit approval for the exact provider/query (or a bounded batch), use
 consume. A probe still costs provider quota and writes a snapshot; approval for
 one probe does not authorize repeats.
 
+`cnry search` and `canonry_search` find evidence, so they return a probe's
+answer too. Such a hit carries `probe: true` (text output: `(probe run)` after
+the run id). Leave those hits out before counting answers.
+
 `snapshot` does not create a project or write to the DB. It generates category queries, runs providers, and produces a report for prospecting.
 
 `--provider <name>...` and `--provider-mode all|api|browser` constrain both answers
@@ -377,13 +381,16 @@ cnry citations visibility <project>            # two-glyph [citation][mention] c
 cnry citations urls <project> --category forum,social,video --format json   # every cited thread/post, one row per page: answers, how many mention the brand, engines, queries, first and last sweep
 cnry citations urls <project> --category forum,social,video --new-in-latest   # only pages the latest sweep cited for the first time (window all by default)
 cnry citations urls <project> --domain reddit.com --sort newest --limit 50    # one site, most recent first citation first; follow nextCursor for more
+cnry citations urls <project> --query "best four season tent" --format json   # one query by its exact text: every count is that query's own; a text that is no query is refused
 cnry citations social <project> --format json                    # cited social posts, one row per thread, video or post: title, community or channel, owner (own, competitor, other, unknown), answers, engines, queries
-cnry citations social <project> --platform youtube --owner own   # only this project's own cited videos; `ownerUnknown` and `lookupPending` say what is not assigned yet
+cnry citations social <project> --platform youtube --owner own   # only this project's own cited videos; `ownerUnknown`, `lookupPending` and `lookupUnavailable` say what is not assigned yet
+cnry citations social <project> --platform youtube --query "best four season tent"   # the videos one query's answers cite, with how many of its answers were counted (answerTotal)
 cnry citations social <project> --competitor summitgear.example --new-in-latest   # one tracked competitor's posts the latest sweep cited for the first time
 cnry citations social-lookup <project> --limit 50                # store title and channel for cited YouTube videos: one request to YouTube per video, most cited first; no provider spend
+cnry citations social-lookup <project> --retry-unavailable       # also ask again about videos stored as having no public record, least recently asked first
 cnry source-owners set <project> youtube.com/@northwind --owner own                                    # this channel is the project's own
 cnry source-owners set <project> reddit.com/r/summitgear --owner competitor --competitor summitgear.example   # a tracked competitor's community
-cnry source-owners list <project> --format json                  # who owns which channel, community, profile or page
+cnry source-owners list <project> --format json                  # who owns which channel, community, profile or page; `stale: true` names a competitor that is no longer tracked and decides nothing
 cnry source-owners remove <project> youtube.com/@northwind       # rows it covered read as other or unknown again
 cnry evidence <project>                        # latest citation per query (✓ cited / ✗ not-cited / · not measured) + Cited: X / Y
 cnry evidence <project> --format json          # JSON output: each query's runs with citation and mention state

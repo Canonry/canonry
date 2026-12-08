@@ -862,27 +862,56 @@ CLI and MCP return `{ targetRef, restored: true }`.
 `canonry_citation_social` reads the social links the stored answers cite, one
 row per thread, video or post, with `platform`, `kind`, `title` and
 `titleSource`, `community` (a subreddit), `account` (a channel or handle) and
-`owner`. `byPlatform`, `byOwner` and `groups` count answers, each answer once.
+`owner`. `byPlatform`, `byOwner` and `groups` count an answer once per entry,
+so their `answers` can add up to more than `answersCitingSocial`: an answer
+that cites a video and a thread counts under both platforms.
 `owner` is `own` or `competitor` only when a source owner covers the link;
 `other` means the link names its community or account and nobody claimed it;
 `unknown` means nothing on record says whose it is, so it is never a "not
-ours". `ownerUnknown` and `lookupPending` are counted before the owner filters.
+ours". `ownerUnknown`, `lookupPending` and `lookupUnavailable` are counted
+before the owner filters. `competitorsWithoutSourceOwner` lists the tracked
+competitors with no source owner in force. An `owner: "competitor"` read
+cannot include their posts, so never read its silence as "that competitor is
+not cited". A `t.co` or `lnkd.in` short link redirects to another site: it is
+a cited page for `canonry_citation_urls`, never a post here.
+
+`query` on `canonry_citation_social` and on `canonry_citation_urls` reads one
+query by its exact text, whatever the case (`canonry_queries_list` shows the
+text). Every count and date is then that query's own. `answerTotal` is how
+many of its answers have captured pages: zero means none is counted, never
+that its answers cite nothing. `newInLatest` is judged within the query's own
+answers. A text that matches no tracked query and no stored answer in the
+window is refused with a validation error, and a cursor only pages the query
+it was issued for.
 
 `canonry_source_owners_list` reads the project's `{ owners, total }`.
 `canonry_source_owner_set` assigns one pattern on a social platform
 (`youtube.com/@handle`, `reddit.com/r/name`, a profile, or one video or thread
 link) to `own` or to a tracked `competitor`; the same pattern again replaces
-its owner. A link on any other site and a whole platform are refused.
+its owner. A pattern for one video keeps the case of its id, because two ids
+can differ only by case. A link on any other site, a whole platform and a
+`t.co` or `lnkd.in` short link are refused.
 `canonry_source_owner_remove` deletes one. REST remove returns HTTP 204; CLI
-and MCP return `{ pattern, removed: true }`.
+and MCP return `{ pattern, removed: true }`. An entry with `stale: true` names
+a competitor the project no longer tracks. It stays on record and decides
+nothing until that competitor is tracked again; the cited social read counts
+those entries in `staleSourceOwners`.
 
 `canonry_citation_social_lookup` stores the title and channel of cited YouTube
 videos that have no record yet. It sends one request per video to YouTube's
 public oEmbed endpoint, most cited first and at most `limit` per call (default
-50, up to 200). A call stops early once every request in a group of four fails
-or after a minute; call again while `remaining` is above zero, and wait first
-when a call ends with only failures. It spends no provider quota, but it is an
-outbound call and a write. All five tools are in `monitoring`; set, remove and
+50, up to 200). A video YouTube has no public record for (removed, private,
+embedding off) is stored as unavailable and not asked again, unless
+`retryUnavailable` is true: those videos then follow the ones with no record,
+least recently asked first, and `retried` counts them. `storedUnavailable` is
+how many videos were stored as unavailable before the call. A 401 or 403
+means "no public record" only when its body is the bare status text YouTube
+sends for one video. Any other 401 or 403 refuses the request itself, so it
+counts as `failed`: nothing is stored and the video is asked again next call.
+A call stops early once every request in a group of four fails or after a
+minute; call again while `remaining` is above zero, and wait first when a call
+ends with only failures. It spends no provider quota, but it is an outbound
+call and a write. All five tools are in `monitoring`; set, remove and
 lookup require write scope and explicit approval. Their CLI equivalents are
 `citations social`, `citations social-lookup`, `source-owners list`,
 `source-owners set` and `source-owners remove`.

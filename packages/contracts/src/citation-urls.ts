@@ -148,6 +148,8 @@ export const citationUrlsResponseSchema = z.object({
     categories: z.array(sourceCategorySchema),
     provider: z.string().nullable(),
     queryClass: queryClassFilterSchema,
+    /** Only answers to this query, matched on its exact text whatever the case; null for every query. */
+    query: z.string().nullable(),
     newInLatest: z.boolean(),
     sort: citationUrlSortSchema,
   }),
@@ -155,7 +157,13 @@ export const citationUrlsResponseSchema = z.object({
   latestRun: z.object({ id: z.string(), createdAt: z.string() }).nullable(),
   /** Sweeps in scope: completed or partial, never probes, inside the window. */
   runCount: z.number().int().nonnegative(),
-  /** Answers in scope whose engine returns sources and whose pages were captured. An engine that returns none is left out, as in the sources read. */
+  /**
+   * Answers in scope whose engine returns sources and whose pages were
+   * captured. An engine that returns none is left out, as in the sources read.
+   * With `query`, only that query's answers: zero means none of its answers is
+   * counted here (none stored in scope, or none with captured pages), never
+   * that its answers cite nothing.
+   */
   answerTotal: z.number().int().nonnegative(),
   /** Sweeps in scope with at least one answer whose pages were captured. Pages were first captured in August 2026. */
   sweepsWithPages: z.number().int().nonnegative(),
