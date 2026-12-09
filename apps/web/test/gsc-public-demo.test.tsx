@@ -17,7 +17,7 @@ afterEach(() => {
   delete window.__CANONRY_CONFIG__
 })
 
-test('public demo reads stored Google evidence without configuration or live sitemap requests', async () => {
+test('public demo opens synthetic AI reports while configuration and live sitemap actions stay closed', async () => {
   window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
   const requests: string[] = []
   const restoreFetch = mockFetch((url) => {
@@ -27,6 +27,16 @@ test('public demo reads stored Google evidence without configuration or live sit
       id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId: 'sc-domain:example.com', sitemapUrl: 'https://example.com/sitemap.xml',
       scopes: [], createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-25T00:00:00.000Z',
     }])
+    if (path.endsWith('/google/properties')) return jsonResponse({ sites: [{ siteUrl: 'sc-domain:example.com', permissionLevel: 'siteOwner' }] })
+    if (path.includes('/google/gsc/report?')) {
+      const query = new URL(url, 'http://localhost').searchParams
+      return jsonResponse({
+        siteUrl: 'sc-domain:example.com', scope: 'generativeAi', type: 'web', dimension: 'page',
+        startDate: query.get('startDate'), endDate: query.get('endDate'), limit: 25, offset: 0,
+        nextOffset: null, responseAggregationType: 'byPage',
+        rows: [{ key: 'https://example.com/roofing/', clicks: 48, impressions: 1200, ctr: 0.04, position: null }],
+      })
+    }
     if (path.includes('/google/gsc/performance/daily')) return jsonResponse({
       totals: { clicks: 10, impressions: 100, ctr: 0.1, position: 4, positionDays: 1, days: 1 }, daily: [], trends: { clicks: null, impressions: null, ctr: null, position: null },
       window: { startDate: '2026-07-24', endDate: '2026-07-24', latestDataDate: '2026-07-24', daysSinceLatestData: 1 },
@@ -43,7 +53,7 @@ test('public demo reads stored Google evidence without configuration or live sit
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <AccountProvider account={{ name: 'Operator', role: 'admin' }}>
+      <AccountProvider account={{ name: 'Public demo', role: 'viewer' }}>
         <GscSection projectName="test-project" refreshNonce={0} />
       </AccountProvider>
     </QueryClientProvider>,
@@ -62,7 +72,11 @@ test('public demo reads stored Google evidence without configuration or live sit
   expect(screen.queryByRole('button', { name: 'Add another' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Inspect URL' })).toBeNull()
   expect(screen.queryByText('Setup & Configuration')).toBeNull()
-  expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'AI performance' }))
+  await screen.findByRole('link', { name: 'https://example.com/roofing/' })
+  expect(requests.some(path => path.includes('/google/gsc/report?') && path.includes('scope=generativeAi'))).toBe(true)
+  expect(requests.some(path => path.includes('/google/gsc/sitemaps'))).toBe(false)
+  expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
 })
 
 test.each([
