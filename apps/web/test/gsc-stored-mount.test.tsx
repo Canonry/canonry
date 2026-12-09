@@ -30,12 +30,12 @@ function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'lis
   const restore = mockFetch((url, init) => {
     const path = new URL(url).pathname
     requests.push(path)
-    if (path === '/api/v1/settings') return jsonResponse({ providers: [], providerCatalog: [], google: { configured: true }, bing: { configured: false } })
+    const reply = (body: unknown) => respond ? respond(path, jsonResponse(body)) : jsonResponse(body)
+    if (path === '/api/v1/settings') return reply({ providers: [], providerCatalog: [], google: { configured: true }, bing: { configured: false } })
     if (path.endsWith('/google/connections/gsc/property') && init?.method === 'PUT') {
       propertyId = JSON.parse(String(init.body)).propertyId
       return jsonResponse({ id: 'gsc-1', connectionType: 'gsc', domain: 'example.com', propertyId })
     }
-    const reply = (body: unknown) => respond ? respond(path, jsonResponse(body)) : jsonResponse(body)
     if (path.endsWith('/google/connections')) return reply([{
       id: 'gsc-1', domain: 'example.com', connectionType: 'gsc', propertyId, sitemapUrl: 'https://example.com/sitemap.xml',
       scopes: ['https://www.googleapis.com/auth/webmasters'], createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
@@ -394,6 +394,46 @@ test('a stored refresh preserves the live report until a grant changes or discon
   refreshStoredData(4)
   await screen.findByRole('heading', { name: 'Domain authorization' })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
+})
+
+test.each([
+  { reason: 'a disconnect', read: () => jsonResponse([]) },
+  { reason: 'an access refusal', read: () => jsonResponse({ error: { code: 'FORBIDDEN', message: 'Access ended' } }, 403) },
+])('an older refresh cannot restore Search Console after $reason', async ({ read }) => {
+  const earlierSettings = Promise.withResolvers<void>()
+  onTestFinished(() => { earlierSettings.resolve() })
+  let delaySettings = false
+  let lostAccess = false
+  let pendingSettings = false
+  const { client, requests, refreshStoredData } = mountSection({
+    respond: async (path, response) => {
+      if (path === '/api/v1/settings' && delaySettings) {
+        pendingSettings = true
+        await earlierSettings.promise
+      }
+      if (path.endsWith('/google/connections') && lostAccess) return read()
+      return response
+    },
+  })
+  await screen.findByRole('tab', { name: 'AI performance' })
+
+  delaySettings = true
+  refreshStoredData(1)
+  await waitFor(() => {
+    expect(pendingSettings).toBe(true)
+    expect(requests.filter(path => path.endsWith('/google/connections'))).toHaveLength(2)
+    expect(client.isFetching()).toBe(0)
+  })
+
+  delaySettings = false
+  lostAccess = true
+  refreshStoredData(2)
+  await screen.findByRole('heading', { name: 'Domain authorization' })
+  expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
+
+  await act(async () => { earlierSettings.resolve() })
+  expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Domain authorization' })).toBeTruthy()
 })
 
 test('preset windows track Pacific midnight on open and refresh while custom dates stay fixed', async () => {

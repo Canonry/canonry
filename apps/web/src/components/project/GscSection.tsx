@@ -231,6 +231,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const queryClient = useQueryClient()
   const { isAdmin } = useAccount()
   const publicDemo = isPublicDemo()
+  const sectionLoadRevision = useRef(0)
   const [googleConfigured, setGoogleConfigured] = useState(false)
   const [connections, setConnections] = useState<ApiGoogleConnection[]>([])
   const [properties, setProperties] = useState<ApiGoogleProperty[]>([])
@@ -737,22 +738,24 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
     }
   }
 
-  async function loadSavedSyncStatus() {
+  async function loadSavedSyncStatus(revision: number) {
     try {
       const runs = await queryClient.fetchQuery({
         ...getApiV1ProjectsByNameRunsOptions({ client: heyClient, path: { name: projectName }, query: { kind: RunKinds['gsc-sync'], limit: 1 } }),
         staleTime: GSC_STALE_MS,
       })
+      if (revision !== sectionLoadRevision.current) return
       const latest = runs[0]
       setSavedSyncError(latest?.status === RunStatuses.failed && latest.error
         ? `Last saved Search Console sync failed: ${formatRunErrorOneLine(latest.error)}`
         : null)
     } catch {
-      setSavedSyncError('Saved Search Console sync status is unavailable.')
+      if (revision === sectionLoadRevision.current) setSavedSyncError('Saved Search Console sync status is unavailable.')
     }
   }
 
   async function loadSection(refreshConnection = false) {
+    const revision = ++sectionLoadRevision.current
     setError(null)
     try {
       const [settings, conns] = await Promise.all([
@@ -763,26 +766,30 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
         }).catch((error: unknown) => {
           const { code } = extractApiErrorInfo(error)
           // A failed background read cannot establish that the grant changed.
-          if (refreshConnection && code !== 'AUTH_REQUIRED' && code !== 'FORBIDDEN' && code !== 'NOT_FOUND') return undefined
+          const accessLost = code === 'AUTH_REQUIRED' || code === 'AUTH_INVALID' || code === 'FORBIDDEN' || code === 'NOT_FOUND'
+          if (refreshConnection && !accessLost) return undefined
           return []
         }),
       ])
+      // Settings can settle after a newer read has already replaced the grant.
+      if (revision !== sectionLoadRevision.current) return
       setGoogleConfigured(Boolean(settings?.google?.configured))
       const currentConn = (conns ?? connections).find((c) => c.connectionType === 'gsc')
       if (conns) {
         setConnections(conns)
         setSelectedProperty(currentConn?.propertyId ?? '')
+        if (!currentConn) setSavedSyncError(null)
       }
       await Promise.all([
         !publicDemo && currentConn && !currentConn.propertyId ? loadProperties(currentConn) : Promise.resolve(),
-        !publicDemo && currentConn ? loadSavedSyncStatus() : Promise.resolve(),
+        !publicDemo && currentConn ? loadSavedSyncStatus(revision) : Promise.resolve(),
         loadPerformanceRows(),
         loadPerformanceDaily(),
         loadInspectionHistory(),
         loadCoverage(),
       ])
     } finally {
-      setLoading(false)
+      if (revision === sectionLoadRevision.current) setLoading(false)
     }
   }
 
@@ -806,6 +813,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
       coverageRefreshNonce.current = refreshNonce
       void coverageTrend.refetch()
     }
+    return () => { sectionLoadRevision.current += 1 }
   }, [projectName, refreshNonce, isAdmin])
 
   useEffect(() => {
@@ -888,6 +896,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   function resetSite() {
+    sectionLoadRevision.current += 1
     // Clear stored data for every project sharing this domain. Reset active
     // reads too, so a sitemap refetch cannot display its old rows for the new site.
     const projects = queryClient.getQueryData(getApiV1ProjectsOptions({ client: heyClient }).queryKey)
