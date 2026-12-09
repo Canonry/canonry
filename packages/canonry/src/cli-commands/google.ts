@@ -1,4 +1,4 @@
-import { WINDOW_SETS } from '@canonry/canonry-contracts'
+import { gscReportTextParamsSchema, WINDOW_SETS } from '@canonry/canonry-contracts'
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import {
   getBoolean,
@@ -9,7 +9,10 @@ import {
   stringOption,
   unknownSubcommand,
 } from '../cli-command-helpers.js'
-import { usageError } from '../cli-error.js'
+import { parseCliInput, usageError } from '../cli-error.js'
+
+const GOOGLE_REPORT_USAGE =
+  'canonry google report <project> --start <YYYY-MM-DD> --end <YYYY-MM-DD> [--dashboard] [--scope generativeAi|overall] [--type web|webMultimodal|discover|googleNews|news|image|video] [--dimension date|total|page|country|device|query] [--site-url <sc-creator-profile:…>] [--limit <n>] [--offset <n>] [--format json]'
 
 const GOOGLE_PERFORMANCE_USAGE =
   'canonry google performance <project> [--window 7d|30d|90d|all] [--days <n> | --start <YYYY-MM-DD> --end <YYYY-MM-DD>] [--keyword <kw>] [--page <url>] [--limit <n>] [--offset <n>] [--order-by clicks|impressions|date] [--format json]'
@@ -161,6 +164,32 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         wait: getBoolean(input.values, 'wait'),
         format: input.format,
       })
+    },
+  },
+  {
+    path: ['google', 'report'],
+    usage: GOOGLE_REPORT_USAGE,
+    help: 'Calls Google now with full-instance access. Defaults to daily generative AI results for web search on the connected website. Add --dashboard for full-period totals, daily results and AI shares of overall traffic. Use a platform siteUrl from google properties for this report only. Overall includes AI. Google omits queries and position for AI.',
+    options: {
+      dashboard: { type: 'boolean', default: false },
+      start: stringOption(), end: stringOption(), scope: stringOption(), type: stringOption(),
+      dimension: stringOption(), 'site-url': stringOption(), limit: stringOption(), offset: stringOption(),
+    },
+    run: async (input) => {
+      const project = requireProject(input, 'google.report', GOOGLE_REPORT_USAGE)
+      const params = parseCliInput(gscReportTextParamsSchema, {
+        view: getBoolean(input.values, 'dashboard') ? 'dashboard' : undefined,
+        startDate: getString(input.values, 'start'),
+        endDate: getString(input.values, 'end'),
+        type: getString(input.values, 'type'),
+        scope: getString(input.values, 'scope'),
+        dimension: getString(input.values, 'dimension'),
+        siteUrl: getString(input.values, 'site-url'),
+        limit: getString(input.values, 'limit'),
+        offset: getString(input.values, 'offset'),
+      }, 'Search Console report', { command: 'google.report', usage: GOOGLE_REPORT_USAGE })
+      const { googleReport } = await import('../commands/google.js')
+      await googleReport(project, params, input.format)
     },
   },
   {
@@ -437,12 +466,12 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['google'],
-    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
+    usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'google',
-        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'deindexed', 'request-indexing', 'refresh'],
+        usage: 'canonry google <connect|disconnect|status|properties|set-property|set-sitemap|list-sitemaps|submit-sitemap|discover-sitemaps|sync|report|performance|performance-daily|top-pages|query-totals|inspect|inspect-sitemap|coverage|coverage-history|inspections|deindexed|request-indexing|refresh> <project> [args]',
+        available: ['connect', 'disconnect', 'status', 'properties', 'set-property', 'set-sitemap', 'list-sitemaps', 'submit-sitemap', 'discover-sitemaps', 'sync', 'report', 'performance', 'performance-daily', 'top-pages', 'query-totals', 'inspect', 'inspect-sitemap', 'coverage', 'coverage-history', 'inspections', 'deindexed', 'request-indexing', 'refresh'],
       })
     },
   },

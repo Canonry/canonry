@@ -2,13 +2,10 @@ import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscUrlInspections } from '@canonry/canonry-db'
-import {
-  inspectUrl,
-  refreshAccessToken,
-} from '@canonry/canonry-integration-google'
+import { inspectUrl } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from './config.js'
-import { saveConfigPatch } from './config.js'
-import { getGoogleAuthConfig, getGoogleConnection, patchGoogleConnection } from './google-config.js'
+import { gscJobAccessToken } from './gsc-job-token.js'
+import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { createLogger } from './logger.js'
@@ -63,20 +60,7 @@ export async function executeInspectSitemap(
     }
     const propertyId = conn.propertyId
 
-    // Refresh token if needed
-    let accessToken = conn.accessToken!
-    const expiresAt = conn.tokenExpiresAt ? new Date(conn.tokenExpiresAt).getTime() : 0
-    if (Date.now() > expiresAt - 5 * 60 * 1000) {
-      const tokens = await refreshAccessToken(googleClientId, googleClientSecret, conn.refreshToken)
-      accessToken = tokens.access_token
-      patchGoogleConnection(opts.config, project.canonicalDomain, 'gsc', {
-        accessToken: tokens.access_token,
-        tokenExpiresAt: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
-        updatedAt: new Date().toISOString(),
-      })
-      const persistConfigPatch = opts.saveConfigPatch ?? saveConfigPatch
-      persistConfigPatch(opts.config)
-    }
+    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret)
 
     // Determine sitemap URL: explicit > stored on connection > default
     const sitemapUrl = opts.sitemapUrl || conn.sitemapUrl || defaultSearchSitemapUrl(conn.propertyId, project.canonicalDomain)

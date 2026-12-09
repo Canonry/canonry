@@ -694,7 +694,7 @@ Toolkits (loaded on demand):
 | --- | --- | --- |
 | `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest/get, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, cited social posts with owners (`canonry_citation_social`), its YouTube title and channel lookup, source owners list/set/remove, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
 | `setup` | project export/upsert, first-run setup status (`canonry_project_setup`), sitemap Target discovery, measurement setup/overview, draft get + paginated Targets/assignments/groups, guarded draft actions, query sets/templates, measurement-plan get/history/compile/diff/publish/deactivate, revision-pinned measurement report, queries list/add/remove/replace/generate, query topics (`canonry_topics_list`, `_create`, `_update`, `_delete`, `_assign`), legacy keyword aliases, competitors list/add/remove plus `canonry_competitors_aliases_set` (curated answer-text names) and the answer-derived auto-alias tools (`canonry_competitors_auto_aliases_detect`, `_apply`, `canonry_competitors_aliases_block`, `_unblock`), schedule get/list/set/delete plus `canonry_schedule_preview` (the next occurrence of proposed timing), answer-engine provider connections (`canonry_provider_settings_get`, `canonry_provider_settings_update`, `canonry_provider_disconnect`, `canonry_provider_test`, `canonry_providers_reload`), notification event names, notification webhooks (`canonry_notifications_list`, and `canonry_notification_update` to change an existing webhook's events or turn it on or off), telemetry status, insight dismiss, backlinks domains | Onboarding a project, discovering and publishing its Target measurement plan, reviewing stored Target evidence, editing queries/competitors/schedules, reviewing, testing or disconnecting a provider connection, reviewing notification capability or which events a webhook receives, and checking safe setup state |
-| `gsc` | `canonry_gsc_connect`, `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, Google connection status, performance, inspections, coverage and sitemaps | Connecting Search Console, refreshing its stored data, and reviewing search and indexing evidence |
+| `gsc` | `canonry_gsc_connect`, `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, `canonry_gsc_report`, Google connection status, stored performance, inspections, coverage and sitemaps | Connecting Search Console, reading live AI and platform reports, refreshing stored data, and reviewing indexing evidence |
 | `bing` | `canonry_bing_connect`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data | Connecting Bing Webmaster Tools and reviewing evidence for the selected site |
 | `ga` | GA status, native-channel/lead/search-demand measurement analysis (leads also split by AI engine with lead rates), GA4's Search Console landing-page report (Google organic clicks, impressions, CTR, position and active users per landing page), traffic (social and creator platforms ranked by conversions per 1,000 sessions), coverage, AI/social referral history, social/attribution trends, session history | Traffic, referral, attribution data from Google Analytics 4 |
 | `gbp` | Google Business Profile location discovery, selection, and local AEO evidence | Reviewing connected Business Profile locations and local search visibility |
@@ -729,6 +729,26 @@ Use `--eager` or `CANONRY_MCP_EAGER=1` to register the available stdio catalog a
 
 `--eager` and `--read-only` compose: `canonry-mcp --eager --read-only` registers every read tool eagerly.
 
+### Search Console AI and platform reports
+
+Call `canonry_gsc_report` with `project`, `startDate` and `endDate` (inclusive Pacific dates).
+It reads finalized data directly from Google, by date for web generative AI by default.
+For a social or video profile, pass the exact `sc-creator-profile:` value in `siteUrl`
+from `canonry_gsc_properties`. The connected website and saved history stay unchanged.
+Both tools require full-instance administrator access.
+
+For the dashboard and top pages, pass `view: "dashboard"` and `dimension: "page"`.
+This requests up to four reports from Google for a maximum of 1,000 days.
+`dashboard.totals`, `dashboard.daily` and `dashboard.overall` cover the full period.
+`dashboard.clickShare` and `dashboard.impressionShare` are AI fractions of the corresponding overall totals for the same property, search type and dates.
+A null share means the comparison is unavailable. Pagination applies only to `rows`.
+
+Use `dimension: "total"` for Google's total, or request one breakdown per call.
+Follow `nextOffset` with the same inputs and a new `offset`. The `generativeAi`
+scope supports `web`, `webMultimodal` and `discover` from May 18, 2026.
+It omits queries and position. The `overall` scope includes AI wherever available,
+so never add the two scopes.
+
 ### Webflow snapshots
 
 `canonry_webflow_sync` needs `webflow.sync` or full access. It saves public evidence and existing project signals locally. Continue paused syncs with the returned cursor after `retryAt`. Use `canonry_webflow_seo_context` and `canonry_webflow_changes` for stored-only reads. Both require the same project and active connection that collected the evidence.
@@ -755,7 +775,7 @@ The catalog offers live Webflow GET tools to credentials with `webflow.read-live
 Some authorization gates run when a tool is called. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
 
 - Administrator surfaces, which need the `*` key: `canonry_provider_settings_get`, `canonry_bing_sites`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
-- Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_ga_properties`, `canonry_discover_harvest`.
+- Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_gsc_report`, `canonry_ga_properties`, `canonry_discover_harvest`.
 - Business Profile post and review reads, which need `gbp.read`: `canonry_gbp_local_posts`, `canonry_gbp_local_post`, `canonry_gbp_local_post_attempt`, `canonry_gbp_reviews_live`.
 - Live Google Ads and Tag Manager reads, which need `google-marketing.read-live`: `canonry_google_ads_customers`, `canonry_gtm_accounts`, `canonry_gtm_containers`, `canonry_gtm_workspaces`.
 - The five OpenAI Ads paid reads, which need an ads grant (see the ads tools above): `canonry_ads_account`, `canonry_ads_geo_search`, `canonry_ads_conversion_pixels`, `canonry_ads_conversion_event_settings`, `canonry_ads_live_delivery`.

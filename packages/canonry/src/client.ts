@@ -314,6 +314,9 @@ import type {
   GbpPlaceDetailsListResponse,
   GbpReviewListResponse,
   GbpSummaryDto,
+  GscReportDto,
+  GscReportParams,
+  GscSiteListResponseDto,
   GscPerformanceResponseDto,
   GscPerformanceDailyDto,
   GscTopPagesDto,
@@ -620,6 +623,7 @@ import {
   getApiV1ProjectsByNameGbpSummary,
   // GSC
   postApiV1ProjectsByNameGoogleGscSync,
+  getApiV1ProjectsByNameGoogleGscReport,
   getApiV1ProjectsByNameGoogleGscPerformance,
   getApiV1ProjectsByNameGoogleGscPerformanceDaily,
   getApiV1ProjectsByNameGoogleGscTopPages,
@@ -3136,8 +3140,8 @@ export class ApiClient {
     )
   }
 
-  async googleProperties(project: string): Promise<{ sites: Array<{ siteUrl: string; permissionLevel: string }> }> {
-    return this.invoke<{ sites: Array<{ siteUrl: string; permissionLevel: string }> }>(() =>
+  async googleProperties(project: string): Promise<GscSiteListResponseDto> {
+    return this.invoke<GscSiteListResponseDto>(() =>
       getApiV1ProjectsByNameGoogleProperties({ client: this.heyClient, path: { name: project } }),
     )
   }
@@ -3900,6 +3904,12 @@ export class ApiClient {
         path: { name: project },
         body: body ?? {},
       }),
+    )
+  }
+
+  async gscReport(project: string, params: GscReportParams): Promise<GscReportDto> {
+    return this.invoke<GscReportDto>(() =>
+      getApiV1ProjectsByNameGoogleGscReport({ client: this.heyClient, path: { name: project }, query: params }),
     )
   }
 

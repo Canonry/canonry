@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockGscPerformance = vi.fn()
+const mockGscReport = vi.fn()
 const mockGscPerformanceDaily = vi.fn()
 const mockGscInspections = vi.fn()
 const mockGscCoverageHistory = vi.fn()
@@ -13,6 +14,7 @@ const mockGscSubmitSitemaps = vi.fn()
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     gscPerformance: mockGscPerformance,
+    gscReport: mockGscReport,
     gscPerformanceDaily: mockGscPerformanceDaily,
     gscInspections: mockGscInspections,
     gscCoverageHistory: mockGscCoverageHistory,
@@ -45,6 +47,7 @@ function captureLog(fn: () => Promise<void>): { run: Promise<void>; text: () => 
 }
 
 const {
+  googleReport,
   googlePerformance,
   googlePerformanceDaily,
   googleInspections,
@@ -284,6 +287,17 @@ describe('google jsonl output', () => {
   })
 
   describe('googleProperties', () => {
+    it('labels the platform handle and points to a report without changing the website', async () => {
+      mockGoogleProperties.mockResolvedValue({ sites: [...sites, {
+        siteUrl: 'sc-creator-profile:tiktok.com/user/7539021032649156782', permissionLevel: 'siteOwner',
+        platformProperty: { platform: 'tiktok', handle: '@harborline' },
+      }] })
+      const cap = captureLog(() => googleProperties(PROJECT, 'text'))
+      await cap.run
+      expect(cap.text()).toContain('TikTok @harborline')
+      expect(cap.text()).toContain('google report <project> --site-url')
+    })
+
     it('jsonl emits one line per site, project-tagged', async () => {
       mockGoogleProperties.mockResolvedValue({ sites })
       const cap = captureStdout(() => googleProperties(PROJECT, 'jsonl'))
@@ -307,6 +321,38 @@ describe('google jsonl output', () => {
       await cap.run
       expect(JSON.parse(cap.text())).toEqual({ sites })
     })
+  })
+
+  it('keeps full-period AI figures separate from one page in JSONL and text, including an unavailable share', async () => {
+    const dates = { startDate: '2026-11-01', endDate: '2026-11-30' }
+    const params = { ...dates, view: 'dashboard', limit: 1 } as const
+    const row = { key: '2026-11-01', clicks: 42, impressions: 1250, ctr: 0.0336, position: null }
+    const header = {
+      ...dates, scope: 'generativeAi', type: 'web', siteUrl: 'sc-domain:harborline.example',
+      dimension: 'date', limit: 1, offset: 0, nextOffset: 1, responseAggregationType: 'byProperty',
+      dashboard: {
+        totals: { clicks: 100, impressions: 2250, ctr: 0.04444444, position: null },
+        overall: { clicks: 400, impressions: 2000, ctr: 0.2, position: 7.8 },
+        clickShare: 0.25, impressionShare: null,
+        daily: [
+          { date: row.key, clicks: 42, impressions: 1250, ctr: 0.0336, position: null },
+          { date: '2026-11-02', clicks: 58, impressions: 1000, ctr: 0.058, position: null },
+        ],
+      },
+    }
+    mockGscReport.mockResolvedValue({ ...header, rows: [row] })
+    const stream = captureStdout(() => googleReport(PROJECT, params, 'jsonl'))
+    await stream.run
+    expect(stream.lines().map(line => JSON.parse(line))).toEqual([{ kind: 'gsc-report', project: PROJECT, ...header }, row])
+    const text = captureLog(() => googleReport(PROJECT, params, 'text'))
+    await text.run
+    expect(text.text()).toContain('Generative AI')
+    expect(text.text()).toContain('Period total · 100 clicks')
+    expect(text.text()).toContain('Overall · 400 clicks')
+    expect(text.text()).toContain('AI share of overall · Clicks 25.0% · Impressions —')
+    expect(text.text()).toContain('3.4%')
+    expect(text.text()).not.toMatch(/position/i)
+    expect(text.text()).toContain('--offset 1')
   })
 
   describe('googleListSitemaps', () => {

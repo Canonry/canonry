@@ -1015,10 +1015,11 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   CanonryMcpToolNames.canonry_provider_settings_update,
   // A connection test spends on the operator's provider account with the saved key.
   CanonryMcpToolNames.canonry_provider_test,
-  // These operations start account authorization, list account-wide sites,
+  // These operations start account authorization, list or read account-wide sites,
   // or change the property shared by projects on a domain.
   CanonryMcpToolNames.canonry_gsc_connect,
   CanonryMcpToolNames.canonry_gsc_properties,
+  CanonryMcpToolNames.canonry_gsc_report,
   CanonryMcpToolNames.canonry_gsc_set_property,
   CanonryMcpToolNames.canonry_ga_oauth_start,
   CanonryMcpToolNames.canonry_ga_connect,

@@ -25,6 +25,102 @@ export const googleOAuthStartResponseSchema = z.object({
 }).strict()
 export type GoogleOAuthStartResponse = z.infer<typeof googleOAuthStartResponseSchema>
 
+export const GSC_AI_START_DATE = '2026-05-18'
+export const GSC_DASHBOARD_MAX_DAYS = 1000
+export const gscReportScopeSchema = z.enum(['generativeAi', 'overall'])
+export const GscReportScopes = gscReportScopeSchema.enum
+export type GscReportScope = z.infer<typeof gscReportScopeSchema>
+export const gscReportTypeSchema = z.enum(['web', 'webMultimodal', 'discover', 'googleNews', 'news', 'image', 'video'])
+export const GscReportTypes = gscReportTypeSchema.enum
+export type GscReportType = z.infer<typeof gscReportTypeSchema>
+export const gscReportDimensionSchema = z.enum(['date', 'total', 'page', 'country', 'device', 'query'])
+export const GscReportDimensions = gscReportDimensionSchema.enum
+export type GscReportDimension = z.infer<typeof gscReportDimensionSchema>
+
+// Google's identifier is opaque. Preserve the whole value from sites.list, including the account path.
+export function isGscPlatformProperty(siteUrl: string): boolean {
+  return siteUrl.startsWith('sc-creator-profile:')
+}
+
+export function gscPlatformLabel(platform: string): string {
+  switch (platform.toLowerCase()) {
+    case 'youtube': return 'YouTube'
+    case 'instagram': return 'Instagram'
+    case 'tiktok': return 'TikTok'
+    case 'x': return 'X'
+    default: return platform
+  }
+}
+export const gscPlatformPropertyIdSchema = z.string().max(2048).regex(
+  /^sc-creator-profile:[^\s?#]+$/,
+  'Use the exact sc-creator-profile: siteUrl from Google properties.',
+)
+
+export const gscReportParamsSchema = z.strictObject({
+  startDate: z.iso.date().describe('First day, inclusive, in Pacific time. Generative AI starts on May 18, 2026.'),
+  endDate: z.iso.date().describe('Last day, inclusive, in Pacific time.'),
+  siteUrl: gscPlatformPropertyIdSchema.optional().describe('Platform siteUrl from Google properties. Omit for the connected website.'),
+  scope: gscReportScopeSchema.optional().describe('Defaults to generativeAi. Overall already includes generative AI.'),
+  type: gscReportTypeSchema.optional().describe('Defaults to web. Generative AI supports web, webMultimodal and discover.'),
+  dimension: gscReportDimensionSchema.optional().describe('Defaults to date. Use total for an ungrouped Google result.'),
+  view: z.literal('dashboard').optional().describe(`Add full-window totals, daily readings and AI shares for up to ${GSC_DASHBOARD_MAX_DAYS} days. Omit for a single page.`),
+  limit: z.number().int().min(1).max(1000).optional().describe('Rows per page, default 100.'),
+  offset: z.number().int().min(0).max(2147483647).optional().describe('Zero-based row offset, default 0.'),
+})
+export type GscReportParams = z.infer<typeof gscReportParamsSchema>
+
+// HTTP and CLI parameters arrive as text. Keep their decimal syntax identical.
+const reportInteger = z.string().regex(/^\d+$/).transform(Number)
+export const gscReportTextParamsSchema = gscReportParamsSchema.extend({
+  limit: reportInteger.pipe(gscReportParamsSchema.shape.limit.unwrap()).optional(),
+  offset: reportInteger.pipe(gscReportParamsSchema.shape.offset.unwrap()).optional(),
+})
+
+export function gscReportValidationError({ scope, type, dimension }: {
+  scope: GscReportScope; type: GscReportType; dimension: GscReportDimension
+}): string | null {
+  const ai = scope === GscReportScopes.generativeAi
+  if (ai && type !== GscReportTypes.web && type !== GscReportTypes.webMultimodal && type !== GscReportTypes.discover) {
+    return 'Generative AI performance is available for web, webMultimodal and discover only.'
+  }
+  if (dimension === GscReportDimensions.query && (ai || type === GscReportTypes.discover || type === GscReportTypes.googleNews || type === GscReportTypes.webMultimodal)) {
+    return 'Google does not report queries for generative AI, multimodal Search, Discover or Google News.'
+  }
+  if (dimension === GscReportDimensions.device && type === GscReportTypes.discover) {
+    return 'Discover does not support a device breakdown.'
+  }
+  return null
+}
+
+const gscReportMetricsSchema = z.object({
+  clicks: z.number(),
+  impressions: z.number(),
+  ctr: fraction(),
+  position: z.number().nullable(),
+})
+
+export const gscReportDtoSchema = z.object({
+  siteUrl: z.string(),
+  startDate: z.iso.date(),
+  endDate: z.iso.date(),
+  scope: gscReportScopeSchema,
+  type: gscReportTypeSchema,
+  dimension: gscReportDimensionSchema,
+  limit: z.number().int(),
+  offset: z.number().int(),
+  nextOffset: z.number().int().nullable(),
+  responseAggregationType: z.string().nullable(),
+  rows: z.array(gscReportMetricsSchema.extend({ key: z.string().nullable() })),
+  dashboard: z.object({
+    totals: gscReportMetricsSchema.nullable(),
+    daily: z.array(gscReportMetricsSchema.extend({ date: z.iso.date() })),
+    overall: gscReportMetricsSchema.nullable().describe('Ungrouped overall performance for the same property, search type and dates, including AI.'),
+    clickShare: fraction(z.number().min(0).max(1)).nullable().describe('AI clicks divided by overall clicks, when comparable.'),
+    impressionShare: fraction(z.number().min(0).max(1)).nullable().describe('AI impressions divided by overall impressions, when comparable.'),
+  }).optional(),
+})
+export type GscReportDto = z.infer<typeof gscReportDtoSchema>
+
 export const gscSearchDataDtoSchema = z.object({
   date: z.string(),
   query: z.string(),
@@ -520,6 +616,7 @@ export type GscCoverageSnapshotDto = z.infer<typeof gscCoverageSnapshotDtoSchema
 export const gscSiteDtoSchema = z.object({
   siteUrl: z.string(),
   permissionLevel: z.string(),
+  platformProperty: z.object({ platform: z.string(), handle: z.string().optional() }).optional(),
 })
 export type GscSiteDto = z.infer<typeof gscSiteDtoSchema>
 

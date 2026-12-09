@@ -1,5 +1,6 @@
 import type {
   GscPerformanceDailyDto,
+  GscReportParams,
   GscQueryTotalsDto,
   GscSubmitSitemapsResponseDto,
   GscUrlInspectionDto,
@@ -8,8 +9,8 @@ import type {
 import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl, printJson } from '../cli-output.js'
-import { formatPercent, shellQuote } from '@canonry/canonry-contracts'
+import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
+import { formatPercent, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -194,9 +195,47 @@ export async function googleProperties(project: string, format?: string): Promis
   console.log(`  ${'SITE URL'.padEnd(urlWidth)}  PERMISSION`)
   console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(12)}`)
   for (const site of sites) {
-    console.log(`  ${site.siteUrl.padEnd(urlWidth)}  ${site.permissionLevel}`)
+    const profile = site.platformProperty
+    const label = profile ? `  ${[gscPlatformLabel(profile.platform), profile.handle].filter(Boolean).join(' ')}` : ''
+    console.log(`  ${site.siteUrl.padEnd(urlWidth)}  ${site.permissionLevel}${label}`)
   }
-  console.log(`\nUse "canonry google set-property <project> <siteUrl>" to select a property.`)
+  console.log('\nUse "canonry google set-property <project> <siteUrl>" to select a website.')
+  if (sites.some(site => isGscPlatformProperty(site.siteUrl))) {
+    console.log('Use "canonry google report <project> --site-url <siteUrl> --start <date> --end <date>" for a platform.')
+  }
+}
+
+export async function googleReport(project: string, params: GscReportParams, format?: string): Promise<void> {
+  const data = await getClient().gscReport(project, params)
+  if (format === 'json') return printJson(data)
+  const { rows, ...report } = data
+  if (format === 'jsonl') return emitJsonlPage({ kind: 'gsc-report', project, ...report }, rows)
+
+  const scope = report.scope === GscReportScopes.generativeAi ? 'Generative AI' : 'Overall (includes generative AI)'
+  console.log(`${scope} · ${report.type} · ${report.siteUrl} · ${report.startDate} to ${report.endDate} (Pacific)`)
+  if (report.dashboard) {
+    const { totals, overall, clickShare, impressionShare } = report.dashboard
+    const summarize = (value: typeof totals) => value
+      ? `${value.clicks.toLocaleString()} clicks · ${value.impressions.toLocaleString()} impressions · ${formatPercent(value.ctr, 'fraction')} CTR`
+      : 'Unavailable'
+    const position = totals?.position == null ? '' : ` · ${totals.position.toFixed(1)} average position`
+    console.log(`Period total · ${summarize(totals)}${position}`)
+    if (report.scope === GscReportScopes.generativeAi) {
+      console.log(`Overall · ${summarize(overall)}`)
+      console.log(`AI share of overall · Clicks ${formatPercent(clickShare, 'fraction')} · Impressions ${formatPercent(impressionShare, 'fraction')}`)
+    }
+  }
+  if (rows.length === 0) {
+    console.log(`Google returned no rows at offset ${report.offset}.`)
+    return
+  }
+  const position = rows.some(row => row.position !== null)
+  console.log(`    CLICKS  IMPRESSIONS       CTR${position ? '  POSITION' : ''}  ${report.dimension.toUpperCase()}`)
+  for (const row of rows) {
+    const rank = position ? (row.position?.toFixed(1) ?? '—').padStart(10) : ''
+    console.log(`${row.clicks.toLocaleString().padStart(10)}${row.impressions.toLocaleString().padStart(13)}${formatPercent(row.ctr, 'fraction').padStart(10)}${rank}  ${row.key ?? 'Total'}`)
+  }
+  if (report.nextOffset !== null) console.log(`Next page: --offset ${report.nextOffset}`)
 }
 
 export async function googleSetProperty(project: string, propertyUrl: string, format?: string): Promise<void> {

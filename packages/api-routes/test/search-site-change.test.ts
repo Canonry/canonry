@@ -93,6 +93,22 @@ describe('stored evidence after selecting a search property', () => {
     expect(db.select().from(bingKeywordDemand).all()).toHaveLength(3)
   })
 
+  it('keeps a platform profile out of the shared website selection and consent flow', async () => {
+    const { app, db } = context
+    const base = '/api/v1/projects/owner/google'
+    const profile = 'sc-creator-profile:youtube.com/channel/UC38IQsAvIsxxjztdMZQtwHA'
+    const select = (propertyId: string) => app.inject({ method: 'PUT', url: base + '/connections/gsc/property', payload: { propertyId } })
+    const connect = (propertyId: string) => app.inject({ method: 'POST', url: base + '/connect', payload: { type: 'gsc', propertyId } })
+    for (const action of [select, connect]) {
+      const blocked = await action(profile)
+      expect(blocked.statusCode).toBe(400)
+      expect(blocked.json().error.code).toBe('VALIDATION_ERROR')
+      expect((await action(oldSite)).statusCode).toBe(200)
+    }
+    expect(db.select().from(gscDailyTotals).all()).toHaveLength(3)
+    expect((await app.inject({ method: 'GET', url: base + '/connections' })).json()).toMatchObject([{ propertyId: oldSite, sitemapUrl: sitemap }])
+  })
+
   it('discards a single URL inspection returned after the Google property changed', async () => {
     const { app, db } = context
     const started = Promise.withResolvers<void>()

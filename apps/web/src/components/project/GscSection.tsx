@@ -18,6 +18,9 @@ import {
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { ActionMenu } from '../shared/ActionMenu.js'
 import { SitemapsCard } from './SitemapsCard.js'
+import { GSC_CHART_METRICS, type GscChartMetric } from './gsc-chart-metrics.js'
+import { GscLiveReport } from './GscLiveReport.js'
+import { isGscPlatformProperty } from '@canonry/canonry-contracts'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import {
   CHART_NEUTRAL,
@@ -45,6 +48,7 @@ import {
   submitGscSitemaps,
   requestIndexing,
   isPublicDemo,
+  isEmbed,
   heyClient,
   type ApiGoogleConnection,
   type ApiGoogleProperty,
@@ -54,6 +58,7 @@ import {
   type ApiGscCoverageSummary,
 } from '../../api.js'
 import {
+  getApiV1ProjectsOptions,
   getApiV1ProjectsByNameRunsOptions,
   getApiV1ProjectsByNameGoogleConnectionsOptions,
   getApiV1ProjectsByNameGoogleGscCoverageHistoryOptions,
@@ -71,7 +76,7 @@ import {
   useTriggerInspectSitemap,
 } from '../../queries/mutations.js'
 import { GSC_STALE_MS } from '../../queries/query-client.js'
-import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
+import { invalidateProjectQueryDomain, PROJECT_QUERY_DOMAINS } from '../../queries/query-invalidation.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 
 export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your Canonry team can set this up.'
@@ -79,46 +84,6 @@ export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your
 const GSC_WINDOWS: MetricsWindow[] = ['7d', '30d', '90d', 'all']
 const EXPANDED_PERFORMANCE_LIMIT = 500
 
-/**
- * The four Search Console metrics, each on its OWN axis.
- *
- * Sharing one axis is what made the previous chart unreadable: 29 clicks
- * against 1,174 impressions rendered as a flat line on the baseline. Per-metric
- * axes let each series use the full plot height, which is why the same data
- * reads as a trend here and as nothing on a shared scale.
- *
- * `inverted` on position is not styling — rank 1 beats rank 13, so the axis
- * has to run the other way for "up" to keep meaning "better" across all four.
- */
-const GSC_CHART_METRICS = [
-  {
-    key: 'clicks' as const,
-    label: 'Clicks',
-    color: CHART_SERIES_COLORS[1],
-    format: (v: number) => v.toLocaleString(),
-  },
-  {
-    key: 'impressions' as const,
-    label: 'Impressions',
-    color: CHART_SERIES_COLORS[4],
-    format: (v: number) => v.toLocaleString(),
-  },
-  {
-    key: 'ctr' as const,
-    label: 'CTR',
-    color: CHART_TONE.caution,
-    format: (v: number) => formatPercent(v),
-  },
-  {
-    key: 'position' as const,
-    label: 'Avg position',
-    color: CHART_SERIES_COLORS[2],
-    inverted: true,
-    format: (v: number) => v.toFixed(1),
-  },
-]
-
-type GscChartMetric = (typeof GSC_CHART_METRICS)[number]['key']
 const COVERAGE_PAGE_SIZE = 25
 
 /**
@@ -252,13 +217,17 @@ export function sitemapPathLabel(url: string, propertyId: string | null | undefi
 }
 
 
-export function GscSection({
-  projectName,
-  refreshNonce,
-}: {
-  projectName: string
-  refreshNonce: number
-}) {
+type GscSectionProps = { projectName: string; refreshNonce: number }
+
+export function GscSection(props: GscSectionProps) {
+  const [revision, setRevision] = useState(0)
+  // A site change clears stored evidence on the server. Remount the local
+  // snapshots too, so late reads from the old property cannot repopulate them.
+  return <GscWorkspace key={JSON.stringify([props.projectName, revision])} {...props}
+    onSiteChange={() => setRevision(value => value + 1)} />
+}
+
+function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionProps & { onSiteChange: () => void }) {
   const queryClient = useQueryClient()
   const { isAdmin } = useAccount()
   const publicDemo = isPublicDemo()
@@ -435,6 +404,8 @@ export function GscSection({
   }
 
   const gscConn = connections.find((c) => c.connectionType === 'gsc')
+  const canSaveProperty = !propertiesLoading && !savingProperty && Boolean(selectedProperty)
+    && properties.some(site => site.siteUrl === selectedProperty)
   const canSubmitSitemaps = (gscConn?.scopes ?? []).includes('https://www.googleapis.com/auth/webmasters')
   // Google's stored list (read by every Google sync); null until the first read.
   const sitemapCoverage = useQuery({
@@ -474,11 +445,16 @@ export function GscSection({
         ...getApiV1ProjectsByNameGooglePropertiesOptions({ client: heyClient, path: { name: projectName } }),
         staleTime: force ? 0 : GSC_STALE_MS,
       })
-      setProperties(sites)
-      setSelectedProperty(currentConn.propertyId ?? sites[0]?.siteUrl ?? '')
+      const websites = sites.filter(site => !isGscPlatformProperty(site.siteUrl))
+      setProperties(websites)
+      const selected = currentConn.propertyId
+        ? websites.find(site => site.siteUrl === currentConn.propertyId)
+        : websites[0]
+      setSelectedProperty(selected?.siteUrl ?? '')
       setActionNeeded(null)
     } catch (err) {
       setProperties([])
+      setSelectedProperty('')
       reportGscError(err, 'Failed to load Search Console properties')
     } finally {
       setPropertiesLoading(false)
@@ -904,32 +880,46 @@ export function GscSection({
     }
   }
 
+  function resetSite() {
+    // The server clears every project sharing this domain. Invalidation alone
+    // lets a late fetchQuery repopulate the cache, including the connection
+    // itself. The write interceptor already refreshes this project's active reads.
+    const projects = queryClient.getQueryData(getApiV1ProjectsOptions({ client: heyClient }).queryKey)
+    void queryClient.resetQueries({ predicate: query => {
+      const key = query.queryKey[0] as { _id?: string; path?: { name?: string }; query?: { surface?: string } } | undefined
+      const name = key?.path?.name
+      const id = key?._id
+      if (!name || !id || (name === projectName && query.isActive())) return false
+      if (!(id.startsWith(PROJECT_QUERY_DOMAINS.gsc) || id === `${PROJECT_QUERY_DOMAINS.google}Connections`
+        || id === `${PROJECT_QUERY_DOMAINS.google}Properties` || id === PROJECT_QUERY_DOMAINS.sitemaps
+        || (id === PROJECT_QUERY_DOMAINS.trends && key.query?.surface === 'index-coverage'))) return false
+      if (name === projectName) return true
+      const cached = queryClient.getQueryData(getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name } }).queryKey)
+      const domain = cached?.[0]?.domain ?? projects?.find(project => project.name === name || project.id === name)?.canonicalDomain
+      // On a first visit both the connection and performance can still be pending.
+      return domain === undefined || domain === gscConn?.domain
+    } })
+    onSiteChange()
+  }
+
   async function handleDisconnect() {
     setError(null)
     setNotice(null)
     try {
       await googleDisconnect(projectName, 'gsc')
-      await invalidateProjectQueryDomain(queryClient, 'google')
-      setConnections((prev) => prev.filter((c) => c.connectionType !== 'gsc'))
-      setProperties([])
-      setSelectedProperty('')
+      resetSite()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to disconnect')
     }
   }
 
   async function handleSaveProperty() {
-    if (!selectedProperty) return
+    if (!canSaveProperty) return
     setSavingProperty(true)
     setError(null)
     try {
       await saveGoogleProperty(projectName, 'gsc', selectedProperty)
-      await invalidateProjectQueryDomain(queryClient, 'google')
-      setConnections((prev) => prev.map((connection) => (
-        connection.connectionType === 'gsc'
-          ? { ...connection, propertyId: selectedProperty }
-          : connection
-      )))
+      resetSite()
       addToast({
         title: 'GSC property updated',
         detail: `${projectName} is now linked to ${selectedProperty}.`,
@@ -1116,10 +1106,16 @@ export function GscSection({
           {/* ── DATA SECTIONS (shown first for connected projects) ── */}
 
           {(gscConn || hasHistoricalData) && (
-           <div className="space-y-3">
+           <GscLiveReport
+             key={JSON.stringify([projectName, gscConn?.id, gscConn?.propertyId, gscConn?.updatedAt])}
+             enabled={Boolean(gscConn && isAdmin && !publicDemo && !isEmbed())}
+             projectName={projectName}
+             website={gscConn?.propertyId && !isGscPlatformProperty(gscConn.propertyId) ? gscConn.propertyId : undefined}
+           >
+            <div className="space-y-3">
               {/* Performance summary + charts */}
               <Card className="surface-card">
-                <div className="section-head section-head-inline">
+                <div className="section-head section-head-inline flex-wrap">
                   <div>
                     <div className="flex items-center gap-1.5">
                       <h3>Search performance</h3>
@@ -1143,7 +1139,7 @@ export function GscSection({
                       </p>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <MetricsWindowPicker
                       windows={GSC_WINDOWS}
                       value={gscWindow}
@@ -1981,6 +1977,7 @@ export function GscSection({
                 )}
               </Card>
             </div>
+           </GscLiveReport>
           )}
 
           {/* ── SETUP SECTION (at bottom, collapsible for connected projects) ── */}
@@ -2027,6 +2024,7 @@ export function GscSection({
                           disabled={propertiesLoading || properties.length === 0}
                           onChange={(e) => setSelectedProperty(e.target.value)}
                         >
+                          {properties.length > 0 && !selectedProperty && <option value="" disabled>Choose a website</option>}
                           {properties.length === 0 ? (
                             <option value="">{propertiesLoading ? 'Loading properties\u2026' : 'No properties available'}</option>
                           ) : (
@@ -2041,7 +2039,7 @@ export function GscSection({
                           <Button type="button" size="sm" variant="outline" disabled={propertiesLoading} onClick={() => void loadProperties(gscConn, true)}>
                             {propertiesLoading ? 'Refreshing\u2026' : 'Refresh properties'}
                           </Button>
-                          <Button type="button" size="sm" disabled={!selectedProperty || savingProperty} onClick={asyncHandler(handleSaveProperty)}>
+                          <Button type="button" size="sm" disabled={!canSaveProperty} onClick={asyncHandler(handleSaveProperty)}>
                             {savingProperty ? 'Saving\u2026' : 'Save property'}
                           </Button>
                         </div>

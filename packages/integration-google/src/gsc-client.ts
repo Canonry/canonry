@@ -1,6 +1,11 @@
 import { GSC_API_BASE, URL_INSPECTION_API, GSC_MAX_ROWS_PER_REQUEST, INDEXING_API_BASE, GOOGLE_REQUEST_TIMEOUT_MS, GSC_MAX_PAGES } from './constants.js'
-import { describeFetchError } from '@canonry/canonry-contracts'
+import {
+  describeFetchError, gscPlatformPropertyIdSchema, GscReportDimensions, GscReportScopes, gscReportValidationError,
+  inclusiveDayCount, isRetryableHttpError, retryAfterDelayMs, withRetry,
+  type GscReportParams,
+} from '@canonry/canonry-contracts'
 import type {
+  GscReportResponse,
   GscSite,
   GscSitemap,
   GscSearchAnalyticsRequest,
@@ -137,7 +142,7 @@ async function gscFetchResponse(accessToken: string, url: string, opts?: { metho
 
   if (res.status === 429) {
     gscClientLog('error', 'http.rate-limited', { url, method, httpStatus: 429 })
-    throw new GoogleApiError('Google API rate limit exceeded', 429)
+    throw new GoogleApiError('Google API rate limit exceeded', 429, res.headers.get('retry-after'))
   }
 
   if (!res.ok) {
@@ -149,7 +154,7 @@ async function gscFetchResponse(accessToken: string, url: string, opts?: { metho
     if (accessToken) {
       sanitizedDetail = sanitizedDetail.replace(new RegExp(escapeRegExp(accessToken), 'g'), '***')
     }
-    throw new GoogleApiError(`GSC API error (${res.status}): ${sanitizedDetail}`, res.status)
+    throw new GoogleApiError(`GSC API error (${res.status}): ${sanitizedDetail}`, res.status, res.headers.get('retry-after'))
   }
 
   return res
@@ -201,6 +206,71 @@ export async function submitSitemap(accessToken: string, siteUrl: string, sitema
     `${GSC_API_BASE}/sites/${encodeURIComponent(siteUrl)}/sitemaps/${encodeURIComponent(sitemapUrl)}`,
     { method: 'PUT' },
   )
+}
+
+export type FetchGscReportOptions = Required<Omit<GscReportParams, 'siteUrl' | 'view'>>
+
+function isReportPage(data: unknown, { dimension, scope, limit }: FetchGscReportOptions): data is GscReportResponse {
+  if (!data || typeof data !== 'object' || Array.isArray(data) || 'error' in data) return false
+  if ('responseAggregationType' in data && typeof data.responseAggregationType !== 'string') return false
+  // Google omits rows when a property has no impressions for the requested scope.
+  if (!('rows' in data)) return true
+  const grouped = dimension !== GscReportDimensions.total
+  if (!Array.isArray(data.rows) || data.rows.length > (grouped ? limit : 1)) return false
+  return data.rows.every((row: unknown) =>
+    typeof row === 'object' && row !== null
+    && 'clicks' in row && typeof row.clicks === 'number' && Number.isFinite(row.clicks) && row.clicks >= 0
+    && 'impressions' in row && typeof row.impressions === 'number' && Number.isFinite(row.impressions) && row.impressions >= 0
+    && 'ctr' in row && typeof row.ctr === 'number' && row.ctr >= 0 && row.ctr <= 1
+    // A response with position may be overall traffic returned by an API that ignored scope.
+    && (!('position' in row) || (scope !== GscReportScopes.generativeAi && Number.isFinite(row.position)))
+    && (grouped
+      ? 'keys' in row && Array.isArray(row.keys) && row.keys.length === 1 && typeof row.keys[0] === 'string'
+      : !('keys' in row) || (Array.isArray(row.keys) && row.keys.length === 0)),
+  )
+}
+
+/** One page of finalized results, separate from the website sync's query and position requirements. */
+export async function fetchGscReport(
+  accessToken: string,
+  siteUrl: string,
+  opts: FetchGscReportOptions,
+): Promise<GscReportResponse> {
+  validateAccessToken(accessToken)
+  if (!gscPlatformPropertyIdSchema.safeParse(siteUrl).success) validateSiteUrl(siteUrl)
+  validateDate(opts.startDate, 'startDate')
+  validateDate(opts.endDate, 'endDate')
+  const invalid = gscReportValidationError(opts)
+  if (invalid) throw new GoogleApiError(invalid, 400)
+
+  const url = `${GSC_API_BASE}/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`
+  const body = {
+    startDate: opts.startDate,
+    endDate: opts.endDate,
+    type: opts.type,
+    scope: opts.scope,
+    dimensions: opts.dimension === GscReportDimensions.total ? [] : [opts.dimension],
+    rowLimit: opts.limit,
+    startRow: opts.offset,
+  }
+  const data = await withRetry(() => gscFetchJson<unknown>(accessToken, url, { method: 'POST', body }), {
+    isRetryable: isRetryableHttpError,
+    computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
+  })
+  if (!isReportPage(data, opts)) {
+    throw new GoogleApiError('Invalid Search Analytics report from Google', 502)
+  }
+  if (opts.dimension === GscReportDimensions.date) {
+    const seen = new Set<string>()
+    for (const row of data.rows ?? []) {
+      const date = row.keys?.[0]
+      if (!date || date < opts.startDate || date > opts.endDate || !inclusiveDayCount(date, date) || seen.has(date)) {
+        throw new GoogleApiError('Invalid daily Search Analytics data from Google', 502)
+      }
+      seen.add(date)
+    }
+  }
+  return data
 }
 
 export interface FetchSearchAnalyticsOptions {

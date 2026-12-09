@@ -6,10 +6,7 @@ export interface GoogleTokenResponse {
   scope?: string
 }
 
-export interface GscSite {
-  siteUrl: string
-  permissionLevel: string
-}
+export type { GscSiteDto as GscSite } from '@canonry/canonry-contracts'
 
 export interface GscSearchAnalyticsRequest {
   startDate: string
@@ -37,6 +34,18 @@ export interface GscSearchAnalyticsRow {
 
 export interface GscSearchAnalyticsResponse {
   rows?: GscSearchAnalyticsRow[]
+  responseAggregationType?: string
+}
+
+/** Totals have no keys, and AI, Discover and Google News omit position. */
+export interface GscReportResponse {
+  rows?: Array<{
+    keys?: string[]
+    clicks: number
+    impressions: number
+    ctr: number
+    position?: number
+  }>
   responseAggregationType?: string
 }
 
@@ -116,9 +125,11 @@ export class GoogleAuthError extends Error {
 
 export class GoogleApiError extends Error {
   public status: number
-  constructor(message: string, status: number) {
+  public readonly retryAfter?: string | null
+  constructor(message: string, status: number, retryAfter?: string | null) {
     super(message)
     this.name = 'GoogleApiError'
     this.status = status
+    this.retryAfter = retryAfter
   }
 }

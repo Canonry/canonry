@@ -74,7 +74,7 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'gsc',
     title: 'Google Search Console',
-    description: 'Read GSC performance, per-query totals, inspections, coverage, sitemaps, and deindexed URLs, and run a Search Console sync when stored data is stale.',
+    description: 'Read stored GSC data, inspect indexing and sitemaps, run a sync, or request live generative AI and platform performance.',
     whenToLoad: 'Load to connect Search Console, select a property, inspect indexing, coverage and sitemaps, or refresh search data with a Search Console sync.',
   },
   {

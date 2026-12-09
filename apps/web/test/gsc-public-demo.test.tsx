@@ -43,7 +43,7 @@ test('public demo reads stored Google evidence without configuration or live sit
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <AccountProvider account={null} apiKey={{ id: 'demo', scopes: ['read'], projectId: null, readOnly: true }}>
+      <AccountProvider account={{ name: 'Operator', role: 'admin' }}>
         <GscSection projectName="test-project" refreshNonce={0} />
       </AccountProvider>
     </QueryClientProvider>,
@@ -62,6 +62,7 @@ test('public demo reads stored Google evidence without configuration or live sit
   expect(screen.queryByRole('button', { name: 'Add another' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Inspect URL' })).toBeNull()
   expect(screen.queryByText('Setup & Configuration')).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
 })
 
 test.each([
@@ -104,4 +105,5 @@ test.each([
   const reconnect = await screen.findByRole('button', { name: 'Reconnect' }) as HTMLButtonElement
   await waitFor(() => expect(reconnect.disabled).toBe(false))
   expect(disconnect.disabled).toBe(false)
+  expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
 })

@@ -42,6 +42,8 @@ export interface CdpConfigEntry {
 }
 
 export interface GoogleConnectionConfigEntry {
+  /** Rotated on OAuth consent, including a reconnect that reuses the refresh token. */
+  grantId?: string
   domain: string
   connectionType: GoogleConnectionType
   propertyId?: string | null

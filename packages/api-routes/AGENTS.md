@@ -583,6 +583,8 @@ spec:
 
 Locations are project-scoped via `spec.locations` and `spec.defaultLocation`. Runs choose the default location, an explicit location, all configured locations, or no location. Do not model locations as query-owned state.
 
+A nonempty `spec.google.gsc.propertyUrl` selects a website and requires instance administrator access in both apply and preview. Use the same website check and `changeSearchSite` as direct selection. Keep the config write last in the transaction and skip it entirely for preview. An omitted selection or a missing connection leaves stored evidence alone.
+
 `spec.competitors` always replaces the competitor domain set, but rows for domains that stay are kept (id, provenance, aliases). An entry is a domain string or `{ domain, aliases }`: a string (or an object without `aliases`) keeps that competitor's stored aliases, an object with `aliases` sets them exactly (`[]` clears). Stated aliases that fail the shared rules fail the apply before any write; carried-over aliases that no longer qualify (the spec's project identity now claims the name) are dropped and audited as `droppedCompetitorAliases`. Export writes aliased competitors as objects so export then apply round-trips.
 
 `spec.queries` (and its legacy `keywords` alias) is declarative WHEN PRESENT: the tracked basket is replaced to match it, and an explicit empty list clears it. A spec that OMITS the field leaves the tracked basket untouched, so a config converge that only manages providers/locations/metadata cannot wipe live queries (that wipe hit a control plane's boot-time re-apply mid-sweep, 2026-08-29).
@@ -667,6 +669,9 @@ One row per (project, kind), where kind ∈ {answer-visibility, traffic-sync, gb
 The dimensioned search-data table is valid for RANKING and invalid for TOTALS. Read any clicks/impressions total from the property-level daily figures; summing per-query / per-page rows under-counts clicks (Google withholds rare queries) and over-counts impressions (one impression fans out per ranking page). `canonry google top-pages`: pages ranked by summed clicks, aggregated in SQL; the `totals` block is sourced from the property-level daily table (`totalsSource: "property-daily"`) and is null when no property figure covers the window.
 
 `src/google.ts` (GSC):
+
+- `GET /google/gsc/report` is a live, administrator-only Search Analytics read. A platform `siteUrl` applies to that request only. Never save it as the synced website or blend AI rows into website tables. Overall already includes AI. Keep Google’s missing position and absent rows distinct from zero.
+- `view=dashboard` adds full-window results to the requested page. Keep the daily series independent of paging. Compute AI shares from matching ungrouped Google totals only. If the overall comparison is unavailable, keep the AI data and return null shares.
 
 - GSC and Bing performance, inspections and sitemap lists belong to a specific site. Use `changeSearchSite` for every selection or disconnect. It clears site-specific observations and watermarks for all projects sharing the exact connection domain, keeps Bing's market keyword demand, and rejects a change while a site sync or inspection run is active. Google URL inspections that have no run row must recheck the property before saving a result.
 - Starting GSC or GA4 OAuth on a shared domain, or including a property in an OAuth start, requires an instance administrator. The signed state carries this authority to the callback. Recheck project ownership and domain sharing after the token exchange.

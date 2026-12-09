@@ -36,6 +36,18 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.147.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
+      title: 'Google AI and platform performance',
+      text: 'Open Search engines → Google → AI performance to see how much of your search traffic comes from Google’s AI features.',
+      bullets: [
+        'Check your website or a verified YouTube, Instagram, TikTok or X profile.',
+        'Chart clicks, impressions and CTR, see your top pages and compare properties.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry google report <project> --start <YYYY-MM-DD> --end <YYYY-MM-DD> --dashboard --dimension page' } : {}),
+    }] : [],
+  },
+  {
     version: '7.146.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'Source mix by category',

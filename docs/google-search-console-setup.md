@@ -148,13 +148,13 @@ canonry google connect <project> --public-url https://your-server.com
 
 ## Step 5 — Set Your GSC Property
 
-After connecting, tell canonry which Search Console property to use.
+Select a website for scheduled sync and indexing. For a social or video profile, go to [AI and platform performance](#ai-and-platform-performance) and use its ID for that report only.
 
 ### Web UI
 
-1. On the **Search Console** tab, a property selector dropdown appears after connecting
-2. Select your property from the list
-3. Canonry saves the selection immediately
+1. Open **Search engines → Google → Setup & Configuration**.
+2. Select the website under **Property URL**.
+3. Choose **Save property**. Switching websites clears saved Search Console history for projects sharing that connection.
 
 ### CLI
 
@@ -214,6 +214,43 @@ more files and Canonry batches them in groups of 50.
 ---
 
 ## Usage
+
+### AI and platform performance
+
+Open **Search engines → Google → AI performance**. Select 7, 28 or 90 days, or choose a custom date range.
+Select clicks, impressions or click-through rate (CTR) to change the chart.
+
+The tab requests the list of platform properties and a live report for the connected website.
+The default period covers 28 days and ends three days ago. The table starts with the top pages.
+
+The dashboard shows how much of your Google traffic comes from AI features.
+Each share compares AI clicks or impressions with the overall total for the same property, search type and dates.
+Google supplies the totals separately. A page of results can omit some traffic.
+
+If your connected website and a verified platform profile are available, open **Compare properties** below the chart.
+Choose **Compare** beside the connected website or a verified YouTube, Instagram, TikTok or X profile.
+Canonry requests that property's total for the same dates, scope and search type.
+Google measures how that profile appears on Google surfaces. The platform's own views and engagement are separate.
+
+An instance administrator or a full-instance wildcard key can run this live report using the existing Search Console authorization. The report uses finalized data for inclusive Pacific dates. It leaves website sync, sitemaps and saved performance history unchanged. You can read a platform after OAuth even if you have yet to select a website.
+
+```bash
+# Show the AI dashboard with a breakdown by page
+canonry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page
+
+# Copy the exact siteUrl from the list, including the sc-creator-profile: prefix
+canonry google properties <project> --format json
+canonry google report <project> --site-url 'sc-creator-profile:tiktok.com/user/xyz' \
+  --start 2026-11-01 --end 2026-11-30 --type discover --dimension total
+```
+
+- The CLI defaults to `generativeAi`, `web` and daily rows. Google reports clicks, impressions and CTR for AI features in Search (AI Overviews and AI Mode together), multimodal Search (`webMultimodal`) and Discover (`discover`). AI data begins May 18, 2026. Platform history begins at verification.
+- Use `--scope overall` for all traffic on the selected surface. Overall already includes AI. It also supports the News tab (`news`), Google News (`googleNews`), image and video search.
+- Group by date, page, country or device where available. Discover omits device. AI, Discover and Google News omit queries and position. Multimodal Search also omits queries. For a total, request `--dimension total` directly. Google may return only top rows or no rows at all.
+- The API is `GET /api/v1/projects/{name}/google/gsc/report`. The MCP tool is `canonry_gsc_report`. Both take `startDate`, `endDate` and optional `siteUrl`, `scope`, `type`, `dimension`, `view`, `limit` and `offset`. Use `nextOffset` for the next page. A null value ends the report.
+- Use `--dashboard` in the CLI or `view=dashboard` in the API and MCP for up to 1,000 days. Canonry requests up to four reports from Google. The `dashboard` object contains full-period totals, daily results, overall totals and AI shares. Pagination applies only to `rows`. CTR and shares are fractions. A null share means that a comparison is unavailable.
+
+See Google's [Search Analytics reference](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) and [platform property guide](https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms).
 
 ### Web UI
 
