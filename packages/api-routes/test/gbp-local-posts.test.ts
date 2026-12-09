@@ -104,6 +104,15 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
         createdAt: NOW,
       })
       .run()
+  const connection = {
+    domain: 'one.example',
+    connectionType: 'gbp' as const,
+    accessToken: 'fixture-token',
+    refreshToken: 'fixture-refresh',
+    tokenExpiresAt: options.tokenExpiresAt ?? new Date(Date.now() + 3600000).toISOString(),
+    createdAt: NOW,
+    updatedAt: NOW,
+  }
   app.register(apiRoutes, {
     db,
     googleStateSecret: 'fixture-signing-key-not-a-real-secret',
@@ -113,18 +122,9 @@ async function fixture(options: { tokenExpiresAt?: string; connectionMissing?: b
     }),
     googleConnectionStore: {
       listConnections: () => [],
-      getConnection: () => options.connectionMissing ? undefined : ({
-        domain: 'one.example',
-        connectionType: 'gbp',
-        accessToken: 'fixture-token',
-        refreshToken: 'fixture-refresh',
-        tokenExpiresAt:
-          options.tokenExpiresAt ?? new Date(Date.now() + 3600000).toISOString(),
-        createdAt: NOW,
-        updatedAt: NOW,
-      }),
+      getConnection: () => options.connectionMissing ? undefined : connection,
       upsertConnection: (value) => value,
-      updateConnection: () => undefined,
+      updateConnection: (_domain, _type, patch) => options.connectionMissing ? undefined : Object.assign(connection, patch),
       deleteConnection: () => false,
     },
   })

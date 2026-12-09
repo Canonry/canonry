@@ -234,6 +234,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'google.properties': 'live',
   'google.query-totals': 'stored',
   'google.refresh': 'write',
+  'google.report': 'live',
   'google.request-indexing': 'write',
   'google.set-property': 'write',
   'google.set-sitemap': 'write',

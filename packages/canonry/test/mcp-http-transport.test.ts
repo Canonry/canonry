@@ -11,12 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClient } from '../src/client.js'
 import * as clientModule from '../src/client.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
+import { GOOGLE_CLI_COMMANDS } from '../src/cli-commands/google.js'
 import { SCHEDULE_CLI_COMMANDS } from '../src/cli-commands/schedule.js'
 import type { CanonryConfig } from '../src/config.js'
 import { createServer } from '../src/server.js'
 import { handoffTarget } from './oauth-handoff.js'
 import { canonryMcpTools, toolOperationAccess, type CanonryMcpTool } from '../src/mcp/tool-registry.js'
-import { OperationAccesses, readOnlyKeyMaySend, WEBFLOW_LIVE_READ_SCOPE } from '@canonry/canonry-contracts'
+import { GscReportDimensions, GscReportScopes, OperationAccesses, readOnlyKeyMaySend, WEBFLOW_LIVE_READ_SCOPE } from '@canonry/canonry-contracts'
 
 /**
  * MCP over Streamable HTTP. The properties worth pinning are the ones the
@@ -643,6 +644,11 @@ describe('MCP over Streamable HTTP', () => {
   it('connects Search Console and GA4 through specialist MCP, browser consent and property selection', async () => {
     const project = 'google-project'
     const siteUrl = 'sc-domain:google.example'
+    const profile = {
+      siteUrl: 'sc-creator-profile:tiktok.com/user/7539021032649156782',
+      permissionLevel: 'siteOwner', platformProperty: { platform: 'tiktok', handle: '@harborline' },
+    }
+    const page = 'https://www.tiktok.com/@harborline/video/7539021032649156783'
     const propertyId = '321'
     const realFetch = globalThis.fetch
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
@@ -656,7 +662,25 @@ describe('MCP over Streamable HTTP', () => {
         return Promise.resolve(Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 3600 }))
       }
       if (url.href === 'https://www.googleapis.com/webmasters/v3/sites') {
-        return Promise.resolve(Response.json({ siteEntry: [{ siteUrl, permissionLevel: 'siteOwner' }] }))
+        return Promise.resolve(Response.json({ siteEntry: [{ siteUrl, permissionLevel: 'siteOwner' }, profile] }))
+      }
+      if (url.href === `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(profile.siteUrl)}/searchAnalytics/query`) {
+        const { dimensions, scope } = JSON.parse(String(init?.body)) as { dimensions: string[]; scope: string }
+        if (dimensions.length === 0) {
+          const total = scope === GscReportScopes.overall
+            ? { clicks: 10_500, impressions: 250_000, ctr: 0.042 }
+            : { clicks: 2_100, impressions: 100_000, ctr: 0.021 }
+          return Promise.resolve(Response.json({ responseAggregationType: 'byProperty', rows: [total] }))
+        }
+        if (dimensions[0] === GscReportDimensions.date) {
+          return Promise.resolve(Response.json({ responseAggregationType: 'byProperty', rows: [
+            { keys: ['2026-11-15'], clicks: 1200, impressions: 60_000, ctr: 0.02 },
+            { keys: ['2026-11-16'], clicks: 900, impressions: 40_000, ctr: 0.0225 },
+          ] }))
+        }
+        return Promise.resolve(Response.json({
+          responseAggregationType: 'byPage', rows: [{ keys: [page], clicks: 42, impressions: 1250, ctr: 0.0336 }],
+        }))
       }
       if (url.origin === 'https://analyticsadmin.googleapis.com' && url.pathname === '/v1beta/accountSummaries') {
         return Promise.resolve(Response.json({ accountSummaries: [{ displayName: 'Test account', propertySummaries: [{ displayName: 'Test property', property: 'properties/321' }] }] }))
@@ -689,9 +713,39 @@ describe('MCP over Streamable HTTP', () => {
         expect((await request(built, { method: 'GET', url: callback.pathname + callback.search })).statusCode).toBe(200)
         if (tier === 'gsc') {
           const properties = await mcp.callTool({ name: 'canonry_gsc_properties', arguments: { project } })
-          expect(properties.structuredContent).toEqual({ sites: [{ siteUrl, permissionLevel: 'siteOwner' }] })
+          expect(properties.structuredContent).toEqual({ sites: [{ siteUrl, permissionLevel: 'siteOwner' }, profile] })
           const selected = await mcp.callTool({ name: 'canonry_gsc_set_property', arguments: { project, siteUrl } })
           expect(selected.structuredContent).toMatchObject({ connectionType: 'gsc', propertyId: siteUrl })
+          const params = {
+            startDate: '2026-11-01', endDate: '2026-11-30', siteUrl: profile.siteUrl,
+            type: 'webMultimodal', dimension: 'page', limit: 10, offset: 20,
+          }
+          const report = await mcp.callTool({ name: 'canonry_gsc_report', arguments: { project, ...params, view: 'dashboard' } })
+          expect(report.structuredContent).toEqual({
+            ...params, scope: 'generativeAi', responseAggregationType: 'byPage', nextOffset: null,
+            rows: [{ key: page, clicks: 42, impressions: 1250, ctr: 0.0336, position: null }],
+            dashboard: {
+              totals: { clicks: 2100, impressions: 100_000, ctr: 0.021, position: null },
+              overall: { clicks: 10_500, impressions: 250_000, ctr: 0.042, position: null },
+              daily: [
+                { date: '2026-11-15', clicks: 1200, impressions: 60_000, ctr: 0.02, position: null },
+                { date: '2026-11-16', clicks: 900, impressions: 40_000, ctr: 0.0225, position: null },
+              ],
+              clickShare: 0.2, impressionShare: 0.4,
+            },
+          })
+          const cli = vi.spyOn(clientModule, 'createApiClient').mockReturnValue(new ApiClient(built.origin, built.wildcardKey, { skipProbe: true }))
+          const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+          try {
+            await dispatchRegisteredCommand([
+              'google', 'report', project, '--site-url', params.siteUrl, '--start', params.startDate, '--end', params.endDate,
+              '--dashboard', '--scope', 'generativeAi', '--type', 'webMultimodal', '--dimension', 'page', '--limit', '10', '--offset', '20',
+            ], 'json', GOOGLE_CLI_COMMANDS)
+            expect(log.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([report.structuredContent])
+          } finally {
+            log.mockRestore()
+            cli.mockRestore()
+          }
           const status = await mcp.callTool({ name: 'canonry_google_connections_list', arguments: { project } })
           expect(status.structuredContent).toMatchObject({ items: [expect.objectContaining({ propertyId: siteUrl })] })
         } else {

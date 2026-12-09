@@ -1,6 +1,7 @@
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
 import type { ChatGptModelListDto, ChatGptStatusDto } from '@canonry/canonry-contracts'
 import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonry-contracts'
+import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
 import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, RunKinds } from '@canonry/canonry-contracts'
@@ -67,6 +68,7 @@ import {
   postApiV1ProjectsByNameGoogleGscSync,
   getApiV1ProjectsByNameGoogleGscPerformance,
   getApiV1ProjectsByNameGoogleGscPerformanceDaily,
+  getApiV1ProjectsByNameGoogleGscReport,
   postApiV1ProjectsByNameGoogleGscInspect,
   getApiV1ProjectsByNameGoogleGscInspections,
   getApiV1ProjectsByNameGoogleGscDeindexed,
@@ -1407,10 +1409,7 @@ export function triggerAllRuns(body?: { providers?: string[] }): Promise<ApiTrig
  */
 export type ApiGoogleConnection = GoogleConnectionDto
 
-export interface ApiGoogleProperty {
-  siteUrl: string
-  permissionLevel: string
-}
+export type ApiGoogleProperty = GscSiteDto
 
 /** Re-export of the generated `GscSearchDataDto`. */
 export type ApiGscPerformanceRow = GscSearchDataDto
@@ -1455,6 +1454,12 @@ export function googleDisconnect(project: string, type: string): Promise<void> {
 export function fetchGoogleProperties(project: string): Promise<{ sites: ApiGoogleProperty[] }> {
   return invokeWeb<{ sites: ApiGoogleProperty[] }>(() =>
     getApiV1ProjectsByNameGoogleProperties({ client: heyClient, path: { name: project } }),
+  )
+}
+
+export function fetchGscReport(project: string, query: GscReportParams): Promise<GscReportDto> {
+  return invokeWeb<GscReportDto>(() =>
+    getApiV1ProjectsByNameGoogleGscReport({ client: heyClient, path: { name: project }, query }),
   )
 }
 

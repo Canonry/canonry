@@ -689,6 +689,16 @@ property may load that picker on mount. The latest stored GSC sync failure
 supplies the initial error signal, and live property errors appear on opening
 setup or refreshing properties. Sitemap lists are stored by the syncs, never loaded live.
 
+Selecting AI performance in `GscLiveReport` requests the dashboard and platform list.
+Use the server's ungrouped totals and matched AI shares, never sums of page rows.
+Dates and Total reuse the dashboard. Each additional property comparison needs
+an explicit click. The Overview tab makes no live requests on mount. Platform
+properties belong in this report and never in the website sync picker. Stored
+refreshes and token rotation keep the open report. Changing the project, website,
+OAuth grant, access, or report inputs discards prior live results. A website
+change clears stored sitemap rows even while their replacement read is pending. Keep these
+property-wide figures separate from synced performance and portfolio measurements.
+
 **Every web call into the canonry API MUST flow through the generated
 `@canonry/canonry-api-client` SDK.** Raw `fetch()` and `XMLHttpRequest` are
 banned in `apps/web/src/` (lint-enforced) — the only exceptions are

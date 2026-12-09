@@ -1049,8 +1049,23 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 cnry google connect <project>                          # initiate OAuth flow
 cnry google disconnect <project>                       # disconnect GSC
 cnry google status <project>                           # connection status
-cnry google properties <project>                       # list available properties
-cnry google set-property <project> <url>               # set GSC property URL
+cnry google properties <project>                       # list websites and platform profiles
+cnry google set-property <project> <url>               # select a website for sync
+cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page
+cnry google report <project> --start 2026-11-01 --end 2026-11-30 --site-url '<sc-creator-profile:…>' --type discover --dimension total
+# Full-instance access required. Copy the platform siteUrl from google properties.
+# This live report leaves the website and its sync history unchanged.
+# Dates are inclusive in Pacific time. AI data begins 2026-05-18. Platform
+# history starts at verification. Defaults: generativeAi, web, date, 100 rows.
+# --scope generativeAi supports --type web|webMultimodal|discover. Google omits
+# queries and position. --scope overall includes AI and also supports
+# googleNews|news|image|video. Never add overall and AI results.
+# --dimension date|total|page|country|device|query. Discover omits device and
+# query. Google News and multimodal Search omit query. Request total directly.
+# --limit 1..1000. Continue with --offset <nextOffset> until nextOffset is null.
+# --dashboard adds full-period totals, daily results and AI shares of overall
+# clicks and impressions. It requests up to four Google reports for at most
+# 1,000 days. JSONL includes the dashboard once in the header. Only rows page.
 cnry google set-sitemap <project> <url>                # set sitemap URL
 cnry google list-sitemaps <project>                    # list submitted sitemaps
 cnry google submit-sitemap <project> <url...>           # submit up to 50 explicit sitemap URLs

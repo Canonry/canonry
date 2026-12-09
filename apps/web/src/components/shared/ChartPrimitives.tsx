@@ -269,8 +269,11 @@ export interface TrendChartSeries {
   /** Higher is worse (ranking position): reverses the axis so up means better. */
   inverted?: boolean
   formatValue?: (value: number) => string
+  formatTick?: (value: number) => string
   /** A standing level (indexed pages) persists across a missed reading, so its line bridges the gap. */
   connectNulls?: boolean
+  /** Preserve isolated readings when missing neighbors leave no line segment. */
+  showPoints?: boolean
 }
 
 /**
@@ -392,7 +395,7 @@ export function MultiAxisTrendChart({
               // forcing integer ticks snaps a fractional domain like CTR's
               // 0–0.05 up to 0–1, which flattens the series onto the baseline —
               // the exact bug per-metric axes exist to prevent.
-              tickFormatter={owner.formatValue}
+              tickFormatter={owner.formatTick ?? owner.formatValue}
             />
           )
         })}
@@ -434,7 +437,7 @@ export function MultiAxisTrendChart({
             name={s.label}
             stroke={s.color}
             strokeWidth={2}
-            dot={false}
+            dot={s.showPoints ? { r: 2, strokeWidth: 0, fill: s.color } : false}
             activeDot={{ r: 3 }}
             connectNulls={s.connectNulls ?? false}
             isAnimationActive={false}

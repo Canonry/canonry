@@ -10,6 +10,7 @@ import {
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
   SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
+  gscReportParamsSchema,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
   providerDispatchModeSchema,
@@ -93,10 +94,14 @@ type ResponseDefinition =
   | { description: string; content: Record<string, { schema: Record<string, unknown> }> }
 
 function webflowQueryParameters(query: ZodObject): OpenApiParameter[] {
+  return schemaQueryParameters(query, 'Webflow')
+}
+
+function schemaQueryParameters(query: ZodObject, source: string): OpenApiParameter[] {
   const { properties, required = [] } = z.toJSONSchema(query, { target: 'openapi-3.0' })
   return Object.entries(properties ?? {}).flatMap(([name, schema]) => typeof schema === 'boolean' ? [] : [{
     name, in: 'query', required: required.includes(name),
-    description: schema.description ?? `${required.includes(name) ? 'Required' : 'Optional'} Webflow ${name} filter.`, schema,
+    description: schema.description ?? `${required.includes(name) ? 'Required' : 'Optional'} ${source} ${name} filter.`, schema,
   }])
 }
 
@@ -4867,6 +4872,22 @@ const routeCatalog: OpenApiOperation[] = [
       403: errorResponse('Removing a shared Search Console or GA4 connection requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
       409: errorResponse('A Search Console sync or inspection is in progress.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/google/gsc/report',
+    summary: 'Read live Search Console performance for a website or platform profile',
+    description: 'Requires an instance administrator or full-instance wildcard key. Uses finalized Google data. Overall includes generative AI. AI reports have no query breakdown or average position. Set view=dashboard to include full-window totals, daily readings and AI shares using up to four Google queries. No data is saved.',
+    tags: ['google'],
+    parameters: [nameParameter, ...schemaQueryParameters(gscReportParamsSchema, 'Search Console')],
+    responses: {
+      200: jsonResponse('One page of Google Search Analytics results with the optional dashboard.', 'GscReportDto'),
+      400: errorResponse('Invalid report request or Google connection.'),
+      403: errorResponse('Insufficient authority or Google property access.'),
+      404: errorResponse('Project or Google connection not found.'),
+      409: errorResponse('The Google connection changed during token refresh.'),
+      502: errorResponse('Google could not return the report.'),
     },
   },
   {

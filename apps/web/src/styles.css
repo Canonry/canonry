@@ -3611,6 +3611,43 @@
     @apply px-4 py-3 text-neutral;
   }
 
+  /* On phones keep each page and its Google readings in the same viewport. */
+  @media (width < 40rem) {
+    [data-gsc-report] .segmented-option {
+      @apply min-h-10 px-2;
+    }
+
+    [data-gsc-report] .info-tooltip-trigger {
+      @apply min-h-7 min-w-7;
+    }
+
+    .gsc-report-table,
+    .gsc-report-table tbody {
+      @apply block;
+    }
+
+    .gsc-report-table thead {
+      @apply sr-only;
+    }
+
+    .gsc-report-table tbody tr {
+      @apply flex flex-wrap justify-between gap-x-2 gap-y-2 py-3;
+    }
+
+    .gsc-report-table td {
+      @apply p-0 text-left;
+    }
+
+    .gsc-report-table td:first-child {
+      @apply w-full max-w-full [overflow-wrap:anywhere];
+    }
+
+    .gsc-report-table td[data-label]::before {
+      content: attr(data-label);
+      @apply block text-label-12 text-secondary;
+    }
+  }
+
   .filter-chip-compare {
     @apply ml-2 border-dashed;
   }

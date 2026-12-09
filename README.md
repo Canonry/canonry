@@ -42,6 +42,12 @@ Track brand mentions and citations by query and answer engine. See where competi
 
 <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Where competitors are winning: mention share against two competitors, mention and citation gaps, and mentioned and cited counts by engine, with sample data" width="100%" /></picture></a>
 
+### Google AI Performance
+
+See clicks, impressions, and click-through rate from Google's generative AI features in Search and Discover. Track AI's share of overall traffic and compare your website with verified YouTube, Instagram, TikTok, and X profiles.
+
+After you connect Search Console, open **Search engines → Google → AI performance** in your project. Instance administrators and full-instance wildcard keys can also read the report through `cnry google report`, the REST API, or MCP. [Search Console setup and examples →](docs/google-search-console-setup.md#ai-and-platform-performance)
+
 ### Server-Side AI Traffic
 
 See what AI agents actually do on your site, from your server logs: which pages GPTBot, ClaudeBot, Meta AI, and Grok crawl, which pages ChatGPT, Claude, and Meta AI open for users, and who clicks through. [Docs →](skills/canonry/references/server-side-traffic.md)

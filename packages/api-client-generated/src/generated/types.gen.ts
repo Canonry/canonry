@@ -8841,6 +8841,10 @@ export type GoogleConnectionDto = {
     connectionType: 'gsc' | 'ga4' | 'gbp';
     propertyId?: string | null;
     sitemapUrl?: string | null;
+    /**
+     * Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.
+     */
+    grantId?: string;
     scopes: Array<string>;
     createdAt: string;
     updatedAt: string;
@@ -9148,10 +9152,66 @@ export type GscDiscoverSitemapsResponseDto = {
     } | null;
 };
 
+export type GscReportDto = {
+    siteUrl: string;
+    startDate: string;
+    endDate: string;
+    scope: 'generativeAi' | 'overall';
+    type: 'web' | 'webMultimodal' | 'discover' | 'googleNews' | 'news' | 'image' | 'video';
+    dimension: 'date' | 'total' | 'page' | 'country' | 'device' | 'query';
+    limit: number;
+    offset: number;
+    nextOffset: number | null;
+    responseAggregationType: string | null;
+    rows: Array<{
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number | null;
+        key: string | null;
+    }>;
+    dashboard?: {
+        totals: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+        } | null;
+        daily: Array<{
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+            date: string;
+        }>;
+        /**
+         * Ungrouped overall performance for the same property, search type and dates, including AI.
+         */
+        overall: {
+            clicks: number;
+            impressions: number;
+            ctr: number;
+            position: number | null;
+        } | null;
+        /**
+         * AI clicks divided by overall clicks, when comparable.
+         */
+        clickShare: number | null;
+        /**
+         * AI impressions divided by overall impressions, when comparable.
+         */
+        impressionShare: number | null;
+    };
+};
+
 export type GscSiteListResponseDto = {
     sites: Array<{
         siteUrl: string;
         permissionLevel: string;
+        platformProperty?: {
+            platform: string;
+            handle?: string;
+        };
     }>;
 };
 
@@ -34298,6 +34358,89 @@ export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeResponses = {
 };
 
 export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeResponse = DeleteApiV1ProjectsByNameGoogleConnectionsByTypeResponses[keyof DeleteApiV1ProjectsByNameGoogleConnectionsByTypeResponses];
+
+export type GetApiV1ProjectsByNameGoogleGscReportData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query: {
+        /**
+         * First day, inclusive, in Pacific time. Generative AI starts on May 18, 2026.
+         */
+        startDate: string;
+        /**
+         * Last day, inclusive, in Pacific time.
+         */
+        endDate: string;
+        /**
+         * Platform siteUrl from Google properties. Omit for the connected website.
+         */
+        siteUrl?: string;
+        /**
+         * Defaults to generativeAi. Overall already includes generative AI.
+         */
+        scope?: 'generativeAi' | 'overall';
+        /**
+         * Defaults to web. Generative AI supports web, webMultimodal and discover.
+         */
+        type?: 'web' | 'webMultimodal' | 'discover' | 'googleNews' | 'news' | 'image' | 'video';
+        /**
+         * Defaults to date. Use total for an ungrouped Google result.
+         */
+        dimension?: 'date' | 'total' | 'page' | 'country' | 'device' | 'query';
+        /**
+         * Add full-window totals, daily readings and AI shares for up to 1000 days. Omit for a single page.
+         */
+        view?: 'dashboard';
+        /**
+         * Rows per page, default 100.
+         */
+        limit?: number;
+        /**
+         * Zero-based row offset, default 0.
+         */
+        offset?: number;
+    };
+    url: '/api/v1/projects/{name}/google/gsc/report';
+};
+
+export type GetApiV1ProjectsByNameGoogleGscReportErrors = {
+    /**
+     * Invalid report request or Google connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Insufficient authority or Google property access.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or Google connection not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The Google connection changed during token refresh.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Google could not return the report.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscReportError = GetApiV1ProjectsByNameGoogleGscReportErrors[keyof GetApiV1ProjectsByNameGoogleGscReportErrors];
+
+export type GetApiV1ProjectsByNameGoogleGscReportResponses = {
+    /**
+     * One page of Google Search Analytics results with the optional dashboard.
+     */
+    200: GscReportDto;
+};
+
+export type GetApiV1ProjectsByNameGoogleGscReportResponse = GetApiV1ProjectsByNameGoogleGscReportResponses[keyof GetApiV1ProjectsByNameGoogleGscReportResponses];
 
 export type GetApiV1ProjectsByNameGooglePropertiesData = {
     body?: never;

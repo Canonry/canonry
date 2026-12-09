@@ -549,6 +549,17 @@ loads the full chronology rather than a window, so it needs the predicates but
 not the limit reasoning.) Clearing a historical instance is `canonry backfill
 insights <project>` — add `--dry-run` first to see the delta.
 
+### Search Console reports
+
+`google report` and `canonry_gsc_report` call Google live with full-instance
+authority. Keep them outside stored-only catalogs and native Aero. A platform
+`siteUrl` from `google properties` selects one report without replacing the
+website or changing sync history. Preserve the scope, type, date range, nullable
+position and pagination. Use `dimension=total` for Google's total. Overall
+already includes generative AI where supported. `--dashboard` maps to
+`view=dashboard`. Keep the server's totals, daily rows and AI shares independent
+of the current page. JSONL carries the dashboard once in its header.
+
 ### Index coverage auto-refresh
 
 `gsc-sync` also stores the property's sitemap list (`gsc_sitemaps`, files inside each index included, up to `GSC_SITEMAP_INDEX_MAX_PER_SYNC` indexes per run) and marks it read in `sitemap_list_syncs`, as `bing-sync` does for Bing; a failure there keeps the last stored list and does not fail the sync. `GET /sitemaps` compares both with the site's own sitemaps.

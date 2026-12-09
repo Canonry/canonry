@@ -13,6 +13,10 @@ const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const repoRoot = path.resolve(packageRoot, '..', '..')
 const tsxCli = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 const mcpCli = path.join(packageRoot, 'src', 'mcp', 'cli.ts')
+const liveReport = {
+  name: 'canonry_gsc_report',
+  arguments: { project: 'acme', startDate: '2026-11-01', endDate: '2026-11-30', scope: 'overall', dimension: 'query' },
+}
 
 /**
  * Successful MCP requests produce no stderr diagnostics. Transport failures
@@ -277,6 +281,8 @@ describe('canonry-mcp stdio', () => {
     expect(names).toContain('canonry_gtm_sync')
     expect(names).toContain('canonry_conversion_tracking_integrity')
     expect(names).toContain('canonry_gsc_sitemaps_submit')
+    const report = await client.callTool(liveReport)
+    expect(report.structuredContent).toMatchObject({ scope: 'overall', rows: [{ key: 'harbor tours', position: 2.25 }] })
     expect(names).toContain('canonry_query_tracking_workspace')
     expect(names).toContain('canonry_query_tracking_preview')
     expect(names).toContain('canonry_query_tracking_commit')
@@ -413,6 +419,10 @@ describe('canonry-mcp stdio', () => {
     expect(projects.isError).not.toBe(true)
     expect(requests.find(request => request.path === '/api/v1/projects')?.storedOnly).toBe('1')
 
+    await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'gsc' } })
+    await expect(client.callTool(liveReport)).rejects.toMatchObject({ code: -32602, message: 'Tool canonry_gsc_report not found' })
+    expect(requests.some(request => request.path.endsWith('/google/gsc/report'))).toBe(false)
+
     const seo = await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'seo' } })
     expect(seo.isError).not.toBe(true)
     const trends = await client.callTool({ name: 'canonry_seo_trends', arguments: { project: 'acme', profileId: 'us', days: 90 } })
@@ -542,6 +552,15 @@ function handleRequest(request: IncomingMessage, response: ServerResponse, onRun
       } else if (request.method === 'PUT' && JSON.stringify(body) === JSON.stringify({ reset: { model: true, quota: ['maxRequestsPerDay'] }, expectedRevision: 'connection-v1' })) {
         send(response, { name: 'openai', configured: true })
       } else send(response, { error: { code: 'VALIDATION_ERROR', message: 'Unexpected lifecycle wire request' } }, 400)
+    })
+    return
+  }
+  if (request.method === 'GET' && url.pathname === '/api/v1/projects/acme/google/gsc/report'
+    && url.searchParams.get('scope') === 'overall' && url.searchParams.get('dimension') === 'query') {
+    send(response, {
+      siteUrl: 'sc-domain:acme.example.com', startDate: '2026-11-01', endDate: '2026-11-30',
+      scope: 'overall', type: 'web', dimension: 'query', limit: 100, offset: 0, nextOffset: null,
+      responseAggregationType: 'byProperty', rows: [{ key: 'harbor tours', clicks: 20, impressions: 250, ctr: 0.08, position: 2.25 }],
     })
     return
   }

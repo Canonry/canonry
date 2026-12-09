@@ -6,7 +6,7 @@ import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, g
 import {
   validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, providerRateLimited, isRateLimitError, escapeLikePattern, AppError,
-  isSitemapOwnedByProperty,
+  isSitemapOwnedByProperty, normalizeHostname, searchSiteUrl,
   effectiveDomains,
   gbpWebsiteHost,
   gbpWebsiteMatchesProject,
@@ -21,6 +21,8 @@ import {
   resolveNegativeReviewMaxStars,
   gscSubmitSitemapsRequestDtoSchema,
   gscPerformanceOrderBySchema,
+  GSC_AI_START_DATE, GSC_DASHBOARD_MAX_DAYS, GscReportScopes, GscReportTypes, GscReportDimensions,
+  gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty, type GscReportDto,
   formatIsoDateInTimeZone,
   linearTrend,
   calendarDateRange,
@@ -40,6 +42,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
+import { readGscReport } from './gsc-report.js'
 import { buildGbpSummary } from './gbp-summary.js'
 import {
   mergeGscDailyTotalsWithFallback, readGscDailyTotals,
@@ -47,7 +50,7 @@ import {
   readEarliestGscDataDate, readEarliestGscQueryDataDate, readLatestGscDataDate,
   resolveGscRequestWindow, resolveGscWindowRange, resolveGscWindowDays, type GscWindowRange,
 } from './gsc-totals.js'
-import { assertNotProjectScoped, isInstanceAdministrator, requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
+import { assertNotProjectScoped, requireAdminSession, requirePaidReadScope, isInstanceAdministrator, requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
 import type { Ga4CredentialStore } from './ga.js'
 import { clearGaDataOnPropertyChange, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
 import { changeSearchSite, isSameSearchSite } from './search-site-change.js'
@@ -158,7 +161,7 @@ function gscToday(): string {
 import {
   getAuthUrl,
   exchangeCode,
-  refreshAccessToken,
+  refreshAccessToken, commitGoogleTokenRefresh,
   listSites,
   listSitemaps,
   submitSitemap,
@@ -231,6 +234,8 @@ function scopesForConnectionType(type: GoogleConnectionType): string[] {
 }
 
 export interface GoogleConnectionRecord {
+  /** Rotated on OAuth consent, including a reconnect that reuses the refresh token. */
+  grantId?: string
   domain: string
   connectionType: GoogleConnectionType
   propertyId?: string | null
@@ -252,7 +257,24 @@ export interface GoogleConnectionRecord {
   updatedAt: string
 }
 
-function retainedGscSitemap(connection: GoogleConnectionRecord | undefined, propertyId: string | null): string | null {
+export function assertWebsiteSelection(type: string, propertyId: string | null | undefined) {
+  if (type !== 'gsc' || propertyId == null) return
+  if (typeof propertyId === 'string') {
+    if (isGscPlatformProperty(propertyId.trim().toLowerCase())) {
+      throw validationError('Select a website for Search Console sync. Use google report --site-url to read a platform profile.')
+    }
+    // Validate the format while preserving the provider's exact property identifier.
+    if (!/[\s\\?#\p{Cc}]|%(?![\da-f]{2})/iu.test(propertyId)) {
+      if (/^\d+$/.test(propertyId)) return
+      if (propertyId.startsWith('sc-domain:')) {
+        if (normalizeHostname(propertyId.slice('sc-domain:'.length))?.includes('.')) return
+      } else if (/^https?:\/\/[^/]/i.test(propertyId) && searchSiteUrl(propertyId)) return
+    }
+  }
+  throw validationError('Select a valid Search Console website. Copy its exact property ID from Google properties.')
+}
+
+export function retainedGscSitemap(connection: GoogleConnectionRecord | undefined, propertyId: string | null): string | null {
   if (!connection?.sitemapUrl) return null
   return !propertyId || isSitemapOwnedByProperty(connection.sitemapUrl, propertyId, connection.domain)
     ? connection.sitemapUrl
@@ -267,6 +289,7 @@ function googleConnectionDto(connection: GoogleConnectionRecord) {
     connectionType: connection.connectionType,
     propertyId: connection.propertyId ?? null,
     sitemapUrl: connection.sitemapUrl ?? null,
+    grantId: connection.grantId,
     scopes: connection.scopes ?? [],
     createdAt: connection.createdAt,
     updatedAt: connection.updatedAt,
@@ -324,18 +347,12 @@ async function getValidToken(
   const expiresAt = conn.tokenExpiresAt ? new Date(conn.tokenExpiresAt).getTime() : 0
   const fiveMinutes = 5 * 60 * 1000
   if (Date.now() > expiresAt - fiveMinutes) {
+    // Some stores update records in place. Snapshot the grant before releasing control to Google.
+    const before = { ...conn }
     const tokens = await refreshAccessToken(clientId, clientSecret, conn.refreshToken)
-    const newExpiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
-    const updated = store.updateConnection(domain, connectionType, {
-      accessToken: tokens.access_token,
-      tokenExpiresAt: newExpiresAt,
-      updatedAt: new Date().toISOString(),
-    })
-    return {
-      accessToken: tokens.access_token,
-      connectionId: `${domain}:${connectionType}`,
-      propertyId: updated?.propertyId ?? conn.propertyId ?? null,
-    }
+    const updated = commitGoogleTokenRefresh(before, store.getConnection(domain, connectionType), tokens,
+      patch => store.updateConnection(domain, connectionType, patch))
+    return { ...updated, connectionId: `${domain}:${connectionType}` }
   }
 
   return {
@@ -614,6 +631,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       }
     }
 
+    assertWebsiteSelection(type, propertyId)
+
     let redirectUri: string
     if (publicUrl) {
       // CLI override — user-supplied URL already includes any base path
@@ -819,6 +838,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     const ga4Before = ga4PropertiesBefore(type, domain)
+    assertWebsiteSelection(type, propertyId)
     const nextPropertyId = propertyId ?? existing?.propertyId ?? null
     changeConnection(type, domain, existing?.propertyId, nextPropertyId, (tx) => {
       store.upsertConnection({
@@ -826,6 +846,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         connectionType: type as GoogleConnectionType,
         propertyId: nextPropertyId,
         ...(type === 'gsc' ? { sitemapUrl: retainedGscSitemap(existing, nextPropertyId) } : {}),
+        grantId: crypto.randomUUID(),
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? existing?.refreshToken ?? null,
         tokenExpiresAt: expiresAt,
@@ -933,6 +954,47 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw gscErrorToAppError(err, 'Failed to list Search Console properties')
     }
   })
+
+  // A platform belongs to the OAuth account, independently of the website selected for sync.
+  app.get<{ Params: { name: string }; Querystring: Record<string, unknown> }>(
+    '/projects/:name/google/gsc/report', { config: { paidRead: true } }, async (request, reply): Promise<GscReportDto> => {
+      assertNotProjectScoped(request, 'live Search Console reporting')
+      requireAdminSession(request)
+      requirePaidReadScope(request, [], 'Live Search Console reports require full-instance authority.')
+      const project = resolveProject(app.db, request.params.name)
+      const parsed = gscReportTextParamsSchema.safeParse(request.query)
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0]!
+        throw validationError(`Invalid Search Console report ${issue.path.join('.') || 'parameters'}: ${issue.message}`)
+      }
+      const {
+        startDate, endDate, siteUrl: platform, scope = GscReportScopes.generativeAi, view,
+        type = GscReportTypes.web, dimension = GscReportDimensions.date, limit = 100, offset = 0,
+      } = parsed.data
+      assertForwardRange(startDate, endDate)
+      if (scope === GscReportScopes.generativeAi && startDate < GSC_AI_START_DATE) {
+        throw validationError(`Generative AI data starts on ${GSC_AI_START_DATE}. Choose a later start date.`)
+      }
+      const problem = gscReportValidationError({ scope, type, dimension })
+      if (problem) throw validationError(problem)
+      if (view && inclusiveDayCount(startDate, endDate)! > GSC_DASHBOARD_MAX_DAYS) {
+        throw validationError(`Choose at most ${GSC_DASHBOARD_MAX_DAYS} days for the Search Console dashboard.`)
+      }
+
+      const { clientId, clientSecret } = getAuthConfig()
+      if (!clientId || !clientSecret) throw googleOAuthNotConfigured()
+      const store = requireConnectionStore()
+      try {
+        const { accessToken, propertyId } = await getValidToken(store, project.canonicalDomain, 'gsc', clientId, clientSecret)
+        const siteUrl = platform ?? (propertyId && !isGscPlatformProperty(propertyId) ? propertyId : null)
+        if (!siteUrl) throw gscPropertyNotSet(project.name)
+        reply.header('Cache-Control', 'private, no-store')
+        return await readGscReport(accessToken, siteUrl, { startDate, endDate, scope, type, dimension, limit, offset }, view)
+      } catch (err) {
+        throw gscErrorToAppError(err, 'Failed to read Search Console performance')
+      }
+    },
+  )
 
   // POST /projects/:name/google/gsc/sync
   app.post<{
@@ -2079,6 +2141,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     if (!propertyId) {
       throw validationError('propertyId is required')
     }
+    assertWebsiteSelection(request.params.type, propertyId)
 
     const ga4Before = ga4PropertiesBefore(request.params.type, project.canonicalDomain)
     const type = request.params.type as GoogleConnectionType

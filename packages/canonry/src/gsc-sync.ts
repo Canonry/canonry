@@ -5,16 +5,15 @@ import { runs, projects, gscSearchData, gscDailyTotals, gscQueryDailyTotals, gsc
 import {
   fetchSearchAnalytics,
   listSitemaps,
-  refreshAccessToken,
   GSC_DATA_LAG_DAYS,
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
 import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
-import { saveConfigPatch } from './config.js'
+import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
-import { getGoogleAuthConfig, getGoogleConnection, patchGoogleConnection } from './google-config.js'
+import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
 import { createLogger } from './logger.js'
 import { googleRunFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
 
@@ -151,20 +150,7 @@ export async function executeGscSync(
     }
     const propertyId = conn.propertyId
 
-    // Refresh token if needed
-    let accessToken = conn.accessToken!
-    const expiresAt = conn.tokenExpiresAt ? new Date(conn.tokenExpiresAt).getTime() : 0
-    if (Date.now() > expiresAt - 5 * 60 * 1000) {
-      const tokens = await refreshAccessToken(googleClientId, googleClientSecret, conn.refreshToken)
-      accessToken = tokens.access_token
-      patchGoogleConnection(opts.config, project.canonicalDomain, 'gsc', {
-        accessToken: tokens.access_token,
-        tokenExpiresAt: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
-        updatedAt: new Date().toISOString(),
-      })
-      const persistConfigPatch = opts.saveConfigPatch ?? saveConfigPatch
-      persistConfigPatch(opts.config)
-    }
+    const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret)
 
     // Determine date range.
     //

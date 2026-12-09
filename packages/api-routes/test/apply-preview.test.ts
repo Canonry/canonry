@@ -25,7 +25,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-test-'))
   const db = createClient(path.join(tmpDir, 'test.db'))
   migrate(db)
-  const callbacks = { projectCreated: 0, schedule: 0, upserted: 0, aliases: 0, competitorAliases: 0, autoAliasRescan: 0, google: 0 }
+  const callbacks = { projectCreated: 0, schedule: 0, upserted: 0, aliases: 0, competitorAliases: 0, autoAliasRescan: 0 }
   const app = Fastify()
   app.register(apiRoutes, {
     db,
@@ -37,7 +37,6 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
     onAliasesChanged: () => { callbacks.aliases++ },
     onCompetitorAliasesChanged: () => { callbacks.competitorAliases++ },
     onCompetitorAutoAliasRescan: () => { callbacks.autoAliasRescan++ },
-    onGoogleConnectionPropertyUpdated: () => { callbacks.google++ },
   })
   await app.ready()
 
@@ -94,7 +93,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
       competitors: { managed: true, added: ['new.example'], removed: ['old.example'] },
       schedule: { managed: true, action: 'update' },
       notifications: { managed: true, kept: [{ id: notificationId, urlHost: '127.0.0.1', urlChanged: true, eventsBefore: ['run.completed'], eventsAfter: ['run.failed'] }] },
-      effects: ['mention-backfill', 'competitor-auto-alias-rescan', 'schedule-reload', 'gsc-property-update'],
+      effects: ['mention-backfill', 'competitor-auto-alias-rescan', 'schedule-reload'],
     })
     expect(JSON.stringify(body)).not.toContain('http://127.0.0.1/hook')
     expect(JSON.stringify(body)).not.toContain('preview-secret')

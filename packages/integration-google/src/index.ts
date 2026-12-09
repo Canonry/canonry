@@ -1,5 +1,5 @@
-export { getAuthUrl, exchangeCode, refreshAccessToken } from './oauth.js'
-export { listSites, listSitemaps, submitSitemap, fetchSearchAnalytics, inspectUrl, publishUrlNotification } from './gsc-client.js'
-export type { FetchSearchAnalyticsOptions } from './gsc-client.js'
+export { getAuthUrl, exchangeCode, refreshAccessToken, commitGoogleTokenRefresh } from './oauth.js'
+export { listSites, listSitemaps, submitSitemap, fetchGscReport, fetchSearchAnalytics, inspectUrl, publishUrlNotification } from './gsc-client.js'
+export type { FetchGscReportOptions, FetchSearchAnalyticsOptions } from './gsc-client.js'
 export * from './constants.js'
 export * from './types.js'

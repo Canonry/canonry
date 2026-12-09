@@ -154,6 +154,15 @@ it('excludes future, malformed or inapplicable release highlights', () => {
   expect(availableReleaseNotes('7.118.0', { ...operator, showResourceLinks: false })).toEqual([])
 })
 
+it('offers live Google reports to administrators and keeps the CLI example on self-hosted dashboards', () => {
+  const build = '7.147.0'
+  expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)
+  const hosted = availableReleaseNotes(build, { ...operator, whatsNewOnly: true })[0]
+  expect(hosted?.version).toBe(build)
+  expect(hosted?.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('canonry google report')
+})
+
 it('tells every reader about the source mix and shows the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
   for (const build of ['7.146.0', '8.0.0-rc.1']) {
