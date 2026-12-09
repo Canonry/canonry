@@ -93,7 +93,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
       competitors: { managed: true, added: ['new.example'], removed: ['old.example'] },
       schedule: { managed: true, action: 'update' },
       notifications: { managed: true, kept: [{ id: notificationId, urlHost: '127.0.0.1', urlChanged: true, eventsBefore: ['run.completed'], eventsAfter: ['run.failed'] }] },
-      effects: ['mention-backfill', 'competitor-auto-alias-rescan', 'schedule-reload', 'gsc-property-update'],
+      effects: ['mention-backfill', 'competitor-auto-alias-rescan', 'schedule-reload'],
     })
     expect(JSON.stringify(body)).not.toContain('http://127.0.0.1/hook')
     expect(JSON.stringify(body)).not.toContain('preview-secret')

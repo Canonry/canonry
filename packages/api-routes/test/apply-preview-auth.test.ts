@@ -130,6 +130,62 @@ test('apply rejects malformed Search Console website IDs before retiring evidenc
   }
 })
 
+test('a failed SQLite commit keeps the Search Console property and its history together on retry', async () => {
+  const { apply, close, connection, db, evidence, owner, website, next } = googleApplyFixture()
+  try {
+    // Deferred constraints fail at COMMIT, after every statement in apply succeeds.
+    db.$client.exec(`
+      CREATE TABLE apply_commit_fault (project_id TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER fail_apply_commit AFTER UPDATE OF display_name ON projects
+      BEGIN INSERT INTO apply_commit_fault (project_id) VALUES ('missing'); END;
+    `)
+    const failed = await apply('', next)
+    expect(failed.statusCode, failed.body).toBe(500)
+    expect(failed.json().error.code).toBe('INTERNAL_ERROR')
+    expect(owner().displayName).toBe('owner')
+    expect(evidence()).toEqual(['owner', 'sibling', 'unrelated'])
+    expect(connection.propertyId).toBe(website)
+
+    db.$client.exec('DROP TRIGGER fail_apply_commit')
+    const retried = await apply('', next)
+    expect(retried.statusCode, retried.body).toBe(200)
+    expect(connection.propertyId).toBe(next)
+    expect(owner().displayName).toBe('Renamed')
+    expect(evidence()).toEqual(['unrelated'])
+  } finally {
+    await close()
+  }
+})
+
+test('apply preserves the old site on a config write failure and retires old-site resync data on retry', async () => {
+  let writable = false
+  const { apply, close, connection, db, evidence, now, owner, website, next } = googleApplyFixture((record, patch) => {
+    if (!writable) throw new Error('config write failed')
+    return Object.assign(record, patch)
+  })
+  try {
+    const failed = await apply('', next)
+    expect(failed.statusCode, failed.body).toBe(500)
+    expect(failed.json().error).toMatchObject({
+      code: 'INTERNAL_ERROR',
+      details: { reason: 'gsc-property-save-failed', projectApplied: true },
+    })
+    expect(owner().displayName).toBe('Renamed')
+    expect(connection.propertyId).toBe(website)
+    expect(evidence()).toEqual(['unrelated'])
+
+    db.insert(gscDailyTotals).values({ id: 'old-site-resync', projectId: 'sibling', date: '2026-11-02',
+      clicks: 9, impressions: 49, position: '2.5', createdAt: now }).run()
+    writable = true
+    const retried = await apply('', next)
+    expect(retried.statusCode, retried.body).toBe(200)
+    expect(connection.propertyId).toBe(next)
+    expect(evidence()).toEqual(['unrelated'])
+  } finally {
+    await close()
+  }
+})
+
 test('apply preview enforces project scoped read, named, foreign and create boundaries', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-auth-'))
   const db = createClient(path.join(tmpDir, 'test.db'))

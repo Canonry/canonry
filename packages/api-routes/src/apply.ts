@@ -1,4 +1,4 @@
-import { notFound, ProviderWorkflows } from '@canonry/canonry-contracts'
+import { internalError, ProviderWorkflows } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -9,7 +9,7 @@ import type { ProviderAdapterInfo } from './settings.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies, pruneProviderDispatchModes, pruneProviderModelsForProviders, validateProviderDispatchModes, validateProviderModels } from './provider-models.js'
 import { requireInstanceAdministrator, requireProjectCreation } from './auth.js'
 import { assertWebsiteSelection, retainedGscSitemap, type GoogleConnectionStore } from './google.js'
-import { changeSearchSite } from './search-site-change.js'
+import { retireSearchSiteEvidence } from './search-site-change.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
@@ -239,7 +239,14 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       ? undefined
       : requireSiteAuditDomains(siteAuditDomainOwner, config.spec.siteAuditDomains, 'siteAuditDomains')
 
-    // All validation done — wrap all writes in a single transaction
+    const gscStore = gscWebsite ? opts?.googleConnectionStore : undefined
+    const domain = config.spec.canonicalDomain
+    const gscConnection = gscStore?.getConnection(domain, 'gsc')
+    const gscChange = gscWebsite && gscConnection && gscConnection.propertyId !== gscWebsite
+      ? { previous: gscConnection.propertyId, propertyId: gscWebsite, sitemapUrl: retainedGscSitemap(gscConnection, gscWebsite) }
+      : null
+
+    // All validation done — wrap all SQLite writes in a single transaction.
     let projectId: string
     const lifecycle = { projectCreated: false, competitorAliasesChanged: false, competitorsAdded: false }
     let scheduleAction: 'upsert' | 'delete' | null = null
@@ -508,21 +515,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         })
       }
 
-      // Run the same site-change fence inside the apply transaction. Preview
-      // rolls back the evidence changes and never writes the credential store.
-      // Keep the config write last so a failed save rolls back the whole apply.
-      const store = opts?.googleConnectionStore
-      const domain = config.spec.canonicalDomain
-      const connection = gscWebsite && store?.getConnection(domain, 'gsc')
-      if (store && gscWebsite && connection && connection.propertyId !== gscWebsite) {
-        changeSearchSite(app.db, 'google', domain, connection.propertyId, gscWebsite, () => {
-          if (mode === 'preview') return
-          const saved = store.updateConnection(domain, 'gsc', {
-            propertyId: gscWebsite, sitemapUrl: retainedGscSitemap(connection, gscWebsite), updatedAt: now,
-          })
-          if (!saved) throw notFound('Google connection', 'gsc')
-        })
-      }
+      if (gscChange) retireSearchSiteEvidence(tx, 'google', domain, gscChange.previous, gscChange.propertyId)
 
       if (mode === 'preview') {
         const afterState = readProjectConfigState(tx, name, {
@@ -540,7 +533,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         else if (lifecycle.competitorAliasesChanged) effects.push('competitor-rescore')
         if (lifecycle.competitorsAdded) effects.push('competitor-auto-alias-rescan')
         if (scheduleAction) effects.push('schedule-reload')
-        if (gscWebsite) effects.push('gsc-property-update')
+        if (gscChange) effects.push('gsc-property-update')
         const preview = diffProjectConfigState(beforeState, afterState, { droppedAliases, effects })
         throw new ApplyPreviewRollback(preview)
       }
@@ -550,7 +543,25 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       throw error
     }
 
-    // Fire callbacks after transaction commits.
+    // Publish the website only after the evidence retirement commits. Neither
+    // SQLite nor config persistence yields to other requests within this handler.
+    let gscSaveError: ReturnType<typeof internalError> | undefined
+    if (gscStore && gscChange) {
+      const { propertyId, sitemapUrl } = gscChange
+      try {
+        if (!gscStore.updateConnection(domain, 'gsc', { propertyId, sitemapUrl, updatedAt: now })) {
+          throw new Error('The Google connection disappeared before saving the website.')
+        }
+      } catch (error) {
+        request.log.error({ err: error }, 'Failed to save the Search Console website after project apply')
+        gscSaveError = internalError(
+          'Project settings were applied, but Canonry could not save the Search Console website. Restore config writes and retry apply.',
+          { reason: 'gsc-property-save-failed', projectApplied: true },
+        )
+      }
+    }
+
+    // Notify listeners of the committed project changes even if saving the website failed.
     if (lifecycle.projectCreated) {
       notifyProjectCreated(projectId!, config.metadata.name)
     }
@@ -568,6 +579,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     if (lifecycle.competitorsAdded) {
       opts?.onCompetitorAutoAliasRescan?.(projectId!, config.metadata.name)
     }
+    if (gscSaveError) throw gscSaveError
 
     const project = app.db.select().from(projects).where(eq(projects.id, projectId!)).get()!
     return reply.status(200).send({
