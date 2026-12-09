@@ -10,6 +10,7 @@ vi.mock('recharts', () => {
 
 import { GscSection } from '../src/components/project/GscSection.js'
 import { createQueryClient } from '../src/queries/query-client.js'
+import { invalidateProjectQueryDomain } from '../src/queries/query-invalidation.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
 afterEach(cleanup)
@@ -50,7 +51,7 @@ function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'lis
     ] })
     if (path.endsWith('/google/gsc/report') && report) return report(new URL(url).searchParams)
     if (path.endsWith('/google/gsc/sitemaps')) throw new Error('the sitemap card reads the stored list, never the live one')
-    if (path.endsWith('/sitemaps')) return jsonResponse({
+    if (path.endsWith('/sitemaps')) return reply({
       site: { scannedAt: null, runId: null, sitemaps: [] },
       google: sitemapList === 'unread' ? null : {
         syncedAt: '2026-11-04T06:00:00.000Z',
@@ -74,10 +75,12 @@ function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'lis
   onTestFinished(restore)
   client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retry: false } })
   onTestFinished(() => client.clear())
-  const mounted = render(<QueryClientProvider client={client}><GscSection projectName="sample" refreshNonce={0} /></QueryClientProvider>)
-  return { client, requests, ...mounted, switchProject: (name: string) => mounted.rerender(
-    <QueryClientProvider client={client}><GscSection projectName={name} refreshNonce={0} /></QueryClientProvider>,
-  ) }
+  const section = (name: string, refreshNonce = 0) => (
+    <QueryClientProvider client={client}><GscSection projectName={name} refreshNonce={refreshNonce} /></QueryClientProvider>
+  )
+  const mounted = render(section('sample'))
+  return { client, requests, ...mounted, switchProject: (name: string) => mounted.rerender(section(name)),
+    refreshStoredData: (nonce: number) => mounted.rerender(section('sample', nonce)) }
 }
 
 test('connected mount reads the stored sitemap list, never Google live', async () => {
@@ -115,8 +118,19 @@ test('opening setup loads properties once and reopening uses the minute cache', 
 })
 
 test('a missing website requires an explicit choice before replacing saved history', async () => {
-  mountSection({ propertyId: 'sc-domain:previous.example' })
+  const replacementSitemaps = Promise.withResolvers<void>()
+  let siteChanged = false
+  onTestFinished(() => { replacementSitemaps.resolve() })
+  mountSection({
+    propertyId: 'sc-domain:previous.example', client: createQueryClient(),
+    respond: async (path, response) => {
+      if (!siteChanged || !path.endsWith('/sitemaps')) return response
+      await replacementSitemaps.promise
+      return jsonResponse({ site: { scannedAt: null, runId: null, sitemaps: [] }, google: null, bing: null })
+    },
+  })
   await screen.findByRole('heading', { name: 'Search performance' })
+  expect(await screen.findByTitle('https://sample.example.com/sitemap.xml')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
   const picker = screen.getByRole('combobox', { name: 'Property URL' })
   await within(picker).findByRole('option', { name: /sc-domain:example.com/ })
@@ -125,9 +139,14 @@ test('a missing website requires an explicit choice before replacing saved histo
   fireEvent.change(picker, { target: { value: 'sc-domain:example.com' } })
   expect(save.disabled).toBe(false)
   expect(screen.getByText('previous site query')).toBeTruthy()
+  siteChanged = true
   fireEvent.click(save)
   await screen.findByText('No performance rows match the current filters yet.')
   expect(screen.queryByText('previous site query')).toBeNull()
+  expect(screen.queryByTitle('https://sample.example.com/sitemap.xml')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Resubmit all' })).toBeNull()
+  await act(async () => { replacementSitemaps.resolve() })
+  await screen.findByText(/Google's sitemap list arrives with the next Google sync/)
 })
 
 test('a failed website refresh cannot submit a previously selected site', async () => {
@@ -304,6 +323,77 @@ test('offline report attempts fail in place and do not spend when the project ha
     await client.resumePausedMutations()
   })
   expect(report).toHaveBeenCalledTimes(1)
+})
+
+test('a stored refresh preserves the live report until a grant changes or disconnects', async () => {
+  const pending = Promise.withResolvers<void>()
+  onTestFinished(() => { pending.resolve() })
+  const connectionState: { updatedAt: string; grantId?: string; result: 'connected' | 'failed' | 'disconnected' } = {
+    updatedAt: '2026-10-01T00:00:00.000Z', result: 'connected',
+  }
+  const report = vi.fn((query: URLSearchParams) => jsonResponse({
+    ...Object.fromEntries(query), siteUrl: query.get('siteUrl') ?? 'sc-domain:example.com', limit: 25, offset: 0, nextOffset: null,
+    rows: [{ key: 'https://www.youtube.com/watch?v=grant-example', clicks: 73, impressions: 1000, ctr: 0.073, position: null }],
+    dashboard: { totals: { clicks: 73, impressions: 1000, ctr: 0.073, position: null }, daily: [], overall: null, clickShare: null, impressionShare: null },
+  }))
+  const { client, requests, refreshStoredData } = mountSection({
+    report,
+    respond: async (path, response) => {
+      if (!path.endsWith('/google/connections')) return response
+      if (connectionState.result === 'failed') return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Temporary connection read failure' } }, 502)
+      if (connectionState.result === 'disconnected') return jsonResponse([])
+      const [connection] = await response.json()
+      const { updatedAt, grantId } = connectionState
+      if (updatedAt !== '2026-10-01T00:00:00.000Z') await pending.promise
+      return jsonResponse([{ ...connection, updatedAt, grantId }])
+    },
+  })
+  fireEvent.click(await screen.findByRole('tab', { name: 'AI performance' }))
+  await screen.findByRole('option', { name: 'YouTube · @sample' })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Report property' }), { target: { value: profile } })
+  await screen.findByRole('link', { name: 'https://www.youtube.com/watch?v=grant-example' })
+  fireEvent.click(screen.getByRole('button', { name: '7d' }))
+  await screen.findByRole('link', { name: 'https://www.youtube.com/watch?v=grant-example' })
+  fireEvent.click(screen.getByRole('tab', { name: 'Total' }))
+  const liveRequestCount = report.mock.calls.length
+  const assertSelectedReport = () => {
+    expect(screen.getByRole('tab', { name: 'AI performance', selected: true })).toBeTruthy()
+    expect((screen.getByRole('combobox', { name: 'Report property' }) as HTMLSelectElement).value).toBe(profile)
+    expect(screen.getByRole('button', { name: '7d', pressed: true })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Total', selected: true })).toBeTruthy()
+    expect(within(screen.getByRole('table', { name: 'Live Search Console report' })).getByText('73')).toBeTruthy()
+  }
+
+  connectionState.updatedAt = '2026-10-02T00:00:00.000Z'
+  await invalidateProjectQueryDomain(client, 'google')
+  refreshStoredData(1)
+  await waitFor(() => expect(requests.filter(path => path.endsWith('/google/connections'))).toHaveLength(2))
+  assertSelectedReport()
+  await act(async () => { pending.resolve() })
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  assertSelectedReport()
+  expect(report).toHaveBeenCalledTimes(liveRequestCount)
+
+  connectionState.result = 'failed'
+  await invalidateProjectQueryDomain(client, 'google')
+  refreshStoredData(2)
+  await waitFor(() => expect(requests.filter(path => path.endsWith('/google/connections'))).toHaveLength(3))
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  assertSelectedReport()
+
+  connectionState.result = 'connected'
+  connectionState.grantId = '917b2797-9901-46a8-a8c6-db9731104b51'
+  refreshStoredData(3)
+  await screen.findByRole('tab', { name: 'Overview', selected: true })
+  expect(screen.queryByRole('table', { name: 'Live Search Console report' })).toBeNull()
+  expect(report).toHaveBeenCalledTimes(liveRequestCount)
+
+  fireEvent.click(screen.getByRole('tab', { name: 'AI performance' }))
+  await screen.findByRole('table', { name: 'Live Search Console report' })
+  connectionState.result = 'disconnected'
+  refreshStoredData(4)
+  await screen.findByRole('heading', { name: 'Domain authorization' })
+  expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
 })
 
 test('preset windows track Pacific midnight on open and refresh while custom dates stay fixed', async () => {

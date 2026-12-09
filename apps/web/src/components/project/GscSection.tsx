@@ -404,6 +404,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   const gscConn = connections.find((c) => c.connectionType === 'gsc')
+  const canUseLiveReport = Boolean(gscConn && isAdmin && !publicDemo && !isEmbed())
   const canSaveProperty = !propertiesLoading && !savingProperty && Boolean(selectedProperty)
     && properties.some(site => site.siteUrl === selectedProperty)
   const canSubmitSitemaps = (gscConn?.scopes ?? []).includes('https://www.googleapis.com/auth/webmasters')
@@ -751,22 +752,27 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
     }
   }
 
-  async function loadSection() {
-    setLoading(true)
+  async function loadSection(refreshConnection = false) {
     setError(null)
     try {
       const [settings, conns] = await Promise.all([
         publicDemo || !isAdmin ? Promise.resolve(null) : fetchSettings().catch(() => null),
         queryClient.fetchQuery({
           ...getApiV1ProjectsByNameGoogleConnectionsOptions({ client: heyClient, path: { name: projectName } }),
-          staleTime: GSC_STALE_MS,
-        }).catch(() => [] as ApiGoogleConnection[]),
+          staleTime: refreshConnection ? 0 : GSC_STALE_MS,
+        }).catch((error: unknown) => {
+          const { code } = extractApiErrorInfo(error)
+          // A failed background read cannot establish that the grant changed.
+          if (refreshConnection && code !== 'AUTH_REQUIRED' && code !== 'FORBIDDEN' && code !== 'NOT_FOUND') return undefined
+          return []
+        }),
       ])
       setGoogleConfigured(Boolean(settings?.google?.configured))
-      setConnections(conns)
-
-      const currentConn = conns.find((c) => c.connectionType === 'gsc')
-      setSelectedProperty(currentConn?.propertyId ?? '')
+      const currentConn = (conns ?? connections).find((c) => c.connectionType === 'gsc')
+      if (conns) {
+        setConnections(conns)
+        setSelectedProperty(currentConn?.propertyId ?? '')
+      }
       await Promise.all([
         !publicDemo && currentConn && !currentConn.propertyId ? loadProperties(currentConn) : Promise.resolve(),
         !publicDemo && currentConn ? loadSavedSyncStatus() : Promise.resolve(),
@@ -794,8 +800,9 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   // a refresh asks it again.
   const coverageRefreshNonce = useRef(refreshNonce)
   useEffect(() => {
-    void loadSection()
-    if (coverageRefreshNonce.current !== refreshNonce) {
+    const refreshing = coverageRefreshNonce.current !== refreshNonce
+    void loadSection(refreshing)
+    if (refreshing) {
       coverageRefreshNonce.current = refreshNonce
       void coverageTrend.refetch()
     }
@@ -881,15 +888,14 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   function resetSite() {
-    // The server clears every project sharing this domain. Invalidation alone
-    // lets a late fetchQuery repopulate the cache, including the connection
-    // itself. The write interceptor already refreshes this project's active reads.
+    // Clear stored data for every project sharing this domain. Reset active
+    // reads too, so a sitemap refetch cannot display its old rows for the new site.
     const projects = queryClient.getQueryData(getApiV1ProjectsOptions({ client: heyClient }).queryKey)
     void queryClient.resetQueries({ predicate: query => {
       const key = query.queryKey[0] as { _id?: string; path?: { name?: string }; query?: { surface?: string } } | undefined
       const name = key?.path?.name
       const id = key?._id
-      if (!name || !id || (name === projectName && query.isActive())) return false
+      if (!name || !id) return false
       if (!(id.startsWith(PROJECT_QUERY_DOMAINS.gsc) || id === `${PROJECT_QUERY_DOMAINS.google}Connections`
         || id === `${PROJECT_QUERY_DOMAINS.google}Properties` || id === PROJECT_QUERY_DOMAINS.sitemaps
         || (id === PROJECT_QUERY_DOMAINS.trends && key.query?.surface === 'index-coverage'))) return false
@@ -1107,8 +1113,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
 
           {(gscConn || hasHistoricalData) && (
            <GscLiveReport
-             key={JSON.stringify([projectName, gscConn?.id, gscConn?.propertyId, gscConn?.updatedAt])}
-             enabled={Boolean(gscConn && isAdmin && !publicDemo && !isEmbed())}
+             key={JSON.stringify([projectName, canUseLiveReport, gscConn?.id, gscConn?.propertyId, gscConn?.grantId, gscConn?.createdAt])}
+             enabled={canUseLiveReport}
              projectName={projectName}
              website={gscConn?.propertyId && !isGscPlatformProperty(gscConn.propertyId) ? gscConn.propertyId : undefined}
            >

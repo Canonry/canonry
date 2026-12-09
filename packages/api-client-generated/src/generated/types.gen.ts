@@ -8841,6 +8841,10 @@ export type GoogleConnectionDto = {
     connectionType: 'gsc' | 'ga4' | 'gbp';
     propertyId?: string | null;
     sitemapUrl?: string | null;
+    /**
+     * Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.
+     */
+    grantId?: string;
     scopes: Array<string>;
     createdAt: string;
     updatedAt: string;

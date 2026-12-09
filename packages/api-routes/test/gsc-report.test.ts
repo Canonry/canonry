@@ -1,7 +1,7 @@
 import Fastify from 'fastify'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { apiKeys, createClient, migrate, projects, users } from '@canonry/canonry-db'
-import { formatPercent, gscReportDtoSchema } from '@canonry/canonry-contracts'
+import { formatPercent, googleConnectionDtoSchema, gscReportDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes, createUserSession, USER_SESSION_COOKIE_NAME } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import type { GoogleConnectionRecord } from '../src/google.js'
@@ -197,6 +197,7 @@ describe('live Google Search Console reports', () => {
 
   it.each(['reconnect', 'parallel refresh'])('keeps the winning Google credentials after a %s', async event => {
     const before = { ...connection }
+    const grantId = '46804183-3624-4c3e-ace8-b985772db34a'
     const started = Promise.withResolvers<void>()
     const refreshed = Promise.withResolvers<Response>()
     const google = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => {
@@ -205,6 +206,7 @@ describe('live Google Search Console reports', () => {
     }).mockResolvedValueOnce(Response.json({ access_token: 'new-access', expires_in: 3600 }))
       .mockImplementation(async () => Response.json({}))
     try {
+      connection.grantId = grantId
       connection.tokenExpiresAt = '2020-01-01T00:00:00Z'
       const pending = report({}).then(response => response)
       await started.promise
@@ -233,6 +235,16 @@ describe('live Google Search Console reports', () => {
       }
       expect(connection.accessToken).toBe('new-access')
       for (const [, init] of google.mock.calls.slice(2)) expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer new-access')
+      const connections = await app.inject({ method: 'GET', url: '/api/v1/projects/owner/google/connections', headers: root })
+      expect(connections.statusCode, connections.body).toBe(200)
+      const [saved] = connections.json()
+      const dto = googleConnectionDtoSchema.parse(saved)
+      expect(dto.propertyId).toBe(website)
+      expect(dto.grantId).toBe(connection.grantId)
+      if (event === 'reconnect') expect(dto.grantId).not.toBe(grantId)
+      else expect(dto.grantId).toBe(grantId)
+      expect(saved).not.toHaveProperty('accessToken')
+      expect(saved).not.toHaveProperty('refreshToken')
     } finally {
       connection = before
     }

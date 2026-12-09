@@ -693,8 +693,10 @@ Selecting AI performance in `GscLiveReport` requests the dashboard and platform 
 Use the server's ungrouped totals and matched AI shares, never sums of page rows.
 Dates and Total reuse the dashboard. Each additional property comparison needs
 an explicit click. The Overview tab makes no live requests on mount. Platform
-properties belong in this report and never in the website sync picker. Changing
-the project, connection, or report inputs discards prior live results. Keep these
+properties belong in this report and never in the website sync picker. Stored
+refreshes and token rotation keep the open report. Changing the project, website,
+OAuth grant, access, or report inputs discards prior live results. A website
+change clears stored sitemap rows even while their replacement read is pending. Keep these
 property-wide figures separate from synced performance and portfolio measurements.
 
 **Every web call into the canonry API MUST flow through the generated

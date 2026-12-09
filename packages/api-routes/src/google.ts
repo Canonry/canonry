@@ -279,6 +279,7 @@ function googleConnectionDto(connection: GoogleConnectionRecord) {
     connectionType: connection.connectionType,
     propertyId: connection.propertyId ?? null,
     sitemapUrl: connection.sitemapUrl ?? null,
+    grantId: connection.grantId,
     scopes: connection.scopes ?? [],
     createdAt: connection.createdAt,
     updatedAt: connection.updatedAt,

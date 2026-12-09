@@ -12,6 +12,7 @@ export const googleConnectionDtoSchema = z.object({
   connectionType: googleConnectionTypeSchema,
   propertyId: z.string().nullable().optional(),
   sitemapUrl: z.string().nullable().optional(),
+  grantId: z.uuid().optional().describe('Non-secret identifier that changes when Google is reauthorized. Older connections may omit it.'),
   scopes: z.array(z.string()).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),
