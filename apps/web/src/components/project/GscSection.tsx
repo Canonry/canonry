@@ -405,7 +405,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   }
 
   const gscConn = connections.find((c) => c.connectionType === 'gsc')
-  const canUseLiveReport = Boolean(gscConn && isAdmin && !publicDemo && !isEmbed())
+  const canUseLiveReport = Boolean(gscConn && !isEmbed() && (publicDemo || isAdmin))
   const canSaveProperty = !propertiesLoading && !savingProperty && Boolean(selectedProperty)
     && properties.some(site => site.siteUrl === selectedProperty)
   const canSubmitSitemaps = (gscConn?.scopes ?? []).includes('https://www.googleapis.com/auth/webmasters')

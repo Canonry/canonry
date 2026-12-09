@@ -7,7 +7,7 @@ import {
   gscReportValidationError, isGscPlatformProperty, isoDateDaysBeforeInTimeZone, shiftIsoCalendarDate,
   type GscReportDimension, type GscReportDto, type GscReportParams, type GscReportType,
 } from '@canonry/canonry-contracts'
-import { fetchGoogleProperties, fetchGscReport } from '../../api.js'
+import { fetchGoogleProperties, fetchGscReport, isPublicDemo } from '../../api.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { MultiAxisTrendChart, formatChartDateLabel, formatChartDateTick } from '../shared/ChartPrimitives.js'
@@ -164,7 +164,9 @@ export function GscLiveReport({ projectName, website, enabled, children }: {
             {custom && <CustomPeriod filters={filters} apply={range => { setPeriod('custom'); load(range) }} />}
             <div className="mt-2 flex flex-wrap items-center gap-1 text-label-13 text-secondary">
               {trendSpanLabel({ date: filters.startDate }, { date: filters.endDate })}
-              <InfoTooltip text="Finalized Google data in Pacific time. Presets end three days ago. AI Overviews and AI Mode are combined in Web. Google omits queries and position for AI. Platform history starts at verification." />
+              <InfoTooltip text={isPublicDemo()
+                ? 'Fictional sample data. Presets end three days ago. AI Overviews and AI Mode are combined in Web. AI reports omit queries and position.'
+                : 'Finalized Google data in Pacific time. Presets end three days ago. AI Overviews and AI Mode are combined in Web. Google omits queries and position for AI. Platform history starts at verification.'} />
             </div>
             {platforms.isError && <p role="alert" className="mt-3 text-copy-14 text-secondary">
               Could not load platform properties. <button className="text-link hover:underline" onClick={() => platforms.mutate()}>Retry platforms</button>
@@ -327,7 +329,7 @@ function Breakdown({ project, website, filters, properties, initial, dimension, 
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table role="table" aria-label="Live Search Console report" className="data-table gsc-report-table tabular-nums">
+                <table role="table" aria-label={isPublicDemo() ? 'Sample Search Console report' : 'Live Search Console report'} className="data-table gsc-report-table tabular-nums">
                   <thead role="rowgroup"><tr role="row">
                     <th role="columnheader" scope="col">{HEADINGS[dimension]}</th>
                     <th role="columnheader" scope="col" className="text-right">Clicks</th>

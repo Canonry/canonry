@@ -6,11 +6,12 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import rateLimit from '@fastify/rate-limit'
 import { apiRoutes, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
-import { percentOf, type AeroPreviewResponse } from '@canonry/canonry-contracts'
+import { notFound, percentOf, type AeroPreviewResponse } from '@canonry/canonry-contracts'
 import { apiKeys, bingKeywordStats, bingUrlInspections, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { PACKAGE_VERSION } from '../package-version.js'
 import { isDemoApiReadAllowed } from './access.js'
 import { DEFAULT_DEMO_TRUSTED_PROXIES } from './trust-proxy.js'
+import { demoGscProperties, demoGscReport } from './gsc-report.js'
 
 const DEMO_VIEWER = { id: 'public-demo-viewer', name: 'Public demo', scopes: ['read'], projectId: null }
 const DEMO_CLIENT_CONFIG = {
@@ -200,6 +201,15 @@ export async function createDemoHttpServer(options: {
       request.apiKey = { ...DEMO_VIEWER }
       request.principal = { kind: 'api-key', ...DEMO_VIEWER, viaCookie: false }
       reply.header('Cache-Control', 'no-store')
+      // These ordinary GETs contact Google. The demo resolves only its own
+      // fictional project/property catalog and immutable dated observations.
+      if (route === '/api/v1/projects/:name/google/properties' || route === '/api/v1/projects/:name/google/gsc/report') {
+        const name = (request.params as { name: string }).name
+        const project = db.select().from(projects).where(eq(projects.name, name)).get()
+        if (!project) throw notFound('Project', name)
+        const sample = { name: project.name, domain: project.canonicalDomain }
+        return reply.send(route.endsWith('/properties') ? demoGscProperties(sample) : demoGscReport(sample, request.query, now))
+      }
       // The ordinary Bing performance GET calls Bing live. In this demo the
       // same read contract is served exclusively from seeded stored rows.
       if (route === '/api/v1/projects/:name/bing/coverage') {

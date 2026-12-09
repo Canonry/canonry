@@ -79,7 +79,8 @@ const PATH_PARAMETERS: Record<string, RecordKind | 'project'> = {
 
 /** Routes whose handlers refuse to run without these query parameters. */
 const REQUIRED_QUERIES: Record<string, (lookup: Lookup) => Promise<Record<string, string>>> = {
-  ...Object.fromEntries(['overview', 'trends', 'keyword-metrics', 'domain-intelligence', 'ranked-keywords', 'market-rankings', 'market-rankings/summary'].map(path => [`/api/v1/projects/:name/seo/${path}`, async ({ record }: Lookup) => ({ profileId: await record('seoProfile') })])),
+  ...Object.fromEntries(['overview', 'trends', 'keyword-metrics', 'domain-intelligence', 'ranked-keywords', 'competitors', 'keyword-gaps', 'market-rankings', 'market-rankings/summary'].map(path => [`/api/v1/projects/:name/seo/${path}`, async ({ record }: Lookup) => ({ profileId: await record('seoProfile') })])),
+  '/api/v1/projects/:name/google/gsc/report': async () => ({ startDate: '2026-12-01', endDate: '2026-12-06', view: 'dashboard' }),
   '/api/v1/projects/:name/measurement-overview': async () => ({ scope: 'all' }),
   '/api/v1/projects/:name/measurement-property-competitors': async ({ record }) => ({ targetKey: await record('measurementProperty') }),
   '/api/v1/projects/:name/measurement-property-evidence': async ({ record }) => ({ targetKey: await record('measurementProperty') }),

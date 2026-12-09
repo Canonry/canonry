@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createDemoServer } from '../src/demo-server.js'
-import { runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema } from '@canonry/canonry-contracts'
+import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema } from '@canonry/canonry-contracts'
 
 const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-integration-'))
 let app: Awaited<ReturnType<typeof createDemoServer>>
@@ -11,11 +11,77 @@ const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Demo 
 beforeAll(async () => {
   mkdirSync(join(dir, 'assets'))
   writeFileSync(join(dir, 'index.html'), '<!doctype html><html><head></head><body><div id="root"></div></body></html>')
-  app = await createDemoServer({ assetsDir: dir })
+  app = await createDemoServer({ assetsDir: dir, now: new Date('2026-12-09T18:00:00.000Z') })
 }, 20000)
 afterAll(async () => { await app?.close(); network.mockRestore(); rmSync(dir, { recursive: true, force: true }) })
 
 describe('populated demo integration', () => {
+  it.each(['summit-roofing', 'harbor-resorts'])('keeps %s Google report scope, dates and totals independent of its page without live calls', async name => {
+    const base = `/api/v1/projects/${name}/google`
+    const properties = await app.inject(`${base}/properties`)
+    expect(properties.statusCode, properties.body).toBe(200)
+    const { sites } = gscSiteListResponseDtoSchema.parse(properties.json())
+    expect(sites[0]!.siteUrl).toBe(`sc-domain:${name}.example`)
+    const platform = sites.find(site => site.platformProperty?.platform === 'youtube')!
+    expect(platform.siteUrl).toContain(`${name}-demo`)
+    const report = async (extra: Record<string, string> = {}) => {
+      const query = new URLSearchParams({ startDate: '2026-12-01', endDate: '2026-12-06', view: 'dashboard', dimension: 'page', limit: '3', ...extra })
+      const response = await app.inject(`${base}/gsc/report?${query}`)
+      expect(response.statusCode, response.body).toBe(200)
+      return gscReportDtoSchema.parse(response.json())
+    }
+    const [website, secondPage, youtube, overall] = await Promise.all([
+      report(), report({ offset: '3' }), report({ siteUrl: platform.siteUrl }), report({ scope: 'overall', dimension: 'query' }),
+    ])
+    expect(website.siteUrl).toBe(`sc-domain:${name}.example`)
+    expect(website.rows.every(row => row.key!.startsWith(`https://${name}.example/`) && row.position === null)).toBe(true)
+    expect(website.nextOffset).toBe(3)
+    expect(secondPage.rows.some(row => website.rows.some(first => first.key === row.key))).toBe(false)
+    expect(secondPage.dashboard).toEqual(website.dashboard)
+    const dashboard = website.dashboard!
+    expect(dashboard.daily).toHaveLength(6)
+    expect(dashboard.daily.map(row => row.date)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'])
+    expect(dashboard.totals!.clicks).toBe(dashboard.daily.reduce((sum, row) => sum + row.clicks, 0))
+    expect(dashboard.totals!.impressions).toBe(dashboard.daily.reduce((sum, row) => sum + row.impressions, 0))
+    expect(dashboard.totals!.clicks).toBeGreaterThan(website.rows.reduce((sum, row) => sum + row.clicks, 0))
+    expect(dashboard.totals!.ctr).toBeCloseTo(dashboard.totals!.clicks / dashboard.totals!.impressions, 5)
+    expect(dashboard.clickShare).toBeCloseTo(dashboard.totals!.clicks / overall.dashboard!.totals!.clicks, 5)
+    expect(dashboard.impressionShare).toBeCloseTo(dashboard.totals!.impressions / overall.dashboard!.totals!.impressions, 5)
+    expect(overall.rows.every(row => row.position !== null)).toBe(true)
+    expect(youtube.siteUrl).toBe(platform.siteUrl)
+    expect(youtube.rows.every(row => row.key!.startsWith(`https://youtube.example/${name}-demo/`))).toBe(true)
+    expect(youtube.dashboard!.totals!.clicks).toBeLessThan(dashboard.totals!.clicks)
+    const day = await report({ startDate: '2026-12-06', dimension: 'date' })
+    const { date: _date, ...lastDay } = dashboard.daily[5]!
+    expect(day.dashboard!.totals).toEqual(lastDay)
+    expect(day.rows).toHaveLength(1)
+    expect(day.nextOffset).toBeNull()
+    const empty = await report({ startDate: '2026-12-07', endDate: '2026-12-09' })
+    expect(empty).toMatchObject({ rows: [], nextOffset: null, dashboard: { totals: null, daily: [], overall: null, clickShare: null, impressionShare: null } })
+    expect(network).not.toHaveBeenCalled()
+  })
+  it('refuses unsupported AI evidence and another project’s platform while keeping valid Google reads available', async () => {
+    const base = '/api/v1/projects/summit-roofing/google/gsc/report'
+    const params = new URLSearchParams({ startDate: '2026-12-01', endDate: '2026-12-06', dimension: 'query' })
+    const aiQueries = await app.inject(`${base}?${params}`)
+    expect(aiQueries.statusCode).toBe(400)
+    expect(aiQueries.json().error.code).toBe('VALIDATION_ERROR')
+    params.set('scope', 'overall')
+    expect((await app.inject(`${base}?${params}`)).statusCode).toBe(200)
+    params.set('siteUrl', 'sc-creator-profile:youtube.example/harbor-resorts-demo')
+    const otherProject = await app.inject(`${base}?${params}`)
+    expect(otherProject.statusCode).toBe(400)
+    expect(otherProject.json().error.code).toBe('VALIDATION_ERROR')
+    params.set('siteUrl', 'sc-creator-profile:youtube.example/summit-roofing-demo')
+    expect((await app.inject(`${base}?${params}`)).statusCode).toBe(200)
+    const mutation = await app.inject({ method: 'POST', url: `${base}?${params}` })
+    expect(mutation.statusCode).toBe(403)
+    expect(mutation.json().error.code).toBe('DEMO_READ_ONLY')
+    const missing = await app.inject(`/api/v1/projects/not-a-demo/google/gsc/report?${params}`)
+    expect(missing.statusCode).toBe(404)
+    expect(missing.json().error.code).toBe('NOT_FOUND')
+    expect(network).not.toHaveBeenCalled()
+  })
   it.each(['summit-roofing', 'harbor-resorts'])('serves saved SEO evidence for %s while keeping refreshes closed', async name => {
     const read = async (path: string) => {
       const response = await app.inject(`/api/v1/projects/${name}/seo/${path}`)
@@ -30,13 +96,36 @@ describe('populated demo integration', () => {
     expect(profiles).toHaveLength(advanced ? 20 : 1)
     expect(profiles[0]!.scope.kind).toBe('project')
     const overview = seoOverviewSchema.parse(await read('overview?profileId=all-site'))
-    expect(overview).toMatchObject({ keywordMetricsCount: advanced ? 12 : 8, rankedKeywordCount: advanced ? 12 : 8, domainIntelligenceCount: 1, summary: { organicKeywords: advanced ? 3240 : 486, inTop10: advanced ? 1222 : 176, estimatedOrganicTraffic: advanced ? 18400 : 2750 } })
+    expect(overview).toMatchObject({ keywordMetricsCount: advanced ? 12 : 8, rankedKeywordCount: advanced ? 12 : 8, domainIntelligenceCount: 1, competitorCount: 2, keywordGapCount: advanced ? 28 : 20, summary: { organicKeywords: advanced ? 3240 : 486, inTop10: advanced ? 1222 : 176, estimatedOrganicTraffic: advanced ? 18400 : 2750 } })
     const run = seoRunDetailSchema.parse(await read(`runs/${overview.evidenceRunId}`))
-    expect(run).toMatchObject({ status: 'completed', taskCount: 3, completedTasks: 3, failedTasks: 0, profileId: 'all-site' })
+    expect(run).toMatchObject({ status: 'completed', failedTasks: 0, profileId: 'all-site' })
     const ranked = seoRankedKeywordListSchema.parse(await read(`ranked-keywords?profileId=all-site&runId=${run.id}&limit=2&offset=1`))
     expect(ranked).toMatchObject({ total: advanced ? 12 : 8, offset: 1, limit: 2 })
     expect(ranked.items.map(item => item.rankOrganic)).toEqual([3, 4])
     expect(ranked.items.every(item => new URL(item.url!).hostname === `${name}.example`)).toBe(true)
+    const expectedCompetitors = advanced ? ['coastal-stays.example', 'seaside-collection.example'] : ['everlast-roofing.example', 'roofcraft.example']
+    const competitors = seoCompetitorListSchema.parse(await read(`competitors?profileId=all-site&runId=${run.id}`))
+    expect(competitors.items.map(item => item.domain).sort()).toEqual(expectedCompetitors)
+    expect(competitors.items.every(item => item.target.value === `${name}.example`)).toBe(true)
+    expect(run.tasks.flatMap(task => task.comparison ? [`${task.comparison.competitor.value}:${task.comparison.mode}`] : []).sort()).toEqual(expectedCompetitors.flatMap(domain => [`${domain}:missing`, `${domain}:shared`]))
+    const gaps = seoKeywordGapListSchema.parse(await read(`keyword-gaps?profileId=all-site&runId=${run.id}&limit=100`))
+    expect([...new Set(gaps.items.map(item => item.kind))].sort()).toEqual(['missing', 'outranked', 'shared'])
+    const allRanked = seoRankedKeywordListSchema.parse(await read(`ranked-keywords?profileId=all-site&runId=${run.id}&limit=100`))
+    for (const gap of gaps.items) {
+      expect(gap.target.value).toBe(`${name}.example`)
+      expect(expectedCompetitors).toContain(gap.competitor.value)
+      expect(new URL(gap.competitorUrl!).hostname).toBe(gap.competitor.value)
+      expect(gap.provenance.collectedAt).toBe(run.finishedAt)
+      if (gap.kind === 'missing') {
+        expect([gap.targetRankOrganic, gap.targetUrl, gap.rankGap]).toEqual([null, null, null])
+        expect(allRanked.items.some(item => item.keyword === gap.keyword)).toBe(false)
+      } else {
+        const target = allRanked.items.find(item => item.keyword === gap.keyword)!
+        expect([gap.targetRankOrganic, gap.targetUrl]).toEqual([target.rankOrganic, target.url])
+        expect(gap.rankGap).toBe(target.rankOrganic! - gap.competitorRankOrganic)
+        expect(gap.kind).toBe(gap.rankGap! > 0 ? 'outranked' : 'shared')
+      }
+    }
     if (advanced) {
       // 3 markets x 4 non-brand queries; each market's last query is outside the checked results.
       expect(seoOverviewSchema.parse(await read('overview?profileId=market-rankings')).marketRankingCount).toBe(12)
@@ -55,9 +144,12 @@ describe('populated demo integration', () => {
       const scoped = seoOverviewSchema.parse(await read(`overview?profileId=${profile.id}`))
       expect(scoped.summary).toBeNull()
       expect(scoped.rankedKeywordCount).toBe(0)
+      expect([scoped.competitorCount, scoped.keywordGapCount]).toEqual([0, 0])
       expect(scoped.keywordMetricsCount).toBe(profile.scope.kind === 'property' ? 1 : 4)
       const demand = seoKeywordMetricsListSchema.parse(await read(`keyword-metrics?profileId=${profile.id}`))
       expect(demand.items.map(item => item.keyword)).toEqual(profile.keywords)
+      expect(seoCompetitorListSchema.parse(await read(`competitors?profileId=${profile.id}`)).items).toEqual([])
+      expect(seoKeywordGapListSchema.parse(await read(`keyword-gaps?profileId=${profile.id}`)).items).toEqual([])
     }
     for (const [method, path, payload] of [
       ['PUT', 'profiles/all-site', {}], ['POST', 'refresh-intents', { profileId: 'all-site' }],

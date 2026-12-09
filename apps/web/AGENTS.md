@@ -698,6 +698,8 @@ refreshes and token rotation keep the open report. Changing the project, website
 OAuth grant, access, or report inputs discards prior live results. A website
 change clears stored sitemap rows even while their replacement read is pending. Keep these
 property-wide figures separate from synced performance and portfolio measurements.
+The public demo exposes the same report controls through synthetic report and
+property handlers; it never invokes Google's live reads or grants write access.
 
 **Every web call into the canonry API MUST flow through the generated
 `@canonry/canonry-api-client` SDK.** Raw `fetch()` and `XMLHttpRequest` are

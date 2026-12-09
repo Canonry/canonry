@@ -84,6 +84,9 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/google-ads/snapshots/:snapshotId',
   '/api/v1/projects/:name/google-ads/status',
   '/api/v1/projects/:name/google/connections',
+  // Demo overrides return fictional properties/reports before the live Google handlers.
+  '/api/v1/projects/:name/google/properties',
+  '/api/v1/projects/:name/google/gsc/report',
   '/api/v1/projects/:name/google/gsc/coverage',
   '/api/v1/projects/:name/google/gsc/coverage/history',
   '/api/v1/projects/:name/google/gsc/deindexed',
@@ -145,6 +148,8 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/seo/keyword-metrics',
   '/api/v1/projects/:name/seo/domain-intelligence',
   '/api/v1/projects/:name/seo/ranked-keywords',
+  '/api/v1/projects/:name/seo/competitors',
+  '/api/v1/projects/:name/seo/keyword-gaps',
   '/api/v1/projects/:name/seo/market-rankings',
   '/api/v1/projects/:name/seo/market-rankings/summary',
   '/api/v1/projects/:name/seo/runs',
