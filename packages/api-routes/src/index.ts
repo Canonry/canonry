@@ -784,12 +784,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onCompetitorAutoAliasRescan: opts.onCompetitorAutoAliasRescan,
       providerAdapters: opts.providerAdapters,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
-      onGoogleConnectionPropertyUpdated: (domain, connectionType, propertyId) => {
-        opts.googleConnectionStore?.updateConnection(domain, connectionType, {
-          propertyId,
-          updatedAt: new Date().toISOString(),
-        })
-      },
+      googleConnectionStore: opts.googleConnectionStore,
     } satisfies ApplyRoutesOptions)
     await api.register(historyRoutes)
     await api.register(analyticsRoutes)

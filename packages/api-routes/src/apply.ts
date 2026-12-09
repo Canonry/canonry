@@ -1,4 +1,4 @@
-import { ProviderWorkflows } from '@canonry/canonry-contracts'
+import { notFound, ProviderWorkflows } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -7,7 +7,9 @@ import { competitorAliasProjectIdentity, DEFAULT_COMPETITOR_AUTO_ALIAS_MODE, dif
 import { competitorSetChangeAuditFields, competitorAliasAuditFields, competitorIdentityChanged, competitorNames, competitorWritesFromEntries, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies, pruneProviderDispatchModes, pruneProviderModelsForProviders, validateProviderDispatchModes, validateProviderModels } from './provider-models.js'
-import { requireProjectCreation } from './auth.js'
+import { requireInstanceAdministrator, requireProjectCreation } from './auth.js'
+import { assertWebsiteSelection, retainedGscSitemap, type GoogleConnectionStore } from './google.js'
+import { changeSearchSite } from './search-site-change.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
@@ -38,7 +40,7 @@ export interface ApplyRoutesOptions {
   onCompetitorAliasesChanged?: (projectId: string, projectName: string) => void
   /** See `CompetitorRoutesOptions.onCompetitorAutoAliasRescan`; fired when apply adds a competitor. */
   onCompetitorAutoAliasRescan?: (projectId: string, projectName: string) => void
-  onGoogleConnectionPropertyUpdated?: (domain: string, connectionType: 'gsc' | 'ga4', propertyId: string) => void
+  googleConnectionStore?: GoogleConnectionStore
   /** Full descriptors from registered adapters — used to reject unknown providers and invalid model overrides. */
   providerAdapters?: ProviderAdapterInfo[]
   /** Allow webhook URLs that resolve to loopback addresses. Defaults to false. */
@@ -135,6 +137,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     }
 
     const name = config.metadata.name
+    const gscWebsite = config.spec.google?.gsc?.propertyUrl
     // Whether this caller may apply the spec turns only on the caller and the
     // project stored under its name, so it is decided before the webhook
     // lookups below: a caller these gates refuse never makes the server
@@ -158,6 +161,10 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       // A spec for a project that does not exist creates it, preview included:
       // the same gate as POST /projects.
       if (!stored) requireProjectCreation(request)
+      if (gscWebsite) {
+        requireInstanceAdministrator(request)
+        assertWebsiteSelection('gsc', gscWebsite)
+      }
       // Same instance-level gate as PUT /projects/:name — apply may not be a
       // back door into choosing the execution model.
       assertProviderModelScope(request, stored?.providerModels ?? {}, providerModels, specProviders)
@@ -501,6 +508,22 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         })
       }
 
+      // Run the same site-change fence inside the apply transaction. Preview
+      // rolls back the evidence changes and never writes the credential store.
+      // Keep the config write last so a failed save rolls back the whole apply.
+      const store = opts?.googleConnectionStore
+      const domain = config.spec.canonicalDomain
+      const connection = gscWebsite && store?.getConnection(domain, 'gsc')
+      if (store && gscWebsite && connection && connection.propertyId !== gscWebsite) {
+        changeSearchSite(app.db, 'google', domain, connection.propertyId, gscWebsite, () => {
+          if (mode === 'preview') return
+          const saved = store.updateConnection(domain, 'gsc', {
+            propertyId: gscWebsite, sitemapUrl: retainedGscSitemap(connection, gscWebsite), updatedAt: now,
+          })
+          if (!saved) throw notFound('Google connection', 'gsc')
+        })
+      }
+
       if (mode === 'preview') {
         const afterState = readProjectConfigState(tx, name, {
           managed: {
@@ -517,7 +540,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         else if (lifecycle.competitorAliasesChanged) effects.push('competitor-rescore')
         if (lifecycle.competitorsAdded) effects.push('competitor-auto-alias-rescan')
         if (scheduleAction) effects.push('schedule-reload')
-        if ('google' in rawSpec && config.spec.google?.gsc?.propertyUrl) effects.push('gsc-property-update')
+        if (gscWebsite) effects.push('gsc-property-update')
         const preview = diffProjectConfigState(beforeState, afterState, { droppedAliases, effects })
         throw new ApplyPreviewRollback(preview)
       }
@@ -544,9 +567,6 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     }
     if (lifecycle.competitorsAdded) {
       opts?.onCompetitorAutoAliasRescan?.(projectId!, config.metadata.name)
-    }
-    if ('google' in rawSpec && config.spec.google?.gsc?.propertyUrl) {
-      opts?.onGoogleConnectionPropertyUpdated?.(config.spec.canonicalDomain, 'gsc', config.spec.google.gsc.propertyUrl)
     }
 
     const project = app.db.select().from(projects).where(eq(projects.id, projectId!)).get()!

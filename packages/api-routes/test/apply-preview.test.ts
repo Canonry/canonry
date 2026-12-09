@@ -25,7 +25,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-test-'))
   const db = createClient(path.join(tmpDir, 'test.db'))
   migrate(db)
-  const callbacks = { projectCreated: 0, schedule: 0, upserted: 0, aliases: 0, competitorAliases: 0, autoAliasRescan: 0, google: 0 }
+  const callbacks = { projectCreated: 0, schedule: 0, upserted: 0, aliases: 0, competitorAliases: 0, autoAliasRescan: 0 }
   const app = Fastify()
   app.register(apiRoutes, {
     db,
@@ -37,7 +37,6 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
     onAliasesChanged: () => { callbacks.aliases++ },
     onCompetitorAliasesChanged: () => { callbacks.competitorAliases++ },
     onCompetitorAutoAliasRescan: () => { callbacks.autoAliasRescan++ },
-    onGoogleConnectionPropertyUpdated: () => { callbacks.google++ },
   })
   await app.ready()
 
