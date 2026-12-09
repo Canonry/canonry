@@ -6,7 +6,7 @@ import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, g
 import {
   validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, providerRateLimited, isRateLimitError, escapeLikePattern, AppError,
-  isSitemapOwnedByProperty,
+  isSitemapOwnedByProperty, normalizeHostname, searchSiteUrl,
   effectiveDomains,
   gbpWebsiteHost,
   gbpWebsiteMatchesProject,
@@ -259,9 +259,19 @@ export interface GoogleConnectionRecord {
 
 export function assertWebsiteSelection(type: string, propertyId: string | null | undefined) {
   if (type !== 'gsc' || propertyId == null) return
-  if (typeof propertyId !== 'string' || isGscPlatformProperty(propertyId.trim().toLowerCase())) {
-    throw validationError('Select a website for Search Console sync. Use google report --site-url to read a platform profile.')
+  if (typeof propertyId === 'string') {
+    if (isGscPlatformProperty(propertyId.trim().toLowerCase())) {
+      throw validationError('Select a website for Search Console sync. Use google report --site-url to read a platform profile.')
+    }
+    // Validate the format while preserving the provider's exact property identifier.
+    if (!/[\s\\?#\p{Cc}]/u.test(propertyId)) {
+      if (/^\d+$/.test(propertyId)) return
+      if (propertyId.startsWith('sc-domain:')) {
+        if (normalizeHostname(propertyId.slice('sc-domain:'.length))?.includes('.')) return
+      } else if (/^https?:\/\/[^/]/i.test(propertyId) && searchSiteUrl(propertyId)) return
+    }
   }
+  throw validationError('Select a valid Search Console website. Copy its exact property ID from Google properties.')
 }
 
 export function retainedGscSitemap(connection: GoogleConnectionRecord | undefined, propertyId: string | null): string | null {

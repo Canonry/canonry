@@ -18,7 +18,9 @@ const document = (name: string) => ({
   spec: { displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en' },
 })
 
-test('apply fences shared Search Console website changes and previews them without saving', async () => {
+function googleApplyFixture(
+  save: (connection: GoogleConnectionRecord, patch: Partial<GoogleConnectionRecord>) => GoogleConnectionRecord = Object.assign,
+) {
   const db = createClient(':memory:')
   migrate(db)
   const now = new Date().toISOString()
@@ -43,7 +45,7 @@ test('apply fences shared Search Console website changes and previews them witho
     googleConnectionStore: {
       getConnection: (host, type) => host === domain && type === 'gsc' ? connection : undefined,
       listConnections: () => [connection], upsertConnection: record => record, deleteConnection: () => false,
-      updateConnection: (_host, _type, patch) => Object.assign(connection, patch),
+      updateConnection: (_host, _type, patch) => save(connection, patch),
     },
   })
   const apply = (path: string, propertyUrl: string, key = 'admin') => {
@@ -53,6 +55,15 @@ test('apply fences shared Search Console website changes and previews them witho
   }
   const owner = () => db.select().from(projects).where(eq(projects.id, 'owner')).get()!
   const evidence = () => db.select().from(gscDailyTotals).orderBy(gscDailyTotals.projectId).all().map(row => row.projectId)
+  const close = async () => {
+    await app.close()
+    db.$client.close()
+  }
+  return { apply, close, connection, db, evidence, now, owner, website, next }
+}
+
+test('apply fences shared Search Console website changes and previews them without saving', async () => {
+  const { apply, close, connection, db, evidence, now, owner, website, next } = googleApplyFixture()
   try {
     const before = owner()
     for (const path of ['/preview', '']) {
@@ -90,8 +101,32 @@ test('apply fences shared Search Console website changes and previews them witho
     expect(connection.propertyId).toBe(equivalent)
     expect(evidence()).toEqual(['owner', 'unrelated'])
   } finally {
-    await app.close()
-    db.$client.close()
+    await close()
+  }
+})
+
+test('apply rejects malformed Search Console website IDs before retiring evidence', async () => {
+  const { apply, close, connection, evidence, owner, website } = googleApplyFixture()
+  try {
+    const before = owner()
+    for (const value of ['', 'not-a-property', 'sc-domain:owner.example/path', 'https:///owner.example/', 'https://owner.example/?debug']) {
+      for (const path of ['/preview', '']) {
+        const response = await apply(path, value)
+        expect(response.statusCode, response.body).toBe(400)
+        expect(response.json().error.code).toBe('VALIDATION_ERROR')
+      }
+    }
+    expect(connection.propertyId).toBe(website)
+    expect(owner()).toEqual(before)
+    expect(evidence()).toEqual(['owner', 'sibling', 'unrelated'])
+    for (const site of ['sc-domain:owner.example', '364127269', 'https://www.owner.example/store/Ret%61il/']) {
+      const response = await apply('', site)
+      expect(response.statusCode, response.body).toBe(200)
+      expect(connection.propertyId).toBe(site)
+    }
+    expect(evidence()).toEqual(['unrelated'])
+  } finally {
+    await close()
   }
 })
 

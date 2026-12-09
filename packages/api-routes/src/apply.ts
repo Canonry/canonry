@@ -161,7 +161,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       // A spec for a project that does not exist creates it, preview included:
       // the same gate as POST /projects.
       if (!stored) requireProjectCreation(request)
-      if (gscWebsite) {
+      if (gscWebsite !== undefined) {
         requireInstanceAdministrator(request)
         assertWebsiteSelection('gsc', gscWebsite)
       }
