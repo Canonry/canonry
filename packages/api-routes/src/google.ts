@@ -264,7 +264,7 @@ export function assertWebsiteSelection(type: string, propertyId: string | null |
       throw validationError('Select a website for Search Console sync. Use google report --site-url to read a platform profile.')
     }
     // Validate the format while preserving the provider's exact property identifier.
-    if (!/[\s\\?#\p{Cc}]/u.test(propertyId)) {
+    if (!/[\s\\?#\p{Cc}]|%(?![\da-f]{2})/iu.test(propertyId)) {
       if (/^\d+$/.test(propertyId)) return
       if (propertyId.startsWith('sc-domain:')) {
         if (normalizeHostname(propertyId.slice('sc-domain:'.length))?.includes('.')) return

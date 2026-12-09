@@ -109,7 +109,10 @@ test('apply rejects malformed Search Console website IDs before retiring evidenc
   const { apply, close, connection, evidence, owner, website } = googleApplyFixture()
   try {
     const before = owner()
-    for (const value of ['', 'not-a-property', 'sc-domain:owner.example/path', 'https:///owner.example/', 'https://owner.example/?debug']) {
+    for (const value of [
+      '', 'not-a-property', 'sc-domain:owner.example/path', 'https:///owner.example/', 'https://owner.example/?debug',
+      'https://owner.example/store/%zz/', 'https://owner.example/store/offer%',
+    ]) {
       for (const path of ['/preview', '']) {
         const response = await apply(path, value)
         expect(response.statusCode, response.body).toBe(400)
@@ -119,7 +122,7 @@ test('apply rejects malformed Search Console website IDs before retiring evidenc
     expect(connection.propertyId).toBe(website)
     expect(owner()).toEqual(before)
     expect(evidence()).toEqual(['owner', 'sibling', 'unrelated'])
-    for (const site of ['sc-domain:owner.example', '364127269', 'https://www.owner.example/store/Ret%61il/']) {
+    for (const site of ['sc-domain:owner.example', '364127269', 'https://www.owner.example/store/Ret%61il%2fshop/']) {
       const response = await apply('', site)
       expect(response.statusCode, response.body).toBe(200)
       expect(connection.propertyId).toBe(site)
