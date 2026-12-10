@@ -138,6 +138,7 @@ describe('buildAllTools', () => {
     const expectedCount = canonryMcpTools.filter((t) => !AERO_EXCLUDED_MCP_TOOLS.has(t.name) && !t.requiresConnectionProfile).length
 
     expect(tools).toHaveLength(expectedCount)
+    expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_projects_overview)
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_agent_clear)
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_results_clear)
     // A provider connection test spends on the operator's provider account.

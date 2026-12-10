@@ -47,7 +47,7 @@ describe('executeInspectSitemap', () => {
           connections: [{ domain: canonicalDomain, connectionType: 'gsc', propertyId, refreshToken: 'refresh', accessToken: 'access', tokenExpiresAt: '2099-01-01T00:00:00Z', createdAt: '', updatedAt: '' }],
         },
       } })).rejects.toThrow('No URLs found in sitemap')
-      expect(fetchSitemap).toHaveBeenCalledWith(expectedSitemap)
+      expect(fetchSitemap).toHaveBeenCalledWith(expectedSitemap, propertyId)
     } finally {
       fetchSitemap.mockRestore()
     }

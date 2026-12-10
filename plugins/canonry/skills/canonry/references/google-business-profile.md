@@ -159,7 +159,17 @@ A single OAuth user often manages **multiple GBP accounts** (a personal account,
 
 - **List accounts:** `canonry gbp accounts <project>` (API `GET /gbp/accounts`, MCP `canonry_gbp_accounts`) shows every account the connection can see, with its `accounts/{n}` resource name.
 - **Pick one at discover time:** `canonry gbp locations discover <project> --account accounts/{n}`. Omitting `--account` reuses the account the project already tracks; on the very first discover with no `--account`, canonry falls back to the **first** account the user can see — so if you manage more than one account, always pass `--account` the first time to avoid silently tracking the wrong business.
-- **Switching accounts is destructive:** re-pointing a project at a *different* account would drop the old account's locations and all its synced data, so it's rejected unless you pass `--switch-account` (API `switchAccount: true`). You can also `canonry gbp disconnect <project>` (which now clears the project's entire GBP footprint) and start fresh.
+- **Switching accounts** deletes this project's locations and synced data. After approval, use `--switch-account` (API `switchAccount: true`).
+
+### Disconnect a Business Profile connection
+
+`canonry gbp disconnect <project>` permanently deletes locations, reviews and metrics for all projects that share the connection.
+For a shared connection, an instance administrator must confirm the affected projects.
+
+1. Review the names in `error.details.affectedProjects` with the operator.
+2. Get approval to delete data for all listed projects.
+3. Repeat the command with `--confirm-shared <value>`. Use the value from `error.details.confirmShared` (API and MCP `confirmShared`).
+4. If the connection or project list changes, get approval again.
 
 ## The Summary Scorecard (`canonry gbp summary`)
 

@@ -515,7 +515,7 @@ describe('canonry overview — human output', () => {
     // `overview --all` prints the same base in its table.
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const { pathname } = new URL((input instanceof Request ? input : new Request(input, init)).url)
-      return Response.json(pathname === '/prefix/api/v1/projects' ? [older.project] : older)
+      return Response.json(pathname === '/prefix/api/v1/project-overviews' ? [older] : older)
     }))
     const all = await invokeCli(['overview', '--all'])
     // The combined table splits mention by query class (#1497); the base under test is the 1/3 cell.
@@ -798,6 +798,22 @@ describe('canonry overview --all — What changed', () => {
       },
     })
     expect(result.exitCode).toBe(1)
+
+    // A failed project must also stay in the MCP portfolio. Dropping its row
+    // would let an agent report every project as clear after a partial read.
+    const { server } = createCanonryMcpServerWithCatalog({ scope: 'stored-only', credentialScopes: ['read'] })
+    const mcp = new Client({ name: 'portfolio-overview-test', version: '1' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await mcp.connect(clientTransport)
+      const response = await mcp.callTool({ name: 'canonry_projects_overview', arguments: {} })
+      expect(response.isError).not.toBe(true)
+      expect(response.structuredContent).toEqual({ items: JSON.parse(result.stdout) })
+    } finally {
+      await mcp.close()
+      await server.close()
+    }
   })
 
   it('names every project when no overview could be read', async () => {

@@ -111,6 +111,8 @@ Shows which source categories AI models cite for your queries. Helps identify:
 - Whether competitors dominate specific categories
 - Content format opportunities (FAQ, how-to, comparison pages)
 
+Both `canonry_analytics_sources` and `canonry_competitor_landscape` keep all eligible history when you pass only a query class. Use `runId: "latest"` to select one sweep. For source rankings, pass `nextOffset` back as `offset` with the same filters. Each rank and share uses all matching answers across pages.
+
 For "what share of answers cite a forum (or a video, or a social post)", read `byCategory` from `cnry sources <project> --format json` or `canonry_analytics_sources`. It counts answers, once per category an answer cites, with `answerShare` over the answers whose sources were checked, overall (`ranked.byCategory`) and per engine (`byProvider.<engine>.byCategory`). Quote it with its `answerTotal`. Scope it with `--query-class non-brand` and `--last-sweeps N`; never pool branded and non-brand answers into one share. The rows overlap (one answer can cite a forum and a video), so do not add them up.
 
 ### Rates by query topic (`visibility-stats --by topic`)
@@ -133,6 +135,13 @@ Recommend briefs only for ownable targets; for ceded head terms, advise earning 
 Read both signals in `cnry analytics <project> --feature gaps`. The `notMentioned[]` and `mentionGap[]` buckets use answer text. The `gap[]` and `uncited[]` buckets use citations. Report `answerMentioned = null` as unavailable.
 
 `cnry health <project>` shows mention and citation rates with separate denominators. `cnry health <project> --history` shows both signals over time.
+
+### Who appears in answers to a set of queries
+
+Use `canonry_answer_mentions` with `queryClass` and `queryContains`. For each
+tracked brand, report `mentionCount` out of its own `answerCount`. Use `brand`
+to check an untracked name. Extracted names can overlap tracked identities
+and miss names in prose. Never add those counts together.
 
 ### Stored competitor suggestions
 

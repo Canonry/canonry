@@ -8,7 +8,7 @@ function getClient() {
 }
 
 export const ANALYTICS_USAGE =
-  'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--topic <name>] [--format json]'
+  'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--topic <name>] [--limit N] [--offset N] [--include-by-query true|false] [--format json]'
 
 /** `--query-class` → the metrics and sources class filter. Undefined when the flag is absent. */
 export function parseAnalyticsQueryClass(value: string | undefined): QueryClassFilter | undefined {
@@ -25,44 +25,55 @@ export function parseAnalyticsQueryClass(value: string | undefined): QueryClassF
 export async function showAnalytics(
   project: string,
   /** `queryClass` applies to metrics and sources; gaps has no class split. */
-  options: { feature?: string; window?: string; queryClass?: QueryClassFilter; topic?: string; format?: string },
+  options: { feature?: string; window?: string; queryClass?: QueryClassFilter; topic?: string; limit?: number; offset?: number; includeByQuery?: boolean; format?: string },
 ): Promise<void> {
   const client = getClient()
-  const features = options.feature ? [options.feature] : ['metrics', 'gaps', 'sources']
+  if (!options.feature) {
+    const report = await client.getAnalyticsReport(project, options)
+    if (isMachineFormat(options.format)) printJson(report)
+    else {
+      printMetrics(report.metrics)
+      printGaps(report.gaps)
+      printSources(report.sources)
+    }
+    return
+  }
 
   const results: Record<string, unknown> = {}
 
-  for (const feature of features) {
-    switch (feature) {
-      case 'metrics': {
-        const data = await client.getAnalyticsMetrics(project, options.window, options.queryClass, options.topic)
-        results.metrics = data
-        if (!isMachineFormat(options.format)) printMetrics(data)
-        break
-      }
-      case 'gaps': {
-        const data = await client.getAnalyticsGaps(project, options.window)
-        results.gaps = data
-        if (!isMachineFormat(options.format)) printGaps(data)
-        break
-      }
-      case 'sources': {
-        const data = await client.getAnalyticsSources(project, { window: options.window, queryClass: options.queryClass })
-        results.sources = data
-        if (!isMachineFormat(options.format)) printSources(data)
-        break
-      }
-      default:
-        throw new CliError({
-          code: 'INVALID_ANALYTICS_FEATURE',
-          message: `Unknown analytics feature "${feature}"`,
-          displayMessage: `Unknown feature: ${feature}. Use: metrics, gaps, sources`,
-          details: {
-            feature,
-            validFeatures: ['metrics', 'gaps', 'sources'],
-          },
-        })
+  const feature = options.feature
+  switch (feature) {
+    case 'metrics': {
+      const data = await client.getAnalyticsMetrics(project, options.window, options.queryClass, options.topic)
+      results.metrics = data
+      if (!isMachineFormat(options.format)) printMetrics(data)
+      break
     }
+    case 'gaps': {
+      const data = await client.getAnalyticsGaps(project, options.window)
+      results.gaps = data
+      if (!isMachineFormat(options.format)) printGaps(data)
+      break
+    }
+    case 'sources': {
+      const data = await client.getAnalyticsSources(project, {
+        window: options.window, queryClass: options.queryClass,
+        limit: options.limit, offset: options.offset, includeByQuery: options.includeByQuery,
+      })
+      results.sources = data
+      if (!isMachineFormat(options.format)) printSources(data)
+      break
+    }
+    default:
+      throw new CliError({
+        code: 'INVALID_ANALYTICS_FEATURE',
+        message: `Unknown analytics feature "${feature}"`,
+        displayMessage: `Unknown feature: ${feature}. Use: metrics, gaps, sources`,
+        details: {
+          feature,
+          validFeatures: ['metrics', 'gaps', 'sources'],
+        },
+      })
   }
 
   if (isMachineFormat(options.format)) {

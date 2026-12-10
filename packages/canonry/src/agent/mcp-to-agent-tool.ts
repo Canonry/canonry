@@ -1004,6 +1004,40 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   'canonry_seo_profile_set',
   'canonry_seo_sync',
   'canonry_seo_run_cancel',
+  'canonry_project_create',
+  'canonry_project_delete',
+  'canonry_project_location_add',
+  'canonry_project_location_remove',
+  'canonry_project_location_default',
+  'canonry_query_remove_by_id',
+  'canonry_competitor_remove_by_id',
+  'canonry_competitors_replace',
+  'canonry_runs_trigger_all',
+  'canonry_notification_test',
+  'canonry_content_analyze',
+  'canonry_bing_inspect_url',
+  'canonry_bing_inspect_sitemap',
+  'canonry_bing_request_indexing',
+  'canonry_bing_disconnect',
+  'canonry_google_disconnect',
+  'canonry_gsc_set_sitemap',
+  'canonry_gsc_inspect',
+  'canonry_gsc_discover_sitemaps',
+  'canonry_gsc_inspect_sitemap',
+  'canonry_gsc_request_indexing',
+  'canonry_ga_disconnect',
+  'canonry_ads_disconnect',
+  'canonry_google_ads_select',
+  'canonry_gtm_select',
+  'canonry_google_ads_disconnect',
+  'canonry_gtm_disconnect',
+  'canonry_conversion_tracking_contract_create',
+  'canonry_conversion_tracking_contract_update',
+  'canonry_conversion_tracking_contract_delete',
+  'canonry_backlinks_extract',
+  // Project-bound Aero must not use its host credential for explicit external
+  // approvals, installation diagnostics or project lifecycle operations.
+  ...canonryMcpTools.filter(tool => tool.requiresOperator || tool.tier === 'wordpress').map(tool => tool.name),
   // Built-in Aero can analyze saved Webflow snapshots. Live reads and
   // mutations need an explicitly authorized CLI, API, or external MCP action.
   ...canonryMcpTools
@@ -1038,6 +1072,14 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   // `refuseCompetitorAutoAliasModeChange`.
   CanonryMcpToolNames.canonry_competitors_auto_aliases_apply,
 
+  // Project-bound Aero cannot fan out with the server credential or inspect
+  // instance-wide Common Crawl cache and installation details.
+  CanonryMcpToolNames.canonry_runs_all,
+  CanonryMcpToolNames.canonry_projects_overview,
+  CanonryMcpToolNames.canonry_backlinks_doctor,
+  CanonryMcpToolNames.canonry_backlinks_syncs,
+  CanonryMcpToolNames.canonry_backlinks_status,
+  CanonryMcpToolNames.canonry_backlinks_releases,
   CanonryMcpToolNames.canonry_agent_clear,
   CanonryMcpToolNames.canonry_agent_conversations_new,
   CanonryMcpToolNames.canonry_agent_conversations_resume,

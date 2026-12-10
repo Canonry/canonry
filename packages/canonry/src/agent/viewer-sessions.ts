@@ -29,6 +29,10 @@ export const AERO_VIEWER_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = n
   CanonryMcpToolNames.canonry_ads_live_delivery,
   CanonryMcpToolNames.canonry_ads_conversion_pixels,
   CanonryMcpToolNames.canonry_ads_conversion_event_settings,
+  // These live reports can return page HTML and headers fetched with the host's Bing credential.
+  CanonryMcpToolNames.canonry_bing_url_children,
+  CanonryMcpToolNames.canonry_bing_links,
+  CanonryMcpToolNames.canonry_bing_fetched_urls,
   CanonryMcpToolNames.canonry_google_ads_customers,
   CanonryMcpToolNames.canonry_gtm_accounts,
   CanonryMcpToolNames.canonry_gtm_containers,

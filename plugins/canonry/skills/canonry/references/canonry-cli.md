@@ -264,6 +264,15 @@ cnry run cancel <project> [run-id]             # force-cancel stuck runs
 cnry run completeness <run-id>                 # answered vs missing answers per provider, whether a fill is allowed, and for any run the stored answers per provider by cited-page capture status
 cnry run fill <run-id> --dry-run               # what a fill would record, without spending quota
 cnry run fill <run-id> [--provider claude] --wait  # record a partial run's missing answers under the SAME run id
+cnry snapshots <project> [--limit <n>] [--offset <n>] [--location <location>]
+cnry snapshots diff <project> <run1> <run2>
+cnry insights get <project> <id>
+cnry traffic source <project> <id>
+cnry conversion-tracking options <project>
+cnry measurement-plan compile-preview <project> <file|->
+cnry measurement-plan diff-preview <project> <file|->
+cnry runs --all --limit 20                    # all accessible projects, 30 days by default, --include-probes to include probes
+cnry run browser-diff <project> <run-id>      # compare saved OpenAI API and browser citations
 cnry runs <project> --limit 10                 # list recent runs, including probes
 cnry run list <project> --kind traffic-sync --status failed --since 2026-10-01T00:00:00Z --limit 20 --format json
 cnry run show <id>                             # show run details
@@ -372,6 +381,15 @@ manual `--queries` and uses no API provider for analysis. API:
 `canonry_snapshot` in the discovery toolkit; unavailable to read-only connections
 because generation spends provider quota.
 
+## Answer mentions by query and provider
+
+`cnry answer-mentions <project> --query-class non-brand --query-contains insurance --brand "Bright Fern" --format json`
+
+Filter stored answers by query text, provider, window, and Advanced Property
+(`--target`) or market (`--market`). Omit `--brand` for tracked identities and
+extracted names alone. Use `--limit` and `--offset` to page the breakdown.
+Totals cover all matches. Search returns up to 50 ranked examples.
+
 ## Mention + Citation Data
 
 Two independent signals per (query × provider): **mention** (`answerMentioned` — brand named in the answer text; the **primary** read) and **citation** (`cited`/`citedDomains` — domain in the grounding sources; **secondary**). Read mention first. Never compute one from the other; never coerce `answerMentioned` null → false (null = "not checked").
@@ -472,6 +490,8 @@ Behavior to know:
 
 ```bash
 cnry analytics <project>                       # default analytics view
+cnry analytics <project> --limit 10 --include-by-query false   # metrics, gaps and a compact source ranking
+cnry analytics <project> --feature sources --limit 25 --offset 25
 cnry analytics <project> --feature metrics     # mention + citation rate trends (BrandMetricsDto: mentionTrend primary, trend secondary)
 cnry analytics <project> --feature gaps        # brand gap analysis — mention buckets (mentionedQueries[]/mentionGap[]/notMentioned[]) primary, cited buckets (cited[]/gap[]/uncited[], plus citationNotMeasured[] for queries whose engines return no sources) secondary
 cnry analytics <project> --feature sources     # source breakdown by category
@@ -488,6 +508,7 @@ cnry organic-evidence <project> --period 90 --format json  # reconcile stored Se
 ```bash
 cnry sources <project>                          # surface-class roll-up (own / direct-competitor / ota-aggregator / editorial-media / other)
 cnry sources <project> --rank                   # full ranked cited-domain list, each tagged with category + surface class
+cnry sources <project> --rank --limit 20 --offset 20   # next page with full-scope ranks
 cnry sources <project> --rank --limit 20        # top 20 domains; an explicit long-tail rollup preserves the totals
 cnry sources <project> --by-provider            # per-provider cited-domain mix + each provider's total cited slots
 cnry sources <project> --window 30d --format json   # window-filterable; --format json emits the SourceBreakdownDto directly
@@ -595,7 +616,7 @@ cnry agent-readiness trend <project> [--limit <n>] [--format json|jsonl]   # Age
 
 # Scan overview, pages, and findings
 cnry agent-readiness overview <project> [--run-id <id> | --date YYYY-MM-DD] [--format json]   # crawl metadata, budgets, completeness, and termination
-cnry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded URL inventory with depth and link score; --url-versions exclude lists pages only, as the dashboard does; --site lists one site the scan covered
+cnry agent-readiness pages <project> [--run-id <id> | --date YYYY-MM-DD] [--node-key <key>] [--health-state <state>] [--inventory-eligible true|false] [--fetch-state <state>] [--indexability-state <state>] [--audit-state <state>] [--url-versions include|exclude|only] [--site <domain>] [--sort url|path|score-asc|score-desc] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded URL inventory with depth and link score; --url-versions exclude lists pages only, as the dashboard does; --site lists one site the scan covered
 cnry agent-readiness page-audit <project> (--node-key <key>|--url <url>) [--run-id <id>] [--format json]   # exact audit score, factor findings, recommendations, and crawl provenance for one graph page
 cnry agent-readiness issues <project> [--run-id <id>] [--site <domain>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # stored findings including passing-score issues, affected-page counts and example URLs; --site limits them to one site
 cnry agent-readiness issue-pages <project> --issue-id <id> [--run-id <id>] [--site <domain>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # affected URLs for one issue; pin the run from the issue list
@@ -605,6 +626,7 @@ cnry agent-readiness structure <project> [--run-id <id>] [--site <domain>] [--pa
 cnry agent-readiness links <project> [--run-id <id>] [--source-url <url>] [--target-url <url>] [--followable|--nofollow] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # bounded internal-link edges
 cnry agent-readiness neighbors <project> (--node-key <key>|--url <url>) [--run-id <id>] [--limit <n>] [--format json]   # bounded inbound/outbound neighborhood of one page
 cnry agent-readiness dead-links <project> [--run-id <id>] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # disabled unless the run opted in
+cnry agent-readiness graph <project> [--run-id <id>] [--link-kind all|content|template] [--max-nodes <n>] [--max-edges <n>] [--format json]
 cnry agent-readiness subgraph <project> [--run-id <id>] [--node-key <key>|--url <url>] [--hops <n>] [--max-nodes <n>] [--max-edges <n>] [--format json]   # focused semantic graph (MCP defaults to 25 nodes / 50 edges)
 cnry agent-readiness path <project> (--to-node-key <key>|--to-url <url>) [--run-id <id>] [--from-node-key <key>|--from-url <url>] [--max-depth <n>] [--format json]   # directed shortest followable-link path
 cnry agent-readiness changes <project> [--from-run-id <id>] [--to-run-id <id>] [--scope all|pages|links] [--change all|added|removed|changed] [--cursor <cursor>] [--limit <n>] [--format json|jsonl]   # canonical scan diff; either scan ID is optional; JSONL begins with scan/cursor/filter metadata
@@ -652,6 +674,8 @@ cnry backfill insights <project> --from-run <id> --to-run <id>  # backfill a ran
 ### Content-target dismissals
 
 ```bash
+cnry content saved-brief <project> <targetRef> --format json   # saved brief only
+cnry content analysis <project> <targetRef> --format json      # most recent saved explanation
 cnry content targets <project> --format json
 cnry content dismissals <project> --format json
 cnry content dismiss <project> <targetRef> --addressed-url https://example.com/page --note "Addressed" --format json
@@ -863,7 +887,7 @@ cnry schedule show <project>
 cnry schedule list <project> --format json      # all configured schedule kinds
 cnry schedule enable <project>
 cnry schedule disable <project>
-cnry schedule remove <project>
+cnry schedule remove <project> [--kind <kind>] [--expected-updated-at <timestamp>]
 
 cnry notify add <project> --webhook <url> --events mention.lost,mention.gained,citation.lost,citation.gained
 cnry notify events                             # list all available event types
@@ -900,7 +924,7 @@ A webhook that lists either event receives **only the health events it lists**, 
 
 For mention-first monitoring, use `cnry overview` to read `mentionCoverage.populations`, `scores.mentionShare`, and `whatChanged.lostMentions`. The citation webhooks report citation changes. See `cnry notify events --target server` for available events.
 
-**What changed.** `cnry overview <project>` prints the dashboard's "What changed" rows: the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart, with the engines, locations, and for Advanced the Properties and markets where it moved) and the runs in progress. A query can lose a signal on one engine and gain it on another, so it can count on both sides. `cnry overview --all` prints the portfolio's rows under its table, names the projects that were compared and did not change and those whose latest check could not be compared, and then prints Activity (the same list as `cnry activity`, read with the same `--since`). A project is called unchanged, and the all-clear says no mentions or citations changed, only when its server measured gains too; against a server before 7.123.0 the all-clear says no lost mentions or citations. JSON carries them as `whatChanged`: `lostMentions` / `gainedMentions` / `lostCitations` / `gainedCitations` (`queryCount`, at most 25 `queries`, `truncated`; servers before 7.123.0 send no `gained*`), `activeRuns`, the rows as `items`, and `comparison`. Simple compares each engine's answer with its previous check of the same query and location; Advanced compares each Property's answer with the comparable previous sweep.
+**What changed.** The MCP equivalent of `cnry overview --all --format json` is `canonry_projects_overview`. For a single project, `cnry overview <project>` prints the dashboard's "What changed" rows: the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart, with the engines, locations, and for Advanced the Properties and markets where it moved) and the runs in progress. A query can lose a signal on one engine and gain it on another, so it can count on both sides. `cnry overview --all` prints the portfolio's rows under its table, names the projects that were compared and did not change and those whose latest check could not be compared, and then prints Activity (the same list as `cnry activity`, read with the same `--since`). A project is called unchanged, and the all-clear says no mentions or citations changed, only when its server measured gains too; against a server before 7.123.0 the all-clear says no lost mentions or citations. JSON carries them as `whatChanged`: `lostMentions` / `gainedMentions` / `lostCitations` / `gainedCitations` (`queryCount`, at most 25 `queries`, `truncated`; servers before 7.123.0 send no `gained*`), `activeRuns`, the rows as `items`, and `comparison`. Simple compares each engine's answer with its previous check of the same query and location; Advanced compares each Property's answer with the comparable previous sweep.
 
 `comparison` is `{ "state": "available", "previousRunIds" }` when the latest check was compared. Otherwise it is `{ "state": "unavailable", "reason" }`, and the counts are 0 because nothing was compared, not because nothing moved:
 
@@ -1614,9 +1638,15 @@ GBP integration tracks how AI engines see a business's local presence — search
 
 Like GA4, `gbp sync` writes to local DB tables and every read command queries the local store — reads are fast and quotaless; a stale sync means stale reads. All commands support `--format json`.
 
+Disconnecting GBP permanently deletes locations, reviews and metrics for every project that shares the connection.
+For a shared connection, an administrator must review the project list in `error.details.affectedProjects`.
+After approval, repeat the command with `--confirm-shared` and the value from `error.details.confirmShared`.
+The same rule applies to `google disconnect --type gbp`.
+
 ```bash
 cnry gbp connect <project> [--public-url <url>]   # OAuth connect (reuses the Google client)
-cnry gbp disconnect <project>                      # remove the GBP connection + ALL synced GBP data
+cnry gbp disconnect <project> [--confirm-shared <value>]
+                                                   # shared connections require approval for every affected project
 cnry gbp accounts <project>                        # list GBP accounts this connection can access
                                                    # (account selection is per project — pick one below)
 cnry gbp locations discover <project> [--account accounts/{n}] [--switch-account] [--no-select-new]
@@ -1638,7 +1668,7 @@ cnry gbp sync <project> [--location locations/{n}] [--days N] [--months N] [--wa
                                                    # --wait polls to a terminal run status
 cnry gbp metrics <project> [--location locations/{n}] [--metric <DailyMetric>]
                                                    # stored daily metrics + totals-by-metric
-cnry gbp keywords <project> [--location locations/{n}]
+cnry gbp keywords <project> [--location locations/{n}] [--month YYYY-MM]
                                                    # stored search-keyword impressions over the synced
                                                    # periodStart..periodEnd window; renders exact counts and
                                                    # <N thresholded floors + a thresholdedPct fidelity stat
@@ -2023,6 +2053,10 @@ Common Crawl publishes the hyperlink graph as **rolling, monthly-stepped, overla
 
 ```bash
 cnry backlinks install                         # install bundled DuckDB binary
+cnry backlinks history <project> --source commoncrawl --format jsonl
+cnry backlinks summary <project> --release <id> --exclude-crawlers
+cnry backlinks syncs --format jsonl            # saved sync history
+cnry backlinks list <project> --offset 50 --limit 50
 cnry backlinks doctor                          # show install + plugin status
 cnry backlinks status                          # latest workspace Common Crawl release sync
 cnry backlinks releases                        # list cached releases on disk
@@ -2041,7 +2075,7 @@ All commands support `--format json`; collection commands (`list`, `sources`, `r
 
 `backlinks sources` reports Common Crawl as `connected` when a release sync has completed and the project has stored Common Crawl data. Syncing the same release again keeps it connected while the download runs. The release sync writes every project's rows, so no project setting is needed. The `backlinks.source.connected` doctor check grades the same rule and warns `backlinks.source.none` otherwise: run `cnry backlinks extract <project>` when a release is currently `ready` but the project has no data yet, or `cnry backlinks sync` when no release is currently ready. Historical completion preserves existing project data through a re-sync but does not make that release available for extraction.
 
-**`jsonl` output schema:** `backlinks list` streams `rows` (each `{ project, release, targetDomain, linkingDomain, numHosts, source }`); `backlinks sources` streams the per-source availability list (`{ project, targetDomain, source, connected, hasData, latestRelease, totalLinkingDomains, lastSyncedAt }`); `backlinks releases` streams cached-release rows bare.
+**`jsonl` output schema:** `backlinks history` stamps each row with the project. `backlinks syncs` emits each install-wide sync as stored. `backlinks list` streams `rows` (each `{ project, release, targetDomain, linkingDomain, numHosts, source }`); `backlinks sources` streams the per-source availability list (`{ project, targetDomain, source, connected, hasData, latestRelease, totalLinkingDomains, lastSyncedAt }`); `backlinks releases` streams cached-release rows bare.
 
 To keep backlinks fresh automatically, schedule a `backlinks-sync` kind (`cnry schedule set <project> --kind backlinks-sync --preset weekly`): each tick re-probes Common Crawl and runs the workspace release sync **only when a newer rolling window is published** (it skips when the newest `ready` sync already covers the latest release, so it never re-downloads a near-identical window).
 

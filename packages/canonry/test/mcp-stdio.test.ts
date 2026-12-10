@@ -103,7 +103,7 @@ describe('canonry-mcp stdio', () => {
     expect(Boolean(client.autoOpenedSubscription)).toBe(era === 'modern')
 
     const list = await client.listTools()
-    expect(list.tools).toHaveLength(profile ? 18 : 17)
+    expect(list.tools).toHaveLength(profile ? 23 : 22)
     const listedNames = list.tools.map(tool => tool.name)
     if (profile) {
       expect(listedNames).toContain('canonry_mcp_profile')
@@ -114,6 +114,7 @@ describe('canonry-mcp stdio', () => {
       await expect(client.callTool({ name: 'canonry_mcp_profile', arguments: {} })).rejects.toThrow('Tool canonry_mcp_profile not found')
     }
     expect(listedNames).toContain('canonry_projects_list')
+    expect(listedNames).toContain('canonry_projects_overview')
     expect(listedNames).toContain('canonry_project_overview')
     expect(listedNames).toContain('canonry_search')
     expect(listedNames).toContain('canonry_doctor')
@@ -128,7 +129,7 @@ describe('canonry-mcp stdio', () => {
     const help = await client.callTool({ name: 'canonry_help', arguments: { includeCatalog: true } })
     expect(help.isError).not.toBe(true)
     const helpPayload = jsonText(help) as { toolkits: Array<{ name: string; toolCount: number }> }
-    expect(helpPayload.toolkits.map(t => t.name)).toEqual(['seo', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
+    expect(helpPayload.toolkits.map(t => t.name)).toEqual(['seo', 'wordpress', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
 
     const projects = await client.callTool({ name: 'canonry_projects_list', arguments: {} })
     expect(projects.isError).not.toBe(true)
@@ -283,6 +284,14 @@ describe('canonry-mcp stdio', () => {
     expect(names).toContain('canonry_gsc_sitemaps_submit')
     const report = await client.callTool(liveReport)
     expect(report.structuredContent).toMatchObject({ scope: 'overall', rows: [{ key: 'harbor tours', position: 2.25 }] })
+    // A single encoded image must fit in the stdio line buffer without closing the pipe.
+    const image = Buffer.alloc(10 * 1024 * 1024)
+    image.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+    const upload = await client.callTool({
+      name: 'canonry_wordpress_upload_media',
+      arguments: { project: 'acme', confirm: true, env: 'staging', filename: 'photo.jpg', mimeType: 'image/jpeg', dataBase64: image.toString('base64') },
+    })
+    expect(upload.structuredContent).toMatchObject({ id: 1964, mimeType: 'image/jpeg' })
     expect(names).toContain('canonry_query_tracking_workspace')
     expect(names).toContain('canonry_query_tracking_preview')
     expect(names).toContain('canonry_query_tracking_commit')
@@ -541,6 +550,11 @@ async function startStubApi(onRunRequest?: (body: unknown) => void, onRequest?: 
 
 function handleRequest(request: IncomingMessage, response: ServerResponse, onRunRequest?: (body: unknown) => void): void {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+  if (request.method === 'POST' && url.pathname === '/api/v1/projects/acme/wordpress/media') {
+    request.resume()
+    request.on('end', () => send(response, { id: 1964, sourceUrl: 'https://example.com/uploads/photo.jpg', mimeType: 'image/jpeg' }))
+    return
+  }
   if (url.pathname === '/api/v1/settings/providers/openai') {
     if (request.method === 'GET') { send(response, providerSettingsFixture); return }
     const chunks: Buffer[] = []

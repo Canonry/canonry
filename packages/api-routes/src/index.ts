@@ -36,6 +36,7 @@ import type { QueryRoutesOptions } from './queries.js'
 import { competitorRoutes, type CompetitorRoutesOptions } from './competitors.js'
 import type { AppliedCompetitorAutoAliases, CompetitorAnswerAnchorReader } from './competitor-auto-aliases.js'
 import { competitorLandscapeRoutes } from './competitor-landscape.js'
+import { answerMentionRoutes } from './answer-mentions.js'
 import { competitorSuggestionRoutes } from './competitor-suggestions.js'
 import { competitorChangePreviewRoutes } from './competitor-change-preview.js'
 import { runRoutes } from './runs.js'
@@ -728,6 +729,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       runCompetitorAutoAliasPass: opts.runCompetitorAutoAliasPass,
     } satisfies CompetitorRoutesOptions)
     await api.register(competitorLandscapeRoutes)
+    await api.register(answerMentionRoutes)
     await api.register(competitorSuggestionRoutes)
     await api.register(competitorChangePreviewRoutes)
     await api.register(runRoutes, {

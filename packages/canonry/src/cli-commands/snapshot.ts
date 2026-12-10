@@ -1,8 +1,10 @@
 import type { CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, getStringArray, multiStringOption, requirePositional, requireStringOption, stringOption } from '../cli-command-helpers.js'
+import { getBoolean, getString, getStringArray, multiStringOption, parsePageOption, requirePositional, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import { snapshotProviderModeSchema } from '@canonry/canonry-contracts'
 import { usageError } from '../cli-error.js'
 
+const LIST_USAGE = 'canonry snapshots <project> [--limit <1-500>] [--offset <n>] [--location <label>] [--format json]'
+const DIFF_USAGE = 'canonry snapshots diff <project> <run1> <run2> [--format json]'
 const SNAPSHOT_USAGE = 'canonry snapshot <company-name> --domain <domain> [--provider <name>...] [--provider-mode all|api|browser] [--queries "a,b"] [--phrases "a,b" (legacy alias)] [--competitors "x,y"] [--md] [--output <path>] [--pdf] [--format table|json]'
 
 function parseCsvOption(value: string | undefined): string[] | undefined {
@@ -15,6 +17,36 @@ function parseCsvOption(value: string | undefined): string[] | undefined {
 }
 
 export const SNAPSHOT_CLI_COMMANDS: readonly CliCommandSpec[] = [
+  {
+    path: ['snapshots'],
+    usage: LIST_USAGE,
+    help: 'Read stored query snapshots. Use --location "" for results without a location. Probe runs are omitted.',
+    options: { limit: stringOption(), offset: stringOption(), location: stringOption() },
+    run: async input => {
+      const { listSnapshots } = await import('../commands/snapshots.js')
+      await listSnapshots(requireProject(input, 'snapshots', LIST_USAGE), {
+        limit: parsePageOption(input, 'limit', LIST_USAGE),
+        offset: parsePageOption(input, 'offset', LIST_USAGE),
+        location: getString(input.values, 'location'),
+      }, input.format)
+    },
+  },
+  {
+    path: ['snapshots', 'diff'],
+    usage: DIFF_USAGE,
+    help: 'Compare citations and mentions by query across two saved runs, in the order supplied.',
+    run: async input => {
+      const { diffSnapshots } = await import('../commands/snapshots.js')
+      const command = 'snapshots.diff'
+      const usage = DIFF_USAGE
+      await diffSnapshots(
+        requireProject(input, command, usage),
+        requirePositional(input, 1, { command, usage, message: 'first run ID is required' }),
+        requirePositional(input, 2, { command, usage, message: 'second run ID is required' }),
+        input.format,
+      )
+    },
+  },
   {
     path: ['snapshot'],
     usage: SNAPSHOT_USAGE,

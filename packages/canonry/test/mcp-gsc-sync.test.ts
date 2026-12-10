@@ -151,6 +151,15 @@ describe('canonry_gsc_sync through the real API route', () => {
     vi.useRealTimers()
   })
 
+  it('returns a receipt without polling when the caller will check progress separately', async () => {
+    await start(true)
+    googleAnswers()
+    const { isError, body } = await callSync({ days: 7, wait: false })
+    expect(isError).toBe(false)
+    expect(body).toMatchObject({ id: expect.any(String), projectId: 'proj-harborline', kind: 'gsc-sync', status: 'running' })
+    expect(vi.mocked(fetch).mock.calls.map(([input]) => (input as Request).method)).toEqual(['POST'])
+  })
+
   it('waits for the sync it starts and returns the finished run with what it stored', async () => {
     await start(true)
     googleAnswers()
@@ -273,5 +282,7 @@ describe('canonry_gsc_sync waiting', () => {
       details: { project: 'harborline', runId: 'run-slow', status: 'running' },
     })
     expect(gscSync).toHaveBeenCalledOnce()
+    expect(client.getRun).toHaveBeenCalled()
+    expect(vi.mocked(client.getRun).mock.calls.length).toBeLessThanOrEqual(45)
   })
 })

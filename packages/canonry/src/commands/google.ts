@@ -125,16 +125,18 @@ export async function googleConnect(project: string, opts: { type: string; publi
   }
 }
 
-export async function googleDisconnect(project: string, opts: { type: string; format?: string }): Promise<void> {
+export async function googleDisconnect(project: string, opts: { type: string; confirmShared?: string; format?: string }): Promise<void> {
   const client = getClient()
-  await client.googleDisconnect(project, opts.type)
+  await client.googleDisconnect(project, opts.type, opts.confirmShared)
 
   if (isMachineFormat(opts.format)) {
     printJson({ project, type: opts.type, disconnected: true })
     return
   }
 
-  console.log(`Disconnected Google ${opts.type.toUpperCase()} from project "${project}".`)
+  console.log(opts.confirmShared
+    ? 'Disconnected Google Business Profile and cleared locations, reviews and metrics for all approved projects.'
+    : `Disconnected Google ${opts.type.toUpperCase()} from project "${project}".`)
 }
 
 export async function googleStatus(project: string, format?: string): Promise<void> {
@@ -585,21 +587,10 @@ export async function googlePerformance(project: string, opts: {
 }): Promise<void> {
   const client = getClient()
   const params: Record<string, string> = {}
-  // An explicit --start/--end window wins over the relative --days window.
-  // The CLI rejects both being passed, so this is a precedence rule for the
-  // programmatic callers, not a silent pick.
-  if (opts.startDate || opts.endDate) {
-    if (opts.startDate) params.startDate = opts.startDate
-    if (opts.endDate) params.endDate = opts.endDate
-  } else if (opts.days) {
-    // Forward the SPAN, never client-computed dates. Deriving bounds here
-    // pinned them to the UTC clock and sent them as explicit dates, which the
-    // route honours over its own anchor — so `--days 30` skipped the
-    // published-day anchoring entirely, could end a Pacific day in the future,
-    // and spanned 31 inclusive dates for a 30-day request. The server resolves
-    // the span against the same frontier every other window uses.
-    params.days = String(opts.days)
-  }
+  // Resolve the inclusive span on the server in Google's Pacific calendar.
+  if (opts.startDate) params.startDate = opts.startDate
+  else if (opts.days !== undefined) params.days = String(opts.days)
+  if (opts.endDate) params.endDate = opts.endDate
   if (opts.window) params.window = opts.window
   if (opts.keyword) params.query = opts.keyword
   if (opts.page) params.page = opts.page

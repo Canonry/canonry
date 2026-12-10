@@ -11,6 +11,11 @@ const mcpErrorEnvelopeSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }).strict(),
 }).strict()
 
+// Hosted MCP builds a server per request. Cache only immutable schema
+// definitions, never a server, principal, tool result or request handler.
+const outputSchemas = new WeakMap<z.ZodObject, z.ZodObject>()
+const errorJsonSchema = z.toJSONSchema(mcpErrorEnvelopeSchema, { target: 'draft-7' })
+
 /**
  * Advertise both wire outcomes: clients validate structured errors after tools/list too.
  *
@@ -22,16 +27,20 @@ const mcpErrorEnvelopeSchema = z.object({
  * included. `.strict()` objects stay closed in both forms.
  */
 export function mcpOutputSchema(success: z.ZodObject): z.ZodObject {
+  const cached = outputSchemas.get(success)
+  if (cached) return cached
   const outcomes = z.union([success, mcpErrorEnvelopeSchema])
   // The MCP SDK requires a Zod object at the root. Keep the exact alternatives
   // in JSON Schema and use the same alternatives for runtime validation.
-  return z.looseObject({}).superRefine((value, context) => {
+  const schema = z.looseObject({}).superRefine((value, context) => {
     const parsed = outcomes.safeParse(value)
     if (!parsed.success) context.addIssue({ code: 'custom', message: 'Expected the declared success response or a Canonry error envelope.' })
   }).meta({ anyOf: [
     z.toJSONSchema(success, { target: 'draft-7', io: 'input' }),
-    z.toJSONSchema(mcpErrorEnvelopeSchema, { target: 'draft-7' }),
+    errorJsonSchema,
   ] })
+  outputSchemas.set(success, schema)
+  return schema
 }
 
 export const projectInputSchema = z.object({

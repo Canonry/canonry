@@ -17,7 +17,7 @@ export function jsonToolResult(value: unknown): CallToolResult {
     content: [
       {
         type: 'text',
-        text: JSON.stringify(result, null, 2),
+        text: JSON.stringify(result),
       },
     ],
   }
@@ -31,7 +31,7 @@ export function errorToolResult(error: unknown): CallToolResult {
     content: [
       {
         type: 'text',
-        text: JSON.stringify(envelope, null, 2),
+        text: JSON.stringify(envelope),
       },
     ],
   }

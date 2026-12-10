@@ -73,6 +73,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Monitoring",
     "summary": "One-shot AI perception report"
   },
+  "snapshots": {
+    "section": "Monitoring",
+    "summary": "List stored query snapshots and compare two runs"
+  },
   "status": {
     "section": "Monitoring",
     "summary": "Show project summary"
@@ -80,6 +84,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   "evidence": {
     "section": "Monitoring",
     "summary": "Show per-query results"
+  },
+  "answer-mentions": {
+    "section": "Monitoring",
+    "summary": "Count stored answers naming each brand by query and provider"
   },
   "answerability": {
     "section": "Monitoring",
@@ -95,7 +103,7 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "insights": {
     "section": "Monitoring",
-    "summary": "Show intelligence insights"
+    "summary": "List insights, inspect one by ID or dismiss it"
   },
   "health": {
     "section": "Monitoring",
@@ -127,7 +135,7 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "traffic": {
     "section": "Integrations",
-    "summary": "Server-side traffic ingestion (Cloud Run)"
+    "summary": "Connect server traffic sources and inspect stored requests"
   },
   "journeys": {
     "section": "Integrations",
