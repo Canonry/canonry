@@ -62,8 +62,11 @@ Tool results pass through as the API sent them. `mcpOutputSchema` (`schema.ts`)
 advertises each success schema in Zod's input form and checks results against
 the same form, so a field a newer engine adds passes on any plain object, and a
 defaulted field an older engine omits is optional. `.strict()` objects stay
-closed in both places: keep them for responses that must refuse an extra key,
-such as the OAuth hand-offs. A new enum value, or `null` where a field is not
+closed in both places, so a field a newer engine adds to one still fails a
+session that started before the upgrade. Every SEO tool returns strict objects
+today, as do schedules, settings, provider settings and telemetry. Give a new
+response `.strict()` only when it must refuse an extra key, such as the OAuth
+hand-offs. A new enum value, or `null` where a field is not
 nullable, still fails the server's check; a DTO that must tolerate those uses a
 tolerant reader (`contracts/src/sentiment-read.ts`).
 
