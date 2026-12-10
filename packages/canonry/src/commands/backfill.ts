@@ -84,7 +84,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
     for (const project of scopedProjects) {
       const runIds = runIdsByProject.get(project.id) ?? []
       if (runIds.length === 0) continue
-      const counts = backfillProjectAnswerVisibility(db, project.id, runIds, planVersionByRun, isDryRun)
+      const counts = backfillProjectAnswerVisibility(db, project, runIds, planVersionByRun, isDryRun)
       examined += counts.examined
       updated += counts.updated
       wouldUpdate += counts.wouldUpdate
@@ -899,9 +899,24 @@ function correctStoredOpenAIRetrieval(
 /**
  * Most times one project's answer-visibility pass starts over because the
  * names it scores with changed, as in `backfillProjectAnswerMentionsInChunks`.
- * Past it the pass scores what is left with the newest names.
+ * Another change stops the command (`projectNamesChanged`): the server
+ * rescores the answers when the names change, so a chunk scored before that
+ * and written after it keeps the replaced names, and only a new pass mends it.
  */
 const VISIBILITY_MAX_RESTARTS = 3
+
+/** The names changed once more than `VISIBILITY_MAX_RESTARTS` lets the pass start over for. */
+function projectNamesChanged(projectName: string, isDryRun: boolean): CliError {
+  const changes = VISIBILITY_MAX_RESTARTS + 1
+  return new CliError({
+    code: 'PROJECT_NAMES_CHANGED',
+    message: isDryRun
+      ? `The brand names, domains or competitors of project "${projectName}" changed ${changes} times while the preview ran, so its counts mix old and new names. Nothing was written. Run it again once they stop changing.`
+      : `The brand names, domains or competitors of project "${projectName}" changed ${changes} times while the backfill ran, so it may have written answers scored with names replaced since. Run the backfill again once they stop changing.`,
+    details: { project: projectName, restarts: VISIBILITY_MAX_RESTARTS },
+    exitCode: EXIT_SYSTEM_ERROR,
+  })
+}
 
 /**
  * Tries at writing one chunk while another process (the server) holds the
@@ -948,8 +963,9 @@ interface VisibilityCounts {
  * an alias edit and its own rescore, or a competitor a sweep detected. So the
  * identity is read again before every chunk after the first and once after
  * the last (`readAnswerIdentity`). When it changed, the pass starts over with
- * the new names, at most `VISIBILITY_MAX_RESTARTS` times, so the chunks
- * written before the change, and one scored while it landed, are rescored.
+ * the new names, so the chunks written before the change, and one scored
+ * while it landed, are rescored. A change after `VISIBILITY_MAX_RESTARTS`
+ * restarts stops the command with `PROJECT_NAMES_CHANGED` (exit 2).
  *
  * A chunk whose write finds the write lock still taken once `busy_timeout`
  * runs out is read again (after the identity), scored and written, up to
@@ -962,18 +978,18 @@ interface VisibilityCounts {
  */
 function backfillProjectAnswerVisibility(
   db: DatabaseClient,
-  projectId: string,
+  project: { id: string; name: string },
   runIds: readonly string[],
   planVersionByRun: ReadonlyMap<string, string | null>,
   isDryRun: boolean,
 ): VisibilityCounts {
   const counts: VisibilityCounts = { examined: 0, updated: 0, wouldUpdate: 0, mentioned: 0, reparsed: 0, providerErrors: 0, retrievalRelabeled: 0, restarts: 0 }
-  const initial = readAnswerIdentity(db, projectId)
+  const initial = readAnswerIdentity(db, project.id)
   if (!initial) return counts
   let scoring = answerScoring(db, initial)
   /** Whether the identity changed since `scoring` was read, which then scores with the new one; null once the project is gone. */
   const identityChanged = (): boolean | null => {
-    const current = readAnswerIdentity(db, projectId)
+    const current = readAnswerIdentity(db, project.id)
     if (!current) return null
     if (!answerIdentityChanged(scoring.fingerprint, current.fingerprint)) return false
     scoring = answerScoring(db, current)
@@ -996,7 +1012,8 @@ function backfillProjectAnswerVisibility(
         if (!first || tries > 1) {
           const changed = identityChanged()
           if (changed === null) return counts
-          if (changed && counts.restarts < VISIBILITY_MAX_RESTARTS) {
+          if (changed) {
+            if (counts.restarts === VISIBILITY_MAX_RESTARTS) throw projectNamesChanged(project.name, isDryRun)
             counts.restarts++
             continue passes
           }
@@ -1028,7 +1045,8 @@ function backfillProjectAnswerVisibility(
       }
     }
     // A change that landed while the last chunk was scored.
-    if (identityChanged() && counts.restarts < VISIBILITY_MAX_RESTARTS) {
+    if (identityChanged()) {
+      if (counts.restarts === VISIBILITY_MAX_RESTARTS) throw projectNamesChanged(project.name, isDryRun)
       counts.restarts++
       continue
     }

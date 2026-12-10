@@ -298,23 +298,97 @@ describe('canonry backfill answer-visibility when the server changes the project
     expect(output).toMatchObject(counts)
   })
 
-  it('starts over at most three times, then keeps what its last pass wrote', async () => {
-    storeAnswers('r', [aliasAnswer('simple')])
-    storeAnswers('advanced', [aliasAnswer('portfolio', 'exec-builders')])
-    // The alias goes, comes back and goes again while each pass scores.
+  /** The server takes the alias away, then back, on each pass, for `changes` passes. */
+  function flipAliasEachPass(changes: number) {
     let passes = 0
     midPage.onScore = (answerText) => {
       if (serverRescoring || answerText !== aliasAnswer('portfolio').answerText) return
       passes++
-      setAliases(passes % 2 === 1 ? [] : ['Birdhouse'])
+      if (passes <= changes) setAliases(passes % 2 === 1 ? [] : ['Birdhouse'])
     }
+    return () => passes
+  }
+  const mentionedNow = { answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: null }
+
+  it('starts over three times and finishes with the names stored once they settle', async () => {
+    storeAnswers('r', [aliasAnswer('simple')])
+    storeAnswers('advanced', [aliasAnswer('portfolio', 'exec-builders')])
+    // The alias goes, comes back and goes again, then stays gone.
+    const passes = flipAliasEachPass(3)
 
     const output = await backfill(backfillAnswerVisibilityCommand)
-    expect(passes).toBe(4)
-    // The fourth pass scored without the alias, which came back as it did:
-    // that change does not start a fifth.
+    expect(passes()).toBe(4)
     expect([stored('simple'), stored('portfolio')]).toEqual([notMentioned, notMentioned])
+    // Each pass writes both answers over the server's rescore.
     expect(output).toMatchObject({ examined: 2, updated: 8, mentioned: 0, restarts: 3 })
+  })
+
+  it('stops with PROJECT_NAMES_CHANGED when the names change after three restarts, and a run once they settle scores the answers with them', async () => {
+    storeAnswers('r', [aliasAnswer('simple')])
+    storeAnswers('advanced', [aliasAnswer('portfolio', 'exec-builders')])
+    // The fourth pass scores without the alias, which comes back meanwhile.
+    const passes = flipAliasEachPass(4)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await expect(backfillAnswerVisibilityCommand({ project: 'canonry', format: 'json' })).rejects.toMatchObject({
+      code: 'PROJECT_NAMES_CHANGED',
+      exitCode: 2,
+      message: 'The brand names, domains or competitors of project "canonry" changed 4 times while the backfill ran, so it may have written answers scored with names replaced since. Run the backfill again once they stop changing.',
+      details: { project: 'canonry', restarts: 3 },
+    })
+    expect(log).not.toHaveBeenCalled()
+    expect(passes()).toBe(4)
+    // Written over the server's rescore with the alias replaced since.
+    expect([stored('simple'), stored('portfolio')]).toEqual([notMentioned, notMentioned])
+    log.mockRestore()
+
+    midPage.onScore = null
+    expect(await backfill(backfillAnswerVisibilityCommand)).toMatchObject({ examined: 2, updated: 2, mentioned: 2 })
+    expect([stored('simple'), stored('portfolio')]).toEqual([mentionedNow, mentionedNow])
+  })
+
+  it('stops with PROJECT_NAMES_CHANGED when it sees the fourth change before a later chunk', async () => {
+    // 500 Simple answers fill the first chunk; the Advanced 501st is the second.
+    storeAnswers('r', Array.from({ length: 500 }, (_, i) => aliasAnswer(`answer-${String(i).padStart(3, '0')}`)))
+    storeAnswers('advanced', [aliasAnswer('answer-500', 'exec-builders')])
+    // Each pass, the alias flips while the first chunk is scored.
+    let passes = 0
+    midPage.onScore = (answerText) => {
+      if (serverRescoring || answerText !== aliasAnswer('answer-000').answerText) return
+      passes++
+      setAliases(passes % 2 === 1 ? [] : ['Birdhouse'])
+    }
+    let secondChunk = 0
+    const watch = midPage.onScore
+    midPage.onScore = (answerText, brandNames) => {
+      if (!serverRescoring && answerText === aliasAnswer('answer-500').answerText) secondChunk++
+      watch(answerText, brandNames)
+    }
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await expect(backfillAnswerVisibilityCommand({ project: 'canonry', format: 'json' })).rejects.toMatchObject({
+      code: 'PROJECT_NAMES_CHANGED', exitCode: 2, details: { project: 'canonry', restarts: 3 },
+    })
+    // Every pass stopped before its second chunk.
+    expect([passes, secondChunk]).toEqual([4, 0])
+  })
+
+  it('stops a preview the same way, having written nothing', async () => {
+    storeAnswers('r', [aliasAnswer('simple')])
+    storeAnswers('advanced', [aliasAnswer('portfolio', 'exec-builders')])
+    const passes = flipAliasEachPass(4)
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await expect(backfillAnswerVisibilityCommand({ project: 'canonry', format: 'json', dryRun: true })).rejects.toMatchObject({
+      code: 'PROJECT_NAMES_CHANGED',
+      exitCode: 2,
+      message: 'The brand names, domains or competitors of project "canonry" changed 4 times while the preview ran, so its counts mix old and new names. Nothing was written. Run it again once they stop changing.',
+      details: { project: 'canonry', restarts: 3 },
+    })
+    expect(log).not.toHaveBeenCalled()
+    expect(passes()).toBe(4)
+    // Only the server's rescores were written: the alias is back, so both are mentioned.
+    expect([stored('simple'), stored('portfolio')]).toEqual([mentionedNow, mentionedNow])
   })
 })
 

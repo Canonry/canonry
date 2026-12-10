@@ -167,6 +167,9 @@ const TELEMETRY_ERROR_CODES = new Set([
   // `backfill answer-visibility` found the database write lock taken by
   // another process through every try at a chunk.
   'DATABASE_LOCKED',
+  // `backfill answer-visibility` saw a project's names change more times
+  // than it starts over for.
+  'PROJECT_NAMES_CHANGED',
 ])
 
 /**

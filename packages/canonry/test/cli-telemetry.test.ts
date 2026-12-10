@@ -223,6 +223,17 @@ describe('CLI command lifecycle telemetry', () => {
     }
   })
 
+  it('names a backfill that stopped for another process instead of filing it as CLI_ERROR', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const code of ['DATABASE_LOCKED', 'PROJECT_NAMES_CHANGED'] as const) {
+      mocks.trackFinished.mockReset()
+      mocks.dispatch.mockRejectedValueOnce(new CliError({ code, message: 'x', exitCode: 2 }))
+      mocks.buildSetupState.mockReturnValue(beforeState)
+      await expect(runCli(['backfill'])).resolves.toBe(2)
+      expect(mocks.trackFinished).toHaveBeenCalledWith(expect.objectContaining({ command: 'backfill', success: false, errorCode: code }))
+    }
+  })
+
   it('names a batch command that failed for some of its items instead of filing it as CLI_ERROR', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     for (const [command, code, exitCode] of [
