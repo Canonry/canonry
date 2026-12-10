@@ -27,6 +27,9 @@ export {
 } from '@canonry/canonry-api-routes'
 
 const SNAPSHOT_BATCH_SIZE = 500
+// Answers read, scored and written at a time. A page of runs can hold
+// thousands; the server's writers take the lock while the next chunk is scored.
+const SNAPSHOT_CHUNK_SIZE = 500
 // Short pages keep each write transaction brief while a server shares the database.
 const PATH_REPAIR_PAGE_SIZE = 128
 
@@ -98,8 +101,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
         aliases: project.aliases,
       })
 
-      for (let offset = 0; offset < runIds.length; offset += SNAPSHOT_BATCH_SIZE) {
-        const batchRunIds = runIds.slice(offset, offset + SNAPSHOT_BATCH_SIZE)
+      for (const chunkIds of snapshotIdChunks(db, runIds)) {
         const snapshotRows = db.select({
           id: querySnapshots.id,
           runId: querySnapshots.runId,
@@ -116,7 +118,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
           retrievalStatus: querySnapshots.retrievalStatus,
           retrievalContract: querySnapshots.retrievalContract,
         }).from(querySnapshots)
-          .where(inArray(querySnapshots.runId, batchRunIds))
+          .where(inArray(querySnapshots.id, chunkIds))
           .all()
         const page: RescoredSnapshot[] = []
         const rewrittenIds: string[] = []
@@ -1022,6 +1024,26 @@ function correctStoredOpenAIRetrieval(
   return {
     retrievalContract: OPENAI_RETRIEVAL_CONTRACT,
     ...(reparsed?.retrievalStatus === undefined ? {} : { retrievalStatus: reparsed.retrievalStatus }),
+  }
+}
+
+/**
+ * The ids of these runs' answers, a page of runs at a time, in chunks of
+ * `SNAPSHOT_CHUNK_SIZE`. Each chunk is read and scored with no lock held, then
+ * written in its own transaction, before the next chunk is read: no
+ * transaction spans a page, and no page of answers is held in memory whole.
+ */
+function* snapshotIdChunks(db: ReturnType<typeof createClient>, runIds: readonly string[]): Generator<string[]> {
+  for (let offset = 0; offset < runIds.length; offset += SNAPSHOT_BATCH_SIZE) {
+    const ids = db.select({ id: querySnapshots.id })
+      .from(querySnapshots)
+      .where(inArray(querySnapshots.runId, runIds.slice(offset, offset + SNAPSHOT_BATCH_SIZE)))
+      .orderBy(asc(querySnapshots.id))
+      .all()
+      .map(row => row.id)
+    for (let start = 0; start < ids.length; start += SNAPSHOT_CHUNK_SIZE) {
+      yield ids.slice(start, start + SNAPSHOT_CHUNK_SIZE)
+    }
   }
 }
 

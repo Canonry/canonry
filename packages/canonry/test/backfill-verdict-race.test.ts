@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { eq } from 'drizzle-orm'
+import { count, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { determineAnswerMentioned, effectiveBrandNames, effectiveDomains } from '@canonry/canonry-contracts'
 import { createClient, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
@@ -13,13 +13,19 @@ import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 // The server is another process with its own connection. Its sentiment
 // worker, or its rescore after a names change, can write while a backfill
 // scores a page: after the page was read, before it is written. Scoring the
-// answer is that moment.
-const midPage = vi.hoisted(() => ({ answerText: null as string | null, serverWrite: null as (() => void) | null }))
+// answer is that moment, and where the server reads what the backfill has
+// committed so far.
+const midPage = vi.hoisted(() => ({
+  answerText: null as string | null,
+  serverWrite: null as (() => void) | null,
+  onScore: null as ((answerText: string) => void) | null,
+}))
 vi.mock('@canonry/canonry-contracts', async importOriginal => {
   const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
   return {
     ...actual,
     determineAnswerMentioned: (...args: Parameters<typeof actual.determineAnswerMentioned>) => {
+      midPage.onScore?.(args[0])
       const serverWrite = midPage.serverWrite
       if (serverWrite && args[0] === midPage.answerText) {
         midPage.serverWrite = null
@@ -64,6 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   midPage.answerText = null
   midPage.serverWrite = null
+  midPage.onScore = null
   vi.restoreAllMocks()
   db.$client.close()
   if (originalConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
@@ -171,5 +178,33 @@ describe('canonry backfill applies the sentiment verdict stored when it writes',
     expect(midPage.serverWrite).toBeNull()
     expect(stored('portfolio')).toEqual({ answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: ['harbor'] })
     expect(output).toMatchObject({ examined: 1, updated: 1, mentioned: 1 })
+  })
+})
+
+describe('canonry backfill answer-visibility beside a live server', () => {
+  it('writes 500 answers per transaction and lets the server write between them', async () => {
+    db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW }).run()
+    // Zero-padded, so id order is answer order: the 501st answer starts a second chunk.
+    const answers = Array.from({ length: 501 }, (_, i) => {
+      const id = `answer-${String(i).padStart(3, '0')}`
+      return { id, answerText: `${BRAND} ${id}` }
+    })
+    storeAnswers('r', answers)
+    const committedMentions = () => db.select({ count: count() }).from(querySnapshots).where(eq(querySnapshots.answerMentioned, true)).get()?.count ?? 0
+    const committedWhenScored = new Map<string, number>()
+    // The backfill's own scoring; the worker's completion scores the 501st again.
+    midPage.onScore = answerText => {
+      if (!committedWhenScored.has(answerText)) committedWhenScored.set(answerText, committedMentions())
+    }
+    // The worker judges the 501st answer wrong-subject while the backfill scores it.
+    storeVerdictMidPage('r', 'answer-500', answers[500]!.answerText, 'p')
+
+    const output = await backfill(backfillAnswerVisibilityCommand)
+    // The 500th answer is scored before anything is written, the 501st once the first 500 are committed.
+    expect([committedWhenScored.get(answers[499]!.answerText), committedWhenScored.get(answers[500]!.answerText)]).toEqual([0, 500])
+    expect(midPage.serverWrite).toBeNull()
+    expect(stored('answer-500')).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
+    expect(committedMentions()).toBe(500)
+    expect(output).toMatchObject({ examined: 501, updated: 500, mentioned: 500 })
   })
 })
