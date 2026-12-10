@@ -231,7 +231,7 @@ export interface RescoredSnapshotsWritten {
  * the outer one took. The narrow type also keeps every read inside the lock.
  */
 export function writeRescoredSnapshots(
-  db: Pick<DatabaseClient, 'transaction' | '$client'>,
+  db: Pick<DatabaseClient, 'transaction'> & { $client: Pick<DatabaseClient['$client'], 'inTransaction'> },
   page: readonly RescoredSnapshot[],
   afterWrite?: (tx: Db) => void,
 ): RescoredSnapshotsWritten {

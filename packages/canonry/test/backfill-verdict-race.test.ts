@@ -124,6 +124,19 @@ describe('canonry backfill applies the sentiment verdict stored when it writes',
     expect(stored('namesake')).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
   })
 
+  it.each(commands)('%s counts what is stored once a page it had nothing to write is done', async (_name, command) => {
+    db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW }).run()
+    storeAnswers('r', [{ id: 'namesake', answerText: NAMESAKE, answerMentioned: true }, { id: 'brand', answerText: BRAND, answerMentioned: true }])
+    storeVerdictMidPage('r', 'namesake', NAMESAKE, 'p')
+
+    // Both mentions stand as read; the verdict stored meanwhile takes one away.
+    const output = await backfill(command)
+    expect(midPage.serverWrite).toBeNull()
+    expect(stored('namesake')).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
+    expect(stored('brand')).toEqual({ answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: null })
+    expect(output).toMatchObject({ examined: 2, updated: 0, mentioned: 1 })
+  })
+
   it.each(commands)('%s leaves a mention it did not change as the server rescored it while it scores the page', async (_name, command) => {
     const names = (aliases: string[]) => effectiveBrandNames({ displayName: 'Canonry', aliases })
     const domains = effectiveDomains({ canonicalDomain: 'canonry.ai', ownedDomains: [] })
