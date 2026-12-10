@@ -17,7 +17,7 @@ const shapes = {
 function icon(name) {
   return `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`
 }
-const symbols = ['home', 'box', 'grid', 'agent', 'book', 'cli', 'api', 'tool', 'book']
+const symbols = ['home', 'box', 'grid', 'book', 'agent', 'book', 'cli', 'api', 'tool', 'book']
 const artwork = `<svg class="art" viewBox="0 0 245 176" fill="none" aria-hidden="true">
   <defs><pattern id="dots" width="11" height="11" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#d3dedb"/></pattern>
   <g id="tile" stroke-linejoin="round"><path d="M45 51v8l78 40 78-40v-8l-78 40Z" fill="#c2e9da"/>
@@ -52,6 +52,7 @@ export function layout({ page, article, headings, origin, repository, version, e
 <title>${e(page.title)} · Canonry Open Source Docs</title>
 <meta name="description" content="${e(page.description)}">
 <link rel="canonical" href="${origin}${path}"><link rel="alternate" type="text/markdown" href="${origin}${md}">
+<link rel="index" type="application/json" href="/directory.json">
 <link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header><div class="bar">
@@ -63,7 +64,7 @@ export function layout({ page, article, headings, origin, repository, version, e
 <div class="shell"><nav id="nav" aria-label="Documentation"><p class="edition"><i></i>Open source <span>v${e(version)}</span></p>${nav}</nav>
 <main id="main"><div class="crumb"><span>${e(group)} <b>/</b> ${page.parent ? `<a href="${current}">${e(navigation[index][1])}</a>` : e(navigation[index][1])}</span>
 <button data-page="${md}">${icon('copy')}Copy page</button></div>
-<article>${path === '/' ? artwork : ''}${article}</article>
+<article class="${path === '/directory' ? 'directory' : 'guide'}">${path === '/' ? artwork : ''}${article}</article>
 <footer><a href="${md}">View Markdown</a><a href="${repository}${page.source}">Source on GitHub ${icon('arrow')}</a></footer>
 <div class="next">${adjacent(-1, '← Previous')}${adjacent(1, 'Next →')}</div></main>
 <aside><h2>On this page</h2>${headings.map(h => `<a href="#${e(h.id)}">${e(h.title)}</a>`).join('')}

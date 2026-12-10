@@ -34,4 +34,11 @@ Start with `canonry_help` to discover what the current connection offers. The [t
 
 ## Retrieve documentation
 
+Start with the [JSON directory](/directory.json). Each page has a title, section, browser URL, Markdown URL and source link. Use the section to select just the guides you need. For example, list all provider guides with curl and jq.
+
+```bash
+curl -fsSL https://docs.canonry.ai/directory.json |
+  jq -r '.pages[] | select(.section == "Providers") | .markdown'
+```
+
 Request `Accept: text/markdown` or use [the Markdown index](/llms.txt). Machine-readable catalogs are available for [commands](/cli.json), [MCP tools](/tools.json) and [the REST API](/openapi.json).

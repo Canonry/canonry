@@ -1,0 +1,50 @@
+name: Open source docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  policy:
+    uses: ./.github/workflows/change-policy.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  docs:
+    needs: policy
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Generate the open-source docs
+        working-directory: docs/site
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+      - name: Test generated responses
+        if: ${{ needs.policy.outputs.owner_only != 'true' }}
+        working-directory: docs/site
+        run: node --test site.test.mjs
+      - name: Save the site and its dependency-free HTTP server
+        uses: actions/upload-artifact@v4
+        with:
+          name: canonry-docs-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            docs/site/dist/
+            docs/site/serve.mjs
+          if-no-files-found: error
+          retention-days: 14
