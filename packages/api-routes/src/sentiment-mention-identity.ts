@@ -30,9 +30,11 @@ import { sentimentHash } from './sentiment-input.js'
  * - Simple run: the verdict about the project is stored on the snapshot
  *   (`mention_identity`) and `answer_mentioned` becomes
  *   `countsAsMention(name match, verdict)`. Every recompute of the stored
- *   field (`backfillProjectAnswerMentions`) and every read-time recomputation
- *   (`resolveSnapshotMentionState`, mention share, visibility compare) applies
- *   the same rule, so none of them can resurrect the mention.
+ *   field (`backfillProjectAnswerMentions`, `canonry backfill`) and every
+ *   read-time recomputation (`resolveSnapshotMentionState`, mention share,
+ *   visibility compare) applies the same rule, so none of them can resurrect
+ *   the mention. A recompute decides it with the verdict stored when it writes
+ *   (`writeRescoredSnapshots`), not the one it read with the page.
  * - Advanced run: verdicts are per Property, so the snapshot keeps the stable
  *   keys of the Properties judged wrong-subject (`wrong_subject_target_keys`)
  *   and the report kernel drops those Properties' mentions of that answer.
@@ -182,6 +184,69 @@ export function refreshSnapshotMentionIdentity(db: Db, snapshotIds: readonly str
     }
   }
   return { examined, updated }
+}
+
+/** One snapshot update a rescore pass computed from a page it read earlier. */
+export interface RescoredSnapshot {
+  id: string
+  /** The fields the pass changes, other than a mention it recomputed. */
+  patch: Record<string, unknown>
+  /**
+   * Whether the stored answer names the project (`determineAnswerMentioned`),
+   * when the pass recomputes `answer_mentioned` from it.
+   */
+  nameMatched?: boolean
+}
+
+export interface RescoredSnapshotsWritten {
+  /** Snapshots changed. */
+  updated: number
+  /** Of the updates that carried `nameMatched`, the answers stored as mentioned. */
+  mentioned: number
+}
+
+/**
+ * Writes a rescore pass's snapshot updates, deciding each recomputed
+ * `answer_mentioned` with the verdict stored now:
+ * `countsAsMention(nameMatched, mention_identity)`, written only when it
+ * differs from the stored value. A pass scores a page after reading it, and
+ * the sentiment worker can store a verdict in between (from the server, while
+ * `canonry backfill` runs in another process); the verdict read with the page
+ * would put back the mention the worker's completion just took away.
+ *
+ * Call it inside an immediate transaction (`{ behavior: 'immediate' }`), so
+ * no other connection can store a verdict between this read and the write. A
+ * recomputed update whose snapshot is gone is skipped.
+ */
+export function writeRescoredSnapshots(tx: Db, updates: readonly RescoredSnapshot[]): RescoredSnapshotsWritten {
+  const recomputedIds = updates.filter(update => update.nameMatched !== undefined).map(update => update.id)
+  const current = new Map<string, { answerMentioned: boolean | null; mentionIdentity: MentionIdentity | null }>()
+  for (let offset = 0; offset < recomputedIds.length; offset += SNAPSHOT_CHUNK_SIZE) {
+    const rows = tx.select({
+      id: querySnapshots.id,
+      answerMentioned: querySnapshots.answerMentioned,
+      mentionIdentity: querySnapshots.mentionIdentity,
+    }).from(querySnapshots)
+      .where(inArray(querySnapshots.id, recomputedIds.slice(offset, offset + SNAPSHOT_CHUNK_SIZE)))
+      .all()
+    for (const row of rows) current.set(row.id, row)
+  }
+
+  let updated = 0
+  let mentioned = 0
+  for (const update of updates) {
+    const patch = { ...update.patch }
+    if (update.nameMatched !== undefined) {
+      const stored = current.get(update.id)
+      if (!stored) continue
+      const answerMentioned = countsAsMention(update.nameMatched, stored.mentionIdentity)
+      if (answerMentioned) mentioned++
+      if (stored.answerMentioned !== answerMentioned) patch.answerMentioned = answerMentioned
+    }
+    if (Object.keys(patch).length === 0) continue
+    updated += tx.update(querySnapshots).set(patch).where(eq(querySnapshots.id, update.id)).run().changes
+  }
+  return { updated, mentioned }
 }
 
 /**

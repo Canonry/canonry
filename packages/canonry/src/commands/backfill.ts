@@ -1,5 +1,5 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
-import { backfillProjectAnswerMentions, competitorIdentityColumns, createRunCompetitorResolver, readMarketCompetitorNames, refreshSnapshotMentionIdentity } from '@canonry/canonry-api-routes'
+import { backfillProjectAnswerMentions, competitorIdentityColumns, createRunCompetitorResolver, readMarketCompetitorNames, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type RescoredSnapshot } from '@canonry/canonry-api-routes'
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm'
 import type { GroundingSource, NormalizedQueryResult, RetrievalContract, RetrievalStatus } from '@canonry/canonry-contracts'
 import { auditLog, createClient, gaAiReferrals, gaTrafficSnapshots, migrate, parseJsonColumn, competitors, projects, querySnapshots, RawEventSampleEventTypes, rawEventSamples, runs } from '@canonry/canonry-db'
@@ -118,7 +118,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
         }).from(querySnapshots)
           .where(inArray(querySnapshots.runId, batchRunIds))
           .all()
-        const pendingUpdates: Array<{ id: string; patch: Record<string, unknown> }> = []
+        const pendingUpdates: RescoredSnapshot[] = []
         const rewrittenIds: string[] = []
 
         for (const snapshot of snapshotRows) {
@@ -132,21 +132,14 @@ export async function backfillAnswerVisibilityCommand(opts?: {
           // but only while the text it judged stands: a rewritten answer's
           // verdict is re-read from the results for its new text below.
           const textChanged = (snapshot.answerText ?? '') !== answerText
-          const nextValue = countsAsMention(
-            determineAnswerMentioned(answerText, projectBrandNames, projectDomains),
-            textChanged ? null : snapshot.mentionIdentity,
-          )
-
-          if (nextValue) mentioned++
+          const nameMatched = determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
+          const nextValue = countsAsMention(nameMatched, textChanged ? null : snapshot.mentionIdentity)
 
           const nextPatch: Record<string, unknown> = {}
 
-          if (snapshot.answerMentioned !== nextValue) {
-            nextPatch.answerMentioned = nextValue
-          }
-
           if (textChanged) {
             nextPatch.answerText = answerText
+            if (snapshot.answerMentioned !== nextValue) nextPatch.answerMentioned = nextValue
             rewrittenIds.push(snapshot.id)
           }
 
@@ -203,26 +196,27 @@ export async function backfillAnswerVisibilityCommand(opts?: {
             Object.assign(nextPatch, retrievalCorrection)
           }
 
-          if (Object.keys(nextPatch).length > 0) {
-            pendingUpdates.push({ id: snapshot.id, patch: nextPatch })
-          }
+          const pending = Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextValue
+          // An answer whose text stands gets its mention decided again by the
+          // write, with the verdict stored then, and counted there.
+          const decidedByWrite = pending && !isDryRun && !textChanged
+          if (pending) pendingUpdates.push({ id: snapshot.id, patch: nextPatch, nameMatched: textChanged ? undefined : nameMatched })
+          if (nextValue && !decidedByWrite) mentioned++
         }
 
         if (pendingUpdates.length > 0) {
           if (isDryRun) {
             wouldUpdate += pendingUpdates.length
           } else {
-            db.transaction((tx) => {
-              for (const update of pendingUpdates) {
-                tx.update(querySnapshots)
-                  .set(update.patch)
-                  .where(eq(querySnapshots.id, update.id))
-                  .run()
-              }
+            // Immediate: the write lock is held from the verdict re-read to the last write.
+            const written = db.transaction((tx) => {
+              const result = writeRescoredSnapshots(tx, pendingUpdates)
               // A verdict judged the old text; re-read the rewritten answers'.
               if (rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, rewrittenIds)
-            })
-            updated += pendingUpdates.length
+              return result
+            }, { behavior: 'immediate' })
+            updated += written.updated
+            mentioned += written.mentioned
           }
         }
       }

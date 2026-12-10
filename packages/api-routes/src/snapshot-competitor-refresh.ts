@@ -12,6 +12,7 @@ import type { DatabaseClient } from '@canonry/canonry-db'
 import { parseJsonColumn, querySnapshots, runs } from '@canonry/canonry-db'
 import { answerIdentityChanged, readAnswerIdentity, type AnswerIdentity } from './answer-identity.js'
 import { createRunCompetitorResolver } from './plan-competitors.js'
+import { writeRescoredSnapshots, type RescoredSnapshot } from './sentiment-mention-identity.js'
 
 /**
  * Rescoring stored answer-visibility snapshots from their stored evidence.
@@ -66,7 +67,10 @@ export interface ProjectAnswerMentionsBackfillOptions {
  * A snapshot with no stored answer text keeps its stored `answerMentioned`:
  * there is no evidence to recompute it from, and readers fall back to that
  * stored value. A name match whose stored sentiment verdict is `wrong-subject`
- * (`mentionIdentity`) stays not mentioned (`countsAsMention`).
+ * (`mentionIdentity`) stays not mentioned (`countsAsMention`), judged by the
+ * verdict stored when the chunk is written (`writeRescoredSnapshots`): the
+ * sentiment worker in another process (the server, while `canonry backfill`
+ * runs) can store one after the chunk is read.
  *
  * `competitorFieldsOnly` is the pass a competitor names change runs (curated,
  * auto-detected or blocked): it leaves `answerMentioned` alone and skips
@@ -213,7 +217,7 @@ function* projectAnswerMentionsSteps(
         }).from(querySnapshots)
           .where(inArray(querySnapshots.id, snapshotIds.slice(offset, offset + ANSWER_MENTIONS_CHUNK_SIZE)))
           .all()
-        const pendingUpdates: Array<{ id: string; patch: Record<string, unknown> }> = []
+        const pendingUpdates: RescoredSnapshot[] = []
 
         for (const snapshot of snapshotRows) {
           if (competitorFieldsOnly && snapshot.answerText == null) continue
@@ -221,12 +225,14 @@ function* projectAnswerMentionsSteps(
 
           const answerText = snapshot.answerText ?? ''
           // No stored text, or a competitor-only pass: the stored value stands.
-          // A name match sentiment judged wrong-subject stays unmentioned
-          // (`refreshSnapshotMentionIdentity` keeps that verdict).
-          const nextAnswerMentioned = competitorFieldsOnly || snapshot.answerText == null
+          const nameMatched = competitorFieldsOnly || snapshot.answerText == null
+            ? undefined
+            : determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
+          // A name match sentiment judged wrong-subject stays unmentioned. The
+          // write decides it again with the verdict stored then.
+          const nextAnswerMentioned = nameMatched === undefined
             ? snapshot.answerMentioned
-            : countsAsMention(determineAnswerMentioned(answerText, projectBrandNames, projectDomains), snapshot.mentionIdentity)
-          if (nextAnswerMentioned) mentioned++
+            : countsAsMention(nameMatched, snapshot.mentionIdentity)
 
           const citedDomains = snapshot.citedDomains
           const groundingSources = readStoredGroundingSources(snapshot.rawResponse)
@@ -255,9 +261,6 @@ function* projectAnswerMentionsSteps(
           )
 
           const nextPatch: Record<string, unknown> = {}
-          if (snapshot.answerMentioned !== nextAnswerMentioned) {
-            nextPatch.answerMentioned = nextAnswerMentioned
-          }
           if (JSON.stringify(snapshot.competitorOverlap) !== JSON.stringify(nextCompetitorOverlap)) {
             nextPatch.competitorOverlap = nextCompetitorOverlap
           }
@@ -265,24 +268,21 @@ function* projectAnswerMentionsSteps(
             nextPatch.recommendedCompetitors = nextRecommendedCompetitors
           }
 
-          if (Object.keys(nextPatch).length > 0) {
-            pendingUpdates.push({ id: snapshot.id, patch: nextPatch })
-          }
+          const pending = Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextAnswerMentioned
+          if (pending) pendingUpdates.push({ id: snapshot.id, patch: nextPatch, nameMatched })
+          // A mention the write decides again is counted there.
+          const decidedByWrite = pending && !isDryRun && nameMatched !== undefined
+          if (nextAnswerMentioned && !decidedByWrite) mentioned++
         }
 
         if (pendingUpdates.length > 0) {
           if (isDryRun) {
             wouldUpdate += pendingUpdates.length
           } else {
-            db.transaction((tx) => {
-              for (const update of pendingUpdates) {
-                tx.update(querySnapshots)
-                  .set(update.patch)
-                  .where(eq(querySnapshots.id, update.id))
-                  .run()
-              }
-            })
-            updated += pendingUpdates.length
+            // Immediate: the write lock is held from the verdict re-read to the last write.
+            const written = db.transaction(tx => writeRescoredSnapshots(tx, pendingUpdates), { behavior: 'immediate' })
+            updated += written.updated
+            mentioned += written.mentioned
           }
         }
       }
