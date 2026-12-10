@@ -193,8 +193,9 @@ export interface RescoredSnapshot {
   patch: Record<string, unknown>
   /**
    * Whether the stored answer names the project (`determineAnswerMentioned`),
-   * when the pass decides `answer_mentioned` from it. The write then decides
-   * the mention with the verdict stored at that moment, never from `patch`.
+   * given only when the pass changes `answer_mentioned` from what it read.
+   * The write then decides the mention with the verdict stored at that
+   * moment, never from `patch`.
    */
   nameMatched?: boolean
 }
@@ -202,31 +203,42 @@ export interface RescoredSnapshot {
 export interface RescoredSnapshotsWritten {
   /** Snapshots changed. */
   updated: number
-  /** The page's answers stored as mentioned when the write commits. */
+  /** The page's answers stored as mentioned once the page is written. */
   mentioned: number
 }
 
 /**
- * Writes one page of a rescore pass, deciding each recomputed
- * `answer_mentioned` with the verdict stored now:
- * `countsAsMention(nameMatched, mention_identity)`, written only when it
- * differs from the stored value. A pass scores a page after reading it, and
- * the sentiment worker can store a verdict in between (from the server, while
- * `canonry backfill` runs in another process); the verdict read with the page
- * would put back the mention the worker's completion just took away.
+ * Writes one page of a rescore pass, deciding each mention the pass changed
+ * with the verdict stored now: `countsAsMention(nameMatched,
+ * mention_identity)`, written only when it differs from the stored value. A
+ * pass scores a page after reading it, and the sentiment worker can store a
+ * verdict in between (from the server, while `canonry backfill` runs in
+ * another process); the verdict read with the page would put back the mention
+ * the worker's completion just took away. A mention the pass left as it read
+ * it is not decided again: the worker's completion keeps it in step with the
+ * verdict, and a decision here could only revert a newer rescore.
  *
- * The write is one immediate transaction: `BEGIN IMMEDIATE` takes the write
- * lock before the re-read (waiting out `busy_timeout`, like any writer), so
- * no other connection can commit between the re-read and the last update.
- * `afterWrite` runs inside it, after the updates. Give every snapshot of the
- * page: one with nothing to change is not written but still counts toward
- * `mentioned`, and one deleted since the page was read is skipped.
+ * Give every snapshot of the page: one with neither a patch nor `nameMatched`
+ * is not written but counts toward `mentioned`, and one deleted since the
+ * page was read is skipped. A page with something to write is one immediate
+ * transaction: `BEGIN IMMEDIATE` takes the write lock before the re-read
+ * (waiting out `busy_timeout`, like any writer), so no other connection can
+ * commit between the re-read and the last update. `afterWrite` runs inside
+ * it, after the updates. A page with nothing to write only counts.
+ *
+ * `db` is the client, never a transaction (it has no `$client`): inside
+ * another transaction this one would be a savepoint, holding only the lock
+ * the outer one took. The narrow type also keeps every read inside the lock.
  */
 export function writeRescoredSnapshots(
-  db: Pick<DatabaseClient, 'transaction'>,
+  db: Pick<DatabaseClient, 'transaction' | '$client'>,
   page: readonly RescoredSnapshot[],
   afterWrite?: (tx: Db) => void,
 ): RescoredSnapshotsWritten {
+  if (db.$client.inTransaction) throw new Error('writeRescoredSnapshots takes its own write lock; call it outside any transaction')
+  const writes = page.some(snapshot => snapshot.nameMatched !== undefined || Object.keys(snapshot.patch).length > 0)
+  if (!writes) return db.transaction(tx => ({ updated: 0, mentioned: countMentioned(tx, page) }))
+
   return db.transaction((tx) => {
     const decidedIds = page.filter(snapshot => snapshot.nameMatched !== undefined).map(snapshot => snapshot.id)
     const stored = new Map<string, { answerMentioned: boolean | null; mentionIdentity: MentionIdentity | null }>()
@@ -256,16 +268,20 @@ export function writeRescoredSnapshots(
       updated += tx.update(querySnapshots).set(patch).where(eq(querySnapshots.id, snapshot.id)).run().changes
     }
     afterWrite?.(tx)
-
-    let mentioned = 0
-    for (let offset = 0; offset < page.length; offset += SNAPSHOT_CHUNK_SIZE) {
-      const ids = page.slice(offset, offset + SNAPSHOT_CHUNK_SIZE).map(snapshot => snapshot.id)
-      mentioned += tx.select({ count: count() }).from(querySnapshots)
-        .where(and(inArray(querySnapshots.id, ids), eq(querySnapshots.answerMentioned, true)))
-        .get()?.count ?? 0
-    }
-    return { updated, mentioned }
+    return { updated, mentioned: countMentioned(tx, page) }
   }, { behavior: 'immediate' })
+}
+
+/** The page's answers stored as mentioned. */
+function countMentioned(db: Db, page: readonly RescoredSnapshot[]): number {
+  let mentioned = 0
+  for (let offset = 0; offset < page.length; offset += SNAPSHOT_CHUNK_SIZE) {
+    const ids = page.slice(offset, offset + SNAPSHOT_CHUNK_SIZE).map(snapshot => snapshot.id)
+    mentioned += db.select({ count: count() }).from(querySnapshots)
+      .where(and(inArray(querySnapshots.id, ids), eq(querySnapshots.answerMentioned, true)))
+      .get()?.count ?? 0
+  }
+  return mentioned
 }
 
 /**

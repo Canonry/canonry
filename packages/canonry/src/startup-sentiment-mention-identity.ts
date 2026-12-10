@@ -8,8 +8,8 @@ import { dataRepairCompletions, type DatabaseClient } from '@canonry/canonry-db'
 
 /**
  * Raise to run the pass again after a change to how verdicts become mention
- * identity. 2: repairs answers a `canonry backfill` running beside the server
- * wrote back as mentioned over a wrong-subject verdict (before 7.147.4).
+ * identity. 2: repairs answers an older `canonry backfill`, running beside the
+ * server, wrote back as mentioned over a wrong-subject verdict.
  */
 export const SENTIMENT_MENTION_IDENTITY_REPAIR_VERSION = 2
 const REPAIR_NAME = 'sentiment-mention-identity'

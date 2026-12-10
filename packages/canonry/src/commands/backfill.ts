@@ -136,6 +136,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
           const textChanged = (snapshot.answerText ?? '') !== answerText
           const nameMatched = determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
           const nextValue = countsAsMention(nameMatched, textChanged ? null : snapshot.mentionIdentity)
+          const mentionChanged = snapshot.answerMentioned !== nextValue
           if (nextValue) pageMentioned++
 
           const nextPatch: Record<string, unknown> = {}
@@ -144,7 +145,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
             nextPatch.answerText = answerText
             // Written as is: a stored verdict judged the old text, and the
             // refresh after the write reads the new text's.
-            if (snapshot.answerMentioned !== nextValue) nextPatch.answerMentioned = nextValue
+            if (mentionChanged) nextPatch.answerMentioned = nextValue
             rewrittenIds.push(snapshot.id)
           }
 
@@ -201,24 +202,22 @@ export async function backfillAnswerVisibilityCommand(opts?: {
             Object.assign(nextPatch, retrievalCorrection)
           }
 
-          // An answer whose text stands gets its mention decided by the write,
-          // with the verdict stored then.
-          page.push({ id: snapshot.id, patch: nextPatch, nameMatched: textChanged ? undefined : nameMatched })
-          if (Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextValue) pending++
+          // A changed mention of an answer whose text stands is decided by the
+          // write, with the verdict stored then.
+          page.push({ id: snapshot.id, patch: nextPatch, nameMatched: mentionChanged && !textChanged ? nameMatched : undefined })
+          if (Object.keys(nextPatch).length > 0 || mentionChanged) pending++
         }
 
         if (isDryRun) {
           wouldUpdate += pending
           mentioned += pageMentioned
-        } else if (pending > 0) {
+        } else {
           const written = writeRescoredSnapshots(db, page, (tx) => {
             // A verdict judged the old text; re-read the rewritten answers'.
             if (rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, rewrittenIds)
           })
           updated += written.updated
           mentioned += written.mentioned
-        } else {
-          mentioned += pageMentioned
         }
       }
     }

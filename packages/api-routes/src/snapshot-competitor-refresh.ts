@@ -67,10 +67,10 @@ export interface ProjectAnswerMentionsBackfillOptions {
  * A snapshot with no stored answer text keeps its stored `answerMentioned`:
  * there is no evidence to recompute it from, and readers fall back to that
  * stored value. A name match whose stored sentiment verdict is `wrong-subject`
- * (`mentionIdentity`) stays not mentioned (`countsAsMention`), judged by the
- * verdict stored when the chunk is written (`writeRescoredSnapshots`): the
- * sentiment worker in another process (the server, while `canonry backfill`
- * runs) can store one after the chunk is read.
+ * (`mentionIdentity`) stays not mentioned (`countsAsMention`). A mention the
+ * pass changes is judged by the verdict stored when the chunk is written
+ * (`writeRescoredSnapshots`): the sentiment worker in another process (the
+ * server, while `canonry backfill` runs) can store one after the chunk is read.
  *
  * `competitorFieldsOnly` is the pass a competitor names change runs (curated,
  * auto-detected or blocked): it leaves `answerMentioned` alone and skips
@@ -231,10 +231,11 @@ function* projectAnswerMentionsSteps(
             ? undefined
             : determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
           // A name match sentiment judged wrong-subject stays unmentioned. The
-          // write decides it again with the verdict stored then.
+          // write decides a changed mention again, with the verdict stored then.
           const nextAnswerMentioned = nameMatched === undefined
             ? snapshot.answerMentioned
             : countsAsMention(nameMatched, snapshot.mentionIdentity)
+          const mentionChanged = snapshot.answerMentioned !== nextAnswerMentioned
 
           const citedDomains = snapshot.citedDomains
           const groundingSources = readStoredGroundingSources(snapshot.rawResponse)
@@ -270,20 +271,18 @@ function* projectAnswerMentionsSteps(
             nextPatch.recommendedCompetitors = nextRecommendedCompetitors
           }
 
-          page.push({ id: snapshot.id, patch: nextPatch, nameMatched })
-          if (Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextAnswerMentioned) pending++
+          page.push({ id: snapshot.id, patch: nextPatch, nameMatched: mentionChanged ? nameMatched : undefined })
+          if (Object.keys(nextPatch).length > 0 || mentionChanged) pending++
           if (nextAnswerMentioned) pageMentioned++
         }
 
         if (isDryRun) {
           wouldUpdate += pending
           mentioned += pageMentioned
-        } else if (pending > 0) {
+        } else {
           const written = writeRescoredSnapshots(db, page)
           updated += written.updated
           mentioned += written.mentioned
-        } else {
-          mentioned += pageMentioned
         }
       }
     }

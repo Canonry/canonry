@@ -471,8 +471,8 @@ describe('sentiment identity verdicts on stored mentions', () => {
     service.configure('p', { enabled: true }); source('r1')
     const { runtime } = worker(judged('wrong-subject'))
     await runtime.tick(); await runtime.tick()
-    // Repaired by an earlier version; then a backfill running beside the
-    // server wrote the name match back over the verdict (before 7.147.4).
+    // Repaired at version 1; then an older backfill running beside the
+    // server wrote the name match back over the verdict.
     db.insert(dataRepairCompletions).values({ name: 'sentiment-mention-identity', version: 1, completedAt: time }).run()
     db.update(querySnapshots).set({ answerMentioned: true }).where(eq(querySnapshots.id, 's-r1')).run()
     expect(repairSentimentMentionIdentityOnStartup(db)).toEqual({ examined: 1, updated: 1 })
