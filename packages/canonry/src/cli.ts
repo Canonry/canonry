@@ -164,6 +164,9 @@ const TELEMETRY_ERROR_CODES = new Set([
   'AGENT_TURN_FAILED',
   // A file or stdin the caller named could not be read (`cli-input.ts`).
   'FILE_READ_ERROR',
+  // `backfill answer-visibility` found the database write lock taken by
+  // another process through every try at a chunk.
+  'DATABASE_LOCKED',
 ])
 
 /**

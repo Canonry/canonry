@@ -36,6 +36,22 @@ vi.mock('@canonry/canonry-contracts', async importOriginal => {
   }
 })
 
+// SQLite waits out another connection's write lock for `busy_timeout`
+// (5 s) before it gives up. A test sets how long connections opened from
+// then on wait, so a lock the server keeps fails the backfill's write at once.
+const lockWait = vi.hoisted(() => ({ busyTimeoutMs: null as number | null }))
+vi.mock('@canonry/canonry-db', async importOriginal => {
+  const actual = await importOriginal<typeof import('@canonry/canonry-db')>()
+  return {
+    ...actual,
+    createClient: (...args: Parameters<typeof actual.createClient>) => {
+      const client = actual.createClient(...args)
+      if (lockWait.busyTimeoutMs !== null) client.$client.pragma(`busy_timeout = ${lockWait.busyTimeoutMs}`)
+      return client
+    },
+  }
+})
+
 const NOW = '2026-12-01T00:00:00.000Z'
 // Both name the brand, "Canonry"; the first means the word it shares.
 const NAMESAKE = 'A canonry is the office of a canon in a cathedral chapter.'
@@ -68,6 +84,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  lockWait.busyTimeoutMs = null
   midPage.answerText = null
   midPage.serverWrite = null
   midPage.onScore = null
@@ -298,5 +315,111 @@ describe('canonry backfill answer-visibility when the server changes the project
     // that change does not start a fifth.
     expect([stored('simple'), stored('portfolio')]).toEqual([notMentioned, notMentioned])
     expect(output).toMatchObject({ examined: 2, updated: 8, mentioned: 0, restarts: 3 })
+  })
+})
+
+describe('canonry backfill answer-visibility when the server holds the write lock', () => {
+  const mentioned = { answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: null }
+  const notMentioned = { answerMentioned: false, mentionIdentity: null, wrongSubjectTargetKeys: null }
+
+  beforeEach(() => {
+    db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW }).run()
+    storeAdvancedRun(db, { id: 'advanced', projectId: 'p', now: NOW })
+    // The backfill's connection, opened next, gives up on the lock at once.
+    lockWait.busyTimeoutMs = 0
+  })
+
+  it('reads, scores and writes the chunk again once the lock is free, on Simple and Advanced runs', async () => {
+    storeAnswers('r', [{ id: 'simple', answerText: BRAND }])
+    storeAnswers('advanced', [{ id: 'portfolio', answerText: PROPERTY, executionId: 'exec-builders' }])
+    // The server takes the lock while the backfill scores the chunk, keeps it
+    // through the first write, and has let it go by the second scoring.
+    let scorings = 0
+    midPage.onScore = (answerText) => {
+      if (answerText !== BRAND) return
+      scorings++
+      if (scorings === 1) db.$client.exec('BEGIN IMMEDIATE')
+      if (scorings === 2) db.$client.exec('COMMIT')
+    }
+
+    const output = await backfill(backfillAnswerVisibilityCommand)
+    expect(scorings).toBe(2)
+    expect([stored('simple'), stored('portfolio')]).toEqual([mentioned, mentioned])
+    // Each answer counted once, though scored twice.
+    expect(output).toMatchObject({ examined: 2, updated: 2, mentioned: 2 })
+  })
+
+  it('stops with DATABASE_LOCKED when the lock stays taken through every try, keeping the chunks written before', async () => {
+    // 500 Simple answers fill the first chunk; the Advanced 501st is the second.
+    storeAnswers('r', Array.from({ length: 500 }, (_, i) => {
+      const id = `answer-${String(i).padStart(3, '0')}`
+      return { id, answerText: `${BRAND} ${id}` }
+    }))
+    storeAnswers('advanced', [{ id: 'answer-500', answerText: PROPERTY, executionId: 'exec-builders' }])
+    // The server takes the lock once the first chunk is written, as the
+    // backfill scores the second, and keeps it.
+    let tries = 0
+    midPage.onScore = (answerText) => {
+      if (answerText !== PROPERTY) return
+      if (tries++ === 0) db.$client.exec('BEGIN IMMEDIATE')
+    }
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await expect(backfillAnswerVisibilityCommand({ project: 'canonry', format: 'json' })).rejects.toMatchObject({
+      code: 'DATABASE_LOCKED',
+      exitCode: 2,
+      message: 'Could not write a chunk of answers: another process held the database write lock through 4 tries. Answers written before it stay written. Run the backfill again to finish.',
+      details: { tries: 4 },
+    })
+    expect(log).not.toHaveBeenCalled()
+    expect(tries).toBe(4)
+    db.$client.exec('ROLLBACK')
+    expect(committedMentions()).toBe(500)
+    expect(stored('answer-500')).toEqual(notMentioned)
+  })
+
+  it('scores a chunk it tries again with the names stored once the lock is free', async () => {
+    db.update(projects).set({ aliases: ['Birdhouse'] }).where(eq(projects.id, 'p')).run()
+    storeAnswers('r', [{ id: 'simple', answerText: `${ALIAS} simple` }])
+    storeAnswers('advanced', [{ id: 'portfolio', answerText: `${ALIAS} portfolio`, executionId: 'exec-builders' }])
+    // As the backfill scores the chunk, the operator removes the alias, and
+    // another server writer takes the lock until the chunk is scored again.
+    const scoredWith: string[][] = []
+    let writer: DatabaseClient | undefined
+    midPage.onScore = (_answerText, brandNames) => {
+      scoredWith.push([...brandNames])
+      if (scoredWith.length === 1) {
+        db.update(projects).set({ aliases: [] }).where(eq(projects.id, 'p')).run()
+        writer = createClient(path.join(tmpDir, 'canonry.db'))
+        writer.$client.exec('BEGIN IMMEDIATE')
+      }
+      if (scoredWith.length === 3) writer?.$client.exec('COMMIT')
+    }
+
+    try {
+      const output = await backfill(backfillAnswerVisibilityCommand)
+      const names = (aliases: string[]) => effectiveBrandNames({ displayName: 'Canonry', aliases })
+      // Its second try starts over with the names stored then.
+      expect(scoredWith).toEqual([names(['Birdhouse']), names(['Birdhouse']), names([]), names([])])
+      expect([stored('simple'), stored('portfolio')]).toEqual([notMentioned, notMentioned])
+      expect(output).toMatchObject({ examined: 2, updated: 0, mentioned: 0, restarts: 1 })
+    } finally {
+      writer?.$client.close()
+    }
+  })
+
+  it('stops at once, with the error itself, when a write fails for another reason', async () => {
+    storeAnswers('r', [{ id: 'simple', answerText: BRAND }])
+    db.$client.exec(`CREATE TRIGGER refuse_rescore BEFORE UPDATE ON query_snapshots BEGIN SELECT RAISE(ABORT, 'rescore refused'); END`)
+    let scorings = 0
+    midPage.onScore = () => { scorings++ }
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await expect(backfillAnswerVisibilityCommand({ project: 'canonry', format: 'json' })).rejects.toMatchObject({
+      code: 'SQLITE_CONSTRAINT_TRIGGER',
+      message: 'rescore refused',
+    })
+    expect(scorings).toBe(1)
+    expect(stored('simple')).toEqual(notMentioned)
   })
 })

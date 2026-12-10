@@ -13,7 +13,7 @@ import { openrouterAdapter } from '@canonry/canonry-provider-openrouter'
 import { loadConfig } from '../config.js'
 import { resolveStoredApiResponse } from '../stored-answer-anchors.js'
 import type { CliFormat } from '../cli-error.js'
-import { CliError, isMachineFormat } from '../cli-error.js'
+import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
 import { determineCitationState } from '../citation-utils.js'
 import { reclassifyStoredTraffic, type StoredTrafficReclassification } from '../traffic-reclassify.js'
 import { printJson } from '../cli-output.js'
@@ -903,6 +903,14 @@ function correctStoredOpenAIRetrieval(
  */
 const VISIBILITY_MAX_RESTARTS = 3
 
+/**
+ * Tries at writing one chunk while another process (the server) holds the
+ * database write lock. Each try waits out the connection's `busy_timeout`
+ * (5 s) before SQLite gives up, and the chunk is read and scored again
+ * before the next, so the backfill waits about 20 s before it stops.
+ */
+const CHUNK_WRITE_TRIES = 4
+
 /** What one reading of a project's identity scores its answers with. */
 interface AnswerScoring {
   fingerprint: AnswerIdentityFingerprint
@@ -943,6 +951,11 @@ interface VisibilityCounts {
  * the new names, at most `VISIBILITY_MAX_RESTARTS` times, so the chunks
  * written before the change, and one scored while it landed, are rescored.
  *
+ * A chunk whose write finds the write lock still taken once `busy_timeout`
+ * runs out is read again (after the identity), scored and written, up to
+ * `CHUNK_WRITE_TRIES` tries in all. Then the command stops with
+ * `DATABASE_LOCKED` (exit 2); the chunks written before it stay written.
+ *
  * The counts are the last pass's, except writes: `updated` counts every one
  * (an answer written in two passes counts twice), and a run counts a relabel
  * when it writes it, since a later pass reads it relabeled.
@@ -976,31 +989,43 @@ function backfillProjectAnswerVisibility(
     if (isDryRun) counts.retrievalRelabeled = 0
     let chunks = 0
     for (const chunkIds of snapshotIdChunks(db, runIds)) {
-      if (chunks++ > 0) {
-        const changed = identityChanged()
-        if (changed === null) return counts
-        if (changed && counts.restarts < VISIBILITY_MAX_RESTARTS) {
-          counts.restarts++
-          continue passes
+      const first = chunks++ === 0
+      for (let tries = 1; ; tries++) {
+        // The names may have changed before any chunk after the first, and
+        // while the server held the lock a try waited for.
+        if (!first || tries > 1) {
+          const changed = identityChanged()
+          if (changed === null) return counts
+          if (changed && counts.restarts < VISIBILITY_MAX_RESTARTS) {
+            counts.restarts++
+            continue passes
+          }
         }
+        const chunk = scoreVisibilityChunk(db, chunkIds, scoring, planVersionByRun)
+        if (isDryRun) {
+          counts.wouldUpdate += chunk.pending
+          counts.mentioned += chunk.mentioned
+          counts.retrievalRelabeled += chunk.relabeled
+        } else {
+          const written = writeVisibilityChunk(db, chunk)
+          if (!written) {
+            if (tries < CHUNK_WRITE_TRIES) continue
+            throw new CliError({
+              code: 'DATABASE_LOCKED',
+              message: `Could not write a chunk of answers: another process held the database write lock through ${CHUNK_WRITE_TRIES} tries. Answers written before it stay written. Run the backfill again to finish.`,
+              details: { tries: CHUNK_WRITE_TRIES },
+              exitCode: EXIT_SYSTEM_ERROR,
+            })
+          }
+          counts.updated += written.updated
+          counts.mentioned += written.mentioned
+          counts.retrievalRelabeled += chunk.relabeled
+        }
+        counts.examined += chunk.examined
+        counts.reparsed += chunk.reparsed
+        counts.providerErrors += chunk.providerErrors
+        break
       }
-      const chunk = scoreVisibilityChunk(db, chunkIds, scoring, planVersionByRun)
-      counts.examined += chunk.examined
-      counts.reparsed += chunk.reparsed
-      counts.providerErrors += chunk.providerErrors
-      if (isDryRun) {
-        counts.wouldUpdate += chunk.pending
-        counts.mentioned += chunk.mentioned
-        counts.retrievalRelabeled += chunk.relabeled
-        continue
-      }
-      const written = writeRescoredSnapshots(db, chunk.page, (tx) => {
-        // A verdict judged the old text; re-read the rewritten answers'.
-        if (chunk.rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, chunk.rewrittenIds)
-      })
-      counts.updated += written.updated
-      counts.mentioned += written.mentioned
-      counts.retrievalRelabeled += chunk.relabeled
     }
     // A change that landed while the last chunk was scored.
     if (identityChanged() && counts.restarts < VISIBILITY_MAX_RESTARTS) {
@@ -1009,6 +1034,28 @@ function backfillProjectAnswerVisibility(
     }
     return counts
   }
+}
+
+/** Writes a scored chunk; null when another connection held the write lock past `busy_timeout`. */
+function writeVisibilityChunk(db: DatabaseClient, chunk: ScoredVisibilityChunk): ReturnType<typeof writeRescoredSnapshots> | null {
+  try {
+    return writeRescoredSnapshots(db, chunk.page, (tx) => {
+      // A verdict judged the old text; re-read the rewritten answers'.
+      if (chunk.rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, chunk.rewrittenIds)
+    })
+  } catch (error) {
+    if (isDatabaseLocked(error)) return null
+    throw error
+  }
+}
+
+/**
+ * SQLite gave up waiting for another connection's lock: `SQLITE_BUSY`, or an
+ * extended code of it, on the `BEGIN IMMEDIATE` that takes the write lock.
+ */
+function isDatabaseLocked(error: unknown): boolean {
+  const code = error instanceof Error ? (error as Error & { code?: unknown }).code : undefined
+  return typeof code === 'string' && /^SQLITE_BUSY(?:_|$)/.test(code)
 }
 
 /** One chunk of answers, read and scored, with nothing written yet. */
