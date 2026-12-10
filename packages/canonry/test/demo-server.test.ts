@@ -6,12 +6,14 @@ import { createDemoServer } from '../src/demo-server.js'
 import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema } from '@canonry/canonry-contracts'
 
 const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-integration-'))
+// The sample is seeded relative to this instant, so its dates stay fixed.
+const NOW = new Date('2026-12-09T18:00:00.000Z')
 let app: Awaited<ReturnType<typeof createDemoServer>>
 const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Demo must not use the network'))
 beforeAll(async () => {
   mkdirSync(join(dir, 'assets'))
   writeFileSync(join(dir, 'index.html'), '<!doctype html><html><head></head><body><div id="root"></div></body></html>')
-  app = await createDemoServer({ assetsDir: dir, now: new Date('2026-12-09T18:00:00.000Z') })
+  app = await createDemoServer({ assetsDir: dir, now: NOW })
 }, 20000)
 afterAll(async () => { await app?.close(); network.mockRestore(); rmSync(dir, { recursive: true, force: true }) })
 
@@ -185,7 +187,10 @@ describe('populated demo integration', () => {
       return response.json()
     }
     expect((await read('traffic/sources')).sources.length).toBeGreaterThan(0)
-    expect(JSON.stringify(await read('traffic/events'))).toContain('gptbot')
+    // The seed's crawler events fill the 24 hours before NOW. The route's
+    // default window ends at the real clock instead, so name the seed's day.
+    const seededDay = new URLSearchParams({ since: new Date(NOW.getTime() - 24 * 3600_000).toISOString(), until: NOW.toISOString() })
+    expect(JSON.stringify(await read(`traffic/events?${seededDay}`))).toContain('gptbot')
     expect(JSON.stringify(await read('technical-aeo/pages'))).toContain('overallScore')
     expect(JSON.stringify(await read('research/runs'))).toContain('completed')
     const discoveries = await read('discover/sessions')
