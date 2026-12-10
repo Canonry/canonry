@@ -6,13 +6,13 @@ import { gzipSync } from 'node:zlib'
 
 const root = new URL('./dist/', import.meta.url)
 const types = { md: 'text/markdown', html: 'text/html', css: 'text/css', js: 'text/javascript',
-  txt: 'text/plain', xml: 'application/xml', json: 'application/json', woff2: 'font/woff2', svg: 'image/svg+xml' }
+  txt: 'text/plain', xml: 'application/xml', json: 'application/json', woff2: 'font/woff2', svg: 'image/svg+xml', png: 'image/png' }
 
 // Only serve names emitted by the builder. No user input reaches the filesystem.
 const files = new Map(JSON.parse(readFileSync(new URL('files.json', root), 'utf8')).map(name => {
   const ext = name.split('.').at(-1)
   const body = readFileSync(new URL(name, root))
-  return ['/' + name, { body, type: types[ext] + (ext === 'woff2' ? '' : '; charset=utf-8'),
+  return ['/' + name, { body, type: types[ext] + (ext === 'woff2' || ext === 'png' ? '' : '; charset=utf-8'),
     gzip: body.length > 1200 && ext !== 'woff2' ? gzipSync(body, { level: 4 }) : null }]
 }))
 
