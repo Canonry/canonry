@@ -1,4 +1,4 @@
-import { sections } from './guides.mjs'
+import { sections, browserPath } from './guides.mjs'
 
 // Group guides in sidebar order and put the generated reference pages under their parent.
 export function directory(pages, origin, repository, version, revision) {
@@ -12,7 +12,7 @@ export function directory(pages, origin, repository, version, revision) {
   const entries = []
   const guide = ['Browse the guides and reference for Canonry Open Source. Agents can read the [JSON directory](/directory.json) or the [Markdown index](/llms.txt).']
   const index = ['# Canonry Open Source', '> Self-hosted AI visibility, SEO and agent workflows. Source version ' + version +
-    '. Plain curl requests and explicit .md links return Markdown.',
+    '. Use explicit .md links for Markdown with curl or any HTTP client.',
     '[Directory JSON](' + origin + '/directory.json) · [All pages in one file](' + origin + '/llms-full.txt)']
   for (const [section, items] of groups) {
     const links = []
@@ -20,7 +20,7 @@ export function directory(pages, origin, repository, version, revision) {
     for (const { title, path, source } of items) {
       if (paths.has(path)) throw Error('Duplicate directory entry ' + path)
       paths.add(path)
-      const url = origin + path
+      const url = origin + browserPath(path)
       const raw = origin + (path === '/' ? '/index' : path) + '.md'
       entries.push({ title, section, url, markdown: raw, source: repository + source })
       if (path !== '/directory') links.push(`- [${title}](${path})`)

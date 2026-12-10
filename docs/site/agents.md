@@ -41,4 +41,4 @@ curl -fsSL https://docs.canonry.ai/directory.json |
   jq -r '.pages[] | select(.section == "Providers") | .markdown'
 ```
 
-Request `Accept: text/markdown` or use [the Markdown index](/llms.txt). Machine-readable catalogs are available for [commands](/cli.json), [MCP tools](/tools.json) and [the REST API](/openapi.json).
+Use the explicit `.md` URLs from the directory or [the Markdown index](/llms.txt) to read guides without HTML. Machine-readable catalogs are available for [commands](/cli.json), [MCP tools](/tools.json) and [the REST API](/openapi.json).

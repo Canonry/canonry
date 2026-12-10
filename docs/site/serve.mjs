@@ -1,3 +1,4 @@
+import { prefersMarkdown } from './edge.mjs'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -15,21 +16,6 @@ const files = new Map(JSON.parse(readFileSync(new URL('files.json', root), 'utf8
     gzip: body.length > 1200 && ext !== 'woff2' ? gzipSync(body, { level: 4 }) : null }]
 }))
 
-function prefersMarkdown(headers) {
-  const ranges = (headers.accept || '*/*').toLowerCase().split(',').map(item => {
-    const [type, ...params] = item.trim().split(';')
-    const q = Number(params.find(p => p.trim().startsWith('q='))?.split('=')[1] ?? 1)
-    return { type: type.trim(), q: q >= 0 && q <= 1 ? q : 0 }
-  })
-  const weight = name => ranges.find(r => r.type === name)?.q
-  const fallback = weight('text/*') ?? weight('*/*') ?? 0
-  const md = weight('text/markdown') ?? fallback
-  const html = weight('text/html') ?? fallback
-  if (md !== html) return md > html
-  if (weight('text/html') !== undefined) return false
-  return md > 0 && (weight('text/markdown') !== undefined || /^curl\//i.test(headers['user-agent'] || ''))
-}
-
 export function docsServer() {
   return createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -40,9 +26,10 @@ export function docsServer() {
     }
     const path = req.url.split('?')[0].replace(/\/$/, '') || '/index'
     const stem = path.replace(/\.md$/, '')
-    const page = files.has(stem + '.html')
+    const html = stem === '/index' ? '/index.html' : stem + '/index.html'
+    const page = files.has(html)
     const markdown = path.endsWith('.md') || prefersMarkdown(req.headers)
-    const key = page ? stem + (markdown ? '.md' : '.html') : path
+    const key = page ? (markdown ? stem + '.md' : html) : path
     const file = path.endsWith('.html') ? undefined : files.get(key)
     if (!file) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Page not found. See https://docs.canonry.ai/llms.txt')
@@ -53,7 +40,7 @@ export function docsServer() {
     res.setHeader('Vary', page ? 'Accept, User-Agent, Accept-Encoding' : 'Accept-Encoding')
     if (page) {
       const base = 'https://docs.canonry.ai'
-      const canonical = base + (stem === '/index' ? '/' : stem)
+      const canonical = base + (stem === '/index' ? '/' : stem + '/')
       res.setHeader('Link', `<${canonical}>; rel="canonical", <${base}${stem}.md>; rel="alternate"; type="text/markdown"`)
     }
     if (zipped) res.setHeader('Content-Encoding', 'gzip')

@@ -86,7 +86,11 @@ test('every sitemap URL has a discoverable Markdown response in both agent index
     if (process.env.GITHUB_SHA) assert.ok(page.source.includes('/blob/' + process.env.GITHUB_SHA + '/'))
     assert.ok(index.includes('](' + page.markdown + ')'), page.markdown)
     const path = new URL(page.url).pathname
-    if (path !== '/directory') assert.ok(article.includes('href="' + path + '"'), page.url)
+    if (path !== '/directory/') assert.ok(article.includes('href="' + path + '"'), page.url)
+    assert.ok(path.endsWith('/'))
+    const rendered = await get(path, 'text/html')
+    assert.ok(rendered.includes('rel="canonical" href="' + page.url + '"'))
+    assert.ok(rendered.includes('type="text/markdown" href="' + page.markdown + '"'))
     const markdown = await get(new URL(page.markdown).pathname, 'text/markdown')
     assert.equal(markdown.split('\n', 1)[0], '# ' + page.title)
     raw.add(page.markdown)
@@ -95,4 +99,28 @@ test('every sitemap URL has a discoverable Markdown response in both agent index
   const cloro = directory.pages.find(p => p.title === 'Cloro')
   assert.equal(cloro.section, 'Providers')
   assert.match(await get(new URL(cloro.markdown).pathname, 'text/markdown'), /cloro:aimode/)
+})
+
+test('optional edge route selects the Markdown sibling and keeps non-doc requests intact', async t => {
+  const { default: worker } = await import('./edge.mjs')
+  const origin = 'https://docs.canonry.ai'
+  const upstream = t.mock.method(globalThis, 'fetch', async request => {
+    const { pathname, search } = new URL(request.url)
+    if (pathname === '/missing.md') return new Response('Missing', { status: 404 })
+    return new Response(pathname + search, { headers: { Vary: 'Accept-Encoding' } })
+  })
+  const get = (path, accept = '*/*', agent = 'curl/8.9') => worker.fetch(new Request(origin + path, {
+    headers: { accept, 'user-agent': agent },
+  }))
+  for (const [path, target] of [['/', '/index.md'], ['/cli/', '/cli.md'], ['/providers/cloro?lang=en', '/providers/cloro.md?lang=en']]) {
+    const r = await get(path)
+    assert.equal(await r.text(), target)
+    assert.equal(r.headers.get('content-type'), 'text/markdown; charset=utf-8')
+    assert.equal(r.headers.get('vary'), 'Accept-Encoding, Accept, User-Agent')
+  }
+  assert.equal(await (await get('/cli/', 'text/html')).text(), '/cli/')
+  assert.equal(await (await get('/cli/', 'text/markdown', 'agent')).text(), '/cli.md')
+  assert.equal(await (await get('/directory.json')).text(), '/directory.json')
+  assert.equal((await get('/missing')).status, 404)
+  assert.ok(upstream.mock.calls.every(call => new URL(call.arguments[0].url).origin === origin))
 })

@@ -10,7 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: docs-${{ github.event.pull_request.number || github.run_id }}
+  # Serialize main before building so a slow, stale build cannot displace a newer pending deploy.
+  group: docs-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -46,5 +47,51 @@ jobs:
           path: |
             docs/site/dist/
             docs/site/serve.mjs
+            docs/site/edge.mjs
           if-no-files-found: error
           retention-days: 14
+      - name: Stage only public files
+        run: |
+          cp -R docs/site/dist "$RUNNER_TEMP/public-docs"
+          rm "$RUNNER_TEMP/public-docs/files.json"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/public-docs
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'Canonry/canonry'
+    needs: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Require the configured custom domain and current main commit
+        id: target
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: main } = await github.rest.repos.getCommit({ ...context.repo, ref: 'main' })
+            if (main.sha !== context.sha) {
+              core.notice('A newer revision of main exists. Skipping this deployment.')
+              return
+            }
+            const site = await github.request('GET /repos/{owner}/{repo}/pages', context.repo)
+              .catch(error => {
+                if (error.status !== 404) throw error
+                return null
+              })
+            if (site?.data.build_type !== 'workflow' || site.data.cname !== 'docs.canonry.ai') {
+              core.notice('Select GitHub Actions and set docs.canonry.ai in Settings → Pages, then rerun on main.')
+              return
+            }
+            core.setOutput('ready', 'true')
+      - name: Publish static documentation
+        id: publish
+        if: steps.target.outputs.ready == 'true'
+        uses: actions/deploy-pages@v4
