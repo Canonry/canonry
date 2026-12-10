@@ -87,6 +87,17 @@ describe('advertised MCP output schemas and newer engines', () => {
     expect(saved.structuredContent).toEqual(connection)
   })
 
+  it('accepts a write result without a defaulted field, as an older engine sends it', async () => {
+    // The output form requires `scopes` because it has a default; an older engine may omit it.
+    const { scopes: _scopes, ...connection } = CONNECTION
+    const client = await canonry({ setProperty: connection })
+
+    const saved = await client.callTool({ name: 'canonry_gsc_set_property', arguments: { project: 'harborline', siteUrl: 'sc-domain:harborline.example' } })
+
+    expect(saved.isError).not.toBe(true)
+    expect(saved.structuredContent).toEqual(connection)
+  })
+
   it('replays 9 December: a server built with the 6 December schemas accepts grantId and platformProperty', async () => {
     // Verbatim from the release before #1683, which added both fields.
     const connectionBefore = z.object({
