@@ -131,7 +131,7 @@ test('architecture diagrams retain copyable source alongside render targets and 
   const document = new JSDOM(readFileSync(new URL('./dist/architecture/index.html', import.meta.url), 'utf8')).window.document
   const markdown = readFileSync(new URL('./dist/architecture.md', import.meta.url), 'utf8')
   const sources = [...markdown.matchAll(/```mermaid\n([\s\S]*?)```/g)].map(match => match[1])
-  assert.ok(sources.length >= 3)
+  assert.ok(sources.length > 0)
   const diagrams = [...document.querySelectorAll('figure.diagram')]
   assert.equal(diagrams.length, sources.length)
   for (const [i, diagram] of diagrams.entries()) {

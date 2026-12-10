@@ -11,40 +11,23 @@ A project can define named locations and a default location. An Advanced Measure
 The local installation runs as a **single Node.js process** with SQLite and an in-process job runner.
 
 ```mermaid
-flowchart LR
+flowchart TB
   User["Analyst"]
-  Target["AI answer engines"]
+  User -->|Dashboard, CLI or MCP| API
 
   subgraph Process["canonry serve"]
-    direction LR
-    SPA["Static SPA<br/>/"] --> API["Fastify API<br/>/api/v1/*"]
-    API --> JobRunner["In-process<br/>job runner"]
-    API --> SQLite["SQLite"]
-    JobRunner --> Registry["Provider<br/>Registry"]
-    Registry --> Gemini["provider-gemini"]
-    Registry --> OpenAI["provider-openai"]
-    Registry --> OpenRouter["provider-openrouter (model routes)"]
-    Registry --> Muse["provider-muse"]
-    Registry --> Claude["provider-claude"]
-    Registry --> Perplexity["provider-perplexity"]
-    Registry --> Local["provider-local"]
-    Registry --> CDP["provider-cdp"]
-    Registry --> AnswerServices["provider-answer-services (profiles)"]
+    API["Fastify API"] --> JobRunner["Job runner"]
+    API --> SQLite[("SQLite")]
     JobRunner --> SQLite
+    JobRunner --> Registry["Provider adapters"]
   end
 
-  User --> SPA
-  User -. CLI .-> API
-  Gemini --> Target
-  OpenAI --> Target
-  OpenRouter --> Target
-  Muse --> Target
-  Claude --> Target
-  Perplexity --> Target
-  Local --> Target
-  CDP --> Target
-  AnswerServices --> Target
+  Registry --> Target["AI answer engines"]
 ```
+
+The dashboard is served as static files. The dashboard, CLI and MCP adapter call
+the same REST API. The provider registry selects configured adapters; the
+[provider guide](providers/README.md) lists them.
 
 ### Key components
 
@@ -67,59 +50,28 @@ flowchart LR
 ## Module Dependency Graph
 
 ```mermaid
-flowchart TD
-  subgraph Apps
-    web["apps/web"]
-    api["apps/api"]
-  end
-
-  subgraph Packages
-    canonry["packages/canonry"]
-    routes["packages/api-routes"]
-    contracts["packages/contracts"]
-    db["packages/db"]
-    config["packages/config"]
-    intelligence["packages/intelligence"]
-  end
-
-  subgraph Providers
-    gemini["provider-gemini"]
-    openai["provider-openai"]
-    openrouter["provider-openrouter"]
-    muse["provider-muse"]
-    claude["provider-claude"]
-    local["provider-local"]
-    perplexity["provider-perplexity"]
-    cdp["provider-cdp"]
-    answerServices["provider-answer-services"]
-  end
-
-  subgraph Integrations
-    gsc["integration-google"]
-    ga4["integration-google-analytics"]
-    bing["integration-bing"]
-    wp["integration-wordpress"]
-    webflow["integration-webflow"]
-  end
-
-  web -.-> contracts
-  api --> routes & db & config & contracts
-
-  canonry --> routes
-  canonry --> db
-  canonry --> config
-  canonry --> contracts
-  canonry --> intelligence
-  canonry --> gemini & openai & openrouter & muse & claude & local & perplexity & cdp & answerServices
-
-  routes --> db
-  routes --> contracts
-  routes --> gsc & ga4 & bing & wp & webflow
-
-  gemini & openai & openrouter & muse & claude & local & perplexity & cdp & answerServices --> contracts
-  gsc & ga4 & bing & wp & webflow --> contracts
-  db --> contracts
+flowchart TB
+  canonry["CLI + server"] --> routes["API routes"]
+  canonry --> providers["Providers"]
+  routes --> integrations["Integrations"]
+  routes --> contracts["Contracts"]
+  providers --> contracts
+  integrations --> contracts
 ```
+
+The diagram shows the main adapter boundaries. Storage, configuration and the
+individual adapters are listed below. Package names omit the `@canonry/canonry-`
+prefix.
+
+| Consumer | Direct dependencies shown here |
+|----------|--------------------------------|
+| `apps/web` | Shared `contracts` types |
+| `apps/api` | `api-routes`, `db`, `config`, `contracts` |
+| `packages/canonry` | `api-routes`, `db`, `config`, `contracts`, `intelligence`, provider adapters |
+| `api-routes` | `db`, `contracts`, Google, Google Analytics, Bing, WordPress and Webflow integrations |
+| Gemini, OpenAI, OpenRouter, Muse, Claude, Local, Perplexity, CDP and answer-service providers | `contracts` |
+| Google, Google Analytics, Bing, WordPress and Webflow integrations | `contracts` |
+| `db` | `contracts` |
 
 **Key rules:**
 - `packages/api-routes/` must not import from `apps/*`.
@@ -128,27 +80,16 @@ flowchart TD
 
 ## Run Lifecycle
 
-```mermaid
-stateDiagram-v2
-  [*] --> queued: POST /runs
-  queued --> running: Job runner picks up
-  running --> completed: All providers succeed
-  running --> partial: Some providers fail
-  running --> failed: All providers fail
-  running --> cancelled: User cancels
+| Current state | Event or condition | Next state |
+|---------------|--------------------|------------|
+| New run | API creates the run | `queued` |
+| `queued` | Job runner dequeues the run | `running` |
+| `running` | The sweep saves all planned answers | `completed` |
+| `running` | Answers are saved with provider errors, skipped providers or a plan shortfall | `partial` |
+| `running` | No answers are saved and a failure is recorded | `failed` |
+| `running` | User cancels the run | `cancelled` |
 
-  completed --> [*]
-  partial --> [*]
-  failed --> [*]
-  cancelled --> [*]
-```
-
-**Transitions:**
-- `queued` → `running`: Job runner dequeues and starts executing providers
-- `running` → `completed`: The sweep finished with all planned answers
-- `running` → `partial`: The sweep saved answers and recorded provider errors, skipped providers, or a plan shortfall
-- `running` → `failed`: The sweep saved no answers and recorded a failure
-- `running` → `cancelled`: User explicitly cancelled via API
+`completed`, `partial`, `failed` and `cancelled` are terminal states.
 
 ## Provider System
 
