@@ -90,6 +90,7 @@ Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edi
 - **[Schedules and webhooks](skills/canonry/references/canonry-cli.md#scheduling--notifications)** — Rerun checks on a schedule and send alerts to Discord, Slack, or your systems.
 - **[Backlinks](skills/canonry/references/canonry-cli.md#backlinks-common-crawl)** — Common Crawl link data, queried locally with DuckDB.
 - **[Sentiment](docs/sentiment.md)** — Off by default. Rates branded answers as favorable, mixed, or unfavorable.
+- **Step-by-step guides** — [mentions and citations as JSON](docs/guides/ai-visibility-json.md), [AI answers by city](docs/guides/multi-location.md), [competitor citation gaps](docs/guides/competitor-citation-gaps.md), and [AI crawlers vs. citations and referrals](docs/guides/crawlers-citations-referrals.md).
 - **And more** — browse the [documentation index](docs/README.md).
 
 **An example job for your connected agent:**

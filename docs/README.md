@@ -36,6 +36,10 @@ Canonry is API-first. The API is the source of truth, the CLI is the standard op
 | [`competitor-landscape.md`](competitor-landscape.md) | current | operators, engineers | Pinned-first historical competitor evidence for Simple and Advanced Measurement scopes |
 | [`query-visibility.md`](query-visibility.md) | current | operators, contributors | Query assignments, research promotion, market scopes, and frozen visibility results |
 | [`google-marketing.md`](google-marketing.md) | current | operators, agents | Google Ads and GTM setup, conversion evidence, integrity states, live-read authority, and v1 safety boundary |
+| [`guides/ai-visibility-json.md`](guides/ai-visibility-json.md) | current | operators, agents | Track mentions and citations from the CLI and export them as JSON for a weekly report |
+| [`guides/multi-location.md`](guides/multi-location.md) | current | operators | Track one domain across many cities: locations, sweeps and results by location |
+| [`guides/competitor-citation-gaps.md`](guides/competitor-citation-gaps.md) | current | operators, agents | Queries and exact answers where a tracked competitor is cited and the project is not |
+| [`guides/crawlers-citations-referrals.md`](guides/crawlers-citations-referrals.md) | current | operators, agents | Join AI crawler hits, user fetches and referrals with cited pages by path |
 | [`batch-mode.md`](batch-mode.md) | current | operators, agents, engineers | Batch dispatch for scheduled and manual sweeps, eligibility, fills, cost, and data retention |
 | [`providers/README.md`](providers/README.md) | current | engineers | Provider system overview, ProviderAdapter interface, how to add a provider |
 | [`providers/model-selection.md`](providers/model-selection.md) | current | operators, engineers | Model selection and evidence rules for direct APIs and OpenRouter |

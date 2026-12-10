@@ -8,6 +8,12 @@ export const sections = {
     ['/agents', 'For AI agents', 'docs/site/agents.md'],
     ['/recipes', 'Recipes', 'docs/site/recipes.md'],
   ],
+  'Guides': [
+    ['/guides/ai-visibility-json', 'AI mentions & citations as JSON'],
+    ['/guides/multi-location', 'AI answers by city'],
+    ['/guides/competitor-citation-gaps', 'Competitor gaps in AI answers'],
+    ['/guides/crawlers-citations-referrals', 'AI crawlers, citations & referrals'],
+  ],
   'Reference': [
     ['/cli', 'CLI reference'], ['/api', 'REST API'], ['/tools', 'MCP tools'],
     ['/handbook', 'CLI handbook', 'skills/canonry/references/canonry-cli.md'],
