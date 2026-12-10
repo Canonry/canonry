@@ -183,6 +183,50 @@ describe('shared GBP connection authority', () => {
     expect(ctx.connections).toEqual([])
   })
 
+  it.each(['gbp/connection', 'google/connections/gbp'])('keeps the shared grant when %s evidence cleanup rolls back', async route => {
+    const sibling = ctx.seedProject('sibling', domain)
+    const unrelated = ctx.seedProject('unrelated', 'other.example.com')
+    const seed = (projectId: string) => ctx.db.insert(gbpDailyMetrics).values({
+      id: crypto.randomUUID(), projectId, locationName: 'locations/1', date: '2026-05-01', metric: 'WEBSITE_CLICKS', value: 7, syncRunId: null,
+    }).run()
+    seed(owner)
+    seed(sibling)
+    seed(unrelated)
+    ctx.seedGbpConnection(domain, 'original', 3600, owner)
+    const stored = () => ctx.db.select().from(gbpDailyMetrics).all().map(row => row.projectId).sort()
+    const remove = (confirmShared?: string) => ctx.app.inject({
+      method: 'DELETE', url: '/projects/hotels/' + route, headers: headers('admin'), query: confirmShared ? { confirmShared } : {},
+    })
+    const preview = await remove()
+    expect(preview.statusCode).toBe(400)
+    const confirmation = preview.json().error.details.confirmShared
+
+    const transaction = ctx.db.transaction.bind(ctx.db)
+    const fail = vi.spyOn(ctx.db, 'transaction').mockImplementation(((fn: (tx: typeof ctx.db) => unknown) => transaction((tx) => {
+      const removeRows = tx.delete.bind(tx)
+      let failed = false
+      tx.delete = ((table: Parameters<typeof tx.delete>[0]) => {
+        if (!failed) {
+          failed = true
+          throw new Error('evidence clear failed')
+        }
+        return removeRows(table)
+      }) as typeof tx.delete
+      return fn(tx)
+    })) as typeof ctx.db.transaction)
+
+    const failed = await remove(confirmation)
+    expect(failed.statusCode).toBe(500)
+    expect(failed.json().message).toBe('evidence clear failed')
+    fail.mockRestore()
+    expect(ctx.connections).toMatchObject([{ accessToken: 'original' }])
+    expect(stored()).toEqual([owner, sibling, unrelated].sort())
+
+    expect((await remove(confirmation)).statusCode).toBe(204)
+    expect(stored()).toEqual([unrelated])
+    expect(ctx.connections).toEqual([])
+  })
+
   it('rechecks shared GBP authorization after the Google token exchange', async () => {
     ctx.seedGbpConnection(domain, 'original', 3600, owner)
     const start = (id: string) => ctx.app.inject({

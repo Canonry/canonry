@@ -949,7 +949,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const sharing = disconnectProjects(request, project, existing, request.query.confirmShared)
     const ga4Before = ga4PropertiesBefore(type, project.canonicalDomain)
     changeConnection(type, project.canonicalDomain, existing.propertyId, null, (tx) => {
-      if (!store.deleteConnection(project.canonicalDomain, type)) {
+      // Business Profile grants live in config, outside this transaction.
+      // Drop the grant only after the shared evidence clear commits.
+      if (type !== 'gbp' && !store.deleteConnection(project.canonicalDomain, type)) {
         attempt.failed(undefined, 'NOT_CONNECTED')
         throw notFound('Google connection', type)
       }
@@ -965,6 +967,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         entityId: type,
       })
     })
+    if (type === 'gbp' && !store.deleteConnection(project.canonicalDomain, type)) attempt.cancelled('NOT_CONNECTED')
 
     return reply.status(204).send()
   }))
@@ -2738,9 +2741,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     if (!existing && request.query.confirmShared !== undefined) throw notFound('Google connection', 'gbp')
     const sharing = existing ? disconnectProjects(request, project, existing, request.query.confirmShared) : [project]
     app.db.transaction((tx) => {
-      const removed = existing && store.deleteConnection(project.canonicalDomain, 'gbp')
-      if (!removed) attempt.cancelled('NOT_CONNECTED')
-      for (const affected of removed ? sharing : [project]) clearGbpProjectData(tx, affected.id)
+      for (const affected of sharing) clearGbpProjectData(tx, affected.id)
       writeAuditLog(tx, {
         projectId: project.id,
         actor: 'api',
@@ -2748,6 +2749,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         entityType: 'gbp_connection',
       })
     })
+    // The grant write is not in the transaction above. Delete it only after
+    // that clear commits, so a rollback can retry the same shared project list.
+    if (!existing || !store.deleteConnection(project.canonicalDomain, 'gbp')) attempt.cancelled('NOT_CONNECTED')
 
     return reply.status(204).send()
   }))
