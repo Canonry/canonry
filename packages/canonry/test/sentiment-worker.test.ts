@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildSimpleMeasurementDefinition, createSentimentEvaluationDefinition, type SentimentClassifierInput, type SentimentClassifierOutput, type SentimentOutcome } from '@canonry/canonry-contracts'
-import { createClient, llmUsageEvents, migrate, projects, queries, querySnapshots, recordSentimentCompletion, runs, SentimentRepository, sentimentAttempts, sentimentJobs, sentimentSettings, sentimentWorkItems, simpleMeasurementDefinitions, type DatabaseClient } from '@canonry/canonry-db'
+import { createClient, dataRepairCompletions, llmUsageEvents, migrate, projects, queries, querySnapshots, recordSentimentCompletion, runs, SentimentRepository, sentimentAttempts, sentimentJobs, sentimentSettings, sentimentWorkItems, simpleMeasurementDefinitions, type DatabaseClient } from '@canonry/canonry-db'
 import { SentimentService, backfillProjectAnswerMentions, selectSentimentSources, sentimentHash } from '@canonry/canonry-api-routes'
 import { resolveSentimentInstallConfig, type SentimentInstallConfig } from '@canonry/canonry-config'
 import { SentimentWorker, createSentimentPoller, sentimentRateLimitDelayMs } from '../src/sentiment-worker.js'
@@ -462,6 +462,19 @@ describe('sentiment identity verdicts on stored mentions', () => {
     await runtime.tick(); await runtime.tick()
     // An upgraded database: the verdict is stored, the answer predates its columns.
     db.update(querySnapshots).set({ answerMentioned: true, mentionIdentity: null }).where(eq(querySnapshots.id, 's-r1')).run()
+    expect(repairSentimentMentionIdentityOnStartup(db)).toEqual({ examined: 1, updated: 1 })
+    expect(stored()).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject' })
+    expect(repairSentimentMentionIdentityOnStartup(db)).toBeNull()
+  })
+
+  it('repairs again, after an upgrade, an answer a backfill wrote back as mentioned beside its verdict', async () => {
+    service.configure('p', { enabled: true }); source('r1')
+    const { runtime } = worker(judged('wrong-subject'))
+    await runtime.tick(); await runtime.tick()
+    // Repaired by an earlier version; then a backfill running beside the
+    // server wrote the name match back over the verdict (before 7.147.4).
+    db.insert(dataRepairCompletions).values({ name: 'sentiment-mention-identity', version: 1, completedAt: time }).run()
+    db.update(querySnapshots).set({ answerMentioned: true }).where(eq(querySnapshots.id, 's-r1')).run()
     expect(repairSentimentMentionIdentityOnStartup(db)).toEqual({ examined: 1, updated: 1 })
     expect(stored()).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject' })
     expect(repairSentimentMentionIdentityOnStartup(db)).toBeNull()

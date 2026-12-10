@@ -6,8 +6,12 @@ import {
 } from '@canonry/canonry-api-routes'
 import { dataRepairCompletions, type DatabaseClient } from '@canonry/canonry-db'
 
-/** Raise to run the pass again after a change to how verdicts become mention identity. */
-export const SENTIMENT_MENTION_IDENTITY_REPAIR_VERSION = 1
+/**
+ * Raise to run the pass again after a change to how verdicts become mention
+ * identity. 2: repairs answers a `canonry backfill` running beside the server
+ * wrote back as mentioned over a wrong-subject verdict (before 7.147.4).
+ */
+export const SENTIMENT_MENTION_IDENTITY_REPAIR_VERSION = 2
 const REPAIR_NAME = 'sentiment-mention-identity'
 /** Snapshots refreshed per transaction, so no write lock spans the whole history. */
 const REPAIR_CHUNK_SIZE = 500
