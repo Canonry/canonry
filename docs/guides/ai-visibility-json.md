@@ -105,7 +105,7 @@ Sample output for one sweep of the [public demo](https://custom-demo.canonry.ai/
 
 In this sweep, every branded answer names the brand. The non-brand rows show whether engines name or cite you when the buyer did not ask for you.
 
-For a month-over-month verdict with confidence intervals, use `cnry visibility-compare`. Its lead metric, named share of voice, reads non-brand queries. Its `mention-rate`, `cited-rate` and `cited-share-of-voice` rows pool branded and non-brand queries, so read `mention-rate-non-brand` and `cited-rate-non-brand` instead. With one sweep a week, a month holds 4 or 5 runs, and the command flags a month with fewer than 5 as `lowRunCount` because its interval is wide. `cnry visibility-stats` returns the counts behind each rate. See the [CLI handbook](../../skills/canonry/references/canonry-cli.md#aggregated-visibility-stats-cnry-visibility-stats).
+For a month-over-month verdict with confidence intervals, use `cnry visibility-compare`. Its lead metric, named share of voice, reads non-brand queries. Every row names the queries it counts in `queryClass`. A row marked `all`, such as `mention-rate` or `cited-rate`, pools branded and non-brand queries, so read `mention-rate-non-brand` and `cited-rate-non-brand` instead. With one sweep a week, a month holds 4 or 5 runs, and the command flags a month with fewer than 5 as `lowRunCount` because its interval is wide. `cnry visibility-stats` returns the counts behind each rate. See the [CLI handbook](../../skills/canonry/references/canonry-cli.md#aggregated-visibility-stats-cnry-visibility-stats).
 
 ## Fields in each record
 
