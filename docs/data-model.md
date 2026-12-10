@@ -215,9 +215,9 @@ strict boolean on every classified row, so the layout input, the graph sample,
 both link filters, the totals, and the map all keep ONE definition of a content
 link) and `templateSource` reports `unmeasured` so a consumer can subtract it. Ubiquity keys on (target URL, anchor
 text), so it cannot see an editorial link whose anchor text matches the nav's,
-which is the common case because good anchor text reuses the destination's name:
-53 editorial links added to canonry.ai moved the measured content-link count by
-zero. Migration 138 adds only columns and backfills NOTHING, because a crawl
+which is common when editorial and navigation links share a destination. New
+editorial links can therefore leave the measured content-link count unchanged.
+Migration 138 adds only columns and backfills NOTHING, because a crawl
 captured before the ruleset existed never observed placement and any value
 written for it would be invented; those scans keep their ubiquity
 classification and a NULL ruleset version, which is what makes reads report
@@ -287,8 +287,8 @@ Every snapshot records two model strings, and they answer different questions:
 
 `model` is **not** the source of truth for model continuity or trend
 interpretation. It records our request, not the model that produced the answer,
-and the two diverge routinely: every OpenAI row in production requested
-`gpt-5.4` and was served the dated snapshot `gpt-5.4-2026-03-05`. Attribute a
+and the two can differ: a request for `gpt-5.4` can be served by the dated
+snapshot `gpt-5.4-2026-03-05`. Attribute a
 change in answers to `served_model`; use `model` only to describe configuration.
 
 Compare `served_model` at **top-level granularity** for attribution. A dated
