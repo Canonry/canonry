@@ -3,7 +3,8 @@ export const sections = {
   'Get started': [
     ['/', 'Overview', 'docs/site/overview.md'],
     ['/quickstart', 'Installation', 'docs/site/quickstart.md'],
-    ['/features', 'All features'],
+    ['/features', 'All features', 'docs/site/features.md'],
+    ['/directory', 'Docs directory'],
     ['/agents', 'For AI agents', 'docs/site/agents.md'],
     ['/recipes', 'Recipes', 'docs/site/recipes.md'],
   ],

@@ -58,3 +58,41 @@ test('agents can distinguish preview support from parser flags on real project c
   assert.equal(commands.find(c => c.id === 'project.create').options.some(o => o.name === 'dry-run'), false)
   assert.equal(commands.find(c => c.id === 'project.update').supportsDryRun, true)
 })
+
+test('every sitemap URL has a discoverable Markdown response in both agent indexes', async t => {
+  const app = docsServer().listen(0, '127.0.0.1')
+  t.after(() => app.close())
+  await once(app, 'listening')
+  const base = 'http://127.0.0.1:' + app.address().port
+  const get = async (path, type) => {
+    const response = await fetch(base + path)
+    assert.equal(response.status, 200, path)
+    assert.equal(response.headers.get('content-type').split(';')[0], type, path)
+    return response.text()
+  }
+  const directory = JSON.parse(await get('/directory.json', 'application/json'))
+  assert.equal(directory.schemaVersion, 1)
+  const sitemap = await get('/sitemap.xml', 'application/xml')
+  const urls = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1])
+  assert.deepEqual(directory.pages.map(p => p.url).sort(), urls.sort())
+  const index = await get('/llms.txt', 'text/plain')
+  const html = await get('/directory', 'text/html')
+  const article = html.split('<article ')[1].split('</article>')[0]
+  const raw = new Set()
+  for (const page of directory.pages) {
+    assert.ok(page.section && page.title)
+    assert.equal(new URL(page.markdown).origin, 'https://docs.canonry.ai')
+    assert.equal(new URL(page.url).origin, 'https://docs.canonry.ai')
+    if (process.env.GITHUB_SHA) assert.ok(page.source.includes('/blob/' + process.env.GITHUB_SHA + '/'))
+    assert.ok(index.includes('](' + page.markdown + ')'), page.markdown)
+    const path = new URL(page.url).pathname
+    if (path !== '/directory') assert.ok(article.includes('href="' + path + '"'), page.url)
+    const markdown = await get(new URL(page.markdown).pathname, 'text/markdown')
+    assert.equal(markdown.split('\n', 1)[0], '# ' + page.title)
+    raw.add(page.markdown)
+  }
+  assert.equal(raw.size, urls.length)
+  const cloro = directory.pages.find(p => p.title === 'Cloro')
+  assert.equal(cloro.section, 'Providers')
+  assert.match(await get(new URL(cloro.markdown).pathname, 'text/markdown'), /cloro:aimode/)
+})

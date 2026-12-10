@@ -4,13 +4,15 @@ import { fileURLToPath } from 'node:url'
 import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
 import hljs from 'highlight.js/lib/common'
-import { navigation, sections } from './guides.mjs'
+import { navigation } from './guides.mjs'
 import { references, version } from './reference.mjs'
+import { directory } from './directory.mjs'
 import { layout } from './layout.mjs'
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)))
 const origin = 'https://docs.canonry.ai'
-const repository = 'https://github.com/Canonry/canonry/blob/main/'
+const revision = /^[a-f0-9]{40}$/.test(process.env.GITHUB_SHA ?? '') ? process.env.GITHUB_SHA : null
+const repository = 'https://github.com/Canonry/canonry/blob/' + (revision ?? 'main') + '/'
 const engines = JSON.parse(readFileSync('../../packages/canonry/package.json', 'utf8')).engines.node
 const pages = new Map()
 const assets = new Set()
@@ -29,22 +31,19 @@ function add(path, title, source, body, parent) {
   pages.set(path, { path, title, source, body, parent })
 }
 const counts = references(add, asset)
+const catalogs = `This source version includes [${counts.commands} CLI commands](/cli), [${counts.operations} REST operations](/api) and [${counts.tools} registered MCP tools](/tools), including compatibility aliases. Availability depends on your configuration and access.`
+add('/directory', 'Docs directory', 'docs/site/guides.mjs', '')
 for (const [path, title, file] of navigation) {
-  if (pages.has(path) || path === '/features') continue
+  if (pages.has(path)) continue
   const source = file || 'docs' + path + '.md'
   const body = readFileSync('../../' + source, 'utf8').replace(/^---\r?\n[\s\S]*?\n---\r?\n/, '')
-    .trim().replace(/^<!-- Generated from [^\n]+ -->\s*/, '').replace(/^# [^\n]+\n/, '').replaceAll('{{engines}}', engines).trim()
+    .trim().replace(/^<!-- Generated from [^\n]+ -->\s*/, '').replace(/^# [^\n]+\n/, '').replaceAll('{{engines}}', engines).replaceAll('{{catalogs}}', catalogs).trim()
   add(path, path === '/' ? 'Canonry Open Source' : title, source, body)
 }
-const featureList = Object.entries(sections).map(([name, entries]) => '## ' + name + '\n\n' +
-  entries.filter(([path]) => path !== '/features').map(([path, title]) => `- [${title}](${path})`).join('\n')).join('\n\n')
-add('/features', 'All features', 'docs/site/guides.mjs', [
-  `This source version of open-source Canonry includes [${counts.commands} CLI commands](/cli), [${counts.operations} REST operations](/api) and [${counts.tools} registered MCP tools](/tools), including compatibility aliases. Availability depends on your configuration and access.`,
-  '## More workflows',
-  '- [Content gaps and briefs](/cli/content)\n- [ChatGPT ads](/cli/ads)\n- [Backlinks](/cli/backlinks)\n- [Schedules](/cli/schedule) and [webhooks](/handbook#scheduling--notifications)\n- [Research](/cli/research)\n- [Multi-market measurement plans](/cli/measurement-plan)',
-  featureList,
-].join('\n\n'))
-
+const listing = directory(pages, origin, repository, version, revision)
+pages.get('/directory').body = listing.body
+asset('directory.json', listing.json)
+asset('llms.txt', listing.index)
 const sources = new Map([...pages.values()].filter(p => p.source.endsWith('.md')).map(p => [p.source, p.path]))
 const md = new MarkdownIt({ html: false, highlight(text, lang) {
   return ['bash', 'sh', 'shell', 'json', 'yaml', 'js', 'ts', 'sql', 'python'].includes(lang) && text.length < 16000
@@ -106,9 +105,6 @@ for (const page of pages.values()) {
 }
 
 const ordered = [...pages.values()].sort((a, b) => a.path.localeCompare(b.path))
-asset('llms.txt', '# Canonry Open Source\n\n> Self-hosted AI visibility, SEO and agent workflows. Source version ' + version +
-  '. Plain curl requests and explicit .md links return Markdown.\n\n' + ordered.map(p =>
-    `- [${p.title}](${origin}${p.path === '/' ? '/index' : p.path}.md)`).join('\n') + '\n')
 asset('llms-full.txt', ordered.map(p => p.markdown).join('\n---\n\n'))
 asset('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
   ordered.map(p => `<url><loc>${origin}${p.path}</loc></url>`).join('\n') + '\n</urlset>')

@@ -2,6 +2,10 @@
 
 This standalone site is built from this checkout. It does not connect to an instance or need credentials. Install workspace dependencies at the repository root with the pinned pnpm. Run `npm ci --ignore-scripts` in `docs/site`, then `npm test` and `npm start` in that directory. Open http://localhost:8080. Set `PORT` to change the listener.
 
+## Find a page
+
+Open `/directory` for the grouped directory, `/directory.json` for stable machine-readable links, or `/llms.txt` for a compact Markdown index. Each JSON entry includes the title, section, canonical URL, explicit Markdown URL and source. The version identifies the open-source package. GitHub Actions also records the checkout revision, which is null for local builds without `GITHUB_SHA`.
+
 ## Request contract
 
 Each revision is an immutable build. A page is identified by path and representation. No session state, writes or runtime GitHub fetches. Concurrent requests only read the same revision. A failed build produces no new deployment.
@@ -16,6 +20,14 @@ Each revision is an immutable build. A page is identified by path and representa
 | Other method | Any | 405 |
 
 Rebuild on changes to guides or registries. Add user-facing guides to `guides.mjs`. Generated reference pages use the same CLI catalog, OpenAPI builder and MCP registry as the product. No catalog snapshots are checked in. The docs describe the source version printed in the navigation, which can be newer than npm. For published-only docs, pin the build trigger to release tags.
+
+## Generate in GitHub Actions
+
+The [Open source docs workflow](../../.github/workflows/docs.yml) builds from the checkout on pull requests, pushes to main and manual runs. The existing change policy keeps owner response tests local. Other builds must pass the response tests before upload. Every build checks that all pages have a directory entry.
+
+Each successful run keeps a `canonry-docs-<sha>-<attempt>` artifact for 14 days. Download and unzip a trusted main build, then run `node serve.mjs` in the extracted directory. The archive contains the generated `dist/` and the standalone server. No package install, production credentials or separate docs repository is needed. The server handles content negotiation, so keep it with the files.
+
+GitHub Actions only generates the artifact. The optional hosting steps below build from a source checkout and require a separate deployment.
 
 ## Launch on Cloud Run
 

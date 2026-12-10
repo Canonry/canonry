@@ -28,7 +28,7 @@ curl -fsSL https://docs.canonry.ai/cli
 curl -fsSL https://docs.canonry.ai/llms.txt
 ```
 
-See the [REST API](/api), [MCP tool catalog](/tools) or [complete Markdown collection](/llms-full.txt).
+Browse the [docs directory](/directory) or fetch [all page URLs as JSON](/directory.json). See the [REST API](/api), [MCP tool catalog](/tools) or [complete Markdown collection](/llms-full.txt).
 
 ## About this edition
 

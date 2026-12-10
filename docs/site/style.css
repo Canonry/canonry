@@ -121,3 +121,8 @@ input{flex:1;outline:none;min-width:0}
   .brand span{font-size:14px;padding-left:8px;margin-left:5px}
 }
 @media(max-width:440px){.art{display:none}.bar{gap:9px}.crumb b{margin:0 3px}}
+.directory ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px;padding:0;list-style:none}
+.directory li{margin:0;border-bottom:1px solid var(--line)}
+.directory li a{display:block;padding:9px 4px;text-decoration:none;font-size:15px}
+.directory li a:hover{background:var(--mint)}
+@media(max-width:600px){.directory ul{grid-template-columns:1fr}}
