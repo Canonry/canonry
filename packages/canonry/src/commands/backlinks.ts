@@ -62,33 +62,36 @@ function formatSync(sync: CcReleaseSyncDto): string {
   return lines.join('\n')
 }
 
-function formatSummaryAndDomains(
-  project: string,
-  response: BacklinkListResponse,
-): string {
+function formatSummary(project: string, source: BacklinkSource, summary: BacklinkSummaryDto | null): string {
   const lines: string[] = []
   lines.push(`Project: ${project}`)
-  lines.push(`Source:  ${response.source}`)
-  if (!response.summary) {
-    const hint = response.source === BacklinkSources['bing-webmaster']
+  lines.push(`Source:  ${source}`)
+  if (!summary) {
+    const hint = source === BacklinkSources['bing-webmaster']
       ? 'No stored Bing backlink history.'
       : 'No ready release — run `canonry backlinks sync --release <id>` first.'
     lines.push(hint)
     return lines.join('\n')
   }
-  const s = response.summary
-  lines.push(`Release: ${s.release}`)
-  lines.push(`Target:  ${s.targetDomain}`)
-  lines.push(`Linking domains: ${s.totalLinkingDomains}`)
-  lines.push(`Total hosts:     ${s.totalHosts}`)
+  lines.push(`Release: ${summary.release}`)
+  lines.push(`Target:  ${summary.targetDomain}`)
+  lines.push(`Linking domains: ${summary.totalLinkingDomains}`)
+  lines.push(`Total hosts:     ${summary.totalHosts}`)
   // The wire value is a six-decimal fraction string (`'0.734512'`).
-  lines.push(`Top-10 share:    ${formatPercent(Number(s.top10HostsShare))}`)
-  if (s.excludedLinkingDomains !== undefined && s.excludedLinkingDomains > 0) {
-    lines.push(`Excluded:        ${s.excludedLinkingDomains} crawler/proxy domains (${s.excludedHosts ?? 0} hosts)`)
+  lines.push(`Top-10 share:    ${formatPercent(Number(summary.top10HostsShare))}`)
+  if (summary.excludedLinkingDomains !== undefined && summary.excludedLinkingDomains > 0) {
+    lines.push(`Excluded:        ${summary.excludedLinkingDomains} crawler/proxy domains (${summary.excludedHosts ?? 0} hosts)`)
   }
+  return lines.join('\n')
+}
+
+function formatSummaryAndDomains(project: string, response: BacklinkListResponse, offset: number): string {
+  const lines = [formatSummary(project, response.source, response.summary)]
   if (response.rows.length > 0) {
     lines.push('')
-    lines.push(`Top ${response.rows.length} linking domains (of ${response.total}):`)
+    lines.push(offset === 0
+      ? `Top ${response.rows.length} linking domains (of ${response.total}):`
+      : `Linking domains (offset ${offset}, showing ${response.rows.length} of ${response.total}):`)
     for (const r of response.rows) {
       lines.push(`  ${String(r.numHosts).padStart(9)}  ${r.linkingDomain}`)
     }
@@ -226,16 +229,42 @@ export async function backlinksStatus(opts: FormatOptions = {}): Promise<void> {
   console.log(formatSync(sync))
 }
 
-export async function backlinksList(opts: FormatOptions & {
+export async function backlinksSyncs(opts: FormatOptions): Promise<void> {
+  const syncs = await getClient().backlinksListSyncs()
+  if (opts.format === 'jsonl') return emitJsonl(syncs)
+  if (opts.format === 'json') return printJson(syncs)
+  console.log(syncs.length ? syncs.map(formatSync).join('\n\n') : 'No release syncs yet.')
+}
+
+export async function backlinksHistory(opts: FormatOptions & { project: string; source?: BacklinkSource }): Promise<void> {
+  const rows = await getClient().backlinksHistory(opts.project, { source: opts.source })
+  if (opts.format === 'jsonl') return emitJsonl(rows.map(row => ({ project: opts.project, ...row })))
+  if (opts.format === 'json') return printJson(rows)
+  console.log(`Backlink history for ${opts.project} (${opts.source ?? BacklinkSources.commoncrawl})`)
+  if (!rows.length) console.log('No stored backlink history.')
+  for (const row of rows) {
+    console.log(`${row.release}  ${row.totalLinkingDomains} linking domains  ${row.totalHosts} hosts  Top-10 share ${formatPercent(Number(row.top10HostsShare))}  ${row.queriedAt}`)
+  }
+}
+
+type SummaryOptions = FormatOptions & {
   project: string
-  limit?: number
   release?: string
   excludeCrawlers?: boolean
   source?: BacklinkSource
-}): Promise<void> {
+}
+
+export async function backlinksSummary(opts: SummaryOptions): Promise<void> {
+  const summary = await getClient().backlinksSummary(opts.project, opts)
+  if (isMachineFormat(opts.format)) return printJson(summary)
+  console.log(formatSummary(opts.project, summary?.source ?? opts.source ?? BacklinkSources.commoncrawl, summary))
+}
+
+export async function backlinksList(opts: SummaryOptions & { limit?: number; offset?: number }): Promise<void> {
   const client = getClient()
   const response = await client.backlinksDomains(opts.project, {
     limit: opts.limit ?? 50,
+    offset: opts.offset,
     release: opts.release,
     excludeCrawlers: opts.excludeCrawlers,
     source: opts.source,
@@ -253,7 +282,7 @@ export async function backlinksList(opts: FormatOptions & {
     emitJsonl(response.rows.map(row => ({ project: opts.project, release, targetDomain, ...row })))
     return
   }
-  console.log(formatSummaryAndDomains(opts.project, response))
+  console.log(formatSummaryAndDomains(opts.project, response, opts.offset ?? 0))
 }
 
 function formatSourceAvailability(project: string, res: BacklinkSourcesResponseDto): string {

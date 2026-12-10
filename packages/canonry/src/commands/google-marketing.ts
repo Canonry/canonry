@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import type {
   ConversionTrackingContract,
+  ConversionTrackingOptionsDto,
   ConversionTrackingContractWriteRequest,
   ConversionTrackingIntegrityReadEnvelope,
   GoogleAdsAccessibleCustomersResponse,
@@ -57,6 +58,7 @@ export interface GoogleMarketingCliClient {
   listGtmSnapshots(project: string, query?: { limit?: number; cursor?: string }): Promise<GtmStoredSnapshotPage>
   getGtmSnapshot(project: string, snapshotId: string): Promise<GtmStoredSnapshotReadEnvelope>
 
+  getConversionTrackingOptions(project: string): Promise<ConversionTrackingOptionsDto>
   listConversionTrackingContracts(project: string): Promise<ConversionTrackingContract[]>
   getConversionTrackingContract(project: string, contractId: string): Promise<ConversionTrackingContract>
   createConversionTrackingContract(project: string, request: ConversionTrackingContractWriteRequest): Promise<ConversionTrackingContract>
@@ -472,6 +474,19 @@ export async function gtmSnapshot(
   console.log(`Captured: ${metadata.capturedAt}`)
   console.log(`Checksum: ${metadata.payloadChecksum}`)
   console.log(`Payload kind: ${payload.kind}`)
+}
+
+export async function conversionTrackingOptions(client: GoogleMarketingCliClient, project: string, format?: string): Promise<void> {
+  const options = await client.getConversionTrackingOptions(project)
+  if (printMachine(options, format)) return
+  for (const [label, id, syncedAt, entries] of [
+    ['Google Ads customer', options.googleAds.customerId, options.googleAds.syncedAt, options.googleAds.conversionActions],
+    ['GTM container', options.gtm.containerId, options.gtm.syncedAt, options.gtm.tags],
+  ] as const) {
+    console.log(`${label} ${id ?? '(none selected)'} · last sync ${syncedAt ?? 'unavailable'}`)
+    if (!entries.length) console.log('  No stored options.')
+    for (const entry of entries) console.log(`  ${entry.id}  ${entry.name}  ${entry.detail}${entry.active ? '' : ' [inactive]'}`)
+  }
 }
 
 export async function conversionTrackingContracts(

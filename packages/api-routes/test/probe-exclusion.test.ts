@@ -5,7 +5,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, SeoRunStatuses, emptySeoResults, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, SeoRunStatuses, emptySeoResults, type AnswerMentionsResponse, type AnswerabilityDto, type ContentTargetsResponseDto, type ProjectOverviewDto, type ProjectSetupDto, type SeoProfileInput, type SeoTrends, type VisibilityReportResponse } from '@canonry/canonry-contracts'
 import {
   createClient,
   migrate,
@@ -268,6 +268,43 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.summary.latestRunId).toBe(ctx.realRunId)
     expect(body.summary.queriesCitedAndMentioned).toBe(1)
     expect(body.summary.totalQueries).toBe(1)
+  })
+
+  it('answer mentions count beyond the search cap and keep probes, blank text and citation chips out of the tally', async () => {
+    const createdAt = new Date().toISOString()
+    const runId = crypto.randomUUID()
+    ctx.db.insert(runs).values({
+      id: runId, projectId: ctx.projectId, kind: RunKinds['answer-visibility'],
+      status: RunStatuses.partial, trigger: RunTriggers.manual, createdAt,
+    }).run()
+    ctx.db.insert(competitors).values([
+      { id: 'rival', projectId: ctx.projectId, domain: 'finch.example', aliases: ['Finch Cloud'], createdAt },
+      { id: 'legacy', projectId: ctx.projectId, domain: 'www.finch.example', aliases: ['Blue Finch'], createdAt },
+      { id: 'offer', projectId: ctx.projectId, domain: 'offers.finch.example', aliases: ['Cobalt Sparrow'], createdAt },
+    ]).run()
+    // Historical answers outlive deleted queries. Two name the same company under different aliases.
+    ctx.db.insert(querySnapshots).values(Array.from({ length: 53 }, (_, i) => ({
+      id: crypto.randomUUID(), runId, queryText: `AEO platform for team ${i}`, provider: 'local',
+      citationState: 'not-measured' as const, createdAt,
+      answerText: i === 0 ? '   ' : i === 1 ? 'Try Blue Finch. Blue Finch has a free plan.'
+        : i === 2 ? 'Cobalt Sparrow also works for teams.'
+        : 'See the comparison ([bluefinch.example](https://bluefinch.example/pricing)).',
+    }))).run()
+    const url = '/api/v1/projects/probe-excl/answer-mentions?queryContains=aeO+plat&brand=Blue+Finch&limit=1'
+    const first = await get<AnswerMentionsResponse>(url)
+    expect(first.status).toBe(200)
+    expect(first.body).toMatchObject({
+      answerCount: 53, totalRows: 53, nextOffset: 1, requestedBrand: { mentionCount: 1 },
+      brands: expect.arrayContaining([
+        expect.objectContaining({ domain: 'finch.example', mentionCount: 2, answerCount: 53 }),
+        expect.objectContaining({ domain: 'real-brand.example.com', mentionCount: 1, answerCount: 53, uncheckedCount: 0 }),
+      ]),
+      rows: [{ provider: 'local', answerCount: 1 }],
+    })
+    expect(first.body.brands).not.toContainEqual(expect.objectContaining({ domain: 'offers.finch.example' }))
+    expect((await get<AnswerMentionsResponse>(url + '&offset=52')).body).toMatchObject({
+      answerCount: 53, nextOffset: null, rows: [{ provider: 'openai', query: 'best AEO platform' }],
+    })
   })
 
   it('citations/social counts the posts the real run cites, never a probe\'s', async () => {

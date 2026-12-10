@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio'
 import { describeError, isReadOnlyKey } from '@canonry/canonry-contracts'
 import { createApiClient, type ApiClient } from '../client.js'
 import { autoSyncSkills } from '../skills-autosync.js'
 import { createCanonryMcpServer, type CanonryMcpScope } from './server.js'
+import { CANONRY_MCP_TIERS, mcpUploadBodyLimit } from './toolkits.js'
 import { createUpdateNoticeSource } from './update-notice.js'
 
 export const HELP_TEXT = `Usage: canonry-mcp [--read-only | --stored-only | --scope=<all|read-only|stored-only>] [--eager]
@@ -87,7 +88,13 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     eager: options.eager,
     clientFactory: () => client,
     updateAvailable: updateNotice.get,
-  }), { onerror: error => { process.stderr.write(`canonry-mcp: ${describeError(error)}\n`) } })
+  }), {
+    // A full WordPress image exceeds the SDK's default 10 MiB line buffer after encoding.
+    transport: authorization.scope === 'all'
+      ? new StdioServerTransport(undefined, undefined, { maxBufferSize: mcpUploadBodyLimit(CANONRY_MCP_TIERS) })
+      : undefined,
+    onerror: error => { process.stderr.write(`canonry-mcp: ${describeError(error)}\n`) },
+  })
 }
 
 /**
@@ -113,6 +120,7 @@ export async function resolveEffectiveScope(
 export interface EffectiveAuthorization {
   scope: CanonryMcpScope
   credentialScopes?: readonly string[]
+  projectBound?: boolean
   operator: boolean
   /** False when `/keys/self` proved the key can have no connection profile; absent when unknown. */
   profileEligible?: boolean
@@ -127,7 +135,10 @@ export async function resolveEffectiveAuthorization(
     // A profile needs a named account on an instance-wide key. An older
     // server omits `namedAccount`, so eligibility stays unknown there.
     const profileEligible = self.namedAccount === undefined ? undefined : self.namedAccount && self.projectId === null
-    const known = profileEligible === undefined ? {} : { profileEligible }
+    const known = {
+      ...(self.projectId ? { projectBound: true } : {}),
+      ...(profileEligible === undefined ? {} : { profileEligible }),
+    }
     // Compute from `scopes` (the source of truth the server itself derives
     // `readOnly` from) so detection works even if a response omits the flag.
     if (isReadOnlyKey(self.scopes)) {

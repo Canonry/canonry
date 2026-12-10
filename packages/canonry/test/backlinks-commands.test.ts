@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseSourceFlag } from '../src/commands/backlinks.js'
 import { invokeCliRead, prepareCliReadFixture } from './cli-read-fixture.js'
 
@@ -9,6 +9,7 @@ async function readBacklinks(args: string[], payload: unknown, pathname: string,
     const human = await invokeCliRead(['backlinks', ...args], payload, expected)
     expect(human.exitCode).toBeUndefined()
     expect(human.stderr).toBe('')
+    vi.stubEnv('CANONRY_STORED_ONLY', '1')
     const machine = await invokeCliRead(['backlinks', ...args, '--format', 'json'], payload, expected)
     expect(machine.exitCode).toBeUndefined()
     expect(machine.stderr).toBe('')
@@ -59,6 +60,41 @@ describe('backlinks formatters', () => {
     expect(out).toContain('scanning edges')
     expect(out).toContain('Projects: 3')
     expect(out).toContain('Domains:  1200')
+  })
+
+  it('reads sync history separately from the latest sync and keeps failed releases visible', async () => {
+    const updatedAt = '2026-04-02T10:20:00.000Z'
+    const out = await readBacklinks(['syncs'], [
+      { id: 's2', release: 'CC-MAIN-2026-14', status: 'failed', error: 'Checksum mismatch', createdAt: updatedAt, updatedAt },
+      { id: 's1', release: 'CC-MAIN-2026-10', status: 'ready', createdAt: '2026-03-01T10:20:00.000Z', updatedAt },
+    ], 'backlinks/syncs')
+    expect(out).toContain('Checksum mismatch')
+    expect(out).toContain('CC-MAIN-2026-10')
+  })
+
+  it('keeps the selected historical source and formats the host share of each release', async () => {
+    const out = await readBacklinks(['history', 'roots', '--source', 'bing-webmaster'], [{
+      release: '2025-10', totalLinkingDomains: 17, totalHosts: 200, top10HostsShare: '0.935000',
+      source: 'bing-webmaster', queriedAt: '2025-10-29T12:00:00.000Z',
+    }], 'projects/roots/backlinks/history', { source: 'bing-webmaster' })
+    expect(out).toContain('2025-10  17 linking domains  200 hosts  Top-10 share 93.5%')
+  })
+
+  it('uses the same release and exclusions for a summary and the next page of its linking domains', async () => {
+    const release = 'cc-main-2026-jan-feb-mar'
+    const filters = ['roots', '--release', release, '--source', 'commoncrawl', '--exclude-crawlers']
+    const query = { release, source: 'commoncrawl', excludeCrawlers: '1' }
+    const summary = {
+      projectId: 'p1', source: 'commoncrawl', release, targetDomain: 'roots.io', totalLinkingDomains: 51, totalHosts: 500,
+      top10HostsShare: '0.800000', excludedLinkingDomains: 3, excludedHosts: 9, queriedAt: '2026-04-01T00:00:00.000Z',
+    }
+    const out = await readBacklinks(['summary', ...filters], summary, 'projects/roots/backlinks/summary', query)
+    expect(out).toContain('3 crawler/proxy domains (9 hosts)')
+    const page = await readBacklinks(['list', ...filters, '--offset', '50', '--limit', '50'], {
+      source: 'commoncrawl', summary, rows: [{ linkingDomain: 'docs.example', numHosts: 1, source: 'commoncrawl' }], total: 51,
+    }, 'projects/roots/backlinks/domains', { ...query, offset: '50', limit: '50' })
+    expect(page).toContain('Linking domains (offset 50, showing 1 of 51)')
+    expect(page).toContain('docs.example')
   })
 
   it('renders an empty-summary message when no ready release (commoncrawl)', async () => {

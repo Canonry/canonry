@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { notFound } from '@canonry/canonry-contracts'
 import { ApiClient } from '../src/client.js'
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from '../src/cli-error.js'
 import { connectionFailureMessage, redactRequestTarget } from '../src/client-reliability.js'
@@ -22,6 +23,47 @@ async function expectCliError(call: () => Promise<unknown>): Promise<CliError> {
   }
   throw new Error('Expected ApiClient to reject')
 }
+
+describe('analytics on older servers', () => {
+  const client = () => new ApiClient('https://canonry.test/team', 'cnry_test', { skipProbe: true })
+
+  it('recovers an absent report route and drops gap classifications older than the requested window', async () => {
+    const fetchMock = vi.fn((request: Request) => {
+      const { pathname, searchParams } = new URL(request.url)
+      const window = searchParams.get('window')
+      const results: Record<string, unknown> = {
+        metrics: { window, overall: { total: 0 } },
+        gaps: { window, runId: 'stale', cited: [{ query: 'best roof coatings' }] },
+        sources: { window, runCount: 0, limit: Number(searchParams.get('limit')) },
+      }
+      const section = pathname.split('/').at(-1)!
+      return section in results ? Response.json(results[section]) : Response.json(notFound('API route', pathname).toJSON(), { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await client().getAnalyticsReport('coatings', { window: '7d', limit: 5 })).toMatchObject({
+      metrics: { window: '7d', overall: { total: 0 } },
+      gaps: { window: '7d', runId: '', cited: [] },
+      sources: { window: '7d', runCount: 0, limit: 5 },
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it('preserves missing topic errors without fanning out to more reads', async () => {
+    const missing = notFound('Topic', 'Roofing')
+    const fetchMock = vi.fn(() => Response.json(missing.toJSON(), { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(client().getAnalyticsReport('coatings', { topic: 'Roofing' }))
+      .rejects.toMatchObject({ code: 'NOT_FOUND', message: missing.message })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not pass off an older server’s first source page as the next one', async () => {
+    vi.stubGlobal('fetch', () => Response.json({ ranked: { entries: [{ domain: 'roofing.example', rank: 1 }] }, limit: 1 }))
+    await expect(client().getAnalyticsSources('coatings', { limit: 1, offset: 1 })).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED' })
+    await expect(client().getAnalyticsSources('coatings', { limit: 1, offset: 0 }))
+      .resolves.toMatchObject({ ranked: { entries: [{ domain: 'roofing.example', rank: 1 }] } })
+  })
+})
 
 describe('ApiClient reliability metadata', () => {
   it.each(['key', 'api key', 'refresh_token', 'cookie', 'credential', 'auth'])('redacts URL parameter %s without masking unrelated names', key => {

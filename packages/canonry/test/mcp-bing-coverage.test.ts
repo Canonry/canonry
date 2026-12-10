@@ -64,13 +64,16 @@ describe('Bing coverage MCP transport', () => {
     expect((await client.listTools()).tools.map(tool => tool.name)).not.toContain('canonry_bing_coverage')
     const loaded = await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'bing' } })
     expect(loaded.isError).not.toBe(true)
-    expect((await client.listTools()).tools.filter(tool => tool.name.startsWith('canonry_bing_')).map(tool => tool.name))
-      .toEqual([
+    expect(new Set((await client.listTools()).tools.filter(tool => tool.name.startsWith('canonry_bing_')).map(tool => tool.name)))
+      .toEqual(new Set([
         'canonry_bing_status',
         'canonry_bing_connect',
         'canonry_bing_sites',
         'canonry_bing_set_site',
         'canonry_bing_coverage',
+        'canonry_bing_coverage_history',
+        'canonry_bing_inspections',
+        'canonry_bing_performance',
         'canonry_bing_submit_sitemap',
         'canonry_bing_sync',
         'canonry_bing_traffic',
@@ -85,7 +88,14 @@ describe('Bing coverage MCP transport', () => {
         'canonry_bing_query_history',
         'canonry_bing_url_traffic',
         'canonry_bing_keywords',
-      ])
+        'canonry_bing_url_children',
+        'canonry_bing_links',
+        'canonry_bing_fetched_urls',
+        'canonry_bing_inspect_url',
+        'canonry_bing_inspect_sitemap',
+        'canonry_bing_request_indexing',
+        'canonry_bing_disconnect',
+      ]))
     expect(fetch).not.toHaveBeenCalled()
     expect((await client.callTool({ name: 'canonry_bing_coverage', arguments: { project: 'simple' } })).structuredContent)
       .toEqual(COVERAGE)
@@ -110,6 +120,28 @@ describe('Bing coverage MCP transport', () => {
     expect(result.structuredContent).toEqual({ error: { ...error.error, details: { project: 'foreign', httpStatus: 403 } } })
     expect(requests).toHaveLength(1)
     expect(requests[0]!.headers.get('authorization')).toBe('Bearer cnry_project_read')
+  })
+
+  it('refuses ambiguous, repeated or credential-bearing indexing targets before spending Bing quota', async () => {
+    const url = 'https://example.com/articles/acme'
+    const receipt = {
+      summary: { total: 1, succeeded: 1, failed: 0 },
+      results: [{ url, sent: true, status: 'success', submittedAt: INSPECTED_AT }],
+    }
+    const { client, requests } = await connect({ body: receipt })
+    const submit = (input: Record<string, unknown>) => client.callTool({
+      name: 'canonry_bing_request_indexing', arguments: { project: 'advanced', confirm: true, ...input },
+    })
+    for (const args of [
+      { urls: [url], allUnindexed: true }, { urls: [url, url] },
+      { urls: ['https://name:secret@example.com/articles/acme'] }, { urls: ['not a URL'] },
+    ]) {
+      expect((await submit(args)).structuredContent).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    }
+    expect(requests).toHaveLength(0)
+    expect((await submit({ urls: [url] })).structuredContent).toEqual(receipt)
+    expect(requests).toHaveLength(1)
+    expect(await requests[0]!.json()).toEqual({ urls: [url] })
   })
 
   it('rejects an empty project before reading the API', async () => {

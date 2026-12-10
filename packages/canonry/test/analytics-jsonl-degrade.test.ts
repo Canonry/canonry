@@ -2,14 +2,12 @@ import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { BrandMetricsDto, GapAnalysisDto, SourceBreakdownDto } from '@canonry/canonry-contracts'
 
 const mockGetMetrics = vi.fn()
-const mockGetGaps = vi.fn()
-const mockGetSources = vi.fn()
+const mockGetReport = vi.fn()
 
 vi.mock('../src/client.js', () => ({
   createApiClient: () => ({
     getAnalyticsMetrics: mockGetMetrics,
-    getAnalyticsGaps: mockGetGaps,
-    getAnalyticsSources: mockGetSources,
+    getAnalyticsReport: mockGetReport,
   }),
 }))
 
@@ -49,8 +47,7 @@ describe('showAnalytics — jsonl degrades to the json document', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetMetrics.mockResolvedValue(metrics)
-    mockGetGaps.mockResolvedValue(gaps)
-    mockGetSources.mockResolvedValue(sources)
+    mockGetReport.mockResolvedValue({ metrics, gaps, sources })
   })
 
   it('format=jsonl emits parseable JSON equal to format=json (the degrade)', async () => {

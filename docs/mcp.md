@@ -12,6 +12,25 @@ MCP is useful here because many agent clients can discover typed tools, validate
 
 New public API/CLI capabilities should get MCP parity by default. If a capability is intentionally not exposed as an MCP tool, classify its OpenAPI operation as `deferred` or `excluded-protocol` in `packages/canonry/src/mcp/openapi-classification.ts` and include the reason there. Credential, bearer-token, browser-session, and other high-risk operations may be deferred, but they should be explicit exceptions rather than silent omissions.
 
+## Common stored reads
+
+| Question | Tool | Scope |
+| --- | --- | --- |
+| How are all my projects doing? | `canonry_projects_overview` | Core. Matches `overview --all --format json`. Preserves project order and errors. Uses one request to `/project-overviews`. Older servers use up to four concurrent project reads. |
+| What ran across those projects? | `canonry_runs_all` | Defaults to 500 runs in 30 days. Opt into probes with `includeProbe`. |
+| Did browser and API answers cite the same site? | `canonry_run_browser_diff` | One saved run. Unmeasured pairs do not establish agreement. |
+| Which locations are configured? | `canonry_project_locations` | Saved locations and project default. |
+| Where are the gaps? | `canonry_analytics_gaps` | Separate mention and citation buckets for the whole project. |
+| Can I get the full analytics report? | `canonry_analytics` | Returns metrics, gaps and sources in one request. On Simple projects, query class filters metrics and sources. Use `canonry_visibility_report` for Advanced class splits. |
+| What did Bing record? | `canonry_bing_coverage_history`, `canonry_bing_inspections`, `canonry_bing_performance` | Daily coverage snapshots, saved URL inspections or weekly query rows. |
+| Is there a saved recommendation? | `canonry_content_brief_get`, `canonry_content_analysis` | A cache miss returns a not-found error. Neither read generates content. |
+| How have backlinks changed? | `canonry_backlinks_history`, `canonry_backlinks_summary`, `canonry_backlinks_releases` | Per-source project history, one release summary or the install's cached releases. Domain pages accept `offset` and `excludeCrawlers`. |
+
+MCP restricts `canonry_backlinks_doctor`, `canonry_backlinks_syncs` and
+`canonry_backlinks_status` to host-approved operators because the responses
+can contain paths and diagnostic text. Existing REST and CLI grants are unchanged.
+Project-bound Aero omits install-wide backlink diagnostics and cross-project reads.
+
 ## Universal operations guidance
 
 Connected agents start with initialization guidance and `canonry_help`, not a
@@ -19,10 +38,9 @@ skill installation. Call `canonry_help({intent: "status"})`, or use `diagnose`,
 `citations`, `prospecting`, `measurement`, `integrations`, `reports`, `seo`, `webflow`, `operations`,
 `start`, or a short task description. Use `start` when the user is new or unsure
 what to ask: it routes to the first-run setup read and the `getting-started`
-playbook. Use `citations` for what the stored answers cite: it routes to the
-cited pages, the cited videos, threads and posts with their owners, and the
-source-owner list in the `monitoring` toolkit. The default response is a compact
-route, not the full catalog:
+playbook. Use `citations` to find cited pages, videos, threads and posts with
+their owners. Those reads are available immediately. Load `monitoring` to
+inspect the project's source-owner rules.
 
 Operation boundaries are visible without executing a tool. REST responses carry
 `x-canonry-access: stored|live|write`, CLI help and the machine catalog show the
@@ -68,8 +86,12 @@ fields. It is returned as both JSON text and MCP `structuredContent`. `next`
 contains only available stored-evidence tools; it never executes them. Use
 listed tool schemas for arguments and keep the server's permission boundary.
 
-Hosted catalogs are fixed and never offer toolkit loading. Progressive stdio
-may return `loadToolkits`; load one, await its response, and ask help again.
+For a specific question, try
+`canonry_help({intent: "Which pages get the most GSC clicks?", load: true})`.
+On progressive stdio this enables the matching toolkit and puts the stored
+read first in `next`. Wait for help to finish before calling the tool.
+Without `load`, help returns `preferredTool` and any required `loadToolkits`.
+Broad workflows still offer manual loading. Hosted catalogs remain fixed.
 Eager stdio reports `stdio-fixed-catalog`. Set `includeCatalog: true` for the
 existing scope, core-tools, loaded-toolkit, and toolkit-details fields. Default
 help no longer includes that large catalog; clients that parsed `toolkits`
@@ -433,6 +455,7 @@ each page is for AI agents and answer engines. Its tools are in the
 | --- | --- | --- |
 | `canonry_agent_readiness_score` | Get Agent Readiness score | Agent Readiness score, factor scorecard, fixes, and delta vs the previous scan |
 | `canonry_agent_readiness_page_scores` | List Agent Readiness page scores | Per-page scores of audited pages, worst first |
+| `canonry_agent_readiness_progress` | Get scan progress | Phase, crawl attempt counters and layout state for one run |
 | `canonry_agent_readiness_trend` | Get Agent Readiness score trend | Score history across past scans |
 | `canonry_agent_readiness_overview` | Get Agent Readiness overview | Scan summary: root, completeness, counts, budgets, termination, dead-link check state |
 | `canonry_agent_readiness_pages` | List Agent Readiness crawl pages | Cursor-paged crawl inventory with fetch, indexability, and audit state |
@@ -443,6 +466,7 @@ each page is for AI agents and answer engines. Its tools are in the
 | `canonry_agent_readiness_links` | List Agent Readiness internal links | Cursor-paged internal links |
 | `canonry_agent_readiness_link_neighbors` | Get Agent Readiness page link neighbors | Inbound and outbound links of one page |
 | `canonry_agent_readiness_dead_links` | List Agent Readiness dead links | Dead-link check state and findings |
+| `canonry_agent_readiness_graph` | Read the saved crawl map | Defaults to 25 nodes and 50 edges. Check the omitted counts before you interpret the map. |
 | `canonry_agent_readiness_subgraph` | Inspect focused Agent Readiness subgraph | A focused neighborhood of the link graph |
 | `canonry_agent_readiness_path` | Find shortest Agent Readiness link path | The shortest followable-link path to a page |
 | `canonry_agent_readiness_changes` | Compare Agent Readiness audit scans | Page and link changes between two complete scans |
@@ -557,12 +581,13 @@ which records no class, reads every answer and echoes `queryClass: null`.
 `marketKey` (a market's id from `canonry_visibility_report` `scopeOptions`):
 only that market's queries, as the dashboard counts it. `scope: group` reads
 every query of the group's Properties, so a group figure is never a market's
-figure even when the two share a name. `canonry_analytics_sources` and `canonry_competitor_landscape` read the
-latest sweep (`runId=latest`) when `queryClass` is `branded` or `non-brand` and
-neither `runId` nor `window` is given. On `canonry_analytics_sources`,
-`lastSweeps` also turns that default off and pools the newest N sweeps; its
-`byCategory` rows count the answers that cite at least one domain of each
-source category, overall and per engine.
+figure even when the two share a name. `canonry_analytics_sources` and `canonry_competitor_landscape` use all eligible
+history by default, including when you select a query class. Set `runId: "latest"`
+to read only the latest sweep. For sources, `lastSweeps` selects the newest N
+sweeps. Each page has 10 domains per ranking by default, up to 50. Keep your
+filters and pass `nextOffset` back as `offset` until it is null. Ranks, category
+counts and shares use the full selection. Set `includeByQuery: true` for query
+detail. Each `byCategory` row counts answers citing that category at least once.
 Competitor reads with `answers: not-mentioned` preserve evidence counts but
 withhold competitive shares with reason `answer-selection`, including model
 groups. A population selected by the project's mention cannot measure its
@@ -605,7 +630,17 @@ canonry snapshot "Acme" --domain acme.example --provider-mode browser --queries 
 Repeat `--provider` to select several providers. The CLI and MCP accept the same
 selection as the API; a named provider must match an explicitly selected mode.
 
-Deferred from v1: Aero ask SSE, OAuth callbacks, raw screenshots, project delete, broad admin/provider writes, Google/Bing/GA connect/sync/inspect/indexing writes, WordPress writes, CDP screenshot, generic notifications, backlinks, raw OpenAPI, and raw HTTP escape hatches.
+MCP covers stored and live reads for authorized credentials. Each server filters the catalog by scope and role.
+The host must grant operator access for key metadata, user lists, invitations, private transcripts and browser queries.
+MCP omits credential setup, key and user changes, approval grants, irreversible ad archives and the managed GBP publishing queue.
+Browser callbacks, streams, raw files and legacy route aliases use their existing clients.
+
+`canonry_gsc_sync` waits up to ten minutes for a summary by default.
+To return as soon as the run enters the queue, set `wait: false`.
+Use the returned run ID with `canonry_run_get` to check progress.
+
+For one calendar month of saved GBP search terms, pass `month` as `YYYY-MM` to `canonry_gbp_keywords`.
+Omit it for the saved trailing totals.
 
 Some write tools compose existing API calls rather than using a native atomic endpoint. The agent webhook attach/detach tools are best-effort under concurrent calls until the public API grows narrower attach/detach operations for that domain.
 
@@ -668,7 +703,10 @@ Core tier (always loaded):
 - `canonry_load_toolkit` — register a toolkit's tools for the rest of the session
 - `canonry_projects_list`, `canonry_project_get`
 - `canonry_project_overview` — composite read for "how is project X doing?"; its `whatChanged` is the dashboard's "What changed" (lost and gained mentions and citations in the latest check, one per query and direction, and runs in progress)
-- `canonry_search` — composite text search across snapshots and insights
+- `canonry_search` returns ranked snippets from stored evidence.
+- `canonry_answer_mentions` counts answers that name each brand or competitor by query and provider.
+- `canonry_run_get` returns one run's snapshots, including stored answer text when available.
+- `canonry_citation_urls` lists cited pages. `canonry_citation_social` lists cited videos and posts with their owners.
 - `canonry_doctor` — run health checks (Google/GA auth, redirect URI, scopes, providers); filter by check id or wildcard
 - `canonry_status` — stored sync status for one project or the instance
 - `canonry_answerability` — which stored evidence can answer a question about the project: each signal's state (`ready`, `stale`, `failing`, `empty`, `not-set-up`), the dates it holds, how much of a requested `from`/`to` period it covers, the tools that read it and the next step when it is not ready. Stored data only. Read it before answering a question that may need data Canonry does not have
@@ -692,7 +730,8 @@ Toolkits (loaded on demand):
 
 | Toolkit | What's in it | When to load |
 | --- | --- | --- |
-| `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest/get, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, cited social posts with owners (`canonry_citation_social`), its YouTube title and channel lookup, source owners list/set/remove, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
+| `monitoring` | sentiment settings/summary/evidence/compare/backfill preview/jobs, administrator configure/backfill submit, runs list/latest, `canonry_activity` (jobs needing attention across projects), the next manual sweep preview (`canonry_run_preview`: planned answers and provider holds, no spending), project history, timeline, snapshots list/diff, insights list/get, health latest/history, content targets/sources/gaps, content dismissal list/dismiss/restore, YouTube title and channel lookup, source owners list/set/remove, `canonry_organic_evidence` (GSC + GA4 + server AI evidence ladder), Agent Readiness audit scans, scores, pages, findings and link-graph reads (`canonry_agent_readiness_*`) | Investigating regressions, comparing runs, reviewing insights/health, checking Agent Readiness, surfacing content opportunities, generating client-facing reports |
+| `wordpress` | Connection status, pages, media, metadata, audits, schema and staging comparison | Check the environment before a live read. Get explicit approval for each write. |
 | `setup` | project export/upsert, first-run setup status (`canonry_project_setup`), sitemap Target discovery, measurement setup/overview, draft get + paginated Targets/assignments/groups, guarded draft actions, query sets/templates, measurement-plan get/history/compile/diff/publish/deactivate, revision-pinned measurement report, queries list/add/remove/replace/generate, query topics (`canonry_topics_list`, `_create`, `_update`, `_delete`, `_assign`), legacy keyword aliases, competitors list/add/remove plus `canonry_competitors_aliases_set` (curated answer-text names) and the answer-derived auto-alias tools (`canonry_competitors_auto_aliases_detect`, `_apply`, `canonry_competitors_aliases_block`, `_unblock`), schedule get/list/set/delete plus `canonry_schedule_preview` (the next occurrence of proposed timing), answer-engine provider connections (`canonry_provider_settings_get`, `canonry_provider_settings_update`, `canonry_provider_disconnect`, `canonry_provider_test`, `canonry_providers_reload`), notification event names, notification webhooks (`canonry_notifications_list`, and `canonry_notification_update` to change an existing webhook's events or turn it on or off), telemetry status, insight dismiss, backlinks domains | Onboarding a project, discovering and publishing its Target measurement plan, reviewing stored Target evidence, editing queries/competitors/schedules, reviewing, testing or disconnecting a provider connection, reviewing notification capability or which events a webhook receives, and checking safe setup state |
 | `gsc` | `canonry_gsc_connect`, `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, `canonry_gsc_report`, Google connection status, stored performance, inspections, coverage and sitemaps | Connecting Search Console, reading live AI and platform reports, refreshing stored data, and reviewing indexing evidence |
 | `bing` | `canonry_bing_connect`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data | Connecting Bing Webmaster Tools and reviewing evidence for the selected site |
@@ -772,28 +811,25 @@ With approval, `canonry_webflow_upload_asset` accepts a filename and base64 JPEG
 The catalog offers live Webflow GET tools to credentials with `webflow.read-live`,
 `webflow.write` or `*`. Read credentials can use the saved Webflow evidence tools.
 
-Some authorization gates run when a tool is called. With an install-wide key that holds only `read`, these tools stay listed and their routes answer `403`:
+Live Google Ads and Tag Manager reads require `google-marketing.read-live`.
+Measurement plan compile and diff previews require `measurement-plan.write` on a direct API key.
+A signed-in viewer can also run these two previews through delegated OAuth.
+The server omits these tools when it knows the key lacks the required scope.
 
-- Administrator surfaces, which need the `*` key: `canonry_provider_settings_get`, `canonry_bing_sites`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
-- Live reads that need the `*` key: `canonry_gsc_properties`, `canonry_gsc_report`, `canonry_ga_properties`, `canonry_discover_harvest`.
-- Business Profile post and review reads, which need `gbp.read`: `canonry_gbp_local_posts`, `canonry_gbp_local_post`, `canonry_gbp_local_post_attempt`, `canonry_gbp_reviews_live`.
-- Live Google Ads and Tag Manager reads, which need `google-marketing.read-live`: `canonry_google_ads_customers`, `canonry_gtm_accounts`, `canonry_gtm_containers`, `canonry_gtm_workspaces`.
-- The five OpenAI Ads paid reads, which need an ads grant (see the ads tools above): `canonry_ads_account`, `canonry_ads_geo_search`, `canonry_ads_conversion_pixels`, `canonry_ads_conversion_event_settings`, `canonry_ads_live_delivery`.
-
-The `stored-only` catalog for such a key lists five of them: `canonry_provider_settings_get`, `canonry_gbp_local_post_attempt`, `canonry_memory_list`, `canonry_agent_conversations_list`, `canonry_agent_conversations_get`.
+The catalog omits tools that require a grant the caller lacks.
+Account discovery and administrator reads require an instance-wide key.
+Business Profile post and live review reads require `gbp.read`.
+Paid OpenAI Ads reads require an Ads grant.
+A wildcard key includes these grants. It still respects its project boundary.
+Only the API can check the requested project and the current state of its connection.
 
 ### Read-only API keys (auto-detection)
 
-The same startup probe preserves explicit narrow scopes such as `research.run`
-and filters the catalog by grant. Some listed tools still answer `403`:
-the four POST previews above, which the server's narrow-credential gate
-refuses, and the tools listed above whose routes require a grant the key
-lacks (an ads grant passes the five ads paid reads). The query-tracking
-preview's route declares `embed.queries.write`, so an embedded dashboard's
-query key gets past that gate there, and the route's own check then refuses it
-unless the request comes from the dashboard.
+The startup probe preserves narrow scopes such as `research.run`.
+An action grant does not enable unrelated POST previews.
+Use the embedded dashboard for changes that require its query limit.
 
-A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method except the previews in `READ_SEMANTIC_OPERATIONS` (`403 FORBIDDEN`). To avoid advertising tools that the read-only gate would refuse at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; passing `--read-only` explicitly skips the probe.
+A read-only API key (`canonry key create --read-only`, scopes `['read']`) is rejected by the API on every write HTTP method except the previews in `READ_SEMANTIC_OPERATIONS` (`403 FORBIDDEN`). To avoid advertising tools that the read-only gate would refuse at call time, `canonry-mcp` probes `GET /keys/self` at startup and, when its configured key is read-only, **auto-restricts the catalog to read tools** — exactly as if `--read-only` had been passed — and prints a one-line notice on stderr. The probe is best-effort: if the API is unreachable or the server predates the endpoint, the adapter keeps the requested scope. A read-only key can only ever narrow the catalog, never widen it; an explicit `--read-only` flag remains in effect even if the probe fails.
 
 ## Safety Rules
 
@@ -880,7 +916,41 @@ scope and explicit approval. Their CLI equivalents are `content dismissals`,
 `content dismiss`, and `content restore`. REST restore returns HTTP 204;
 CLI and MCP return `{ targetRef, restored: true }`.
 
+### Counting mentions in stored answers
+
+To see who appears in answers to non-brand queries about insurance, call
+`canonry_answer_mentions({project: "demo", queryClass: "non-brand", queryContains: "insurance"})`.
+The CLI equivalent is
+`canonry answer-mentions demo --query-class non-brand --query-contains insurance --format json`.
+The filter matches the query text. A brand counts once per answer even if
+the answer names it several times. An answer can name several brands, so
+their counts can add up to more than the number of answers.
+
+Pass `brand: "Bright Fern"` or `--brand "Bright Fern"` to check a name without
+tracking it. Read `requestedBrand.mentionCount` against `answerCount`. The
+`brands` list gives each tracked identity its own denominator. `observedNames`
+lists names extracted from answer lists, which can miss companies or overlap
+tracked brands. Totals cover all pages. Use `nextOffset` as the next `offset`
+for more query/provider rows. Advanced filters `targetKey` and `marketKey`
+apply together with the class on each answer's frozen plan.
+
+The active portfolio mode determines the history. Simple reads use planless
+and legacy v1 runs. Advanced reads use frozen v2 assignments. Check `uncheckedCount` before
+interpreting a Property with zero checked answers.
+
+Use `canonry_search` to find examples. It returns up to 25 ranked snippets
+by default and 50 at most across all selected kinds. `totalHits` counts only
+the returned hits. When `truncated` is true, more hits matched. Search can
+include probes, and its results cannot establish how many tracked answers
+name a brand. To read an answer in context, pass the snapshot hit's
+`runId` to `canonry_run_get` or run `canonry run show <id> --format json`.
+
 ### Cited social posts and source owners
+
+For cited YouTube videos and their recorded owners, call
+`canonry_citation_social({project: "demo", platform: "youtube"})` or run
+`canonry citations social demo --platform youtube --format json`.
+Follow `nextCursor` if there are more rows.
 
 `canonry_citation_social` reads the social links the stored answers cite, one
 row per thread, video or post, with `platform`, `kind`, `title` and
@@ -934,8 +1004,8 @@ counts as `failed`: nothing is stored and the video is asked again next call.
 A call stops early once every request in a group of four fails or after a
 minute; call again while `remaining` is above zero, and wait first when a call
 ends with only failures. It spends no provider quota, but it is an outbound
-call and a write. All five tools are in `monitoring`; set, remove and
-lookup require write scope and explicit approval. Their CLI equivalents are
+call and a write. The lookup and source-owner tools are in `monitoring`.
+Set, remove and lookup require write scope and explicit approval. The CLI equivalents are
 `citations social`, `citations social-lookup`, `source-owners list`,
 `source-owners set` and `source-owners remove`.
 

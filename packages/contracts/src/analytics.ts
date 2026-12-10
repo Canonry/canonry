@@ -15,7 +15,8 @@ export type MetricsWindow = z.infer<typeof metricsWindowSchema>
 export const trendDirectionSchema = z.enum(['improving', 'declining', 'stable'])
 export type TrendDirection = z.infer<typeof trendDirectionSchema>
 /** `not-measured` is a citation lane only: every latest answer to the query carries no sources. */
-export type GapCategory = 'cited' | 'gap' | 'uncited' | 'not-measured'
+export const gapCategorySchema = z.enum(['cited', 'gap', 'uncited', 'not-measured'])
+export type GapCategory = z.infer<typeof gapCategorySchema>
 
 // Mode toggle for analytics views — `mentioned` = brand appears in the answer
 // prose; `cited` = domain appears in the source/grounding list. See AGENTS.md
@@ -530,6 +531,13 @@ export interface GapAnalysisDto {
   window: MetricsWindow
 }
 
+export function emptyGapAnalysis(window: MetricsWindow): GapAnalysisDto {
+  return {
+    cited: [], gap: [], uncited: [], citationNotMeasured: [],
+    mentionedQueries: [], mentionGap: [], notMentioned: [], runId: '', window,
+  }
+}
+
 /**
  * Per-category source breakdown. `topDomains` stays capped at the top 5 for
  * back-compat with existing consumers; the full ranked, classified list lives
@@ -611,7 +619,7 @@ export type SourceCategoryAnswerCount = z.infer<typeof sourceCategoryAnswerCount
 
 /**
  * A ranked list of cited domains over a scope (overall or a single provider),
- * with an explicit long-tail rollup so a `limit` never hides totals:
+ * with an explicit rollup of rows outside the page so paging never hides totals:
  *   `entries.length + truncatedDomainCount === domainTotal`
  *   `sum(entries.count) + truncatedCitedSlots === totalCitedSlots`
  *   `sum(bySurfaceClass.count) === totalCitedSlots`  (rollup spans the FULL scope)
@@ -631,9 +639,9 @@ export const rankedSourceListSchema = z.object({
   domainTotal: z.number().int(),
   /** Ranked domains, desc by count; truncated to the applied limit if any. */
   entries: z.array(sourceRankEntrySchema),
-  /** Distinct domains beyond the limit (0 when full). */
+  /** Distinct domains outside this page, including skipped rows (0 when full). */
   truncatedDomainCount: z.number().int(),
-  /** Cited slots beyond the limit (0 when full). */
+  /** Cited slots outside this page, including skipped rows (0 when full). */
   truncatedCitedSlots: z.number().int(),
   /** Surface-class roll-up over the FULL scope (not just `entries`). */
   bySurfaceClass: z.array(surfaceClassCountSchema),
@@ -702,6 +710,8 @@ export type SourceBreakdownQueryClassBasis = z.infer<typeof sourceBreakdownQuery
  * `limit` keep their own long-standing parsing (`parseWindow`, positive int).
  */
 export const sourceBreakdownQuerySchema = z.object({
+  /** Paging only. Skip this many rows independently in each ranked list. */
+  offset: z.string().regex(/^\d+$/).pipe(z.coerce.number<string>().int().nonnegative()).optional(),
   /**
    * One stored answer-visibility run, or `latest` (`LATEST_RUN_ID`) for the
    * project's latest sweep. Omit to pool every run in the window.
@@ -804,12 +814,37 @@ export const sourceBreakdownDtoSchema = z.object({
   window: metricsWindowSchema,
   /** Applied ranked-list limit; null when the full list is returned. */
   limit: z.number().int().nullable(),
+  /** Zero-based row offset shared by the overall ranking and each provider list. */
+  offset: z.number().int().nonnegative().optional(),
+  /** Next offset with the same filters, or null when no ranked rows remain. */
+  nextOffset: z.number().int().nonnegative().nullable().optional(),
   /** Legacy category breakdown (top 5 domains per category). */
   overall: z.array(sourceCategoryCountSchema),
   /** Per-query category breakdown keyed by current query text. Omitted with `includeByQuery=false`. */
   byQuery: z.record(z.string(), z.array(sourceCategoryCountSchema)).optional(),
 })
 export type SourceBreakdownDto = z.infer<typeof sourceBreakdownDtoSchema>
+
+const gapQuerySchema = z.object({
+  query: z.string(), queryId: z.string(), category: gapCategorySchema,
+  providers: z.array(z.string()), competitorsCiting: z.array(z.string()), competitorsMentioned: z.array(z.string()),
+  consistency: z.object({
+    citedRuns: z.number(), totalRuns: z.number(), mentionedRuns: z.number(),
+    citationNotMeasuredRuns: z.number().optional(), citedTotalRuns: z.number().optional(),
+  }),
+}) satisfies z.ZodType<GapQuery>
+
+export const gapAnalysisDtoSchema = z.object({
+  cited: z.array(gapQuerySchema), gap: z.array(gapQuerySchema), uncited: z.array(gapQuerySchema),
+  citationNotMeasured: z.array(gapQuerySchema).optional(),
+  mentionedQueries: z.array(gapQuerySchema), mentionGap: z.array(gapQuerySchema), notMentioned: z.array(gapQuerySchema),
+  runId: z.string(), window: metricsWindowSchema,
+}) satisfies z.ZodType<GapAnalysisDto>
+
+export const analyticsReportSchema = z.object({
+  metrics: brandMetricsDtoSchema, gaps: gapAnalysisDtoSchema, sources: sourceBreakdownDtoSchema,
+})
+export type AnalyticsReport = z.infer<typeof analyticsReportSchema>
 
 /**
  * Historical competitor landscape, calculated only from persisted answer and

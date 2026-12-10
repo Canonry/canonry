@@ -9,6 +9,7 @@ import {
   measurementDraftExcludeTargetRequestSchema,
   measurementDraftImportSitemapRequestSchema,
   measurementDraftMergeTargetsRequestSchema,
+  measurementDraftPinCompetitorRequestSchema,
   measurementDraftPublishRequestSchema,
   measurementDraftPreviewAssignmentsRequestSchema,
   measurementDraftRouteMarketsRequestSchema,
@@ -80,6 +81,11 @@ export const measurementDraftOperationSchema = z.discriminatedUnion('action', [
     request: measurementDraftPreviewGroupMembershipRequestSchema,
   }).strict().describe('Read-semantic CSV group-membership preview.'),
   mutationOperationSchema('apply-group-membership', measurementDraftApplyGroupMembershipRequestSchema),
+  z.object({
+    action: z.literal('pin-competitor'),
+    request: measurementDraftPinCompetitorRequestSchema,
+    idempotencyKey: idempotencyKeySchema,
+  }).strict().describe('Add to a draft at the expected active revision without publishing or requiring a draft ETag.'),
   mutationOperationSchema('upsert-competitor', measurementDraftUpsertCompetitorRequestSchema),
   mutationOperationSchema('remove-competitor', measurementDraftRemoveCompetitorRequestSchema),
   z.object({ action: z.literal('compile-preview') }).strict().describe('Operation for compile-preview.'),
@@ -144,6 +150,8 @@ export function runMeasurementDraftAction(
       return client.previewMeasurementDraftGroupMembership(project, actionInput.request)
     case 'apply-group-membership':
       return client.applyMeasurementDraftGroupMembership(project, actionInput.request, actionInput.idempotencyKey, actionInput.etag)
+    case 'pin-competitor':
+      return client.pinMeasurementDraftCompetitor(project, actionInput.request, actionInput.idempotencyKey)
     case 'upsert-competitor':
       return client.upsertMeasurementDraftCompetitor(project, actionInput.request, actionInput.idempotencyKey, actionInput.etag)
     case 'remove-competitor':

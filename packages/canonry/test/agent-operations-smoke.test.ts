@@ -185,7 +185,8 @@ describe('agent operations cross-surface smoke', () => {
 
     // A key that cannot save provider settings is refused on every surface, before any provider call.
     const unrelated = await connect('unrelated')
-    expect((await unrelated.callTool({ name: 'canonry_provider_test', arguments: { provider: 'openai' } })).isError).toBe(true)
+    await expect(unrelated.callTool({ name: 'canonry_provider_test', arguments: { provider: 'openai' } }))
+      .rejects.toMatchObject({ code: -32602, message: 'Tool canonry_provider_test not found' })
     state.client = new ApiClient(origin, 'cnry_smoke_unrelated', { skipProbe: true })
     await expect(run(['openai', '--format', 'json'])).rejects.toMatchObject({ exitCode: 1, details: { httpStatus: 403 } })
     expect(providerTest).toHaveBeenCalledTimes(7)

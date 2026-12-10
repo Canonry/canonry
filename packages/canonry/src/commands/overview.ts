@@ -1,5 +1,4 @@
 import {
-  describeError,
   formatPercent,
   portfolioWhatChangedItems,
   RatioUnits,
@@ -7,7 +6,6 @@ import {
   type MentionShareDto,
   type OverviewWhatChangedQueryDto,
   type OverviewWhatChangedSignalDto,
-  type ProjectDto,
   type ProjectOverviewDto,
   type ProjectOverviewWhatChangedDto,
   type RunsAttentionDto,
@@ -16,6 +14,9 @@ import {
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, isMachineFormat } from '../cli-error.js'
+import {
+  portfolioEntries, readFailure, readPortfolioOverviews, type PortfolioRead, type ReadFailure,
+} from '../portfolio-overviews.js'
 import { citedBase } from '../snapshot-cell.js'
 import { activityLines } from './activity.js'
 import { runAdmissionLines } from './run.js'
@@ -43,32 +44,6 @@ export async function showOverview(project: string, opts: ShowOverviewOpts): Pro
 }
 
 /**
- * `--all --format json` puts this in a project's place when its overview
- * couldn't be read, so every project keeps its place in the array.
- */
-export interface UnreadProjectOverview {
-  project: ProjectDto
-  error: { code: string; message: string }
-}
-
-interface ReadFailure {
-  code: string
-  message: string
-  /** A network, server or internal failure, which a retry may clear. */
-  system: boolean
-}
-
-type PortfolioRead =
-  | { project: ProjectDto; overview: ProjectOverviewDto }
-  | { project: ProjectDto; failure: ReadFailure }
-
-function readFailure(err: unknown): ReadFailure {
-  return err instanceof CliError
-    ? { code: err.code, message: err.message, system: err.exitCode === EXIT_SYSTEM_ERROR }
-    : { code: 'CLI_ERROR', message: describeError(err), system: true }
-}
-
-/**
  * `canonry overview --all` — one call to render or emit every project's
  * overview. Fans out to the existing per-project endpoint in parallel so
  * an agent doing portfolio-level work doesn't have to chain N invocations
@@ -88,8 +63,8 @@ function readFailure(err: unknown): ReadFailure {
  */
 export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
   const client = createApiClient()
-  const projects = await client.listProjects()
-  if (projects.length === 0) {
+  const reads = await readPortfolioOverviews(client, opts)
+  if (reads.length === 0) {
     if (isMachineFormat(opts.format)) {
       printJson([])
       return
@@ -101,29 +76,11 @@ export async function showAllOverviews(opts: ShowOverviewOpts): Promise<void> {
   const machine = isMachineFormat(opts.format)
   // The dashboard's Activity, read with the same `since`. JSON stays the list
   // of overviews; `canonry activity --format json` returns Activity itself.
-  const [settled, activity] = await Promise.all([
-    Promise.allSettled(
-      projects.map(p =>
-        client.getProjectOverview(p.name, { location: opts.location, since: opts.since }),
-      ),
-    ),
-    machine
-      ? Promise.resolve(null)
-      : client.getRunsAttention({ since: opts.since })
-        .then((read): ActivityRead => ({ activity: read }), (err: unknown): ActivityRead => ({ failure: readFailure(err) })),
-  ])
-  const reads = projects.map((project, index): PortfolioRead => {
-    const outcome = settled[index]!
-    return outcome.status === 'fulfilled'
-      ? { project, overview: outcome.value }
-      : { project, failure: readFailure(outcome.reason) }
-  })
+  const activity = machine ? null : await client.getRunsAttention({ since: opts.since })
+    .then((read): ActivityRead => ({ activity: read }), (err: unknown): ActivityRead => ({ failure: readFailure(err) }))
 
   if (machine) {
-    const entries = reads.map((read): ProjectOverviewDto | UnreadProjectOverview => 'overview' in read
-      ? read.overview
-      : { project: read.project, error: { code: read.failure.code, message: read.failure.message } })
-    printJson(entries)
+    printJson(portfolioEntries(reads))
   } else {
     renderPortfolio(reads, activity)
   }

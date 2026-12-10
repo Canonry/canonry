@@ -352,6 +352,18 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['traffic', 'source'],
+    usage: 'canonry traffic source <project> <source-id> [--format json]',
+    help: 'Read one source with its last sync, 24-hour totals and latest run.',
+    run: async input => {
+      const { trafficSource } = await import('../commands/traffic.js')
+      const usage = 'canonry traffic source <project> <source-id> [--format json]'
+      const project = requireProject(input, 'traffic.source', usage)
+      const id = requirePositional(input, 1, { command: 'traffic.source', usage, message: 'source ID is required' })
+      await trafficSource(project, id, input.format)
+    },
+  },
+  {
     path: ['traffic', 'sources'],
     usage: 'canonry traffic sources <project> [--format json]',
     run: async (input) => {
@@ -458,7 +470,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
       unknownSubcommand(input.positionals[0], {
         command: 'traffic',
         usage: 'canonry traffic <subcommand> <project> [args]',
-        available: ['connect', 'activate', 'sync', 'backfill', 'reset', 'status', 'sources', 'events', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
+        available: ['connect', 'activate', 'sync', 'backfill', 'reset', 'status', 'sources', 'source', 'events', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
       })
     },
   },

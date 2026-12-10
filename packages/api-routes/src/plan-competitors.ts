@@ -62,6 +62,7 @@ interface PlanCompetitorScope {
    * The same rule the measurement report applies, so a competitor pinned in
    * one market never scores an answer to another market's question.
    */
+  forTargets: (execution: string, targets: ReadonlySet<string>, marketKey?: string) => PlanCompetitor[]
   byNode: Map<string, PlanCompetitor[]>
 }
 
@@ -83,11 +84,15 @@ function readScope(db: Pick<DatabaseClient, 'select'>, versionId: string): PlanC
   if (!row) return null
   let groups: Array<{ key: string; targetKeys: readonly string[]; competitors: Array<{ domain: string; names: string[] }> }>
   let edges: Array<{ executionNodeKey: string; targetKey: string }>
+  const marketGroups = new Map<string, string>()
   let pinGroups: MarketPinGroup[]
   try {
     const plan = parseStoredMeasurementPlanAnyVersion(row.canonicalJson)
     pinGroups = plan.groups
     if (plan.schemaVersion === MEASUREMENT_PLAN_V2_SCHEMA_VERSION) {
+      for (const market of plan.reportingScopes ?? []) {
+        if (market.groupKey) marketGroups.set(market.stableKey, market.groupKey)
+      }
       groups = plan.groups.map(group => ({
         key: group.stableKey,
         targetKeys: group.targetKeys,
@@ -140,6 +145,19 @@ function readScope(db: Pick<DatabaseClient, 'select'>, versionId: string): PlanC
       names: normalizeCompetitorAliases([...pin.names]),
       marketKeys: [...pin.marketKeys].sort((left, right) => left.localeCompare(right)),
     })),
+    // A shared execution can serve Properties in different markets. Restrict
+    // pins before merging their aliases, including on the same domain.
+    forTargets(execution, targets, marketKey) {
+      const groupKey = marketKey ? marketGroups.get(marketKey) : undefined
+      const merged = new Map<string, Set<string>>()
+      for (const index of nodeGroups.get(execution) ?? []) {
+        const group = groups[index]!
+        if (marketKey && group.key !== groupKey) continue
+        if (!group.targetKeys.some(target => targets.has(target))) continue
+        for (const competitor of group.competitors) merge(merged, competitor.domain, competitor.names)
+      }
+      return toList(merged)
+    },
     pinGroups,
     byNode,
   }
@@ -261,10 +279,17 @@ export function createRunCompetitorResolver(
   const coveringProjectDomain = (pinHost: string): string | undefined => projectDomains
     .filter(domain => hostMatchesDomain(pinHost, domain))
     .sort((left, right) => competitorKey(right).length - competitorKey(left).length)[0]
-  return (versionId: string | null | undefined, executionId: string | null | undefined): RunCompetitors => {
+  return (
+    versionId: string | null | undefined,
+    executionId: string | null | undefined,
+    selection?: { targets: ReadonlySet<string>; marketKey?: string },
+  ): RunCompetitors => {
     if (!versionId || !executionId) return listOnly()
     if (!scopes.has(versionId)) scopes.set(versionId, cachedScope(db, versionId))
-    const pinned = scopes.get(versionId)?.byNode.get(executionId) ?? []
+    const scope = scopes.get(versionId)
+    const pinned = (selection
+      ? scope?.forTargets(executionId, selection.targets, selection.marketKey)
+      : scope?.byNode.get(executionId)) ?? []
     if (pinned.length === 0) return listOnly()
     // The project's own spelling wins when both name the same host.
     const byKey = new Map<string, string>()

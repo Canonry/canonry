@@ -142,12 +142,12 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['schedule', 'remove'],
-    usage: 'canonry schedule remove <project> [--kind answer-visibility|traffic-sync|gbp-sync|data-refresh|backlinks-sync|site-audit|ads-sync|doctor|seo-sync] [--format json]',
-    options: { kind: stringOption() },
+    usage: 'canonry schedule remove <project> [--kind answer-visibility|traffic-sync|gbp-sync|data-refresh|backlinks-sync|site-audit|ads-sync|doctor|seo-sync] [--expected-updated-at <timestamp>] [--format json]',
+    options: { kind: stringOption(), 'expected-updated-at': stringOption() },
     run: async (input) => {
       const { removeSchedule } = await import('../commands/schedule.js')
       const project = requireProject(input, 'schedule.remove', 'canonry schedule remove <project> [--kind ...]')
-      await removeSchedule(project, input.format, getString(input.values, 'kind'))
+      await removeSchedule(project, input.format, getString(input.values, 'kind'), getString(input.values, 'expected-updated-at'))
     },
   },
   {

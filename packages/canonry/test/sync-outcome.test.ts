@@ -267,7 +267,7 @@ describe('sitemap fetch failures', () => {
     const address = server.address()
     const port = typeof address === 'object' && address ? address.port : 0
 
-    const missing = await fetchAndParseSitemap(`http://127.0.0.1:${port}/sitemap.xml`).catch((err: unknown) => err)
+    const missing = await fetchAndParseSitemap(`http://127.0.0.1:${port}/sitemap.xml`, `http://127.0.0.1:${port}`).catch((err: unknown) => err)
     expect(runFailure(missing)).toEqual({ reasonCode: 'NOT_FOUND', errorName: 'Error' })
 
     const refused = await fetchAndParseSitemap('http://169.254.169.254/sitemap.xml').catch((err: unknown) => err)

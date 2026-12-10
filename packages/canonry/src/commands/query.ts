@@ -31,6 +31,12 @@ function dashNotes(rows: ReadonlyArray<{ queryClass?: QueryClass | null }>): str
   ]
 }
 
+export async function removeQueryById(project: string, id: string, format?: string): Promise<void> {
+  await createApiClient().deleteQueryById(project, id)
+  if (isMachineFormat(format)) return printJson({ ok: true })
+  console.log(`Removed query ${id} from ${project}.`)
+}
+
 export async function addQueries(project: string, queries: string[], format?: string): Promise<void> {
   const client = getClient()
   // The append answers with the whole list, which cannot tell a query this

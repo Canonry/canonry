@@ -29,7 +29,11 @@ describe('cdpChatgptAdapter.healthcheck', () => {
     lookup.mockResolvedValueOnce(resolved)
     const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ Browser: 'Chrome/131.0.6778.86', 'Protocol-Version': '1.3' }))
     const result = await cdpChatgptAdapter.healthcheck(config(endpoint))
-    expect(result).toEqual({ ok: true, provider: 'cdp:chatgpt', message: 'Connected to Chrome/131.0.6778.86 via CDP', model: 'chatgpt-web' })
+    expect(result).toEqual({
+      ok: true, provider: 'cdp:chatgpt', message: 'Connected to Chrome/131.0.6778.86 via CDP', model: 'chatgpt-web',
+      browserVersion: 'Chrome/131.0.6778.86', version: '1.3',
+      targets: [{ name: 'chatgpt', alive: false, lastUsed: null }],
+    })
     expect(lookup).toHaveBeenCalledWith('chrome.internal')
     expect(versionUrls(fetch)).toEqual([url])
   })

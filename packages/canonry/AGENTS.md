@@ -151,6 +151,12 @@ response is 204; CLI and MCP acknowledge it with `{ targetRef, restored: true }`
 Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `canonry_content_dismiss` and `canonry_content_restore` (write).
 
+### Stored answer mentions
+
+`answer-mentions` and the core tool `canonry_answer_mentions` use the same stored API.
+`--query-contains` filters the query, while `--brand` checks an extra name in prose.
+The overall counts cover all pages. JSONL emits one query/provider row per line.
+
 ### Cited social posts and source owners
 
 `citations social` reads `/projects/:name/citations/social` through the SDK:
@@ -170,9 +176,9 @@ asks again about videos stored as having no public record. `source-owners list`,
 `source-owners set` and `source-owners remove` use the public source-owner
 client methods; list marks an entry whose competitor is no longer tracked
 `(stale)`. Set and remove require write scope. Remove's API response is
-204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
-equivalents live in monitoring: `canonry_citation_social` and
-`canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
+204; CLI and MCP acknowledge it with `{ pattern, removed: true }`.
+`canonry_citation_social` and `canonry_citation_urls` are core reads.
+Monitoring holds `canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
 `canonry_source_owner_set` and `canonry_source_owner_remove` (write).
 
 ### Stored run history

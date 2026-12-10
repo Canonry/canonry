@@ -24,10 +24,10 @@ export interface MeasurementUpdateFlags {
 
 export async function createProject(
   name: string,
-  opts: { domain: string; ownedDomains?: string[]; aliases?: string[]; qualifiedAliases?: string[]; country: string; language: string; displayName: string; providers?: string[]; providerModels?: Record<string, string>; providerDispatchModes?: ProviderDispatchModesMap; siteAuditMaxPages?: number | null; siteAuditDomains?: string[]; format?: string },
+  opts: { createOnly?: boolean; domain: string; ownedDomains?: string[]; aliases?: string[]; qualifiedAliases?: string[]; country: string; language: string; displayName: string; providers?: string[]; providerModels?: Record<string, string>; providerDispatchModes?: ProviderDispatchModesMap; siteAuditMaxPages?: number | null; siteAuditDomains?: string[]; format?: string },
 ): Promise<void> {
   const client = getClient()
-  const result: ProjectDto = await client.putProject(name, {
+  const body = {
     displayName: opts.displayName,
     canonicalDomain: opts.domain,
     ownedDomains: opts.ownedDomains ?? [],
@@ -45,7 +45,10 @@ export async function createProject(
     ...(opts.siteAuditMaxPages !== undefined ? { siteAuditMaxPages: opts.siteAuditMaxPages } : {}),
     // Same rule: an omitted list keeps the stored one.
     ...(opts.siteAuditDomains !== undefined ? { siteAuditDomains: opts.siteAuditDomains } : {}),
-  })
+  }
+  const result: ProjectDto = opts.createOnly
+    ? await client.createProject({ name, ...body })
+    : await client.putProject(name, body)
 
   warnDroppedDispatchModes(opts.providerDispatchModes ?? {}, result)
 

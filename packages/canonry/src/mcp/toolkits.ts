@@ -1,6 +1,9 @@
+import { WEBFLOW_MAX_IMAGE_BASE64, WORDPRESS_MEDIA_MAX_BASE64_LENGTH } from '@canonry/canonry-contracts'
+
 export const CANONRY_MCP_TIERS = [
   'seo',
   'webflow',
+  'wordpress',
   'core',
   'monitoring',
   'setup',
@@ -20,9 +23,19 @@ export const CANONRY_MCP_TIERS = [
 ] as const
 export type CanonryMcpTier = typeof CANONRY_MCP_TIERS[number]
 
+/** Largest enabled upload plus the JSON-RPC envelope and metadata. */
+export function mcpUploadBodyLimit(tiers: readonly CanonryMcpTier[]): number | undefined {
+  const bytes = Math.max(
+    tiers.includes('webflow') ? WEBFLOW_MAX_IMAGE_BASE64 : 0,
+    tiers.includes('wordpress') ? WORDPRESS_MEDIA_MAX_BASE64_LENGTH : 0,
+  )
+  return bytes > 0 ? bytes + 64 * 1024 : undefined
+}
+
 export const CANONRY_MCP_TOOLKIT_NAMES = [
   'seo',
   'webflow',
+  'wordpress',
   'monitoring',
   'setup',
   'gsc',
@@ -54,6 +67,12 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
     whenToLoad: 'Load to inspect saved organic-search estimates, manage exact SEO profiles or explicitly refresh evidence. Search Console observations and AI citation and mention coverage remain separate.',
   },
   {
+    name: 'wordpress',
+    title: 'WordPress pages and SEO',
+    description: 'Read connected WordPress pages, compare live and staging content, and manage approved page, metadata and schema changes.',
+    whenToLoad: 'Load for WordPress audits, structured data, publishing or staging. Configure site credentials privately first.',
+  },
+  {
     name: 'webflow',
     title: 'Webflow site and CMS',
     description: 'Read site inventory and SEO evidence, collect and compare local snapshots, and manage approved CMS drafts and item releases.',
@@ -62,13 +81,13 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'monitoring',
     title: 'Measurement, runs, insights, health',
-    description: 'Inspect portfolio and Property measurement, question results, branded and non-brand sentiment and evidence, cited pages and threads (new ones per sweep), cited social posts with their channel or community and who owns each, content opportunities and addressed-target records, run history, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
-    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, listing the threads and pages engines cite, finding which own or competitor videos and posts get cited, recording who owns a channel or community, marking or restoring addressed content targets, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
+    description: 'Inspect portfolio and Property measurement, query results, branded and non-brand sentiment and evidence, source owners and YouTube channel lookups, saved content briefs and analysis, project analytics, run history, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
+    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, checking or recording who owns a channel or community, looking up missing YouTube channels, marking or restoring addressed content targets, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
   },
   {
     name: 'setup',
     title: 'Project setup and measurement',
-    description: 'Manage project configuration, Advanced Measurement drafts, query assets, competitors, schedules, and notification webhooks.',
+    description: 'Read locations and stored backlinks. Manage project configuration, Advanced Measurement drafts, query assets, competitors, schedules, and notification webhooks.',
     whenToLoad: 'Load when onboarding a project, editing its measurement plan, or managing tracked queries, competitors, schedules, or which events a webhook receives.',
   },
   {

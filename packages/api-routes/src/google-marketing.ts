@@ -1425,7 +1425,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
 
   if (stateSecret) {
     const registerOAuthConnect = (path: string, provider: GoogleMarketingProvider) => {
-      app.post<{ Params: { name: string }; Body: unknown }>(path, connectionRoute(app, () => marketingConnection(provider), async (request, reply, attempt) => {
+      app.post<{ Params: { name: string }; Body: unknown }>(path, { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, connectionRoute(app, () => marketingConnection(provider), async (request, reply, attempt) => {
         requireWrite(request)
         // OAuth code delivery is browser-bound. An Authorization-header/CLI
         // start cannot receive the HttpOnly callback cookie, so refuse it
@@ -1909,7 +1909,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     return run.id
   }
 
-  app.put<{ Params: { name: string }; Body: unknown }>('/projects/:name/google-ads/selection', connectionRoute(app, () => marketingConnection(GoogleMarketingProviders['google-ads'], 'select'), async (request, _reply, attempt) => {
+  app.put<{ Params: { name: string }; Body: unknown }>('/projects/:name/google-ads/selection', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, connectionRoute(app, () => marketingConnection(GoogleMarketingProviders['google-ads'], 'select'), async (request, _reply, attempt) => {
     requireWrite(request)
     const parsedBody = parseBody(googleAdsCustomerSelectionRequestSchema, request.body, 'Google Ads selection')
     const body = canonicalizeGoogleAdsCustomerSelection(parsedBody)
@@ -1959,7 +1959,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     return googleAdsStatus(app, opts, projectRef)
   }))
 
-  app.put<{ Params: { name: string }; Body: unknown }>('/projects/:name/gtm/selection', connectionRoute(app, () => marketingConnection(GoogleMarketingProviders.gtm, 'select'), async (request, _reply, attempt) => {
+  app.put<{ Params: { name: string }; Body: unknown }>('/projects/:name/gtm/selection', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, connectionRoute(app, () => marketingConnection(GoogleMarketingProviders.gtm, 'select'), async (request, _reply, attempt) => {
     requireWrite(request)
     const parsedBody = parseBody(gtmResourceSelectionRequestSchema, request.body, 'GTM selection')
     const body = canonicalizeGtmResourceSelection(parsedBody)
@@ -2012,7 +2012,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
 
   // --- Manual sync: queue only; host performs bounded GETs + snapshot writes ---
 
-  app.post<{ Params: { name: string } }>('/projects/:name/google-ads/sync', async (request) => {
+  app.post<{ Params: { name: string } }>('/projects/:name/google-ads/sync', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, async (request) => {
     requireLiveRead(request)
     requireWrite(request)
     if (!opts.onGoogleAdsSyncRequested) {
@@ -2047,7 +2047,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     return run
   })
 
-  app.post<{ Params: { name: string } }>('/projects/:name/gtm/sync', async (request) => {
+  app.post<{ Params: { name: string } }>('/projects/:name/gtm/sync', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, async (request) => {
     requireLiveRead(request)
     requireWrite(request)
     if (!opts.onGtmSyncRequested) {
@@ -2184,7 +2184,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
 
   // --- Disconnect preserves append-only evidence, removes private credential --
 
-  app.delete<{ Params: { name: string } }>('/projects/:name/google-ads/connection', connectionRoute(app, () => marketingConnection(GoogleMarketingProviders['google-ads'], 'disconnect'), async (request, _reply, attempt) => {
+  app.delete<{ Params: { name: string } }>('/projects/:name/google-ads/connection', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, connectionRoute(app, () => marketingConnection(GoogleMarketingProviders['google-ads'], 'disconnect'), async (request, _reply, attempt) => {
     requireWrite(request)
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
@@ -2212,7 +2212,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     return { provider: GoogleMarketingProviders['google-ads'], disconnected: Boolean(row) || removedCredential }
   }))
 
-  app.delete<{ Params: { name: string } }>('/projects/:name/gtm/connection', connectionRoute(app, () => marketingConnection(GoogleMarketingProviders.gtm, 'disconnect'), async (request, _reply, attempt) => {
+  app.delete<{ Params: { name: string } }>('/projects/:name/gtm/connection', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, connectionRoute(app, () => marketingConnection(GoogleMarketingProviders.gtm, 'disconnect'), async (request, _reply, attempt) => {
     requireWrite(request)
     const project = resolveProject(app.db, request.params.name)
     const projectRef = asProjectRef(project)
@@ -2300,7 +2300,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
       .map(toConversionTrackingContract)
   })
 
-  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/conversion-tracking/contracts', async (request) => {
+  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/conversion-tracking/contracts', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, async (request) => {
     requireWrite(request)
     const body = normalizeConversionTrackingContractWrite(
       parseBody(conversionTrackingContractWriteRequestSchema, request.body, 'conversion tracking contract'),
@@ -2334,7 +2334,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     return toConversionTrackingContract(row)
   })
 
-  app.put<{ Params: { name: string; contractId: string }; Body: unknown }>('/projects/:name/conversion-tracking/contracts/:contractId', async (request) => {
+  app.put<{ Params: { name: string; contractId: string }; Body: unknown }>('/projects/:name/conversion-tracking/contracts/:contractId', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, async (request) => {
     requireWrite(request)
     const body = normalizeConversionTrackingContractWrite(
       parseBody(conversionTrackingContractWriteRequestSchema, request.body, 'conversion tracking contract'),
@@ -2369,7 +2369,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     return contract
   })
 
-  app.delete<{ Params: { name: string; contractId: string } }>('/projects/:name/conversion-tracking/contracts/:contractId', async (request, reply) => {
+  app.delete<{ Params: { name: string; contractId: string } }>('/projects/:name/conversion-tracking/contracts/:contractId', { config: { writeScope: GOOGLE_MARKETING_WRITE_SCOPE } }, async (request, reply) => {
     requireWrite(request)
     const project = resolveProject(app.db, request.params.name)
     const existing = app.db.select().from(conversionTrackingContracts).where(and(

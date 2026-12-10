@@ -26,9 +26,10 @@ import type { MeasurementUpdateFlags } from '../commands/project.js'
 export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['project', 'create'],
-    usage: 'canonry project create <name> [--domain <domain>] [--owned-domain <domain>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
-    help: 'Create a project. Pass --domain for the public site to scan; without --display-name, the brand name comes from the domain ("summit-roofing.com" gives "Summit Roofing"). --site-audit-domain makes every Agent Readiness scan also cover that owned domain, which must also be an --owned-domain. Provider credentials are not required for Agent Readiness.',
+    usage: 'canonry project create <name> [--create-only] [--domain <domain>] [--owned-domain <domain>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
+    help: 'Create or update a project. Use --create-only to refuse a name collision. Pass --domain for the public site to scan; without --display-name, the brand name comes from the domain ("summit-roofing.com" gives "Summit Roofing"). --site-audit-domain makes every Agent Readiness scan also cover that owned domain, which must also be an --owned-domain. Provider credentials are not required for Agent Readiness.',
     options: {
+      'create-only': { type: 'boolean' },
       domain: { type: 'string', short: 'd' },
       'owned-domain': multiStringOption(),
       alias: multiStringOption(),
@@ -47,10 +48,11 @@ export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const name = requireProject(
         input,
         'project.create',
-        'canonry project create <name> [--domain <domain>] [--owned-domain <domain>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
+        'canonry project create <name> [--create-only] [--domain <domain>] [--owned-domain <domain>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
       )
       const domain = getString(input.values, 'domain')
       await createProject(name, {
+        createOnly: input.values['create-only'] === true,
         domain: domain ?? name,
         ownedDomains: getStringArray(input.values, 'owned-domain') ?? [],
         aliases: getStringArray(input.values, 'alias') ?? [],

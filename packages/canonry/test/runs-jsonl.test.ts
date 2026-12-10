@@ -106,6 +106,7 @@ describe('listRuns --format jsonl', () => {
 })
 
 const { runCli } = await import('../src/cli.js')
+const { invokeCli } = await import('./cli-test-utils.js')
 
 async function captureCli(args: string[]) {
   const output: string[] = []
@@ -138,6 +139,36 @@ describe('run list discovery and filtering', () => {
     expect(result.exitCode).toBe(0)
     expect(mockTriggerRun).toHaveBeenCalledWith('list', {})
     expect(mockListRuns).not.toHaveBeenCalled()
+  })
+
+  it('never starts a sweep on an incomplete list read or a field selection', async () => {
+    mockTriggerRun.mockResolvedValue({ id: 'queued-1', status: 'queued', kind: 'answer-visibility' })
+    for (const flags of [['--limit', '5', '--fields', 'typo'], ['--status', 'failed'], ['--fields', 'id']]) {
+      const result = await invokeCli(['run', 'list', ...flags, '--format', 'json'])
+      expect(result.exitCode).toBe(1)
+      expect(JSON.parse(result.stderr).error.code).toBe('CLI_USAGE_ERROR')
+      expect(result.stdout).toBe('')
+    }
+    expect(mockTriggerRun).not.toHaveBeenCalled()
+    expect(mockListRuns).not.toHaveBeenCalled()
+  })
+
+  it('refuses the legacy sweep under stored-only but reads saved runs of a project named list', async () => {
+    vi.stubEnv('CANONRY_STORED_ONLY', '1')
+    try {
+      const refused = await invokeCli(['run', 'list', '--format', 'json'])
+      expect(refused.exitCode).toBe(1)
+      expect(JSON.parse(refused.stderr).error).toMatchObject({
+        code: 'STORED_ONLY_REFUSED', details: { command: 'run.list', access: 'write' },
+      })
+      expect(mockTriggerRun).not.toHaveBeenCalled()
+      mockListRuns.mockResolvedValue(runRows)
+      const read = await invokeCli(['run', 'list', 'list', '--fields', 'id', '--format', 'json'])
+      expect(read.exitCode, read.stderr).toBeUndefined()
+      expect(JSON.parse(read.stdout)).toEqual([{ id: 'run-1' }, { id: 'run-2' }])
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('shows the stored list in root and run help', async () => {
