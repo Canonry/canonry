@@ -572,9 +572,12 @@ describe('backfill answer-visibility provider reparsing', () => {
     expect(stored()).toEqual({ answerText: 'Canonry tracks how answer engines mention a brand.', answerMentioned: true, mentionIdentity: null })
   })
 
-  describe('an answer stored with no text', () => {
+  describe('an answer with no text to rescore', () => {
     const BRAND = 'Canonry tracks how answer engines mention a brand.'
-    const openAiPayload = (text: string) => JSON.stringify({ output: [{ type: 'message', content: [{ type: 'output_text', text, annotations: [] }] }] })
+    const responseBody = (text: string) => ({ output: [{ type: 'message', content: [{ type: 'output_text', text, annotations: [] }] }] })
+    const openAiPayload = (text: string) => JSON.stringify(responseBody(text))
+    /** The envelope a sweep stores, holding nothing a reparse would rewrite. */
+    const envelope = (apiResponse: object) => JSON.stringify({ model: 'gpt-5.4', groundingSources: [], searchQueries: [], apiResponse })
     let projectId: string
     let now: string
 
@@ -628,6 +631,33 @@ describe('backfill answer-visibility provider reparsing', () => {
       expect([stored('simple-payload'), stored('portfolio-payload')]).toEqual([{ answerText: null, answerMentioned: false }, { answerText: null, answerMentioned: false }])
       expect(await backfill()).toMatchObject({ examined: 2, updated: 2, mentioned: 2, reparsed: 2 })
       expect([stored('simple-payload'), stored('portfolio-payload')]).toEqual([{ answerText: BRAND, answerMentioned: true }, { answerText: BRAND, answerMentioned: true }])
+    })
+
+    it('keeps its stored text and mention when the payload reparses to no text, on Simple and Advanced runs', async () => {
+      // Bodies today's parser reads no answer text from, stored beside the
+      // text recorded with the answer: a response cut off while reasoning,
+      // and a message that is only a line break.
+      const cutOff = envelope({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'reasoning', id: 'rs_1', summary: [] }] })
+      storeAnswer('simple', 'simple-cut-off', BRAND, true, cutOff)
+      storeAnswer('advanced', 'portfolio-cut-off', BRAND, true, cutOff)
+      storeAnswer('simple', 'simple-blank', BRAND, true, envelope(responseBody('\n')))
+      // With no stored text either, the mention recorded with the answer stands.
+      storeAnswer('simple', 'simple-untexted', null, true, cutOff)
+      // The control: a payload that reparses to text replaces the stored text.
+      const OTHER = 'Answer engines rank sites by the sources they cite.'
+      storeAnswer('simple', 'rewritten', OTHER, false, envelope(responseBody(BRAND)))
+      const answers = () => ['simple-cut-off', 'portfolio-cut-off', 'simple-blank', 'simple-untexted', 'rewritten'].map(id => stored(id))
+      const kept = [
+        { answerText: BRAND, answerMentioned: true },
+        { answerText: BRAND, answerMentioned: true },
+        { answerText: BRAND, answerMentioned: true },
+        { answerText: null, answerMentioned: true },
+      ]
+
+      expect(await backfill(true)).toMatchObject({ examined: 5, updated: 0, wouldUpdate: 1, mentioned: 5, reparsed: 5 })
+      expect(answers()).toEqual([...kept, { answerText: OTHER, answerMentioned: false }])
+      expect(await backfill()).toMatchObject({ examined: 5, updated: 1, mentioned: 5, reparsed: 5 })
+      expect(answers()).toEqual([...kept, { answerText: BRAND, answerMentioned: true }])
     })
   })
 

@@ -131,13 +131,17 @@ export async function backfillAnswerVisibilityCommand(opts?: {
           if (reparsedResult) reparsed++
           if (reparsedResult?.providerError) providerErrors++
 
-          const sourceText = reparsedResult?.answerText ?? snapshot.answerText
+          // A payload that reparses to no text (one the parser cannot read, or
+          // cut off before the answer) says nothing about the answer: the
+          // stored text stands, and the mention is scored from it.
+          const reparsedText = reparsedResult && reparsedResult.answerText.trim() !== '' ? reparsedResult.answerText : null
+          const sourceText = reparsedText ?? snapshot.answerText
           const answerText = sourceText ?? ''
           // A name match sentiment judged wrong-subject stays not mentioned,
           // but only while the text it judged stands: a rewritten answer's
           // verdict is re-read from the results for its new text below.
           const textChanged = (snapshot.answerText ?? '') !== answerText
-          // No stored text and no payload to reparse: nothing to rescore the
+          // No stored text and no text in the payload: nothing to rescore the
           // mention from, so the stored value stands (as in `answer-mentions`).
           const nameMatched = sourceText == null ? undefined : determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
           const nextValue = nameMatched === undefined
