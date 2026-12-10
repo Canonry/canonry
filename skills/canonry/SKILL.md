@@ -1,6 +1,6 @@
 ---
 name: canonry
-description: "Navigate Canonry through connected MCP tools or the `cnry` CLI to get started, inspect evidence, diagnose changes, plan measurement, review integrations, and report results. Use this optional host-native skill for CLI workflows and detailed references; connected MCP users can operate through canonry_help without installing a local runtime or skill."
+description: "Use this optional host-native skill for Answer Engine Optimization (AEO), Generative Engine Optimization (GEO) and AI visibility tracking with Canonry. Use the `cnry` CLI or connected MCP tools to set up projects, track brand mentions and source citations across ChatGPT, Claude, Gemini and Perplexity, compare competitors, audit site readiness and plan follow-up checks. Connected MCP users can start with canonry_help without installing a local runtime or skill."
 ---
 
 <!-- Generated from docs/agent-operations/v1.md by pnpm guide:sync. Do not edit. -->
