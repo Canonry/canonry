@@ -48,10 +48,10 @@ Key files:
 - `packages/canonry/bin/canonry-mcp.mjs` — published bin shim
 - `docs/mcp.md` — install, auth, client config, safety rules, tier system, and v1 limitations
 
-The MCP adapter must follow the boundary rules in `Surface Priority → Agent
-& automation design principles → MCP adapter boundary` (rule 8 in this
-file): no DB, route, job-runner, telemetry, or logger imports; never write
-non-MCP data to stdout. Every new MCP tool must already exist as a public
+MCP adapter boundary: `canonry-mcp` may use `createApiClient()` and public
+client methods only — no DB, route, job-runner, CLI-dispatch, telemetry, or
+logger imports, and nothing on stdout but MCP frames ("Adapter rules" below
+has the detail). Every new MCP tool must already exist as a public
 API endpoint and CLI command — MCP is not a place to add capabilities.
 MCP parity is the default for every new public API/CLI capability: either add
 the matching tool, or explicitly classify the OpenAPI operation as `deferred`
