@@ -1,9 +1,9 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
-import { backfillProjectAnswerMentions, competitorIdentityColumns, createRunCompetitorResolver, readMarketCompetitorNames, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type RescoredSnapshot } from '@canonry/canonry-api-routes'
+import { answerIdentityChanged, backfillProjectAnswerMentions, createRunCompetitorResolver, readAnswerIdentity, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type AnswerIdentity, type AnswerIdentityFingerprint, type RescoredSnapshot } from '@canonry/canonry-api-routes'
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm'
 import type { GroundingSource, NormalizedQueryResult, RetrievalContract, RetrievalStatus } from '@canonry/canonry-contracts'
-import { auditLog, createClient, gaAiReferrals, gaTrafficSnapshots, migrate, parseJsonColumn, competitors, projects, querySnapshots, RawEventSampleEventTypes, rawEventSamples, runs } from '@canonry/canonry-db'
-import { computeCompetitorOverlap, notFound, countsAsMention, determineAnswerMentioned, effectiveBrandNames, effectiveDomains, extractRecommendedCompetitors, normalizeUrlPath, openRouterRouteModel, ProviderNames, RetrievalContracts, RunKinds } from '@canonry/canonry-contracts'
+import { auditLog, createClient, gaAiReferrals, gaTrafficSnapshots, migrate, parseJsonColumn, projects, querySnapshots, RawEventSampleEventTypes, rawEventSamples, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { computeCompetitorOverlap, notFound, countsAsMention, determineAnswerMentioned, extractRecommendedCompetitors, normalizeUrlPath, openRouterRouteModel, ProviderNames, RetrievalContracts, RunKinds } from '@canonry/canonry-contracts'
 import { OPENAI_RETRIEVAL_CONTRACT, reparseStoredResult as reparseOpenAIStoredResult } from '@canonry/canonry-provider-openai'
 import { reparseStoredResult as reparseClaudeStoredResult } from '@canonry/canonry-provider-claude'
 import { reparseStoredResult as reparseGeminiStoredResult } from '@canonry/canonry-provider-gemini'
@@ -56,6 +56,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
   let reparsed = 0
   let providerErrors = 0
   let retrievalRelabeled = 0
+  let restarts = 0
   if (scopedProjects.length > 0) {
     const runRows = projectFilter
       ? db
@@ -81,156 +82,17 @@ export async function backfillAnswerVisibilityCommand(opts?: {
     }
 
     for (const project of scopedProjects) {
-      // Curated and auto-detected competitor aliases score the recomputed
-      // overlap and named competitors the same way a new sweep does.
-      const competitorsForRun = createRunCompetitorResolver(db, db
-        .select(competitorIdentityColumns)
-        .from(competitors)
-        .where(eq(competitors.projectId, project.id))
-        .orderBy(competitors.domain)
-        .all(), readMarketCompetitorNames(db, project.id))
       const runIds = runIdsByProject.get(project.id) ?? []
       if (runIds.length === 0) continue
-
-      const projectDomains = effectiveDomains({
-        canonicalDomain: project.canonicalDomain,
-        ownedDomains: project.ownedDomains,
-      })
-      const projectBrandNames = effectiveBrandNames({
-        displayName: project.displayName,
-        aliases: project.aliases,
-      })
-
-      for (const chunkIds of snapshotIdChunks(db, runIds)) {
-        const snapshotRows = db.select({
-          id: querySnapshots.id,
-          runId: querySnapshots.runId,
-          executionId: querySnapshots.measurementExecutionId,
-          provider: querySnapshots.provider,
-          citationState: querySnapshots.citationState,
-          answerMentioned: querySnapshots.answerMentioned,
-          mentionIdentity: querySnapshots.mentionIdentity,
-          answerText: querySnapshots.answerText,
-          citedDomains: querySnapshots.citedDomains,
-          competitorOverlap: querySnapshots.competitorOverlap,
-          recommendedCompetitors: querySnapshots.recommendedCompetitors,
-          rawResponse: querySnapshots.rawResponse,
-          retrievalStatus: querySnapshots.retrievalStatus,
-          retrievalContract: querySnapshots.retrievalContract,
-        }).from(querySnapshots)
-          .where(inArray(querySnapshots.id, chunkIds))
-          .all()
-        const page: RescoredSnapshot[] = []
-        const rewrittenIds: string[] = []
-        let pending = 0
-        let pageMentioned = 0
-
-        for (const snapshot of snapshotRows) {
-          examined++
-          const reparsedResult = reparseProviderSnapshot(snapshot.provider, snapshot.rawResponse)
-          if (reparsedResult) reparsed++
-          if (reparsedResult?.providerError) providerErrors++
-
-          // A payload that reparses to no text (one the parser cannot read, or
-          // cut off before the answer) says nothing about the answer: the
-          // stored text stands, and the mention is scored from it.
-          const reparsedText = reparsedResult && reparsedResult.answerText.trim() !== '' ? reparsedResult.answerText : null
-          const sourceText = reparsedText ?? snapshot.answerText
-          const answerText = sourceText ?? ''
-          // A name match sentiment judged wrong-subject stays not mentioned,
-          // but only while the text it judged stands: a rewritten answer's
-          // verdict is re-read from the results for its new text below.
-          const textChanged = (snapshot.answerText ?? '') !== answerText
-          // No stored text and no text in the payload: nothing to rescore the
-          // mention from, so the stored value stands (as in `answer-mentions`).
-          const nameMatched = sourceText == null ? undefined : determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
-          const nextValue = nameMatched === undefined
-            ? snapshot.answerMentioned
-            : countsAsMention(nameMatched, textChanged ? null : snapshot.mentionIdentity)
-          const mentionChanged = snapshot.answerMentioned !== nextValue
-          if (nextValue) pageMentioned++
-
-          const nextPatch: Record<string, unknown> = {}
-
-          if (textChanged) {
-            nextPatch.answerText = answerText
-            // Written as is: a stored verdict judged the old text, and the
-            // refresh after the write reads the new text's.
-            if (mentionChanged) nextPatch.answerMentioned = nextValue
-            rewrittenIds.push(snapshot.id)
-          }
-
-          if (reparsedResult) {
-            const normalized: NormalizedQueryResult = {
-              provider: snapshot.provider,
-              answerText,
-              citedDomains: reparsedResult.citedDomains,
-              groundingSources: reparsedResult.groundingSources,
-              searchQueries: reparsedResult.searchQueries,
-              // Only feeds the citation/mention helpers below, which ignore
-              // it. Retrieval is written back solely by the narrow OpenAI
-              // contract correction after this block.
-              retrievalStatus: 'unknown',
-            }
-
-            const nextCitationState = determineCitationState(normalized, projectDomains)
-            const nextCitedDomains = reparsedResult.citedDomains
-            const runCompetitors = competitorsForRun(planVersionByRun.get(snapshot.runId), snapshot.executionId)
-            const nextCompetitorOverlap = computeCompetitorOverlap(normalized, runCompetitors.domains, runCompetitors.aliases)
-            const nextRecommendedCompetitors = extractRecommendedCompetitors(
-              normalized.answerText,
-              projectDomains,
-              normalized.citedDomains,
-              runCompetitors.domains,
-              projectBrandNames,
-              runCompetitors.aliases,
-            )
-            const nextRawResponse = stringifyStoredSnapshotEnvelope(
-              snapshot.rawResponse,
-              reparsedResult,
-            )
-
-            if (snapshot.citationState !== nextCitationState) {
-              nextPatch.citationState = nextCitationState
-            }
-            if (JSON.stringify(snapshot.citedDomains) !== JSON.stringify(nextCitedDomains)) {
-              nextPatch.citedDomains = nextCitedDomains
-            }
-            if (JSON.stringify(snapshot.competitorOverlap) !== JSON.stringify(nextCompetitorOverlap)) {
-              nextPatch.competitorOverlap = nextCompetitorOverlap
-            }
-            if (JSON.stringify(snapshot.recommendedCompetitors) !== JSON.stringify(nextRecommendedCompetitors)) {
-              nextPatch.recommendedCompetitors = nextRecommendedCompetitors
-            }
-            if (snapshot.rawResponse !== nextRawResponse) {
-              nextPatch.rawResponse = nextRawResponse
-            }
-          }
-
-          const retrievalCorrection = correctStoredOpenAIRetrieval(snapshot, reparsedResult)
-          if (retrievalCorrection) {
-            retrievalRelabeled++
-            Object.assign(nextPatch, retrievalCorrection)
-          }
-
-          // A changed mention of an answer whose text stands is decided by the
-          // write, with the verdict stored then.
-          page.push({ id: snapshot.id, patch: nextPatch, nameMatched: mentionChanged && !textChanged ? nameMatched : undefined })
-          if (Object.keys(nextPatch).length > 0 || mentionChanged) pending++
-        }
-
-        if (isDryRun) {
-          wouldUpdate += pending
-          mentioned += pageMentioned
-        } else {
-          const written = writeRescoredSnapshots(db, page, (tx) => {
-            // A verdict judged the old text; re-read the rewritten answers'.
-            if (rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, rewrittenIds)
-          })
-          updated += written.updated
-          mentioned += written.mentioned
-        }
-      }
+      const counts = backfillProjectAnswerVisibility(db, project.id, runIds, planVersionByRun, isDryRun)
+      examined += counts.examined
+      updated += counts.updated
+      wouldUpdate += counts.wouldUpdate
+      mentioned += counts.mentioned
+      reparsed += counts.reparsed
+      providerErrors += counts.providerErrors
+      retrievalRelabeled += counts.retrievalRelabeled
+      restarts += counts.restarts
     }
   }
 
@@ -243,6 +105,8 @@ export async function backfillAnswerVisibilityCommand(opts?: {
     reparsed,
     providerErrors,
     retrievalRelabeled,
+    // Only when a project's names changed while it ran (`backfillProjectAnswerVisibility`).
+    ...(restarts > 0 ? { restarts } : {}),
   }
   if (isDryRun) {
     result.dryRun = true
@@ -269,6 +133,7 @@ export async function backfillAnswerVisibilityCommand(opts?: {
   console.log(`  Reparsed:     ${reparsed}`)
   console.log(`  Errors:       ${providerErrors}`)
   console.log(`  Relabeled:    ${retrievalRelabeled} (OpenAI retrieval contract)`)
+  if (restarts > 0) console.log(`  Restarts:     ${restarts} (project names changed while it ran)`)
   if (isDryRun) {
     console.log(`\nNo DB writes performed. Re-run without --dry-run to apply.`)
   }
@@ -1029,6 +894,259 @@ function correctStoredOpenAIRetrieval(
     retrievalContract: OPENAI_RETRIEVAL_CONTRACT,
     ...(reparsed?.retrievalStatus === undefined ? {} : { retrievalStatus: reparsed.retrievalStatus }),
   }
+}
+
+/**
+ * Most times one project's answer-visibility pass starts over because the
+ * names it scores with changed, as in `backfillProjectAnswerMentionsInChunks`.
+ * Past it the pass scores what is left with the newest names.
+ */
+const VISIBILITY_MAX_RESTARTS = 3
+
+/** What one reading of a project's identity scores its answers with. */
+interface AnswerScoring {
+  fingerprint: AnswerIdentityFingerprint
+  projectDomains: string[]
+  projectBrandNames: string[]
+  competitorsForRun: ReturnType<typeof createRunCompetitorResolver>
+}
+
+function answerScoring(db: DatabaseClient, identity: AnswerIdentity): AnswerScoring {
+  return {
+    fingerprint: identity.fingerprint,
+    projectDomains: identity.projectDomains,
+    projectBrandNames: identity.projectBrandNames,
+    // Curated and auto-detected competitor aliases score the recomputed
+    // overlap and named competitors the same way a new sweep does.
+    competitorsForRun: createRunCompetitorResolver(db, identity.competitors, identity.marketNames),
+  }
+}
+
+interface VisibilityCounts {
+  examined: number
+  updated: number
+  wouldUpdate: number
+  mentioned: number
+  reparsed: number
+  providerErrors: number
+  retrievalRelabeled: number
+  restarts: number
+}
+
+/**
+ * Rescores one project's answer-visibility answers a chunk at a time
+ * (`snapshotIdChunks`). The server runs in another process and can change
+ * the names they are scored with between two chunks or while one is scored:
+ * an alias edit and its own rescore, or a competitor a sweep detected. So the
+ * identity is read again before every chunk after the first and once after
+ * the last (`readAnswerIdentity`). When it changed, the pass starts over with
+ * the new names, at most `VISIBILITY_MAX_RESTARTS` times, so the chunks
+ * written before the change, and one scored while it landed, are rescored.
+ *
+ * The counts are the last pass's, except writes: `updated` counts every one
+ * (an answer written in two passes counts twice), and a run counts a relabel
+ * when it writes it, since a later pass reads it relabeled.
+ */
+function backfillProjectAnswerVisibility(
+  db: DatabaseClient,
+  projectId: string,
+  runIds: readonly string[],
+  planVersionByRun: ReadonlyMap<string, string | null>,
+  isDryRun: boolean,
+): VisibilityCounts {
+  const counts: VisibilityCounts = { examined: 0, updated: 0, wouldUpdate: 0, mentioned: 0, reparsed: 0, providerErrors: 0, retrievalRelabeled: 0, restarts: 0 }
+  const initial = readAnswerIdentity(db, projectId)
+  if (!initial) return counts
+  let scoring = answerScoring(db, initial)
+  /** Whether the identity changed since `scoring` was read, which then scores with the new one; null once the project is gone. */
+  const identityChanged = (): boolean | null => {
+    const current = readAnswerIdentity(db, projectId)
+    if (!current) return null
+    if (!answerIdentityChanged(scoring.fingerprint, current.fingerprint)) return false
+    scoring = answerScoring(db, current)
+    return true
+  }
+
+  passes: for (;;) {
+    counts.examined = 0
+    counts.wouldUpdate = 0
+    counts.mentioned = 0
+    counts.reparsed = 0
+    counts.providerErrors = 0
+    if (isDryRun) counts.retrievalRelabeled = 0
+    let chunks = 0
+    for (const chunkIds of snapshotIdChunks(db, runIds)) {
+      if (chunks++ > 0) {
+        const changed = identityChanged()
+        if (changed === null) return counts
+        if (changed && counts.restarts < VISIBILITY_MAX_RESTARTS) {
+          counts.restarts++
+          continue passes
+        }
+      }
+      const chunk = scoreVisibilityChunk(db, chunkIds, scoring, planVersionByRun)
+      counts.examined += chunk.examined
+      counts.reparsed += chunk.reparsed
+      counts.providerErrors += chunk.providerErrors
+      if (isDryRun) {
+        counts.wouldUpdate += chunk.pending
+        counts.mentioned += chunk.mentioned
+        counts.retrievalRelabeled += chunk.relabeled
+        continue
+      }
+      const written = writeRescoredSnapshots(db, chunk.page, (tx) => {
+        // A verdict judged the old text; re-read the rewritten answers'.
+        if (chunk.rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, chunk.rewrittenIds)
+      })
+      counts.updated += written.updated
+      counts.mentioned += written.mentioned
+      counts.retrievalRelabeled += chunk.relabeled
+    }
+    // A change that landed while the last chunk was scored.
+    if (identityChanged() && counts.restarts < VISIBILITY_MAX_RESTARTS) {
+      counts.restarts++
+      continue
+    }
+    return counts
+  }
+}
+
+/** One chunk of answers, read and scored, with nothing written yet. */
+interface ScoredVisibilityChunk {
+  page: RescoredSnapshot[]
+  /** Answers whose text the chunk rewrites; their verdicts are re-read once it is written. */
+  rewrittenIds: string[]
+  examined: number
+  reparsed: number
+  providerErrors: number
+  relabeled: number
+  /** Answers with something to write. */
+  pending: number
+  /** Answers scored as mentioned: what a preview reports. */
+  mentioned: number
+}
+
+function scoreVisibilityChunk(
+  db: DatabaseClient,
+  chunkIds: string[],
+  scoring: AnswerScoring,
+  planVersionByRun: ReadonlyMap<string, string | null>,
+): ScoredVisibilityChunk {
+  const { projectDomains, projectBrandNames, competitorsForRun } = scoring
+  const snapshotRows = db.select({
+    id: querySnapshots.id,
+    runId: querySnapshots.runId,
+    executionId: querySnapshots.measurementExecutionId,
+    provider: querySnapshots.provider,
+    citationState: querySnapshots.citationState,
+    answerMentioned: querySnapshots.answerMentioned,
+    mentionIdentity: querySnapshots.mentionIdentity,
+    answerText: querySnapshots.answerText,
+    citedDomains: querySnapshots.citedDomains,
+    competitorOverlap: querySnapshots.competitorOverlap,
+    recommendedCompetitors: querySnapshots.recommendedCompetitors,
+    rawResponse: querySnapshots.rawResponse,
+    retrievalStatus: querySnapshots.retrievalStatus,
+    retrievalContract: querySnapshots.retrievalContract,
+  }).from(querySnapshots)
+    .where(inArray(querySnapshots.id, chunkIds))
+    .all()
+  const chunk: ScoredVisibilityChunk = { page: [], rewrittenIds: [], examined: 0, reparsed: 0, providerErrors: 0, relabeled: 0, pending: 0, mentioned: 0 }
+
+  for (const snapshot of snapshotRows) {
+    chunk.examined++
+    const reparsedResult = reparseProviderSnapshot(snapshot.provider, snapshot.rawResponse)
+    if (reparsedResult) chunk.reparsed++
+    if (reparsedResult?.providerError) chunk.providerErrors++
+
+    // A payload that reparses to no text (one the parser cannot read, or
+    // cut off before the answer) says nothing about the answer: the
+    // stored text stands, and the mention is scored from it.
+    const reparsedText = reparsedResult && reparsedResult.answerText.trim() !== '' ? reparsedResult.answerText : null
+    const sourceText = reparsedText ?? snapshot.answerText
+    const answerText = sourceText ?? ''
+    // A name match sentiment judged wrong-subject stays not mentioned,
+    // but only while the text it judged stands: a rewritten answer's
+    // verdict is re-read from the results for its new text below.
+    const textChanged = (snapshot.answerText ?? '') !== answerText
+    // No stored text and no text in the payload: nothing to rescore the
+    // mention from, so the stored value stands (as in `answer-mentions`).
+    const nameMatched = sourceText == null ? undefined : determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
+    const nextValue = nameMatched === undefined
+      ? snapshot.answerMentioned
+      : countsAsMention(nameMatched, textChanged ? null : snapshot.mentionIdentity)
+    const mentionChanged = snapshot.answerMentioned !== nextValue
+    if (nextValue) chunk.mentioned++
+
+    const nextPatch: Record<string, unknown> = {}
+
+    if (textChanged) {
+      nextPatch.answerText = answerText
+      // Written as is: a stored verdict judged the old text, and the
+      // refresh after the write reads the new text's.
+      if (mentionChanged) nextPatch.answerMentioned = nextValue
+      chunk.rewrittenIds.push(snapshot.id)
+    }
+
+    if (reparsedResult) {
+      const normalized: NormalizedQueryResult = {
+        provider: snapshot.provider,
+        answerText,
+        citedDomains: reparsedResult.citedDomains,
+        groundingSources: reparsedResult.groundingSources,
+        searchQueries: reparsedResult.searchQueries,
+        // Only feeds the citation/mention helpers below, which ignore
+        // it. Retrieval is written back solely by the narrow OpenAI
+        // contract correction after this block.
+        retrievalStatus: 'unknown',
+      }
+
+      const nextCitationState = determineCitationState(normalized, projectDomains)
+      const nextCitedDomains = reparsedResult.citedDomains
+      const runCompetitors = competitorsForRun(planVersionByRun.get(snapshot.runId), snapshot.executionId)
+      const nextCompetitorOverlap = computeCompetitorOverlap(normalized, runCompetitors.domains, runCompetitors.aliases)
+      const nextRecommendedCompetitors = extractRecommendedCompetitors(
+        normalized.answerText,
+        projectDomains,
+        normalized.citedDomains,
+        runCompetitors.domains,
+        projectBrandNames,
+        runCompetitors.aliases,
+      )
+      const nextRawResponse = stringifyStoredSnapshotEnvelope(
+        snapshot.rawResponse,
+        reparsedResult,
+      )
+
+      if (snapshot.citationState !== nextCitationState) {
+        nextPatch.citationState = nextCitationState
+      }
+      if (JSON.stringify(snapshot.citedDomains) !== JSON.stringify(nextCitedDomains)) {
+        nextPatch.citedDomains = nextCitedDomains
+      }
+      if (JSON.stringify(snapshot.competitorOverlap) !== JSON.stringify(nextCompetitorOverlap)) {
+        nextPatch.competitorOverlap = nextCompetitorOverlap
+      }
+      if (JSON.stringify(snapshot.recommendedCompetitors) !== JSON.stringify(nextRecommendedCompetitors)) {
+        nextPatch.recommendedCompetitors = nextRecommendedCompetitors
+      }
+      if (snapshot.rawResponse !== nextRawResponse) {
+        nextPatch.rawResponse = nextRawResponse
+      }
+    }
+
+    const retrievalCorrection = correctStoredOpenAIRetrieval(snapshot, reparsedResult)
+    if (retrievalCorrection) {
+      chunk.relabeled++
+      Object.assign(nextPatch, retrievalCorrection)
+    }
+
+    // A changed mention of an answer whose text stands is decided by the
+    // write, with the verdict stored then.
+    chunk.page.push({ id: snapshot.id, patch: nextPatch, nameMatched: mentionChanged && !textChanged ? nameMatched : undefined })
+    if (Object.keys(nextPatch).length > 0 || mentionChanged) chunk.pending++
+  }
+  return chunk
 }
 
 /**

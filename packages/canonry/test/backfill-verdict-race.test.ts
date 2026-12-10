@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { count, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { determineAnswerMentioned, effectiveBrandNames, effectiveDomains } from '@canonry/canonry-contracts'
+import { determineAnswerMentioned, effectiveBrandNames, effectiveDomains, RetrievalContracts } from '@canonry/canonry-contracts'
 import { createClient, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { backfillProjectAnswerMentions } from '@canonry/canonry-api-routes'
 import { backfillAnswerMentionsCommand, backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
@@ -18,14 +18,14 @@ import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 const midPage = vi.hoisted(() => ({
   answerText: null as string | null,
   serverWrite: null as (() => void) | null,
-  onScore: null as ((answerText: string) => void) | null,
+  onScore: null as ((answerText: string, brandNames: readonly string[]) => void) | null,
 }))
 vi.mock('@canonry/canonry-contracts', async importOriginal => {
   const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
   return {
     ...actual,
     determineAnswerMentioned: (...args: Parameters<typeof actual.determineAnswerMentioned>) => {
-      midPage.onScore?.(args[0])
+      midPage.onScore?.(args[0] ?? '', args[1])
       const serverWrite = midPage.serverWrite
       if (serverWrite && args[0] === midPage.answerText) {
         midPage.serverWrite = null
@@ -101,6 +101,8 @@ async function backfill(command: (typeof commands)[number][1], opts: { dryRun?: 
   log.mockRestore()
   return output
 }
+
+const committedMentions = () => db.select({ count: count() }).from(querySnapshots).where(eq(querySnapshots.answerMentioned, true)).get()?.count ?? 0
 
 const stored = (id: string) => db.select({
   answerMentioned: querySnapshots.answerMentioned,
@@ -190,7 +192,6 @@ describe('canonry backfill answer-visibility beside a live server', () => {
       return { id, answerText: `${BRAND} ${id}` }
     })
     storeAnswers('r', answers)
-    const committedMentions = () => db.select({ count: count() }).from(querySnapshots).where(eq(querySnapshots.answerMentioned, true)).get()?.count ?? 0
     const committedWhenScored = new Map<string, number>()
     // The backfill's own scoring; the worker's completion scores the 501st again.
     midPage.onScore = answerText => {
@@ -206,5 +207,96 @@ describe('canonry backfill answer-visibility beside a live server', () => {
     expect(stored('answer-500')).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
     expect(committedMentions()).toBe(500)
     expect(output).toMatchObject({ examined: 501, updated: 500, mentioned: 500 })
+  })
+})
+
+describe('canonry backfill answer-visibility when the server changes the project names meanwhile', () => {
+  const withoutAlias = effectiveBrandNames({ displayName: 'Canonry', aliases: [] })
+  /** Names the brand only through its alias; stored not mentioned, so the backfill turns it on while the alias stands. */
+  const aliasAnswer = (id: string, executionId?: string) => ({ id, answerText: `${ALIAS} ${id}`, executionId })
+  const notMentioned = { answerMentioned: false, mentionIdentity: null, wrongSubjectTargetKeys: null }
+  let serverRescoring = false
+
+  beforeEach(() => {
+    db.update(projects).set({ aliases: ['Birdhouse'] }).where(eq(projects.id, 'p')).run()
+    db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW }).run()
+    storeAdvancedRun(db, { id: 'advanced', projectId: 'p', now: NOW })
+  })
+
+  /** The operator edits the aliases, and the server rescores the project with the names that stand. */
+  function setAliases(aliases: string[]) {
+    serverRescoring = true
+    try {
+      db.update(projects).set({ aliases }).where(eq(projects.id, 'p')).run()
+      backfillProjectAnswerMentions(db, 'p')
+    } finally {
+      serverRescoring = false
+    }
+  }
+
+  it('reads the names again before each chunk, and rescores the chunks written before they changed', async () => {
+    // 500 Simple answers fill the first chunk; the Advanced 501st is the second.
+    storeAnswers('r', Array.from({ length: 500 }, (_, i) => aliasAnswer(`answer-${String(i).padStart(3, '0')}`)))
+    storeAnswers('advanced', [aliasAnswer('answer-500', 'exec-builders')])
+    let removed = false
+    const lastScoredWith: Array<readonly string[]> = []
+    midPage.onScore = (answerText, brandNames) => {
+      if (serverRescoring) return
+      // The alias goes while the backfill scores its first chunk.
+      if (!removed) {
+        removed = true
+        setAliases([])
+      }
+      if (answerText === aliasAnswer('answer-500').answerText) lastScoredWith.push([...brandNames])
+    }
+
+    const output = await backfill(backfillAnswerVisibilityCommand)
+    // The second chunk is scored only with the names stored when it is read.
+    expect(lastScoredWith).toEqual([withoutAlias])
+    expect(committedMentions()).toBe(0)
+    expect(stored('answer-500')).toEqual(notMentioned)
+    // The first pass wrote 500 mentions from the names it started with; the second took them back.
+    expect(output).toMatchObject({ examined: 501, updated: 1000, mentioned: 0, restarts: 1 })
+  })
+
+  it.each([
+    ['writes', false, RetrievalContracts['search-required-v1'], { examined: 2, updated: 4, mentioned: 0, retrievalRelabeled: 1, restarts: 1 }],
+    ['previews', true, RetrievalContracts['native-auto-v1'], { examined: 2, updated: 0, wouldUpdate: 1, mentioned: 0, retrievalRelabeled: 1, restarts: 1 }],
+  ] as const)('%s with the names that changed while it scored its last chunk, on Simple and Advanced runs', async (_name, dryRun, contract, counts) => {
+    storeAnswers('r', [aliasAnswer('simple')])
+    storeAnswers('advanced', [aliasAnswer('portfolio', 'exec-builders')])
+    // Relabeled once: a run writes it in its first pass, which the second reads.
+    db.update(querySnapshots).set({ retrievalContract: RetrievalContracts['native-auto-v1'] }).where(eq(querySnapshots.id, 'simple')).run()
+    let removed = false
+    midPage.onScore = () => {
+      if (serverRescoring || removed) return
+      removed = true
+      setAliases([])
+    }
+
+    const output = await backfill(backfillAnswerVisibilityCommand, { dryRun })
+    expect([stored('simple'), stored('portfolio')]).toEqual([notMentioned, notMentioned])
+    expect(db.select({ contract: querySnapshots.retrievalContract }).from(querySnapshots).where(eq(querySnapshots.id, 'simple')).get()?.contract).toBe(contract)
+    // A run writes its one chunk from the old names, then again from the new.
+    expect(output).toMatchObject(counts)
+  })
+
+  it('starts over at most three times, then keeps what its last pass wrote', async () => {
+    storeAnswers('r', [aliasAnswer('simple')])
+    storeAnswers('advanced', [aliasAnswer('portfolio', 'exec-builders')])
+    // The alias goes, comes back and goes again while each pass scores.
+    let passes = 0
+    midPage.onScore = (answerText) => {
+      if (serverRescoring || answerText !== aliasAnswer('portfolio').answerText) return
+      passes++
+      setAliases(passes % 2 === 1 ? [] : ['Birdhouse'])
+    }
+
+    const output = await backfill(backfillAnswerVisibilityCommand)
+    expect(passes).toBe(4)
+    // The fourth pass scored without the alias, which came back as it did:
+    // that change does not start a fifth.
+    expect([stored('simple'), stored('portfolio')]).toEqual([notMentioned, notMentioned])
+    expect(output).toMatchObject({ examined: 2, updated: 8, mentioned: 0, restarts: 3 })
   })
 })
