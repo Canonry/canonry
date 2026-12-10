@@ -53,7 +53,9 @@ export function layout({ page, article, headings, origin, repository, version, e
 <meta name="description" content="${e(page.description)}">
 <link rel="canonical" href="${origin}${browserPath(path)}"><link rel="alternate" type="text/markdown" href="${origin}${md}">
 <link rel="index" type="application/json" href="/directory.json">
-<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
 <header><div class="bar">
 <button id="menu" aria-label="Toggle navigation" aria-controls="nav" aria-expanded="false">${icon('menu')}</button>

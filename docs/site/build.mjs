@@ -112,6 +112,9 @@ asset('robots.txt', 'User-agent: *\nAllow: /\nSitemap: ' + origin + '/sitemap.xm
 asset('search.json', JSON.stringify(search))
 for (const [name, src] of Object.entries({
   'app.js': 'app.js', 'style.css': 'style.css', 'icon.svg': '../../apps/web/public/canonry-icon.svg',
+  'favicon.svg': '../../apps/web/public/canonry-icon-favicon.svg',
+  'favicon-32.png': '../../apps/web/public/canonry-icon-32.png',
+  'apple-touch-icon.png': '../../apps/web/public/canonry-icon-touch.png',
   'inter.woff2': 'node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2',
   'mono.woff2': 'node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2',
   'inter-license.txt': 'node_modules/@fontsource-variable/inter/LICENSE',
