@@ -30,7 +30,7 @@
 
 ### Built for Agents
 
-Use Canonry for Answer Engine Optimization (AEO) and Generative Engine Optimization (GEO). Your agent can compare AI answers with Search Console, GA4 and server logs, then propose a change backed by the original answers and links. The dashboard, CLI, MCP server and plugins share one REST API. Available actions depend on the connection and its permissions.
+Use Canonry for Answer Engine Optimization (AEO)/Generative Engine Optimization (GEO) or SEO and even performance marketing. Your agent can compare AI answers with Search Console, GA4 and server logs, then propose a change backed by the original answers and links. The dashboard, CLI, MCP server and plugins share one REST API. Available actions depend on the connection and its permissions.
 
 - **REST API:** every dashboard number has a typed endpoint under `/api/v1`. The full OpenAPI spec is at `GET /api/v1/openapi.json`. [API →](#self-hosting-and-api)
 - **CLI:** the same calls as `cnry <command> --format json`, for scripts and shell agents. [CLI →](skills/canonry/references/canonry-cli.md)
