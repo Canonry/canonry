@@ -29,8 +29,7 @@ docs/                     Architecture, data model, setup guides, testing
 
 **`canonry serve` (local) and `apps/api` (Cloud Run) are single-tenant**: one trust boundary per instance — one operator's projects on one machine, or one team's projects on one Cloud Run service. Never multiplex unrelated tenants behind one instance.
 
-- No domain table has an `owner_id`, and `resolveProject(app.db, name)` is a global lookup, so a full-instance `cnry_…` key reads and writes every project. A project-scoped key (`api_keys.project_id`, `canonry key create --project`) is a project boundary, not a tenant boundary: instance-global `/settings/*` and shared `google_connections` are unchanged.
-- `google_connections` / `bing_connections` are keyed on `(domain, connectionType)`, so projects tracking the same domain share one OAuth connection by design.
+- No domain table has an `owner_id`, so a full-instance `cnry_…` key reads and writes every project. A project-scoped key (`canonry key create --project`) is a project boundary, not a tenant boundary: `/settings/*` stays instance-global, and projects tracking the same domain share one Google or Bing OAuth connection by design.
 - Don't deploy `apps/api` as multi-tenant SaaS (one Cloud Run service, database, and OAuth client per team), and hand out `cnry_…` keys only within the trust boundary you'd give a teammate.
 - A GET that SPENDS (calls a provider live on the caller's behalf) needs `requirePaidReadScope` + `requireAdminSession`, not just the read/write split. **Any new route that calls a provider live on the caller's behalf must be added to this gate.**
 - Internal observability (runtime logs, server telemetry) is operator-only through host-level `CANONRY_OPERATOR_KEY_IDS`; never add an API that self-grants it.
@@ -41,9 +40,9 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 
 - During local iteration, do not run tests, test watchers, or `pnpm verify`. Run tests only after changes are finalized and ready for push or review.
 - At final validation, run `pnpm check`, affected package **tests, typechecks, and type-aware lint**. Include dependent packages for shared runtime, contract, dependency, DB, or auth changes. Reuse passing results while their inputs remain unchanged. For owner changes, `pnpm verify` is optional locally, not a per-push requirement.
-- Before opening an outside code PR (including drafts), run `pnpm check` and `pnpm verify`. Follow [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting-a-pr) and the [PR template](.github/pull_request_template.md): 1–3 summary bullets, security review, styling checks, and exact-head results. Missing or failed required checks block submission without an explicit maintainer exception.
+- Before opening an outside code PR (including drafts), run `pnpm check` and `pnpm verify`. Follow [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting-a-pr) and the [PR template](.github/pull_request_template.md). Missing or failed required checks block submission without an explicit maintainer exception.
 - Build and smoke affected CLI/API/MCP/UI surfaces; smoke installed tarballs for packaging changes. Check SDK/plugin drift; fix its source.
-- Fetch and integrate the latest target, resolve conflicts, and review the full PR diff. At final validation, rerun only checks whose inputs changed. Recheck release versions against the target tip and npm.
+- Fetch and integrate the latest target, resolve conflicts, and review the full PR diff. Recheck release versions against the target tip and npm.
 - Never hand-merge a generated file. On a conflict, take either side, rerun its generator on the merged sources, and commit the result: `pnpm gen` (API client) or `pnpm plugin:sync` (plugin mirrors).
 - After pushing, match the tested SHA to the remote branch and PR head; require GitHub `MERGEABLE` before handoff or merge. Report commands, results, SHA, and blockers; failed or unrun required checks block readiness. Skipped owner CI proves nothing.
 - Outside work runs full CI; `arberx` validation is local. All releases stay enabled. Hooks remain staged lint and drift only. Docs/config: diff/live checks; no new tests needed.
@@ -71,16 +70,12 @@ pnpm verify                     # full check; required before outside code PRs
 pnpm build:cli                  # CLI/server bundle only; skips the dashboard
 pnpm build:web                  # build or reuse dashboard output and copy changed assets
 pnpm build                      # complete publishable package
-pnpm run typecheck && pnpm run test && pnpm run lint
-pnpm typecheck:tsc              # typecheck with TypeScript's own tsc instead of tsrs (docs/testing.md)
 pnpm gen                        # regenerate the API client after changing openapi.ts
 pnpm plugin:sync                # refresh plugin skill mirrors + portable/client manifest versions
 pnpm plugin:check               # fail on plugin spec, skill, or version drift (CI gate)
-pnpm guide:sync                 # generate MCP guidance + optional native skills from docs/agent-operations/v1.md
-pnpm run dev:web
 ```
 
-For the product CLI, `canonry <command> --help` is authoritative and `skills/canonry/references/canonry-cli.md` is the full reference. Rules a command must follow live with the code that implements it ("Where rules live"), not in a command list.
+For the product CLI, `canonry <command> --help` is authoritative and `skills/canonry/references/canonry-cli.md` is the full reference.
 
 ## Portfolio Feature Parity (Critical)
 
@@ -118,7 +113,7 @@ Every (query × provider) snapshot carries two independent signals — a model c
 
 | Term | Meaning | Source field |
 |------|---------|--------------|
-| **mention / mentioned** | The project's brand or domain appears in the LLM's answer prose. Citation links written into the text (chips such as `([domain](url))`, links labelled with a URL or a lowercase host, `[1]` markers, bare `http(s)://` URLs) are citations and never count; match through `answerProseForMentions`. | `query_snapshots.answer_mentioned` (boolean) |
+| **mention / mentioned** | The project's brand or domain appears in the LLM's answer prose. Citation links and markers written into the text are citations and never count; match through `answerProseForMentions` (`packages/contracts/src/answer-prose.ts`). | `query_snapshots.answer_mentioned` (boolean) |
 | **cited** | The project's domain appears in the answer's source links / grounding. An engine that returns no sources (Local) records `'not-measured'`, which is never a miss. | `query_snapshots.citation_state` = `'cited'`, read through `readCitationState` |
 
 1. Say `mention` / `mentioned` for answer-text presence. `answer`, `visible`, and `visibility` are legacy terms (`visibility_state`, run kind `answer-visibility`, `visibilityStateFromAnswerMentioned`); new APIs, fields, flags, and UI labels say `mentioned` (`mentionRate`, never `answerRate`).
@@ -126,8 +121,8 @@ Every (query × provider) snapshot carries two independent signals — a model c
 3. Never compute one signal from the other. A "cited" label reads `citationState`; a "mentioned" label reads `answerMentioned`. A metric named for one and computed from the other is a bug — fix it.
 4. When you mean both, say "citation + mention coverage" or "visibility (cited or mentioned)" and disambiguate immediately.
 5. Public API field names use this vocabulary from the start; a rename needs a version bump.
-6. Render both signals in CLI/UI snapshot output: a two-glyph cell (`C/c` cited or not, `·` citation not measured, `M/m` mentioned or not, `–` missing) with the legend above the table, as `canonry citations` and `canonry run` do (`packages/canonry/src/snapshot-cell.ts`).
-7. `canonry-vocabulary/no-banned-metric-literal` bans conflating literals (`'answerRate'`, `'visibility run'`, `'paid mentions'`, …) in the CLI, api-routes, and web trees; the list is in `eslint-rules/canonry-vocabulary.js`. Bare `'visible'` stays legal (DOM, legacy enum) — review owns it.
+6. Render both signals in CLI/UI snapshot output (CLI cell and legend: `packages/canonry/AGENTS.md` → "Command output").
+7. `canonry-vocabulary/no-banned-metric-literal` bans conflating literals (`'answerRate'`, `'visibility run'`, `'paid mentions'`, …); the list is in `eslint-rules/canonry-vocabulary.js`. Bare `'visible'` stays legal (DOM, legacy enum) — review owns it.
 
 ### Branded vs non-brand (Critical)
 
@@ -135,7 +130,7 @@ Every (query × provider) snapshot carries two independent signals — a model c
 
 1. Mention Share (card, breakdown chart, trend buckets), `visibility-stats --share-of-voice`, and `visibility-compare` default to non-brand. Historical competitor landscapes require explicit `queryClass=non-brand` (`--query-class non-brand`) for competitive percentages; omitted class or `all` returns pooled counts with null shares.
 2. Branded stays visible as a sibling field (`branded`) with its own labelled section and denominator — never dropped, never pooled.
-3. The class travels with the number: `scope` / `queryClass` on the wire; "· non-brand queries" in the delta, chart title, column header, and CLI line. A GROUP of figures sitting directly under a heading that names the class may rely on that heading for the visible label (the dashboard's AI Visibility headline strip names the class once in its `h2`), but each figure still carries the class in its own accessible text via an `sr-only` suffix beside the value. A reader who sees only the number, or hears only the figure, must still be able to tell which instrument produced it.
+3. The class travels with the number: `scope` / `queryClass` on the wire; "· non-brand queries" in the delta, chart title, column header, and CLI line. A reader who sees only the number, or hears only the figure, must still be able to tell which instrument produced it (figures under a class heading: `apps/web/AGENTS.md` → "Data display").
 4. `pooled` appears only when the project has no usable brand alias. Never label an unsplit figure `non-brand`, and never silently classify an unclassifiable basket.
 5. One classifier: `compileQueryClassifier` (`packages/contracts/src/query-class.ts`) runs `effectiveBrandNames` through the shared brand matcher; `queryClassSchema` IS `measurementQueryClassSchema`. No hand-rolled regex, no second enum (`canonry-guards/no-second-query-classifier`). Surfaces show the server's `queryClass` (`canonry query list`).
 6. `competitorOverlap` is legacy MIXED evidence (answer text, source links, or both). Citation metrics use `citedDomains` plus grounding-source hosts; mention metrics use answer text with the shared matcher.
@@ -148,7 +143,7 @@ The tracked thing (`canonry query add`, the `queries` / `query_snapshots` tables
 1. Human-facing copy says `query`: UI labels, headings, tooltips, `aria-label`, placeholders, CLI output, and exported output — with correct agreement ("Assign at least one query", "3 query assignments").
 2. The frozen wire names stay: routes `/measurement-property-questions` and `/measurement-question-result`, MCP tools `canonry_measurement_property_questions` and `canonry_measurement_question_result`, and every SDK symbol, field, prop, and file built on them. The copy/wire mismatch is deliberate.
 3. Discovery's generative framing ("questions your customers might ask") is a real-world noun; once a candidate is promoted into the basket it is a query.
-4. `canonry-vocabulary/no-question-ui-copy` enforces this in `apps/web/src`. Machine tokens (no whitespace, e.g. `property-questions`) and `className` / `id` / `aria-labelledby` values are exempt; only two files are excluded, permanently: `DiscoverySection.tsx` (rule 3's framing can't be separated by regex) and `mock-data.ts` (test fixture).
+4. `canonry-vocabulary/no-question-ui-copy` enforces this in `apps/web/src`; its fixed exemptions: `apps/web/AGENTS.md` → "Text and tooltips".
 
 ## Enum Constants (Critical)
 
@@ -170,7 +165,7 @@ Everything the dashboard shows must be readable through the API and CLI, with th
 2. **No UI-only state.** Every panel, section, or page that displays data maps to a CLI command.
 3. **Mirror granularity.** A UI summary and detail view need a CLI summary and detail command.
 4. **Same data, same shape.** `--format json` output matches the API response the UI consumes.
-5. **Same capabilities across UI, API, CLI, and MCP** for the equivalent authorized credential: scopes, OAuth consent, project boundaries, usage limits, initiating identity, inputs, saved results, and errors. Cover Simple and Advanced paths. Test real calls across authentication/transport boundaries — tool lists alone don't prove parity. Document deliberate exclusions, and never turn a narrow action grant into general write access.
+5. **Same capabilities across UI, API, CLI, and MCP** for the equivalent authorized credential: scopes, OAuth consent, project boundaries, usage limits, initiating identity, inputs, saved results, and errors. Test real calls across authentication/transport boundaries — tool lists alone don't prove parity. Document deliberate exclusions, and never turn a narrow action grant into general write access.
 
 ### Calculation Testing (Critical)
 
@@ -192,18 +187,15 @@ The CLI and API **are** the agent interface. If an agent can't do something with
 4. **Single-call reads.** If a common question needs two calls, add a composite endpoint (`/projects/:name/runs/latest`, `/projects/:name/search?q=`).
 5. **Exit codes:** `0` success, `1` user error (bad input, not found, validation), `2` system error (network, provider failure, internal) — agents use them to decide whether to retry.
 6. **Stable output contracts.** JSON fields, endpoint paths, and error codes are public API: add freely, never rename or remove without a version bump.
-7. **MCP adapter boundary.** `canonry-mcp` may use `createApiClient()` and public client methods only — no DB, route, job-runner, CLI-dispatch, telemetry, or logger imports, and nothing on stdout but MCP frames.
-8. **MCP parity by default.** Every new public API endpoint and CLI command gets an MCP tool, or its OpenAPI operation is classified `deferred` / `excluded-protocol` with a rationale in `packages/canonry/src/mcp/openapi-classification.ts`. MCP never adds capabilities the API/CLI lack. Details and the deliberate exceptions: `packages/canonry/src/mcp/AGENTS.md`.
-9. **Classify new request parameters** on any operation that skips or reuses work as identity or tuning (`packages/api-routes/AGENTS.md` → "Request parameters: identity vs tuning").
+7. **MCP parity by default.** Every new public API endpoint and CLI command gets an MCP tool, or its OpenAPI operation is classified `deferred` / `excluded-protocol` with a rationale in `packages/canonry/src/mcp/openapi-classification.ts`. MCP never adds capabilities the API/CLI lack. The adapter's import and stdout boundary, details and deliberate exceptions: `packages/canonry/src/mcp/AGENTS.md`.
+8. **Classify new request parameters** on any operation that skips or reuses work as identity or tuning (`packages/api-routes/AGENTS.md` → "Request parameters: identity vs tuning").
 
 ### Spec-driven typing (Critical)
 
 `packages/api-routes/src/openapi.ts` is the single source of truth for HTTP shapes; the web client, the CLI's `ApiClient`, and the MCP adapter consume types regenerated from it.
 
 1. Every new route registers a Zod schema and uses `jsonResponse(...)`; new `rawJsonResponse(..., looseObjectSchema)` routes fail `no-new-loose-routes.test.ts`. Steps: `packages/api-routes/AGENTS.md` → "Typed responses".
-2. Every web call goes through the generated SDK; only `api.ts` and `api-aero.ts` may use raw `fetch`. Details: `apps/web/AGENTS.md` → "API calls".
-
-`openapi-contract.test.ts` requires every registered schema to be referenced by a route.
+2. Every web call goes through the generated SDK (`apps/web/AGENTS.md` → "API calls").
 
 ## Shared Utilities (Critical)
 
@@ -218,7 +210,7 @@ The CLI and API **are** the agent interface. If an agent can't do something with
 
 Show every percentage with `formatPercent(value, unit)`, never `(x * 100).toFixed(…)`: each ratio field declares its wire unit on its schema (`fraction()` / `percent()`, checked by `ratio-units.test.ts`), and `canonry-guards/no-inline-percent` flags inline percent formatting.
 
-Fit trends and other statistics server-side (`linearTrend`, `wilsonInterval`) and put them in the DTO; a regression computed in a chart component is invisible to the CLI. Render a caught `unknown` with `describeError`, never `err instanceof Error ? err.message : String(err)`.
+Fit trends and other statistics server-side (`linearTrend`, `wilsonInterval`) and put them in the DTO. Render a caught `unknown` with `describeError`, never `err instanceof Error ? err.message : String(err)`.
 
 ## Backend rules at a glance
 
@@ -233,12 +225,11 @@ Each rule is detailed in the linked file. The one-liners live here because these
 
 ## Third-party HTTP calls (Critical)
 
-Every integration that calls a third party over HTTP must back off when that service pushes back. Wrap the package's HTTP layer in `withRetry` from `@canonry/canonry-contracts` — one private `fetchOnce`, one exported wrapper (reference: `packages/integration-bing/src/bing-client.ts`) — and use `isRetryableHttpError` rather than a hand-written status check. `packages/contracts/test/integration-retry-coverage.test.ts` fails CI for a new HTTP-calling integration without it. Throttles that aren't HTTP 429, `Retry-After`, base-delay tuning, and testing both directions: `packages/contracts/AGENTS.md` → "Third-party HTTP calls".
+Every integration that calls a third party over HTTP must back off when that service pushes back: wrap its HTTP layer in `withRetry` and use `isRetryableHttpError` (both from `@canonry/canonry-contracts`), never a hand-written status check. `packages/contracts/test/integration-retry-coverage.test.ts` fails CI for a new HTTP-calling integration without it. The wrapper shape, throttles that aren't HTTP 429, `Retry-After`, base-delay tuning, and testing both directions: `packages/contracts/AGENTS.md` → "Third-party HTTP calls".
 
 ## Authentication Storage
 
-- The local config file at `~/.canonry/config.yaml` is the source of truth for authentication credentials.
-- Store provider API keys, Google OAuth client credentials, and Google OAuth access/refresh tokens in the local config file.
+- Store provider API keys, Google OAuth client credentials, and Google OAuth access/refresh tokens in `~/.canonry/config.yaml`, the source of truth for authentication credentials.
 - Do not treat the SQLite database as the authoritative store for authentication material.
 
 ## API Surface and Stability
@@ -247,13 +238,12 @@ All endpoints live under `/api/v1/` with `Authorization: Bearer cnry_...`; the f
 
 ## Probe runs (Critical)
 
-A **probe run** (`runs.trigger = 'probe'`, `RunTriggers.probe`; `canonry run --probe` or `POST /api/v1/projects/:name/runs` with `"trigger": "probe"`) writes a snapshot for operator/agent inspection but MUST NOT influence the dashboard, analytics, intelligence, reports, or notifications.
+A **probe run** (`runs.trigger = 'probe'`, `RunTriggers.probe`; `canonry run --probe`) writes a snapshot for operator/agent inspection but MUST NOT influence the dashboard, analytics, intelligence, reports, or notifications.
 
 1. Aggregate reads (dashboard, analytics, report, timeline, intelligence) AND-in `notProbeRun()` from `packages/api-routes/src/helpers.ts`, including recent-runs windows. Add a case to `packages/api-routes/test/probe-exclusion.test.ts` for every new aggregate endpoint.
-2. Per-run detail endpoints that take a `runId` (`GET /runs/:id`, screenshots, browser diffs, GSC inspect lookups) include probes.
-3. Operator lists (`GET /runs`, `GET /projects/:name/runs`) include probes. The dashboard overview filters them in `apps/web/src/queries/use-dashboard-overview.ts`.
-4. `RunCoordinator` (`packages/canonry/src/run-coordinator.ts`) returns early for probes — no intelligence, webhooks, or Aero wake. New post-run subscribers keep that check.
-5. External callers may send only `manual` or `probe` (`runTriggerRequestSchema`); `scheduled`, `config-apply`, and `backfill` are server-set.
+2. `RunCoordinator` (`packages/canonry/src/run-coordinator.ts`) returns early for probes — no intelligence, webhooks, or Aero wake. New post-run subscribers keep that check.
+
+Which reads include probes, and which triggers callers may send: `packages/api-routes/AGENTS.md` → "Probe runs".
 
 ## Base Path Awareness (Critical)
 
@@ -262,7 +252,6 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 - **CLI:** always `createApiClient()` — it folds `config.yaml` and `CANONRY_BASE_PATH` into `apiUrl`. Never `new ApiClient(loadConfig().apiUrl, …)`.
 - **Server:** register routes through the plugin's `routePrefix`; never hardcode `/api/v1`. Redirect and OAuth callback URLs use `publicUrl` or `apiUrl`, which already include the base path.
 - **Web:** read `window.__CANONRY_CONFIG__.basePath` for API calls and the router base.
-- **`GET /health`** (also served at `<basePath>health`) reports `basePath` plus build and instance identity. Field contract: `packages/canonry/AGENTS.md` → "Health endpoint"; adding fields is fine, renaming or removing one is breaking.
 
 ## Versioning
 
@@ -276,12 +265,9 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 **Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting or editing tests. Apply its authoring gate to new or changed tests; for routine runs, check the affected tests' observable contract and credible failure mode without starting a full-suite audit. Follow its evidence and retention bars before removing coverage. Canonry validation commands and workflow details live in [docs/testing.md](docs/testing.md).
 
-**Every non-trivial change ships with tests** — features, bug fixes, and refactors. Typo, comment, and config-only changes are exempt. Vitest runs the workspace projects in `vitest.config.ts`; tests live in each package's `test/` directory.
+**Every non-trivial change ships with tests** — features, bug fixes, and refactors. Typo, comment, and config-only changes are exempt. Tests live in each package's `test/` directory.
 
-- **Targeted runs:** `pnpm exec vitest run packages/<pkg>/test/<file>.test.ts` from the repository root (or `--project <name>`). A run started inside a package gets the same shared setup and throwaway HOME from the `vitest.config.ts` every tested package and app keeps (`test/package-vitest-configs.test.ts`).
 - Test the public API of each module, not internals. Cover the happy path plus meaningful edge cases (invalid input, env var overrides, error handling).
-- CLI tests capture stdout/stderr and assert on the output, not only side effects. File-system tests use `os.tmpdir()` and clean up in `afterEach`.
-- Run tests only when changes are finalized and ready for push or review. Do not run tests during local iteration. Owner changes use affected checks. Outside code contributions require full workspace results before opening a PR and full CI afterward. Hooks never run tests or builds.
 - **Test boundary matchers with data as STORED, not idealized.** Check how a column is actually populated before matching on it (project upsert/apply store `canonicalDomain` raw — full URLs and mixed case included) and use the canonical helpers (`hostOf`, `normalizeQueryText`). A clean-fixture-only suite passes while production values miss the match.
 - **Test default-value propagation end-to-end.** When a stored default (e.g. a project's `defaultLocation`) feeds another feature (run creation), exercise the full path with no explicit override — not just "the default is stored" and "the consumer accepts a value".
 
@@ -292,12 +278,12 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 ## Lint Guards (Critical)
 
-Several rules in this file are true only because a lint guard enforces them — see `docs/GUARDS.md` for the full guard table and `Adding a guard` procedure. Lint runs on oxlint: `.oxlintrc.json`, with the custom rules as JS plugins in `eslint-rules/`. Every guard has its own rule id; **never add options to core `no-restricted-syntax`** (overrides resolve rules last-wins, so a later block clobbers prior guards with no diagnostic — 4 dead guards found 2026-08-05). Key guards: `canonry-guards/no-raw-http-web` (apps/web → SDK), `canonry-guards/no-raw-http-cli` (canonry → ApiClient), `canonry-vocabulary/no-banned-metric-literal`, `design-tokens/no-literal-palette` — full list in `docs/GUARDS.md`.
+Several rules in this file are true only because a lint guard enforces them — see `docs/GUARDS.md` for the full guard table and `Adding a guard` procedure. Lint runs on oxlint: `.oxlintrc.json`, with the custom rules as JS plugins in `eslint-rules/`. Every guard has its own rule id; **never add options to core `no-restricted-syntax`** (overrides resolve rules last-wins, so a later block clobbers prior guards with no diagnostic).
 
 ## Keeping Documentation Current
 
 `docs/DOC_UPDATE.md` maps each kind of change to the docs it must update: user docs, per-package `AGENTS.md` files and references.
 
-Put a new rule in the `AGENTS.md` closest to the code it governs; add it here only if every change must follow it. Point to the source (`path` or `file:line`) instead of copying it, and leave out what an agent can learn from the code, `--help`, or `docs/CODEMAP.md`.
+Put a new rule in the `AGENTS.md` closest to the code it governs; add it here only if every change must follow it, and keep this file under 32 KiB, the most Codex reads. Point to the source (`path` or `file:line`) instead of copying it, and leave out what an agent can learn from the code, `--help`, or `docs/CODEMAP.md`.
 
-`AGENTS.md` is the only agent-instruction file. Claude Code v2.1.277+ reads it directly, but only where no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` is on the path, so never add one: it hides the `AGENTS.md` beside and below it. Claude Code sessions that cannot read `AGENTS.md` directly (before v2.1.277, on Bedrock / Vertex / Foundry, or with telemetry disabled) get no project instructions from this repo.
+`AGENTS.md` is the only agent-instruction file. Claude Code v2.1.277+ reads it directly, but only where no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` is on the path, so never add one: it hides the `AGENTS.md` beside and below it.

@@ -214,6 +214,8 @@ Conventions when adding `jsonl` to a command:
 
 The stable, machine-readable formats are `json` and `jsonl`; `text` is decorated and not a parse target. `isMachineFormat(format)` distinguishes them.
 
+Snapshot tables render both signals (root `AGENTS.md` → "Vocabulary (Critical)" rule 6) in a two-glyph cell from `src/snapshot-cell.ts`: `C/c` cited or not, `·` citation not measured, `M/m` mentioned or not, `–` missing, with the legend above the table, as `canonry citations` and `canonry run` do.
+
 ### Whose mistake an error is
 
 The exit code tells an agent whether to retry: 1 for the caller's mistake, 2 for a failure worth retrying. `exitCodeFor` in `src/cli-error.ts` decides it for everything a command throws, and `printCliError` prints the error's own code:
@@ -1140,7 +1142,7 @@ top-level envelope:
 | `cli` | One-shot CLI command (`canonry run`, `canonry status`, …) |
 | `cli-server` | Long-running `canonry serve` process (set via `setTelemetrySource('cli-server')` after the server boots, so dashboard/API/scheduler-driven events ride this source) |
 | `api` | Reserved — direct API caller (cloud `apps/api`) |
-| `mcp-server` | Reserved — `canonry-mcp` stdio adapter (currently forbidden from emitting per `Surface Priority → Agent & automation design principles → MCP adapter boundary`; emission would require a separate adapter) |
+| `mcp-server` | Reserved — `canonry-mcp` stdio adapter (currently forbidden from emitting per `src/mcp/AGENTS.md` → MCP adapter boundary; emission would require a separate adapter) |
 | `wp-plugin` | Reserved — WordPress plugin |
 | `dashboard` | Setup milestones forwarded by the local API; still obeys the instance telemetry opt-out |
 | `agent-runtime` | Reserved — Aero / external agent runtimes |
