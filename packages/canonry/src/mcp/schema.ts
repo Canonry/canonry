@@ -11,7 +11,16 @@ const mcpErrorEnvelopeSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }).strict(),
 }).strict()
 
-/** Advertise both wire outcomes: clients validate structured errors after tools/list too. */
+/**
+ * Advertise both wire outcomes: clients validate structured errors after tools/list too.
+ *
+ * Results pass through as the API sent them, and the runtime check below reads
+ * them as Zod input, so the JSON Schema is the input form too. A field added by
+ * a newer engine then passes the client's check as it passes this one. The
+ * output form closed every plain object, so a stdio session that started
+ * before an engine upgrade rejected the upgraded engine's results, writes
+ * included. `.strict()` objects stay closed in both forms.
+ */
 export function mcpOutputSchema(success: z.ZodObject): z.ZodObject {
   const outcomes = z.union([success, mcpErrorEnvelopeSchema])
   // The MCP SDK requires a Zod object at the root. Keep the exact alternatives
@@ -20,7 +29,7 @@ export function mcpOutputSchema(success: z.ZodObject): z.ZodObject {
     const parsed = outcomes.safeParse(value)
     if (!parsed.success) context.addIssue({ code: 'custom', message: 'Expected the declared success response or a Canonry error envelope.' })
   }).meta({ anyOf: [
-    z.toJSONSchema(success, { target: 'draft-7' }),
+    z.toJSONSchema(success, { target: 'draft-7', io: 'input' }),
     z.toJSONSchema(mcpErrorEnvelopeSchema, { target: 'draft-7' }),
   ] })
 }
