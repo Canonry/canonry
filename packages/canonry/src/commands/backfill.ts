@@ -118,8 +118,10 @@ export async function backfillAnswerVisibilityCommand(opts?: {
         }).from(querySnapshots)
           .where(inArray(querySnapshots.runId, batchRunIds))
           .all()
-        const pendingUpdates: RescoredSnapshot[] = []
+        const page: RescoredSnapshot[] = []
         const rewrittenIds: string[] = []
+        let pending = 0
+        let pageMentioned = 0
 
         for (const snapshot of snapshotRows) {
           examined++
@@ -134,11 +136,14 @@ export async function backfillAnswerVisibilityCommand(opts?: {
           const textChanged = (snapshot.answerText ?? '') !== answerText
           const nameMatched = determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
           const nextValue = countsAsMention(nameMatched, textChanged ? null : snapshot.mentionIdentity)
+          if (nextValue) pageMentioned++
 
           const nextPatch: Record<string, unknown> = {}
 
           if (textChanged) {
             nextPatch.answerText = answerText
+            // Written as is: a stored verdict judged the old text, and the
+            // refresh after the write reads the new text's.
             if (snapshot.answerMentioned !== nextValue) nextPatch.answerMentioned = nextValue
             rewrittenIds.push(snapshot.id)
           }
@@ -196,28 +201,24 @@ export async function backfillAnswerVisibilityCommand(opts?: {
             Object.assign(nextPatch, retrievalCorrection)
           }
 
-          const pending = Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextValue
-          // An answer whose text stands gets its mention decided again by the
-          // write, with the verdict stored then, and counted there.
-          const decidedByWrite = pending && !isDryRun && !textChanged
-          if (pending) pendingUpdates.push({ id: snapshot.id, patch: nextPatch, nameMatched: textChanged ? undefined : nameMatched })
-          if (nextValue && !decidedByWrite) mentioned++
+          // An answer whose text stands gets its mention decided by the write,
+          // with the verdict stored then.
+          page.push({ id: snapshot.id, patch: nextPatch, nameMatched: textChanged ? undefined : nameMatched })
+          if (Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextValue) pending++
         }
 
-        if (pendingUpdates.length > 0) {
-          if (isDryRun) {
-            wouldUpdate += pendingUpdates.length
-          } else {
-            // Immediate: the write lock is held from the verdict re-read to the last write.
-            const written = db.transaction((tx) => {
-              const result = writeRescoredSnapshots(tx, pendingUpdates)
-              // A verdict judged the old text; re-read the rewritten answers'.
-              if (rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, rewrittenIds)
-              return result
-            }, { behavior: 'immediate' })
-            updated += written.updated
-            mentioned += written.mentioned
-          }
+        if (isDryRun) {
+          wouldUpdate += pending
+          mentioned += pageMentioned
+        } else if (pending > 0) {
+          const written = writeRescoredSnapshots(db, page, (tx) => {
+            // A verdict judged the old text; re-read the rewritten answers'.
+            if (rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, rewrittenIds)
+          })
+          updated += written.updated
+          mentioned += written.mentioned
+        } else {
+          mentioned += pageMentioned
         }
       }
     }

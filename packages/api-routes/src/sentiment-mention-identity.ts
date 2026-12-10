@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, eq, inArray } from 'drizzle-orm'
 import {
   countsAsMention,
   determineAnswerMentioned,
@@ -46,8 +46,8 @@ import { sentimentHash } from './sentiment-input.js'
  * answer's CURRENT text: a verdict is keyed to the text it read
  * (`source_text_hash`), so once a backfill rewrites the answer an older
  * verdict no longer applies. Runs when a result is stored (inside the same
- * transaction), when a backfill rewrites answer text, and once over stored
- * history on startup.
+ * transaction), when a backfill rewrites answer text, and over stored history
+ * on startup, once per repair version (`startup-sentiment-mention-identity.ts`).
  */
 
 type Db = Pick<DatabaseClient, 'select' | 'update'>
@@ -186,14 +186,15 @@ export function refreshSnapshotMentionIdentity(db: Db, snapshotIds: readonly str
   return { examined, updated }
 }
 
-/** One snapshot update a rescore pass computed from a page it read earlier. */
+/** One snapshot of a page a rescore pass read and scored. */
 export interface RescoredSnapshot {
   id: string
-  /** The fields the pass changes, other than a mention it recomputed. */
+  /** The fields the pass changes; may be empty. */
   patch: Record<string, unknown>
   /**
    * Whether the stored answer names the project (`determineAnswerMentioned`),
-   * when the pass recomputes `answer_mentioned` from it.
+   * when the pass decides `answer_mentioned` from it. The write then decides
+   * the mention with the verdict stored at that moment, never from `patch`.
    */
   nameMatched?: boolean
 }
@@ -201,12 +202,12 @@ export interface RescoredSnapshot {
 export interface RescoredSnapshotsWritten {
   /** Snapshots changed. */
   updated: number
-  /** Of the updates that carried `nameMatched`, the answers stored as mentioned. */
+  /** The page's answers stored as mentioned when the write commits. */
   mentioned: number
 }
 
 /**
- * Writes a rescore pass's snapshot updates, deciding each recomputed
+ * Writes one page of a rescore pass, deciding each recomputed
  * `answer_mentioned` with the verdict stored now:
  * `countsAsMention(nameMatched, mention_identity)`, written only when it
  * differs from the stored value. A pass scores a page after reading it, and
@@ -214,39 +215,57 @@ export interface RescoredSnapshotsWritten {
  * `canonry backfill` runs in another process); the verdict read with the page
  * would put back the mention the worker's completion just took away.
  *
- * Call it inside an immediate transaction (`{ behavior: 'immediate' }`), so
- * no other connection can store a verdict between this read and the write. A
- * recomputed update whose snapshot is gone is skipped.
+ * The write is one immediate transaction: `BEGIN IMMEDIATE` takes the write
+ * lock before the re-read (waiting out `busy_timeout`, like any writer), so
+ * no other connection can commit between the re-read and the last update.
+ * `afterWrite` runs inside it, after the updates. Give every snapshot of the
+ * page: one with nothing to change is not written but still counts toward
+ * `mentioned`, and one deleted since the page was read is skipped.
  */
-export function writeRescoredSnapshots(tx: Db, updates: readonly RescoredSnapshot[]): RescoredSnapshotsWritten {
-  const recomputedIds = updates.filter(update => update.nameMatched !== undefined).map(update => update.id)
-  const current = new Map<string, { answerMentioned: boolean | null; mentionIdentity: MentionIdentity | null }>()
-  for (let offset = 0; offset < recomputedIds.length; offset += SNAPSHOT_CHUNK_SIZE) {
-    const rows = tx.select({
-      id: querySnapshots.id,
-      answerMentioned: querySnapshots.answerMentioned,
-      mentionIdentity: querySnapshots.mentionIdentity,
-    }).from(querySnapshots)
-      .where(inArray(querySnapshots.id, recomputedIds.slice(offset, offset + SNAPSHOT_CHUNK_SIZE)))
-      .all()
-    for (const row of rows) current.set(row.id, row)
-  }
-
-  let updated = 0
-  let mentioned = 0
-  for (const update of updates) {
-    const patch = { ...update.patch }
-    if (update.nameMatched !== undefined) {
-      const stored = current.get(update.id)
-      if (!stored) continue
-      const answerMentioned = countsAsMention(update.nameMatched, stored.mentionIdentity)
-      if (answerMentioned) mentioned++
-      if (stored.answerMentioned !== answerMentioned) patch.answerMentioned = answerMentioned
+export function writeRescoredSnapshots(
+  db: Pick<DatabaseClient, 'transaction'>,
+  page: readonly RescoredSnapshot[],
+  afterWrite?: (tx: Db) => void,
+): RescoredSnapshotsWritten {
+  return db.transaction((tx) => {
+    const decidedIds = page.filter(snapshot => snapshot.nameMatched !== undefined).map(snapshot => snapshot.id)
+    const stored = new Map<string, { answerMentioned: boolean | null; mentionIdentity: MentionIdentity | null }>()
+    for (let offset = 0; offset < decidedIds.length; offset += SNAPSHOT_CHUNK_SIZE) {
+      const rows = tx.select({
+        id: querySnapshots.id,
+        answerMentioned: querySnapshots.answerMentioned,
+        mentionIdentity: querySnapshots.mentionIdentity,
+      }).from(querySnapshots)
+        .where(inArray(querySnapshots.id, decidedIds.slice(offset, offset + SNAPSHOT_CHUNK_SIZE)))
+        .all()
+      for (const row of rows) stored.set(row.id, row)
     }
-    if (Object.keys(patch).length === 0) continue
-    updated += tx.update(querySnapshots).set(patch).where(eq(querySnapshots.id, update.id)).run().changes
-  }
-  return { updated, mentioned }
+
+    let updated = 0
+    for (const snapshot of page) {
+      const patch = { ...snapshot.patch }
+      if (snapshot.nameMatched !== undefined) {
+        const current = stored.get(snapshot.id)
+        if (!current) continue
+        // A value the pass put in the patch was decided with the verdict it read.
+        delete patch.answerMentioned
+        const answerMentioned = countsAsMention(snapshot.nameMatched, current.mentionIdentity)
+        if (current.answerMentioned !== answerMentioned) patch.answerMentioned = answerMentioned
+      }
+      if (Object.keys(patch).length === 0) continue
+      updated += tx.update(querySnapshots).set(patch).where(eq(querySnapshots.id, snapshot.id)).run().changes
+    }
+    afterWrite?.(tx)
+
+    let mentioned = 0
+    for (let offset = 0; offset < page.length; offset += SNAPSHOT_CHUNK_SIZE) {
+      const ids = page.slice(offset, offset + SNAPSHOT_CHUNK_SIZE).map(snapshot => snapshot.id)
+      mentioned += tx.select({ count: count() }).from(querySnapshots)
+        .where(and(inArray(querySnapshots.id, ids), eq(querySnapshots.answerMentioned, true)))
+        .get()?.count ?? 0
+    }
+    return { updated, mentioned }
+  }, { behavior: 'immediate' })
 }
 
 /**

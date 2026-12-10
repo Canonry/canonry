@@ -98,8 +98,8 @@ export function backfillProjectAnswerMentions(
 
 /**
  * `backfillProjectAnswerMentions`, awaiting `pause` after every chunk of
- * `ANSWER_MENTIONS_CHUNK_SIZE` snapshots (each chunk read, recomputed and
- * written in its own short transaction), so a server running it after an
+ * `ANSWER_MENTIONS_CHUNK_SIZE` snapshots (each chunk read and recomputed,
+ * then written in its own short transaction), so a server running it after an
  * unattended names change never holds its event loop for the whole project.
  *
  * Another write can change the project's identity during a pause (a project
@@ -217,7 +217,9 @@ function* projectAnswerMentionsSteps(
         }).from(querySnapshots)
           .where(inArray(querySnapshots.id, snapshotIds.slice(offset, offset + ANSWER_MENTIONS_CHUNK_SIZE)))
           .all()
-        const pendingUpdates: RescoredSnapshot[] = []
+        const page: RescoredSnapshot[] = []
+        let pending = 0
+        let pageMentioned = 0
 
         for (const snapshot of snapshotRows) {
           if (competitorFieldsOnly && snapshot.answerText == null) continue
@@ -268,22 +270,20 @@ function* projectAnswerMentionsSteps(
             nextPatch.recommendedCompetitors = nextRecommendedCompetitors
           }
 
-          const pending = Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextAnswerMentioned
-          if (pending) pendingUpdates.push({ id: snapshot.id, patch: nextPatch, nameMatched })
-          // A mention the write decides again is counted there.
-          const decidedByWrite = pending && !isDryRun && nameMatched !== undefined
-          if (nextAnswerMentioned && !decidedByWrite) mentioned++
+          page.push({ id: snapshot.id, patch: nextPatch, nameMatched })
+          if (Object.keys(nextPatch).length > 0 || snapshot.answerMentioned !== nextAnswerMentioned) pending++
+          if (nextAnswerMentioned) pageMentioned++
         }
 
-        if (pendingUpdates.length > 0) {
-          if (isDryRun) {
-            wouldUpdate += pendingUpdates.length
-          } else {
-            // Immediate: the write lock is held from the verdict re-read to the last write.
-            const written = db.transaction(tx => writeRescoredSnapshots(tx, pendingUpdates), { behavior: 'immediate' })
-            updated += written.updated
-            mentioned += written.mentioned
-          }
+        if (isDryRun) {
+          wouldUpdate += pending
+          mentioned += pageMentioned
+        } else if (pending > 0) {
+          const written = writeRescoredSnapshots(db, page)
+          updated += written.updated
+          mentioned += written.mentioned
+        } else {
+          mentioned += pageMentioned
         }
       }
     }

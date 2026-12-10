@@ -4,10 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canonicalMeasurementPlanV2Json, measurementPlanV2Schema } from '@canonry/canonry-contracts'
-import { createClient, measurementPlanVersions, migrate, projects, querySnapshots, runs, SentimentRepository, type DatabaseClient } from '@canonry/canonry-db'
-import { refreshSnapshotMentionIdentity, sentimentHash } from '@canonry/canonry-api-routes'
+import { canonicalMeasurementPlanV2Json, determineAnswerMentioned, effectiveBrandNames, effectiveDomains, measurementPlanV2Schema } from '@canonry/canonry-contracts'
+import { createClient, measurementPlanVersions, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { backfillAnswerMentionsCommand, backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
+import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 // The sentiment worker runs in the server, another process with its own
 // connection. It can store a verdict while a backfill scores a page: after
@@ -76,37 +76,16 @@ function storeAnswers(runId: string, answers: ReadonlyArray<{ id: string; answer
   }))).run()
 }
 
-/**
- * The worker's claim on one answer, judged about `subjectKey` (the project
- * for Simple, a Property's stable key for Advanced). Calling the returned
- * function completes it `wrong-subject` the way the worker does: the result
- * and the snapshot's mention fields in one transaction.
- */
-function claimAssessment(runId: string, snapshotId: string, answerText: string, subjectKey: string): () => void {
-  const repository = new SentimentRepository(db)
-  repository.putDefinition({ id: 'definition', contentHash: 'definition-hash', requestedModel: 'jev-1.13.0', definition: {}, createdAt: NOW })
-  repository.configure({ projectId: 'p', enabled: true, evaluationDefinitionId: 'definition', configuration: {}, now: NOW })
-  repository.admitJob({
-    projectId: 'p', action: 'backfill', origin: 'backfill', enablementEpoch: 1, evaluationDefinitionId: 'definition',
-    idempotencyKey: snapshotId, payloadHash: snapshotId, actor: 'test', selection: { runIds: [runId] }, now: NOW,
-    work: [{ runId, snapshotId, sourceTextHash: sentimentHash(answerText), subjectHash: 'subject', input: {}, edges: [{ propertyKey: subjectKey }] }],
-  })
-  const work = repository.claim({ owner: 'worker', now: NOW, leaseMs: 30_000 })!
-  return () => {
-    repository.completeWork({ workItemId: work.id, owner: 'worker', outcome: 'wrong-subject', result: {}, returnedModel: 'jev-1.13.0', now: NOW },
-      (tx, completed) => { refreshSnapshotMentionIdentity(tx, [completed.snapshotId]) })
-  }
-}
-
-/** Stores the verdict when the backfill scores this answer: after its page was read. */
-function storeVerdictMidPage(answerText: string, storeVerdict: () => void) {
+/** The worker completes this answer's claimed assessment `wrong-subject` when the backfill scores it: after its page was read. */
+function storeVerdictMidPage(runId: string, snapshotId: string, answerText: string, subjectKey: string) {
+  const complete = claimSentimentAssessment(db, { projectId: 'p', runId, snapshotId, answerText, subjectKey, now: NOW })
   midPage.answerText = answerText
-  midPage.storeVerdict = storeVerdict
+  midPage.storeVerdict = () => complete('wrong-subject')
 }
 
-async function backfill(command: (typeof commands)[number][1]): Promise<Record<string, unknown>> {
+async function backfill(command: (typeof commands)[number][1], opts: { dryRun?: boolean } = {}): Promise<Record<string, unknown>> {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-  await command({ project: 'canonry', format: 'json' })
+  await command({ project: 'canonry', format: 'json', ...opts })
   const output = JSON.parse(String(log.mock.calls.at(-1)?.[0])) as Record<string, unknown>
   log.mockRestore()
   return output
@@ -119,14 +98,20 @@ const stored = (id: string) => db.select({
 }).from(querySnapshots).where(eq(querySnapshots.id, id)).get()
 
 describe('canonry backfill applies the sentiment verdict stored when it writes', () => {
-  it.each(commands)('%s keeps a wrong-subject verdict stored while it scores the page, and writes the sibling with none', async (_name, command) => {
+  it.each(commands)('%s previews without writing, then keeps a wrong-subject verdict stored while it scores the page', async (_name, command) => {
+    // The namesake's lowercase word matches the brand, or there is no race to lose.
+    expect(determineAnswerMentioned(NAMESAKE, effectiveBrandNames({ displayName: 'Canonry', aliases: [] }), effectiveDomains({ canonicalDomain: 'canonry.ai', ownedDomains: [] }))).toBe(true)
     db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW }).run()
     storeAnswers('r', [{ id: 'namesake', answerText: NAMESAKE }, { id: 'brand', answerText: BRAND }])
-    storeVerdictMidPage(NAMESAKE, claimAssessment('r', 'namesake', NAMESAKE, 'p'))
 
+    expect(await backfill(command, { dryRun: true })).toMatchObject({ examined: 2, updated: 0, wouldUpdate: 2, mentioned: 2 })
+    expect(stored('namesake')).toEqual({ answerMentioned: false, mentionIdentity: null, wrongSubjectTargetKeys: null })
+
+    storeVerdictMidPage('r', 'namesake', NAMESAKE, 'p')
     const output = await backfill(command)
     expect(midPage.storeVerdict).toBeNull()
     expect(stored('namesake')).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
+    // The sibling with no verdict gets its recomputed mention.
     expect(stored('brand')).toEqual({ answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: null })
     expect(output).toMatchObject({ examined: 2, updated: 1, mentioned: 1 })
 
@@ -154,7 +139,7 @@ describe('canonry backfill applies the sentiment verdict stored when it writes',
     }).run()
     db.insert(runs).values({ id: 'advanced', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', measurementPlanVersionId: 'plan-1', createdAt: NOW }).run()
     storeAnswers('advanced', [{ id: 'portfolio', answerText: PROPERTY, executionId: 'exec-builders' }])
-    storeVerdictMidPage(PROPERTY, claimAssessment('advanced', 'portfolio', PROPERTY, 'harbor'))
+    storeVerdictMidPage('advanced', 'portfolio', PROPERTY, 'harbor')
 
     // No Property verdict judges the brand: its recomputed mention is written,
     // and the verdict stays on the Property it judged.

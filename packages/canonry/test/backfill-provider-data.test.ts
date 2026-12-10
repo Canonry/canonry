@@ -11,12 +11,11 @@ import {
   projects,
   querySnapshots,
   runs,
-  SentimentRepository,
 } from '@canonry/canonry-db'
-import { refreshSnapshotMentionIdentity, sentimentHash } from '@canonry/canonry-api-routes'
 import { eq } from 'drizzle-orm'
 import { RunKinds } from '@canonry/canonry-contracts'
 import { backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
+import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 describe('backfill answer-visibility provider reparsing', () => {
   let tmpDir: string
@@ -561,14 +560,7 @@ describe('backfill answer-visibility provider reparsing', () => {
       ] } }),
     }).run()
     // The worker's completion of a wrong-subject verdict on the OLD text.
-    const repository = new SentimentRepository(db)
-    repository.putDefinition({ id: 'definition', contentHash: 'definition-hash', requestedModel: 'jev-1.13.0', definition: {}, createdAt: now })
-    repository.configure({ projectId, enabled: true, evaluationDefinitionId: 'definition', configuration: {}, now })
-    repository.admitJob({ projectId, action: 'backfill', origin: 'backfill', enablementEpoch: 1, evaluationDefinitionId: 'definition', idempotencyKey: 'verdict', payloadHash: 'verdict', actor: 'test', selection: { runIds: [runId] }, now,
-      work: [{ runId, snapshotId, sourceTextHash: sentimentHash(oldText), subjectHash: 'subject', input: {}, edges: [{ propertyKey: projectId }] }] })
-    const work = repository.claim({ owner: 'test', now, leaseMs: 30_000 })!
-    repository.completeWork({ workItemId: work.id, owner: 'test', outcome: 'wrong-subject', result: {}, returnedModel: 'jev-1.13.0', now },
-      (tx, completed) => { refreshSnapshotMentionIdentity(tx, [completed.snapshotId]) })
+    claimSentimentAssessment(db, { projectId, runId, snapshotId, answerText: oldText, subjectKey: projectId, now })('wrong-subject')
     const stored = () => db.select({ answerText: querySnapshots.answerText, answerMentioned: querySnapshots.answerMentioned, mentionIdentity: querySnapshots.mentionIdentity })
       .from(querySnapshots).where(eq(querySnapshots.id, snapshotId)).get()
     expect(stored()).toEqual({ answerText: oldText, answerMentioned: false, mentionIdentity: 'wrong-subject' })
