@@ -57,6 +57,7 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
   - Test stateful loops, collectors, and coordinators across multiple ticks (initial failure → work → subsequent re-poll → unrelated sibling write → mid-flight recovery → crash/restart reconciliation).
   - Test parsers, redactors, and prompt/payload budgets against realistic repo-shaped inputs (real multi-KB diffs/payloads, normal English prose, JSON/JSONL, and over-limit log tails), not single-line synthetic strings.
   - Every security, scope, or guard refusal test must assert the exact error/refusal code and include a control case proving the same input succeeds when allowed (a test that still passes when the guard is deleted is invalid).
+- **Features ship with their docs.** A change to what a user or agent can do (CLI command, API route, MCP tool, dashboard view, integration or provider) updates its docs in the same PR: the CLI handbook, its docs.canonry.ai page, and every guide whose commands or output change. `docs/DOC_UPDATE.md` lists the files for each kind of change.
 - **Separate builder from breaker before handoff.** Before marking a PR ready or reporting fixes complete, run an independent fresh-context adversarial review (no shared builder context) that checks: (a) existing callers of every modified shared file, (b) multi-tick and concurrent state transitions, (c) regexes and redactors against normal prose and JSON, and (d) whether each new test actually fails if its guard is broken.
 
 ## Commands
@@ -295,7 +296,7 @@ Several rules in this file are true only because a lint guard enforces them — 
 
 ## Keeping Documentation Current
 
-Per-package `AGENTS.md` must stay in sync — see `docs/DOC_UPDATE.md` for the full “When you… → Update…” table (route/CLI/MCP/doctor/guard/provider etc.).
+`docs/DOC_UPDATE.md` maps each kind of change to the docs it must update: user docs, per-package `AGENTS.md` files and references.
 
 Put a new rule in the `AGENTS.md` closest to the code it governs; add it here only if every change must follow it. Point to the source (`path` or `file:line`) instead of copying it, and leave out what an agent can learn from the code, `--help`, or `docs/CODEMAP.md`.
 

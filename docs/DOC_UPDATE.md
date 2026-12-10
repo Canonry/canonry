@@ -1,9 +1,11 @@
 # Keeping Documentation Current
 
-This repo uses per-package `AGENTS.md` files for local context. **These must stay in sync with the code.** Update the relevant documentation when making structural changes:
+This repo uses per-package `AGENTS.md` files for local context, and publishes user docs to docs.canonry.ai from the pages `docs/site/guides.mjs` lists. **Both must stay in sync with the code.** Update the relevant documentation in the same PR when you add a feature or make a structural change:
 
 | When you... | Update... |
 |-------------|-----------|
+| Add or change a user-visible feature (CLI command, API route, MCP tool, dashboard view, integration or provider) | Update the docs.canonry.ai page that covers it: the command's section in `skills/canonry/references/canonry-cli.md`, the feature's page (the source file `docs/site/guides.mjs` lists for it), and `docs/site/features.md` when the feature is new. Fix every guide in `docs/guides/` whose commands, fields or sample output change. The CLI, REST API and MCP tool reference pages are generated from the code. Decide on a What’s new note (root `AGENTS.md` → "Versioning"). Run `npm --prefix docs/site test`. |
+| Add a docs page or a step-by-step guide | List it in `docs/site/guides.mjs`: only listed pages are published. Pages in Get started, Guides and Reference also need an icon in `docs/site/layout.mjs`. Add it to `docs/README.md`, and add a guide to the root `llms.txt`. Run every command and filter against real or demo data, show the real output, and keep branded and non-brand figures apart. |
 | Add a new package under `packages/` or `apps/` | Create `AGENTS.md` in the new package. Do not add a `CLAUDE.md`: Claude Code would read it instead of `AGENTS.md`. Its `typecheck` script runs `node ../../scripts/typecheck.mjs --noEmit -p tsconfig.json`, never bare `tsc` (`docs/testing.md` → "Typecheck compilers"). If it has tests, add a `vitest.config.ts` that calls `packageTestConfig(import.meta.dirname)` (`test/package-vitest-configs.test.ts`) |
 | Add a new table or column in `packages/db/src/schema.ts` | Update `docs/data-model.md` (ER diagram + table groups) |
 | Add a new API route file in `packages/api-routes/src/` | Update `packages/api-routes/AGENTS.md` key files table |
