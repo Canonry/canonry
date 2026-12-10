@@ -207,7 +207,7 @@ A refresh runs its searches one at a time, so a large one takes a while. Restart
 
 ### cloro for market rankings
 
-[cloro](https://cloro.dev/serp-api/organic-results/) is an opt-in second source for market rankings only. Add it as its own connection and point the market-rankings profile at it; the other datasets keep their DataForSEO connection.
+[cloro](https://cloro.com/serp-api/organic-results/) is an opt-in second source for market rankings only. Add it as its own connection and point the market-rankings profile at it; the other datasets keep their DataForSEO connection.
 
 ```yaml
 seo:
