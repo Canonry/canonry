@@ -147,7 +147,7 @@ One record from the demo, shortened to the fields above:
 
 Never count `null` as a miss. `answerMentioned: null` means the mention was not checked. `cited: null` means the engine has no source list to check, as with local models. A web-search answer that returned no sources is `false`.
 
-`answerMentioned` is the brand-name match. When Canonry's sentiment check judges an answer to be about a different company with the same name, reads such as `cnry visibility-compare` stop counting it as a mention, but the export keeps `true`. So the export can show more mentions than those reads.
+`answerMentioned` is the brand-name match. Canonry's sentiment check can judge that an answer is about a different company with the same name. Canonry then stores `false` for that answer, so the export and `cnry visibility-compare` agree on which answers mention you. Runs under a measurement plan are the exception. Their answers keep `true`, so the export can show more mentions than the plan's reports.
 
 ## What it costs
 
