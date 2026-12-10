@@ -423,7 +423,7 @@ Routes fire lifecycle hooks via `opts` callbacks: `onRunCreated`, `onProviderUpd
 
 - `POST /api/v1/projects/:name/runs` with `"trigger": "probe"` starts a probe run (CLI `canonry run --probe`). External callers may send only `manual` or `probe` (`runTriggerRequestSchema`); `scheduled`, `config-apply`, and `backfill` are server-set.
 - Per-run detail endpoints that take a `runId` (`GET /runs/:id`, screenshots, browser diffs, GSC inspect lookups) include probes.
-- Operator lists (`GET /runs`, `GET /projects/:name/runs`) include probes. The dashboard overview filters them in `apps/web/src/queries/use-dashboard-overview.ts`.
+- `GET /projects/:name/runs` includes probes; the dashboard overview filters them in `apps/web/src/queries/use-dashboard-overview.ts`. `GET /runs` excludes them unless `?includeProbe=1` (or `true`).
 
 A spot check (`runs.queries` or `runs.measurement_scope` set) stores real answers for the queries it asked but is never a whole-project sweep. A run-level series (trend points, run history, health history) or a "latest/previous sweep" pick also ANDs in `notScopedRun()` (or filters with `isScopedRun(run)`, or uses analytics `measuredWhole`); per-query evidence (timeline, What changed's previous check, visibility stats) keeps it. A run pinned by id stays readable. Add a case to `test/spot-check-exclusion.test.ts` for every new series or latest-sweep read.
 
