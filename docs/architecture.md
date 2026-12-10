@@ -1,163 +1,100 @@
 # Architecture
 
-## Overview
+Canonry tracks whether an AI answer mentions a brand and whether its sources cite the brand’s domain. It saves both observations for each query, provider and location.
 
-Canonry is a self-hosted, agent-first AEO platform. It measures brand mentions and domain citations for tracked queries across its [supported providers](providers/README.md). Its content engine and integrations use those observations. The Local adapter captures no structured sources, so its answers contribute to mention measurements only.
+## Local architecture
 
-A project can define named locations and a default location. An Advanced Measurement plan also assigns queries and measurement contexts to Properties and markets.
-
-## Local Architecture
-
-The local installation runs as a **single Node.js process** with SQLite and an in-process job runner.
+`canonry serve` runs the dashboard, scheduler, job runner and Aero in one Node.js process. Aero is Canonry’s built-in analyst. The CLI and [MCP clients](mcp.md) can connect from another machine.
 
 ```mermaid
 flowchart TB
-  User["Analyst"]
-  User -->|Dashboard, CLI or MCP| API
-
-  subgraph Process["canonry serve"]
-    API["Fastify API"] --> JobRunner["Job runner"]
-    API --> SQLite[("SQLite")]
-    JobRunner --> SQLite
-    JobRunner --> Registry["Provider adapters"]
-  end
-
-  Registry --> Target["AI answer engines"]
+  user["CLI or dashboard"] --> host
+  agents["Agents via MCP"] --> host
+  host["canonry serve"] -->|Start a run| runner["Job runner"]
+  timer["Scheduler"] --> runner
+  host -->|Read results| db[("SQLite")]
+  runner -->|Save results| db
 ```
 
-The dashboard is served as static files. The dashboard, CLI and MCP adapter call
-the same REST API. The provider registry selects configured adapters; the
-[provider guide](providers/README.md) lists them.
+One instance serves one operator or team. Projects on the same domain can share search connections. Use [separate deployments](deployment.md#tenancy-model-read-this-first) for unrelated teams.
 
-### Key components
+By default, `~/.canonry/config.yaml` holds provider credentials and `~/.canonry/data.db` holds project data. Reading saved answers costs no provider credits. A new run can incur charges.
 
-- **`packages/canonry/`** — publishable npm package (`@canonry/canonry`). Bundles CLI, Fastify server, job runner, and pre-built SPA.
-- **`packages/api-routes/`** — shared Fastify route plugins. The HTTP surface consumed by the local `cnry serve` process.
-- **`packages/db/`** — Drizzle ORM schema, backed by SQLite. Auto-migration on startup.
-- **`packages/provider-*/`** — Provider adapters. Each implements `ProviderAdapter` from contracts.
-- **`packages/contracts/`** — shared DTOs, enums, config-schema (Zod), error codes.
-- **`apps/web/`** — Vite SPA source. Built and bundled into `packages/canonry/assets/`.
+The standalone Cloud Run entry point also uses SQLite. It omits the dashboard, scheduler and job runner. Use `canonry serve` for the full engine.
 
-### Data flow
+## From query to answer
 
-1. Analyst runs `canonry run <project>` with the project default location, an explicit `--location`, `--all-locations`, or no location context
-2. API creates a run record and enqueues a job
-3. The job runner executes the run's selected providers and queries. A published plan supplies frozen execution slots. Each adapter receives the requested location and reports its treatment.
-4. Each saved answer records its mention and citation observations by query and provider. Plan-aware runs also record the execution ID and location context.
-5. Transitions (`lost`, `emerging`) are computed at query time by comparing each measured snapshot with the last measured one before it. A `not-measured` snapshot is skipped, so it never gains or loses a citation
-6. Dashboard polls API for results and renders visibility data
-
-## Module Dependency Graph
+A sweep asks the selected providers to answer a set of tracked queries. The [query assignments](query-visibility.md) determine what each answer measures.
 
 ```mermaid
 flowchart TB
-  canonry["CLI + server"] --> routes["API routes"]
-  canonry --> providers["Providers"]
-  routes --> integrations["Integrations"]
-  routes --> contracts["Contracts"]
-  providers --> contracts
-  integrations --> contracts
+  simple["Simple project"] -->|Tracked queries| work
+  advanced["Advanced Measurement"] -->|Published plan| work
+  work["Query, provider and location"] --> direct["Direct request"]
+  work -->|Eligible full plans only| batch["Provider batch"]
+  direct --> adapter["Normalize the answer"]
+  batch -->|Poll for results| adapter
+  adapter --> saved[("Answer snapshot")]
 ```
 
-The diagram shows the main adapter boundaries. Storage, configuration and the
-individual adapters are listed below. Package names omit the `@canonry/canonry-`
-prefix.
+In a Simple project, Canonry checks each answer against the project's brand names and domains. Advanced Measurement pins the published plan revision when it queues the run. Several Properties can share one answer when their query and execution context match. Results retain the Property, Target, market, provider and query class.
 
-| Consumer | Direct dependencies shown here |
-|----------|--------------------------------|
-| `apps/web` | Shared `contracts` types |
-| `apps/api` | `api-routes`, `db`, `config`, `contracts` |
-| `packages/canonry` | `api-routes`, `db`, `config`, `contracts`, `intelligence`, provider adapters |
-| `api-routes` | `db`, `contracts`, Google, Google Analytics, Bing, WordPress and Webflow integrations |
-| Gemini, OpenAI, OpenRouter, Muse, Claude, Local, Perplexity, CDP and answer-service providers | `contracts` |
-| Google, Google Analytics, Bing, WordPress and Webflow integrations | `contracts` |
-| `db` | `contracts` |
+[Provider adapters](providers/README.md) normalize direct and batch results into the same [snapshot format](data-model.md). An answer can mention a brand and cite only a competitor. It can also cite the brand's site without naming it.
 
-**Key rules:**
-- `packages/api-routes/` must not import from `apps/*`.
-- Only `packages/canonry/` is published to npm. All other packages are bundled via tsup.
-- All internal packages use `@canonry/canonry-*` naming convention.
+Canonry compares snapshots when you read results. It skips `not-measured` observations when it looks for citation gains or losses. For example, Local models supply answer text without a source list. Their answers still count toward mentions.
 
-## Run Lifecycle
+## Run lifecycle
 
-| Current state | Event or condition | Next state |
-|---------------|--------------------|------------|
-| New run | API creates the run | `queued` |
-| `queued` | Job runner dequeues the run | `running` |
-| `running` | The sweep saves all planned answers | `completed` |
-| `running` | Answers are saved with provider errors, skipped providers or a plan shortfall | `partial` |
-| `running` | No answers are saved and a failure is recorded | `failed` |
-| `running` | User cancels the run | `cancelled` |
+Manual and scheduled sweeps use the same [job runner](../packages/canonry/src/job-runner.ts). Full sweeps of published plans can mix direct requests and [batches](batch-mode.md). The run stays `running` while a batch is outstanding.
 
-`completed`, `partial`, `failed` and `cancelled` are terminal states.
+```mermaid
+flowchart TB
+  queued --> running
+  queued --> cancelled
+  running --> cancelled
+  running --> failed
+  running --> partial
+  running --> completed
+  partial -->|Fill all gaps| completed
+```
 
-## Provider System
+A sweep is `partial` if it saved answers but encountered a provider error, skipped a provider or missed a planned answer. If it saved none and recorded a failure, the sweep is `failed`.
 
-The shared [`ProviderAdapter` interface](../packages/contracts/src/provider.ts)
-defines execution, normalization, and optional capabilities such as batch
-dispatch and text generation. The provider registry registers configured
-connections. OpenRouter model routes and search answer service profiles use
-their connection's credentials and quota. Each route requires explicit selection.
+A fill requests only the missing answers from an eligible partial sweep of a published plan. The run keeps its ID and existing answers. Check eligibility with `canonry run completeness <run-id>`. A fill requires an explicit request.
 
-The job runner executes the selected work and normalizes responses before it
-persists them in `query_snapshots`. Plan-aware runs can store several answers
-for one query and provider when the execution contexts differ.
+## What happens after a run
 
-Ad-hoc research uses the same provider adapters through a separate
-`research_runs` → `research_run_queries` executor. It persists returned answer
-evidence and applies the same provider quota guards, but it never creates a
-tracked query, shared run, snapshot, insight, notification, or schedule event.
+The [run coordinator](../packages/canonry/src/run-coordinator.ts) checks the trigger, scope and coverage before it starts follow-up work.
 
-## Deployment Model
+| Work | What happens to the answers |
+| --- | --- |
+| Complete sweep | Canonry can generate insights, send configured notifications and wake Aero. Eligible sweeps can also start [sentiment analysis](sentiment.md). |
+| Non-probe spot check or incomplete plan | Canonry keeps the answers and can send a completion notification. It skips project-wide analysis and the Aero follow-up. |
+| Probe, including a slice of a published plan | You can inspect the run directly. Its answers stay out of aggregate results, notifications and Aero follow-ups. |
+| Ad hoc research | A [separate runner](../packages/canonry/src/research-runner.ts) shares provider quotas and saves research results outside tracked history. |
 
-Run `canonry serve` on your own machine, a VPS, or a container. One process serves the SPA and REST API, runs jobs and schedules, and uses SQLite. See the [deployment guide](deployment.md) for setup.
+[Aero](../skills/aero/SKILL.md) uses project tools from the MCP catalog. Canonry saves operator conversations in SQLite. Optional read-only viewer conversations stay in memory.
 
-The standalone `apps/api` entry point mounts the shared REST routes on Cloud Run and uses SQLite. The full engine runs through `canonry serve`.
+## Package dependencies
 
-## Service Boundaries
+Each arrow points to a dependency. The [server](../packages/canonry/src/server.ts) connects the adapters and analysis code. They share the types and validation rules in `contracts`.
 
-- **`@canonry/agent-readiness`** (formerly `@canonry/aeo-audit`) — published
-  audit engine used by the local `packages/canonry` Agent Readiness executor. It
-  provides the full-site crawl event and graph contract.
-- **`apps/api/`** — standalone Cloud Run REST entry point.
-- **`packages/api-routes/`** — HTTP surface, validation, orchestration, read APIs.
-- **`packages/canonry/`** — CLI, local server, job runner (the publishable artifact).
-- **`packages/provider-*/`** — Provider adapters and normalization layers.
-- **`packages/integration-*/`** — External service clients (Google, Bing, GA4, WordPress, Webflow).
-- **`packages/db/`** — schema, migrations, database access.
-- **`packages/contracts/`** — DTOs, enums, config validation, error codes.
-- **`packages/config/`** — typed environment parsing.
-- **`apps/web/`** — SPA source code.
+```mermaid
+flowchart TB
+  host["packages/canonry"] --> providers["Providers"]
+  host --> analysis["Intelligence"]
+  host --> integrations["Integrations"]
+  providers --> shared["Contracts"]
+  analysis --> shared
+  integrations --> shared
+```
 
-## Design Constraints
+Provider adapters collect AI answers. The intelligence package analyzes stored observations and generates insights.
 
-- This repo remains independent from the audit package repo
-- Consume only published audit-engine releases; keep the local
-  `@canonry/agent-readiness` pin explicit
-- REST API keys, signed-in browser sessions, and OAuth for hosted MCP
-- Raw observation snapshots only; transitions computed at query time
-- Agent-first Agent Readiness parity: browser color, size, focus, and scan-change
-  semantics must exist as typed API fields or bounded CLI/MCP reads. The raw
-  Sigma coordinate payload remains dashboard transport, not model context.
+## Crawls and integrations
 
-## Score Families
+- [Agent Readiness](../skills/aero/references/site-health.md) uses a separate crawl engine to record pages, links and findings. Its score describes the site independently of AI answers.
+- [Search Console](google-search-console-setup.md), [Analytics](google-analytics-setup.md) and [server traffic](../skills/canonry/references/server-side-traffic.md) show search activity and visits. A citation alone provides no evidence of a visit.
+- [WordPress](wordpress-setup.md) and [Webflow](webflow-setup.md) connect findings to editorial work. Each integration has its own draft and publication controls.
 
-- **Answer visibility**: multi-provider query tracking, with mention outcomes across all providers and citation outcomes across every provider that returns sources (local LLMs return none)
-- **Agent Readiness**: local `@canonry/agent-readiness` full crawls
-
-These remain separate to avoid mixing Agent Readiness with live-answer visibility.
-
-## Agent Layer
-
-Canonry ships a built-in AI agent (Aero) backed by `@earendil-works/pi-agent-core`, plus a webhook path for external agents (Claude Code, Codex, custom). See `packages/canonry/src/agent/AGENTS.md` for the full surface.
-
-- **Native loop:** `packages/canonry/src/agent/` (`session.ts`, `session-registry.ts`, `tools.ts`, `agent-routes.ts`).
-- **Persistence.** Operator conversations persist across restarts. `agent_sessions` holds the active conversation and `agent_conversations` holds archived ones. Enabled viewer sessions are separate and in memory.
-- **Proactive operation.** `RunCoordinator` queues operator follow-ups after eligible runs. Probe runs do not wake Aero.
-- **External agents:** `canonry agent attach <project> --url <webhook-url>` registers a webhook for `run.completed`, `insight.critical`, `insight.high`, `citation.gained`, `mention.gained`.
-
-The agent layer is a consumer of the same CLI/API surface — nothing in it is privileged. Per AGENTS.md, "If an AI agent can't do something with `canonry <command> --format json` or an HTTP call, it's a bug."
-
-### Sentiment integration
-
-`packages/canonry` bundles `@canonry/canonry-integration-typesafe`, whose only internal dependency is contracts. The adapter owns pinned Jev request construction and parsing; the host owns credentials and scheduling. Evidence is resolved to exact original sentence spans. Offline corpus scoring and the independent-evaluation targets, not yet met, live under `evals/sentiment/`.
+See the [code map](CODEMAP.md) for package boundaries and the [data model](data-model.md) for stored relationships.
