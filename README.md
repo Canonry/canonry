@@ -243,7 +243,9 @@ codex plugin marketplace add Canonry/canonry
 codex plugin add canonry@canonry
 ```
 
-Or connect the [MCP adapter](docs/mcp.md) to any MCP client. Full steps: [Agent Plugin guide](docs/plugins.md).
+You can also [connect an MCP client](docs/mcp.md) to your Canonry instance. Configure it to launch `canonry-mcp --stored-only`, then ask “Which answers cited a competitor but didn’t cite our domain?” This mode uses saved data and disables live requests and writes. See the [Agent Plugin guide](docs/plugins.md) for setup.
+
+[![Canonry MCP server on Glama](https://glama.ai/mcp/servers/Canonry/canonry/badges/score.svg)](https://glama.ai/mcp/servers/Canonry/canonry)
 
 If your agent already has access to `cnry` or Canonry's MCP server, you can install just the [Canonry skill](skills/canonry/SKILL.md) with the [skills CLI](https://skills.sh/). It adds instructions for tasks like comparing citations across locations. It doesn't install the server.
 
