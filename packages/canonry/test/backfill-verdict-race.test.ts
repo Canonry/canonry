@@ -442,8 +442,8 @@ describe('canonry backfill answer-visibility when the server holds the write loc
     await expect(backfillAnswerVisibilityCommand({ project: 'canonry', format: 'json' })).rejects.toMatchObject({
       code: 'DATABASE_LOCKED',
       exitCode: 2,
-      message: 'Could not write a chunk of answers: another process held the database write lock through 4 tries. Answers written before it stay written. Run the backfill again to finish.',
-      details: { tries: 4 },
+      message: 'Could not write a chunk of answers for project "canonry": another process held the database write lock through 4 tries. Answers written before it stay written. Run the backfill again to finish.',
+      details: { project: 'canonry', tries: 4 },
     })
     expect(log).not.toHaveBeenCalled()
     expect(tries).toBe(4)

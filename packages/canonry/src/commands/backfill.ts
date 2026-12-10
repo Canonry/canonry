@@ -922,7 +922,9 @@ function projectNamesChanged(projectName: string, isDryRun: boolean): CliError {
  * Tries at writing one chunk while another process (the server) holds the
  * database write lock. Each try waits out the connection's `busy_timeout`
  * (5 s) before SQLite gives up, and the chunk is read and scored again
- * before the next, so the backfill waits about 20 s before it stops.
+ * before the next, so one chunk waits about 20 s before the command stops.
+ * When the names change meanwhile, the pass starts over and the chunk's
+ * tries with it: at most about 65 s over `VISIBILITY_MAX_RESTARTS` restarts.
  */
 const CHUNK_WRITE_TRIES = 4
 
@@ -1029,8 +1031,8 @@ function backfillProjectAnswerVisibility(
             if (tries < CHUNK_WRITE_TRIES) continue
             throw new CliError({
               code: 'DATABASE_LOCKED',
-              message: `Could not write a chunk of answers: another process held the database write lock through ${CHUNK_WRITE_TRIES} tries. Answers written before it stay written. Run the backfill again to finish.`,
-              details: { tries: CHUNK_WRITE_TRIES },
+              message: `Could not write a chunk of answers for project "${project.name}": another process held the database write lock through ${CHUNK_WRITE_TRIES} tries. Answers written before it stay written. Run the backfill again to finish.`,
+              details: { project: project.name, tries: CHUNK_WRITE_TRIES },
               exitCode: EXIT_SYSTEM_ERROR,
             })
           }
