@@ -10,7 +10,7 @@
       "name": "canonry",
       "source": "./plugins/canonry",
       "displayName": "Canonry",
-      "description": "Operate Canonry AEO projects through guided skills and typed MCP tools.",
+      "description": "Track AI visibility for Answer Engine Optimization (AEO) and Generative Engine Optimization (GEO). Compare brand mentions and source citations across ChatGPT, Claude, Gemini and Perplexity, audit pages and draft fixes with Canonry’s MCP tools.",
       "author": {
         "name": "Canonry"
       },
@@ -20,6 +20,11 @@
       "keywords": [
         "aeo",
         "answer-engine-optimization",
+        "geo",
+        "generative-engine-optimization",
+        "ai-visibility",
+        "citation-tracking",
+        "brand-monitoring",
         "citations",
         "mentions",
         "mcp"
