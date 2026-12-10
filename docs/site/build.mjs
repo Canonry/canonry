@@ -51,8 +51,12 @@ const md = new MarkdownIt({ html: false, highlight(text, lang) {
 } })
 const escape = md.utils.escapeHtml
 const fence = md.renderer.rules.fence
-md.renderer.rules.fence = (tokens, i, options, env, self) =>
-  `<div class="code"><div><span>${escape(tokens[i].info.split(' ')[0] || 'Text')}</span><button data-copy>Copy</button></div>${fence(tokens, i, options, env, self)}</div>`
+md.renderer.rules.fence = (tokens, i, options, env, self) => {
+  if (tokens[i].info.trim() === 'mermaid') {
+    return `<figure class="diagram"><div class="diagram-view" role="region" aria-label="Diagram" tabindex="0"></div><details open><summary>Diagram source</summary><div class="code"><div><span>mermaid</span><button data-copy>Copy</button></div>${fence(tokens, i, options, env, self)}</div></details></figure>`
+  }
+  return `<div class="code"><div><span>${escape(tokens[i].info.split(' ')[0] || 'Text')}</span><button data-copy>Copy</button></div>${fence(tokens, i, options, env, self)}</div>`
+}
 md.renderer.rules.table_open = () => '<div class="table"><table>'
 md.renderer.rules.table_close = () => '</table></div>'
 
