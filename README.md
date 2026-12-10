@@ -108,7 +108,9 @@ Let your agent run ChatGPT Ads: sync campaigns and daily results, create and edi
 
 ## Supported Engines
 
-Compare direct AI engines, OpenRouter models, and search answers from Exa and Parallel. Each keeps its own results and history.
+Compare direct model APIs, OpenRouter models, search answers from Exa and Parallel, and logged-out answers from [Cloro](docs/providers/answer-services/cloro.md). Select `cloro:chatgpt`, `cloro:gemini`, `cloro:aimode` (Google AI Mode) or `cloro:bing-aimode` (Bing AI Mode) explicitly. Each route keeps its own history. You can also capture [ChatGPT in a signed-in browser](packages/provider-cdp/AGENTS.md).
+
+Compare those answers with [DataForSEO market rankings](docs/seo-data.md#market-rankings) for the same non-brand queries. A Google organic rank and a citation in an AI answer are separate measurements.
 
 <p>
   <a href="https://platform.openai.com/api-keys"><kbd><img src="https://www.google.com/s2/favicons?domain=openai.com&amp;sz=64" alt="OpenAI logo" width="16" valign="middle" /> ChatGPT</kbd></a> &nbsp;
@@ -292,9 +294,12 @@ For an existing project, configure a provider with your own key.
 | Claude | [Anthropic Console](https://console.anthropic.com/settings/keys) | `ANTHROPIC_API_KEY` |
 | Perplexity | [Perplexity settings](https://www.perplexity.ai/settings/api) | `PERPLEXITY_API_KEY` |
 | [OpenRouter](docs/providers/openrouter.md) | [OpenRouter keys](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` |
+| [Cloro](docs/providers/answer-services/cloro.md) | [Cloro dashboard](https://dashboard.cloro.dev/api-keys) | `CLORO_API_KEY` |
 | [Exa](docs/providers/answer-services/exa.md) | [Exa dashboard](https://dashboard.exa.ai/api-keys) | `EXA_API_KEY` |
 | [Parallel](docs/providers/answer-services/parallel.md) | [Parallel platform](https://platform.parallel.ai) | `PARALLEL_API_KEY` |
 | Local model | Any OpenAI-compatible endpoint | `LOCAL_BASE_URL` |
+
+For Cloro, select a profile explicitly, for example `cnry run my-site --provider cloro:aimode --wait` after adding queries. This uses Cloro credits. An unfiltered run does not automatically include connected answer services.
 
 Add the queries that matter to your project:
 
@@ -312,7 +317,7 @@ cnry visibility-stats my-site --by-provider
 <summary>Direct APIs, OpenRouter, and search answer services</summary>
 
 Canonry supports direct model APIs, OpenRouter, and search answer services such
-as Exa and Parallel. Direct adapters retain the search and grounding details
+as Cloro, Exa and Parallel. Direct adapters retain the search and grounding details
 each provider exposes. OpenRouter offers multiple models through one key. Exa
 and Parallel search the web and return answers with source evidence.
 
