@@ -1,13 +1,13 @@
-import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canonicalMeasurementPlanV2Json, determineAnswerMentioned, effectiveBrandNames, effectiveDomains, measurementPlanV2Schema } from '@canonry/canonry-contracts'
-import { createClient, measurementPlanVersions, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { determineAnswerMentioned, effectiveBrandNames, effectiveDomains } from '@canonry/canonry-contracts'
+import { createClient, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { backfillProjectAnswerMentions } from '@canonry/canonry-api-routes'
 import { backfillAnswerMentionsCommand, backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
+import { storeAdvancedRun } from './helpers/advanced-plan.js'
 import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 // The server is another process with its own connection. Its sentiment
@@ -161,23 +161,7 @@ describe('canonry backfill applies the sentiment verdict stored when it writes',
   })
 
   it.each(commands)('%s writes the portfolio brand mention past a Property verdict stored while it scores the page', async (_name, command) => {
-    const plan = measurementPlanV2Schema.parse({
-      schemaVersion: 2,
-      identities: { projectBrand: { canonicalHost: 'canonry.ai', ownedHosts: ['canonry.ai'], names: ['Canonry'] } },
-      targets: [{ stableKey: 'harbor', label: 'Harbor Homes', aliases: ['Harbor Homes'], urlMatchers: [{ kind: 'host', host: 'harborhomes.example' }], mentionNotApplicable: false, discoveryIdentity: null }],
-      groups: [{ stableKey: 'coast', label: 'Coast', targetKeys: ['harbor'], competitors: [] }],
-      querySnapshots: [{ queryId: 'q-builders', queryText: 'home builders on the coast', provenance: { source: 'manual', sourceId: null, capturedAt: NOW } }],
-      assignments: [{ targetKey: 'harbor', queryId: 'q-builders', queryClass: 'non-brand', executionNodeKey: 'exec-builders' }],
-      executionNodes: [{ stableKey: 'exec-builders', queryId: 'q-builders', queryText: 'home builders on the coast', context: { providers: ['openai'], models: {}, location: null }, expectedSnapshots: 1 }],
-      usageEdges: [{ executionNodeKey: 'exec-builders', targetKey: 'harbor', queryId: 'q-builders' }],
-      compiledChecksum: 'a'.repeat(64),
-    })
-    const canonicalJson = canonicalMeasurementPlanV2Json(plan)
-    db.insert(measurementPlanVersions).values({
-      id: 'plan-1', projectId: 'p', revision: 1, canonicalJson, checksum: crypto.createHash('sha256').update(canonicalJson).digest('hex'),
-      schemaVersion: 2, compiledChecksum: plan.compiledChecksum, createdAt: NOW,
-    }).run()
-    db.insert(runs).values({ id: 'advanced', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', measurementPlanVersionId: 'plan-1', createdAt: NOW }).run()
+    storeAdvancedRun(db, { id: 'advanced', projectId: 'p', now: NOW })
     storeAnswers('advanced', [{ id: 'portfolio', answerText: PROPERTY, executionId: 'exec-builders' }])
     storeVerdictMidPage('advanced', 'portfolio', PROPERTY, 'harbor')
 

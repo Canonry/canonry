@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SentimentOutcome } from '@canonry/canonry-contracts'
 import { createClient, dataRepairCompletions, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { repairSentimentMentionIdentityOnStartup } from '../src/startup-sentiment-mention-identity.js'
+import { storeAdvancedRun } from './helpers/advanced-plan.js'
 import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 // The repair scores each answer of a chunk after reading the chunk and before
@@ -30,6 +31,7 @@ const NOW = '2026-12-01T00:00:00.000Z'
 // Both name the brand, "Canonry"; the first means the word it shares.
 const NAMESAKE = 'A canonry is the office of a canon in a cathedral chapter.'
 const BRAND = 'Canonry tracks how answer engines mention a brand.'
+const PROPERTY = 'Canonry lists Harbor Homes among the builders it tracks.'
 
 let tmpDir: string
 let dbPath: string
@@ -109,5 +111,41 @@ describe('the startup sentiment mention identity repair', () => {
     // The same write lands once the repair has committed.
     expect(backfillWrite().changes).toBe(1)
     expect(stored('brand')).toEqual({ answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: null })
+  })
+
+  it('commits each chunk on its own and records the version only once a pass completes', () => {
+    // 501 judged answers, read in two chunks of 500. The first and the last
+    // were left mentioned beside wrong-subject verdicts.
+    const wrongSubject = new Set(['answer-000', 'answer-500'])
+    const textOf = (id: string) => `${wrongSubject.has(id) ? NAMESAKE : BRAND} (${id})`
+    // One transaction, so storing 501 assessments stays quick.
+    db.transaction(() => {
+      for (let i = 0; i <= 500; i++) {
+        const id = `answer-${String(i).padStart(3, '0')}`
+        storeJudgedAnswer('r', id, textOf(id), wrongSubject.has(id) ? 'wrong-subject' : 'favorable')
+      }
+    })
+    for (const id of wrongSubject) leaveMentioned(id)
+    // Controls the repair keeps: a Simple answer judged favorable stays
+    // mentioned; an Advanced answer keeps its brand mention and the Property
+    // its verdict judged.
+    storeAdvancedRun(db, { id: 'advanced', projectId: 'p', now: NOW })
+    storeJudgedAnswer('advanced', 'portfolio', PROPERTY, 'wrong-subject', 'harbor')
+
+    // The pass fails in its second chunk, as a crash would.
+    whileScoring.answerText = textOf('answer-500')
+    whileScoring.act = () => { throw new Error('repair crashed mid-pass') }
+    expect(() => repairSentimentMentionIdentityOnStartup(db)).toThrow('repair crashed mid-pass')
+    expect(stored('answer-000')).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
+    expect(stored('answer-500')).toEqual({ answerMentioned: true, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
+    expect(repairVersion()).toBe(1)
+
+    // The next start repeats the pass, and completes it.
+    expect(repairSentimentMentionIdentityOnStartup(db)).toEqual({ examined: 502, updated: 1 })
+    expect(stored('answer-500')).toEqual({ answerMentioned: false, mentionIdentity: 'wrong-subject', wrongSubjectTargetKeys: null })
+    expect(stored('answer-001')).toEqual({ answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: null })
+    expect(stored('portfolio')).toEqual({ answerMentioned: true, mentionIdentity: null, wrongSubjectTargetKeys: ['harbor'] })
+    expect(repairVersion()).toBe(2)
+    expect(repairSentimentMentionIdentityOnStartup(db)).toBeNull()
   })
 })
