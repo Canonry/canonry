@@ -703,7 +703,7 @@ property handlers; it never invokes Google's live reads or grants write access.
 
 **Every web call into the canonry API MUST flow through the generated
 `@canonry/canonry-api-client` SDK.** Raw `fetch()` and `XMLHttpRequest` are
-banned in `apps/web/src/` (lint-enforced) — the only exceptions are
+banned in `apps/web/src/` (lint-enforced by `canonry-guards/no-raw-http-web`) — the only exceptions are
 `src/api.ts` and `src/api-aero.ts`, which are the SDK wrappers /
 EventSource consumers respectively.
 
@@ -1126,8 +1126,8 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - `InfoTooltip` and rich-content `Hint` share `hooks/use-tooltip-position.ts` for viewport clamping in both placements, constrained scrolling for long help, and positioning after scroll/resize. Keep portals inside the embed theme scope and preserve Escape dismissal.
 - **Heavy text belongs in tooltips, not inline.** A data surface shows values, one-line captions, and eyebrow labels — not prose. Multi-sentence explanations (methodology, "what this means", the evidence behind a finding) push the numbers down and break the analyst's scan, so they move into an `InfoTooltip` (`components/shared/InfoTooltip.tsx`) on the relevant heading, label, or row title. The trigger is a real keyboard-reachable button and the copy rides its `aria-label`, so nothing is lost for assistive tech or for tests (`getByRole('button', { name })`).
 - **What may stay inline:** the metric value itself, a single-line caption/subtitle, eyebrow section labels, and **empty / onboarding states** (which must instruct — a "connect this integration" empty state is the only content, not heavy text).
-- **Query copy guard** (root `AGENTS.md` → "Query vs question"): `canonry-vocabulary/no-question-ui-copy` exempts machine tokens (no whitespace, e.g. `property-questions`) and identifier attribute values (`className` / `id` / `aria-labelledby`, …; full list in `eslint-rules/canonry-vocabulary.js`). Only two files are excluded, permanently: `DiscoverySection.tsx` (discovery's generative framing, rule 3 there, can't be separated by regex) and `mock-data.ts` (test fixture).
 - **The test:** if a sentence explains or justifies rather than labels or names, it goes in a tooltip. The section heading gets the info icon; the descriptive paragraph under it should not exist.
+- **Query copy guard** (root `AGENTS.md` → "Query vs question"): `canonry-vocabulary/no-question-ui-copy` exempts machine tokens (no whitespace, e.g. `property-questions`) and identifier attribute values (`className` / `id` / `aria-labelledby`, …; full list in `eslint-rules/canonry-vocabulary.js`). Only two files are excluded, permanently: `DiscoverySection.tsx` (discovery's generative framing, rule 3 there, can't be separated by regex) and `mock-data.ts` (test fixture).
 
 ### Competitor landscapes
 

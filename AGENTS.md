@@ -113,7 +113,7 @@ Every (query × provider) snapshot carries two independent signals — a model c
 
 | Term | Meaning | Source field |
 |------|---------|--------------|
-| **mention / mentioned** | The project's brand or domain appears in the LLM's answer prose. Citation links and markers written into the text are citations and never count; match through `answerProseForMentions` (`packages/contracts/src/answer-prose.ts`). | `query_snapshots.answer_mentioned` (boolean) |
+| **mention / mentioned** | The project's brand or domain appears in the LLM's answer prose. Citation markup written into the text (chips, links labelled with a URL or a lowercase host, `[1]` markers, bare `http(s)://` URLs) never counts; match through `answerProseForMentions` (`packages/contracts/src/answer-prose.ts`). | `query_snapshots.answer_mentioned` (boolean) |
 | **cited** | The project's domain appears in the answer's source links / grounding. An engine that returns no sources (Local) records `'not-measured'`, which is never a miss. | `query_snapshots.citation_state` = `'cited'`, read through `readCitationState` |
 
 1. Say `mention` / `mentioned` for answer-text presence. `answer`, `visible`, and `visibility` are legacy terms (`visibility_state`, run kind `answer-visibility`, `visibilityStateFromAnswerMentioned`); new APIs, fields, flags, and UI labels say `mentioned` (`mentionRate`, never `answerRate`).
@@ -263,9 +263,9 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 ## Testing
 
-**Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting or editing tests. Apply its authoring gate to new or changed tests; for routine runs, check the affected tests' observable contract and credible failure mode without starting a full-suite audit. Follow its evidence and retention bars before removing coverage. Canonry validation commands and workflow details live in [docs/testing.md](docs/testing.md).
+**Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting or editing tests. Apply its authoring gate to new or changed tests; for routine runs, check the affected tests' observable contract and credible failure mode without starting a full-suite audit. Follow its evidence and retention bars before removing coverage. Canonry validation commands, test conventions and workflow details live in [docs/testing.md](docs/testing.md).
 
-**Every non-trivial change ships with tests** — features, bug fixes, and refactors. Typo, comment, and config-only changes are exempt. Tests live in each package's `test/` directory.
+**Every non-trivial change ships with tests** — features, bug fixes, and refactors. Typo, comment, and config-only changes are exempt.
 
 - Test the public API of each module, not internals. Cover the happy path plus meaningful edge cases (invalid input, env var overrides, error handling).
 - **Test boundary matchers with data as STORED, not idealized.** Check how a column is actually populated before matching on it (project upsert/apply store `canonicalDomain` raw — full URLs and mixed case included) and use the canonical helpers (`hostOf`, `normalizeQueryText`). A clean-fixture-only suite passes while production values miss the match.
@@ -284,6 +284,6 @@ Several rules in this file are true only because a lint guard enforces them — 
 
 `docs/DOC_UPDATE.md` maps each kind of change to the docs it must update: user docs, per-package `AGENTS.md` files and references.
 
-Put a new rule in the `AGENTS.md` closest to the code it governs; add it here only if every change must follow it, and keep this file under 32 KiB, the most Codex reads. Point to the source (`path` or `file:line`) instead of copying it, and leave out what an agent can learn from the code, `--help`, or `docs/CODEMAP.md`.
+Put a new rule in the `AGENTS.md` closest to the code it governs; add it here only if every change must follow it, and keep this file under 32 KiB: Codex reads at most 32 KiB of `AGENTS.md` files, this one first. Point to the source (`path` or `file:line`) instead of copying it, and leave out what an agent can learn from the code, `--help`, or `docs/CODEMAP.md`.
 
 `AGENTS.md` is the only agent-instruction file. Claude Code v2.1.277+ reads it directly, but only where no `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` is on the path, so never add one: it hides the `AGENTS.md` beside and below it.
