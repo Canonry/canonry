@@ -659,6 +659,36 @@ describe('backfill answer-visibility provider reparsing', () => {
       expect(await backfill()).toMatchObject({ examined: 5, updated: 1, mentioned: 5, reparsed: 5 })
       expect(answers()).toEqual([...kept, { answerText: BRAND, answerMentioned: true }])
     })
+
+    it('keeps its stored sources and competitors when the payload reparses to no text, on Simple and Advanced runs', async () => {
+      // Stored with the sources, search and competitors read from the answer
+      // when it was recorded; today's parser reads none of it from the body.
+      const recorded = { groundingSources: [{ uri: 'https://canonry.ai/pricing', title: 'canonry.ai' }], searchQueries: ['canonry pricing'] }
+      const cutOff = JSON.stringify({ model: 'gpt-5.4', ...recorded, apiResponse: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'reasoning', id: 'rs_1', summary: [] }] } })
+      const storeCited = (runId: string, id: string, answerText: string | null, rawResponse: string) => db.insert(querySnapshots).values({
+        id, runId, measurementExecutionId: runId === 'advanced' ? 'exec-builders' : null, provider: 'openai', model: 'gpt-5.4',
+        citationState: 'cited', answerMentioned: true, answerText, rawResponse, citedDomains: ['canonry.ai'],
+        competitorOverlap: ['rival.example'], recommendedCompetitors: ['Rival'], createdAt: now,
+      }).run()
+      storeCited('simple', 'simple-cut-off', BRAND, cutOff)
+      storeCited('advanced', 'portfolio-cut-off', BRAND, cutOff)
+      storeCited('simple', 'simple-untexted', null, cutOff)
+      // The control: a body the parser reads, which cites nothing, replaces the stored sources.
+      storeCited('simple', 'rewritten', BRAND, JSON.stringify({ model: 'gpt-5.4', ...recorded, apiResponse: responseBody(BRAND) }))
+      const row = (id: string) => db.select({
+        answerText: querySnapshots.answerText, answerMentioned: querySnapshots.answerMentioned, citationState: querySnapshots.citationState,
+        citedDomains: querySnapshots.citedDomains, competitorOverlap: querySnapshots.competitorOverlap,
+        recommendedCompetitors: querySnapshots.recommendedCompetitors, rawResponse: querySnapshots.rawResponse,
+      }).from(querySnapshots).where(eq(querySnapshots.id, id)).get()
+      const keptIds = ['simple-cut-off', 'portfolio-cut-off', 'simple-untexted']
+      const before = keptIds.map(row)
+
+      expect(await backfill(true)).toMatchObject({ examined: 4, updated: 0, wouldUpdate: 1, mentioned: 4, reparsed: 4 })
+      expect(await backfill()).toMatchObject({ examined: 4, updated: 1, mentioned: 4, reparsed: 4 })
+      expect(keptIds.map(row)).toEqual(before)
+      const rewritten = row('rewritten')
+      expect([rewritten?.citationState, rewritten?.citedDomains, JSON.parse(rewritten?.rawResponse ?? '{}').groundingSources]).toEqual(['not-cited', [], []])
+    })
   })
 
   it('--dry-run reports would-update counts without writing to the DB', async () => {

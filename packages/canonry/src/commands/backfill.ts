@@ -1107,9 +1107,11 @@ function scoreVisibilityChunk(
     if (reparsedResult?.providerError) chunk.providerErrors++
 
     // A payload that reparses to no text (one the parser cannot read, or
-    // cut off before the answer) says nothing about the answer: the
-    // stored text stands, and the mention is scored from it.
+    // cut off before the answer) says nothing about the answer, as if there
+    // were none: its stored text, sources and competitors stand, and the
+    // mention is scored from the stored text.
     const reparsedText = reparsedResult && reparsedResult.answerText.trim() !== '' ? reparsedResult.answerText : null
+    const answerReparse = reparsedText === null ? null : reparsedResult
     const sourceText = reparsedText ?? snapshot.answerText
     const answerText = sourceText ?? ''
     // A name match sentiment judged wrong-subject stays not mentioned,
@@ -1135,13 +1137,13 @@ function scoreVisibilityChunk(
       chunk.rewrittenIds.push(snapshot.id)
     }
 
-    if (reparsedResult) {
+    if (answerReparse) {
       const normalized: NormalizedQueryResult = {
         provider: snapshot.provider,
         answerText,
-        citedDomains: reparsedResult.citedDomains,
-        groundingSources: reparsedResult.groundingSources,
-        searchQueries: reparsedResult.searchQueries,
+        citedDomains: answerReparse.citedDomains,
+        groundingSources: answerReparse.groundingSources,
+        searchQueries: answerReparse.searchQueries,
         // Only feeds the citation/mention helpers below, which ignore
         // it. Retrieval is written back solely by the narrow OpenAI
         // contract correction after this block.
@@ -1149,7 +1151,7 @@ function scoreVisibilityChunk(
       }
 
       const nextCitationState = determineCitationState(normalized, projectDomains)
-      const nextCitedDomains = reparsedResult.citedDomains
+      const nextCitedDomains = answerReparse.citedDomains
       const runCompetitors = competitorsForRun(planVersionByRun.get(snapshot.runId), snapshot.executionId)
       const nextCompetitorOverlap = computeCompetitorOverlap(normalized, runCompetitors.domains, runCompetitors.aliases)
       const nextRecommendedCompetitors = extractRecommendedCompetitors(
@@ -1162,7 +1164,7 @@ function scoreVisibilityChunk(
       )
       const nextRawResponse = stringifyStoredSnapshotEnvelope(
         snapshot.rawResponse,
-        reparsedResult,
+        answerReparse,
       )
 
       if (snapshot.citationState !== nextCitationState) {
@@ -1182,6 +1184,7 @@ function scoreVisibilityChunk(
       }
     }
 
+    // The request's retrieval, not the answer's: read from any payload.
     const retrievalCorrection = correctStoredOpenAIRetrieval(snapshot, reparsedResult)
     if (retrievalCorrection) {
       chunk.relabeled++
