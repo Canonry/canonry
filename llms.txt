@@ -1,0 +1,17 @@
+# Canonry Open Source
+
+> Self-hosted AI visibility, SEO, and agent workflows. The public documentation is available as Markdown without JavaScript or authentication.
+
+## Documentation
+
+- [Documentation index](https://docs.canonry.ai/llms.txt): Links to every published guide and reference page in Markdown.
+- [Complete documentation](https://docs.canonry.ai/llms-full.txt): The full Markdown content of every published page in one file.
+- [JSON directory](https://docs.canonry.ai/directory.json): Page titles, sections, browser URLs, Markdown URLs, and source links.
+- [Getting started](https://docs.canonry.ai/quickstart.md): Install Canonry and run a first check.
+- [For AI agents](https://docs.canonry.ai/agents.md): CLI, MCP, and documentation access.
+
+## Machine-readable reference
+
+- [CLI commands](https://docs.canonry.ai/cli.json): Commands, options, and access modes.
+- [REST API](https://docs.canonry.ai/openapi.json): OpenAPI specification.
+- [MCP tools](https://docs.canonry.ai/tools.json): Tool descriptions and input schemas.
