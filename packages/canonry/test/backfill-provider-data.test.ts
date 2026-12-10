@@ -15,6 +15,7 @@ import {
 import { eq } from 'drizzle-orm'
 import { RunKinds } from '@canonry/canonry-contracts'
 import { backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
+import { storeAdvancedRun } from './helpers/advanced-plan.js'
 import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 describe('backfill answer-visibility provider reparsing', () => {
@@ -569,6 +570,65 @@ describe('backfill answer-visibility provider reparsing', () => {
     await backfillAnswerVisibilityCommand({ project: 'stale-verdict' })
 
     expect(stored()).toEqual({ answerText: 'Canonry tracks how answer engines mention a brand.', answerMentioned: true, mentionIdentity: null })
+  })
+
+  describe('an answer stored with no text', () => {
+    const BRAND = 'Canonry tracks how answer engines mention a brand.'
+    const openAiPayload = (text: string) => JSON.stringify({ output: [{ type: 'message', content: [{ type: 'output_text', text, annotations: [] }] }] })
+    let projectId: string
+    let now: string
+
+    beforeEach(() => {
+      projectId = crypto.randomUUID()
+      now = new Date().toISOString()
+      db.insert(projects).values({ id: projectId, name: 'no-text', displayName: 'Canonry', canonicalDomain: 'canonry.ai', ownedDomains: '[]', country: 'US', language: 'en', providers: '["openai"]', createdAt: now, updatedAt: now }).run()
+      db.insert(runs).values({ id: 'simple', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: now }).run()
+      storeAdvancedRun(db, { id: 'advanced', projectId, now })
+    })
+
+    function storeAnswer(runId: string, id: string, answerText: string | null, answerMentioned: boolean | null, rawResponse: string | null = null) {
+      db.insert(querySnapshots).values({
+        id, runId, measurementExecutionId: runId === 'advanced' ? 'exec-builders' : null, provider: 'openai', model: 'gpt-5.4',
+        citationState: 'not-cited', answerMentioned, answerText, rawResponse, citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], createdAt: now,
+      }).run()
+    }
+
+    async function backfill(dryRun = false): Promise<Record<string, unknown>> {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      await backfillAnswerVisibilityCommand({ project: 'no-text', format: 'json', dryRun })
+      const output = JSON.parse(String(log.mock.calls.at(-1)?.[0])) as Record<string, unknown>
+      log.mockRestore()
+      return output
+    }
+
+    const stored = (id: string) => db.select({ answerText: querySnapshots.answerText, answerMentioned: querySnapshots.answerMentioned })
+      .from(querySnapshots).where(eq(querySnapshots.id, id)).get()
+
+    it('keeps its stored mention when there is no payload to reparse', async () => {
+      // Scored at run time from text the rows no longer hold; null was never checked.
+      storeAnswer('simple', 'mentioned', null, true)
+      storeAnswer('simple', 'not-mentioned', null, false)
+      storeAnswer('simple', 'unchecked', null, null)
+      storeAnswer('advanced', 'portfolio', null, true)
+      // The control: an answer with text is rescored.
+      storeAnswer('simple', 'rescored', BRAND, false)
+      const mentions = () => ['mentioned', 'not-mentioned', 'unchecked', 'portfolio', 'rescored'].map(id => stored(id)?.answerMentioned)
+
+      expect(await backfill(true)).toMatchObject({ examined: 5, updated: 0, wouldUpdate: 1, mentioned: 3 })
+      expect(mentions()).toEqual([true, false, null, true, false])
+      expect(await backfill()).toMatchObject({ examined: 5, updated: 1, mentioned: 3 })
+      expect(mentions()).toEqual([true, false, null, true, true])
+    })
+
+    it('is rescored from a payload that reparses, on Simple and Advanced runs', async () => {
+      storeAnswer('simple', 'simple-payload', null, false, openAiPayload(BRAND))
+      storeAnswer('advanced', 'portfolio-payload', null, false, openAiPayload(BRAND))
+
+      expect(await backfill(true)).toMatchObject({ examined: 2, updated: 0, wouldUpdate: 2, mentioned: 2, reparsed: 2 })
+      expect([stored('simple-payload'), stored('portfolio-payload')]).toEqual([{ answerText: null, answerMentioned: false }, { answerText: null, answerMentioned: false }])
+      expect(await backfill()).toMatchObject({ examined: 2, updated: 2, mentioned: 2, reparsed: 2 })
+      expect([stored('simple-payload'), stored('portfolio-payload')]).toEqual([{ answerText: BRAND, answerMentioned: true }, { answerText: BRAND, answerMentioned: true }])
+    })
   })
 
   it('--dry-run reports would-update counts without writing to the DB', async () => {
