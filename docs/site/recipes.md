@@ -21,10 +21,9 @@ Compare mention coverage and citation coverage. The totals alone can’t tell yo
 
 ```bash
 cnry --stored-only run show RUN_ID --format json |
-  jq '.snapshots[] | select(.captureStatus == "complete")
-    | select(.citationState == "not-cited")
+  jq '.snapshots[] | select(.citationState == "not-cited")
     | select((.citedCompetitorDomains | length) > 0)
-    | {query, provider, answerMentioned, citedCompetitorDomains, citedUrls}'
+    | {query, provider, answerMentioned, citedCompetitorDomains, citedUrls, captureStatus}'
 ```
 
 The [competitor citation gaps guide](/guides/competitor-citation-gaps) starts from the list of gap queries and shows the same read from Claude Code or Codex.
@@ -55,4 +54,4 @@ Inspect [server logs](/server-traffic) for crawlers, user fetches and referrals.
 
 ## Plan a content change
 
-Start with [content opportunities](/cli/content), then review the actual answer and source page. Prepare a draft in [WordPress](/wordpress) or [Webflow](/webflow-setup). Get approval for the exact change before publishing. Recheck the same questions with the same providers and market.
+Start with [content opportunities](/cli/content), then review the actual answer and source page. Prepare a draft in [WordPress](/wordpress) or [Webflow](/webflow-setup). Get approval for the exact change before publishing. Recheck the same queries with the same providers and market.
