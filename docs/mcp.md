@@ -1101,3 +1101,50 @@ Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` 
 ### Preview schedule timing
 
 `canonry_schedule_preview` accepts `{ project, timing: { preset, timezone } }` (or `cron` / `recurrence` instead of `preset`). It returns the next occurrence without saving or enabling a schedule and without provider usage. Read credentials may preview their authorized projects. The equivalent CLI is `canonry schedule preview <project> --preset daily@9 --timezone America/New_York --format json`; saving remains a separate write.
+
+## Publishing to the MCP Registry
+
+Maintainers can prepare the [official registry entry](https://modelcontextprotocol.io/registry/quickstart)
+after an npm release. Run this from the release checkout with Bash, jq and
+`mcp-publisher`. It stops if npm lacks the ownership marker. The temporary
+directory keeps generated metadata out of the source tree.
+
+```bash
+(
+  set -eo pipefail
+  version=$(jq -er .version packages/canonry/package.json)
+  work=$(mktemp -d)
+  cd "$work"
+  npm view "@canonry/canonry@$version" --json |
+    jq -e --arg version "$version" '
+      select(.version == $version and .mcpName == "io.github.Canonry/canonry") |
+      {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+        name: .mcpName, title: "Canonry", version: .version,
+        description: "Check which pages AI answers cite by location and which pages AI crawlers visited.",
+        repository: {url: "https://github.com/Canonry/canonry", source: "github", subfolder: "packages/canonry"},
+        packages: [{
+          registryType: "npm", identifier: "@canonry/canonry", version: .version,
+          transport: {type: "stdio"}, runtimeHint: "npx",
+          runtimeArguments: [{type: "named", name: "-y"}, {type: "named", name: "--package"}],
+          packageArguments: [{type: "positional", value: "canonry-mcp"}, {type: "named", name: "--stored-only"}]
+        }]
+      }' > server.json
+  mcp-publisher validate
+  echo "Review $work/server.json"
+)
+```
+
+Check the client's resolved command before publishing. It should run
+`npx -y --package @canonry/canonry@<version> canonry-mcp --stored-only`.
+The package's default command launches the CLI. The explicit MCP binary
+reads saved evidence from an already configured Canonry instance.
+
+For a new local instance, run `cnry bootstrap` and `cnry start` before connecting.
+Keep the generated API key private. The adapter needs the instance's config.
+
+Publishing under [Canonry's organization namespace](https://modelcontextprotocol.io/registry/authentication#personal-vs-organization-namespaces)
+requires GitHub Actions OIDC or a Canonry owner using `mcp-publisher login github --token`
+with a token that can read organization members. Interactive GitHub login only
+grants a personal namespace. After reviewing the manifest and authenticating,
+run `mcp-publisher publish` from the printed directory.

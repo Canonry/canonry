@@ -245,6 +245,12 @@ codex plugin add canonry@canonry
 
 Or connect the [MCP adapter](docs/mcp.md) to any MCP client. Full steps: [Agent Plugin guide](docs/plugins.md).
 
+If your agent already has access to `cnry` or Canonry's MCP server, you can install just the [Canonry skill](skills/canonry/SKILL.md) with the [skills CLI](https://skills.sh/). It adds instructions for tasks like comparing citations across locations. It doesn't install the server.
+
+```bash
+npx skills add Canonry/canonry --skill canonry
+```
+
 <a id="get-a-page-health-baseline"></a>
 
 ### On your own
