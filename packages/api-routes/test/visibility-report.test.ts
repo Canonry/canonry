@@ -6,6 +6,9 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  type AnswerMentionsResponse,
+  snapshotListResponseSchema,
+  snapshotDiffResponseSchema,
   buildSimpleMeasurementDefinition,
   canonicalMeasurementPlanV2Json,
   canonicalSimpleMeasurementDefinitionJson,
@@ -38,7 +41,7 @@ import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { plansAreLabelOnlyVariants } from '../src/measurement-draft-compile.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
-import { HARBOR_CONTEXT, measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
+import { HARBOR_CONTEXT, measurementPlanV2Fixture, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
 
 const FIRST = '2026-09-01T12:00:00.000Z'
 const SECOND = '2026-09-02T12:00:00.000Z'
@@ -249,6 +252,265 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close()
   fs.rmSync(directory, { recursive: true, force: true })
+})
+
+async function snapshotHistory(suffix = '') {
+  const response = await app.inject({
+    method: 'GET', url: `/api/v1/projects/northstar/snapshots${suffix}`,
+    headers: { authorization: `Bearer ${READ_KEY}` },
+  })
+  expect(response.statusCode).toBe(200)
+  return response.json<unknown>()
+}
+
+it('keeps frozen snapshot text and compares only matching Property, provider and revision slots', async () => {
+  const base = measurementPlanV2Fixture()
+  const frozen = plan({ reportingScopes: [{
+    kind: 'market', stableKey: 'coast', label: 'Coast',
+    usageEdges: base.usageEdges.filter(edge => edge.targetKey === 'bayside'),
+  }] })
+  const versionId = seedVersion(1, frozen)
+  const first = seedAdvancedRun({ versionId, frozenPlan: frozen, createdAt: FIRST })
+  seedPlanV2Sweep(db, {
+    projectId, runId: 'next', versionId, plan: frozen, createdAt: SECOND,
+    answer: slot => slot.provider === 'openai'
+      ? { answerText: 'Bayside Homes is recommended.', citedUrls: ['https://northstar.example/locations/bayside/details'] }
+      : { answerText: null, captureStatus: 'partial' },
+  })
+  const revised = plan({ queryText: 'houses near harbor' })
+  const newVersion = seedVersion(2, revised)
+  activate(newVersion)
+  const third = seedAdvancedRun({ versionId: newVersion, frozenPlan: revised, createdAt: THIRD })
+  const page = snapshotListResponseSchema.parse(await snapshotHistory('?location=Harbor&limit=4&offset=8'))
+  expect(page.total).toBe(12)
+  expect(page.snapshots).toHaveLength(4)
+  expect(page.snapshots.find(row => row.query === 'homes near harbor' && row.provider === 'openai')).toMatchObject({
+    queryId: null, runId: first, measurement: {
+      revision: 1, executionId: 'exec-nearby', targets: [
+        { targetKey: 'bayside', queryClass: 'non-brand', marketKeys: ['coast'], citationState: 'not-cited', mentioned: false },
+        { targetKey: 'harbor', queryClass: 'non-brand', marketKeys: [], citationState: 'cited', mentioned: true },
+      ],
+    },
+  })
+  const { diff } = snapshotDiffResponseSchema.parse(await snapshotHistory(`/diff?run1=${first}&run2=next`))
+  expect(diff).toHaveLength(6)
+  const nearby = diff.filter(row => row.measurement?.executionId === 'exec-nearby')
+  expect(nearby).toHaveLength(4)
+  const openai = nearby.filter(row => row.measurement?.provider === 'openai')
+  expect(openai).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      query: 'homes near harbor', queryId: null, changed: true, visibilityChanged: true,
+      measurement: expect.objectContaining({ targetKey: 'bayside', marketKeys: ['coast'], queryClass: 'non-brand' }),
+      run1State: 'not-cited', run2State: 'cited', run1AnswerMentioned: false, run2AnswerMentioned: true,
+    }),
+    expect.objectContaining({
+      measurement: expect.objectContaining({ targetKey: 'harbor', marketKeys: [] }),
+      run1State: 'cited', run2State: 'not-cited', run1AnswerMentioned: true, run2AnswerMentioned: false,
+    }),
+  ]))
+  expect(nearby.find(row => row.measurement?.provider === 'gemini' && row.measurement.targetKey === 'harbor')).toMatchObject({
+    measurement: { run2Unchecked: true }, run2State: null, run2AnswerMentioned: null, run2MentionState: null,
+    changed: false, visibilityChanged: false,
+  })
+  expect(diff.filter(row => row.measurement?.queryClass === 'branded')).toHaveLength(2)
+  const crossed = snapshotDiffResponseSchema.parse(await snapshotHistory(`/diff?run1=next&run2=${third}`))
+  expect(crossed.diff).toHaveLength(12)
+  for (const row of crossed.diff) {
+    expect(row.changed).toBe(false)
+    expect(row.visibilityChanged).toBe(false)
+    expect(row.measurement?.revision === 1 ? row.measurement.run2SnapshotId : row.measurement?.run1SnapshotId).toBeNull()
+  }
+
+  // Older runs can carry the same revision and slots without a recorded model series.
+  db.update(runs).set({ measurementExecutionIdentity: null }).where(eq(runs.projectId, projectId)).run()
+  const legacy = snapshotDiffResponseSchema.parse(await snapshotHistory(`/diff?run1=${first}&run2=next`))
+  expect(legacy.diff).toHaveLength(12)
+  for (const row of legacy.diff) {
+    expect(row).toMatchObject({ changed: false, visibilityChanged: false, measurement: { executionChecksum: null } })
+    expect([row.measurement?.run1SnapshotId, row.measurement?.run2SnapshotId].filter(Boolean)).toHaveLength(1)
+  }
+})
+
+it('keeps unchecked Simple mentions unknown while distinguishing added and removed queries', async () => {
+  seedSimpleRun('before', FIRST, true)
+  seedSimpleRun('after', SECOND, true)
+  db.update(querySnapshots).set({ answerText: null, answerMentioned: null }).where(eq(querySnapshots.runId, 'after')).run()
+  const write = (runId: string, queryText: string, provider: string, answerMentioned: boolean | null) =>
+    db.insert(querySnapshots).values({
+      id: crypto.randomUUID(), runId, queryText, provider, answerMentioned, answerText: null,
+      citationState: 'not-cited', createdAt: runId === 'before' ? FIRST : SECOND,
+    }).run()
+  write('before', 'removed query', 'gemini', true)
+  write('after', 'added query', 'gemini', false)
+  write('before', 'mixed engines', 'openai', null)
+  write('before', 'mixed engines', 'gemini', true)
+  write('after', 'mixed engines', 'gemini', false)
+  write('after', 'mixed engines', 'openai', null)
+  const page = snapshotListResponseSchema.parse(await snapshotHistory())
+  expect(page.snapshots.find(row => row.queryId === 'simple-query' && row.runId === 'after')).toMatchObject({
+    answerMentioned: null, mentionState: null, visibilityState: null,
+  })
+  const { diff } = snapshotDiffResponseSchema.parse(await snapshotHistory('/diff?run1=before&run2=after'))
+  expect(diff).toHaveLength(4)
+  expect(diff).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      queryId: 'simple-query', run1AnswerMentioned: true, run2AnswerMentioned: null,
+      run2MentionState: null, run2VisibilityState: null, visibilityChanged: false,
+    }),
+    expect.objectContaining({ query: 'mixed engines', run1AnswerMentioned: true, run2AnswerMentioned: false, visibilityChanged: true }),
+    expect.objectContaining({ query: 'removed query', run1AnswerMentioned: true, run2AnswerMentioned: null, visibilityChanged: true }),
+    expect.objectContaining({ query: 'added query', run1AnswerMentioned: null, run2AnswerMentioned: false, visibilityChanged: true }),
+  ]))
+})
+
+it('compares deleted Simple queries by their original text without folding unrelated answers together', async () => {
+  seedSimpleRun('before', FIRST, true)
+  seedSimpleRun('after', SECOND, true)
+  db.insert(queries).values({ id: 'second', projectId, query: 'another query', createdAt: FIRST }).run()
+  for (const runId of ['before', 'after']) {
+    db.insert(querySnapshots).values({
+      id: crypto.randomUUID(), runId, queryId: 'second', queryText: 'another query', provider: 'gemini',
+      citationState: 'not-cited', answerText: 'Other vendors offer this service.', createdAt: SECOND,
+    }).run()
+  }
+  db.delete(queries).where(eq(queries.projectId, projectId)).run()
+  const { diff } = snapshotDiffResponseSchema.parse(await snapshotHistory('/diff?run1=before&run2=after'))
+  expect(diff).toHaveLength(2)
+  expect(diff).toEqual(expect.arrayContaining([
+    expect.objectContaining({ queryId: null, query: 'frozen simple query', run1State: 'cited', run2State: 'cited' }),
+    expect.objectContaining({ queryId: null, query: 'another query', run1State: 'not-cited', run2State: 'not-cited' }),
+  ]))
+})
+
+it('matches an orphan on one side to its re-added Simple query and pairs unchanged deleted text', async () => {
+  seedSimpleRun('before', FIRST, true)
+  db.delete(queries).where(eq(queries.id, 'simple-query')).run()
+  seedSimpleRun('after', SECOND, false)
+  db.insert(queries).values({ id: 're-added', projectId, query: 'Frozen Simple Query', createdAt: SECOND }).run()
+  db.insert(querySnapshots).values([
+    {
+      id: 'new-answer', runId: 'after', queryId: 're-added', queryText: 'Frozen Simple Query', provider: 'gemini',
+      answerText: 'Northstar is recommended.', citationState: 'cited', createdAt: SECOND,
+    },
+    {
+      id: 'older-orphan', runId: 'before', queryText: ' LEGACY QUERY ', provider: 'gemini',
+      answerText: 'Northstar is recommended.', citationState: 'cited', createdAt: FIRST,
+    },
+  ]).run()
+  const { diff } = snapshotDiffResponseSchema.parse(await snapshotHistory('/diff?run1=before&run2=after'))
+  expect(diff).toHaveLength(2)
+  expect(diff).toEqual(expect.arrayContaining([
+    expect.objectContaining({ queryId: 're-added', query: 'Frozen Simple Query', changed: false, visibilityChanged: false }),
+    expect.objectContaining({ queryId: null, query: 'legacy query', changed: false, visibilityChanged: false }),
+  ]))
+})
+
+it('keeps plan-only browser comparisons on their frozen executions with Property evidence', async () => {
+  const base = measurementPlanV2Fixture()
+  const frozenPlan = measurementPlanV2Fixture({
+    executionNodes: base.executionNodes.map(node => ({
+      ...node, context: { ...node.context, providers: ['openai', 'cdp:chatgpt'] },
+    })),
+  })
+  const versionId = seedVersion(1, frozenPlan)
+  activate(versionId)
+  const runId = seedAdvancedRun({ versionId, frozenPlan, createdAt: FIRST })
+  const result = await app.inject({
+    method: 'GET', url: `/api/v1/projects/northstar/runs/${runId}/browser-diff`,
+    headers: { authorization: `Bearer ${READ_KEY}` },
+  })
+  expect(result.statusCode).toBe(200)
+  const nearby = { revision: 1, executionId: 'exec-nearby', targets: [
+    expect.objectContaining({ targetKey: 'bayside', queryClass: 'non-brand', citationState: 'not-cited' }),
+    expect.objectContaining({ targetKey: 'harbor', queryClass: 'non-brand', citationState: 'cited' }),
+  ] }
+  expect(result.json()).toMatchObject({
+    summary: { total: 2, agreed: 2, disagreed: 0 },
+    queries: expect.arrayContaining([
+      expect.objectContaining({
+        query: 'homes near harbor', executionId: 'exec-nearby',
+        api: expect.objectContaining({ measurement: nearby }),
+        browser: expect.objectContaining({ measurement: nearby }),
+      }),
+      expect.objectContaining({ query: 'northstar reviews', executionId: 'exec-brand' }),
+    ]),
+  })
+})
+
+it('counts shared answers once and applies mention filters to the same frozen Property assignment', async () => {
+  const base = measurementPlanV2Fixture()
+  // Both Properties reuse both executions. The review query is branded only for Harbor.
+  const reviews = { executionNodeKey: 'exec-brand', targetKey: 'bayside', queryId: 'q-brand' }
+  const coast = { stableKey: 'coast', label: 'Coast', kind: 'market' as const, groupKey: 'regional' }
+  const frozenPlan = measurementPlanV2Fixture({
+    targets: base.targets.map(target => target.stableKey === 'harbor'
+      ? { ...target, aliases: [], mentionNotApplicable: true } : target),
+    groups: [{
+      ...base.groups[0]!,
+      competitors: [{ stableKey: 'coastal', label: 'Coastal', domain: 'coastal.example', aliases: ['Coastal'] }],
+    }, {
+      stableKey: 'harbor-only', label: 'Harbor only', targetKeys: ['harbor'],
+      competitors: [
+        { stableKey: 'sibling', label: 'Sibling', domain: 'sibling.example', aliases: ['Sibling'] },
+        { stableKey: 'seaboard', label: 'Seaboard Homes', domain: 'offers.coastal.example', aliases: [] },
+      ],
+    }],
+    assignments: [...base.assignments, { ...reviews, queryClass: 'non-brand' }],
+    usageEdges: [...base.usageEdges, reviews],
+    reportingScopes: [
+      { ...coast, usageEdges: [...base.usageEdges.filter(edge => edge.targetKey === 'bayside'), reviews] },
+      { kind: 'market', stableKey: 'ungrouped', label: 'Ungrouped', usageEdges: [reviews] },
+    ],
+  })
+  const versionId = seedVersion(1, frozenPlan)
+  seedAdvancedRun({ versionId, frozenPlan, createdAt: FIRST, answerText: 'Bayside Homes, Harbor Homes, Seaboard Homes and Challenger have homes here.' })
+  // The new revision moves Coast to Harbor and drops the Bayside review assignment.
+  activate(seedVersion(2, measurementPlanV2Fixture({
+    compiledChecksum: 'a'.repeat(64),
+    reportingScopes: [{ ...coast, usageEdges: base.usageEdges.filter(edge => edge.targetKey === 'harbor') }],
+  })))
+  const read = async (filters: string) => {
+    const response = await app.inject({
+      method: 'GET', url: `/api/v1/projects/northstar/answer-mentions?${filters}`,
+      headers: { authorization: `Bearer ${READ_KEY}` },
+    })
+    expect(response.statusCode).toBe(200)
+    return response.json<AnswerMentionsResponse>()
+  }
+
+  const nearby = 'queryContains=near+harbor&queryClass=non-brand'
+  const combined = await read(nearby)
+  expect(combined).toMatchObject({
+    answerCount: 2,
+    brands: expect.arrayContaining([
+      expect.objectContaining({ domain: 'challenger.example', mentionCount: 2, answerCount: 2 }),
+      expect.objectContaining({ domain: 'coastal.example', mentionCount: 2, answerCount: 2 }),
+      expect.objectContaining({ domain: 'sibling.example', answerCount: 2 }),
+      expect.objectContaining({ targetKey: 'harbor', answerCount: 0, uncheckedCount: 2 }),
+    ]),
+  })
+  expect(combined.brands).not.toContainEqual(expect.objectContaining({ domain: 'offers.coastal.example' }))
+  const scope = 'marketKey=coast&targetKey=bayside&queryContains=reviews&provider=openai'
+  const bayside = expect.objectContaining({ targetKey: 'bayside', name: 'Bayside Homes', mentionCount: 1, answerCount: 1 })
+  const selected = await read(`${scope}&queryClass=non-brand`)
+  expect(selected).toMatchObject({
+    answerCount: 1,
+    brands: expect.arrayContaining([bayside, expect.objectContaining({ domain: 'coastal.example', answerCount: 1, mentionCount: 0 })]),
+    rows: [{ query: 'northstar reviews', provider: 'openai', answerCount: 1, brands: expect.arrayContaining([bayside]) }],
+  })
+  expect(selected.brands).not.toContainEqual(expect.objectContaining({ targetKey: 'harbor' }))
+  expect(selected.brands).not.toContainEqual(expect.objectContaining({ domain: 'sibling.example' }))
+  const oneProperty = await read(nearby + '&targetKey=bayside')
+  expect(oneProperty.brands).not.toContainEqual(expect.objectContaining({ domain: 'sibling.example' }))
+  const unlinked = await read('queryContains=reviews&marketKey=ungrouped')
+  expect(unlinked.answerCount).toBe(2)
+  expect(unlinked.brands).toContainEqual(expect.objectContaining({ domain: 'challenger.example', mentionCount: 2 }))
+  expect(unlinked.brands).not.toContainEqual(expect.objectContaining({ domain: 'coastal.example' }))
+  // Harbor cannot borrow Bayside's market, nor can Bayside borrow Harbor's class.
+  expect(await read(`${nearby}&targetKey=harbor&marketKey=coast`)).toMatchObject({ answerCount: 0, rows: [] })
+  expect(await read(`${scope}&queryClass=branded`)).toMatchObject({ answerCount: 0, rows: [] })
+  db.delete(measurementPlans).where(eq(measurementPlans.projectId, projectId)).run()
+  expect(await read(nearby)).toMatchObject({ answerCount: 0, rows: [] })
 })
 
 describe('visibility report route', () => {

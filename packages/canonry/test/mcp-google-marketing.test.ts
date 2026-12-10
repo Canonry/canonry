@@ -24,13 +24,6 @@ const agentSafeTools = [
 const deferredOperatorOperations = [
   'POST /api/v1/projects/{name}/google-ads/oauth/connect',
   'POST /api/v1/projects/{name}/gtm/oauth/connect',
-  'PUT /api/v1/projects/{name}/google-ads/selection',
-  'PUT /api/v1/projects/{name}/gtm/selection',
-  'DELETE /api/v1/projects/{name}/google-ads/connection',
-  'DELETE /api/v1/projects/{name}/gtm/connection',
-  'POST /api/v1/projects/{name}/conversion-tracking/contracts',
-  'PUT /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}',
-  'DELETE /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}',
 ] as const
 
 function tool(name: string) {
@@ -40,7 +33,7 @@ function tool(name: string) {
 }
 
 describe('Google Marketing MCP surface', () => {
-  it('keeps Google Ads and GTM evidence first-class while deferring operator-only state changes', () => {
+  it('keeps Google Ads and GTM evidence first-class while keeping browser OAuth outside MCP', () => {
     for (const [name, access, tier, operation] of agentSafeTools) {
       expect(tool(name)).toMatchObject({
         access,
@@ -50,16 +43,10 @@ describe('Google Marketing MCP surface', () => {
     }
 
     const exposedOperations = canonryMcpTools.flatMap(candidate => candidate.openApiOperations)
-    expect(exposedOperations).not.toEqual(expect.arrayContaining(deferredOperatorOperations))
-    expect(canonryMcpTools.map(candidate => candidate.name)).not.toEqual(expect.arrayContaining([
-      'canonry_google_ads_connect',
-      'canonry_google_ads_select',
-      'canonry_gtm_connect',
-      'canonry_gtm_select',
-      'canonry_conversion_tracking_contract_create',
-      'canonry_conversion_tracking_contract_update',
-      'canonry_conversion_tracking_contract_delete',
-    ]))
+    for (const operation of deferredOperatorOperations) expect(exposedOperations).not.toContain(operation)
+    for (const name of ['canonry_google_ads_connect', 'canonry_gtm_connect']) {
+      expect(canonryMcpTools.some(candidate => candidate.name === name)).toBe(false)
+    }
 
     expect(tool('canonry_google_ads_sync').annotations).toMatchObject({
       readOnlyHint: false,

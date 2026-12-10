@@ -17,7 +17,7 @@ const mockListRuns = vi.fn()
 const mockGetLatestRun = vi.fn()
 const mockSearchProject = vi.fn()
 const mockGetProjectOverview = vi.fn()
-const mockListProjects = vi.fn()
+const mockGetProjectOverviews = vi.fn()
 const mockCreateSnapshot = vi.fn()
 const mockGetExport = vi.fn()
 const mockGetRun = vi.fn()
@@ -32,7 +32,7 @@ vi.mock('../src/client.js', () => ({
     getLatestRun: mockGetLatestRun,
     searchProject: mockSearchProject,
     getProjectOverview: mockGetProjectOverview,
-    listProjects: mockListProjects,
+    getProjectOverviews: mockGetProjectOverviews,
     createSnapshot: mockCreateSnapshot,
     getExport: mockGetExport,
     getRun: mockGetRun,
@@ -303,16 +303,11 @@ describe('canonry overview — jsonl degrades to the json document', () => {
   })
 
   it('--all: json and jsonl emit the same parseable array', async () => {
-    const projects = [{ name: 'a' }, { name: 'b' }]
     const overviews = [makeOverview('a'), makeOverview('b')]
-    mockListProjects.mockResolvedValue(projects)
-    mockGetProjectOverview.mockImplementation((name: string) =>
-      Promise.resolve(overviews.find(o => o.project.name === name)),
-    )
+    mockGetProjectOverviews.mockResolvedValue(overviews)
     const jsonCap = captureLog(() => showAllOverviews({ format: 'json' }))
     await jsonCap.run
 
-    mockListProjects.mockResolvedValue(projects)
     const jsonlCap = captureLog(() => showAllOverviews({ format: 'jsonl' }))
     await jsonlCap.run
 
@@ -321,13 +316,9 @@ describe('canonry overview — jsonl degrades to the json document', () => {
   })
 
   it('--all: human table carries each mention-share query scope', async () => {
-    const projects = [{ name: 'a' }, { name: 'b' }]
     const overviews = [makeOverview('a'), makeOverview('b')]
     overviews[1]!.scores.mentionShare.scope = 'pooled'
-    mockListProjects.mockResolvedValue(projects)
-    mockGetProjectOverview.mockImplementation((name: string) =>
-      Promise.resolve(overviews.find(o => o.project.name === name)),
-    )
+    mockGetProjectOverviews.mockResolvedValue(overviews)
 
     const cap = captureLog(() => showAllOverviews({}))
     await cap.run
@@ -338,12 +329,12 @@ describe('canonry overview — jsonl degrades to the json document', () => {
   })
 
   it('--all: empty project list emits "[]" for both json and jsonl', async () => {
-    mockListProjects.mockResolvedValue([])
+    mockGetProjectOverviews.mockResolvedValue([])
     const jsonCap = captureLog(() => showAllOverviews({ format: 'json' }))
     await jsonCap.run
     expect(jsonCap.text()).toBe('[]')
 
-    mockListProjects.mockResolvedValue([])
+    mockGetProjectOverviews.mockResolvedValue([])
     const jsonlCap = captureLog(() => showAllOverviews({ format: 'jsonl' }))
     await jsonlCap.run
     expect(jsonlCap.text()).toBe('[]')

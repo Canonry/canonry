@@ -3,8 +3,9 @@ import path from 'node:path'
 import os from 'node:os'
 import type { FastifyInstance } from 'fastify'
 import { eq, and } from 'drizzle-orm'
-import { filterTrackedSnapshots, querySnapshots, runs, queries } from '@canonry/canonry-db'
-import { CitationStates, notFound, notImplemented, readCitationState, validationError, type GroundingSource } from '@canonry/canonry-contracts'
+import { querySnapshots, runs, queries } from '@canonry/canonry-db'
+import { cdpScreenshotRequestSchema, type CdpScreenshotRequest, type CdpScreenshotResultDto, type CdpStatusDto, CitationStates, conflict, isCitationStateMeasured, notFound, notImplemented, readCitationState, validationError, type GroundingSource } from '@canonry/canonry-contracts'
+import { createSnapshotPlanAttributor } from './measurement-report-adapter.js'
 import { resolveProject } from './helpers.js'
 import { assertProjectScope, requireScope } from './auth.js'
 import { SETTINGS_WRITE_SCOPE } from './settings.js'
@@ -12,20 +13,9 @@ import { connectionRoute, startConnectionAttempt } from './connection-telemetry.
 
 export interface CDPRoutesOptions {
   /** Callback to get CDP connection status */
-  getCdpStatus?: () => Promise<{
-    connected: boolean
-    endpoint: string
-    version?: string
-    browserVersion?: string
-    targets: { name: string; alive: boolean; lastUsed: string | null }[]
-  }>
-  /** Callback to execute a one-off CDP screenshot query */
-  onCdpScreenshot?: (query: string, targets?: string[]) => Promise<{
-    target: string
-    screenshotPath: string
-    answerText: string
-    citations: GroundingSource[]
-  }[]>
+  getCdpStatus?: () => Promise<CdpStatusDto>
+  /** The one-off query runs only after validating the full target list. */
+  onCdpScreenshot?: (query: string, targets?: CdpScreenshotRequest['targets'], signal?: AbortSignal) => Promise<CdpScreenshotResultDto['results']>
   /** Callback to configure the CDP endpoint (host + port) */
   onCdpConfigure?: (host: string, port: number) => Promise<void> | void
   /** API route prefix (default: '/api/v1') */
@@ -123,20 +113,26 @@ export async function cdpRoutes(app: FastifyInstance, opts: CDPRoutesOptions) {
   })
 
   // POST /cdp/screenshot — one-off screenshot query (not tied to a project/run)
-  app.post<{ Body: { query: string; targets?: string[] } }>('/cdp/screenshot', async (request, reply) => {
-    if (!opts.onCdpScreenshot) {
-      const err = notImplemented('CDP not configured')
-      return reply.code(err.statusCode).send(err.toJSON())
+  app.post('/cdp/screenshot', async (request, reply) => {
+    if (!opts.onCdpScreenshot) throw notImplemented('CDP not configured')
+    const parsed = cdpScreenshotRequestSchema.safeParse(request.body)
+    if (!parsed.success) {
+      throw validationError(parsed.error.issues[0]?.path[0] === 'query'
+        ? 'query is required'
+        : 'Use one supported browser target (chatgpt or cdp:chatgpt), or omit targets for ChatGPT.')
     }
-
-    const { query, targets } = request.body
-    if (!query || typeof query !== 'string') {
-      const err = validationError('query is required')
-      return reply.code(err.statusCode).send(err.toJSON())
+    const { query, targets } = parsed.data
+    // A queued query must not start after its caller gives up. A completed
+    // request body can close before the response, so watch the reply socket.
+    const controller = new AbortController()
+    const cancel = () => controller.abort(conflict('The browser query was canceled before dispatch.', { reason: 'cdp-request-canceled' }))
+    reply.raw.once('close', cancel)
+    try {
+      const results = await opts.onCdpScreenshot(query, targets, controller.signal)
+      return reply.code(200).send({ results })
+    } finally {
+      reply.raw.off('close', cancel)
     }
-
-    const results = await opts.onCdpScreenshot(query, targets)
-    return reply.code(200).send({ results })
   })
 
   // GET /projects/:name/runs/:runId/browser-diff — API vs Browser comparison
@@ -158,12 +154,23 @@ export async function cdpRoutes(app: FastifyInstance, opts: CDPRoutesOptions) {
         return reply.code(err.statusCode).send(err.toJSON())
       }
 
-      // Get all snapshots for this run. Skip orphans (queryId NULL
-      // post-v58) — the per-query side-by-side view can't slot them.
-      const snapshots = filterTrackedSnapshots(app.db
+      // A plan-only query has a frozen execution but no tracked query ID.
+      // Its text may be reused in other contexts within this same run.
+      const snapshots = app.db
         .select({
           id: querySnapshots.id,
+          runId: querySnapshots.runId,
           queryId: querySnapshots.queryId,
+          queryText: querySnapshots.queryText,
+          measurementExecutionId: querySnapshots.measurementExecutionId,
+          location: querySnapshots.location,
+          requestedContext: querySnapshots.requestedContext,
+          supportedContext: querySnapshots.supportedContext,
+          wrongSubjectTargetKeys: querySnapshots.wrongSubjectTargetKeys,
+          model: querySnapshots.model,
+          answerText: querySnapshots.answerText,
+          citedUrls: querySnapshots.citedUrls,
+          captureStatus: querySnapshots.captureStatus,
           provider: querySnapshots.provider,
           citationState: querySnapshots.citationState,
           retrievalStatus: querySnapshots.retrievalStatus,
@@ -173,8 +180,12 @@ export async function cdpRoutes(app: FastifyInstance, opts: CDPRoutesOptions) {
         })
         .from(querySnapshots)
         .where(eq(querySnapshots.runId, runId))
-        .all())
-        .map(({ retrievalStatus, ...snapshot }) => ({ ...snapshot, citationState: readCitationState({ provider: snapshot.provider, citationState: snapshot.citationState, retrievalStatus }) }))
+        .all()
+      const attribution = createSnapshotPlanAttributor(app.db, project.id)(snapshots)
+      const scope = (id: string) => {
+        const result = attribution.get(id)
+        return result?.kind === 'attributed' ? result.measurement : undefined
+      }
 
       // Get query texts
       const queryRows = app.db
@@ -192,15 +203,17 @@ export async function cdpRoutes(app: FastifyInstance, opts: CDPRoutesOptions) {
       }>()
 
       for (const snap of snapshots) {
-        const qName = queryMap.get(snap.queryId) ?? snap.queryId
-        if (!byQuery.has(snap.queryId)) {
-          byQuery.set(snap.queryId, { query: qName, api: null, browser: null })
-        }
-        const entry = byQuery.get(snap.queryId)!
+        if (!snap.measurementExecutionId && !snap.queryId) continue
+        const key = snap.measurementExecutionId ? 'execution:' + snap.measurementExecutionId : 'query:' + snap.queryId
+        const query = snap.queryText?.trim() || (snap.queryId && (queryMap.get(snap.queryId) ?? snap.queryId))
+        if (!query) continue
+        if (!byQuery.has(key)) byQuery.set(key, { query, api: null, browser: null })
+        const entry = byQuery.get(key)!
+        const evidence = { ...snap, citationState: readCitationState(snap) }
         if (snap.provider === 'cdp:chatgpt') {
-          entry.browser = snap
+          entry.browser = evidence
         } else if (snap.provider === 'openai') {
-          entry.api = snap
+          entry.api = evidence
         }
       }
 
@@ -223,6 +236,8 @@ export async function cdpRoutes(app: FastifyInstance, opts: CDPRoutesOptions) {
           agreement = 'no-api'
         } else if (!browser) {
           agreement = 'no-browser'
+        } else if (!isCitationStateMeasured(api.citationState) || !isCitationStateMeasured(browser.citationState)) {
+          agreement = 'no-data'
         } else if (apiCited && browserCited) {
           agreement = 'agree-cited'
           agreed++
@@ -247,16 +262,20 @@ export async function cdpRoutes(app: FastifyInstance, opts: CDPRoutesOptions) {
           } catch { return [] }
         }
 
+        const executionId = (api ?? browser)?.measurementExecutionId
         return {
           query,
+          ...(executionId ? { executionId } : {}),
           api: api ? {
             provider: api.provider,
+            measurement: scope(api.id),
             citationState: api.citationState,
             citedDomains: api.citedDomains,
             groundingSources: parseGroundingSources(api),
           } : null,
           browser: browser ? {
             provider: browser.provider,
+            measurement: scope(browser.id),
             citationState: browser.citationState,
             citedDomains: browser.citedDomains,
             groundingSources: parseGroundingSources(browser),

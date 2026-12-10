@@ -9,6 +9,8 @@ import { CliError, EXIT_SYSTEM_ERROR, type CliFormat } from '../src/cli-error.js
 // The published contract: canonical `agent-readiness` commands and their access.
 const CANONICAL_ACCESS: Record<string, 'stored' | 'write'> = {
   'agent-readiness score': 'stored',
+  'agent-readiness runs': 'stored',
+  'agent-readiness graph': 'stored',
   'agent-readiness page-scores': 'stored',
   'agent-readiness trend': 'stored',
   'agent-readiness run': 'write',

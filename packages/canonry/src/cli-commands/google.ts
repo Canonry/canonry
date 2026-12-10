@@ -15,7 +15,7 @@ const GOOGLE_REPORT_USAGE =
   'canonry google report <project> --start <YYYY-MM-DD> --end <YYYY-MM-DD> [--dashboard] [--scope generativeAi|overall] [--type web|webMultimodal|discover|googleNews|news|image|video] [--dimension date|total|page|country|device|query] [--site-url <sc-creator-profile:…>] [--limit <n>] [--offset <n>] [--format json]'
 
 const GOOGLE_PERFORMANCE_USAGE =
-  'canonry google performance <project> [--window 7d|30d|90d|all] [--days <n> | --start <YYYY-MM-DD> --end <YYYY-MM-DD>] [--keyword <kw>] [--page <url>] [--limit <n>] [--offset <n>] [--order-by clicks|impressions|date] [--format json]'
+  'canonry google performance <project> [--window 7d|30d|90d|all] [--days <n> | --start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--keyword <kw>] [--page <url>] [--limit <n>] [--offset <n>] [--order-by clicks|impressions|date] [--format json]'
 
 const GOOGLE_QUERY_TOTALS_USAGE =
   'canonry google query-totals <project> [--start <YYYY-MM-DD>] [--end <YYYY-MM-DD>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json]'
@@ -40,15 +40,17 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['google', 'disconnect'],
-    usage: 'canonry google disconnect <project> [--type gsc|ga4] [--format json]',
+    usage: 'canonry google disconnect <project> [--type gsc|ga4|gbp] [--confirm-shared <value>] [--format json]',
     options: {
       type: stringOption(),
+      'confirm-shared': stringOption(),
     },
     run: async (input) => {
       const { googleDisconnect } = await import('../commands/google.js')
-      const project = requireProject(input, 'google.disconnect', 'canonry google disconnect <project> [--type gsc|ga4] [--format json]')
+      const project = requireProject(input, 'google.disconnect', 'canonry google disconnect <project> [--type gsc|ga4|gbp] [--confirm-shared <value>] [--format json]')
       await googleDisconnect(project, {
         type: getString(input.values, 'type') ?? 'gsc',
+        confirmShared: getString(input.values, 'confirm-shared'),
         format: input.format,
       })
     },
@@ -216,13 +218,12 @@ export const GOOGLE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         usage: GOOGLE_PERFORMANCE_USAGE,
         message: '--days must be an integer',
       })
-      // --start/--end and --days describe the same window two ways. Picking one
-      // silently would hand back a window the caller did not ask for.
-      if (days !== undefined && (startDate || endDate)) {
+      // --end anchors the span. Only --start would supply a second lower bound.
+      if (days !== undefined && startDate) {
         throw usageError(
-          `Error: --days cannot be combined with --start/--end. Pass one window.\nUsage: ${GOOGLE_PERFORMANCE_USAGE}`,
+          `Error: --days cannot be combined with --start. Pass one window.\nUsage: ${GOOGLE_PERFORMANCE_USAGE}`,
           {
-            message: '--days cannot be combined with --start/--end',
+            message: '--days cannot be combined with --start',
             details: { command: 'google.performance', usage: GOOGLE_PERFORMANCE_USAGE },
           },
         )

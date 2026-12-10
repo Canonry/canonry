@@ -1,6 +1,7 @@
 import path from 'node:path'
 import os from 'node:os'
 import type {
+  CdpStatusDto,
   ProviderAdapter,
   ProviderConfig,
   ProviderHealthcheckResult,
@@ -53,7 +54,14 @@ function getScreenshotDir(): string {
   return path.join(os.homedir(), '.canonry', 'screenshots')
 }
 
-export const cdpChatgptAdapter: ProviderAdapter = {
+// Expose the browser version and actual tab state from the same health probe.
+// Other providers keep the generic health contract.
+type BrowserHealth = ProviderHealthcheckResult & Partial<Pick<CdpStatusDto, 'version' | 'browserVersion' | 'targets'>>
+interface BrowserAdapter extends ProviderAdapter {
+  healthcheck(config: ProviderConfig, signal?: AbortSignal): Promise<BrowserHealth>
+}
+
+export const cdpChatgptAdapter: BrowserAdapter = {
   name: 'cdp:chatgpt',
   displayName: 'ChatGPT (Browser)',
   mode: 'browser',
@@ -84,7 +92,7 @@ export const cdpChatgptAdapter: ProviderAdapter = {
     }
   },
 
-  async healthcheck(config: ProviderConfig, signal?: AbortSignal): Promise<ProviderHealthcheckResult> {
+  async healthcheck(config: ProviderConfig, signal?: AbortSignal): Promise<BrowserHealth> {
     try {
       const conn = getConnection(config)
       const health = await conn.healthcheck(signal)
@@ -96,9 +104,13 @@ export const cdpChatgptAdapter: ProviderAdapter = {
           message: `Chrome not reachable at ${config.cdpEndpoint}. ${cdpChromeLaunchHint(port)}`,
         }
       }
+      const tab = conn.getTabStatus().find(entry => entry.name === chatgptTarget.name)
       return {
         ok: true,
         provider: 'cdp:chatgpt',
+        version: health.version,
+        browserVersion: health.browserVersion,
+        targets: [{ name: chatgptTarget.name, alive: tab?.alive ?? false, lastUsed: tab?.lastUsed?.toISOString() ?? null }],
         message: `Connected to ${health.browserVersion ?? 'Chrome'} via CDP`,
         model: 'chatgpt-web',
       }

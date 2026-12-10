@@ -1023,6 +1023,16 @@ export async function trafficStatus(project: string, opts: { format?: string }):
     return
   }
 
+  printTrafficSources(details)
+}
+
+export async function trafficSource(project: string, id: string, format?: string): Promise<void> {
+  const source = await createApiClient().trafficGetSource(project, id)
+  if (isMachineFormat(format)) return printJson(source)
+  printTrafficSources([source])
+}
+
+function printTrafficSources(details: TrafficStatusResponse['sources']): void {
   for (const d of details) {
     console.log(`Source ${d.id} (${d.sourceType})`)
     console.log(`  Display name:    ${d.displayName}`)

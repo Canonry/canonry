@@ -345,6 +345,13 @@ const locationLabelParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
+const confirmSharedGbpParameter: OpenApiParameter = {
+  name: 'confirmShared',
+  in: 'query',
+  description: 'For a shared Business Profile grant, review error.details.affectedProjects and pass error.details.confirmShared only after approval to permanently clear their locations, reviews and metrics.',
+  schema: stringSchema,
+}
+
 const googleTypeParameter: OpenApiParameter = {
   name: 'type',
   in: 'path',
@@ -2927,6 +2934,30 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/answer-mentions',
+    summary: 'Count stored answers naming each brand by query and provider',
+    description: 'Counts nonblank answers in completed and partial runs, excluding probes. Each identity counts once per answer. Totals include every matching row across pages. Observed names are heuristic and can overlap tracked brands.',
+    tags: ['analytics'],
+    parameters: [
+      nameParameter,
+      analyticsWindowParameter,
+      { name: 'queryClass', in: 'query', description: 'Defaults to non-brand or pooled if Simple classification is unavailable.', schema: { type: 'string', enum: ['non-brand', 'branded'] } },
+      { name: 'queryContains', in: 'query', description: 'Case-insensitive literal substring of the query.', schema: { type: 'string' } },
+      { name: 'brand', in: 'query', description: 'Additional name to match in answer prose.', schema: { type: 'string', maxLength: 200 } },
+      competitorLandscapeProviderParameter,
+      { name: 'targetKey', in: 'query', description: 'Advanced Property key.', schema: { type: 'string' } },
+      { name: 'marketKey', in: 'query', description: 'Advanced reporting market key.', schema: { type: 'string' } },
+      { name: 'limit', in: 'query', description: 'Query/provider rows per page, default 100.', schema: { type: 'integer', minimum: 1, maximum: 200 } },
+      { name: 'offset', in: 'query', description: 'Start of the detail page.', schema: { type: 'integer', minimum: 0 } },
+    ],
+    responses: {
+      200: jsonResponse('Stored answer mention counts returned.', 'AnswerMentionsResponse'),
+      400: errorResponse('Invalid filters or unavailable query class.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/competitor-suggestions',
     summary: 'Suggest competitors from stored evidence',
     description: 'Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.',
@@ -3154,32 +3185,14 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/runs',
     summary: 'Trigger runs for all projects',
     tags: ['runs'],
+    description: 'Queue one sweep at each authorized project’s default location. Force overrides the provider failure hold for this launch only.',
     requestBody: {
-      content: {
-        'application/json': {
-          schema: {
-            type: 'object',
-            properties: {
-              kind: stringSchema,
-              providers: stringArraySchema,
-              dispatchMode: dispatchModeRequestSchema,
-              force: {
-                type: 'boolean',
-                description: 'Call every provider: queue projects that would be refused with PROVIDERS_FAILING, and skip no '
-                  + 'provider that keeps failing on its account. Admission only; never stored.',
-              },
-            },
-          },
-        },
-      },
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/TriggerAllRunsRequest' } } },
     },
     responses: {
-      // TODO: Add `TriggerAllRunsResponse` Zod schema in contracts.
-      207: rawJsonResponse(
-        'One row per project: either a queued run or an error for that project alone. A project that cannot be measured '
-        + '(for example one whose published measurement plan expects a different number of answers per question, or one '
-        + 'whose providers all keep failing on their accounts: `errorCode: PROVIDERS_FAILING`) never prevents or hides the others.',
-        { type: 'array', items: looseObjectSchema },
+      207: jsonResponse(
+        'One row per project. Keep each queued run ID and handle individual errors and conflicts without retrying successful launches.',
+        'TriggerAllRunsResponse',
       ),
       400: errorResponse('Invalid request: an unknown provider name, or an unsupported run kind.'),
     },
@@ -3364,6 +3377,20 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/analytics/report',
+    summary: 'Read metrics, gaps and sources in one request',
+    description: 'Window applies to the entire report, query class to metrics and sources, topic to metrics, and paging to source rankings.',
+    tags: ['analytics'],
+    parameters: [nameParameter, analyticsWindowParameter, metricsQueryClassParameter, metricsTopicQueryParameter,
+      limitQueryParameter, offsetQueryParameter, sourcesIncludeByQueryParameter],
+    responses: {
+      200: jsonResponse('Combined analytics report.', 'AnalyticsReport'),
+      400: errorResponse('Invalid selection.'),
+      404: errorResponse('Project or topic not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/analytics/metrics',
     summary: 'Get citation trend analytics',
     description:
@@ -3383,8 +3410,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['analytics'],
     parameters: [nameParameter, analyticsWindowParameter],
     responses: {
-      // TODO: Add `GapAnalysisDto` Zod schema in contracts.
-      200: rawJsonResponse('Gap analysis returned.', looseObjectSchema),
+      200: jsonResponse('Gap analysis returned.', 'GapAnalysisDto'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -3399,6 +3425,7 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       analyticsWindowParameter,
       limitQueryParameter,
+      { ...offsetQueryParameter, description: 'Skip rows in each ranked list. Ranks, shares and totals span the full selection. Continue with nextOffset until null.' },
       sourcesRunIdParameter,
       sourcesQueryClassParameter,
       sourcesIncludeByQueryParameter,
@@ -4337,28 +4364,19 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'post',
     path: '/api/v1/cdp/screenshot',
-    summary: 'Run a one-off browser query and capture screenshots',
+    summary: 'Run a one-off ChatGPT browser query and capture its screenshot',
     tags: ['cdp'],
     requestBody: {
       required: true,
-      content: {
-        'application/json': {
-          schema: {
-            type: 'object',
-            required: ['query'],
-            properties: {
-              query: stringSchema,
-              targets: stringArraySchema,
-            },
-          },
-        },
-      },
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/CdpScreenshotRequest' } } },
     },
     responses: {
-      // TODO: Add `CdpScreenshotResultDto` Zod schema in contracts.
-      200: rawJsonResponse('CDP screenshot results returned.', looseObjectSchema),
+      200: jsonResponse('CDP screenshot results returned.', 'CdpScreenshotResultDto'),
       400: errorResponse('Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.'),
+      409: errorResponse('The browser registration changed before dispatch. Review the connection before trying again.'),
+      429: errorResponse('The instance has reached its daily one-off browser query limit.'),
       501: errorResponse('CDP screenshot support is not available.'),
+      502: errorResponse('The browser result did not match the requested provider.'),
     },
   },
   {
@@ -4865,11 +4883,11 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/google/connections/{type}',
     summary: 'Delete a Google connection',
     tags: ['google'],
-    parameters: [nameParameter, googleTypeParameter],
+    parameters: [nameParameter, googleTypeParameter, confirmSharedGbpParameter],
     responses: {
       204: { description: 'Google connection deleted.' },
-      400: errorResponse('The connection belongs to another project that tracks the same domain; nothing was removed.'),
-      403: errorResponse('Removing a shared Search Console or GA4 connection requires an instance administrator.'),
+      400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
+      403: errorResponse('Removing a shared connection requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
       409: errorResponse('A Search Console sync or inspection is in progress.'),
     },
@@ -4995,7 +5013,7 @@ const routeCatalog: OpenApiOperation[] = [
         name: 'days',
         in: 'query',
         description:
-          'Relative span in days, resolved server-side against the last published GSC date. '
+          'Inclusive span ending at endDate or the last published GSC date. An explicit startDate overrides days. '
           + 'Prefer this over client-computed start/end dates: those bypass the published-day '
           + 'anchoring and are pinned to the caller\'s clock rather than Google\'s Pacific calendar.',
         schema: stringSchema,
@@ -5251,6 +5269,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('List of discovered locations and selection summary returned.', 'GbpLocationListResponse'),
       400: errorResponse('Invalid discover request, unknown account, account-switch not opted into, or scope/API problem.'),
+      409: errorResponse('The project, connection or account changed during discovery.'),
       403: errorResponse('The Google connection was rejected; reconnect Google Business Profile.'),
       404: errorResponse('Project not found.'),
       429: errorResponse('Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).'),
@@ -5321,12 +5340,13 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'delete',
     path: '/api/v1/projects/{name}/gbp/connection',
-    summary: 'Disconnect Google Business Profile and remove discovered locations',
+    summary: 'Disconnect Google Business Profile and clear synced data for the affected projects',
     tags: ['gbp'],
-    parameters: [nameParameter],
+    parameters: [nameParameter, confirmSharedGbpParameter],
     responses: {
       204: { description: 'Disconnected.' },
-      400: errorResponse('The connection belongs to another project that tracks the same domain; nothing was removed.'),
+      400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
+      403: errorResponse('Removing a shared connection requires an instance administrator.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -5383,6 +5403,7 @@ const routeCatalog: OpenApiOperation[] = [
     ],
     responses: {
       200: jsonResponse('Keyword impressions returned.', 'GbpKeywordImpressionListResponse'),
+      400: errorResponse('Invalid calendar month.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7281,8 +7302,7 @@ const routeCatalog: OpenApiOperation[] = [
       },
     },
     responses: {
-      // TODO: Add `WordpressSeoStateDto` to the schema table (already in contracts).
-      200: rawJsonResponse('WordPress SEO meta updated.', looseObjectSchema),
+      200: jsonResponse('WordPress SEO meta updated.', 'WordpressPageDetailDto'),
       400: errorResponse('SEO meta is unsupported or the request is invalid.'),
       404: errorResponse('Project, connection, or page not found.'),
     },
@@ -7333,7 +7353,16 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['wordpress'],
     parameters: [nameParameter, wordpressSlugQueryParameter, wordpressEnvQueryParameter],
     responses: {
-      200: jsonArrayResponse('WordPress schema blocks returned.', 'WordpressSchemaBlockDto'),
+      // Preserve the SDK's named block type inside the page envelope.
+      200: rawJsonResponse('WordPress schema blocks returned.', {
+        type: 'object',
+        required: ['env', 'slug', 'blocks'],
+        properties: {
+          env: wordpressEnvQueryParameter.schema,
+          slug: stringSchema,
+          blocks: { type: 'array', items: { $ref: '#/components/schemas/WordpressSchemaBlockDto' } },
+        },
+      }),
       400: errorResponse('Invalid slug or environment.'),
       404: errorResponse('Project, connection, or page not found.'),
     },
@@ -7480,8 +7509,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['wordpress'],
     parameters: [nameParameter],
     responses: {
-      // TODO: Add `WordpressSiteStatusDto` to the schema table (already in contracts).
-      200: rawJsonResponse('WordPress staging status returned.', looseObjectSchema),
+      200: jsonResponse('WordPress staging status returned.', 'WordpressStagingStatusDto'),
       400: errorResponse('WordPress is not configured for this project.'),
       404: errorResponse('Project not found.'),
     },
@@ -8324,12 +8352,30 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/project-overviews',
+    summary: 'Read overviews in project-list order for all projects visible to this credential',
+    tags: ['intelligence'],
+    parameters: [
+      { name: 'location', in: 'query', description: 'Location label to include.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Include runs at or after this ISO timestamp.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Project overviews with a named error for each failed project.', 'ProjectOverviews'),
+      400: errorResponse('Invalid time filter.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/overview',
     summary: 'Get a composite overview of project health',
     description:
       'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart; a query can lose on one engine and gain on another), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. Designed for the "how is project X doing?" question so agents can answer in one call.',
     tags: ['intelligence'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      { name: 'location', in: 'query', description: 'Location label to include.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Include runs at or after this ISO timestamp.', schema: stringSchema },
+    ],
     responses: {
       200: jsonResponse('Overview returned.', 'ProjectOverviewDto'),
       404: errorResponse('Project not found.'),

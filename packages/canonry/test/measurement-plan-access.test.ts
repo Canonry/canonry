@@ -48,6 +48,7 @@ const CLIENT_CALLS: Readonly<Record<AdvancedMeasurementOperation, readonly strin
     'excludeMeasurementDraftTarget',
     'importMeasurementDraftSitemap',
     'mergeMeasurementDraftTargets',
+    'pinMeasurementDraftCompetitor',
     'previewMeasurementDraftAssignments',
     'previewMeasurementDraftGroupMembership',
     'previewMeasurementDraftMarketRouting',

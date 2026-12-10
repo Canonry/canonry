@@ -238,7 +238,7 @@ describe('P0 security and scalability regressions (canonry + db)', () => {
       })
     })
 
-    await expect(fetchAndParseSitemap(`http://127.0.0.1:${port}/gzip-bomb.xml.gz`)).rejects.toThrow(/length|limit|buffer/i)
+    await expect(fetchAndParseSitemap(`http://127.0.0.1:${port}/gzip-bomb.xml.gz`, `http://127.0.0.1:${port}`)).rejects.toThrow(/length|limit|buffer/i)
   })
 
   it('P1: executeBacklinkExtract chunks >4,500 linking domains without hitting SQLITE_MAX_VARIABLE_NUMBER', async () => {

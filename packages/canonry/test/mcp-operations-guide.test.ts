@@ -13,6 +13,7 @@ import { OPERATIONS_GUIDE } from '../src/mcp/operations-guide.generated.js'
 import { operationsHelp } from '../src/mcp/operations-guide.js'
 import { canonryMcpTools, toolOperationAccess } from '../src/mcp/tool-registry.js'
 import { CANONRY_MCP_TIERS } from '../src/mcp/toolkits.js'
+import { operatorQuestions } from './fixtures/mcp-operator-questions.js'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map(close => close())) })
@@ -35,6 +36,43 @@ async function connect(options: CanonryMcpServerOptions = {}) {
 }
 
 describe('universal MCP operations guidance', () => {
+  it.each(['hosted', 'progressive'])('puts the requested stored read one call away for 50 operator questions on %s MCP', async mode => {
+    const { client, listProjects, getProjectOverview } = await connect({
+      scope: 'stored-only', credentialScopes: ['read'],
+      ...(mode === 'hosted' ? { tiers: CANONRY_MCP_TIERS } : {}),
+    })
+    const offered = async () => new Set((await client.listTools()).tools.map(tool => tool.name))
+    let available = await offered()
+    for (const [intent, expected] of operatorQuestions) {
+      const response = await client.callTool({ name: 'canonry_help', arguments: { intent, load: true } })
+      expect(response.isError, intent).not.toBe(true)
+      const help = response.structuredContent!
+      expect(help.preferredTool, intent).toBe(expected)
+      expect((help.next as string[])[0], intent).toBe(expected)
+      expect(help, intent).not.toHaveProperty('loadToolkits')
+      if (!available.has(expected)) available = await offered()
+      expect(available.has(expected), intent).toBe(true)
+    }
+    expect(listProjects).not.toHaveBeenCalled()
+    expect(getProjectOverview).not.toHaveBeenCalled()
+  })
+
+  it('keeps focused help passive by default and refuses to suggest a missing specialist toolkit', async () => {
+    const intent = 'What are my top pages in Search Console?'
+    const progressive = await connect({ scope: 'stored-only' })
+    const before = await progressive.client.callTool({ name: 'canonry_help', arguments: { intent } })
+    expect(before.structuredContent).toMatchObject({ preferredTool: 'canonry_gsc_top_pages', loadToolkits: ['gsc'] })
+    expect(before.structuredContent?.next).not.toContain('canonry_gsc_top_pages')
+    expect((await progressive.client.listTools()).tools.map(tool => tool.name)).not.toContain('canonry_gsc_top_pages')
+    const specialist = await connect({ tiers: ['core', 'bing'], scope: 'stored-only' })
+    const limited = await specialist.client.callTool({ name: 'canonry_help', arguments: { intent, load: true } })
+    expect(limited.isError).not.toBe(true)
+    expect(limited.structuredContent).not.toHaveProperty('preferredTool')
+    expect(limited.structuredContent).not.toHaveProperty('loadToolkits')
+    expect(limited.structuredContent?.next).toEqual(['canonry_projects_list'])
+    expect(limited.structuredContent?.guidance).toMatch(/unavailable/i)
+  })
+
   it('navigates initialize → help → stored reads without skills or resources', async () => {
     const { client, listProjects, getProjectOverview } = await connect({ tiers: CANONRY_MCP_TIERS, scope: 'read-only' })
     expect(client.getInstructions()).toBe(OPERATIONS_GUIDE.initialize)
@@ -242,16 +280,18 @@ describe('universal MCP operations guidance', () => {
   it('routes a question about what the answers cite to the cited-source reads, keeping rate and traffic intents on their own routes', async () => {
     const intent = 'which YouTube videos do AI answers cite, own vs competitor'
     const help = { name: 'canonry_help', arguments: { intent } }
-    // Progressive stdio: the reads live in the monitoring toolkit, so help offers it and names them in the guidance.
+    // A question about stored ownership does not require the owner setup toolkit.
     const progressive = await connect()
     const before = await progressive.client.callTool(help)
     expect(before.structuredContent).toMatchObject({
-      workflow: 'citations', next: ['canonry_projects_list', 'canonry_project_overview'], loadToolkits: ['monitoring'],
+      workflow: 'citations', preferredTool: 'canonry_citation_social', next: ['canonry_citation_social', 'canonry_projects_list'],
     })
     expect(before.structuredContent).not.toHaveProperty('actions')
-    expect(before.structuredContent?.guidance).toContain('canonry_citation_social')
+    expect(before.structuredContent).not.toHaveProperty('loadToolkits')
+    const broad = { name: 'canonry_help', arguments: { intent: 'citations' } }
+    expect((await progressive.client.callTool(broad)).structuredContent).toMatchObject({ loadToolkits: ['monitoring'] })
     await progressive.client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'monitoring' } })
-    const after = await progressive.client.callTool(help)
+    const after = await progressive.client.callTool(broad)
     expect(after.structuredContent).toMatchObject({
       next: ['canonry_projects_list', 'canonry_citation_social', 'canonry_citation_urls', 'canonry_source_owners_list'],
       actions: ['canonry_citation_social_lookup', 'canonry_source_owner_set'],
@@ -260,7 +300,7 @@ describe('universal MCP operations guidance', () => {
 
     // A hosted read-only catalog gets the same reads at once and neither approval-bound action.
     const { client } = await connect({ tiers: CANONRY_MCP_TIERS, scope: 'read-only' })
-    const hosted = await client.callTool(help)
+    const hosted = await client.callTool(broad)
     expect(hosted.structuredContent).toMatchObject({
       workflow: 'citations',
       next: ['canonry_projects_list', 'canonry_citation_social', 'canonry_citation_urls', 'canonry_source_owners_list'],
@@ -269,6 +309,7 @@ describe('universal MCP operations guidance', () => {
     expect(hosted.structuredContent).not.toHaveProperty('loadToolkits')
 
     const routes: Array<[string, string]> = [
+      ['which companies are named in mental health queries about insurance?', 'mentions'],
       ['citations', 'citations'],
       ['youtube video citations', 'citations'],
       ['who owns the cited channels', 'citations'],
@@ -277,6 +318,7 @@ describe('universal MCP operations guidance', () => {
       ['weekly report of what got cited', 'citations'],
       // Status and diagnose come first and keep their keywords.
       ['overview of cited pages', 'status'],
+      ['why did mentions change', 'diagnose'],
       ['why did citations change', 'diagnose'],
       // A rate is not a cited source, and a platform name alone is not a citation question.
       ['monthly report with mention and citation rates', 'reports'],
@@ -367,6 +409,13 @@ describe('universal MCP operations guidance', () => {
     const skill = fs.readFileSync(path.join(root, 'skills/canonry/SKILL.md'), 'utf8')
     expect(skill).toContain(OPERATIONS_GUIDE.markdown)
     expect(fs.readFileSync(path.join(root, 'plugins/canonry/skills/canonry/SKILL.md'), 'utf8')).toBe(skill)
+    for (const route of OPERATIONS_GUIDE.readRoutes) {
+      for (const name of Object.keys(route.reads)) {
+        const tool = canonryMcpTools.find(candidate => candidate.name === name)!
+        expect(tool, name).toBeDefined()
+        expect(toolOperationAccess(tool), name).toBe(OperationAccesses.stored)
+      }
+    }
     for (const workflow of Object.values(OPERATIONS_GUIDE.workflows)) {
       for (const name of workflow.next) {
         const tool = canonryMcpTools.find(candidate => candidate.name === name)!

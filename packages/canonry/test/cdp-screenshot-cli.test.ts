@@ -49,6 +49,21 @@ async function screenshotFailure(cause: unknown) {
   return { exitCode: result.exitCode, error: errorOf(result.stderr) }
 }
 
+it('rejects unsupported, empty and repeated browser targets before contacting an older server', async () => {
+  const capture = (...args: string[]) => invokeCli(['cdp', 'screenshot', 'best widgets', ...args, '--format', 'json'])
+  for (const flags of [['--targets', 'gemini'], ['--targets='], ['--targets', 'gemini,chatgpt'], ['--targets', 'gemini', '--targets', 'chatgpt']]) {
+    const denied = await capture(...flags)
+    expect(denied.exitCode).toBe(1)
+    expect(errorOf(denied.stderr).code).toBe('VALIDATION_ERROR')
+  }
+  expect(mocks.cdpScreenshot).not.toHaveBeenCalled()
+  const response = { results: [{ target: 'chatgpt', answerText: 'Example', citations: [], screenshotPath: 'query.png' }] }
+  mocks.cdpScreenshot.mockResolvedValueOnce(response)
+  const allowed = await capture('--targets', 'chatgpt')
+  expect(JSON.parse(allowed.stdout)).toEqual(response)
+  expect(mocks.cdpScreenshot).toHaveBeenCalledExactlyOnceWith('best widgets', ['chatgpt'])
+})
+
 /**
  * `cdp screenshot` wraps every failure in CDP_SCREENSHOT_FAILED. The wrapper
  * used to drop the cause's exit code, so a server that was down, or a browser

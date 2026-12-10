@@ -7,49 +7,45 @@ description: "Use this optional host-native skill for Answer Engine Optimization
 
 # Canonry Operations Guide v1
 
-Canonry is an agent-first AI visibility platform. MCP is the universal entry
-point for connected agents. Host-native skills are optional upgrades, not a
-prerequisite or a permission mechanism.
+MCP is the universal entry point for connected agents.
+Host-native skills are optional upgrades. They grant no permissions.
 
 ## Connect and choose a route
 
-Read the initialization guidance, then call `canonry_help` with an `intent`:
-`status`, `diagnose`, `citations`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
-`seo`, `webflow`, `reports`, `start`, or a short task
-description. Use `start` when the user is new or unsure what to ask. Select an accessible project with `canonry_projects_list` before
-using its exact name in project tools. Inspect each listed tool's input schema;
-help suggests tool names, not invented arguments or authorization.
+Read the initialization guidance. Call `canonry_help` with a task description
+in `intent`. Use `start` for a new user. Other intents include `status`,
+`diagnose`, `mentions`, `citations`, `operations`, `prospecting`, `measurement`,
+`integrations`, `connections`, `seo`, `wordpress`, `webflow` and `reports`.
+Use an exact project name from `canonry_projects_list`. Check each tool's input schema.
 
-Help returns a versioned, compact route: connection `mode`, available `next`
-tools, workflow guidance, approval boundaries, and this guide's URL. It performs
-no provider calls, reads no project data, and changes no permissions.
-`next` lists stored reads. Optional `actions` lists loaded tools for work that
-requires approval; listing an action does not authorize or execute it.
-`includeCatalog: true` also returns toolkit details.
+Help returns the connection `mode`, available stored reads in `next`, guidance,
+approval requirements and the guide URL. It reads no project data, calls no
+providers and changes no permissions. Get approval before using a tool in
+`actions`. Use `includeCatalog: true` for toolkit details.
 
-Analysis routes also return `playbooks`: Canonry's analyst playbooks for that
-work, the same files its built-in agent reads. Read each one before
-interpreting results. `canonry_help({ playbook: "<slug>" })` returns its full
-text, a note on using it over MCP, and every available slug. Playbooks are
-guidance, not permission.
+For a specific question, call `preferredTool` when it appears in `next`.
+Hosted catalogs are fixed. On progressive stdio, pass `load: true` with the
+intent to load the matching toolkit. Otherwise, use `canonry_load_toolkit`
+with a name from `loadToolkits`. Loading changes discovery only.
 
-Hosted connections use a fixed catalog. Help only suggests tools offered by that
-connection; it never tells a hosted agent to dynamically load a toolkit. A
-progressive local stdio connection may return `loadToolkits`: call
-`canonry_load_toolkit` with one returned name, await it, then call help again.
-Loading only changes local tool discovery, never server authority.
+Read the recommended `playbooks` before interpreting results.
+`canonry_help({ playbook: "<slug>" })` returns the full text, MCP instructions
+and available slugs. A playbook grants no permissions.
 
-The optional `canonry://agent-operations/v1` MCP resource contains this same
-guide. If the host cannot read resources or open links, continue through help.
 Do not install a plugin, local runtime, or skill merely to use connected MCP.
-An installed Codex or Claude Canonry skill contains a generated copy of this
-guide plus links to host-native references. It does not replace runtime help.
+The optional resource
+`canonry://agent-operations/v1` and the Codex and Claude skills include this
+guide. If links or resources are unavailable, continue with help.
 
 ## Vocabulary and evidence
 
 - **Mentioned** means the brand appears in answer text. **Cited** means its
   domain appears in source links. Either, both, or neither can occur; never
   compute one signal from the other.
+- Use `canonry_answer_mentions` to count answers naming a brand. Pass
+  `queryContains` to filter the query text, `queryClass` to select one class,
+  and `brand` to check an additional name. Search returns ranked examples.
+  For cited videos and their stored owners use `canonry_citation_social`.
 - `answerMentioned: null` means not checked, not false. Missing runs and empty
   populations mean no measurement, not zero visibility.
 - `citationState: not-measured` (with `cited: null`) means the adapter captures

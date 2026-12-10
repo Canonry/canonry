@@ -154,6 +154,14 @@ it('excludes future, malformed or inapplicable release highlights', () => {
   expect(availableReleaseNotes('7.118.0', { ...operator, showResourceLinks: false })).toEqual([])
 })
 
+it('shows stored mention counts to readers and keeps the example command on self-hosted dashboards', () => {
+  const reader = { ...operator, canWrite: false }
+  const hosted = availableReleaseNotes('8.0.0-rc.1', { ...reader, whatsNewOnly: true })[0]
+  expect(hosted?.version).toBe('7.148.0')
+  expect(hosted?.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.148.0', reader)[0]?.highlights[0]?.command).toContain('canonry answer-mentions')
+})
+
 it('offers live Google reports to administrators and keeps the CLI example on self-hosted dashboards', () => {
   const build = '7.147.0'
   expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)
@@ -165,7 +173,7 @@ it('offers live Google reports to administrators and keeps the CLI example on se
 
 it('tells every reader about the source mix and shows the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
-  for (const build of ['7.146.0', '8.0.0-rc.1']) {
+  for (const build of ['7.146.0', '7.147.9']) {
     const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
     expect(reader?.version).toBe('7.146.0')
     expect(reader?.highlights).toHaveLength(1)

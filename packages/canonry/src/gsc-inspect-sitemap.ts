@@ -67,7 +67,7 @@ export async function executeInspectSitemap(
     if (!sitemapUrl) throw withOutcomeReason(new Error('Cannot determine a sitemap URL for this Search Console property'), OutcomeReasonCodes.VALIDATION)
     log.info('sitemap.fetch', { runId, projectId, sitemapUrl })
 
-    const urls = await fetchAndParseSitemap(sitemapUrl)
+    const urls = await fetchAndParseSitemap(sitemapUrl, propertyId)
     log.info('sitemap.parsed', { runId, projectId, urlCount: urls.length, sitemapUrl })
 
     if (urls.length === 0) {
