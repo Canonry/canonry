@@ -124,3 +124,19 @@ test('optional edge route selects the Markdown sibling and keeps non-doc request
   assert.equal((await get('/missing')).status, 404)
   assert.ok(upstream.mock.calls.every(call => new URL(call.arguments[0].url).origin === origin))
 })
+
+test('architecture diagrams retain copyable source alongside render targets and Markdown', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { JSDOM } = await import('jsdom')
+  const document = new JSDOM(readFileSync(new URL('./dist/architecture/index.html', import.meta.url), 'utf8')).window.document
+  const markdown = readFileSync(new URL('./dist/architecture.md', import.meta.url), 'utf8')
+  const sources = [...markdown.matchAll(/```mermaid\n([\s\S]*?)```/g)].map(match => match[1])
+  assert.ok(sources.length >= 3)
+  const diagrams = [...document.querySelectorAll('figure.diagram')]
+  assert.equal(diagrams.length, sources.length)
+  for (const [i, diagram] of diagrams.entries()) {
+    assert.ok(diagram.querySelector('.diagram-view'))
+    assert.equal(diagram.querySelector('code').textContent, sources[i])
+    assert.ok(diagram.querySelector('details[open] [data-copy]'))
+  }
+})
