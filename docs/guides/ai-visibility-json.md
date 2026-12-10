@@ -28,7 +28,7 @@ Track queries a buyer would ask without your brand name. Canonry classifies each
 
 ## Run the weekly job
 
-Each command prints JSON when its output goes to a pipe or a file. `--format json` makes that explicit at a terminal too.
+Most commands print JSON when their output goes to a pipe or a file. `--format json` makes that explicit at a terminal too.
 
 ```bash
 #!/usr/bin/env bash
@@ -50,6 +50,8 @@ cnry results export "$project" --since "$today" --format json --output - |
 `--since` takes a UTC date and selects sweeps by when they were created, so the export can include an earlier sweep from the same day. The second `jq` step keeps only the records of the sweep that just ran and updates `recordCount`.
 
 `cnry run --wait` exits with status 2 (`RUN_FAILED`) when every provider call failed, for example with an invalid API key, so `set -e` stops the script. If only some providers failed, often from a rate limit, the run ends `partial` and exits 0 with the answers it got. Check `.status` in the run file before you report. To get the missing answers, run that engine again with `cnry run acme --provider <name> --wait`, which records a new sweep. A project with a published [measurement plan](../../skills/canonry/references/canonry-cli.md#target-measurement-plans) can instead add them to the same run with `cnry run fill <run-id> --wait`, within 24 hours and while the plan is unchanged.
+
+`--wait` also stops after 10 minutes: it exits 2 (`CLI_SYSTEM_ERROR`) and leaves the sweep running. By default Canonry sends each engine at most 10 requests a minute, so a basket of more than about 100 queries per engine outlasts the wait. For a basket that size, use the scheduled sweep below.
 
 You can also let the server run the sweep on its own schedule. Then the script only exports, and each record's `runId` and `runCreatedAt` tell you which sweep it came from:
 
@@ -86,7 +88,7 @@ Then run it:
 jq --slurpfile q "queries-$today.json" -f summary.jq "answers-$today.json"
 ```
 
-The citation denominator (`citationMeasured`) leaves out answers from engines with no source list. `unclassified` collects answers whose query has no single class, for example when the project has no brand name to match, and answers to queries removed since (`queryId: null`). Never fold them into `non-brand`.
+The citation denominator (`citationMeasured`) leaves out answers from engines with no source list. `cnry visibility-compare` also leaves out answers where the engine did not search the web. The export does not mark those answers, so the two cited rates can use different denominators. `unclassified` collects answers whose query has no single class, for example when the project has no brand name to match, and answers to queries removed since (`queryId: null`). Never fold them into `non-brand`.
 
 Sample output for one sweep of the [public demo](https://custom-demo.canonry.ai/projects/summit-roofing). This is fictional data, not a measurement:
 
@@ -101,9 +103,9 @@ Sample output for one sweep of the [public demo](https://custom-demo.canonry.ai/
 ]
 ```
 
-In this sweep, every branded answer names the brand. The non-brand rows show whether engines recommend you when the buyer did not ask for you.
+In this sweep, every branded answer names the brand. The non-brand rows show whether engines name or cite you when the buyer did not ask for you.
 
-For a month-over-month verdict with confidence intervals, use `cnry visibility-compare`. It reads non-brand queries by default. `cnry visibility-stats` returns the counts behind each rate. See the [CLI handbook](../../skills/canonry/references/canonry-cli.md#aggregated-visibility-stats-cnry-visibility-stats).
+For a month-over-month verdict with confidence intervals, use `cnry visibility-compare`. Its lead metric, named share of voice, reads non-brand queries. Its `mention-rate`, `cited-rate` and `cited-share-of-voice` rows pool branded and non-brand queries, so read `mention-rate-non-brand` and `cited-rate-non-brand` instead. With one sweep a week, a month holds 4 or 5 runs, and the command flags a month with fewer than 5 as `lowRunCount` because its interval is wide. `cnry visibility-stats` returns the counts behind each rate. See the [CLI handbook](../../skills/canonry/references/canonry-cli.md#aggregated-visibility-stats-cnry-visibility-stats).
 
 ## Fields in each record
 
@@ -147,7 +149,7 @@ One record from the demo, shortened to the fields above:
 
 Never count `null` as a miss. `answerMentioned: null` means the mention was not checked. `cited: null` means the engine has no source list to check, as with local models. A web-search answer that returned no sources is `false`.
 
-`answerMentioned` is the brand-name match. Canonry's sentiment check can judge that an answer is about a different company with the same name. Canonry then stores `false` for that answer, so the export and `cnry visibility-compare` agree on which answers mention you. Runs under a measurement plan are the exception. Their answers keep `true`, so the export can show more mentions than the plan's reports.
+`answerMentioned` is the brand-name match. The sentiment check, which is off by default, can judge that an answer is about a different company with the same name. Canonry then stores `false` for that answer, so the export and `cnry visibility-compare` agree on which answers mention you. The check runs in the background after Canonry stores each answer, so an export taken right after the sweep can still show `true` for an answer it has not judged yet. Runs under a measurement plan are the exception. Their answers keep `true`, so the export can show more mentions than the plan's reports.
 
 ## What it costs
 

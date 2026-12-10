@@ -39,6 +39,8 @@ cnry run acme --all-locations --wait --format json
 
 This makes one run per location and prints them as a JSON array, each with its `id` and `location`. A project with a published [measurement plan](#many-properties-or-markets-measurement-plans) sets the locations in the plan instead, and refuses `--all-locations`.
 
+`--wait` stops waiting after 10 minutes and exits 2, while the runs carry on. By default Canonry sends each engine at most 10 requests a minute, and every location repeats the basket, so a large basket over many locations can take longer. Then leave out `--wait` and list the runs later with `cnry runs acme`.
+
 A recurring schedule (`cnry schedule set`) sweeps only the project's default location (`cnry project set-default-location acme Denver`), or no location if none is set. To sweep every location each week, run the command above from cron or your agent's scheduler:
 
 ```bash
