@@ -57,7 +57,7 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
   - Test stateful loops, collectors, and coordinators across multiple ticks (initial failure → work → subsequent re-poll → unrelated sibling write → mid-flight recovery → crash/restart reconciliation).
   - Test parsers, redactors, and prompt/payload budgets against realistic repo-shaped inputs (real multi-KB diffs/payloads, normal English prose, JSON/JSONL, and over-limit log tails), not single-line synthetic strings.
   - Every security, scope, or guard refusal test must assert the exact error/refusal code and include a control case proving the same input succeeds when allowed (a test that still passes when the guard is deleted is invalid).
-- **Features ship with their docs.** A change to what a user or agent can do (CLI command, API route, MCP tool, dashboard view, integration or provider) updates its docs in the same PR: the CLI handbook, its docs.canonry.ai page, and every guide whose commands or output change. `docs/DOC_UPDATE.md` lists the files for each kind of change.
+- **Features ship with their docs.** A PR that changes what users or agents can do also updates the CLI handbook, the feature's docs.canonry.ai page and every other page whose commands or output change. `docs/DOC_UPDATE.md` lists the files.
 - **Separate builder from breaker before handoff.** Before marking a PR ready or reporting fixes complete, run an independent fresh-context adversarial review (no shared builder context) that checks: (a) existing callers of every modified shared file, (b) multi-tick and concurrent state transitions, (c) regexes and redactors against normal prose and JSON, and (d) whether each new test actually fails if its guard is broken.
 
 ## Commands
