@@ -21,10 +21,10 @@ Open [Summit Roofing](http://127.0.0.1:4188/projects/summit-roofing) and look up
 
 ## Read with curl
 
-Every guide is available as Markdown. Plain curl requests return Markdown at the same URL you open in your browser. Add `.md` to a page path to force Markdown from any client.
+Every guide has a Markdown file. Use `/index.md` for this page or replace the trailing slash on a guide with `.md`. These links work without JavaScript.
 
 ```bash
-curl -fsSL https://docs.canonry.ai/cli
+curl -fsSL https://docs.canonry.ai/cli.md
 curl -fsSL https://docs.canonry.ai/llms.txt
 ```
 

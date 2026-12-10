@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
 import hljs from 'highlight.js/lib/common'
-import { navigation } from './guides.mjs'
+import { navigation, browserPath } from './guides.mjs'
 import { references, version } from './reference.mjs'
 import { directory } from './directory.mjs'
 import { layout } from './layout.mjs'
@@ -70,7 +70,7 @@ function normalizeLinks(page) {
     const [file, anchor] = href.split('#')
     const source = posix.normalize(posix.join(dirname(page.source), file))
     const route = file.startsWith('/') ? file : sources.get(source)
-    const url = route ? origin + route : repository + source
+    const url = route ? origin + (pages.has(route) ? browserPath(route) : route) : repository + source
     return `${image}[${label}](${url}${anchor ? '#' + anchor : ''})`
   })).join('\n')
 }
@@ -88,7 +88,7 @@ for (const page of pages.values()) {
       const id = slugger.slug(title)
       token.attrSet('id', id)
       if (token.tag === 'h2') headings.push({ title, id })
-      row = { url: page.path + (token.tag === 'h1' ? '' : '#' + id), title, page: page.title, text: '' }
+      row = { url: browserPath(page.path) + (token.tag === 'h1' ? '' : '#' + id), title, page: page.title, text: '' }
       search.push(row)
     } else if (token.type === 'inline') {
       if (tokens[i - 1]?.type !== 'heading_open' && row && row.text.length < 240) row.text += ' ' + token.content.slice(0, 240)
@@ -98,16 +98,16 @@ for (const page of pages.values()) {
       }
     }
   }
-  page.description = search.find(r => r.url === page.path)?.text.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').slice(0, 155) || page.title
+  page.description = search.find(r => r.url === browserPath(page.path))?.text.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').slice(0, 155) || page.title
   const article = md.renderer.render(tokens, md.options, {})
   asset(stem + '.md', page.markdown)
-  asset(stem + '.html', layout({ page, article, headings, origin, repository, version, escape }))
+  asset(browserPath(page.path).slice(1) + 'index.html', layout({ page, article, headings, origin, repository, version, escape }))
 }
 
 const ordered = [...pages.values()].sort((a, b) => a.path.localeCompare(b.path))
 asset('llms-full.txt', ordered.map(p => p.markdown).join('\n---\n\n'))
 asset('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-  ordered.map(p => `<url><loc>${origin}${p.path}</loc></url>`).join('\n') + '\n</urlset>')
+  ordered.map(p => `<url><loc>${origin}${browserPath(p.path)}</loc></url>`).join('\n') + '\n</urlset>')
 asset('robots.txt', 'User-agent: *\nAllow: /\nSitemap: ' + origin + '/sitemap.xml\n')
 asset('search.json', JSON.stringify(search))
 for (const [name, src] of Object.entries({

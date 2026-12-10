@@ -59,4 +59,6 @@ export const sections = {
   ],
 }
 
+// GitHub Pages serves each guide from its own directory, with a sibling .md file.
+export const browserPath = path => path === '/' ? '/' : path + '/'
 export const navigation = Object.values(sections).flat()

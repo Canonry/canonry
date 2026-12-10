@@ -1,4 +1,4 @@
-import { sections, navigation } from './guides.mjs'
+import { sections, navigation, browserPath } from './guides.mjs'
 
 const shapes = {
   search: '<circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/>',
@@ -40,18 +40,18 @@ export function layout({ page, article, headings, origin, repository, version, e
     if (links.some(([href]) => href === current)) group = name
     return `<h2>${e(name)}</h2>` + links.map(([href, label]) => {
       const symbol = symbols[count++]
-      return `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${symbol ? icon(symbol) : ''}${e(label)}</a>`
+      return `<a href="${browserPath(href)}"${href === current ? ' aria-current="page"' : ''}>${symbol ? icon(symbol) : ''}${e(label)}</a>`
     }).join('')
   }).join('')
   const adjacent = (offset, label) => {
     const dest = navigation[index + offset]
-    return dest ? `<a href="${dest[0]}"><small>${label}</small>${e(dest[1])}</a>` : '<span></span>'
+    return dest ? `<a href="${browserPath(dest[0])}"><small>${label}</small>${e(dest[1])}</a>` : '<span></span>'
   }
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${e(page.title)} · Canonry Open Source Docs</title>
 <meta name="description" content="${e(page.description)}">
-<link rel="canonical" href="${origin}${path}"><link rel="alternate" type="text/markdown" href="${origin}${md}">
+<link rel="canonical" href="${origin}${browserPath(path)}"><link rel="alternate" type="text/markdown" href="${origin}${md}">
 <link rel="index" type="application/json" href="/directory.json">
 <link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body><a class="skip" href="#main">Skip to content</a>
@@ -62,7 +62,7 @@ export function layout({ page, article, headings, origin, repository, version, e
 <div class="out"><a href="https://github.com/Canonry/canonry">GitHub ${icon('arrow')}</a>
 <a href="https://canonry.ai/">Canonry.ai ${icon('arrow')}</a></div></div></header>
 <div class="shell"><nav id="nav" aria-label="Documentation"><p class="edition"><i></i>Open source <span>v${e(version)}</span></p>${nav}</nav>
-<main id="main"><div class="crumb"><span>${e(group)} <b>/</b> ${page.parent ? `<a href="${current}">${e(navigation[index][1])}</a>` : e(navigation[index][1])}</span>
+<main id="main"><div class="crumb"><span>${e(group)} <b>/</b> ${page.parent ? `<a href="${browserPath(current)}">${e(navigation[index][1])}</a>` : e(navigation[index][1])}</span>
 <button data-page="${md}">${icon('copy')}Copy page</button></div>
 <article class="${path === '/directory' ? 'directory' : 'guide'}">${path === '/' ? artwork : ''}${article}</article>
 <footer><a href="${md}">View Markdown</a><a href="${repository}${page.source}">Source on GitHub ${icon('arrow')}</a></footer>
