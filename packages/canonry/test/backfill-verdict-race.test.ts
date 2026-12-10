@@ -52,6 +52,21 @@ vi.mock('@canonry/canonry-db', async importOriginal => {
   }
 })
 
+// A test makes the backfill's next chunk writes fail with these SQLite codes,
+// before the real write runs.
+const writeFault = vi.hoisted(() => ({ codes: [] as string[] }))
+vi.mock('@canonry/canonry-api-routes', async importOriginal => {
+  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
+  return {
+    ...actual,
+    writeRescoredSnapshots: (...args: Parameters<typeof actual.writeRescoredSnapshots>) => {
+      const code = writeFault.codes.shift()
+      if (code !== undefined) throw Object.assign(new Error('database is locked'), { code })
+      return actual.writeRescoredSnapshots(...args)
+    },
+  }
+})
+
 const NOW = '2026-12-01T00:00:00.000Z'
 // Both name the brand, "Canonry"; the first means the word it shares.
 const NAMESAKE = 'A canonry is the office of a canon in a cathedral chapter.'
@@ -85,6 +100,7 @@ beforeEach(() => {
 
 afterEach(() => {
   lockWait.busyTimeoutMs = null
+  writeFault.codes = []
   midPage.answerText = null
   midPage.serverWrite = null
   midPage.onScore = null
@@ -480,6 +496,31 @@ describe('canonry backfill answer-visibility when the server holds the write loc
     } finally {
       writer?.$client.close()
     }
+  })
+
+  it.each(['SQLITE_BUSY_RECOVERY', 'SQLITE_BUSY_SNAPSHOT'])('reads, scores and writes the chunk again on %s, a lock it waited on', async (code) => {
+    storeAnswers('r', [{ id: 'simple', answerText: BRAND }])
+    storeAnswers('advanced', [{ id: 'portfolio', answerText: PROPERTY, executionId: 'exec-builders' }])
+    writeFault.codes = [code]
+    let scorings = 0
+    midPage.onScore = (answerText) => { if (answerText === BRAND) scorings++ }
+
+    const output = await backfill(backfillAnswerVisibilityCommand)
+    expect([scorings, writeFault.codes]).toEqual([2, []])
+    expect([stored('simple'), stored('portfolio')]).toEqual([mentioned, mentioned])
+    expect(output).toMatchObject({ examined: 2, updated: 2, mentioned: 2 })
+  })
+
+  it('stops at once on SQLITE_LOCKED, though its message reads the same', async () => {
+    storeAnswers('r', [{ id: 'simple', answerText: BRAND }])
+    writeFault.codes = ['SQLITE_LOCKED']
+    let scorings = 0
+    midPage.onScore = () => { scorings++ }
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+
+    await expect(backfillAnswerVisibilityCommand({ project: 'canonry', format: 'json' })).rejects.toMatchObject({ code: 'SQLITE_LOCKED', message: 'database is locked' })
+    expect(scorings).toBe(1)
+    expect(stored('simple')).toEqual(notMentioned)
   })
 
   it('stops at once, with the error itself, when a write fails for another reason', async () => {

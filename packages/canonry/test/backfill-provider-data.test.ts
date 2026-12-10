@@ -660,6 +660,16 @@ describe('backfill answer-visibility provider reparsing', () => {
       expect(answers()).toEqual([...kept, { answerText: BRAND, answerMentioned: true }])
     })
 
+    it('leaves an answer whose payload text has surrounding whitespace as stored', async () => {
+      // The trim only asks whether the payload has text; the text is kept whole.
+      const spaced = `\n${BRAND}\n`
+      storeAnswer('simple', 'spaced', spaced, true, envelope(responseBody(spaced)))
+
+      expect(await backfill(true)).toMatchObject({ examined: 1, updated: 0, wouldUpdate: 0, mentioned: 1, reparsed: 1 })
+      expect(await backfill()).toMatchObject({ examined: 1, updated: 0, mentioned: 1, reparsed: 1 })
+      expect(stored('spaced')).toEqual({ answerText: spaced, answerMentioned: true })
+    })
+
     it('keeps its stored sources and competitors when the payload reparses to no text, on Simple and Advanced runs', async () => {
       // Stored with the sources, search and competitors read from the answer
       // when it was recorded; today's parser reads none of it from the body.
