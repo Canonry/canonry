@@ -212,6 +212,7 @@ const expectedToolNames = [
   'canonry_gbp_local_post_attempt',
   'canonry_gbp_local_posts',
   'canonry_gbp_local_post',
+  'canonry_gbp_review_reply_attempt',
   'canonry_gbp_reviews_live',
   'canonry_gbp_accounts',
   'canonry_gbp_locations',
@@ -924,7 +925,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(261)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(262)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -999,7 +1000,7 @@ describe('MCP tool registry', () => {
     expect(counts.get('setup')).toBe(81)
     expect(counts.get('gsc')).toBe(16)
     expect(counts.get('ga')).toBe(17)
-    expect(counts.get('gbp')).toBe(18)
+    expect(counts.get('gbp')).toBe(19)
     expect(counts.get('ads')).toBe(26)
     expect(counts.get('google-ads')).toBe(6)
     expect(counts.get('gtm')).toBe(7)

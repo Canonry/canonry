@@ -51,6 +51,11 @@ const hostedFeedback = {
 }
 
 it('shows each note only to readers who can act on it', () => {
+  const reply = { version: '7.148.0', highlights: [expect.objectContaining({ command: expect.stringContaining('gbp reviews reply') })] }
+  expect(availableReleaseNotes('7.148.0', operator)[0]).toEqual(reply)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.148.0', reader).some(note => note.version === '7.148.0')).toBe(false)
+  }
   const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
   expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {

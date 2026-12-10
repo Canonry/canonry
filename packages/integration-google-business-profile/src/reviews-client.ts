@@ -1,4 +1,8 @@
-import { GBP_LEGACY_V4_BASE, GBP_MAX_PAGES, GBP_REVIEWS_PAGE_SIZE } from './constants.js'
+import {
+  gbpReviewNameSchema, gbpReplyCommentSchema, gbpReviewReplyReceiptSchema, gbpReviewReplyRequestSchema,
+  type GbpReviewReplyReceipt,
+} from '@canonry/canonry-contracts'
+import { GBP_LEGACY_V4_BASE, GBP_MAX_PAGES, GBP_REVIEWS_PAGE_SIZE, GBP_REQUEST_TIMEOUT_MS } from './constants.js'
 import { gbpFetchGet } from './http.js'
 import { GbpApiError } from './types.js'
 import type { GbpFetchOptions } from './types.js'
@@ -38,7 +42,7 @@ export interface GbpReviewRow {
   comment: string | null
   reviewerName: string | null
   createTime: string | null
-  /** Last edit by the reviewer. Normalized to millisecond ISO-8601 UTC. */
+  /** Last edit by the reviewer. Stored sync normalizes to milliseconds; live reads retain Google precision. */
   updateTime: string
   replyComment: string | null
   replyUpdateTime: string | null
@@ -98,6 +102,50 @@ function toRow(review: V4Review): GbpReviewRow | null {
   }
 }
 
+// A malformed reply must never be flattened into evidence that a review is unanswered.
+function liveRow(raw: V4Review): GbpReviewRow {
+  const row = toRow(raw)
+  const revision = gbpReviewReplyRequestSchema.shape.expectedUpdateTime.safeParse(raw.updateTime)
+  if (!row || !gbpReviewNameSchema.safeParse(row.reviewName).success || !revision.success ||
+      (raw.reviewReply !== undefined && (!row.replyComment || !row.replyUpdateTime))) {
+    throw new Error('Incomplete review or reply evidence')
+  }
+  // Preserve exact text and sub-millisecond edit identity for approval and PUT preflight.
+  return { ...row, updateTime: revision.data, comment: raw.comment ?? null }
+}
+
+export async function getReview(token: string, reviewName: string): Promise<GbpReviewRow> {
+  gbpReviewNameSchema.parse(reviewName)
+  const row = liveRow(await gbpFetchGet<V4Review>(`${GBP_LEGACY_V4_BASE}/${reviewName}`, token))
+  if (row.reviewName !== reviewName) throw new Error('Wrong Google review identity')
+  return row
+}
+
+/** Google PUT is an upsert. The caller owns fresh preflight and the durable send-once claim. */
+export async function replyToReview(
+  token: string,
+  request: Pick<GbpReviewReplyReceipt, 'attemptId' | 'reviewName' | 'comment'>,
+): Promise<GbpReviewReplyReceipt> {
+  const reviewName = gbpReviewNameSchema.parse(request.reviewName)
+  const comment = gbpReplyCommentSchema.parse(request.comment)
+  const response = await fetch(`${GBP_LEGACY_V4_BASE}/${reviewName}/reply`, {
+    method: 'PUT',
+    redirect: 'error',
+    signal: AbortSignal.timeout(GBP_REQUEST_TIMEOUT_MS),
+    headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({ comment }),
+  })
+  if (!response.ok) throw new GbpApiError('Google reply failed', response.status, null, null)
+  const reply = await response.json() as { comment?: unknown; updateTime?: unknown; reviewReplyState?: unknown }
+  if (reply.reviewReplyState === 'REJECTED') throw new GbpApiError('Google rejected the reply', 422, null, null)
+  if (reply.comment !== comment || (reply.reviewReplyState !== undefined &&
+      reply.reviewReplyState !== 'PENDING' && reply.reviewReplyState !== 'APPROVED'))
+    throw new Error('Unconfirmed Google reply')
+  return gbpReviewReplyReceiptSchema.parse({
+    attemptId: request.attemptId, reviewName, status: 'accepted', comment, updateTime: reply.updateTime,
+  })
+}
+
 function isNewestFirst(rows: GbpReviewRow[]): boolean {
   for (let i = 1; i < rows.length; i++) {
     if (rows[i]!.updateTime > rows[i - 1]!.updateTime) return false
@@ -135,14 +183,22 @@ export async function listReviews(
     // Documented default, set explicitly because early stop depends on it.
     url.searchParams.set('orderBy', 'updateTime desc')
     if (pageToken) url.searchParams.set('pageToken', pageToken)
-    const res = await gbpFetchGet<ListReviewsResponse>(url.toString(), accessToken, opts)
+    const raw = await gbpFetchGet<unknown>(url.toString(), accessToken, opts)
+    if (opts.strict) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid review list')
+      const { reviews: pageReviews, totalReviewCount: count, nextPageToken: next } = raw as Record<string, unknown>
+      if ((!Array.isArray(pageReviews) && !(pageReviews === undefined && count === 0)) ||
+          (count !== undefined && (!Number.isSafeInteger(count) || Number(count) < 0)) ||
+          (next !== undefined && typeof next !== 'string'))
+        throw new Error('Invalid review list')
+    }
+    const res = raw as ListReviewsResponse
     if (page === 0) {
       averageRating = typeof res.averageRating === 'number' ? res.averageRating : null
       totalReviewCount = typeof res.totalReviewCount === 'number' ? res.totalReviewCount : null
     }
-    if (opts.strict && res.reviews !== undefined && !Array.isArray(res.reviews)) throw new Error('Invalid review list')
-    const mapped = (res.reviews ?? []).map(toRow)
-    if (opts.strict && mapped.some(row => row === null || !row.reviewName.startsWith(`${accountName}/${locationName}/reviews/`) || !/^[\w-]{1,200}$/u.test(row.reviewName.split('/').at(-1) ?? ''))) throw new Error('Incomplete or wrong-location review response')
+    const mapped = (res.reviews ?? []).map(opts.strict ? liveRow : toRow)
+    if (opts.strict && mapped.some(row => row === null || !row.reviewName.startsWith(`${accountName}/${locationName}/reviews/`))) throw new Error('Incomplete or wrong-location review response')
     const rows = mapped.filter((row): row is GbpReviewRow => row !== null)
     reviews.push(...rows)
     pageToken = res.nextPageToken

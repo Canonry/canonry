@@ -303,6 +303,9 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/gbp/local-post': 'included',
   'GET /api/v1/projects/{name}/gbp/local-post-attempt': 'included',
   'GET /api/v1/projects/{name}/gbp/reviews/live': 'included',
+  'GET /api/v1/projects/{name}/gbp/reviews/attempt': 'included',
+  // Public replies require a separately authorized attempt. MCP and Aero can inspect the review only.
+  'POST /api/v1/projects/{name}/gbp/reviews/reply': 'deferred',
   // Publishing is reserved for the durable, separately Discord-approved agency outbox.
   'POST /api/v1/projects/{name}/gbp/local-posts': 'deferred',
   'GET /api/v1/projects/{name}/gbp/locations': 'included',

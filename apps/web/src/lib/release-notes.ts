@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.148.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Reply to Google reviews',
+      text: 'Check an unanswered Business Profile review and send the approved reply from the CLI.',
+      command: 'canonry gbp reviews reply <project> --request <file> --format json',
+    }] : [],
+  },
+  {
     version: '7.147.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
       title: 'Google AI and platform performance',

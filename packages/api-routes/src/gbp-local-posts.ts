@@ -5,6 +5,16 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { auditLog, gbpLocations } from '@canonry/canonry-db'
 import {
   AppError,
+  conflict,
+  unknownOutcome,
+  GBP_REVIEWS_WRITE_SCOPE,
+  gbpReviewReplyRequestSchema,
+  gbpReviewReplyLookupSchema,
+  gbpReviewReplyAttemptSchema,
+  type GbpReviewReplyLookup,
+  type GbpReviewReplyAttempt,
+  gbpReviewReplyReceiptSchema,
+  type GbpReviewReplyReceipt,
   forbidden,
   validationError,
   providerError,
@@ -23,12 +33,15 @@ import {
   getLocalPost,
   listLocalPosts,
   listReviews,
+  getReview,
+  replyToReview,
   GbpApiError,
   GbpLocalPostResponseError,
 } from '@canonry/canonry-integration-google-business-profile'
 import { GoogleAuthError } from '@canonry/canonry-integration-google'
 import {
   requireScope,
+  assertProjectScope,
   requireAdminSession,
   requirePaidReadScope,
 } from './auth.js'
@@ -37,6 +50,7 @@ import { claimAuditLog, resolveProject } from './helpers.js'
 
 export interface GbpLocalPostsOptions {
   token(domain: string): Promise<string>
+  captureReviewGrant(domain: string): (token: string) => boolean
 }
 const digest = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -198,10 +212,7 @@ export async function gbpLocalPostsRoutes(
         profileUrl,
         complete: true as const,
         checkedAt: new Date().toISOString(),
-        reviews: listing.reviews.map(
-          ({ replyComment: _reply, replyUpdateTime: _time, ...review }) =>
-            review,
-        ),
+        reviews: listing.reviews,
       }
     } catch {
       throw providerError(
@@ -209,6 +220,144 @@ export async function gbpLocalPostsRoutes(
       )
     }
   })
+  const replyKey = (projectId: string, attemptId: string) => `gbp-reply:${digest([projectId, attemptId])}`
+  const saved = (id: string) => app.db.select().from(auditLog).where(eq(auditLog.id, id)).get()
+  function savedReply(projectId: string, lookup: GbpReviewReplyLookup, requestDigest?: string): GbpReviewReplyAttempt | null {
+    const key = replyKey(projectId, lookup.attemptId)
+    const claim = saved(key)
+    if (!claim?.diff || claim.projectId !== projectId || claim.entityId !== lookup.attemptId ||
+        claim.action !== 'gbp.review-reply-claimed') return null
+    const binding = JSON.parse(claim.diff) as { requestDigest?: unknown; lookupDigest?: unknown } | null
+    if (binding?.lookupDigest !== digest([lookup.reviewName, lookup.commentDigest]) ||
+        (requestDigest !== undefined && requestDigest !== binding.requestDigest)) return null
+    const result = saved(key + ':result')
+    if (result?.projectId === projectId && result.entityId === lookup.attemptId && result.diff) {
+      const outcome = JSON.parse(result.diff) as { status?: unknown; updateTime?: unknown }
+      const parsed = gbpReviewReplyAttemptSchema.safeParse({
+        ...lookup, status: outcome.status, updateTime: outcome.updateTime ?? null,
+      })
+      if (parsed.success && result.action === 'gbp.review-reply-' + parsed.data.status) return parsed.data
+    }
+    return { ...lookup, status: 'uncertain', updateTime: null }
+  }
+  app.get<{ Params: { name: string }; Querystring: unknown }>(
+    '/projects/:name/gbp/reviews/attempt',
+    async request => {
+      requireAdminSession(request)
+      requireScope(request, GBP_LIVE_READ_SCOPE)
+      const project = resolveProject(app.db, request.params.name)
+      assertProjectScope(request, project.id)
+      const lookup = gbpReviewReplyLookupSchema.safeParse(request.query)
+      const result = lookup.success && savedReply(project.id, lookup.data)
+      if (!result) throw validationError('No matching Google reply attempt. Check the review and do not resend.', {
+        reason: 'gbp-reply-attempt-missing',
+      })
+      return result
+    },
+  )
+  app.post<{ Params: { name: string }; Body: unknown }>(
+    '/projects/:name/gbp/reviews/reply',
+    { config: { writeScope: GBP_REVIEWS_WRITE_SCOPE } },
+    async (request): Promise<GbpReviewReplyReceipt> => {
+      requireAdminSession(request)
+      requireScope(request, GBP_REVIEWS_WRITE_SCOPE)
+      requirePaidReadScope(request, [GBP_REVIEWS_WRITE_SCOPE], 'A Google review reply grant is required.')
+      const project = resolveProject(app.db, request.params.name)
+      assertProjectScope(request, project.id)
+      const parsed = gbpReviewReplyRequestSchema.safeParse(request.body)
+      if (!parsed.success)
+        throw validationError('Provide the exact live review, a plain-text reply and an attempt UUID.')
+      const body = parsed.data
+      const { accountName, locationName, reviewName, attemptId, comment } = body
+      selected(project.id, accountName, locationName)
+      const key = replyKey(project.id, attemptId)
+      const commentDigest = createHash('sha256').update(comment).digest('hex')
+      const lookupDigest = digest([reviewName, commentDigest])
+      // The same Google location can be shared across projects and managing accounts.
+      const reviewKey = `gbp-review:${digest([locationName, reviewName.split('/').at(-1)])}`
+      const requestDigest = digest(body)
+      const audit = { projectId: project.id, actor: 'api', entityType: 'gbp-review-reply', entityId: attemptId }
+      const uncertain = () => unknownOutcome('Google reply is unconfirmed. Check the Business Profile and do not resend.', {
+        reason: 'gbp-reply-uncertain',
+      })
+      const rejected = () => providerError('Google refused the reply. Check access and reply manually in the Business Profile.', {
+        reason: 'gbp-reply-rejected',
+      })
+      const replay = () => {
+        const result = savedReply(project.id, { attemptId, reviewName, commentDigest }, requestDigest)
+        if (!result)
+          throw conflict('This attempt was used for a different request. Check the original reply.', {
+            reason: 'gbp-reply-attempt-conflict',
+          })
+        if (result.status === 'rejected') throw rejected()
+        if (result.status !== 'accepted' || !result.updateTime) throw uncertain()
+        return gbpReviewReplyReceiptSchema.parse({
+          status: result.status, updateTime: result.updateTime, comment, reviewName, attemptId,
+        })
+      }
+      if (saved(key)) return replay()
+      let token: string
+      let review
+      let grantIsCurrent: (token: string) => boolean
+      try {
+        grantIsCurrent = options.captureReviewGrant(project.canonicalDomain)
+        token = await options.token(project.canonicalDomain)
+        review = await getReview(token, reviewName)
+      } catch {
+        throw providerError('Could not verify this Google review. Refresh live reviews before replying.', {
+          reason: 'gbp-reply-preflight',
+        })
+      }
+      if (review.replyComment !== null || review.replyUpdateTime !== null ||
+          review.updateTime !== body.expectedUpdateTime || review.starRating !== body.expectedStarRating ||
+          review.comment !== body.expectedComment)
+        throw conflict('The review changed or was answered. Refresh live reviews before replying.', {
+          reason: 'gbp-review-stale',
+        })
+
+      // Bind attempt and target together. A competing UUID cannot race the same
+      // review even when its GET also finished before the first provider PUT.
+      const claimed = app.db.transaction(tx => {
+        const current = resolveProject(app.db, request.params.name)
+        if (current.id !== project.id || current.canonicalDomain !== project.canonicalDomain)
+          throw forbidden('GBP project changed during preflight. Refresh the review.')
+        selected(project.id, accountName, locationName)
+        if (!grantIsCurrent(token)) throw forbidden('Google authorization changed. Refresh the review before replying.')
+        if (!claimAuditLog(tx, key, { ...audit, action: 'gbp.review-reply-claimed', diff: { requestDigest, lookupDigest } }))
+          return false
+        if (!claimAuditLog(tx, reviewKey, { ...audit, action: 'gbp.review-reserved' }))
+          throw conflict('A reply was already attempted for this review. Check Google before taking further action.', {
+            reason: 'gbp-review-claimed',
+          })
+        return true
+      }, { behavior: 'immediate' })
+      if (!claimed) return replay()
+      // No retries, including after a crash or an unreadable success response.
+      // Retain the binding and timestamp without copying review text into audit history.
+      const settle = (diff: Pick<GbpReviewReplyReceipt, 'status' | 'updateTime'> | { status: 'rejected' }) => {
+        try {
+          if (claimAuditLog(app.db, key + ':result', {
+            ...audit, action: 'gbp.review-reply-' + diff.status, diff,
+          })) return
+        } catch {
+          // The provider call might have succeeded even if its receipt could not be saved.
+        }
+        throw uncertain()
+      }
+      let receipt: GbpReviewReplyReceipt
+      try {
+        receipt = await replyToReview(token, body)
+      } catch (error) {
+        if (error instanceof GbpApiError && [400, 401, 403, 404, 422].includes(error.status)) {
+          settle({ status: 'rejected' })
+          throw rejected()
+        }
+        throw uncertain()
+      }
+      settle({ status: receipt.status, updateTime: receipt.updateTime })
+      return receipt
+    },
+  )
   app.get<{
     Params: { name: string }
     Querystring: { attemptId?: string; packageId?: string }

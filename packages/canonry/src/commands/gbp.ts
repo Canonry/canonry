@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { describeError, validationError, gbpLocalPostCreateSchema, shellQuote } from '@canonry/canonry-contracts'
+import { describeError, validationError, gbpLocalPostCreateSchema, gbpReviewReplyRequestSchema, gbpReviewReplyLookupSchema, shellQuote } from '@canonry/canonry-contracts'
 import type { GbpAccountListResponse, GbpLocationListResponse, GbpSummaryDto } from '@canonry/canonry-contracts'
 import { formatGbpMetricLabel, formatPercent } from '@canonry/canonry-contracts'
 import type { GbpLocationDto } from '@canonry/canonry-contracts'
@@ -450,6 +450,26 @@ export async function gbpSummary(
     + (pc.permanentlyClosed || pc.temporarilyClosed
       ? `; closed: ${pc.permanentlyClosed} permanently, ${pc.temporarilyClosed} temporarily`
       : ''))
+}
+
+export async function gbpReviewAttempt(project: string, input: unknown): Promise<void> {
+  const query = gbpReviewReplyLookupSchema.safeParse(input)
+  if (!query.success) throw validationError('Supply the exact --attempt UUID, --review resource and --digest SHA-256.')
+  printJson(await getClient().getGbpReviewReplyAttempt(project, query.data))
+}
+
+/** Review text can contain private details. Never echo file contents or parser errors. */
+export async function gbpReviewReply(project: string, file: string): Promise<void> {
+  let raw: Buffer
+  try { raw = readFileSync(file) }
+  catch { throw validationError('Could not read the GBP reply request file.') }
+  if (raw.length > 64 * 1024) throw validationError('GBP reply request exceeds 64 KiB.')
+  let request: unknown
+  try { request = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)) }
+  catch { throw validationError('The GBP reply request must be valid UTF-8 JSON.') }
+  const parsed = gbpReviewReplyRequestSchema.safeParse(request)
+  if (!parsed.success) throw validationError('Supply the exact live review, approved reply and attempt ID.')
+  printJson(await getClient().replyToGbpReview(project, parsed.data))
 }
 
 /** Low-level transport for the separately approved outbox; never invents approval. */
