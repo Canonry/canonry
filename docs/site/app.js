@@ -138,8 +138,10 @@ if (diagrams.length) {
         const { svg } = await mermaid.render('diagram-' + i, diagram.querySelector('code').textContent, view)
         view.innerHTML = svg
         const graphic = view.querySelector('svg')
-        graphic.style.minWidth = graphic.viewBox.baseVal.width + 'px'
-        graphic.style.maxWidth = 'none'
+        if (graphic.getAttribute('aria-roledescription') === 'er') {
+          graphic.style.minWidth = graphic.viewBox.baseVal.width + 'px'
+          graphic.style.maxWidth = 'none'
+        }
         diagram.querySelector('details').open = false
       } catch {
         view.replaceChildren()

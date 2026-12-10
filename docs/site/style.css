@@ -131,6 +131,6 @@ input{flex:1;outline:none;min-width:0}
 .diagram-view{overflow-x:auto;text-align:center}
 .diagram-view:empty{display:none}
 .diagram-view:focus-visible,.diagram summary:focus-visible{outline:2px solid var(--green);outline-offset:2px}
-.diagram-view svg{display:block;min-width:100%;height:auto}
+.diagram-view svg{display:block;width:100%;max-width:100%;height:auto;margin:auto}
 .diagram summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:8px}
 .diagram .code{margin-bottom:0}
