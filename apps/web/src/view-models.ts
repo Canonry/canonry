@@ -90,6 +90,7 @@ export interface PortfolioProjectVm {
   providerCoverage?: string
   lastRun: RunListItemVm
   competitorPressureLabel: string
+  competitorCount?: number
 }
 
 export interface PortfolioOverviewVm {

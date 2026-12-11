@@ -6,6 +6,7 @@ import type { AgentConversation, AgentConversationList, AgentConversationDelete,
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
 import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, RunKinds } from '@canonry/canonry-contracts'
 import type { InstalledBuild } from './lib/installed-update.js'
+import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
 import type { ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import {
@@ -17,6 +18,7 @@ import {
   putApiV1ProjectsByName,
   deleteApiV1ProjectsByName,
   getApiV1ProjectsByNameOverview,
+  getApiV1ProjectsByNameOverviewSummary,
   getApiV1ProjectsByNameQueries,
   putApiV1ProjectsByNameQueries,
   postApiV1ProjectsByNameQueries,
@@ -385,6 +387,11 @@ export function shouldShowDashboardAgentBar(): boolean {
 export function isAeroOpenToViewers(): boolean {
   if (typeof window === 'undefined') return false
   return window.__CANONRY_CONFIG__?.agent?.allowViewers === true
+}
+
+/** The app shell and the bar host must agree on who may use Aero. */
+export function aeroAllowedFor({ isAdmin, account }: { isAdmin: boolean; account: { role: 'admin' | 'viewer' } | null }): boolean {
+  return isAdmin || (account?.role === 'viewer' && isAeroOpenToViewers())
 }
 
 /**
@@ -861,6 +868,12 @@ export function fetchProjectOverview(
       path: { name },
       query: { location: opts?.location, since: opts?.since } as never,
     }),
+  )
+}
+
+export function fetchProjectOverviewSummary(name: string): Promise<ProjectOverviewSummaryDto> {
+  return invokeWeb<ProjectOverviewSummaryDto>(() =>
+    getApiV1ProjectsByNameOverviewSummary({ client: heyClient, path: { name } }),
   )
 }
 

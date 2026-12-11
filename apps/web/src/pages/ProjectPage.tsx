@@ -26,38 +26,29 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { WriteButton } from '../components/shared/AccessControls.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
-import { MentionShare } from '../components/project/MentionShare.js'
 import {
-  CompetitorLandscape,
-  type CompetitorLandscapeRow,
-  type CompetitorLandscapeWindow,
-} from '../components/project/CompetitorLandscape.js'
+  VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, MentionShare, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, QueryEvidenceSummary, CitationVisibilitySection, TopicVisibilitySection, PastSweeps,
+  AdvancedMeasurementSection,
+  GscSection, BingSection,
+  SeoDataSection,
+  JourneysSection,
+  GoogleAdsPerformanceSection, ConversionIntegrityWorkspace,
+  GbpSection,
+  QueriesSection,
+  EmbedQueriesSection,
+  ActivitySection,
+  ServerTrafficSection,
+  BacklinksSection,
+  SiteHealthSection,
+  ProjectHistorySection,
+  ProjectSettingsSection, ProjectEngineSettingsSection, SiteHealthScanSettingsSection, ScheduleSection, NotificationsSection,
+} from '../router/sections.js'
+import type { CompetitorLandscapeRow, CompetitorLandscapeWindow } from '../components/project/CompetitorLandscape.js'
 import { ProviderBadge } from '../components/shared/ProviderBadge.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
-import { SentimentScopeProvider } from '../components/project/SentimentSection.js'
 import { sentimentSelectionFromVisibility, sentimentSelectionForSimpleEvidence } from '../queries/sentiment.js'
-import { EvidenceTable, QueryEvidenceSummary } from '../components/project/EvidenceTable.js'
-import { BingSection } from '../components/project/BingSection.js'
-import { ActivitySection } from '../components/project/ActivitySection.js'
-import { ServerTrafficSection } from '../components/project/ServerTrafficSection.js'
-import { GscSection } from '../components/project/GscSection.js'
-import { GbpSection } from '../components/project/GbpSection.js'
-import { BacklinksSection } from '../components/project/BacklinksSection.js'
-import { SeoDataSection } from '../components/project/SeoDataSection.js'
-import { JourneysSection } from '../components/project/JourneysSection.js'
-import { CitationVisibilitySection } from '../components/project/CitationVisibilitySection.js'
-import { TopicVisibilitySection } from '../components/project/TopicVisibilitySection.js'
-import { PastSweeps } from '../components/project/PastSweeps.js'
-import { useVisibilityReportFirstPage, VisibilityOverview, VisibilityTrendSection } from '../components/project/VisibilityTrendSection.js'
+import { useVisibilityReportFirstPage } from '../queries/use-visibility-report-first-page.js'
 import { VisibilityScopePicker } from '../components/project/VisibilityScopePicker.js'
-import { QueriesSection } from '../components/project/DiscoverySection.js'
-import { EmbedQueriesSection } from '../components/project/EmbedQueriesSection.js'
-import { SiteHealthSection } from '../components/project/SiteHealthSection.js'
-import { ProjectHistorySection } from '../components/project/ProjectHistorySection.js'
-import { ConversionIntegrityWorkspace } from '../components/project/ConversionIntegrityWorkspace.js'
-import { GoogleAdsPerformanceSection } from '../components/project/GoogleAdsPerformanceSection.js'
-import { AdvancedMeasurementSection } from '../components/project/advanced-measurement/AdvancedMeasurementSection.js'
-import { AdvancedMeasurementLanding } from '../components/project/advanced-measurement/AdvancedMeasurementLanding.js'
 import {
   advancedMeasurementSetupActionLabel,
   advancedProjectTagDetail,
@@ -74,13 +65,9 @@ import { CITATION_NOT_MEASURED } from '../lib/citation-not-measured-copy.js'
 import type { QueryClassLookup } from '../lib/answer-movement.js'
 import { addToast } from '../lib/toast-store.js'
 import { asyncHandler } from '../lib/async-handler.js'
-import { ProjectSettingsSection } from '../components/project/ProjectSettingsSection.js'
-import { ProjectEngineSettingsSection, SiteHealthScanSettingsSection } from '../components/project/ProjectEngineSettingsSection.js'
 import { ManagedSweepStatus, managedSweepDate } from '../components/project/ManagedSweepStatus.js'
 import { RunAdmissionNoticeView, RunPreviewSummary, useRunAdmission, useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
-import { ScheduleSection } from '../components/project/ScheduleSection.js'
-import { NotificationsSection } from '../components/project/NotificationsSection.js'
 import {
   fetchTimeline,
   deleteProject as apiDeleteProject,

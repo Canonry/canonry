@@ -1,6 +1,7 @@
 import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { createContext, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { lazyRouteComponent } from '@tanstack/react-router'
 import { ChevronDown } from 'lucide-react'
 import type { SentimentEvidenceItem, SentimentJobSummary, SentimentOutcome, SentimentSettings, SentimentSummary, SentimentSelection, SentimentBackfillPreview, SentimentBackfillSelection, SentimentOverview, SentimentHeadline, SentimentAssessmentSummary, SentimentEvidenceSelection } from '@canonry/canonry-contracts'
 import { describeError, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
@@ -11,9 +12,10 @@ import { ToneBadge } from '../shared/ToneBadge.js'
 import { WriteButton } from '../shared/AccessControls.js'
 import { formatTimestamp } from '../../lib/format-helpers.js'
 import { fetchSentimentEvidence, fetchSentimentJob, fetchSentimentSettings, isEmbed, previewSentimentBackfill, submitSentimentBackfill, updateSentimentSettings } from '../../api.js'
-import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { sentimentQueryKey, useSentiment } from '../../queries/sentiment.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+
+const AnswerMarkdown = lazyRouteComponent(() => import('../shared/AnswerMarkdown.js'), 'AnswerMarkdown')
 
 type QueryClass = 'branded' | 'non-brand'
 type QueryClassView = QueryClass | 'all' | 'unclassified' | 'unknown'
@@ -578,7 +580,14 @@ function SentimentEvidenceContent({ item }: { item: SentimentEvidenceItem }) {
     {item.reason && <p>{item.reason}</p>}
     <section><h3 className="mb-2 text-heading">Conclusion evidence</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-strong pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No valid conclusion evidence is available.</p>}</section>
     <section><h3 className="mb-2 text-heading">Complaint evidence</h3>{item.complaint?.length ? item.complaint.map(span => <blockquote className="mb-2 border-l border-strong pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No complaint was identified.</p>}</section>
-    <details><summary className="cursor-pointer">Original answer from {engine}</summary><div className="mt-2 break-words text-primary"><AnswerMarkdown headingLevel={4}>{item.sourceText}</AnswerMarkdown></div></details>
+    <details>
+      <summary className="cursor-pointer">Original answer from {engine}</summary>
+      <div className="mt-2 break-words text-primary">
+        <Suspense fallback={<span role="status">Loading answer…</span>}>
+          <AnswerMarkdown headingLevel={4}>{item.sourceText}</AnswerMarkdown>
+        </Suspense>
+      </div>
+    </details>
     <details><summary className="cursor-pointer">Assessment provenance</summary><dl className="mt-3 space-y-2 break-all"><dt>Query</dt><dd>{item.context.queryText}</dd><dt>Subject</dt><dd>{item.subject.displayName} ({item.subject.id})</dd><dt>Run</dt><dd>{item.runId}</dd><dt>Revision</dt><dd>{item.context.revision ?? 'Unavailable'}</dd><dt>Evaluator</dt><dd>{item.returnedModel ?? 'Unavailable'}</dd><dt>Evaluation definition</dt><dd>{item.evaluationDefinitionId}</dd><dt>Source snapshot</dt><dd>{item.sourceSnapshotId}</dd><dt>Source hash</dt><dd>{item.sourceTextHash}</dd>{item.context.usageEdges.map((edge, index) => <div key={index}><dt>Assignment</dt><dd>Target {edge.targetId}; Property {edge.propertyId ?? 'None'}; market {edge.marketId ?? 'None'}; {edge.queryClass}</dd></div>)}</dl></details>
   </article>
 }

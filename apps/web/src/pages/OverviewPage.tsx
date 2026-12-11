@@ -21,7 +21,9 @@ function OverviewProjectCard({
   project,
   sentimentColumn,
   competitorsSet,
+  pending,
 }: {
+  pending: boolean
   project: PortfolioProjectVm
   /** The list reserves the Sentiment column for every row when any row shows it, so Mentioned and Competitor pressure line up across rows. */
   sentimentColumn: boolean
@@ -52,36 +54,45 @@ function OverviewProjectCard({
           <p className="mt-1">{population.mentionCoverage.rate === null ? 'Not measured' : formatPercent(population.mentionCoverage.rate, RatioUnits.fraction)}<span className="sr-only"> · {population.queryClass} queries</span>{population.mentionCoverage.numerator !== null && population.mentionCoverage.denominator !== null ? ` · ${population.mentionCoverage.numerator} of ${population.mentionCoverage.denominator} answers` : ''}</p>
         </details>)}
       </div>
-      <div className="project-row-stat">
-        <div className="metric-inline-block">
-          <p className="metric-inline-label">Mentioned · non-brand</p>
-          <p className={`metric-inline-value${project.providerCoverage ? ' text-caution-400' : ''}`}>{coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}<span className="sr-only"> · non-brand queries</span></p>
-          <p
-            className={`metric-inline-caption${project.providerCoverage ? ' text-caution' : ''}`}
-            title={caption}
-          >
-            {project.providerCoverage && <span className="sr-only">Partial check: </span>}{caption}
-          </p>
+      {pending ? Array.from({ length: sentimentColumn ? 3 : 2 }, (_, index) => (
+        <div key={index} className="project-row-stat" aria-busy="true">
+          <div className="metric-inline-block">
+            <div className="skeleton-text-sm w-24" />
+            <div className="skeleton-text w-16" />
+          </div>
         </div>
-      </div>
-      <div className="project-row-stat">
-        <div className="metric-inline-block">
-          <p className="metric-inline-label">Competitor pressure</p>
-          {/* A state, not a figure: the smaller label preset keeps it on one
-              line in the 9rem column. */}
-          {project.hasMeasurement !== false && competitorsSet === false
-            ? <p className="metric-inline-value text-label-14 text-secondary">No competitors set</p>
-            : <p className="metric-inline-value">{project.hasMeasurement === false ? 'Not measured' : project.competitorPressureLabel}</p>}
-          {/* Empty caption slot, always rendered (not conditionally omitted) so
-              this cell keeps the same three-row template as the "Mentioned"
-              cell above — that's what keeps the two VALUES on a shared
-              baseline when `.project-row` centers each stat cell. */}
-          <p className="metric-inline-caption" aria-hidden="true"></p>
+      )) : <>
+        <div className="project-row-stat">
+          <div className="metric-inline-block">
+            <p className="metric-inline-label">Mentioned · non-brand</p>
+            <p className={`metric-inline-value${project.providerCoverage ? ' text-caution-400' : ''}`}>{coverage?.rate == null ? 'Not measured' : formatPercent(coverage.rate, RatioUnits.fraction)}<span className="sr-only"> · non-brand queries</span></p>
+            <p
+              className={`metric-inline-caption${project.providerCoverage ? ' text-caution' : ''}`}
+              title={caption}
+            >
+              {project.providerCoverage && <span className="sr-only">Partial check: </span>}{caption}
+            </p>
+          </div>
         </div>
-      </div>
-      {showsSentimentOverview(project.sentiment)
-        ? <SentimentOverviewMetric value={project.sentiment} />
-        : sentimentColumn && <div className="project-row-stat" aria-hidden="true" data-sentiment-placeholder />}
+        <div className="project-row-stat">
+          <div className="metric-inline-block">
+            <p className="metric-inline-label">Competitor pressure</p>
+            {/* A state, not a figure: the smaller label preset keeps it on one
+                line in the 9rem column. */}
+            {project.hasMeasurement !== false && competitorsSet === false
+              ? <p className="metric-inline-value text-label-14 text-secondary">No competitors set</p>
+              : <p className="metric-inline-value">{project.hasMeasurement === false ? 'Not measured' : project.competitorPressureLabel}</p>}
+            {/* Empty caption slot, always rendered (not conditionally omitted) so
+                this cell keeps the same three-row template as the "Mentioned"
+                cell above — that's what keeps the two VALUES on a shared
+                baseline when `.project-row` centers each stat cell. */}
+            <p className="metric-inline-caption" aria-hidden="true"></p>
+          </div>
+        </div>
+        {showsSentimentOverview(project.sentiment)
+          ? <SentimentOverviewMetric value={project.sentiment} />
+          : sentimentColumn && <div className="project-row-stat" aria-hidden="true" data-sentiment-placeholder />}
+      </>}
       <span className="project-row-link">
         <ChevronRight className="h-4 w-4 text-muted" />
       </span>
@@ -92,7 +103,7 @@ function OverviewProjectCard({
 export function OverviewPage() {
   const { isAdmin } = useAccount()
   const contextDashboard = useInitialDashboard()
-  const { dashboard, isLoading, isError, activityLoading, activityError, refetch } = useDashboard()
+  const { dashboard, isLoading, isError, pendingProjectIds, activityLoading, activityError, refetch } = useDashboard()
   const safeDashboard = dashboard ?? contextDashboard?.dashboard
 
   // Every hook has to run on every render, so they all sit above the skeleton
@@ -157,7 +168,8 @@ export function OverviewPage() {
   }
 
   const model = safeDashboard.portfolioOverview
-  const sentimentColumn = model.projects.some(project => showsSentimentOverview(project.sentiment))
+  const waitingForSummaries = pendingProjectIds.size > 0
+  const sentimentColumn = waitingForSummaries || model.projects.some(project => showsSentimentOverview(project.sentiment))
   // Each project's tracked competitors come from the same overview read as
   // its pressure figure, one row per competitor the project tracks.
   const competitorsByProject = new Map(safeDashboard.projects.map(entry => [entry.project.id, entry.competitors]))
@@ -189,8 +201,9 @@ export function OverviewPage() {
               <OverviewProjectCard
                 key={project.project.id}
                 project={project}
+                pending={pendingProjectIds.has(project.project.id)}
                 sentimentColumn={sentimentColumn}
-                competitorsSet={competitors ? competitors.length > 0 : undefined}
+                competitorsSet={project.competitorCount !== undefined ? project.competitorCount > 0 : competitors ? competitors.length > 0 : undefined}
               />
             )
           })}
@@ -208,7 +221,9 @@ export function OverviewPage() {
       )}
 
       <div className="overview-secondary-grid">
-        {attentionItems.length > 0 && (
+        {waitingForSummaries ? (
+          <section className="overview-secondary-section" aria-busy="true"><div className="skeleton-text w-32" /></section>
+        ) : attentionItems.length > 0 && (
           <section className="overview-secondary-section">
             <div className="section-head section-head-inline">
               <div>

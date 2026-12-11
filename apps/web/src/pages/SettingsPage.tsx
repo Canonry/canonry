@@ -31,7 +31,7 @@ export function SettingsPage() {
 
 function SettingsPageBody() {
   const contextDashboard = useInitialDashboard()
-  const { dashboard } = useDashboard()
+  const { dashboard, settingsError, refetch } = useDashboard(undefined, { includeOverviews: false })
   const settings = dashboard?.settings ?? contextDashboard?.dashboard?.settings
   const enableLiveStatus = !contextDashboard
   const healthQuery = useHealth(enableLiveStatus, contextDashboard?.health, Boolean(settings))
@@ -44,6 +44,14 @@ function SettingsPageBody() {
   const [bingError, setBingError] = useState<string | null>(null)
 
   if (!settings) return null
+  if (settings.providersKnown === false) {
+    return settingsError ? (
+      <div className="page-container" role="alert">
+        <p>Could not load settings.</p>
+        <Button type="button" variant="outline" onClick={() => { void refetch() }}>Retry</Button>
+      </div>
+    ) : <div className="page-skeleton" aria-busy="true"><div className="skeleton-text w-32" /></div>
+  }
   const projects = dashboard?.projects ?? contextDashboard?.dashboard?.projects ?? []
   const googleReady = settings.google.state === 'ready'
   const bingReady = settings.bing.state === 'ready'

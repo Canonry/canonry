@@ -129,6 +129,13 @@ export function toTitleCase(value: string): string {
     .join(' ')
 }
 
+export type ObservedInstant = string & { readonly __observedInstant: unique symbol }
+
+/** Mark only real observation times from the API, never a bucket boundary or grouping key. */
+export function observedInstant(iso: string): ObservedInstant {
+  return iso as ObservedInstant
+}
+
 /**
  * A sweep's time in the viewer's zone: "Sep 29, 5:41 AM", the time alone when
  * it falls on the same day as `sameDayAs` (the sentence already names that
