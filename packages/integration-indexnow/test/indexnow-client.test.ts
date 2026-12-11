@@ -89,6 +89,18 @@ describe('submitIndexNow', () => {
     expect(JSON.parse(init.body as string)).toEqual({ host: HOST, key: KEY, keyLocation, urlList: URLS })
   })
 
+  it('keeps a refusal and Retry-After when the response stream fails', async () => {
+    fetchMock.mockImplementation(() => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(captured('url-not-on-host-422').body.slice(0, 36)))
+        controller.error(new Error('stream reset'))
+      },
+    }), { status: 422, headers: { 'retry-after': '30' } }))
+    const outcome = await settleWithTimers(submitIndexNow({ host: HOST, key: KEY, urlList: URLS }))
+    expect(outcome).toMatchObject({ ok: false, error: { status: 422, providerMessage: null, retryAfter: '30', retryCount: 0 } })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves keyLocation out when the key file sits at the root', async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }))
 

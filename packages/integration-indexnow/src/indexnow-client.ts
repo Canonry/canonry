@@ -63,10 +63,11 @@ async function submitOnce(submission: IndexNowSubmission): Promise<number> {
 
   if (res.ok) {
     // 200 and 202 come back with an empty body; there is nothing to read.
-    await res.body?.cancel()
+    await res.body?.cancel().catch(() => {})
     return res.status
   }
-  const text = await res.text()
+  // Once headers arrive, a broken body cannot turn a refusal into a retry.
+  const text = await res.text().catch(() => '')
   const parsed = parseErrorBody(text)
   const message = parsed.message === null ? null : redactIndexNowKey(parsed.message, submission.key)
   throw new IndexNowApiError(res.status, parsed.errorCode, message, res.headers.get('retry-after'))
@@ -93,7 +94,7 @@ export async function submitIndexNow(submission: IndexNowSubmission): Promise<In
       maxRetries: INDEXNOW_MAX_RETRIES,
       baseDelayMs: INDEXNOW_RETRY_BASE_DELAY_MS,
       maxDelayMs: INDEXNOW_RETRY_MAX_DELAY_MS,
-      isRetryable: isRetryableHttpError,
+      isRetryable: err => isRetryableHttpError(err instanceof IndexNowApiError ? { status: err.status } : err),
       computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
       onRetry: ({ attempt, err, delayMs }) => {
         retryCount += 1
@@ -183,7 +184,7 @@ export async function checkIndexNowKeyFile(
         signal: AbortSignal.timeout(INDEXNOW_KEY_FILE_TIMEOUT_MS),
       })
       if (answer.status >= 500) {
-        await answer.body?.cancel()
+        await answer.body?.cancel().catch(() => {})
         throw new KeyFileServerError(answer.status)
       }
       return answer
@@ -201,11 +202,11 @@ export async function checkIndexNowKeyFile(
   }
 
   if (res.status === 404 || res.status === 410) {
-    await res.body?.cancel()
+    await res.body?.cancel().catch(() => {})
     return { ok: false, httpStatus: res.status, problem: 'not-found', detail: `The key file answered HTTP ${res.status}.` }
   }
   if (res.status !== 200) {
-    await res.body?.cancel()
+    await res.body?.cancel().catch(() => {})
     return { ok: false, httpStatus: res.status, problem: 'http-error', detail: `The key file answered HTTP ${res.status}, not 200.` }
   }
   let read: { text: string; truncated: boolean }
