@@ -58,16 +58,25 @@ Use them when you want canonry to generate the payload while leaving the final s
 
 ## Connect a Project
 
-Set `WORDPRESS_APP_PASSWORD` in your shell before you run this example. The command requires `--app-password`.
+Export `WP_APP_PASSWORD` in the environment where you run Canonry. Pass its name with `--app-password-env`.
 
 ```bash
 canonry wordpress connect mysite \
   --url https://example.com \
   --user admin \
-  --app-password "$WORDPRESS_APP_PASSWORD" \
+  --app-password-env WP_APP_PASSWORD \
   --staging-url https://staging.example.com \
   --default-env staging
 ```
+
+Both `connect` and `onboard` also accept the password on the first line of stdin.
+
+```bash
+canonry wordpress onboard mysite --url https://example.com --user admin \
+  --app-password-stdin < "$WP_PASSWORD_FILE"
+```
+
+Use one password source per command. The `--app-password` flag is deprecated and will be removed in the next minor release.
 
 Connection data is stored in `~/.canonry/config.yaml` under the WordPress section, not in the project database tables.
 The Application Password is stored there in plain text with the config file’s existing `0600` permissions model, so do not commit or share that file.

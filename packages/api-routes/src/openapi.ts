@@ -5289,6 +5289,34 @@ const routeCatalog: OpenApiOperation[] = [
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Read one bounded page of Local Posts', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: 'pageToken', in: 'query', required: false, description: 'Opaque next-page token; omission starts the scan.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPostList'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-post', summary: 'Read one exact Local Post', tags: ['gbp'], parameters: [nameParameter, { name: 'postName', in: 'query', required: true, description: 'Exact existing Google post resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPost'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
+  {
+    method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/attempt',
+    summary: 'Read one saved Google review reply attempt without contacting Google',
+    tags: ['gbp'], parameters: [
+      nameParameter,
+      { name: 'attemptId', in: 'query', required: true, description: 'Exact attempt UUID.', schema: { type: 'string' } },
+      { name: 'reviewName', in: 'query', required: true, description: 'Exact Google review resource.', schema: { type: 'string' } },
+      { name: 'commentDigest', in: 'query', required: true, description: 'Lowercase SHA-256 hex digest of the exact UTF-8 reply.', schema: { type: 'string' } },
+    ],
+    responses: {
+      200: jsonResponse('Saved attempt status. Never resend an uncertain attempt.', 'GbpReviewReplyAttempt'),
+      400: errorResponse('No matching reply attempt.'),
+      403: errorResponse('GBP read not authorized.'),
+    },
+  },
+  {
+    method: 'post', path: '/api/v1/projects/{name}/gbp/reviews/reply',
+    summary: 'Reply once to an unchanged, unanswered Google review',
+    tags: ['gbp'], parameters: [nameParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/GbpReviewReplyRequest' } } } },
+    responses: {
+      200: jsonResponse('Google accepted the exact reply. Public visibility depends on moderation.', 'GbpReviewReplyReceipt'),
+      400: errorResponse('Invalid review, reply or attempt.'),
+      403: errorResponse('Review reply not authorized or target unavailable.'),
+      409: errorResponse('Review changed, already answered or already claimed.'),
+      502: errorResponse('Google preflight failed or reply could not be confirmed. Do not resubmit an uncertain reply.'),
+    },
+  },
   {method:'get',path:'/api/v1/projects/{name}/gbp/local-post-attempt',summary:'Read the saved attempt without another Google POST',tags:['gbp'],parameters:[nameParameter,{name:'attemptId',in:'query',required:true,description:'Exact saved UUID.',schema:{type:'string'}},{name:'packageId',in:'query',required:true,description:'Exact approved package digest.',schema:{type:'string'}}],responses:{200:jsonResponse('Saved accepted, rejected or uncertain result.','GbpLocalPostAttempt'),400:errorResponse('No matching saved attempt.'),403:errorResponse('Not authorized.')}},
   { method: 'post', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Create one already-approved STANDARD article post; replay never sends again', tags: ['gbp'], parameters: [nameParameter], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/GbpLocalPostCreate' } } } }, responses: { 200: jsonResponse('Durable attempt state; accepted is not independent verification.', 'GbpLocalPostAttempt'), 400: errorResponse('Invalid or conflicting attempt.'), 403: errorResponse('GBP write not authorized or target unavailable.') } },
   {

@@ -16,7 +16,7 @@ Canonry integrates with the Google Business Profile (GBP) API to surface local A
 
 ## What Stays Manual
 
-- Replying to reviews
+- Editing or deleting existing owner replies
 - Publishing offers and other posts outside the editorial article format
 - Updating lodging attributes
 - Configuring Google Pub/Sub notifications
@@ -24,6 +24,14 @@ Canonry integrates with the Google Business Profile (GBP) API to surface local A
 Canonry can publish a `STANDARD` editorial article with one photo and a `LEARN_MORE` link. Publishing requires explicit approval for the exact post and a credential with `gbp.posts.write`. Signed-in users must also be administrators.
 
 Use `canonry gbp posts create <project> --request <file>` for the approved request. The request binds the selected account and location to an attempt ID and package ID. If the result is uncertain, read the saved attempt with `canonry gbp posts attempt <project> --attempt <id> --package <id>`. Reconcile the attempt before you retry that publication. MCP can read posts and saved attempts.
+
+## Reply to a review
+
+Run `cnry gbp reviews live <project> --account accounts/{n} --location locations/{n} --format json` with `gbp.read`. Choose an unanswered review from this location. Public Places reviews cannot receive replies through this command.
+
+Save a private JSON file with `accountName`, `locationName` and `reviewName`. Copy the live review’s `updateTime`, `starRating` and `comment` into `expectedUpdateTime`, `expectedStarRating` and `expectedComment` exactly, including a null comment. Add the approved public reply as `comment` and a new UUID as `attemptId`. Never include medical details or confirm someone is a patient.
+
+Use `cnry gbp reviews reply <project> --request <file> --format json` with `gbp.reviews.write`. Canonry checks the live review again and refuses a changed or answered review. If the outcome is unclear, run `cnry gbp reviews attempt <project> --attempt <uuid> --review <reviewName> --digest <sha256>` with `gbp.read`. Use the lowercase SHA-256 hex digest of the exact UTF-8 reply text. This reads the saved result without contacting Google. If the result is missing or uncertain, check the Business Profile. Do not resend or invent a new attempt ID. MCP can inspect existing replies and saved attempts only.
 
 ## Hard Prerequisite: API Access Approval
 

@@ -13,6 +13,11 @@ const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const repoRoot = path.resolve(packageRoot, '..', '..')
 const tsxCli = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 const mcpCli = path.join(packageRoot, 'src', 'mcp', 'cli.ts')
+const replyLookup = {
+  attemptId: '4ea11c11-4744-4388-ac18-cd7d5a8ac395',
+  reviewName: 'accounts/123/locations/456/reviews/ChZDSUhNMG9nS0VJQ0F',
+  commentDigest: 'abab'.repeat(16),
+}
 const liveReport = {
   name: 'canonry_gsc_report',
   arguments: { project: 'acme', startDate: '2026-11-01', endDate: '2026-11-30', scope: 'overall', dimension: 'query' },
@@ -440,6 +445,14 @@ describe('canonry-mcp stdio', () => {
     await expect(client.callTool(liveReport)).rejects.toMatchObject({ code: -32602, message: 'Tool canonry_gsc_report not found' })
     expect(requests.some(request => request.path.endsWith('/google/gsc/report'))).toBe(false)
 
+    await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'gbp' } })
+    const saved = await client.callTool({ name: 'canonry_gbp_review_reply_attempt', arguments: { project: 'acme', ...replyLookup } })
+    expect(saved.structuredContent).toEqual({ ...replyLookup, status: 'uncertain', updateTime: null })
+    const receipts = requests.filter(request => request.path.includes('/gbp/'))
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0]).toMatchObject({ path: '/api/v1/projects/acme/gbp/reviews/attempt', method: 'GET', storedOnly: '1' })
+    expect(Object.fromEntries(new URLSearchParams(receipts[0]?.query))).toEqual(replyLookup)
+
     const seo = await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'seo' } })
     expect(seo.isError).not.toBe(true)
     const trends = await client.callTool({ name: 'canonry_seo_trends', arguments: { project: 'acme', profileId: 'us', days: 90 } })
@@ -562,6 +575,10 @@ function handleRequest(request: IncomingMessage, response: ServerResponse, onRun
     && url.searchParams.get('reference') === 'r-1' && url.searchParams.get('status') === 'draft'
     && url.searchParams.get('env') === 'staging') {
     send(response, { env: 'staging', posts: [], nextCursor: null })
+    return
+  }
+  if (url.pathname === '/api/v1/projects/acme/gbp/reviews/attempt') {
+    send(response, { ...replyLookup, status: 'uncertain', updateTime: null })
     return
   }
   if (request.method === 'POST' && url.pathname === '/api/v1/projects/acme/wordpress/media') {

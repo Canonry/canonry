@@ -163,7 +163,6 @@ async function fetchJson<T>(
   if (res.status === 401 || res.status === 403) {
     const text = await readBoundedText(res, 64 * 1024).catch(() => '')
     const errorMessage = buildAuthErrorMessage(res, text)
-    // Redact basic auth header from logs if it somehow leaked into the error
     throw new WordpressApiError('AUTH_INVALID', errorMessage, res.status)
   }
 
@@ -177,13 +176,12 @@ async function fetchJson<T>(
 
   if (!res.ok) {
     const text = await readBoundedText(res, 64 * 1024).catch(() => '')
-    let detail = text || res.statusText
-    if (connection.appPassword) {
-      detail = detail.replace(new RegExp(escapeRegExp(connection.appPassword), 'g'), '***')
-    }
-    if (connection.username) {
-      detail = detail.replace(new RegExp(escapeRegExp(connection.username), 'g'), '***')
-    }
+    // A proxy may echo the request header or its value. Remove both before
+    // shortening the diagnostic, so a partial credential cannot survive.
+    const encoded = encodeBasicAuth(connection.username, connection.appPassword)
+    let detail = (text || res.statusText).replaceAll(`Basic ${encoded}`, '***').replaceAll(encoded, '***')
+    if (connection.appPassword) detail = detail.replaceAll(connection.appPassword, '***')
+    if (connection.username) detail = detail.replaceAll(connection.username, '***')
     if (detail.length > WP_MAX_ERROR_BODY_CHARS) {
       detail = `${detail.slice(0, WP_MAX_ERROR_BODY_CHARS)}...`
     }

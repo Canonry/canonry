@@ -820,7 +820,7 @@ The server omits these tools when it knows the key lacks the required scope.
 
 The catalog omits tools that require a grant the caller lacks.
 Account discovery and administrator reads require an instance-wide key.
-Business Profile post and live review reads require `gbp.read`.
+Business Profile post, live review and saved review reply attempt reads require `gbp.read`.
 Paid OpenAI Ads reads require an Ads grant.
 A wildcard key includes these grants. It still respects its project boundary.
 Only the API can check the requested project and the current state of its connection.

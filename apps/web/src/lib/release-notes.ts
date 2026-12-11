@@ -44,6 +44,22 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     }] : [],
   },
   {
+    version: '7.161.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Reply to Google reviews',
+      text: 'Check an unanswered Business Profile review and send the approved reply from the CLI.',
+      command: 'canonry gbp reviews reply <project> --request <file> --format json',
+    }] : [],
+  },
+  {
+    version: '7.160.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'WordPress password input',
+      text: 'Connect WordPress using a named environment variable or a pipe to keep your Application Password out of the command line.',
+      command: 'canonry wordpress connect <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD',
+    }] : [],
+  },
+  {
     version: '7.159.0',
     highlights: ({ canWrite }) => canWrite ? [{
       title: 'Upload access logs from your dashboard',

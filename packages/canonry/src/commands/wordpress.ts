@@ -54,7 +54,7 @@ function printSiteStatus(label: string, status: WordpressSiteStatusDto | null): 
 function printWordpressStatus(project: string, status: WordpressStatusDto): void {
   if (!status.connected) {
     console.log(`No WordPress connection for project "${project}".`)
-    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user> --app-password <password>" to connect.`)
+    console.log(`Run "canonry wordpress connect ${project} --url <url> --user <user> --app-password-env WP_APP_PASSWORD" to connect.`)
     return
   }
 
@@ -219,28 +219,18 @@ export async function wordpressConnect(
   opts: {
     url: string
     user: string
-    appPassword?: string
+    appPassword: string
     stagingUrl?: string
     defaultEnv?: WordpressEnv
     format?: string
   },
 ): Promise<void> {
-  const appPassword = opts.appPassword
-  if (!appPassword) {
-    throw new CliError({
-      code: 'WORDPRESS_APP_PASSWORD_REQUIRED',
-      message: 'WordPress Application Password is required',
-      displayMessage: 'Error: WordPress Application Password is required. Pass --app-password <password>.',
-      details: { project },
-    })
-  }
-
   const client = getClient()
   const result = await client.wordpressConnect(project, {
     url: opts.url,
     stagingUrl: opts.stagingUrl,
     username: opts.user,
-    appPassword,
+    appPassword: opts.appPassword,
     defaultEnv: opts.defaultEnv,
   })
 
@@ -746,7 +736,7 @@ export async function wordpressOnboard(
   opts: {
     url: string
     user: string
-    appPassword?: string
+    appPassword: string
     stagingUrl?: string
     defaultEnv?: WordpressEnv
     profile?: string
@@ -755,16 +745,6 @@ export async function wordpressOnboard(
     format?: string
   },
 ): Promise<void> {
-  const appPassword = opts.appPassword
-  if (!appPassword) {
-    throw new CliError({
-      code: 'WORDPRESS_APP_PASSWORD_REQUIRED',
-      message: 'WordPress Application Password is required',
-      displayMessage: 'Error: WordPress Application Password is required. Pass --app-password <password>.',
-      details: { project },
-    })
-  }
-
   let profileData: unknown | undefined
   if (opts.profile) {
     const fs = await import('node:fs/promises')
@@ -799,7 +779,7 @@ export async function wordpressOnboard(
   const result = await client.wordpressOnboard(project, {
     url: opts.url,
     username: opts.user,
-    appPassword,
+    appPassword: opts.appPassword,
     stagingUrl: opts.stagingUrl,
     defaultEnv: opts.defaultEnv,
     profile: profileData,

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 export const GBP_POSTS_WRITE_SCOPE = 'gbp.posts.write'
+export const GBP_REVIEWS_WRITE_SCOPE = 'gbp.reviews.write'
 export const GBP_LIVE_READ_SCOPE = 'gbp.read'
 export const gbpAccountNameSchema = z
   .string()
@@ -101,9 +102,52 @@ export const gbpLiveReviewsSchema = z.object({
       starRating: z.number().int().min(1).max(5).nullable(),
       comment: z.string().nullable(),
       reviewerName: z.string().nullable(),
+      replyComment: z.string().nullable(),
+      replyUpdateTime: z.string().nullable(),
       createTime: z.string().nullable(),
       updateTime: z.string(),
     }),
   ),
 })
 export type GbpLiveReviews = z.infer<typeof gbpLiveReviewsSchema>
+
+export const gbpReviewNameSchema = z.string().regex(
+  /^accounts\/[1-9]\d{0,29}\/locations\/[1-9]\d{0,29}\/reviews\/[\w-]{1,200}$/u,
+)
+export const gbpReplyCommentSchema = z.string().min(1).max(4096)
+  .refine(value => value === value.trim() && !/\p{Cc}/u.test(value.replace(/\n/gu, '')))
+  .refine(value => new TextEncoder().encode(value).length <= 4096, 'Google replies cannot exceed 4096 UTF-8 bytes.')
+export const gbpReviewReplyRequestSchema = z.object({
+  accountName: gbpAccountNameSchema,
+  locationName: gbpLocationNameSchema,
+  reviewName: gbpReviewNameSchema,
+  expectedUpdateTime: z.string().datetime(),
+  expectedStarRating: z.number().int().min(1).max(5),
+  expectedComment: z.string().nullable(),
+  comment: gbpReplyCommentSchema,
+  attemptId: z.string().uuid(),
+}).strict().refine(
+  body => body.reviewName.startsWith(body.accountName + '/' + body.locationName + '/reviews/'),
+  'The review must belong to the exact account and location.',
+)
+export type GbpReviewReplyRequest = z.infer<typeof gbpReviewReplyRequestSchema>
+export const gbpReviewReplyReceiptSchema = z.object({
+  attemptId: z.string().uuid(),
+  reviewName: gbpReviewNameSchema,
+  status: z.literal('accepted'),
+  comment: gbpReplyCommentSchema,
+  updateTime: z.string().datetime({ offset: true }),
+})
+export type GbpReviewReplyReceipt = z.infer<typeof gbpReviewReplyReceiptSchema>
+
+export const gbpReviewReplyLookupSchema = z.object({
+  attemptId: z.string().uuid(),
+  reviewName: gbpReviewNameSchema,
+  commentDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+}).strict()
+export type GbpReviewReplyLookup = z.infer<typeof gbpReviewReplyLookupSchema>
+export const gbpReviewReplyAttemptSchema = gbpReviewReplyLookupSchema.extend({
+  status: z.enum(['accepted', 'rejected', 'uncertain']),
+  updateTime: z.string().datetime({ offset: true }).nullable(),
+}).refine(result => (result.status === 'accepted') === (result.updateTime !== null))
+export type GbpReviewReplyAttempt = z.infer<typeof gbpReviewReplyAttemptSchema>

@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
+import { eq } from 'drizzle-orm'
+import { projects } from '@canonry/canonry-db'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import {
@@ -257,6 +260,43 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
     }
   }
 
+  // A successful edit invalidates other requests even if the same record
+  // (or no record) is back by the time verification finishes.
+  const connectionRevisions = new Map<string, symbol>()
+  function prepareConnection(
+    store: WordpressConnectionStore,
+    project: { id: string; name: string },
+    input: Omit<WordpressConnectionRecord, 'projectName' | 'createdAt' | 'updatedAt'>,
+    attempt: ConnectionAttempt,
+  ) {
+    const revision = connectionRevisions.get(project.name)
+    const current = store.getConnection(project.name)
+    const existing = current && { ...current }
+    if (existing) attempt.update({ action: 'reauth' })
+
+    return async () => {
+      const now = new Date().toISOString()
+      const next = {
+        ...input,
+        projectName: project.name,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      }
+      await verifyWordpressConnection(guarded(next))
+      const latest = app.db.select({ id: projects.id }).from(projects).where(eq(projects.name, project.name)).get()
+      if (latest?.id !== project.id || revision !== connectionRevisions.get(project.name)
+        || !isDeepStrictEqual(existing, store.getConnection(project.name))) {
+        throw conflict('The project or WordPress connection changed. Review the current settings before retrying.', {
+          reason: 'wordpress-connection-changed',
+          remediation: 'Review the current settings before retrying.',
+        })
+      }
+      const saved = store.upsertConnection(next)
+      connectionRevisions.set(project.name, Symbol())
+      return guarded(saved)
+    }
+  }
+
   function requireConnection(
     store: WordpressConnectionStore,
     projectName: string,
@@ -295,27 +335,13 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
         throw validationError('defaultEnv "staging" requires stagingUrl')
       }
 
+      const connect = prepareConnection(store, project, { url, stagingUrl, username, appPassword, defaultEnv }, attempt)
       // SSRF guard: validate both site URLs resolve to public addresses before
       // any credentialed REST call is issued to them.
       await assertWordpressUrlAllowed(url, 'url', attempt)
       if (stagingUrl) await assertWordpressUrlAllowed(stagingUrl, 'stagingUrl', attempt)
 
-      const now = new Date().toISOString()
-      const existing = store.getConnection(project.name)
-      if (existing) attempt.update({ action: 'reauth' })
-      const nextConnection: WordpressConnectionRecord = {
-        projectName: project.name,
-        url,
-        stagingUrl,
-        username,
-        appPassword,
-        defaultEnv,
-        createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
-      }
-
-      await verifyWordpressConnection(guarded(nextConnection))
-      const connection = guarded(store.upsertConnection(nextConnection))
+      const connection = await connect()
       const live = await getSiteStatus(connection, 'live')
       const staging = connection.stagingUrl ? await getSiteStatus(connection, 'staging') : null
 
@@ -347,6 +373,7 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
       attempt.failed(undefined, 'NOT_CONNECTED')
       throw notFound('WordPress connection', project.name)
     }
+    connectionRevisions.set(project.name, Symbol())
 
     writeAuditLog(app.db, {
       projectId: project.id,
@@ -865,6 +892,7 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
       throw validationError('defaultEnv "staging" requires stagingUrl')
     }
 
+    const connect = prepareConnection(store, project, { url, stagingUrl, username, appPassword, defaultEnv }, attempt)
     // SSRF guard (see /connect): block private/loopback/metadata targets before
     // the connect step issues any credentialed fetch.
     await assertWordpressUrlAllowed(url, 'url', attempt)
@@ -877,21 +905,7 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
 
     // Step 1: Connect
     try {
-      const now = new Date().toISOString()
-      const existing = store.getConnection(project.name)
-      if (existing) attempt.update({ action: 'reauth' })
-      const nextConnection: WordpressConnectionRecord = {
-        projectName: project.name,
-        url,
-        stagingUrl,
-        username,
-        appPassword,
-        defaultEnv,
-        createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
-      }
-      await verifyWordpressConnection(guarded(nextConnection))
-      connection = guarded(store.upsertConnection(nextConnection))
+      connection = await connect()
       writeAuditLog(app.db, {
         projectId: project.id,
         actor: 'api',
