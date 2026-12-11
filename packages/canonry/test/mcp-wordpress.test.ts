@@ -54,7 +54,7 @@ it('keeps WordPress live data and approved edits behind their respective grants 
 
 it('requires a target and approval for each draft write and sends only the selected site and edit', async () => {
   const draft = {
-    id: 17, env: 'staging', slug: 'news', title: 'News', status: 'draft', modifiedAt: '2026-12-07T15:02:00Z',
+    id: 17, env: 'staging', slug: 'news', title: 'News', status: 'draft', revision: 'e'.repeat(64), modifiedAt: '2026-12-07T15:02:00Z',
     link: null, reference: 'article-17', content: '', excerpt: '', categories: [1], tags: [], author: 1, featuredMedia: 0,
   }
   const writes: unknown[] = []
@@ -67,7 +67,7 @@ it('requires a target and approval for each draft write and sends only the selec
   const writer = await connect('all', ['*'])
   for (const [name, target, fields] of [
     ['canonry_wordpress_create_post', {}, { title: 'News', slug: 'news', reference: 'article-17' }],
-    ['canonry_wordpress_update_post', { id: 17 }, { title: 'News', expectedModified: draft.modifiedAt }],
+    ['canonry_wordpress_update_post', { id: 17 }, { title: 'News', expectedRevision: draft.revision }],
   ] as const) {
     const args = { project: 'acme', ...target, ...fields }
     for (const missing of [{ env: 'staging' }, { confirm: true }]) {

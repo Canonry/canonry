@@ -76,6 +76,7 @@ function printPost(post: WordpressPostDetailDto | WordpressPostCreateDto, format
   console.log('Slug:', post.slug)
   console.log('Reference:', post.reference ?? '-')
   console.log('Modified:', post.modifiedAt ?? '-')
+  console.log('Revision:', post.revision ?? 'Guarded editing unavailable')
   console.log('Link:', post.link ?? '-')
   console.log('Author:', post.author, 'Featured media:', post.featuredMedia)
   console.log('Categories:', post.categories.join(', ') || '-', 'Tags:', post.tags.join(', ') || '-')

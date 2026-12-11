@@ -1356,4 +1356,4 @@ Webflow image upload reads a bounded regular local file in the CLI and sends bas
 
 ## WordPress drafts
 
-`wordpress posts` and `post` read WordPress live through the saved project connection. `create-post` requires a reference or explicit opt-out. `update-post` forwards the reviewed `modifiedAt` as `expectedModified`. Keep file reads in the CLI and send content to the API. After an unknown outcome read the site before another write.
+`wordpress posts` and `post` read WordPress live through the saved project connection. `create-post` requires a reference or explicit opt-out. `update-post` forwards the reviewed `revision` as `expectedRevision`. Keep file reads in the CLI and send content to the API. After an unknown outcome read the site before another write.

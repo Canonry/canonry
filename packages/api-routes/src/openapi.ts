@@ -7263,7 +7263,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'patch',
     path: '/api/v1/projects/{name}/wordpress/posts/{id}',
     summary: 'Update a WordPress post',
-    description: 'The post must still have the supplied expectedModified value. Updates the supplied fields and verifies the result. ' +
+    description: 'The site must support guarded draft updates. Supply the expectedRevision from the reviewed post. Updates the supplied fields and verifies the result. ' +
       'The post keeps its status and caller reference.',
     tags: ['wordpress'],
     parameters: [nameParameter, wordpressPostIdParameter],

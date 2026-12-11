@@ -108,7 +108,7 @@ const postFieldOptions = {
 }
 const postFieldsUsage = '[--content-file <path>] [--excerpt <text>] [--category <id> ...] [--tag <id> ...] [--author <id>] [--featured-media <id>] [--live|--staging] [--format json]'
 const createPostUsage = 'canonry wordpress create-post <project> (--reference <ref>|--no-reference) --title <title> --slug <slug> ' + postFieldsUsage
-const updatePostUsage = 'canonry wordpress update-post <project> <id> --expected-modified <iso> [--title <title>] [--slug <slug>] ' + postFieldsUsage
+const updatePostUsage = 'canonry wordpress update-post <project> <id> --expected-revision <digest> [--title <title>] [--slug <slug>] ' + postFieldsUsage
 const postsUsage = 'canonry wordpress posts <project> [--status draft|pending|future|publish] [--reference <ref>] [--cursor <cursor>] [--live|--staging] [--format json]'
 const postUsage = 'canonry wordpress post <project> <id> [--live|--staging] [--format json]'
 
@@ -172,7 +172,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress', 'update-post'], usage: updatePostUsage,
-    options: { ...postFieldOptions, 'expected-modified': stringOption() },
+    options: { ...postFieldOptions, 'expected-revision': stringOption() },
     run: async input => {
       const { wordpressUpdatePost } = await import('../commands/wordpress.js')
       const command = 'wordpress.update-post'
@@ -180,7 +180,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const env = resolveEnv(input, command, updatePostUsage)
       const id = postId(input.positionals[1])
       const fields = parseCliInput(wordpressUpdatePostInputSchema, {
-        ...postFields(input, command, updatePostUsage), expectedModified: getString(input.values, 'expected-modified'),
+        ...postFields(input, command, updatePostUsage), expectedRevision: getString(input.values, 'expected-revision'),
       }, 'WordPress draft update')
       await wordpressUpdatePost(project, id, { ...fields, env }, input.format)
     },

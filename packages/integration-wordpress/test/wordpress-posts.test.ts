@@ -3,7 +3,7 @@ import { createPost, getPost, listPosts, updatePost } from '../src/index.js'
 import type { WordpressClientConnection, WordpressFetch } from '../src/index.js'
 import recording from './fixtures/wordpress-posts.json' with { type: 'json' }
 
-const fixture = recording.post
+const fixture = { ...recording.post, canonry_revision: '1'.repeat(64) }
 const input = {
   title: 'Canonry fixture & draft',
   slug: 'canonry-post-fixture',
@@ -20,6 +20,7 @@ const detail = {
   title: input.title,
   status: 'draft',
   modifiedAt: `${fixture.modified_gmt}.000Z`,
+  revision: fixture.canonry_revision,
   link: fixture.link,
   reference: input.reference,
   content: input.content,
@@ -127,13 +128,13 @@ describe('WordPress posts', () => {
     })
   })
 
-  it('rejects a stale expected modification without submitting a write', async () => {
+  it('rejects a stale revision even within the same second without submitting a write', async () => {
     const site = connection(async (_url, request) => {
       expect(request.method ?? 'GET').toBe('GET')
       return Response.json(fixture)
     })
     await expect(updatePost(site, fixture.id, {
-      expectedModified: '2021-01-01T00:00:00Z', title: 'A stale edit',
+      expectedRevision: '2'.repeat(64), title: 'A stale edit',
     })).rejects.toMatchObject({ code: 'CONFLICT' })
   })
 
@@ -143,8 +144,31 @@ describe('WordPress posts', () => {
       return Response.json({ ...fixture, status: 'publish' })
     })
     await expect(updatePost(site, fixture.id, {
-      expectedModified: detail.modifiedAt, title: 'An edit that would go live',
+      expectedRevision: detail.revision, title: 'An edit that would go live',
     })).rejects.toMatchObject({ code: 'CONFLICT', message: expect.stringContaining('draft') })
+  })
+
+  it('only edits through the guarded route, including when another editor publishes during the read', async () => {
+    let current = { ...fixture, status: 'draft' }
+    let posts = 0
+    const site = connection(async (url, request) => {
+      if (request.method !== 'POST') return Response.json(current)
+      posts++
+      const guarded = new URL(url).pathname === `/wp-json/canonry/v1/drafts/${fixture.id}`
+      const revision = new Headers(request.headers).get('X-Canonry-Revision')
+      if (posts === 1) current.status = 'publish'
+      if (guarded && (current.status !== 'draft' || revision !== current.canonry_revision)) {
+        return Response.json({ code: 'canonry_conflict' }, { status: 409 })
+      }
+      current = { ...current, title: { ...fixture.title, raw: 'Edited' } }
+      return Response.json({ id: fixture.id })
+    })
+    const edit = { expectedRevision: detail.revision, title: 'Edited' }
+    await expect(updatePost(site, fixture.id, edit)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(current.title.raw).toBe(input.title)
+    current = { ...fixture, status: 'draft' }
+    await expect(updatePost(site, fixture.id, edit)).resolves.toMatchObject({ title: 'Edited' })
+    expect(posts).toBe(2)
   })
 
   it('does not trust a successful write response when the persisted excerpt differs', async () => {
@@ -156,7 +180,7 @@ describe('WordPress posts', () => {
       return Response.json(fixture)
     })
     await expect(updatePost(site, fixture.id, {
-      expectedModified: detail.modifiedAt, excerpt: 'Requested excerpt',
+      expectedRevision: detail.revision, excerpt: 'Requested excerpt',
     })).rejects.toMatchObject({ code: 'UPSTREAM_ERROR', message: expect.stringContaining('excerpt') })
   })
 

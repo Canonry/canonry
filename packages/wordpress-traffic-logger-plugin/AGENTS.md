@@ -121,8 +121,8 @@ authenticated edit-context reads expose it, and WordPress checks the user's
 existing post capabilities. The native dispatch guard serializes Canonry
 writes through an atomic site option and takes a durable, non-autoloaded
 reservation before a referenced create. Keep those reservations after post
-deletion or an uncertain create to prevent reuse. The guard checks a draft's
-current WordPress modification timestamp and status before Canonry updates.
+deletion or an uncertain create to prevent reuse. The draft endpoint locks the InnoDB post row, checks its status and the
+reviewed revision, and runs the native REST update in the same transaction.
 The same file can run as a standalone must-use plugin on sites that only need
 post operations. See [WordPress Setup](../../docs/wordpress-setup.md).
 

@@ -23879,6 +23879,7 @@ export type WordpressPostCreateDto = {
     link: string | null;
     reference: string | null;
     env: 'live' | 'staging';
+    revision: string | null;
     content: string;
     excerpt: string;
     categories: Array<number>;
@@ -23897,6 +23898,7 @@ export type WordpressPostDetailDto = {
     link: string | null;
     reference: string | null;
     env: 'live' | 'staging';
+    revision: string | null;
     content: string;
     excerpt: string;
     categories: Array<number>;
@@ -26442,7 +26444,7 @@ export type WordpressUpdatePostRequest = {
     tags?: Array<number>;
     author?: number;
     featuredMedia?: number;
-    expectedModified: string;
+    expectedRevision: string;
     env?: 'live' | 'staging';
 };
 

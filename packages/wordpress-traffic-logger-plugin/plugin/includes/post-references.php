@@ -74,11 +74,9 @@ final class PostReferences
         $value = is_array($meta) ? ($meta[self::META] ?? null) : null;
         // The block editor may submit the registered empty default.
         $reference = is_string($value) && $value !== '' ? $value : null;
-        $expected = $request->get_header('X-Canonry-Expected-Modified');
         $guardedCreate = $request->get_route() === '/wp/v2/posts'
             && ($reference !== null || $request->get_header('X-Canonry-Unreferenced') === '1');
-        $guardedUpdate = $expected !== null && preg_match('#^/wp/v2/posts/[1-9][0-9]*$#D', $request->get_route());
-        if (!$guardedCreate && !$guardedUpdate) {
+        if (!$guardedCreate) {
             return $result;
         }
 
@@ -90,9 +88,7 @@ final class PostReferences
         }
 
         try {
-            $guard = $guardedCreate
-                ? self::checkCreate($request, $reference)
-                : self::checkUpdate($request, $expected);
+            $guard = self::checkCreate($request, $reference);
             if ($guard !== null) {
                 return $guard;
             }
@@ -191,28 +187,125 @@ final class PostReferences
         return null;
     }
 
-    private static function checkUpdate(\WP_REST_Request $request, string $expected)
+    /** Bind the revision to the fields actually returned in edit context, including same-second changes. */
+    public static function revision($response, $post, $request)
+    {
+        if ($request['context'] !== 'edit' || !current_user_can('edit_post', $post->ID)) {
+            return $response;
+        }
+        $data = $response->get_data();
+        if (!isset($data['title']['raw'], $data['content']['raw'], $data['excerpt']['raw'],
+            $data['slug'], $data['status'], $data['categories'], $data['tags'], $data['author'], $data['featured_media'])) {
+            return $response;
+        }
+        $data['canonry_revision'] = hash('sha256', serialize([
+            get_site_url(), $post->ID, $data['status'], $data['modified_gmt'] ?? null, $data['slug'],
+            $data['title']['raw'], $data['content']['raw'], $data['excerpt']['raw'],
+            $data['categories'], $data['tags'], $data['author'], $data['featured_media'],
+            $data['meta'][self::META] ?? '',
+        ]));
+        $response->set_data($data);
+        return $response;
+    }
+
+    public static function registerDraftRoute(): void
+    {
+        register_rest_route('canonry/v1', '/drafts/(?P<id>[1-9][0-9]*)', [
+            'methods' => 'POST',
+            'permission_callback' => static function ($request): bool {
+                return current_user_can('edit_post', (int) $request->get_url_params()['id']);
+            },
+            'callback' => [self::class, 'updateDraft'],
+        ]);
+    }
+
+    public static function updateDraft(\WP_REST_Request $request)
     {
         global $wpdb;
-        $id = (int) $request['id'];
-        $post = $wpdb->get_row($wpdb->prepare(
-            "SELECT post_status, post_modified, post_modified_gmt FROM $wpdb->posts WHERE ID = %d AND post_type = 'post'",
-            $id
+        $id = (int) $request->get_url_params()['id'];
+        $expected = $request->get_header('X-Canonry-Revision');
+        $fields = $request->get_json_params();
+        $allowed = ['title', 'slug', 'content', 'excerpt', 'categories', 'tags', 'author', 'featured_media'];
+        if (!$expected || !$fields || !is_array($fields) || array_diff(array_keys($fields), $allowed)) {
+            return new \WP_Error('canonry_invalid_edit', 'Supply a reviewed revision and draft fields.', ['status' => 400]);
+        }
+
+        // Normal editor saves take the same row lock when updating wp_posts. Never fall
+        // back to a native unguarded POST on installations without transactional storage.
+        $tables = $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
+             AND TABLE_NAME IN (%s, %s, %s) AND ENGINE = 'InnoDB'",
+            $wpdb->posts, $wpdb->postmeta, $wpdb->term_relationships
         ));
-        if (!$post || $post->post_status !== 'draft') {
-            return self::conflict('WordPress post must be a draft before it can be updated.');
+        if ((int) $tables !== 3 || $wpdb->query('START TRANSACTION') === false) {
+            return self::conflict('This site cannot safely lock a draft for editing.');
         }
-        // Core synthesizes the REST UTC value for drafts with a zero GMT date.
-        $modified = $post->post_modified_gmt === '0000-00-00 00:00:00'
-            ? get_gmt_from_date($post->post_modified)
-            : $post->post_modified_gmt;
-        if (str_replace(' ', 'T', $modified) . '.000Z' !== $expected) {
-            return self::conflict('The post changed. Read it again before updating it.');
+        $committed = false;
+        try {
+            $status = $wpdb->get_var($wpdb->prepare(
+                "SELECT post_status FROM $wpdb->posts WHERE ID = %d AND post_type = 'post' FOR UPDATE", $id
+            ));
+            if ($status !== 'draft') {
+                return self::conflict('WordPress post must be a draft before it can be updated.');
+            }
+            if ($wpdb->query($wpdb->prepare("SELECT meta_id FROM $wpdb->postmeta WHERE post_id = %d FOR UPDATE", $id)) === false ||
+                $wpdb->query($wpdb->prepare("SELECT term_taxonomy_id FROM $wpdb->term_relationships WHERE object_id = %d FOR UPDATE", $id)) === false) {
+                return self::conflict('Could not lock draft metadata.');
+            }
+            // The permission callback may already have cached a pre-lock version.
+            clean_post_cache($id);
+            $path = '/wp/v2/posts/' . $id;
+            $read = new \WP_REST_Request('GET', $path);
+            $read->set_param('context', 'edit');
+            $current = rest_do_request($read);
+            $data = $current->get_data();
+            if ($current->is_error() || ($data['status'] ?? '') !== 'draft' ||
+                !hash_equals($data['canonry_revision'] ?? '', $expected)) {
+                return self::conflict('The post changed. Read it again before updating it.');
+            }
+            if (isset($fields['slug']) && !self::slugAvailable((string) $fields['slug'], $id)) {
+                return self::conflict('This slug is already in use.');
+            }
+
+            // Keep core's edit checks, sanitization and hooks inside the transaction.
+            $write = new \WP_REST_Request('POST', $path);
+            $write->set_body_params($fields);
+            $result = rest_do_request($write);
+            if ($result->is_error()) {
+                return $result;
+            }
+            // Core can return success after ignoring a failed featured media update.
+            // Verify the saved draft before committing any part of the edit.
+            clean_post_cache($id);
+            $saved = rest_do_request($read)->get_data();
+            if (($saved['status'] ?? '') !== 'draft') {
+                return self::conflict('The saved post is no longer a draft.');
+            }
+            foreach ($fields as $field => $value) {
+                $actual = $saved[$field] ?? null;
+                if (in_array($field, ['title', 'excerpt', 'content'], true)) {
+                    $actual = $actual['raw'] ?? null;
+                }
+                if (in_array($field, ['categories', 'tags'], true) && is_array($actual) && is_array($value)) {
+                    $value = array_unique($value);
+                    sort($actual);
+                    sort($value);
+                }
+                if ($actual !== $value) {
+                    return self::conflict('WordPress did not save the requested fields. The draft edit was rolled back.');
+                }
+            }
+            if ($wpdb->query('COMMIT') === false) {
+                return new \WP_Error('canonry_unknown_outcome', 'Check the draft before retrying.', ['status' => 503]);
+            }
+            $committed = true;
+            return new \WP_REST_Response(['id' => $id]);
+        } finally {
+            if (!$committed) {
+                $wpdb->query('ROLLBACK');
+            }
+            clean_post_cache($id);
         }
-        if ($request->has_param('slug') && !self::slugAvailable((string) $request['slug'], $id)) {
-            return self::conflict('This slug is already in use.');
-        }
-        return null;
     }
 
     private static function slugAvailable(string $slug, int $postId): bool
@@ -235,3 +328,5 @@ add_action('init', [PostReferences::class, 'registerMeta']);
 add_filter('rest_post_collection_params', [PostReferences::class, 'collectionParams']);
 add_filter('rest_post_query', [PostReferences::class, 'filterCollection'], 10, 2);
 add_filter('rest_dispatch_request', [PostReferences::class, 'dispatch'], 100, 4);
+add_filter('rest_prepare_post', [PostReferences::class, 'revision'], 100, 3);
+add_action('rest_api_init', [PostReferences::class, 'registerDraftRoute']);

@@ -28,7 +28,7 @@ import { WordpressApiError } from './types.js'
 const POSTS = '/wp-json/wp/v2/posts'
 const REFERENCE = 'canonry_reference'
 const SUMMARY_FIELDS = `id,slug,title.raw,status,modified_gmt,link,meta.${WORDPRESS_POST_REFERENCE_META_KEY}`
-const DETAIL_FIELDS = `${SUMMARY_FIELDS},content.raw,excerpt.raw,categories,tags,author,featured_media`
+const DETAIL_FIELDS = `${SUMMARY_FIELDS},content.raw,excerpt.raw,categories,tags,author,featured_media,canonry_revision`
 const PER_PAGE = 100
 const REFERENCE_SETUP = 'WordPress does not expose guarded writable post references. Install or update Canonry Traffic Logger, or install the post reference snippet in docs/wordpress-setup.md. To create without a reference, pass --no-reference.'
 
@@ -160,6 +160,7 @@ function detail(raw: unknown, env: WordpressEnv): WordpressPostDetailDto {
   const parsed = wordpressPostDetailDtoSchema.safeParse({
     ...summary(row),
     env,
+    revision: row?.canonry_revision ?? null,
     content: asRecord(row?.content)?.raw,
     excerpt: asRecord(row?.excerpt)?.raw,
     categories: row?.categories,
@@ -393,14 +394,17 @@ export async function updatePost(
   if (current.status !== 'draft') {
     throw new WordpressApiError('CONFLICT', 'WordPress post must be a draft before it can be updated.', 409)
   }
-  const { expectedModified, ...patch } = parsed.data
-  const expected = new Date(expectedModified).toISOString()
-  if (current.modifiedAt !== expected) {
+  const { expectedRevision, ...patch } = parsed.data
+  if (!current.revision) {
+    throw invalidInput('Guarded draft updates require the current Canonry Post References module on the WordPress site.')
+  }
+  if (current.revision !== expectedRevision) {
     throw new WordpressApiError('CONFLICT', 'The WordPress post changed. Read it again before updating it.', 409)
   }
-  await request(connection, site, `${POSTS}/${id}?context=edit&_fields=id`, {
+  // Core silently ignores custom preconditions. Only the module registers this route.
+  await request(connection, site, `/wp-json/canonry/v1/drafts/${id}`, {
     method: 'POST',
-    headers: { 'X-Canonry-Expected-Modified': expected },
+    headers: { 'X-Canonry-Revision': expectedRevision },
     body: JSON.stringify(restFields(patch)),
   }, id)
   return verifyWrite(connection, site, id, {

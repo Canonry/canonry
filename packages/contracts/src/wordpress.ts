@@ -103,7 +103,7 @@ export const wordpressCreatePostInputSchema = z.strictObject({
 export type WordpressCreatePostInput = z.infer<typeof wordpressCreatePostInputSchema>
 
 export const wordpressUpdatePostInputSchema = z.strictObject(wordpressPostInputFields).partial().extend({
-  expectedModified: z.iso.datetime({ offset: true }),
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/u),
 }).refine(input => Object.keys(wordpressPostInputFields).some(key => input[key as keyof typeof wordpressPostInputFields] !== undefined), {
   message: 'Provide at least one post field to update',
 })
@@ -136,6 +136,7 @@ export type WordpressPostListDto = z.infer<typeof wordpressPostListDtoSchema>
 
 export const wordpressPostDetailDtoSchema = wordpressPostSummaryDtoSchema.extend({
   env: wordpressEnvSchema,
+  revision: z.string().regex(/^[a-f0-9]{64}$/u).nullable(),
   content: z.string(),
   excerpt: z.string(),
   categories: wordpressPostTermsSchema,

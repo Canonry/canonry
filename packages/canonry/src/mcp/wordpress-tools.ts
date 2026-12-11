@@ -68,7 +68,7 @@ export const wordpressTools = [
   }),
   defineTool({
     name: 'canonry_wordpress_post', title: 'Read a WordPress post',
-    description: 'Read the editable post fields and modifiedAt from the connected site. Use the same environment for subsequent edits.',
+    description: 'Read the editable post fields and revision from the connected site. Use the same environment for subsequent edits.',
     ...read,
     inputSchema: z.strictObject({ ...wordpressPostKey, env: wordpressEnvSchema.optional() }),
     outputSchema: wordpressPostDetailDtoSchema,
@@ -86,7 +86,7 @@ export const wordpressTools = [
   }),
   defineTool({
     name: 'canonry_wordpress_update_post', title: 'Edit a WordPress draft',
-    description: 'Send only changed fields and the reviewed modifiedAt as expectedModified. Inspect conflicts and unknown outcomes before further edits. Never publishes.',
+    description: 'Send only changed fields and the reviewed revision as expectedRevision. Inspect conflicts and unknown outcomes before further edits. Never publishes.',
     ...write,
     inputSchema: wordpressUpdatePostRequestSchema.safeExtend({ ...wordpressPostKey, ...approved.shape }),
     outputSchema: wordpressPostDetailDtoSchema,

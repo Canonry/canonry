@@ -161,7 +161,7 @@ describe('WordPress publishing routes', () => {
 
   it.each([
     { method: 'POST', suffix: '', payload: { title: 'Draft', slug: 'draft', reference: 'draft-1', status: 'publish' } },
-    { method: 'PATCH', suffix: '/42', payload: { title: 'Edited', expectedModified: '2026-12-07T12:00:00Z', status: 'publish' } },
+    { method: 'PATCH', suffix: '/42', payload: { title: 'Edited', expectedRevision: 'e'.repeat(64), status: 'publish' } },
   ] as const)('rejects status changes on $method before WordPress is called', async ({ method, suffix, payload }) => {
     const { app } = await buildApp()
 

@@ -4506,7 +4506,7 @@ export const getApiV1ProjectsByNameWordpressPostsById = <ThrowOnError extends bo
 /**
  * Update a WordPress post
  *
- * The post must still have the supplied expectedModified value. Updates the supplied fields and verifies the result. The post keeps its status and caller reference.
+ * The site must support guarded draft updates. Supply the expectedRevision from the reviewed post. Updates the supplied fields and verifies the result. The post keeps its status and caller reference.
  */
 export const patchApiV1ProjectsByNameWordpressPostsById = <ThrowOnError extends boolean = false>(options: Options<PatchApiV1ProjectsByNameWordpressPostsByIdData, ThrowOnError>): RequestResult<PatchApiV1ProjectsByNameWordpressPostsByIdResponses, PatchApiV1ProjectsByNameWordpressPostsByIdErrors, ThrowOnError> => (options.client ?? client).patch<PatchApiV1ProjectsByNameWordpressPostsByIdResponses, PatchApiV1ProjectsByNameWordpressPostsByIdErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

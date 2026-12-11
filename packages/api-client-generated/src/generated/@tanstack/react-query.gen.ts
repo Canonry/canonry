@@ -8800,7 +8800,7 @@ export const getApiV1ProjectsByNameWordpressPostsByIdOptions = (options: Options
 /**
  * Update a WordPress post
  *
- * The post must still have the supplied expectedModified value. Updates the supplied fields and verifies the result. The post keeps its status and caller reference.
+ * The site must support guarded draft updates. Supply the expectedRevision from the reviewed post. Updates the supplied fields and verifies the result. The post keeps its status and caller reference.
  */
 export const patchApiV1ProjectsByNameWordpressPostsByIdMutation = (options?: Partial<Options<PatchApiV1ProjectsByNameWordpressPostsByIdData>>): UseMutationOptions<PatchApiV1ProjectsByNameWordpressPostsByIdResponse, PatchApiV1ProjectsByNameWordpressPostsByIdError, Options<PatchApiV1ProjectsByNameWordpressPostsByIdData>> => {
     const mutationOptions: UseMutationOptions<PatchApiV1ProjectsByNameWordpressPostsByIdResponse, PatchApiV1ProjectsByNameWordpressPostsByIdError, Options<PatchApiV1ProjectsByNameWordpressPostsByIdData>> = {

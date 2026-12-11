@@ -99,10 +99,10 @@ Use an account that can edit posts. Install the Canonry traffic logger plugin or
 canonry wordpress create-post demo --staging --reference article-42 --title "Field notes" --slug field-notes --content-file ./post.html
 canonry wordpress posts demo --staging --reference article-42 --format json
 canonry wordpress post demo 17 --staging --format json
-canonry wordpress update-post demo 17 --staging --expected-modified 2026-12-07T15:02:00Z --excerpt "Notes from the field"
+canonry wordpress update-post demo 17 --staging --expected-revision "$REVISION" --excerpt "Notes from the field"
 ```
 
-Replace the example ID and timestamp with the returned `id` and `modifiedAt`. Use the same environment throughout. Repeat `--category` and `--tag` for multiple IDs. Only drafts can be edited. WordPress timestamps have one-second precision, so edits within the same second can share a revision time. Both writes also take `--author` and `--featured-media`. Set `--featured-media 0` to remove the image.
+Use the returned `id` and set `REVISION` to the `revision` from the draft you reviewed. Use the same environment throughout. Repeat `--category` and `--tag` for multiple IDs. Only drafts can be edited. The module checks the complete draft revision under a database row lock. Editing requires InnoDB. A missing revision means the site does not support guarded edits. Both writes also take `--author` and `--featured-media`. Set `--featured-media 0` to remove the image.
 
 A repeated reference returns the existing post with `adopted: true`. A slug collision alone never establishes ownership. If the revision changed, read and review it again. After `unknown_outcome`, check the reference or post ID before another write. Without the snippet you can explicitly choose `--no-reference` on create. You must then check WordPress yourself for duplicates after an uncertain result.
 

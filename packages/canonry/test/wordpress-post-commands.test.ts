@@ -7,7 +7,7 @@ import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 const postsPath = '/prefix/api/v1/projects/press/wordpress/posts'
 const draft = {
   env: 'staging', id: 17, title: 'Field notes', slug: 'field-notes', status: 'draft',
-  modifiedAt: '2026-12-07T15:02:00Z', link: 'https://stage.example.test/?p=17',
+  revision: 'e'.repeat(64), modifiedAt: '2026-12-07T15:02:00Z', link: 'https://stage.example.test/?p=17',
   reference: 'note-1', content: '<p>Notes</p>', excerpt: 'Notes', categories: [2, 7],
   tags: [1, 4], author: 3, featuredMedia: 8,
 }
@@ -38,20 +38,20 @@ describe('wordpress blog post CLI transport', () => {
     })
   })
 
-  it('forwards the review timestamp and explicit media removal without replacing omitted fields', async () => {
+  it('forwards the review revision and explicit media removal without replacing omitted fields', async () => {
     const requests: Request[] = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       requests.push(new Request(input, init))
       return Response.json({ ...draft, featuredMedia: 0 })
     })
     const result = await invokeCli(['wordpress', 'update-post', 'press', '17', '--staging',
-      '--expected-modified', draft.modifiedAt, '--featured-media', '0', '--format', 'jsonl'])
+      '--expected-revision', draft.revision, '--featured-media', '0', '--format', 'jsonl'])
     expect(result.stderr).toBe('')
     expect(JSON.parse(result.stdout)).toEqual({ ...draft, featuredMedia: 0 })
     expect(requests).toHaveLength(1)
     expect(requests[0]!.method).toBe('PATCH')
     expect(new URL(requests[0]!.url).pathname).toBe(postsPath + '/17')
-    expect(await requests[0]!.json()).toEqual({ env: 'staging', expectedModified: draft.modifiedAt, featuredMedia: 0 })
+    expect(await requests[0]!.json()).toEqual({ env: 'staging', expectedRevision: draft.revision, featuredMedia: 0 })
   })
 
   it('keeps reference, cursor and environment together on the next page', async () => {
