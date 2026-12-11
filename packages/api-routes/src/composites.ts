@@ -162,7 +162,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
   app.get<{
     Params: { name: string }
     Querystring: { location?: string; since?: string }
-  }>('/projects/:name/overview-summary', async request =>
+  }>('/projects/:name/overview-summary', { config: { inlineCompression: true } }, async request =>
     overviewSummary(resolveProject(app.db, request.params.name), request.query.location, parseSinceFilter(request.query.since)))
 
   // No /projects/:name path here. Restrict the source rows to the verified
@@ -226,7 +226,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       })
     const competitorRows = app.db.select({ domain: competitors.domain }).from(competitors)
       .where(eq(competitors.projectId, project.id)).all()
-    const { report: coverage, advanced } = readOverviewVisibility(app.db, project, {
+    const { coverage, advanced } = readOverviewVisibility(app.db, project, {
       queryClass: 'all',
       limit: 1,
       ...(filterLocation ? { location: filterLocation } : {}),
@@ -237,16 +237,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     const { totalQueries, citedQueries, citationNotMeasuredQueries = 0 } = summarizeObservedQueryCounts(latestSnapshots)
     return {
       project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
-      mentionCoverage: {
-        selection: coverage.selection,
-        populations: coverage.populations.map(({ queryClass, summary }) => ({
-          queryClass,
-          queryCount: summary.queryCount,
-          answerCount: summary.answerCount,
-          mentionCoverage: summary.mentionCoverage,
-          citationCoverage: summary.citationCoverage,
-        })),
-      },
+      mentionCoverage: coverage,
       queryClassScope: {
         queryClass: 'all',
         figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'],
@@ -507,7 +498,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     // frozen identities, completed sweep, class split, and missing-answer rules.
     // On an Advanced project it also hands What changed the sweep it selected
     // and the one before it.
-    const { report: coverage, advanced } = readOverviewVisibility(app.db, project, {
+    const { coverage, advanced } = readOverviewVisibility(app.db, project, {
       queryClass: 'all',
       limit: 1,
       ...(filterLocation ? { location: filterLocation } : {}),
@@ -522,16 +513,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       since: sinceIso,
     })
     const result: ProjectOverviewDto = {
-      mentionCoverage: {
-        selection: coverage.selection,
-        populations: coverage.populations.map(({ queryClass, summary }) => ({
-          queryClass,
-          queryCount: summary.queryCount,
-          answerCount: summary.answerCount,
-          mentionCoverage: summary.mentionCoverage,
-          citationCoverage: summary.citationCoverage,
-        })),
-      },
+      mentionCoverage: coverage,
       project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
       latestRun,
       health,

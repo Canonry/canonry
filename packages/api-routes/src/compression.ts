@@ -6,6 +6,14 @@ const gzipAsync = promisify(zlib.gzip)
 const brotliAsync = promisify(zlib.brotliCompress)
 
 const MIN_COMPRESS_BYTES = 1024
+const MAX_INLINE_BYTES = 16 * 1024
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** Send small results before the next CPU-bound request starts. */
+    inlineCompression?: boolean
+  }
+}
 
 const COMPRESSIBLE_CONTENT_TYPE = /^(?:text\/|application\/(?:json|javascript|xml|x-javascript|xhtml\+xml)|image\/svg\+xml)|\+(?:json|xml)(?:;|$)/i
 
@@ -42,7 +50,7 @@ function appendVary(existing: unknown, value: string): string {
 
 /**
  * Lightweight, zero-dependency HTTP response compression (`br` / `gzip`) via
- * Node's async `node:zlib` threadpool. Only compresses buffered text/JSON/HTML/JS
+ * Node's zlib threadpool by default. Only compresses buffered text/JSON/HTML/JS
  * responses >= 1 KiB when the caller advertises support via `Accept-Encoding`.
  * Skips SSE streams, already-encoded payloads, and 204/304 responses.
  */
@@ -75,13 +83,19 @@ export function registerResponseCompression(app: FastifyInstance): void {
     else if (acceptsEncoding(acceptEncoding, 'gzip')) encoding = 'gzip'
     if (!encoding) return payload
 
+    // A burst of synchronous summary reads can keep the event loop busy
+    // well after the first worker finishes. Bound inline work by both route
+    // and size so a ready row can reach the browser before its siblings.
+    const inline = request.routeOptions.config.inlineCompression && raw.byteLength <= MAX_INLINE_BYTES
+    const brotli = inline ? zlib.brotliCompressSync : brotliAsync
+    const gzip = inline ? zlib.gzipSync : gzipAsync
     const compressed = encoding === 'br'
-      ? await brotliAsync(raw, {
+      ? await brotli(raw, {
           params: {
             [zlib.constants.BROTLI_PARAM_QUALITY]: 4,
           },
         })
-      : await gzipAsync(raw, { level: zlib.constants.Z_BEST_SPEED })
+      : await gzip(raw, { level: zlib.constants.Z_BEST_SPEED })
 
     if (compressed.byteLength >= raw.byteLength) return payload
 
