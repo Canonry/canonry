@@ -476,6 +476,23 @@ function topEntries<T extends Record<string, string>>(
     .map((entry) => ({ ...entry.fields, hits: entry.hits }))
 }
 
+/**
+ * Whether `buildTrafficProbeReport` records anything for this request beyond
+ * the unknown total: a crawler, an AI user fetch, including likely fake ones
+ * and browser non-page requests, an AI referral or an unrecognized agent.
+ * Canonry's own traffic records nothing. Scanner bursts and referral
+ * follow-ons only change how such requests count, and only ever look at such
+ * requests, so a batch filtered by this yields the same rollups as the whole
+ * batch. A log import counts only these requests.
+ */
+export function hasAiTrafficEvidence(event: NormalizedTrafficRequest): boolean {
+  if (isSelfTraffic(event)) return false
+  return classifyCrawler(event) !== null
+    || classifyAiUserFetch(event) !== null
+    || classifyAiReferral(event) !== null
+    || unrecognizedAgentName(event) !== null
+}
+
 export function buildTrafficProbeReport(
   events: NormalizedTrafficRequest[],
   options: BuildTrafficProbeReportOptions = {},

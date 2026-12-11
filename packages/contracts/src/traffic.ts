@@ -589,6 +589,69 @@ export const trafficDeclareGapRequestSchema = z.object({
 export type TrafficDeclareGapRequest = z.infer<typeof trafficDeclareGapRequestSchema>
 
 /**
+ * Access-log layouts an access-log import reads. `combined` is nginx's
+ * predefined `combined` format and Apache's Combined Log Format:
+ * `host ident user [time] "request" status bytes "referer" "user-agent"`.
+ * Fields after the user agent (a forwarded-for address, a request time) are
+ * ignored.
+ */
+export const trafficLogFormatSchema = z.enum(['combined'])
+export type TrafficLogFormat = z.infer<typeof trafficLogFormatSchema>
+export const TrafficLogFormats = trafficLogFormatSchema.enum
+
+/** Why an access-log line was not read. Such a line is counted and skipped; it never stops an import. */
+export const trafficLogLineIssueSchema = z.enum([
+  /** Not the format's layout: a field is missing or unquoted (a Common Log Format line has no referer or user agent). */
+  'format-mismatch',
+  /**
+   * The first field is not the client address, which comes after it: Apache's
+   * `vhost_combined` (`%v:%p %h …`), nginx `$host $remote_addr …`, or a
+   * forwarded-for list logged first. The line has a value in the ident field
+   * and two in the user field (`- -`), an address in the ident field after a
+   * first field that is not one, or a comma in the first field. Read as
+   * `combined`, it would take a vhost or proxy for the client, so no crawler on
+   * it could be verified and its visitors would merge.
+   */
+  'client-address-not-first',
+  /** The `[time]` field is not a day, month, year (to 9999 in UTC), time and UTC offset. */
+  'invalid-timestamp',
+  /**
+   * The `[time]` is later than the import allows (`notAfterMs`): a server
+   * clock that is wrong, not a request already served.
+   */
+  'future-timestamp',
+  /** The request has no method and path: `"-"`, TLS bytes sent to the HTTP port, or a proxy `CONNECT`. */
+  'invalid-request-line',
+  /** The status is neither a three-digit HTTP status nor `-`. */
+  'invalid-status',
+  /** Longer than `TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH` characters. */
+  'line-too-long',
+])
+export type TrafficLogLineIssue = z.infer<typeof trafficLogLineIssueSchema>
+export const TrafficLogLineIssues = trafficLogLineIssueSchema.enum
+
+/** Most lines one import request carries. */
+export const TRAFFIC_LOG_IMPORT_MAX_LINES = 5_000
+/** Most characters of log text one import request carries (1 MiB of ASCII). */
+export const TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH = 1_048_576
+/** A longer line is counted as `line-too-long` and skipped. */
+export const TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH = 16_384
+/** Most skipped lines an import response names by line number. */
+export const TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT = 20
+
+export const trafficLogLineIssueCountSchema = z.object({
+  reason: trafficLogLineIssueSchema,
+  lines: z.number().int().positive(),
+})
+export type TrafficLogLineIssueCount = z.infer<typeof trafficLogLineIssueCountSchema>
+
+export const trafficLogLineIssueSampleSchema = z.object({
+  lineNumber: z.number().int().positive(),
+  reason: trafficLogLineIssueSchema,
+})
+export type TrafficLogLineIssueSample = z.infer<typeof trafficLogLineIssueSampleSchema>
+
+/**
  * Async backfill response — returned as soon as the run row is created and the
  * background pull starts. Poll `GET /runs/:runId` for completion. Concrete
  * counts are not in this response; once the run is `completed`, query
