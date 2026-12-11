@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.160.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'WordPress password input',
+      text: 'Connect WordPress using a named environment variable or a pipe to keep your Application Password out of the command line.',
+      command: 'canonry wordpress connect <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD',
+    }] : [],
+  },
+  {
     version: '7.159.0',
     highlights: ({ canWrite }) => canWrite ? [{
       title: 'Upload access logs from your dashboard',
