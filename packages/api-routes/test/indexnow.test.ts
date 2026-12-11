@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
+import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { auditLog, createClient, indexNowSubmissions, migrate, projects } from '@canonry/canonry-db'
 import {
@@ -266,6 +267,45 @@ describe('IndexNow submit', () => {
     }
     expect(indexNowRequests).toEqual([{ host: '127.0.0.1', key: KEY, keyLocation, urlList: [allowed] }])
     expect(storedSubmissions()).toMatchObject([{ urls: [allowed] }])
+  })
+
+  it('stops if the key is removed during verification and permits a fresh submission', async () => {
+    const urls = [page('new')]
+    vi.mocked(checkIndexNowKeyFile).mockImplementationOnce(async (...args) => {
+      const check = await actualClient.checkIndexNowKeyFile(...args)
+      keys.delete(projectIds.local!)
+      return check
+    })
+    const refused = await submit('local', { urls })
+    expect(refused.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'indexnow-context-changed', sent: 0 } })
+    expect(indexNowRequests).toEqual([])
+    expect(storedSubmissions()).toEqual([])
+    await setKey('local', { key: KEY, keyLocation: keyLocation() })
+    expect((await submitted('local', { urls })).summary.accepted).toBe(1)
+  })
+
+  it('stops after an accepted batch if the project drops its domain', async () => {
+    const urls = Array.from({ length: 10_001 }, (_, index) => page(`p${index}`))
+    indexNowAnswers.push(() => {
+      db.update(projects).set({ canonicalDomain: 'elsewhere.test' }).where(eq(projects.id, projectIds.local!)).run()
+      return answer('received-202')
+    })
+    const refused = await submit('local', { urls })
+    expect(refused.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'indexnow-context-changed', sent: 10_000 } })
+    expect(indexNowRequests).toHaveLength(1)
+    expect(storedSubmissions()).toMatchObject([{ urlCount: 10_000, httpStatus: 202 }])
+  })
+
+  it('preserves a throttle but cancels the retry when the key changes', async () => {
+    indexNowAnswers.push(() => {
+      const saved = keys.get(projectIds.local!)!
+      keys.set(saved.projectId, { ...saved, key: 'replacement-key' })
+      return new Response(null, { status: 429, headers: { 'retry-after': '0' } })
+    })
+    const result = await submitted('local', { urls: [page('new')] })
+    expect(indexNowRequests).toHaveLength(1)
+    expect(result.summary).toMatchObject({ sent: 1, accepted: 0 })
+    expect(storedSubmissions()).toMatchObject([{ httpStatus: 429, outcome: 'rate-limited' }])
   })
 
   it('previews: checks the key file and refuses what it cannot send, then sends and records nothing', async () => {

@@ -83,21 +83,34 @@ async function submitOnce(submission: IndexNowSubmission): Promise<number> {
  * harmless. A 400, 403 or 422 fails at once, since sending it again changes
  * nothing.
  */
-export async function submitIndexNow(submission: IndexNowSubmission): Promise<IndexNowSubmitResult> {
+export async function submitIndexNow(submission: IndexNowSubmission, canRetry?: () => boolean): Promise<IndexNowSubmitResult> {
   if (submission.urlList.length === 0) throw new Error('An IndexNow request needs at least one URL.')
   if (submission.urlList.length > INDEXNOW_MAX_URLS_PER_REQUEST) {
     throw new Error(`An IndexNow request carries at most ${INDEXNOW_MAX_URLS_PER_REQUEST} URLs (got ${submission.urlList.length}).`)
   }
   let retryCount = 0
+  let previous: unknown
+  let cancelled = false
   try {
-    const status = await withRetry(() => submitOnce(submission), {
+    const status = await withRetry(() => {
+      if (previous !== undefined) {
+        // Recheck after backoff, immediately before fetching. If authorization
+        // changed, report the last real attempt and never send a new one.
+        if (canRetry && !canRetry()) {
+          cancelled = true
+          throw previous
+        }
+        retryCount += 1
+      }
+      return submitOnce(submission)
+    }, {
       maxRetries: INDEXNOW_MAX_RETRIES,
       baseDelayMs: INDEXNOW_RETRY_BASE_DELAY_MS,
       maxDelayMs: INDEXNOW_RETRY_MAX_DELAY_MS,
-      isRetryable: err => isRetryableHttpError(err instanceof IndexNowApiError ? { status: err.status } : err),
+      isRetryable: err => !cancelled && isRetryableHttpError(err instanceof IndexNowApiError ? { status: err.status } : err),
       computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
       onRetry: ({ attempt, err, delayMs }) => {
-        retryCount += 1
+        previous = err
         indexNowLog('warn', 'submit.retry', {
           host: submission.host,
           attempt,

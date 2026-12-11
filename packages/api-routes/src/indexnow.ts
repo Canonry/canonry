@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { desc, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { indexNowSubmissions } from '@canonry/canonry-db'
+import { indexNowSubmissions, projects } from '@canonry/canonry-db'
 import {
   compareText,
   defaultIndexNowKeyFileUrl,
@@ -345,7 +345,7 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
     }
     const body = input.data
     const project = resolveProject(app.db, request.params.name)
-    const record = requireKey(project)
+    const record = { ...requireKey(project) }
     const dryRun = body.dryRun === true
 
     const useSitemap = body.sitemap === true || body.sitemapUrl !== undefined || body.since !== undefined
@@ -440,10 +440,26 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
     let sent = 0
     let accepted = 0
     let notSent = 0
+    const stillCurrent = () => {
+      const current = app.db.select().from(projects).where(eq(projects.name, project.name)).get()
+      const saved = requireStore().get(project.id)
+      return current?.id === project.id && JSON.stringify(effectiveDomains(current)) === JSON.stringify(domains)
+        && saved?.projectId === project.id && saved.key === record.key && saved.keyLocation === record.keyLocation
+        && saved.updatedAt === record.updatedAt && saved.createdAt === record.createdAt
+    }
+    const requireCurrent = () => {
+      if (!stillCurrent()) {
+        throw validationError(`The project, domains or IndexNow key changed. ${sent} URLs already sent. Check submission history and preview the remaining URLs again.`, {
+          reason: 'indexnow-context-changed', sent, accepted,
+        })
+      }
+    }
     for (const host of [...byHost.keys()].sort(compareText)) {
+      requireCurrent()
       const group = byHost.get(host)!
       const keyFile = indexNowKeyFileFor(group.origin, record)
       const keyFileCheck = await checkIndexNowKeyFileForHost(host, keyFile.url, record.key, checkKeyFile)
+      requireCurrent()
       const result: IndexNowHostResultDto = { host, keyFile: keyFileCheck, urls: group.urls, submissions: [] }
       hosts.push(result)
       if (dryRun || !keyFileCheck.ok) {
@@ -453,11 +469,12 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
       }
       const batches = chunk(group.urls, INDEXNOW_MAX_URLS_PER_REQUEST)
       for (const [index, batch] of batches.entries()) {
+        if (index > 0) requireCurrent()
         const submittedAt = new Date().toISOString()
         let httpStatus: number | null
         let message: string | null = null
         try {
-          httpStatus = (await submitIndexNow({ host, key: record.key, keyLocation: keyFile.keyLocation, urlList: batch })).status
+          httpStatus = (await submitIndexNow({ host, key: record.key, keyLocation: keyFile.keyLocation, urlList: batch }, stillCurrent)).status
         } catch (err) {
           httpStatus = err instanceof IndexNowApiError ? err.status : null
           message = redactIndexNowKey(err instanceof IndexNowApiError ? (err.providerMessage ?? err.message) : describeError(err), record.key)
@@ -477,7 +494,11 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
           outcome,
           message,
         }
-        app.db.insert(indexNowSubmissions).values(row).run()
+        // The project can disappear during the request. Its history cascades
+        // on delete and must never follow a reused name to another project.
+        if (app.db.select({ id: projects.id }).from(projects).where(eq(projects.id, project.id)).get()) {
+          app.db.insert(indexNowSubmissions).values(row).run()
+        }
         result.submissions.push(submissionRecord(row))
         sent += batch.length
         if (indexNowOutcomeTookUrls(outcome)) {
