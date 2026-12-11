@@ -801,12 +801,25 @@ describe('wordpress client', () => {
     ])
   })
 
-  it('sanitizes the application password and username from the error details on failure', async () => {
-    globalThis.fetch = async () => new Response('Internal Server Error containing app-pass and admin username', { status: 500 })
-
-    await expect(() => verifyWordpressConnection(createConnection())).rejects.toThrow(
-      'WordPress API error (500): Internal Server Error containing *** and *** username',
-    )
+  it('redacts credentials reflected by WordPress before shortening a setup diagnostic', async () => {
+    const connection = createConnection({ username: 'site-editor', appPassword: 'sample pass with spaces' })
+    const encoded = Buffer.from('site-editor:sample pass with spaces').toString('base64')
+    const fetchImpl: WordpressFetch = async (_url, init) => {
+      const authorization = new Headers(init.headers).get('authorization')
+      expect(authorization).toBe(`Basic ${encoded}`)
+      return jsonResponse({
+        message: 'Internal Server Error for site-editor with sample pass with spaces',
+        headers: { authorization },
+        trace: 'The proxy could not contact the application. '.repeat(7) + encoded + ' - retry failed'.repeat(200),
+      }, { status: 500 })
+    }
+    const failure: unknown = await verifyWordpressConnection({ ...connection, fetchImpl }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'UPSTREAM_ERROR', statusCode: 500 })
+    if (!(failure instanceof WordpressApiError)) throw new Error('Expected the WordPress API diagnostic')
+    expect(failure.message).toContain('Internal Server Error')
+    for (const value of [connection.username, connection.appPassword, encoded.slice(0, 16)]) {
+      expect(failure.message).not.toContain(value)
+    }
   })
 
   it('sets redirect: error, truncates oversized error bodies, and blocks remote-to-loopback page.link SSRF', async () => {

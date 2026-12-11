@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiKeys, createClient, migrate } from '@canonry/canonry-db'
 import { parse } from 'yaml'
@@ -112,6 +113,7 @@ async function startHarness(opts?: {
   fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
 
   const app = await createServer({
+    configPath,
     config: config as Parameters<typeof createServer>[0]['config'],
     db,
     logger: false,
@@ -162,6 +164,7 @@ describe('wordpress CLI commands', () => {
     const dnsHosts = [...vi.mocked(dns.resolve4).mock.calls, ...vi.mocked(dns.resolve6).mock.calls]
       .map(([hostname]) => hostname)
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
     if (closeHarness) {
       await closeHarness()
       closeHarness = null
@@ -179,7 +182,7 @@ describe('wordpress CLI commands', () => {
     expect(dnsHosts.filter((hostname) => hostname !== 'example.com')).toEqual([])
   })
 
-  it('errors when wordpress connect omits --app-password', async () => {
+  it('requires a password source for wordpress connect', async () => {
     originalConfigDir = process.env.CANONRY_CONFIG_DIR
 
     const harness = await startHarness()
@@ -202,6 +205,7 @@ describe('wordpress CLI commands', () => {
     const error = parseJsonOutput(result.stderr) as { error: { code: string; message: string } }
     expect(error.error.code).toBe('WORDPRESS_APP_PASSWORD_REQUIRED')
     expect(error.error.message).toContain('Application Password is required')
+    expect(error.error.message).toContain('--app-password-env')
   })
 
   it('names every option wordpress connect requires when the project has no connection', async () => {
@@ -214,7 +218,117 @@ describe('wordpress CLI commands', () => {
     const result = await invokeCli(['wordpress', 'status', 'test-proj', '--format', 'text'])
 
     expect(result.exitCode).toBeUndefined()
-    expect(result.stdout).toContain('Run "canonry wordpress connect test-proj --url <url> --user <user> --app-password <password>" to connect.')
+    expect(result.stdout).toContain('Run "canonry wordpress connect test-proj --url <url> --user <user> --app-password-env WP_APP_PASSWORD" to connect.')
+  })
+
+  it.each([
+    ['connect', 'env'],
+    ['connect', 'legacy'],
+    ['onboard', 'stdin'],
+  ] as const)('stores an exact password for wordpress %s via %s without printing it', async (command, source) => {
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+
+    const harness = await startHarness()
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+    const site = await startWordpressSite((request, response) => {
+      if (request.path.startsWith('/wp-json/wp/v2/users/me?')) return sendJson(response, { id: 1, slug: 'admin' })
+      if (request.path.startsWith('/wp-json/wp/v2/pages?')) return sendJson(response, [], { 'x-wp-total': '0', 'x-wp-totalpages': '0' })
+      if (request.path.startsWith('/wp-json/wp/v2/plugins')) return sendJson(response, [])
+      response.writeHead(200, { 'content-type': 'text/html' }).end('<html lang="en"></html>')
+    })
+    closeSite = site.close
+
+    const secret = 'wp-canary exact password'
+    const auth = `Basic ${Buffer.from(`admin:${secret}`).toString('base64')}`
+    const stdin = new PassThrough()
+    try {
+      if (source === 'env') vi.stubEnv('WP_APP_PASSWORD', secret)
+      if (source === 'stdin') {
+        vi.spyOn(process, 'stdin', 'get').mockReturnValue(stdin as typeof process.stdin)
+        // Keep the pipe open so waiting for EOF would hang. The next line
+        // must not be treated as part of the credential.
+        stdin.write(`${secret}\r\nadditional input\n`)
+      }
+      const passwordArgs = source === 'env'
+        ? ['--app-password-env', 'WP_APP_PASSWORD']
+        : source === 'stdin' ? ['--app-password-stdin'] : ['--app-password', secret]
+      const args = command === 'onboard' ? ['--skip-schema', '--skip-submit'] : []
+      const { stdout, stderr, exitCode } = await invokeCli([
+        'wordpress', command, 'test-proj', '--url', site.url, '--user', 'admin', '--format', 'json',
+        ...passwordArgs, ...args,
+      ])
+
+      expect(exitCode).toBeUndefined()
+      const receipt = command === 'connect'
+        ? { connected: true, projectName: 'test-proj' }
+        : { projectName: 'test-proj', steps: expect.arrayContaining([{ name: 'connect', status: 'completed', summary: `Connected to ${site.url}` }]) }
+      expect(parseJsonOutput(stdout)).toMatchObject(receipt)
+      expect(stdout + stderr).not.toContain(secret)
+      expect(stdout + stderr).not.toContain(auth)
+      const stored = parse(fs.readFileSync(harness.configPath, 'utf-8')) as {
+        wordpress?: { connections: Array<{ projectName: string; appPassword: string }> }
+      }
+      expect(stored.wordpress?.connections).toEqual([
+        expect.objectContaining({ projectName: 'test-proj', appPassword: secret }),
+      ])
+      expect(site.requests.find(({ path }) => path.startsWith('/wp-json/wp/v2/users/me?'))?.headers.authorization)
+        .toBe(auth)
+      if (source === 'legacy') {
+        expect(stderr.trim().split('\n')).toHaveLength(1)
+        expect(parseJsonOutput(stderr)).toMatchObject({ notice: {
+          code: 'DEPRECATED_OPTION',
+          message: expect.stringMatching(/--app-password is deprecated.*--app-password-stdin.*--app-password-env/u),
+        } })
+      } else {
+        expect(stderr).toBe('')
+      }
+    } finally {
+      stdin.destroy()
+    }
+  })
+
+  it('refuses empty or conflicting password sources before WordPress setup contacts the site', async () => {
+    const command = 'connect'
+    originalConfigDir = process.env.CANONRY_CONFIG_DIR
+
+    const harness = await startHarness()
+    closeHarness = harness.close
+    process.env.CANONRY_CONFIG_DIR = harness.tmpDir
+    const site = await startWordpressSite((_request, response) => response.writeHead(500).end())
+    closeSite = site.close
+
+    const prefix = ['wordpress', command, 'test-proj', '--url', site.url, '--user', 'admin', '--format', 'json']
+    const secret = 'wp-canary argument'
+    vi.stubEnv('WP_APP_PASSWORD', undefined)
+
+    for (const args of [
+      ['--app-password-env', 'WP_APP_PASSWORD', '--app-password-stdin'],
+      ['--app-password-stdin', '--app-password', secret],
+    ]) {
+      const result = await invokeCli([...prefix, ...args])
+      expect(result.exitCode).toBe(1)
+      expect(result.stdout).toBe('')
+      expect(parseJsonOutput(result.stderr)).toMatchObject({ error: { code: 'CLI_USAGE_ERROR', message: expect.stringContaining('one WordPress Application Password source') } })
+      expect(result.stderr).not.toContain(secret)
+    }
+
+    const missingEnv = await invokeCli([...prefix, '--app-password-env', 'WP_APP_PASSWORD'])
+    expect(missingEnv.exitCode).toBe(1)
+    expect(parseJsonOutput(missingEnv.stderr)).toMatchObject({ error: {
+      code: 'WORDPRESS_APP_PASSWORD_REQUIRED', message: expect.stringContaining('environment variable'),
+    } })
+
+    const stdin = new PassThrough()
+    vi.spyOn(process, 'stdin', 'get').mockReturnValue(stdin as typeof process.stdin)
+    stdin.end('\nignored password\n')
+    const emptyStdin = await invokeCli([...prefix, '--app-password-stdin'])
+    expect(emptyStdin.exitCode).toBe(1)
+    expect(parseJsonOutput(emptyStdin.stderr)).toMatchObject({ error: {
+      code: 'WORDPRESS_APP_PASSWORD_REQUIRED', message: expect.stringContaining('first line'),
+    } })
+    expect(emptyStdin.stderr).not.toContain('ignored password')
+    expect(site.requests).toEqual([])
   })
 
   it('shows an actionable error when wordpress connect fails with invalid credentials', async () => {

@@ -1343,7 +1343,7 @@ Both require `webflow.publish` or unrestricted authority and operator approval. 
 ## WordPress Integration
 
 ```bash
-cnry wordpress connect <project> --url <url> --user <user> --app-password <password>   # connect
+cnry wordpress connect <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD   # connect
 cnry wordpress disconnect <project>                          # disconnect
 cnry wordpress status <project>                              # connection status
 cnry wordpress pages <project> [--live|--staging]            # list pages
@@ -1363,8 +1363,10 @@ cnry wordpress staging status <project>                      # staging config st
 cnry wordpress staging push <project>                        # manual staging push handoff
 cnry wordpress llms-txt <project>                            # read /llms.txt
 cnry wordpress set-llms-txt <project>                        # manual llms.txt handoff
-cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # full onboarding workflow
+cnry wordpress onboard <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD  # full onboarding workflow
 ```
+
+For connect and onboard, export the named environment variable or use `--app-password-stdin` to read the first line of piped input. Choose one password source.
 
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
 
