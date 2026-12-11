@@ -401,6 +401,8 @@ The pattern:
    ```
 4. Run `pnpm --filter @canonry/canonry-api-client gen` to regenerate the SDK.
 
+`test/openapi-contract.test.ts` requires every registered schema to be referenced by a route.
+
 `rawJsonResponse(..., looseObjectSchema)` is **capped** by the test
 `packages/api-routes/test/no-new-loose-routes.test.ts` — the current count is
 the high-water mark, and CI fails if it grows. To add an endpoint without a
@@ -419,6 +421,10 @@ Routes fire lifecycle hooks via `opts` callbacks: `onRunCreated`, `onProviderUpd
 ### Probe runs
 
 `src/helpers.ts`: `notProbeRun()` — Drizzle predicate every dashboard/analytics/report/timeline/intelligence read MUST AND-in to exclude probe runs — see root AGENTS.md "Probe runs" section.
+
+- `POST /api/v1/projects/:name/runs` with `"trigger": "probe"` starts a probe run (CLI `canonry run --probe`). External callers may send only `manual` or `probe` (`runTriggerRequestSchema`); `scheduled`, `config-apply`, and `backfill` are server-set.
+- Per-run detail endpoints that take a `runId` (`GET /runs/:id`, screenshots, browser diffs, GSC inspect lookups) include probes.
+- `GET /projects/:name/runs` includes probes; the dashboard overview filters them in `apps/web/src/queries/use-dashboard-overview.ts`. `GET /runs` excludes them unless `?includeProbe=1` (or `true`).
 
 A spot check (`runs.queries` or `runs.measurement_scope` set) stores real answers for the queries it asked but is never a whole-project sweep. A run-level series (trend points, run history, health history) or a "latest/previous sweep" pick also ANDs in `notScopedRun()` (or filters with `isScopedRun(run)`, or uses analytics `measuredWhole`); per-query evidence (timeline, What changed's previous check, visibility stats) keeps it. A run pinned by id stays readable. Add a case to `test/spot-check-exclusion.test.ts` for every new series or latest-sweep read.
 

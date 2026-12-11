@@ -17,7 +17,16 @@
     "claude",
     "gemini",
     "perplexity",
-    "self-hosted"
+    "self-hosted",
+    "ai-search",
+    "llm-seo",
+    "brand-mentions",
+    "share-of-voice",
+    "ai-crawlers",
+    "mcp-server",
+    "claude-code",
+    "codex",
+    "cli"
   ],
   "license": "MIT",
   "homepage": "https://canonry.ai",

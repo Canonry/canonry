@@ -17,7 +17,12 @@ const shapes = {
 function icon(name) {
   return `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`
 }
-const symbols = ['home', 'box', 'grid', 'book', 'agent', 'book', 'cli', 'api', 'tool', 'book']
+const symbols = {
+  '/': 'home', '/quickstart': 'box', '/features': 'grid', '/directory': 'book', '/agents': 'agent', '/recipes': 'book',
+  '/guides/ai-visibility-json': 'book', '/guides/multi-location': 'book',
+  '/guides/competitor-citation-gaps': 'book', '/guides/crawlers-citations-referrals': 'book',
+  '/cli': 'cli', '/api': 'api', '/tools': 'tool', '/handbook': 'book',
+}
 const artwork = `<svg class="art" viewBox="0 0 245 176" fill="none" aria-hidden="true">
   <defs><pattern id="dots" width="11" height="11" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1" fill="#d3dedb"/></pattern>
   <g id="tile" stroke-linejoin="round"><path d="M45 51v8l78 40 78-40v-8l-78 40Z" fill="#c2e9da"/>
@@ -35,11 +40,10 @@ export function layout({ page, article, headings, origin, repository, version, e
   const index = navigation.findIndex(([href]) => href === current)
   const md = (path === '/' ? '/index' : path) + '.md'
   let group
-  let count = 0
   const nav = Object.entries(sections).map(([name, links]) => {
     if (links.some(([href]) => href === current)) group = name
     return `<h2>${e(name)}</h2>` + links.map(([href, label]) => {
-      const symbol = symbols[count++]
+      const symbol = symbols[href]
       return `<a href="${browserPath(href)}"${href === current ? ' aria-current="page"' : ''}>${symbol ? icon(symbol) : ''}${e(label)}</a>`
     }).join('')
   }).join('')
