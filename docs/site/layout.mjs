@@ -36,6 +36,18 @@ const artwork = `<svg class="art" viewBox="0 0 245 176" fill="none" aria-hidden=
 
 export function layout({ page, article, headings, origin, repository, version, escape: e }) {
   const path = page.path
+  const canonical = origin + browserPath(path)
+  const structuredData = JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': path === '/' || path === '/directory' ? 'WebPage' : 'TechArticle',
+    name: page.title,
+    description: page.description,
+    url: canonical,
+    inLanguage: 'en',
+    isPartOf: { '@type': 'WebSite', name: 'Canonry Open Source Docs', url: origin + '/' },
+    publisher: { '@type': 'Organization', name: 'Canonry', url: 'https://canonry.ai/' },
+    ...(page.dateModified && { dateModified: page.dateModified }),
+  }).replaceAll('<', '\\u003c')
   const current = page.parent || path
   const index = navigation.findIndex(([href]) => href === current)
   const md = (path === '/' ? '/index' : path) + '.md'
@@ -55,7 +67,8 @@ export function layout({ page, article, headings, origin, repository, version, e
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${e(page.title)} · Canonry Open Source Docs</title>
 <meta name="description" content="${e(page.description)}">
-<link rel="canonical" href="${origin}${browserPath(path)}"><link rel="alternate" type="text/markdown" href="${origin}${md}">
+<link rel="canonical" href="${canonical}"><link rel="alternate" type="text/markdown" href="${origin}${md}">
+<script type="application/ld+json">${structuredData}</script>
 <link rel="index" type="application/json" href="/directory.json">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -70,7 +83,7 @@ export function layout({ page, article, headings, origin, repository, version, e
 <div class="shell"><nav id="nav" aria-label="Documentation"><p class="edition"><i></i>Open source <span>v${e(version)}</span></p>${nav}</nav>
 <main id="main"><div class="crumb"><span>${e(group)} <b>/</b> ${page.parent ? `<a href="${browserPath(current)}">${e(navigation[index][1])}</a>` : e(navigation[index][1])}</span>
 <button data-page="${md}">${icon('copy')}Copy page</button></div>
-<article class="${path === '/directory' ? 'directory' : 'guide'}">${path === '/' ? artwork : ''}${article}</article>
+<article class="${path === '/directory' ? 'directory' : 'guide'}">${path === '/' ? artwork : ''}${article}${page.dateModified ? `\n<p>Last updated <time datetime="${e(page.dateModified)}">${e(page.dateModified)}</time></p>` : ''}</article>
 <footer><a href="${md}">View Markdown</a><a href="${repository}${page.source}">Source on GitHub ${icon('arrow')}</a></footer>
 <div class="next">${adjacent(-1, '← Previous')}${adjacent(1, 'Next →')}</div></main>
 <aside><h2>On this page</h2>${headings.map(h => `<a href="#${e(h.id)}">${e(h.title)}</a>`).join('')}

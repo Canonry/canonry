@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # Last-modified dates come from the authored guide's history.
       - uses: ./.github/actions/setup
       - name: Generate the open-source docs
         working-directory: docs/site

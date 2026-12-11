@@ -1,5 +1,6 @@
 import { readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { dirname, posix } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
@@ -18,6 +19,26 @@ const pages = new Map()
 const assets = new Set()
 const search = []
 const files = []
+function git(args) {
+  try {
+    return execFileSync('git', ['-C', '../..', ...args], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    return ''
+  }
+}
+const canReadHistory = git(['rev-parse', '--is-shallow-repository']) === 'false'
+const lastModified = new Map()
+function guideDate(source) {
+  // Generated references have several inputs; a single source date would be misleading.
+  if (!canReadHistory || !source.endsWith('.md')) return
+  if (!lastModified.has(source)) {
+    const date = git(['log', '-1', '--format=%cs', '--', source])
+    lastModified.set(source, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined)
+  }
+  return lastModified.get(source)
+}
 rmSync('dist', { force: true, recursive: true })
 function asset(name, content) {
   if (!/^[\w./-]+$/.test(name) || name.includes('..') || assets.has('/' + name)) throw Error('Bad asset ' + name)
@@ -103,6 +124,7 @@ for (const page of pages.values()) {
     }
   }
   page.description = search.find(r => r.url === browserPath(page.path))?.text.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').slice(0, 155) || page.title
+  page.dateModified = guideDate(page.source)
   const article = md.renderer.render(tokens, md.options, {})
   asset(stem + '.md', page.markdown)
   asset(browserPath(page.path).slice(1) + 'index.html', layout({ page, article, headings, origin, repository, version, escape }))
@@ -111,7 +133,7 @@ for (const page of pages.values()) {
 const ordered = [...pages.values()].sort((a, b) => a.path.localeCompare(b.path))
 asset('llms-full.txt', ordered.map(p => p.markdown).join('\n---\n\n'))
 asset('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-  ordered.map(p => `<url><loc>${origin}${browserPath(p.path)}</loc></url>`).join('\n') + '\n</urlset>')
+  ordered.map(p => `<url><loc>${origin}${browserPath(p.path)}</loc>${p.dateModified ? `<lastmod>${p.dateModified}</lastmod>` : ''}</url>`).join('\n') + '\n</urlset>')
 asset('robots.txt', 'User-agent: *\nAllow: /\nSitemap: ' + origin + '/sitemap.xml\n')
 asset('search.json', JSON.stringify(search))
 for (const [name, src] of Object.entries({
