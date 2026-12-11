@@ -6074,6 +6074,7 @@ export type ProjectOverviews = Array<{
                 skippedUnleasedMessages: number;
                 acceptedEvents: number;
                 duplicateEvents: number;
+                logImportCoveredEvents?: number;
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
@@ -12139,6 +12140,7 @@ export type LatestProjectRunDto = {
             skippedUnleasedMessages: number;
             acceptedEvents: number;
             duplicateEvents: number;
+            logImportCoveredEvents?: number;
             backlogAtFirstPull: number | null;
             backlogAtLastPull: number | null;
             elapsedMs: number;
@@ -12492,6 +12494,7 @@ export type TriggerAllRunsResponse = Array<{
         skippedUnleasedMessages: number;
         acceptedEvents: number;
         duplicateEvents: number;
+        logImportCoveredEvents?: number;
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
@@ -17581,6 +17584,7 @@ export type ProjectOverviewDto = {
                 skippedUnleasedMessages: number;
                 acceptedEvents: number;
                 duplicateEvents: number;
+                logImportCoveredEvents?: number;
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
@@ -19672,6 +19676,7 @@ export type RunDetailDto = {
         skippedUnleasedMessages: number;
         acceptedEvents: number;
         duplicateEvents: number;
+        logImportCoveredEvents?: number;
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
@@ -20036,6 +20041,7 @@ export type RunDto = {
         skippedUnleasedMessages: number;
         acceptedEvents: number;
         duplicateEvents: number;
+        logImportCoveredEvents?: number;
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
@@ -20127,6 +20133,7 @@ export type RunsAttentionDto = {
                 skippedUnleasedMessages: number;
                 acceptedEvents: number;
                 duplicateEvents: number;
+                logImportCoveredEvents?: number;
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
@@ -23026,6 +23033,7 @@ export type TrafficSourceDetailDto = {
             skippedUnleasedMessages: number;
             acceptedEvents: number;
             duplicateEvents: number;
+            logImportCoveredEvents?: number;
             backlogAtFirstPull: number | null;
             backlogAtLastPull: number | null;
             elapsedMs: number;
@@ -23076,6 +23084,47 @@ export type TrafficConnectCloudRunRequest = {
      * Omit to reuse this project’s saved service account for the exact GCP project, service and region. Supply a new key only through a secure credential input.
      */
     keyJson?: string;
+};
+
+export type TrafficLogImportRequest = {
+    format?: 'combined';
+    text: string;
+    firstLineNumber?: number;
+};
+
+export type TrafficLogImportResponse = {
+    sourceId: string | null;
+    sourceCreated: boolean;
+    format: 'combined';
+    linesRead: number;
+    linesParsed: number;
+    linesSkipped: number;
+    selfTrafficExcluded: number;
+    linesWithoutAiEvidence: number;
+    linesImported: number;
+    linesDuplicate: number;
+    linesCoveredByOtherSource: number;
+    crawlerHits: number;
+    aiUserFetchHits: number;
+    aiUserFetchLikelyFakeHits: number;
+    aiUserFetchBrowserNonPageHits: number;
+    aiReferralHits: number;
+    unrecognizedAgentHits: number;
+    crawlerBucketRows: number;
+    aiUserFetchBucketRows: number;
+    aiReferralBucketRows: number;
+    sampleRows: number;
+    firstRequestAt: string | null;
+    lastRequestAt: string | null;
+    recordedThrough: string | null;
+    issueCounts: Array<{
+        reason: 'format-mismatch' | 'client-address-not-first' | 'invalid-timestamp' | 'future-timestamp' | 'invalid-request-line' | 'invalid-status' | 'line-too-long';
+        lines: number;
+    }>;
+    issues: Array<{
+        lineNumber: number;
+        reason: 'format-mismatch' | 'client-address-not-first' | 'invalid-timestamp' | 'future-timestamp' | 'invalid-request-line' | 'invalid-status' | 'line-too-long';
+    }>;
 };
 
 export type TrafficSourceListResponse = {
@@ -23155,6 +23204,7 @@ export type TrafficStatusResponse = {
                 skippedUnleasedMessages: number;
                 acceptedEvents: number;
                 duplicateEvents: number;
+                logImportCoveredEvents?: number;
                 backlogAtFirstPull: number | null;
                 backlogAtLastPull: number | null;
                 elapsedMs: number;
@@ -23189,6 +23239,7 @@ export type TrafficSyncResponse = {
     aiUserFetchBucketRows: number;
     aiReferralBucketRows: number;
     sampleRows: number;
+    logImportCoveredEvents?: number;
     remainingBacklogCount?: number;
     queueDrain?: {
         type: 'cloudflare-queue';
@@ -23202,6 +23253,7 @@ export type TrafficSyncResponse = {
         skippedUnleasedMessages: number;
         acceptedEvents: number;
         duplicateEvents: number;
+        logImportCoveredEvents?: number;
         backlogAtFirstPull: number | null;
         backlogAtLastPull: number | null;
         elapsedMs: number;
@@ -46594,12 +46646,50 @@ export type PostApiV1ProjectsByNameTrafficCloudflareIngestError = PostApiV1Proje
 
 export type PostApiV1ProjectsByNameTrafficCloudflareIngestResponses = {
     /**
-     * Ingest acknowledged; droppedEvents includes normalization failures and durable-receipt duplicates. aiUserFetchBrowserNonPageHits counts browser-agent requests other than page loads, which no bucket holds.
+     * Ingest acknowledged; droppedEvents includes normalization failures, durable-receipt duplicates and requests inside a span an access-log import of the project already read. aiUserFetchBrowserNonPageHits counts browser-agent requests other than page loads, which no bucket holds.
      */
     200: CloudflareWorkerIngestResponse;
 };
 
 export type PostApiV1ProjectsByNameTrafficCloudflareIngestResponse = PostApiV1ProjectsByNameTrafficCloudflareIngestResponses[keyof PostApiV1ProjectsByNameTrafficCloudflareIngestResponses];
+
+export type PostApiV1ProjectsByNameTrafficImportData = {
+    body: TrafficLogImportRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/traffic/import';
+};
+
+export type PostApiV1ProjectsByNameTrafficImportErrors = {
+    /**
+     * Invalid request, more than 5,000 lines or 1 MiB of text (`traffic-log-import-too-large`), a project domain with no host (`project-domain-has-no-host`), or the project's access-log source is staged (`traffic-log-source-staged`): another source records the project's traffic, or the log source is paused.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The request body exceeds 7 MiB.
+     */
+    413: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameTrafficImportError = PostApiV1ProjectsByNameTrafficImportErrors[keyof PostApiV1ProjectsByNameTrafficImportErrors];
+
+export type PostApiV1ProjectsByNameTrafficImportResponses = {
+    /**
+     * Lines read; counts of imported, duplicate and skipped lines returned.
+     */
+    200: TrafficLogImportResponse;
+};
+
+export type PostApiV1ProjectsByNameTrafficImportResponse = PostApiV1ProjectsByNameTrafficImportResponses[keyof PostApiV1ProjectsByNameTrafficImportResponses];
 
 export type PostApiV1ProjectsByNameTrafficSourcesByIdActivateData = {
     body?: never;

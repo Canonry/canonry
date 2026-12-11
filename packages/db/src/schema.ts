@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { AgentProviderBackgroundPause } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
@@ -3057,6 +3057,28 @@ export const trafficEventReceipts = sqliteTable('traffic_event_receipts', {
 }, (table) => [
   primaryKey({ columns: [table.sourceId, table.eventId] }),
   index('idx_traffic_event_receipts_expires').on(table.sourceId, table.expiresAt),
+])
+
+/**
+ * Fingerprints of the access-log lines a project has imported, one row per
+ * UTC hour of request time: sorted 8-byte values (`accessLogEventFingerprint`
+ * in integration-traffic). Claimed in the same transaction as the rollups the
+ * lines write, so a line is here iff its hits are counted, and importing it
+ * again is a duplicate. Keyed by project, not source, so a log imported into a
+ * later log source still counts once. Kept for the life of the project.
+ */
+export const trafficLogImportHours = sqliteTable('traffic_log_import_hours', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  tsHour: text('ts_hour').notNull(),
+  fingerprints: blob('fingerprints', { mode: 'buffer' }).notNull(),
+  lineCount: integer('line_count').notNull(),
+  // The first and last request the log read in this hour, outside what
+  // another source counted. Other sources leave requests in between to the log.
+  coveredFrom: text('covered_from').notNull(),
+  coveredThrough: text('covered_through').notNull(),
+  updatedAt: text('updated_at').notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.projectId, table.tsHour] }),
 ])
 
 // Hourly rollup of server-observed crawler hits. Composite PK so the same
