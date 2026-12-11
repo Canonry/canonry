@@ -42,7 +42,7 @@ done
 - `--group-by` returns totals for the whole window in `groups.entries`, one row for each combination of the fields you name. If `groups.truncated` is `true`, narrow the window.
 - `citations urls --domain acme.example` lists your own pages that answers cited, one row per URL with its `answers` count. If `truncated` is `true`, page through with `--cursor <nextCursor>`.
 - Branded and non-brand citations go in separate files. A branded query names your company, so a citation for it says little about how engines rank you for the category. `unclassifiedAnswers` counts answers to queries with no class, which neither file includes. `--query-class` needs a brand name or alias on the project, unless a measurement plan classifies the queries. See [Brand aliases](../../skills/canonry/references/canonry-cli.md#brand-aliases).
-- `--since` and `--window 30d` cover the same 30 days. `--window` takes `7d`, `30d`, `90d` or `all`.
+- The traffic window starts at UTC midnight on `$since`; the citation window is the rolling 30 days before the read, so their start times can differ by less than a day. `--window` takes `7d`, `30d`, `90d` or `all`.
 
 ## 2. Join them by path
 

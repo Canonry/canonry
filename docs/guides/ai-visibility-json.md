@@ -88,7 +88,7 @@ Then run it:
 jq --slurpfile q "queries-$today.json" -f summary.jq "answers-$today.json"
 ```
 
-The citation denominator (`citationMeasured`) leaves out answers from engines with no source list. `cnry visibility-compare` also leaves out answers where the engine did not search the web. The export does not mark those answers, so the two cited rates can use different denominators. `unclassified` collects answers whose query has no single class, for example when the project has no brand name to match, and answers to queries removed since (`queryId: null`). Never fold them into `non-brand`.
+The citation denominator (`citationMeasured`) leaves out answers from engines with no source list. On frozen measurement-plan frames, `cnry visibility-compare` also leaves out answers where the engine did not search the web; its Simple project frame counts them as misses. The export does not mark those answers, so the two cited rates can use different denominators. `unclassified` collects answers whose query has no single class, for example when the project has no brand name to match, and answers to queries removed since (`queryId: null`). Never fold them into `non-brand`.
 
 Sample output for one sweep of the [public demo](https://custom-demo.canonry.ai/projects/summit-roofing). This is fictional data, not a measurement:
 
