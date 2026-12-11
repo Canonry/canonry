@@ -15,6 +15,7 @@ import {
 import { eq } from 'drizzle-orm'
 import { RunKinds } from '@canonry/canonry-contracts'
 import { backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
+import { storeAdvancedRun } from './helpers/advanced-plan.js'
 import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 describe('backfill answer-visibility provider reparsing', () => {
@@ -569,6 +570,167 @@ describe('backfill answer-visibility provider reparsing', () => {
     await backfillAnswerVisibilityCommand({ project: 'stale-verdict' })
 
     expect(stored()).toEqual({ answerText: 'Canonry tracks how answer engines mention a brand.', answerMentioned: true, mentionIdentity: null })
+  })
+
+  describe('an answer with no text to rescore', () => {
+    const BRAND = 'Canonry tracks how answer engines mention a brand.'
+    const responseBody = (text: string) => ({ output: [{ type: 'message', content: [{ type: 'output_text', text, annotations: [] }] }] })
+    const openAiPayload = (text: string) => JSON.stringify(responseBody(text))
+    /** The envelope a sweep stores, holding nothing a reparse would rewrite. */
+    const envelope = (apiResponse: object) => JSON.stringify({ model: 'gpt-5.4', groundingSources: [], searchQueries: [], apiResponse })
+    let projectId: string
+    let now: string
+
+    beforeEach(() => {
+      projectId = crypto.randomUUID()
+      now = new Date().toISOString()
+      db.insert(projects).values({ id: projectId, name: 'no-text', displayName: 'Canonry', canonicalDomain: 'canonry.ai', ownedDomains: '[]', country: 'US', language: 'en', providers: '["openai"]', createdAt: now, updatedAt: now }).run()
+      db.insert(runs).values({ id: 'simple', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: now }).run()
+      storeAdvancedRun(db, { id: 'advanced', projectId, now })
+    })
+
+    function storeAnswer(runId: string, id: string, answerText: string | null, answerMentioned: boolean | null, rawResponse: string | null = null) {
+      db.insert(querySnapshots).values({
+        id, runId, measurementExecutionId: runId === 'advanced' ? 'exec-builders' : null, provider: 'openai', model: 'gpt-5.4',
+        citationState: 'not-cited', answerMentioned, answerText, rawResponse, citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], createdAt: now,
+      }).run()
+    }
+
+    async function backfill(dryRun = false): Promise<Record<string, unknown>> {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      await backfillAnswerVisibilityCommand({ project: 'no-text', format: 'json', dryRun })
+      const output = JSON.parse(String(log.mock.calls.at(-1)?.[0])) as Record<string, unknown>
+      log.mockRestore()
+      return output
+    }
+
+    const stored = (id: string) => db.select({ answerText: querySnapshots.answerText, answerMentioned: querySnapshots.answerMentioned })
+      .from(querySnapshots).where(eq(querySnapshots.id, id)).get()
+
+    it('keeps its stored mention when there is no payload to reparse', async () => {
+      // Scored at run time from text the rows no longer hold; null was never checked.
+      storeAnswer('simple', 'mentioned', null, true)
+      storeAnswer('simple', 'not-mentioned', null, false)
+      storeAnswer('simple', 'unchecked', null, null)
+      storeAnswer('advanced', 'portfolio', null, true)
+      // The control: an answer with text is rescored.
+      storeAnswer('simple', 'rescored', BRAND, false)
+      const mentions = () => ['mentioned', 'not-mentioned', 'unchecked', 'portfolio', 'rescored'].map(id => stored(id)?.answerMentioned)
+
+      expect(await backfill(true)).toMatchObject({ examined: 5, updated: 0, wouldUpdate: 1, mentioned: 3 })
+      expect(mentions()).toEqual([true, false, null, true, false])
+      expect(await backfill()).toMatchObject({ examined: 5, updated: 1, mentioned: 3 })
+      expect(mentions()).toEqual([true, false, null, true, true])
+    })
+
+    it('is rescored from a payload that reparses, on Simple and Advanced runs', async () => {
+      storeAnswer('simple', 'simple-payload', null, false, openAiPayload(BRAND))
+      storeAnswer('advanced', 'portfolio-payload', null, false, openAiPayload(BRAND))
+
+      expect(await backfill(true)).toMatchObject({ examined: 2, updated: 0, wouldUpdate: 2, mentioned: 2, reparsed: 2 })
+      expect([stored('simple-payload'), stored('portfolio-payload')]).toEqual([{ answerText: null, answerMentioned: false }, { answerText: null, answerMentioned: false }])
+      expect(await backfill()).toMatchObject({ examined: 2, updated: 2, mentioned: 2, reparsed: 2 })
+      expect([stored('simple-payload'), stored('portfolio-payload')]).toEqual([{ answerText: BRAND, answerMentioned: true }, { answerText: BRAND, answerMentioned: true }])
+    })
+
+    it('keeps its stored text and mention when the payload reparses to no text, on Simple and Advanced runs', async () => {
+      // Bodies today's parser reads no answer text from, stored beside the
+      // text recorded with the answer: a response cut off while reasoning,
+      // and a message that is only a line break.
+      const cutOff = envelope({ status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'reasoning', id: 'rs_1', summary: [] }] })
+      storeAnswer('simple', 'simple-cut-off', BRAND, true, cutOff)
+      storeAnswer('advanced', 'portfolio-cut-off', BRAND, true, cutOff)
+      storeAnswer('simple', 'simple-blank', BRAND, true, envelope(responseBody('\n')))
+      // With no stored text either, the mention recorded with the answer stands.
+      storeAnswer('simple', 'simple-untexted', null, true, cutOff)
+      // The control: a payload that reparses to text replaces the stored text.
+      const OTHER = 'Answer engines rank sites by the sources they cite.'
+      storeAnswer('simple', 'rewritten', OTHER, false, envelope(responseBody(BRAND)))
+      const answers = () => ['simple-cut-off', 'portfolio-cut-off', 'simple-blank', 'simple-untexted', 'rewritten'].map(id => stored(id))
+      const kept = [
+        { answerText: BRAND, answerMentioned: true },
+        { answerText: BRAND, answerMentioned: true },
+        { answerText: BRAND, answerMentioned: true },
+        { answerText: null, answerMentioned: true },
+      ]
+
+      expect(await backfill(true)).toMatchObject({ examined: 5, updated: 0, wouldUpdate: 1, mentioned: 5, reparsed: 5 })
+      expect(answers()).toEqual([...kept, { answerText: OTHER, answerMentioned: false }])
+      expect(await backfill()).toMatchObject({ examined: 5, updated: 1, mentioned: 5, reparsed: 5 })
+      expect(answers()).toEqual([...kept, { answerText: BRAND, answerMentioned: true }])
+    })
+
+    it('leaves an answer whose payload text has surrounding whitespace as stored', async () => {
+      // The trim only asks whether the payload has text; the text is kept whole.
+      const spaced = `\n${BRAND}\n`
+      storeAnswer('simple', 'spaced', spaced, true, envelope(responseBody(spaced)))
+
+      expect(await backfill(true)).toMatchObject({ examined: 1, updated: 0, wouldUpdate: 0, mentioned: 1, reparsed: 1 })
+      expect(await backfill()).toMatchObject({ examined: 1, updated: 0, mentioned: 1, reparsed: 1 })
+      expect(stored('spaced')).toEqual({ answerText: spaced, answerMentioned: true })
+    })
+
+    it('keeps its stored sources and competitors when the payload reparses to no text, on Simple and Advanced runs', async () => {
+      // Stored with the sources, search and competitors read from the answer
+      // when it was recorded; today's parser reads none of it from the body.
+      const recorded = { groundingSources: [{ uri: 'https://canonry.ai/pricing', title: 'canonry.ai' }], searchQueries: ['canonry pricing'] }
+      const cutOff = JSON.stringify({ model: 'gpt-5.4', ...recorded, apiResponse: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'web_search_call', id: 'ws_1', status: 'completed', action: { type: 'search', query: 'canonry pricing' } }, { type: 'reasoning', id: 'rs_1', summary: [] }] } })
+      const storeCited = (runId: string, id: string, answerText: string | null, rawResponse: string) => db.insert(querySnapshots).values({
+        id, runId, measurementExecutionId: runId === 'advanced' ? 'exec-builders' : null, provider: 'openai', model: 'gpt-5.4',
+        citationState: 'cited', answerMentioned: true, answerText, rawResponse, citedDomains: ['canonry.ai'],
+        competitorOverlap: ['rival.example'], recommendedCompetitors: ['Rival'], createdAt: now,
+      }).run()
+      storeCited('simple', 'simple-cut-off', BRAND, cutOff)
+      storeCited('advanced', 'portfolio-cut-off', BRAND, cutOff)
+      storeCited('simple', 'simple-untexted', null, cutOff)
+      // The control: a body the parser reads, which cites nothing, replaces the stored sources.
+      storeCited('simple', 'rewritten', BRAND, JSON.stringify({ model: 'gpt-5.4', ...recorded, apiResponse: responseBody(BRAND) }))
+      const row = (id: string) => db.select({
+        answerText: querySnapshots.answerText, answerMentioned: querySnapshots.answerMentioned, citationState: querySnapshots.citationState,
+        citedDomains: querySnapshots.citedDomains, competitorOverlap: querySnapshots.competitorOverlap,
+        recommendedCompetitors: querySnapshots.recommendedCompetitors, rawResponse: querySnapshots.rawResponse,
+      }).from(querySnapshots).where(eq(querySnapshots.id, id)).get()
+      const keptIds = ['simple-cut-off', 'portfolio-cut-off', 'simple-untexted']
+      db.update(querySnapshots).set({ retrievalContract: 'native-auto-v1', retrievalStatus: 'unknown' }).where(eq(querySnapshots.id, 'simple-cut-off')).run()
+      const before = keptIds.map(row)
+
+      expect(await backfill(true)).toMatchObject({ examined: 4, updated: 0, wouldUpdate: 2, mentioned: 4, reparsed: 4, retrievalRelabeled: 1 })
+      expect(await backfill()).toMatchObject({ examined: 4, updated: 2, mentioned: 4, reparsed: 4, retrievalRelabeled: 1 })
+      expect(keptIds.map(row)).toEqual(before)
+      expect(db.select({ contract: querySnapshots.retrievalContract, status: querySnapshots.retrievalStatus }).from(querySnapshots).where(eq(querySnapshots.id, 'simple-cut-off')).get()).toEqual({ contract: 'search-required-v1', status: 'used' })
+      const rewritten = row('rewritten')
+      expect([rewritten?.citationState, rewritten?.citedDomains, JSON.parse(rewritten?.rawResponse ?? '{}').groundingSources]).toEqual(['not-cited', [], []])
+    })
+
+    it('repairs Gemini and Perplexity sources when an unfinished payload has no answer prose', async () => {
+      const payloads = [
+        { provider: 'gemini', model: 'gemini-3.8-flash', apiResponse: {
+          candidates: [{ finishReason: 'MAX_TOKENS', content: { role: 'model', parts: [] }, groundingMetadata: {
+            webSearchQueries: ['Canonry pricing'], groundingChunks: [{ web: { uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/opaque-source', title: 'canonry.ai' } }],
+          } }], usageMetadata: { promptTokenCount: 210, candidatesTokenCount: 0, totalTokenCount: 465, thoughtsTokenCount: 255 },
+        } },
+        { provider: 'perplexity', model: 'perplexity/sonar', apiResponse: {
+          id: 'resp_sources_without_message', status: 'completed', output: [{ type: 'search_results', id: 'search_1', results: [{ id: '1', url: 'https://canonry.ai/pricing', title: 'Canonry pricing', snippet: 'Track brand mentions and grounded citations across answer engines.' }] }],
+          usage: { input_tokens: 43, output_tokens: 0, total_tokens: 43 },
+        } },
+      ]
+      for (const runId of ['simple', 'advanced']) {
+        for (const payload of payloads) {
+          db.insert(querySnapshots).values({
+            id: `${runId}-${payload.provider}`, runId, measurementExecutionId: runId === 'advanced' ? 'exec-builders' : null,
+            provider: payload.provider, model: payload.model, answerText: null, answerMentioned: true, citationState: 'not-cited',
+            citedDomains: ['vertexaisearch.cloud.google.com'], competitorOverlap: [], recommendedCompetitors: [],
+            rawResponse: JSON.stringify({ model: payload.model, groundingSources: [], searchQueries: [], apiResponse: payload.apiResponse }), createdAt: now,
+          }).run()
+        }
+      }
+      expect(await backfill(true)).toMatchObject({ examined: 4, updated: 0, wouldUpdate: 4, mentioned: 4, reparsed: 4 })
+      expect(await backfill()).toMatchObject({ examined: 4, updated: 4, mentioned: 4, reparsed: 4 })
+      const rows = db.select().from(querySnapshots).all()
+      expect(rows.map(row => ({ text: row.answerText, mentioned: row.answerMentioned, citation: row.citationState, domains: row.citedDomains })))
+        .toEqual(Array.from({ length: 4 }, () => ({ text: null, mentioned: true, citation: 'cited', domains: ['canonry.ai'] })))
+      expect(rows.every(row => JSON.parse(row.rawResponse ?? '{}').groundingSources.length === 1)).toBe(true)
+    })
   })
 
   it('--dry-run reports would-update counts without writing to the DB', async () => {
