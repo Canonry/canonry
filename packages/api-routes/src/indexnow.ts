@@ -382,9 +382,8 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
       } else {
         const sinceTime = Date.parse(body.since)
         for (const entry of entries) {
-          const changedAt = entry.lastmod === null ? Number.NaN : Date.parse(entry.lastmod)
-          if (Number.isNaN(changedAt)) withoutLastmod += 1
-          else if (changedAt < sinceTime) unchanged += 1
+          if (entry.lastmod === null) withoutLastmod += 1
+          else if (Date.parse(entry.lastmod) < sinceTime) unchanged += 1
           else candidates.push(entry.url)
         }
         if (found > 0 && withoutLastmod === found) {

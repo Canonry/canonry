@@ -381,17 +381,20 @@ describe('IndexNow submit', () => {
 
     it('selects the pages changed on or after since, and counts the rest', async () => {
       sitemap(`
-        <url><loc>${page('new')}</loc><lastmod>2026-12-05</lastmod></url>
+        <url><loc><![CDATA[${page('new#photos')}]]></loc><lastmod><![CDATA[2026-12-05]]></lastmod></url>
+        <url><loc>${page('new')}</loc><lastmod>2026-01-01</lastmod></url>
+        <url><loc>${page('invalid')}</loc><lastmod>2026-02-30</lastmod></url>
+        <url><loc>${page('old#section')}</loc><lastmod>2026-02-30</lastmod></url>
         <url><loc>${page('edited')}</loc><lastmod>2026-12-01T09:30:00+00:00</lastmod></url>
         <url><loc>${page('midnight')}</loc><lastmod>2026-12-01</lastmod></url>
-        <url><loc>${page('old')}</loc><lastmod>2026-11-30</lastmod></url>
+        <url><loc>${page('old')}</loc><lastmod>2026-02-27</lastmod></url>
         <url><loc>${page('undated')}</loc></url>
         <url><loc>https://elsewhere.test/new</loc><lastmod>2026-12-06</lastmod></url>`)
 
-      const result = await submitted('local', { sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01', dryRun: true })
+      const result = await submitted('local', { sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-03-01', dryRun: true })
 
-      expect(result).toMatchObject({ source: 'sitemap', sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01' })
-      expect(result.summary).toEqual({ found: 6, unchanged: 1, withoutLastmod: 1, rejected: 1, selected: 3, sent: 0, accepted: 0, notSent: 3 })
+      expect(result).toMatchObject({ source: 'sitemap', sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-03-01' })
+      expect(result.summary).toEqual({ found: 7, unchanged: 1, withoutLastmod: 2, rejected: 1, selected: 3, sent: 0, accepted: 0, notSent: 3 })
       expect(result.hosts[0]!.urls).toEqual([page('edited'), page('midnight'), page('new')])
       expect(result.rejected).toEqual([{ url: 'https://elsewhere.test/new', reason: 'not-project-domain', message: expect.any(String) }])
     })

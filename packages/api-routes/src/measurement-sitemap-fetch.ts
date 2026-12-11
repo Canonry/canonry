@@ -1,4 +1,4 @@
-import { isLocationRedirectStatus, compareText, sortedUnique as sortedUniqueUrls } from '@canonry/canonry-contracts'
+import { indexNowSinceSchema, isLocationRedirectStatus, compareText, sortedUnique as sortedUniqueUrls } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import dns from 'node:dns/promises'
 import { gunzip } from 'node:zlib'
@@ -98,7 +98,7 @@ export async function fetchMeasurementSitemap(
   return { urls: [...walk.entries.keys()].sort(compareText), fetchedSitemaps: walk.fetchedSitemaps, bytesChecksum: documents.digest('hex') }
 }
 
-/** One page a sitemap lists, with its `<lastmod>` as written (null when absent). */
+/** One page a sitemap lists, with its `<lastmod>` validated (null when absent or invalid). */
 export interface SitemapEntry {
   url: string
   lastmod: string | null
@@ -113,7 +113,7 @@ export async function fetchSitemapEntries(
   sitemapUrl: string,
   options: MeasurementSitemapFetchOptions = {},
 ): Promise<{ entries: SitemapEntry[]; fetchedSitemaps: number }> {
-  const walk = await walkSitemaps(sitemapUrl, options, () => {})
+  const walk = await walkSitemaps(sitemapUrl, options, () => {}, true)
   const entries = [...walk.entries.keys()].sort(compareText).map((url) => ({ url, lastmod: walk.entries.get(url) ?? null }))
   return { entries, fetchedSitemaps: walk.fetchedSitemaps }
 }
@@ -131,6 +131,7 @@ async function walkSitemaps(
   sitemapUrl: string,
   options: MeasurementSitemapFetchOptions,
   onDocument: (sitemap: string, xml: string) => void,
+  stripPageFragments = false,
 ): Promise<{ entries: Map<string, string | null>; fetchedSitemaps: number }> {
   const limits = { ...DEFAULT_MEASUREMENT_SITEMAP_LIMITS, ...options.limits }
   assertLimits(limits)
@@ -163,7 +164,7 @@ async function walkSitemaps(
       for (const child of childSitemaps) await visit(child, depth + 1)
       return
     }
-    for (const entry of urlSetEntries(xml)) {
+    for (const entry of urlSetEntries(xml, stripPageFragments)) {
       if (entries.has(entry.url)) {
         entries.set(entry.url, laterLastmod(entries.get(entry.url) ?? null, entry.lastmod))
         continue
@@ -384,13 +385,16 @@ function sitemapIndexLocations(xml: string): string[] {
 }
 
 /** Each `<url>`'s location and `<lastmod>`, sorted by URL, one per URL (its latest `<lastmod>`). */
-function urlSetEntries(xml: string): SitemapEntry[] {
+function urlSetEntries(xml: string, stripPageFragments: boolean): SitemapEntry[] {
   if (!hasXmlElement(xml, 'urlset')) return []
   const byUrl = new Map<string, string | null>()
   for (const element of xmlElementContents(xml, 'url')) {
-    const [url] = extractLocation(element)
-    if (!url) continue
-    const lastmod = xmlElementContents(element, 'lastmod')[0]?.trim() || null
+    const [location] = extractLocation(element)
+    if (!location) continue
+    const url = stripPageFragments ? location.split('#', 1)[0]! : location
+    const value = xmlElementContents(element, 'lastmod')[0]
+    const date = value ? indexNowSinceSchema.safeParse(xmlText(value)) : null
+    const lastmod = date?.success && Number.isFinite(Date.parse(date.data)) ? date.data : null
     byUrl.set(url, byUrl.has(url) ? laterLastmod(byUrl.get(url) ?? null, lastmod) : lastmod)
   }
   return [...byUrl.keys()].sort(compareText).map((url) => ({ url, lastmod: byUrl.get(url) ?? null }))
@@ -400,16 +404,12 @@ function urlSetEntries(xml: string): SitemapEntry[] {
 function laterLastmod(current: string | null, next: string | null): string | null {
   if (current === null) return next
   if (next === null) return current
-  const currentTime = Date.parse(current)
-  const nextTime = Date.parse(next)
-  if (Number.isNaN(nextTime)) return current
-  if (Number.isNaN(currentTime)) return next
-  return nextTime > currentTime ? next : current
+  return Date.parse(next) > Date.parse(current) ? next : current
 }
 
 function extractLocation(xml: string): string[] {
   const value = xmlElementContents(xml, 'loc')[0]?.trim()
-  return value ? [normalizeSitemapUrl(decodeXmlEntities(value))] : []
+  return value ? [normalizeSitemapUrl(xmlText(value))] : []
 }
 
 /**
@@ -516,7 +516,9 @@ function normalizeSitemapUrl(value: string): string {
   return parsed.href
 }
 
-function decodeXmlEntities(value: string): string {
+function xmlText(raw: string): string {
+  const value = raw.trim()
+  if (value.startsWith('<![CDATA[') && value.endsWith(']]>')) return value.slice(9, -3).trim()
   return value.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" })[entity]!)
 }
 
