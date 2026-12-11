@@ -883,8 +883,9 @@ for Simple and Advanced alike). Advanced class metrics then use the separate
 run counts. A `scope` or `marketKey` answers entirely from the frozen frame at
 the top level, and is refused when either month holds runs whose plan cannot
 be reconstructed. On frozen frames, answers with incomplete source capture
-leave every citation figure and are counted in `excludedUnknown`. All reads use
-stored evidence.
+leave every citation figure and are counted in `excludedUnknown`; answers
+written without a web search leave the cited figures, class rates included,
+and are counted in `excludedNoRetrieval`. All reads use stored evidence.
 The CLI exposes the same selectors as `--scope`, `--scope-key`, `--market-key`,
 `--provider`, and `--location`, and `--format json` returns the same response.
 

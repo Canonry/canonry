@@ -545,6 +545,14 @@ export function computeVisibilityCompare(input: ComputeVisibilityCompareInput): 
     const notMeasured = signal === 'cited'
       ? selected.filter(snapshot => snapshot.citationState === CitationStates['not-measured']).length
       : 0
+    // So is an answer written without a web search, as the pooled cited rate
+    // counts it: it never had a chance to cite. An incomplete source list
+    // stays unknown even then, as in `countPeriod`.
+    const noRetrieval = signal === 'cited'
+      ? selected.filter(snapshot => snapshot.citationState !== CitationStates['not-measured']
+        && snapshot.citationChecked !== false
+        && snapshot.retrievalStatus === RetrievalStatuses['not-used']).length
+      : 0
     const checked = selected.filter(snapshot => signal === 'mention'
       ? typeof snapshot.answerMentioned === 'boolean'
       : snapshot.citationState !== CitationStates['not-measured']
@@ -555,8 +563,9 @@ export function computeVisibilityCompare(input: ComputeVisibilityCompareInput): 
       : snapshot.citationState === CitationStates.cited).length
     return {
       ...period(numerator, checked.length),
-      excludedUnknown: selected.length - checked.length - notMeasured,
+      excludedUnknown: selected.length - checked.length - notMeasured - noRetrieval,
       ...(notMeasured > 0 ? { excludedNotMeasured: notMeasured } : {}),
+      ...(noRetrieval > 0 ? { excludedNoRetrieval: noRetrieval } : {}),
     }
   }
   for (const queryClass of ['branded', 'non-brand'] as const) {
