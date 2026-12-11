@@ -517,12 +517,17 @@ function normalizeSitemapUrl(value: string): string {
 }
 
 function xmlText(raw: string): string {
-  const value = raw.trim()
-  if (value.startsWith('<![CDATA[') && value.endsWith(']]>')) return value.slice(9, -3).trim()
-  return value.replace(/&(?:amp|lt|gt|quot|apos);/g, (entity) => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" })[entity]!)
+  // Decode once before URL parsing so the # in a numeric reference cannot
+  // start a fragment. CDATA is already literal, even beside escaped text.
+  return raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>|&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (entity: string, literal: string | undefined) => {
+    if (literal !== undefined) return literal
+    if (entity[1] !== '#') return ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" })[entity]!
+    const hex = entity[2] === 'x'
+    const code = Number.parseInt(entity.slice(hex ? 3 : 2, -1), hex ? 16 : 10)
+    if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) throw new Error('Invalid XML character reference')
+    return String.fromCodePoint(code)
+  }).trim()
 }
-
-
 
 function firstHeader(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value

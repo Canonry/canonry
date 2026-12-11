@@ -77,11 +77,15 @@ test('keeps each page\'s latest readable lastmod across a sitemap index', async 
       return xml(`<urlset>
         <url><loc>https://public.example.test/rooms</loc><lastmod>2026-11-01</lastmod></url>
         <url><loc>https://public.example.test/about</loc></url>
+        <url><loc>https://public.example.test/rooms?a=1&#38;b=2#photos</loc><lastmod>2026-11-02</lastmod></url>
+        <url><loc>https://public.example.test/rooms?a=1&#x26;b=4</loc></url>
+        <url><loc><![CDATA[https://public.example.test/rooms?tag=&amp;]]></loc></url>
         <url><loc>https://public.example.test/faq</loc><lastmod>not a date</lastmod></url>
       </urlset>`)
     }
     return xml(`<urlset>
       <url><loc>https://public.example.test/rooms</loc><lastmod> 2026-12-05T08:00:00+00:00 </lastmod></url>
+      <url><loc>https://public.example.test/rooms?tag=&#38;amp;</loc><lastmod>2026-12-05</lastmod></url>
       <url><loc>https://public.example.test/faq</loc><lastmod>2026-10-10</lastmod></url>
       <url><loc>https://public.example.test/rooms</loc><lastmod>2026-09-01</lastmod></url>
     </urlset>`)
@@ -92,6 +96,9 @@ test('keeps each page\'s latest readable lastmod across a sitemap index', async 
       { url: 'https://public.example.test/about', lastmod: null },
       { url: 'https://public.example.test/faq', lastmod: '2026-10-10' },
       { url: 'https://public.example.test/rooms', lastmod: '2026-12-05T08:00:00+00:00' },
+      { url: 'https://public.example.test/rooms?a=1&b=2', lastmod: '2026-11-02' },
+      { url: 'https://public.example.test/rooms?a=1&b=4', lastmod: null },
+      { url: 'https://public.example.test/rooms?tag=&amp;', lastmod: '2026-12-05' },
     ],
     fetchedSitemaps: 3,
   })
