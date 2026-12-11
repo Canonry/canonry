@@ -37,7 +37,10 @@ describe('sentiment MCP parity', () => {
     const result = await withToolErrors(() => spec.handler(fake, spec.inputSchema.parse(entry.input)))
     expect(call).toHaveBeenCalledWith(...entry.args)
     expect(result.structuredContent).toEqual(sentimentFixtureSummary)
-    expect(result.content).toEqual([{ type: 'text', text: JSON.stringify(sentimentFixtureSummary, null, 2) }])
+    const [block] = result.content
+    expect(result.content).toHaveLength(1)
+    expect(block?.type).toBe('text')
+    expect(block?.type === 'text' && JSON.parse(block.text)).toEqual(sentimentFixtureSummary)
     expect(spec.tier).toBe('monitoring')
     for (const operation of spec.openApiOperations) expect(MCP_OPENAPI_OPERATION_CLASSIFICATIONS[operation as keyof typeof MCP_OPENAPI_OPERATION_CLASSIFICATIONS]).toBe('included')
   })

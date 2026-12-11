@@ -138,10 +138,14 @@ describe('buildAllTools', () => {
     const expectedCount = canonryMcpTools.filter((t) => !AERO_EXCLUDED_MCP_TOOLS.has(t.name) && !t.requiresConnectionProfile).length
 
     expect(tools).toHaveLength(expectedCount)
+    expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_projects_overview)
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_agent_clear)
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_results_clear)
     // A provider connection test spends on the operator's provider account.
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_provider_test)
+    // Account-wide live reports cannot run under Aero's project context.
+    expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_gsc_report)
+    expect(tools.map((t) => t.name)).toContain(CanonryMcpToolNames.canonry_gsc_performance)
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_mcp_profile)
     // Spot-check that every other tool from the registry is exposed.
     expect(tools.map((t) => t.name)).toContain(CanonryMcpToolNames.canonry_project_overview)
@@ -284,6 +288,14 @@ describe('buildAeroStateTools', () => {
       .toEqual(buildReadTools(ctx).map((t) => t.name))
     expect(buildAeroStateTools(ctx, { scope: AeroToolScopes.all }).map((t) => t.name))
       .toEqual(buildAllTools(ctx).map((t) => t.name))
+  })
+
+  it.each([AeroToolScopes.all, AeroToolScopes.readOnly])('offers only saved Webflow evidence in %s Aero', scope => {
+    const ctx = ctxFor(recordingClient([]))
+    const names = buildAeroStateTools(ctx, { scope }).map(tool => tool.name)
+    expect(names.filter(name => name.startsWith('canonry_webflow_')).sort()).toEqual([
+      'canonry_webflow_changes', 'canonry_webflow_seo_context',
+    ])
   })
 
   it('withholds sweep and schedule writes in every scope and profile when sweeps are managed', () => {

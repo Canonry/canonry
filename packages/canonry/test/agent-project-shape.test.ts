@@ -4,6 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, type DatabaseClient } from '@canonry/canonry-db'
 import { aeroProjectShape } from '../src/agent/project-shape.js'
+import { buildAeroStateTools } from '../src/agent/tools.js'
+import { buildSkillDocTools } from '../src/agent/skill-tools.js'
+import type { ApiClient } from '../src/client.js'
 import { MAX_VISIBLE_TOOLS } from '../src/agent/runtime.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 
@@ -148,17 +151,16 @@ describe('aeroProjectShapePrompt', () => {
     const byName = new Map(canonryMcpTools.map(tool => [tool.name as string, tool]))
     // A viewer turn only carries read tools, so a pinned write tool would vanish for it.
     for (const name of pinned) expect(byName.get(name)?.access, name).toBe('read')
-    // Core tools and pins are never unloaded, so together with the largest
-    // toolkit they must fit the limit with room for the Aero-only tools: five
-    // skill-doc readers, the view reader and the two toolkit controls.
-    const aeroOnlyTools = 8
-    const core = canonryMcpTools.filter(tool => tool.tier === 'core').length
-    const pinnedOutsideCore = pinned.filter(name => byName.get(name)?.tier !== 'core').length
-    const tiers = new Map<string, number>()
-    // Aero never loads the deprecated MCP names, so they take no room in a toolkit.
-    for (const tool of canonryMcpTools.filter(entry => entry.deprecatedAliasOf === undefined)) tiers.set(tool.tier, (tiers.get(tool.tier) ?? 0) + 1)
-    const largestToolkit = Math.max(...[...tiers].filter(([tier]) => tier !== 'core').map(([, size]) => size))
-    expect(core + pinnedOutsideCore + largestToolkit + aeroOnlyTools).toBeLessThanOrEqual(MAX_VISIBLE_TOOLS)
+    // The view reader and two toolkit controls accompany the skill readers.
+    const aeroOnlyTools = buildSkillDocTools().length + 3
+    // External MCP also offers tools that built-in Aero cannot load.
+    const available = buildAeroStateTools({ client: {} as ApiClient, projectName: 'acme' }).map(tool => tool.name)
+    const always = new Set([...pinned, ...available.filter(name => byName.get(name)?.tier === 'core')])
+    for (const name of pinned) expect(available, name).toContain(name)
+    for (const tier of new Set(canonryMcpTools.map(tool => tool.tier))) {
+      const visible = new Set([...always, ...available.filter(name => byName.get(name)?.tier === tier)])
+      expect(visible.size + aeroOnlyTools, tier).toBeLessThanOrEqual(MAX_VISIBLE_TOOLS)
+    }
   })
 
   it('describes a legacy schema-v1 plan without inventing query classes, and names only tools that read it', () => {

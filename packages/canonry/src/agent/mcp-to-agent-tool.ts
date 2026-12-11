@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   DEFAULT_COMPETITOR_AUTO_ALIAS_MODE,
   MeasurementPortfolioLists,
+  OperationAccesses,
   RunKinds,
   SchedulableRunKinds,
   seoDatasetWithoutVendor,
@@ -14,8 +15,10 @@ import {
 import { CliError } from '../cli-error.js'
 import { runWithUsageTags, type ApiClient } from '../client.js'
 import {
+  canonryMcpTools,
   CanonryMcpToolNames,
   DEPRECATED_MCP_TOOL_ALIAS_NAMES,
+  toolOperationAccess,
   type CanonryMcpRegistryTool,
   type CanonryMcpTool,
   type CanonryMcpToolName,
@@ -1001,16 +1004,56 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   'canonry_seo_profile_set',
   'canonry_seo_sync',
   'canonry_seo_run_cancel',
+  'canonry_project_create',
+  'canonry_project_delete',
+  'canonry_project_location_add',
+  'canonry_project_location_remove',
+  'canonry_project_location_default',
+  'canonry_query_remove_by_id',
+  'canonry_competitor_remove_by_id',
+  'canonry_competitors_replace',
+  'canonry_runs_trigger_all',
+  'canonry_notification_test',
+  'canonry_content_analyze',
+  'canonry_bing_inspect_url',
+  'canonry_bing_inspect_sitemap',
+  'canonry_bing_request_indexing',
+  'canonry_bing_disconnect',
+  'canonry_google_disconnect',
+  'canonry_gsc_set_sitemap',
+  'canonry_gsc_inspect',
+  'canonry_gsc_discover_sitemaps',
+  'canonry_gsc_inspect_sitemap',
+  'canonry_gsc_request_indexing',
+  'canonry_ga_disconnect',
+  'canonry_ads_disconnect',
+  'canonry_google_ads_select',
+  'canonry_gtm_select',
+  'canonry_google_ads_disconnect',
+  'canonry_gtm_disconnect',
+  'canonry_conversion_tracking_contract_create',
+  'canonry_conversion_tracking_contract_update',
+  'canonry_conversion_tracking_contract_delete',
+  'canonry_backlinks_extract',
+  // Project-bound Aero must not use its host credential for explicit external
+  // approvals, installation diagnostics or project lifecycle operations.
+  ...canonryMcpTools.filter(tool => tool.requiresOperator || tool.tier === 'wordpress').map(tool => tool.name),
+  // Built-in Aero can analyze saved Webflow snapshots. Live reads and
+  // mutations need an explicitly authorized CLI, API, or external MCP action.
+  ...canonryMcpTools
+    .filter(tool => tool.tier === 'webflow' && toolOperationAccess(tool) !== OperationAccesses.stored)
+    .map(tool => tool.name),
   // Reloading install-wide credentials remains an explicit operator action.
   CanonryMcpToolNames.canonry_providers_reload,
   CanonryMcpToolNames.canonry_provider_disconnect,
   CanonryMcpToolNames.canonry_provider_settings_update,
   // A connection test spends on the operator's provider account with the saved key.
   CanonryMcpToolNames.canonry_provider_test,
-  // These operations start account authorization, list account-wide sites,
+  // These operations start account authorization, list or read account-wide sites,
   // or change the property shared by projects on a domain.
   CanonryMcpToolNames.canonry_gsc_connect,
   CanonryMcpToolNames.canonry_gsc_properties,
+  CanonryMcpToolNames.canonry_gsc_report,
   CanonryMcpToolNames.canonry_gsc_set_property,
   CanonryMcpToolNames.canonry_ga_oauth_start,
   CanonryMcpToolNames.canonry_ga_connect,
@@ -1031,6 +1074,14 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   // `refuseCompetitorAutoAliasModeChange`.
   CanonryMcpToolNames.canonry_competitors_auto_aliases_apply,
 
+  // Project-bound Aero cannot fan out with the server credential or inspect
+  // instance-wide Common Crawl cache and installation details.
+  CanonryMcpToolNames.canonry_runs_all,
+  CanonryMcpToolNames.canonry_projects_overview,
+  CanonryMcpToolNames.canonry_backlinks_doctor,
+  CanonryMcpToolNames.canonry_backlinks_syncs,
+  CanonryMcpToolNames.canonry_backlinks_status,
+  CanonryMcpToolNames.canonry_backlinks_releases,
   CanonryMcpToolNames.canonry_agent_clear,
   CanonryMcpToolNames.canonry_agent_conversations_new,
   CanonryMcpToolNames.canonry_agent_conversations_resume,
@@ -1197,9 +1248,8 @@ export interface BuildMcpAgentToolsOptions {
 
 /**
  * Build the AgentTool list Aero registers — every MCP tool except the
- * exclusion set, optionally narrowed to reads only. Adding a new tool to
- * `tool-registry.ts` is enough to make it available to Aero; no separate
- * registration is required.
+ * exclusion set, optionally narrowed to reads only.
+ * Adding an eligible tool to `tool-registry.ts` makes it available to Aero.
  */
 export function buildMcpAgentTools(
   registry: readonly CanonryMcpRegistryTool[],

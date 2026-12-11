@@ -22,7 +22,7 @@ describe('public demo read boundary', () => {
     '/api/v1/projects/:name/ads/account', '/api/v1/projects/:name/ads/live-delivery',
     '/api/v1/projects/:name/ads/geo/search', '/api/v1/projects/:name/ads/conversions/pixels',
     '/api/v1/projects/:name/ads/conversions/event-settings', '/api/v1/projects/:name/google/gsc/sitemaps',
-    '/api/v1/projects/:name/google/properties', '/api/v1/projects/:name/ga/properties',
+    '/api/v1/projects/:name/ga/properties',
     '/api/v1/projects/:name/bing/sites', '/api/v1/projects/:name/gbp/accounts',
     '/api/v1/projects/:name/doctor', '/api/v1/settings', '/api/v1/keys',
     '/api/v1/auth/login', '/api/v1/auth/users', '/api/v1/mcp', '/api/v1/unknown-future-read',

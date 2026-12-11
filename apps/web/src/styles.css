@@ -495,16 +495,28 @@
     }
   }
 
+  /* Only the results normally scroll. A short viewport can scroll the whole
+     navigation when the destinations and minimum list height no longer fit. */
   .sidebar-nav {
-    @apply flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-4;
+    @apply flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-3;
   }
 
-  .sidebar-section-title {
-    @apply mb-1 mt-5 px-2 normal-case text-faint text-label-12-strong;
+  .sidebar-destinations {
+    @apply flex shrink-0 flex-col gap-2.5;
   }
 
-  .sidebar-link {
-    @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-muted transition hover:bg-surface-inset-hover hover:text-neutral text-label-13;
+  .sidebar-group {
+    @apply flex flex-col gap-0.5;
+  }
+
+  .sidebar-group + .sidebar-group {
+    @apply border-t border-subtle pt-2.5;
+  }
+
+  .sidebar-link,
+  .sidebar-project {
+    @apply flex min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-secondary text-label-13 transition-colors hover:bg-surface-inset-hover hover:text-primary;
+    @apply focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current pointer-coarse:min-h-11;
   }
 
   .sidebar-link-active {
@@ -515,12 +527,37 @@
     @apply size-4 shrink-0;
   }
 
-  .sidebar-project {
-    @apply flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-muted transition hover:bg-bg-elevated hover:text-strong text-label-13;
+  .tracked-projects {
+    @apply flex min-h-fit flex-col border-t border-subtle pt-2;
   }
 
-  .sidebar-project-active {
-    @apply text-strong;
+  .tracked-projects:has(.tracked-panel:not([hidden])) {
+    @apply min-h-44 flex-1;
+  }
+
+  .tracked-panel:not([hidden]) {
+    @apply flex min-h-0 flex-1 flex-col gap-1.5 pt-1;
+  }
+
+  .tracked-search {
+    @apply flex h-8 shrink-0 items-center gap-2 rounded-md border border-default bg-surface pl-2 pr-0.5 text-secondary hover:border-strong;
+    @apply focus-within:ring-2 focus-within:ring-mono-400 pointer-coarse:h-11;
+  }
+
+  .tracked-search input {
+    @apply h-full min-w-0 flex-1 bg-transparent text-label-13 text-primary outline-none placeholder:text-secondary;
+  }
+
+  .tracked-search input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+
+  .tracked-results {
+    @apply relative min-h-0 overflow-y-auto;
+  }
+
+  .sidebar-project[aria-current] {
+    @apply bg-surface-active text-strong text-label-13-strong;
   }
 
   .sidebar-dot {
@@ -542,7 +579,7 @@
   /* Who is signed in, and the way out. Only rendered on an install that has
      named accounts — an install without them has nobody to name. */
   .sidebar-account {
-    @apply flex items-center justify-between gap-2 border-t border-default px-4 py-2.5;
+    @apply flex shrink-0 items-center justify-between gap-2 border-t border-default px-4 py-2.5;
   }
 
   .sidebar-account-identity {
@@ -702,31 +739,30 @@
 
   /* mobile nav */
   .mobile-nav {
-    @apply fixed inset-0 z-40 hidden flex-col overflow-y-auto bg-bg/98 p-4 pt-16 backdrop-blur-sm;
-  }
-
-  .mobile-nav-open {
-    @apply flex;
-  }
-
-  .mobile-nav-link {
-    @apply rounded-md px-4 py-3 text-secondary transition hover:bg-bg-elevated hover:text-heading text-label-16-strong;
-  }
-
-  .mobile-nav-link-active {
-    @apply bg-bg-elevated text-heading;
+    @apply fixed inset-0 z-40 flex flex-col bg-bg pt-2;
   }
 
   .mobile-nav-close {
-    @apply absolute right-4 top-4;
+    @apply mr-3 mb-1 shrink-0 self-end;
   }
 
-  .mobile-nav-section {
-    @apply mt-4 border-t border-base pt-4;
+  .mobile-nav .sidebar-link,
+  .mobile-nav .sidebar-project,
+  .mobile-nav .tracked-search input {
+    @apply min-h-11 text-label-16;
   }
 
-  .mobile-nav-section-title {
-    @apply mb-2 px-4 normal-case text-faint text-label-12-strong;
+  .mobile-nav .tracked-search {
+    @apply h-11;
+  }
+
+  .mobile-nav .tracked-projects:has(.tracked-panel:not([hidden])) {
+    min-height: clamp(9rem, 100dvh - 12rem, 13rem);
+  }
+
+  .mobile-nav .sidebar-project[aria-current],
+  .mobile-nav .sidebar-link-active {
+    @apply text-label-16-strong;
   }
 
   /* ── Page content ── */
@@ -1304,6 +1340,175 @@
 
   .engine-comparison-metric {
     @apply flex items-baseline justify-end gap-2.5 tabular-nums;
+  }
+
+  /* "By topic": one tbody per topic, with its engines under it once opened.
+     A closed topic shows its two rates. Opening it puts each figure's answers
+     to the left of its rate, so the rates keep one column; answers too long to
+     fit beside their rate drop under it whole instead of breaking mid-phrase. */
+  .topic-table-controls {
+    @apply flex flex-wrap items-center gap-2;
+  }
+
+  .topic-comparison th,
+  .topic-comparison td {
+    @apply align-top;
+  }
+
+  /* A fixed table takes its widths from the header row: an open topic's
+     figures get the room their answers need. */
+  .topic-comparison thead th {
+    @apply w-[29%];
+  }
+
+  .topic-comparison thead th:first-child {
+    @apply w-[42%];
+  }
+
+  .topic-comparison tbody + tbody {
+    @apply border-t border-default;
+  }
+
+  .topic-comparison tbody tr + tr {
+    @apply border-t-0;
+  }
+
+  /* wrap-reverse: when the answers wrap, the rate's line stays on top. */
+  .topic-figure {
+    @apply flex flex-wrap-reverse items-baseline justify-end gap-x-2.5 tabular-nums;
+  }
+
+  .topic-figure-base {
+    @apply min-w-0 text-right text-label-13 text-secondary;
+  }
+
+  .topic-figure-rate {
+    @apply shrink-0 whitespace-nowrap text-primary;
+  }
+
+  /* Why a figure is missing ("No answers", "Not checked"), on the rates' line. */
+  .topic-figure-reason {
+    @apply block text-right text-label-13 leading-5 text-secondary;
+  }
+
+  .topic-row-toggle {
+    @apply inline-flex max-w-full items-start gap-1.5 rounded-sm text-left;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/50;
+  }
+
+  .topic-row-chevron {
+    @apply mt-0.5 shrink-0 text-secondary transition-transform motion-reduce:transition-none;
+  }
+
+  .topic-row-toggle[aria-expanded='true'] .topic-row-chevron {
+    @apply rotate-90;
+  }
+
+  .topic-row-meta {
+    @apply mt-0.5 block pl-5 text-label-13 text-secondary;
+  }
+
+  /* A topic with no queries in this class: its name lines up with the
+     opening topics' names, and one note says why it has no figures. */
+  .topic-row-static {
+    @apply block break-words pl-5 text-label-14 text-secondary;
+  }
+
+  .topic-comparison .topic-engine-row th,
+  .topic-comparison .topic-engine-row td {
+    @apply py-1.5;
+  }
+
+  .topic-comparison .topic-engine-row th,
+  .topic-comparison .topic-engine-row td.topic-engine-note {
+    @apply pl-5;
+  }
+
+  .topic-comparison .topic-engine-row:last-child th,
+  .topic-comparison .topic-engine-row:last-child td {
+    @apply pb-3;
+  }
+
+  .topic-engine-note {
+    @apply text-left text-copy-13 text-secondary;
+  }
+
+  /* Opens the same topic in the other query class. */
+  .topic-class-switch {
+    @apply inline-flex items-center gap-1.5 rounded-sm text-label-13 text-secondary underline underline-offset-4 transition-colors hover:text-primary;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/50;
+    text-decoration-color: var(--color-border-strong);
+  }
+
+  /* The labeled help sits flush with the table's left edge. */
+  .topic-caveat {
+    @apply -ml-1 flex items-center;
+  }
+
+  .topic-caveat .info-tooltip-wrapper {
+    @apply ml-0;
+  }
+
+  /* By topic on a phone: each topic, or engine, takes its own line and its two
+     figures sit in equal columns under the headers, rate first, so an open
+     topic's answers wrap under their rate instead of word by word. */
+  @media (max-width: 639px) {
+    .topic-comparison,
+    .topic-comparison > thead,
+    .topic-comparison > tbody {
+      @apply block;
+    }
+
+    .topic-comparison tr {
+      @apply grid grid-cols-2 gap-x-3;
+    }
+
+    .topic-comparison.engine-comparison th,
+    .topic-comparison.engine-comparison td {
+      @apply w-auto pl-0 text-left;
+    }
+
+    .topic-comparison thead th:first-child {
+      @apply sr-only;
+    }
+
+    .topic-comparison.engine-comparison tbody th {
+      @apply col-span-full pb-1;
+    }
+
+    .topic-comparison .topic-engine-row:last-child th {
+      @apply pb-1;
+    }
+
+    .topic-comparison.engine-comparison tbody td {
+      @apply pt-0;
+    }
+
+    .topic-comparison .topic-engine-row td.topic-engine-note {
+      @apply col-span-full pt-1.5;
+    }
+
+    .topic-comparison .topic-row-empty td {
+      @apply col-span-full;
+    }
+
+    .topic-comparison .topic-engine-row th,
+    .topic-comparison .topic-engine-row td {
+      @apply pl-5;
+    }
+
+    .topic-comparison .topic-figure {
+      @apply flex-wrap justify-start;
+    }
+
+    .topic-comparison .topic-figure-rate {
+      @apply order-first;
+    }
+
+    .topic-comparison .topic-figure-base,
+    .topic-comparison .topic-figure-reason {
+      @apply text-left;
+    }
   }
 
   /* A real space separates the figure for screen readers; the margin tops it
@@ -1946,7 +2151,12 @@
   }
 
   .project-subnav-link {
-    @apply relative -mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b border-transparent px-3 py-2.5 text-muted transition-colors hover:text-strong focus-visible:outline-none focus-visible:text-heading text-label-14-strong;
+    @apply relative -mb-px inline-flex shrink-0 items-center whitespace-nowrap border-b border-transparent px-3 py-2.5 text-muted transition-colors hover:text-strong focus-visible:text-heading text-label-14-strong pointer-coarse:min-h-11;
+  }
+
+  .project-subnav-link:focus-visible,
+  .project-subnav-menu-item:focus-visible {
+    @apply outline-2 -outline-offset-2 outline-current;
   }
 
   .project-subnav-current {
@@ -1977,11 +2187,26 @@
 
   /* Overflow menu surface — floating, so a real shadow is allowed here. */
   .project-subnav-menu {
-    @apply material-menu absolute right-0 top-full z-20 mt-1 flex min-w-[9rem] max-w-[calc(100vw-2rem)] max-h-[min(28rem,70vh)] flex-col gap-0.5 overflow-y-auto p-1;
+    /* Above sticky report controls and the Aero launcher, below dialogs. */
+    @apply material-menu absolute right-0 top-full z-45 mt-1 flex w-max min-w-[9rem] max-w-[calc(100vw-2rem)] flex-col gap-0.5 overflow-y-auto p-1;
+    max-height: clamp(6rem, 100dvh - var(--project-menu-top, 30dvh) - 1rem - env(safe-area-inset-bottom), 28rem);
+  }
+
+  /* When no tabs fit, More begins at the left edge of the panel. */
+  .project-subnav-measure + .project-subnav-trailing .project-subnav-menu {
+    @apply right-auto left-0;
+  }
+
+  .project-subnav-menu > .project-subnav-menu-item {
+    @apply flex shrink-0 items-center justify-between gap-2 pointer-coarse:min-h-11;
+  }
+
+  .project-subnav-menu-item[aria-current="page"] {
+    @apply bg-surface-active text-primary;
   }
 
   .project-subnav-menu-item {
-    @apply rounded px-3 py-2 text-secondary transition-colors hover:bg-surface-inset hover:text-heading focus-visible:outline-none focus-visible:bg-surface-inset focus-visible:text-heading text-label-14-strong;
+    @apply rounded px-3 py-2 text-secondary transition-colors hover:bg-surface-inset hover:text-heading focus-visible:bg-surface-inset focus-visible:text-heading text-label-14-strong;
   }
 
   /* ── Overview secondary grid (attention + activity) ── */
@@ -2964,6 +3189,47 @@
   }
 
   .query-tracking-workspace { container-type: inline-size; }
+  /* Tracked queries under their topics: a heading row opens each group. */
+  .tracking-topic-heading > th {
+    @apply border-y border-default bg-surface-subtle py-2 text-left normal-case;
+  }
+  .tracking-topic-heading-row { @apply flex flex-wrap items-center gap-x-3 gap-y-1; }
+  /* A group heading spans the whole table, which can be wider than a phone:
+     its words and buttons stay in view and wrap there instead. */
+  .tracking-topic-sticky { position: sticky; left: 0.75rem; max-width: calc(100cqi - 1.5rem); }
+  .tracking-topic-form { @apply mt-3 flex flex-wrap items-end gap-2; }
+  /* The query count, and the measurement every query in view shares. */
+  .tracking-count-line { @apply mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-copy-13 text-secondary; }
+  /* Under topics, a row's Edit, Move and Remove are icons. */
+  .tracking-row-icons { @apply flex items-center justify-end gap-0.5; }
+  .tracking-topic-actions { @apply flex gap-0.5; }
+  /* Move is a native select laid over its icon: the platform's own menu
+     lists the topics, and nothing clips it inside the scrolling table. */
+  .tracking-move {
+    @apply relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-secondary transition-colors;
+    @apply hover:bg-bg-elevated hover:text-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11;
+  }
+  .tracking-move:has(.tracking-move-select:focus-visible) { @apply text-primary ring-2 ring-mono-400 ring-offset-2 ring-offset-bg; }
+  .tracking-move-select { @apply absolute inset-0 size-full cursor-pointer appearance-none opacity-0; }
+  .tracking-table-grouped tbody tr:hover > td { background-color: var(--color-bg-elevated); }
+  /* The icons are taller than a line of text: trim their cell so rows stay compact. */
+  .tracking-table-grouped td.measurement-table-actions { @apply py-1; }
+  /* With a fine pointer, the icons wait until their row or heading is pointed
+     at or holds focus; touch screens always show them. */
+  @media (hover: hover) and (pointer: fine) {
+    .tracking-row-icons,
+    .tracking-topic-actions { @apply opacity-0 transition-opacity motion-reduce:transition-none; }
+    .tracking-table-grouped tbody tr:hover .tracking-row-icons,
+    .tracking-row-icons:focus-within,
+    .tracking-topic-heading:hover .tracking-topic-actions,
+    .tracking-topic-actions:focus-within { @apply opacity-100; }
+  }
+  .tracking-topic-name-field { @apply block min-w-56 flex-1 sm:max-w-sm; }
+  .topic-field {
+    @apply h-8 min-w-0 rounded-md border border-default bg-surface px-2.5 text-label-14 text-strong transition-colors;
+    @apply hover:border-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500;
+    @apply pointer-coarse:min-h-11;
+  }
   .tracking-query-cell { min-width: 18rem; }
   /* Short labels and badges take only their own width, leaving the rest to the query. */
   .tracking-fit-cell { width: 1px; white-space: nowrap; }
@@ -2982,6 +3248,8 @@
 
   @container (max-width: 40rem) {
     .tracking-row-actions { flex-direction: column; align-items: flex-start; gap: 0; }
+    /* Grouped rows with no Measurement column fit a phone: the query wraps beside its icons. */
+    .tracking-table-grouped .tracking-query-cell { min-width: 0; }
   }
 
   /* Agent Readiness tables read as prose, not as a spec sheet: sentence-case
@@ -3341,6 +3609,43 @@
 
   .data-table td {
     @apply px-4 py-3 text-neutral;
+  }
+
+  /* On phones keep each page and its Google readings in the same viewport. */
+  @media (width < 40rem) {
+    [data-gsc-report] .segmented-option {
+      @apply min-h-10 px-2;
+    }
+
+    [data-gsc-report] .info-tooltip-trigger {
+      @apply min-h-7 min-w-7;
+    }
+
+    .gsc-report-table,
+    .gsc-report-table tbody {
+      @apply block;
+    }
+
+    .gsc-report-table thead {
+      @apply sr-only;
+    }
+
+    .gsc-report-table tbody tr {
+      @apply flex flex-wrap justify-between gap-x-2 gap-y-2 py-3;
+    }
+
+    .gsc-report-table td {
+      @apply p-0 text-left;
+    }
+
+    .gsc-report-table td:first-child {
+      @apply w-full max-w-full [overflow-wrap:anywhere];
+    }
+
+    .gsc-report-table td[data-label]::before {
+      content: attr(data-label);
+      @apply block text-label-12 text-secondary;
+    }
   }
 
   .filter-chip-compare {

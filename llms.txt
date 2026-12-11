@@ -1,0 +1,24 @@
+# Canonry Open Source
+
+> Self-hosted AI visibility, SEO, and agent workflows. The public documentation is available as Markdown without JavaScript or authentication.
+
+## Documentation
+
+- [Documentation index](https://docs.canonry.ai/llms.txt): Links to every published guide and reference page in Markdown.
+- [Complete documentation](https://docs.canonry.ai/llms-full.txt): The full Markdown content of every published page in one file.
+- [JSON directory](https://docs.canonry.ai/directory.json): Page titles, sections, browser URLs, Markdown URLs, and source links.
+- [Getting started](https://docs.canonry.ai/quickstart.md): Install Canonry and run a first check.
+- [For AI agents](https://docs.canonry.ai/agents.md): CLI, MCP, and documentation access.
+
+## Guides
+
+- [Track AI mentions and citations as JSON](https://docs.canonry.ai/guides/ai-visibility-json.md): A weekly sweep, a results export and a summary by query class and engine, with exit codes, fields and costs.
+- [Track AI answers by city on one domain](https://docs.canonry.ai/guides/multi-location.md): Locations, sweeps across every location, counts by city, and how each engine receives the location.
+- [Find answers that cite a competitor and not you](https://docs.canonry.ai/guides/competitor-citation-gaps.md): Gap queries, the exact answers and their source URLs, from the CLI or from Claude Code and Codex.
+- [Compare AI crawler visits with citations and referrals](https://docs.canonry.ai/guides/crawlers-citations-referrals.md): Crawler hits, AI user fetches, AI referrals and cited answers for each page, with branded and non-brand citations apart.
+
+## Machine-readable reference
+
+- [CLI commands](https://docs.canonry.ai/cli.json): Commands, options, and access modes.
+- [REST API](https://docs.canonry.ai/openapi.json): OpenAPI specification.
+- [MCP tools](https://docs.canonry.ai/tools.json): Tool descriptions and input schemas.

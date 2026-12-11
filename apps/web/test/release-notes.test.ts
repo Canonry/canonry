@@ -66,26 +66,11 @@ it('shows each note only to readers who can act on it', () => {
   expect(availableReleaseNotes('7.122.0', { showResourceLinks: false, whatsNewOnly: true, canWrite: false, showFeedback: true })).toEqual([])
 })
 
-it('shows the IndexNow note from 7.140.0 to self-hosted operators who can write', () => {
-  const indexNow = {
-    version: '7.140.0',
-    highlights: [{
-      title: 'Submit new and changed pages through IndexNow',
-      text: 'Tell Bing and the other search engines that use IndexNow about new and changed pages from your AI agent or terminal.',
-      bullets: [
-        expect.stringContaining('changed since a date'),
-        expect.stringContaining('key file first'),
-        expect.stringContaining('recorded'),
-      ],
-      command: 'canonry indexnow submit <project> --sitemap --since <date> --dry-run',
-    }],
-  }
-  expect(availableReleaseNotes('7.140.0', operator)[0]).toEqual(indexNow)
-  expect(availableReleaseNotes('7.140.0-rc.1', operator)).not.toContainEqual(indexNow)
+it('limits the IndexNow release to self-hosted operators who can write', () => {
+  expect(availableReleaseNotes('7.163.0', operator)[0]?.version).toBe('7.163.0')
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
-    expect(availableReleaseNotes('7.140.0', reader).map(item => item.version)).not.toContain('7.140.0')
+    expect(availableReleaseNotes('7.163.0', reader).map(item => item.version)).not.toContain('7.163.0')
   }
-  expect(filterReleaseNotes(availableReleaseNotes('7.140.0', operator), 'indexnow').map(item => item.version)).toEqual(['7.140.0'])
 })
 
 it('shows the Overview note to every reader, hosted and read-only included', () => {
@@ -114,7 +99,7 @@ it('shows the scan diagnostics note to hosted read-only viewers starting with it
   for (const build of ['7.135.0', '7.139.0-rc.1']) {
     expect(availableReleaseNotes(build, viewer)).toEqual([activityAndSeo, scanDiagnostics, overview])
   }
-  for (const build of ['7.139.0', '8.0.0-rc.1']) {
+  for (const build of ['7.139.0', '7.140.0-rc.1']) {
     expect(availableReleaseNotes(build, viewer)).toEqual([
       {
         version: '7.139.0',
@@ -174,4 +159,164 @@ it('excludes future, malformed or inapplicable release highlights', () => {
     expect(availableReleaseNotes(build)).toEqual([])
   }
   expect(availableReleaseNotes('7.118.0', { ...operator, showResourceLinks: false })).toEqual([])
+})
+
+it('shows both dashboard updates to hosted readers and keeps the mentions command on self-hosted dashboards', () => {
+  const reader = { ...operator, canWrite: false }
+  const hostedReader = { ...reader, whatsNewOnly: true }
+  const hosted = availableReleaseNotes('7.149.0', hostedReader).slice(0, 2)
+  expect(hosted.map(note => note.version)).toEqual(['7.149.0', '7.148.0'])
+  for (const note of hosted) expect(note.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes('8.0.0-rc.1', hostedReader)).toContainEqual(hosted[0])
+  expect(availableReleaseNotes('7.148.0', reader)[0]?.highlights[0]?.command).toContain('canonry answer-mentions')
+})
+
+it('offers access-log imports to readers who can write, with the CLI command only on self-hosted dashboards', () => {
+  const [note] = availableReleaseNotes('7.158.0', operator)
+  expect(note?.version).toBe('7.158.0')
+  expect(note?.highlights).toEqual([expect.objectContaining({
+    title: 'Import AI traffic from server logs',
+    bullets: [
+      'Plain or gzip files. Importing a file again, or an overlapping rotated file, never counts a request twice.',
+      'Ask your agent to import log lines, or run the command below.',
+    ],
+    command: 'canonry traffic import <project> --file /var/log/nginx/access.log',
+  })])
+  // A hosted dashboard's readers import through their agent: same note, no command.
+  const [hosted] = availableReleaseNotes('7.158.0', { ...operator, whatsNewOnly: true })
+  expect(hosted?.version).toBe('7.158.0')
+  expect(hosted?.highlights).toEqual([{
+    title: 'Import AI traffic from server logs',
+    text: 'If your site runs on your own server, import its nginx or Apache access log to see AI crawler visits, AI user fetches and AI referrals.',
+    bullets: [
+      'Importing the same lines again, or an overlapping rotated file, never counts a request twice.',
+      'Ask your agent to import the log lines.',
+    ],
+  }])
+  expect(availableReleaseNotes('7.158.0', { ...operator, canWrite: false }).some(release => release.version === '7.158.0')).toBe(false)
+  expect(availableReleaseNotes('7.148.0', operator).some(release => release.version === '7.158.0')).toBe(false)
+})
+
+it('offers live Google reports to administrators and keeps the CLI example on self-hosted dashboards', () => {
+  const build = '7.147.0'
+  expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)
+  const hosted = availableReleaseNotes(build, { ...operator, whatsNewOnly: true })[0]
+  expect(hosted?.version).toBe(build)
+  expect(hosted?.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('canonry google report')
+})
+
+it('tells every reader that cited share of voice counts non-brand queries, with the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.150.0', '8.0.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false }).find(note => note.version === '7.150.0')
+    expect(reader?.version).toBe('7.150.0')
+    expect(reader?.highlights).toEqual([{
+      title: 'Cited share of voice counts non-brand queries',
+      text: 'Monthly comparisons now leave out queries that name you when they count cited share of voice, as mention share already did, so a share you quoted earlier may read lower.',
+    }])
+  }
+  expect(availableReleaseNotes('7.150.0-rc.1', operator).some(note => note.version === '7.150.0')).toBe(false)
+  expect(availableReleaseNotes('7.150.0', operator)[0]?.highlights[0]?.command)
+    .toBe('canonry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>')
+})
+
+it('tells every reader about the source mix and shows the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.146.0', '7.147.9']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.146.0')
+    expect(reader?.highlights).toHaveLength(1)
+    expect(reader?.highlights[0]).toMatchObject({
+      title: 'Source mix by category',
+      text: 'Ask your agent what share of AI answers cite a forum, a video or a social post, for each engine.',
+    })
+    expect(reader?.highlights[0]?.command).toBeUndefined()
+  }
+  expect(availableReleaseNotes('7.146.0', operator)[0]?.highlights[0]?.command)
+    .toBe('canonry sources <project> --last-sweeps 4 --by-provider')
+})
+
+it('tells every reader about per-page AI traffic and citations and shows the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.154.0', '7.155.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.154.0')
+    expect(reader?.highlights).toHaveLength(1)
+    expect(reader?.highlights[0]?.title).toBe('AI traffic beside citations, per page')
+    expect(reader?.highlights[0]?.command).toBeUndefined()
+  }
+  expect(availableReleaseNotes('7.154.0', operator)[0]?.highlights[0]?.command).toBe('canonry traffic pages <project> --since <YYYY-MM-DD>')
+})
+
+it('tells every reader about per-page traffic and citations for one engine and shows the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.155.0', '7.155.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.155.0')
+    expect(reader?.highlights).toHaveLength(1)
+    expect(reader?.highlights[0]?.title).toBe('Per-page AI traffic and citations for one engine')
+    expect(reader?.highlights[0]?.command).toBeUndefined()
+  }
+  expect(availableReleaseNotes('7.155.0', operator)[0]?.highlights[0]?.command).toBe('canonry traffic pages <project> --engine chatgpt')
+})
+
+it('shows saved Webflow evidence to readers and limits publishing and CLI guidance to the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.140.0', '7.141.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.140.0')
+    expect(reader?.highlights[0]?.text).toContain('saved Webflow')
+    expect(JSON.stringify(reader)).not.toMatch(/publish|canonry webflow/i)
+  }
+  const writer = availableReleaseNotes('7.140.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('one approved post'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.140.0', operator)[0]?.highlights[0]?.command)
+    .toBe('canonry webflow seo-context <project> --stored-only')
+})
+
+it('shows cited social posts to every reader and keeps owner marking and the CLI command for the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.141.0', '7.142.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.141.0')
+    expect(reader?.highlights[0]?.text).toContain('social posts AI answers cite')
+    expect(JSON.stringify(reader)).not.toMatch(/Mark a channel|canonry citations/i)
+  }
+  const writer = availableReleaseNotes('7.141.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('yours or a competitor'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.141.0', operator)[0]?.highlights[0]?.command).toBe('canonry citations social <project>')
+})
+
+it('shows results by topic to every reader and keeps topic editing and the CLI command for the right audiences', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.142.0', '7.145.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.142.0')
+    expect(reader?.highlights[0]?.text).toContain('By topic table on AI Visibility')
+    expect(JSON.stringify(reader)).not.toMatch(/Make topics|canonry visibility-stats/i)
+  }
+  const writer = availableReleaseNotes('7.142.0', hosted)[0]?.highlights[0]
+  expect(writer?.bullets).toContainEqual(expect.stringContaining('move queries between them on the Queries tab'))
+  expect(writer?.command).toBeUndefined()
+  expect(availableReleaseNotes('7.142.0', operator)[0]?.highlights[0]?.command).toBe('canonry visibility-stats <project> --by topic')
+})
+
+it('announces project search to every reader and the settings move to writers', () => {
+  const viewer = availableReleaseNotes('7.145.0', { ...operator, whatsNewOnly: true, canWrite: false })[0]
+  expect(viewer?.highlights[0]?.text).toContain('by name or domain')
+  expect(JSON.stringify(viewer)).not.toContain('Project settings')
+  const writer = availableReleaseNotes('7.145.0', operator)[0]
+  expect(writer?.highlights[0]?.bullets).toContainEqual(expect.stringContaining('More, then Project settings'))
+})
+
+it('limits the owned URL settings note to writers and hides the CLI example on hosted dashboards', () => {
+  const build = '7.151.0'
+  expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)
+  const hosted = availableReleaseNotes(build, { ...operator, whatsNewOnly: true })[0]
+  expect(hosted?.version).toBe(build)
+  expect(hosted?.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('--add-owned-url')
 })

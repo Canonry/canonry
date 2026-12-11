@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
-import { ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
+import { Check, ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Link } from '@tanstack/react-router'
 
@@ -26,37 +26,29 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { WriteButton } from '../components/shared/AccessControls.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
-import { MentionShare } from '../components/project/MentionShare.js'
 import {
-  CompetitorLandscape,
-  type CompetitorLandscapeRow,
-  type CompetitorLandscapeWindow,
-} from '../components/project/CompetitorLandscape.js'
+  VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, MentionShare, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, QueryEvidenceSummary, CitationVisibilitySection, TopicVisibilitySection, PastSweeps,
+  AdvancedMeasurementSection,
+  GscSection, BingSection,
+  SeoDataSection,
+  JourneysSection,
+  GoogleAdsPerformanceSection, ConversionIntegrityWorkspace,
+  GbpSection,
+  QueriesSection,
+  EmbedQueriesSection,
+  ActivitySection,
+  ServerTrafficSection,
+  BacklinksSection,
+  SiteHealthSection,
+  ProjectHistorySection,
+  ProjectSettingsSection, ProjectEngineSettingsSection, SiteHealthScanSettingsSection, ScheduleSection, NotificationsSection,
+} from '../router/sections.js'
+import type { CompetitorLandscapeRow, CompetitorLandscapeWindow } from '../components/project/CompetitorLandscape.js'
 import { ProviderBadge } from '../components/shared/ProviderBadge.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
-import { SentimentScopeProvider } from '../components/project/SentimentSection.js'
 import { sentimentSelectionFromVisibility, sentimentSelectionForSimpleEvidence } from '../queries/sentiment.js'
-import { EvidenceTable, QueryEvidenceSummary } from '../components/project/EvidenceTable.js'
-import { BingSection } from '../components/project/BingSection.js'
-import { ActivitySection } from '../components/project/ActivitySection.js'
-import { ServerTrafficSection } from '../components/project/ServerTrafficSection.js'
-import { GscSection } from '../components/project/GscSection.js'
-import { GbpSection } from '../components/project/GbpSection.js'
-import { BacklinksSection } from '../components/project/BacklinksSection.js'
-import { SeoDataSection } from '../components/project/SeoDataSection.js'
-import { JourneysSection } from '../components/project/JourneysSection.js'
-import { CitationVisibilitySection } from '../components/project/CitationVisibilitySection.js'
-import { PastSweeps } from '../components/project/PastSweeps.js'
-import { useVisibilityReportFirstPage, VisibilityOverview, VisibilityTrendSection } from '../components/project/VisibilityTrendSection.js'
+import { useVisibilityReportFirstPage } from '../queries/use-visibility-report-first-page.js'
 import { VisibilityScopePicker } from '../components/project/VisibilityScopePicker.js'
-import { QueriesSection } from '../components/project/DiscoverySection.js'
-import { EmbedQueriesSection } from '../components/project/EmbedQueriesSection.js'
-import { SiteHealthSection } from '../components/project/SiteHealthSection.js'
-import { ProjectHistorySection } from '../components/project/ProjectHistorySection.js'
-import { ConversionIntegrityWorkspace } from '../components/project/ConversionIntegrityWorkspace.js'
-import { GoogleAdsPerformanceSection } from '../components/project/GoogleAdsPerformanceSection.js'
-import { AdvancedMeasurementSection } from '../components/project/advanced-measurement/AdvancedMeasurementSection.js'
-import { AdvancedMeasurementLanding } from '../components/project/advanced-measurement/AdvancedMeasurementLanding.js'
 import {
   advancedMeasurementSetupActionLabel,
   advancedProjectTagDetail,
@@ -73,13 +65,9 @@ import { CITATION_NOT_MEASURED } from '../lib/citation-not-measured-copy.js'
 import type { QueryClassLookup } from '../lib/answer-movement.js'
 import { addToast } from '../lib/toast-store.js'
 import { asyncHandler } from '../lib/async-handler.js'
-import { ProjectSettingsSection } from '../components/project/ProjectSettingsSection.js'
-import { ProjectEngineSettingsSection, SiteHealthScanSettingsSection } from '../components/project/ProjectEngineSettingsSection.js'
 import { ManagedSweepStatus, managedSweepDate } from '../components/project/ManagedSweepStatus.js'
 import { RunAdmissionNoticeView, RunPreviewSummary, useRunAdmission, useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
-import { ScheduleSection } from '../components/project/ScheduleSection.js'
-import { NotificationsSection } from '../components/project/NotificationsSection.js'
 import {
   fetchTimeline,
   deleteProject as apiDeleteProject,
@@ -871,10 +859,10 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
   const navRef = useRef<HTMLElement>(null)
   const measurementRef = useRef<HTMLDivElement>(null)
   const [layout, setLayout] = useState<{ visibleKeys: ProjectPageTab[]; settingsInMore: boolean } | null>(null)
-  // An open section that normally lives in More is shown as a tab before More,
-  // so the row always names the current page.
+  // Report sections move into the row when opened. Project settings keeps
+  // its place at the end of More, including on the settings page.
   const { rowItems, menuOverflowItems } = useMemo(() => {
-    const activeOverflowItem = overflowItems.find(item => item.key === activeTab)
+    const activeOverflowItem = activeTab === 'settings' ? undefined : overflowItems.find(item => item.key === activeTab)
     return {
       rowItems: activeOverflowItem ? [...items, activeOverflowItem] : items,
       menuOverflowItems: overflowItems.filter(item => item !== activeOverflowItem),
@@ -967,7 +955,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         </Link>
       ))}
       <div className="project-subnav-trailing">
-        <ProjectSubnavMore items={menuItems} />
+        <ProjectSubnavMore items={menuItems} activeTab={activeTab} />
         {settingsItem && !settingsInMore && (
           <Link
             to={settingsItem.href}
@@ -990,7 +978,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
  * sit below ProjectPageContent's early returns. Lives here (not in its own
  * file) because it's a one-off for this subnav.
  */
-function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
+function ProjectSubnavMore({ items, activeTab }: { items: ProjectTabItem[]; activeTab: ProjectPageTab }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -998,6 +986,22 @@ function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
   const menuId = useId()
   const itemKeys = items.map(item => item.key).join()
   useEffect(() => { setOpen(false) }, [itemKeys])
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current
+    if (!open || !trigger) return
+    // The topbar can wrap on phones. Size the menu from the actual trigger
+    // so scrolling to the final item never requires a second page scroll.
+    const fit = () => {
+      ref.current?.style.setProperty('--project-menu-top', `${trigger.getBoundingClientRect().bottom}px`)
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    window.addEventListener('scroll', fit, { passive: true })
+    return () => {
+      window.removeEventListener('resize', fit)
+      window.removeEventListener('scroll', fit)
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     const menuItems = ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]')
@@ -1024,13 +1028,20 @@ function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
   }, [open])
 
   if (items.length === 0) return null
+  const currentItem = items.find(item => item.key === activeTab)
 
   return (
-    <div className="project-subnav-more" ref={ref}>
+    <div className="project-subnav-more" ref={ref}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false)
+      }}
+    >
       <button
         type="button"
         ref={triggerRef}
-        className="project-subnav-link project-subnav-more-trigger"
+        className={`project-subnav-link project-subnav-more-trigger ${currentItem ? 'project-subnav-link-active' : ''}`}
+        aria-current={currentItem ? 'true' : undefined}
+        aria-description={currentItem?.label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -1059,22 +1070,24 @@ function ProjectSubnavMore({ items }: { items: ProjectTabItem[] }) {
               menuItems[next]?.focus()
             }
           }}
-          onBlur={event => {
-            if (!ref.current?.contains(event.relatedTarget as Node | null)) setOpen(false)
-          }}
         >
-          {items.map((item) => (
-            <Link
-              key={item.key}
-              to={item.href}
-              search={previous => ({ ...previous, onboarding: undefined })}
-              role="menuitem"
-              tabIndex={-1}
-              className="project-subnav-menu-item"
-              onClick={() => setOpen(false)}
-            >
-              {item.label}
-            </Link>
+          {items.map((item, index) => (
+            <Fragment key={item.key}>
+              {item.key === 'settings' && index > 0 && <hr className="my-1 border-default" />}
+              <Link
+                to={item.href}
+                search={previous => ({ ...previous, onboarding: undefined })}
+                activeOptions={{ exact: true }}
+                aria-current={item === currentItem ? 'page' : undefined}
+                role="menuitem"
+                tabIndex={-1}
+                className="project-subnav-menu-item"
+                onClick={() => { setOpen(false); triggerRef.current?.focus() }}
+              >
+                {item.label}
+                {item === currentItem && <Check className="size-4 shrink-0" aria-hidden="true" />}
+              </Link>
+            </Fragment>
           ))}
         </div>
       ) : null}
@@ -1537,7 +1550,7 @@ function ProjectPageContent({
   useCompetitorLandscapeRefresh(projectName, JSON.stringify([
     competitorHistoryRevision,
     model.competitors.map(competitor => `${competitor.domain}=${[...(competitor.aliases ?? []), ...(competitor.autoAliases ?? [])].join('|')}`).sort(),
-    model.project.canonicalDomain, model.project.ownedDomains, model.project.aliases, model.project.displayName,
+    model.project.canonicalDomain, model.project.ownedDomains, model.project.ownedUrlPrefixes, model.project.aliases, model.project.displayName,
     activeMeasurementRevision,
     measurementSetupQuery.data?.draft?.etag ?? null,
   ]), competitorLandscapeReadEnabled)
@@ -2035,7 +2048,7 @@ function ProjectPageContent({
     }
   }
 
-  async function handleUpdateProject(pName: string, updates: { displayName?: string; canonicalDomain?: string; ownedDomains?: string[]; aliases?: string[]; country?: string; language?: string; locations?: Array<{ label: string; city: string; region: string; country: string; timezone?: string }>; defaultLocation?: string | null; providers?: string[]; providerModels?: Record<string, string>; siteAuditMaxPages?: number | null; siteAuditDomains?: string[] }) {
+  async function handleUpdateProject(pName: string, updates: Parameters<typeof apiUpdateProject>[1]) {
     const updated = await apiUpdateProject(pName, updates)
     queryClient.setQueryData(getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: pName } }), updated)
     // Scoped to the edited project's own cache entries — see the helper.
@@ -2043,12 +2056,8 @@ function ProjectPageContent({
     return updated
   }
 
-  // Quiet underline tabs in `projectSectionTabs` order. The bar keeps the
-  // sections an operator returns to; everything else is in More, and an open
-  // More section shows as a tab before it, so the bar always names the current
-  // page. Narrow widths can move primary sections into More, never the open
-  // one. Operators reach Settings from the sidebar; only embeds get a Settings
-  // tab, at the far right.
+  // Standalone dashboards keep Project settings in More. Embeds have their
+  // own allowlisted Settings tab, including settings-only views.
   const projectTabBase = `/projects/${encodeURIComponent(model.project.name)}`
   const sectionTabs = projectSectionTabs(projectTabBase, { journeys: account?.role !== UserRoles.viewer })
   // In embed mode the effective allowlist narrows the subnav to the curated
@@ -2062,8 +2071,9 @@ function ProjectPageContent({
   )
   const canViewProjectSettings = canWrite || isEmbed() || isPublicDemo()
   const projectSettingsTab = canViewProjectSettings && isEmbedProjectTabAllowed('settings', embedProjectTabs)
-    ? { key: 'settings' as const, label: 'Settings', href: `${projectTabBase}/settings` }
+    ? { key: 'settings' as const, label: isEmbed() ? 'Settings' : 'Project settings', href: `${projectTabBase}/settings` }
     : null
+  if (projectSettingsTab && !isEmbed()) projectOverflowTabItems.push(projectSettingsTab)
 
   function renderVisibilityOverview(overview: React.ReactNode) {
     // Simple keeps its own layout even when a unified report is available.
@@ -2498,6 +2508,16 @@ function ProjectPageContent({
           <div className="mb-6">
             <CitationVisibilitySection projectName={model.project.name} revision={latestVisibilityRevision} />
           </div>
+          {/* Topics are an operator surface: embeds show no topic UI. */}
+          {!isEmbed() ? (
+            <div className="mb-6">
+              <TopicVisibilitySection
+                projectName={model.project.name}
+                revision={latestVisibilityRevision}
+                onManageTopics={() => { void navigate({ to: '/projects/$projectName/queries', params: { projectName }, search: previous => ({ ...previous, queryWorkspace: 'tracked', trackingQueryId: undefined }) }) }}
+              />
+            </div>
+          ) : null}
 </>}
           <OverviewDisclosure
             id="evidence-section"
@@ -2650,7 +2670,7 @@ function ProjectPageContent({
         </Card>
       ) : (
         <>
-          <ProjectSettingsSection project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
+          <ProjectSettingsSection key={model.project.id} project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
           <ProjectEngineSettingsSection project={model.project} onSave={async next => { await handleUpdateProject(model.project.name, next) }} />
           <SiteHealthScanSettingsSection key={model.project.id} project={model.project} onSave={async settings => { await handleUpdateProject(model.project.name, settings) }} />
           {canWrite && !isEmbed() ? (

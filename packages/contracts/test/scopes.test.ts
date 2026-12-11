@@ -7,6 +7,10 @@ import {
   GOOGLE_MARKETING_WRITE_SCOPE,
   READ_ONLY_SCOPE,
   WILDCARD_SCOPE,
+  WEBFLOW_LIVE_READ_SCOPE,
+  WEBFLOW_SYNC_SCOPE,
+  WEBFLOW_WRITE_SCOPE,
+  WEBFLOW_PUBLISH_SCOPE,
   SEO_RUN_SCOPE,
   SEO_WRITE_SCOPE,
   isReadOnlyKey,
@@ -27,14 +31,14 @@ describe('scope constants', () => {
 })
 
 describe('isReadOnlyKey', () => {
-  it.each([SEO_RUN_SCOPE, SEO_WRITE_SCOPE])('keeps %s restricted to its authorized SEO routes', scope => {
+  it.each([SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GOOGLE_MARKETING_WRITE_SCOPE])('keeps %s restricted to its authorized routes', scope => {
     expect(isReadOnlyKey(['read', scope])).toBe(false)
     expect(restrictedWriteScopes(['read', scope])).toEqual([scope])
     expect(restrictedWriteScopes([scope, 'research.run'])).toEqual([scope, 'research.run'])
     expect(intersectScopes(['read'], ['read', scope])).toEqual(['read'])
     expect(intersectScopes(['read', scope], ['read', 'settings.write'])).toEqual(['read'])
   })
-  it.each(['logs.read', 'users.read', 'custom.read'])('treats the named read scope %s as read-only by default', scope => {
+  it.each(['logs.read', 'users.read', 'custom.read', GOOGLE_MARKETING_LIVE_READ_SCOPE])('treats the named read scope %s as read-only by default', scope => {
     expect(isReadOnlyKey([scope])).toBe(true)
     expect(isReadOnlyKey([scope, 'read'])).toBe(true)
     expect(isReadOnlyKey([scope, '*'])).toBe(false)
@@ -93,4 +97,14 @@ describe('isReadOnlyKey', () => {
     expect(isReadOnlyKey([])).toBe(false)
     expect(isReadOnlyKey(['analytics'])).toBe(false)
   })
+})
+
+it('keeps live Webflow reads read-only and each mutation grant narrow', () => {
+  expect(isReadOnlyKey([WEBFLOW_LIVE_READ_SCOPE])).toBe(true)
+  for (const grant of [WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE, WEBFLOW_PUBLISH_SCOPE]) {
+    const scopes = [WEBFLOW_LIVE_READ_SCOPE, grant]
+    expect(isReadOnlyKey(scopes)).toBe(false)
+    expect(restrictedWriteScopes(scopes)).toEqual([grant])
+    expect(restrictedWriteScopes([...scopes, WILDCARD_SCOPE])).toBeNull()
+  }
 })

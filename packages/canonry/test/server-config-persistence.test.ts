@@ -122,6 +122,84 @@ describe('createServer config persistence', () => {
     expect(google.statusCode).toBe(200)
   }
 
+  it.each(['disconnect', 'project delete', 'startup'] as const)(
+    'removes Webflow credentials durably during %s and preserves the other project',
+    async operation => {
+      const configPath = path.join(root, 'webflow-instance', 'config.yaml')
+      const { authorization } = await startDashboard({ loadFrom: configPath })
+      const headers = { authorization }
+      const first = 'webflow-first'
+      const second = 'webflow-second'
+      const connections = []
+      for (const projectName of [first, second]) {
+        const url = `/api/v1/projects/${projectName}`
+        const created = await app!.inject({ method: 'PUT', url, headers, payload: {
+          displayName: projectName, canonicalDomain: `${projectName}.example.com`, country: 'US', language: 'en',
+        } })
+        expect(created.statusCode).toBe(201)
+        const { id } = created.json<{ id: string }>()
+        expect(id).toBeTruthy()
+        connections.push({
+          projectName,
+          projectId: id,
+          siteId: `site-${projectName}`,
+          token: `canary-${projectName}`,
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          lastReadAt: null,
+          lastWriteAt: null,
+          mappedCollection: null,
+          writeScopeLastUsedAt: {},
+        })
+      }
+
+      const restart = async () => {
+        await app!.close()
+        app = await createServer({ config: loadConfig(configPath), db: db!, logger: false })
+      }
+      const readFileConfig = () => parse(fs.readFileSync(configPath, 'utf8')) as CanonryConfig
+      const remove = (projectName: string) => app!.inject({
+        method: 'DELETE', headers, url: `/api/v1/projects/${projectName}`
+          + (operation === 'disconnect' ? '/webflow/disconnect' : ''),
+      })
+
+      if (operation === 'startup') {
+        // A new project has inherited the deleted project's name.
+        connections[0]!.projectId = 'deleted-project-id'
+      }
+      fs.writeFileSync(configPath, stringify({ ...readFileConfig(), webflow: { connections } }))
+      await restart()
+      // The server must not overwrite another setting changed after it loaded.
+      const dashboard = { showResourceLinks: false }
+      fs.writeFileSync(configPath, stringify({ ...readFileConfig(), dashboard }))
+
+      if (operation === 'project delete') {
+        db!.$client.exec(`CREATE TRIGGER reject_project_delete BEFORE DELETE ON projects
+          BEGIN SELECT RAISE(ABORT, 'test project deletion failure'); END;`)
+        expect((await remove(first)).statusCode).toBe(500)
+        expect(readFileConfig().webflow?.connections).toEqual(connections)
+        db!.$client.exec('DROP TRIGGER reject_project_delete')
+      }
+      if (operation !== 'startup') expect((await remove(first)).statusCode).toBe(204)
+      expect(readFileConfig().webflow?.connections).toEqual([connections[1]])
+      expect((await remove(second)).statusCode).toBe(204)
+      const saved = readFileConfig()
+      expect(saved).not.toHaveProperty('webflow')
+      expect(saved.dashboard).toEqual(dashboard)
+      expect(fs.readFileSync(configPath, 'utf8')).not.toContain('canary-webflow-')
+
+      await restart()
+      for (const projectName of [first, second]) {
+        const resp = await app!.inject({
+          method: 'GET', headers, url: `/api/v1/projects/${projectName}/webflow/status`,
+        })
+        const deleted = operation === 'project delete' || (operation === 'startup' && projectName === second)
+        expect(resp.statusCode).toBe(deleted ? 404 : 200)
+        if (!deleted) expect(resp.json()).toEqual({ status: 'not_connected', connected: false, projectName })
+      }
+    },
+  )
+
   it('never writes the operator config.yaml for a config built in memory', async () => {
     // The file a server with no config path of its own used to write.
     expect(getConfigPath()).toBe(operatorConfigPath)

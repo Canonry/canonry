@@ -22,6 +22,7 @@ export interface DoctorRoutesOptions {
   /** IndexNow keys for the `indexnow.key-file` check. */
   indexNowKeyStore?: IndexNowKeyStore
   wordpressConnectionStore?: WordpressConnectionStore
+  webflowConnectionStore?: DoctorContext['webflowConnectionStore']
   /** See `DoctorContext.allowLoopbackWebhooks`. */
   allowLoopbackWebhooks?: boolean
   ga4CredentialStore?: Ga4CredentialStore
@@ -95,6 +96,7 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       bingConnectionStore: opts.bingConnectionStore,
       indexNowKeyStore: opts.indexNowKeyStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
+      webflowConnectionStore: opts.webflowConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,
@@ -138,6 +140,7 @@ export async function doctorRoutes(app: FastifyInstance, opts: DoctorRoutesOptio
       bingConnectionStore: opts.bingConnectionStore,
       indexNowKeyStore: opts.indexNowKeyStore,
       wordpressConnectionStore: opts.wordpressConnectionStore,
+      webflowConnectionStore: opts.webflowConnectionStore,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,

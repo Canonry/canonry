@@ -91,11 +91,26 @@ export function compileAnswerMentionMatcher(
     ? compileBrandAliases(candidates.map(c => c.term))
     : null
 
+  // Linkify preserves the written host, and hostMatchesDomain compares it
+  // to hostOf(entry.domain). A matching ASCII host or subdomain must contain
+  // that text after URL whitespace removal and case folding. Only reject
+  // impossible matches here. Leave non-ASCII identities to the full parser.
+  const hosts = normalizedDomains.map(entry => hostOf(entry.domain))
+  const needsFullScan = hosts.some(host => !host || /\P{ASCII}/u.test(host))
+  function proseDomains(prose: string): string[] {
+    if (!hosts.length) return []
+    if (!needsFullScan) {
+      const lower = prose.replace(/[\t\n\r]/g, '').toLowerCase()
+      if (!hosts.some(host => host && lower.includes(host))) return []
+    }
+    return extractDomainsFromText(prose)
+  }
+
   return {
     match(answerText, answerDomains) {
       if (!answerText) return { mentioned: false, matchedTerms: [] }
       const prose = answerProseForMentions(answerText)
-      const extractedAnswerDomains = answerDomains ?? extractDomainsFromText(prose)
+      const extractedAnswerDomains = answerDomains ?? proseDomains(prose)
 
       const matchedDomainTerms = new Set<string>()
       const domainBrandKeys = new Set<string>()

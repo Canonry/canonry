@@ -49,6 +49,8 @@ import { openrouterAdapter } from "@canonry/canonry-provider-openrouter";
 import { answerServiceAdapters, answerServiceDescriptors } from "@canonry/canonry-provider-answer-services";
 import { claudeAdapter } from "@canonry/canonry-provider-claude";
 import { localAdapter } from "@canonry/canonry-provider-local";
+import { getSharedProviderExecutionGate } from "./provider-execution-gate.js";
+import { getCurrentUsageDay, reserveDailyQueryQuota } from "./usage-quota.js";
 import { cdpChatgptAdapter, closeAllCdpConnections } from "@canonry/canonry-provider-cdp";
 import { perplexityAdapter } from "@canonry/canonry-provider-perplexity";
 import { museAdapter } from "@canonry/canonry-provider-muse";
@@ -100,6 +102,9 @@ import {
   answerServiceCatalogFields,
   routeFamiliesOf,
   cdpChromeLaunchHint,
+  providerError,
+  conflict,
+  quotaExceeded,
   googleOAuthNotConfigured,
   integrationNotConnected,
   notConnectedRefusal,
@@ -178,6 +183,7 @@ import {
   removeWordpressConnection,
   upsertWordpressConnection,
 } from "./wordpress-config.js";
+import { createWebflowConnectionStore, removeWebflowProjectConnections } from "./webflow-config.js";
 import {
   getTelemetryStatus,
   holdAnonymousIdWrites,
@@ -1432,10 +1438,11 @@ export async function createServer(opts: {
     + removeLegacyGtmConnections(opts.config)
     + removeOrphanedGoogleAdsConnections(opts.config, liveProjectIds)
     + removeOrphanedGtmConnections(opts.config, liveProjectIds);
-  if (removedGoogleMarketingCredentials > 0) {
+  const removedWebflowCredentials = removeWebflowProjectConnections(opts.config, projectId => !liveProjectIds.has(projectId));
+  if (removedGoogleMarketingCredentials > 0 || removedWebflowCredentials) {
     persistConfigPatch({
-      googleAds: opts.config.googleAds,
-      gtm: opts.config.gtm,
+      ...(removedGoogleMarketingCredentials > 0 ? { googleAds: opts.config.googleAds, gtm: opts.config.gtm } : {}),
+      ...(removedWebflowCredentials ? { webflow: opts.config.webflow } : {}),
     });
   }
   const googleMarketingRuntime = createGoogleMarketingRuntime({
@@ -1447,45 +1454,43 @@ export async function createServer(opts: {
     saveConfigPatch: persistConfigPatch,
   });
 
-  const prepareGoogleMarketingCredentialDelete = (projectId: string): (() => void) | undefined => {
-    // Config storage is outside SQLite, so credential removal is persisted
-    // before the DB delete. The compensator below is best-effort only: these
-    // stores cannot commit atomically, and a failed compensator deliberately
-    // leaves credentials removed (including from memory) rather than making a
-    // still-uncertain project usable with stale OAuth material.
+  const prepareProjectCredentialDelete = (projectId: string): (() => void) | undefined => {
+    // Persist removal before deleting the SQLite project. If the transaction
+    // fails, restore the credentials; if restoration cannot be saved, keep
+    // them out of memory to match the saved config.
     const previousGoogleAdsConnections = opts.config.googleAds?.connections;
     const previousGtmConnections = opts.config.gtm?.connections;
+    const previousWebflow = opts.config.webflow;
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
+      opts.config.webflow = previousWebflow;
     };
     const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
     const removedGtm = removeGtmConnection(opts.config, projectId);
-    if (!removedGoogleAds && !removedGtm) return undefined;
+    const removedWebflow = removeWebflowProjectConnections(opts.config, id => id === projectId);
+    if (!removedGoogleAds && !removedGtm && !removedWebflow) return undefined;
 
+    const persistCredentials = () => persistConfigPatch({
+      ...(removedGoogleAds ? { googleAds: opts.config.googleAds } : {}),
+      ...(removedGtm ? { gtm: opts.config.gtm } : {}),
+      ...(removedWebflow ? { webflow: opts.config.webflow } : {}),
+    });
     try {
-      persistConfigPatch({
-        googleAds: opts.config.googleAds,
-        gtm: opts.config.gtm,
-      });
+      persistCredentials();
     } catch (error) {
       restore();
       throw error;
     }
 
-    // If the database transaction fails, try to restore the prior config. A
-    // failed restore remains security-first: the project stays in SQLite but
-    // its OAuth credentials stay durably removed until it is reconnected.
     return () => {
       restore();
       try {
-        persistConfigPatch({
-          googleAds: opts.config.googleAds,
-          gtm: opts.config.gtm,
-        });
+        persistCredentials();
       } catch (error) {
         removeGoogleAdsConnection(opts.config, projectId);
         removeGtmConnection(opts.config, projectId);
+        removeWebflowProjectConnections(opts.config, id => id === projectId);
         throw error;
       }
     };
@@ -2450,6 +2455,10 @@ export async function createServer(opts: {
     ) => saveSearchConnection("google", draft => removeGoogleConnection(draft, domain, connectionType)),
   } as const;
 
+  const webflowConnectionStore = createWebflowConnectionStore(
+    opts.config,
+    (webflow) => persistConfigPatch({ webflow }),
+  );
   const wordpressConnectionStore = {
     getConnection: (projectName: string) => {
       return getWordpressConnection(opts.config, projectName);
@@ -3883,6 +3892,7 @@ export async function createServer(opts: {
       });
     },
     wordpressConnectionStore,
+    webflowConnectionStore,
     ga4CredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,
@@ -4022,7 +4032,7 @@ export async function createServer(opts: {
         scheduler.upsert(projectId, SchedulableRunKinds.doctor);
       }
     },
-    onProjectDeleting: prepareGoogleMarketingCredentialDelete,
+    onProjectDeleting: prepareProjectCredentialDelete,
     // The delete cascades away the batch rows, so stop each outstanding batch
     // at the provider first, as a run cancel does. Best effort: a provider
     // refusal is logged inside and never blocks the delete.
@@ -4088,7 +4098,7 @@ export async function createServer(opts: {
       });
     },
     getCdpStatus: async () => {
-      const conn = registry.get("cdp:chatgpt");
+      const conn = registry.get(ProviderNames.cdpChatgpt);
       if (!conn) {
         return {
           connected: false,
@@ -4098,33 +4108,59 @@ export async function createServer(opts: {
           targets: [],
         };
       }
-      const health = await conn.adapter.healthcheck(conn.config);
+      const health = await cdpChatgptAdapter.healthcheck(conn.config);
       return {
         connected: health.ok,
         endpoint: conn.config.cdpEndpoint ?? "",
-        browserVersion: health.message,
-        targets: [],
+        version: health.version,
+        browserVersion: health.browserVersion,
+        targets: health.targets ?? [],
       };
     },
-    onCdpScreenshot: async (query: string, targets?: string[]) => {
-      const conn = registry.get("cdp:chatgpt");
+    onCdpScreenshot: async (query, targets, signal) => {
+      const target = targets?.[0] ?? "chatgpt";
+      const provider = target === "chatgpt" ? ProviderNames.cdpChatgpt : target;
+      const conn = registry.get(provider);
       if (!conn) throw notConnectedRefusal(integrationNotConnected, `ChatGPT in Chrome is not connected. ${cdpChromeLaunchHint()}`, "cdp");
-      const result = await conn.adapter.executeTrackedQuery(
+      if (conn.adapter.name !== provider || conn.config.provider !== provider) {
+        throw providerError("The browser connection does not match the selected provider.");
+      }
+      const quota = conn.config.quotaPolicy;
+      const gate = getSharedProviderExecutionGate(provider, quota.maxConcurrency, quota.maxRequestsPerMinute);
+      const result = await gate.run(() => conn.adapter.executeTrackedQuery(
         { query, canonicalDomains: [], competitorDomains: [] },
         conn.config,
-      );
-      const raw = result.rawResponse as {
-        answerText?: string;
-        groundingSources?: { uri: string; title: string }[];
-      };
-      return [
-        {
-          target: targets?.[0] ?? "chatgpt",
-          screenshotPath: result.screenshotPath ?? "",
-          answerText: raw.answerText ?? "",
-          citations: raw.groundingSources ?? [],
-        },
-      ];
+      ), signal, () => {
+        // Approval binds the exact registration, including the signed-in browser.
+        // A reload may have swapped it while another query held the tab.
+        if (registry.get(provider) !== conn) {
+          throw conflict("The browser connection changed while this query was waiting. Check the connection and approve the query again.", {
+            reason: "cdp-registration-changed", provider,
+          });
+        }
+        // One-off captures have no project. Their daily budget belongs to the
+        // installation and survives restarts and changes of endpoint.
+        const period = getCurrentUsageDay();
+        const limit = quota.maxRequestsPerDay;
+        const reservation = reserveDailyQueryQuota(opts.db, {
+          scope: `instance:cdp-screenshot:${provider}`, period, count: 1, limit,
+        });
+        if (!reservation.reserved) {
+          throw quotaExceeded("CDP screenshots", {
+            reason: "cdp-daily-limit", provider, period, limit, used: reservation.used,
+          }, "The daily one-off browser query limit has been reached. Try again after midnight UTC.");
+        }
+      });
+      if (result.provider !== provider) {
+        throw providerError("The browser returned evidence from a different provider.");
+      }
+      const normalized = conn.adapter.normalizeResult(result);
+      return [{
+        target: "chatgpt" as const,
+        screenshotPath: result.screenshotPath ?? "",
+        answerText: normalized.answerText,
+        citations: normalized.groundingSources,
+      }];
     },
     onGenerateQueries: async (providerName, count, project) => {
       const provider = registry.get(providerName);
@@ -4294,6 +4330,7 @@ export async function createServer(opts: {
       // Don't serve index.html automatically — we handle it with config injection
       serve: true,
       index: false,
+      preCompressed: true,
       // Hashed asset filenames (Vite emits `index-<hash>.js`,
       // `vendor-recharts-<hash>.js`, etc.) are content-addressed: the URL
       // changes whenever the file changes. Safe to cache aggressively —

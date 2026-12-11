@@ -1,4 +1,25 @@
 import { z } from 'zod'
+import { ProviderNames } from './provider.js'
+import { groundingSourceSchema } from './run.js'
+
+// The screenshot API historically takes the short browser target name. Also
+// accept the provider ID, but never reinterpret an unknown target as ChatGPT.
+export const cdpScreenshotRequestSchema = z.strictObject({
+  query: z.string({ error: 'query is required' }).trim().min(1, 'query is required'),
+  targets: z.array(z.enum(['chatgpt', ProviderNames.cdpChatgpt])).length(1).optional()
+    .describe('One browser target. Omit for ChatGPT, the only supported browser provider.'),
+})
+export type CdpScreenshotRequest = z.infer<typeof cdpScreenshotRequestSchema>
+
+export const cdpScreenshotResultDtoSchema = z.object({
+  results: z.array(z.object({
+    target: z.literal('chatgpt'),
+    screenshotPath: z.string(),
+    answerText: z.string(),
+    citations: z.array(groundingSourceSchema),
+  })),
+})
+export type CdpScreenshotResultDto = z.infer<typeof cdpScreenshotResultDtoSchema>
 
 /**
  * Per-target browser-page tracker entry returned by `GET /cdp/status`.

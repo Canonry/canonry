@@ -1,16 +1,17 @@
 import { describe, expect, test } from 'vitest'
 import { z } from 'zod'
 import { RATIO_UNIT_META_KEY, fraction, undeclaredRatioFields } from '@canonry/canonry-contracts'
+import { mcpOutputSchema } from '../src/mcp/schema.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 
 /**
  * An MCP client reads a tool's result through its output schema, so a ratio
  * there has to say whether 2.07 means 2.07% or 207% just as it does in the
- * OpenAPI document. The schemas are converted the way `src/mcp/schema.ts`
- * converts them for the wire.
+ * OpenAPI document. Each schema is checked as `tools/list` advertises it,
+ * wrapped by `mcpOutputSchema`.
  */
-function outputJsonSchema(schema: z.ZodType): Record<string, unknown> {
-  return z.toJSONSchema(schema, { target: 'draft-7' }) as Record<string, unknown>
+function outputJsonSchema(schema: z.ZodObject): Record<string, unknown> {
+  return z.toJSONSchema(mcpOutputSchema(schema), { target: 'draft-7' }) as Record<string, unknown>
 }
 
 describe('ratio units in MCP tool schemas', () => {

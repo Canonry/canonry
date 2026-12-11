@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bot, ChevronDown, LoaderCircle } from 'lucide-react'
@@ -33,8 +33,8 @@ import { AdminOnly } from '../components/shared/AccessControls.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow } from '../components/setup/SetupTracker.js'
 import { Button } from '../components/ui/button.js'
-import { SetupPage } from './SetupPage.js'
-import { ProjectSetupTracker, type SetupTrackName } from './ProjectSetupTracker.js'
+import { ProjectSetupTracker, SetupPage } from '../router/sections.js'
+import type { SetupTrackName } from './ProjectSetupTracker.js'
 
 /** Compact for a mouse on a desktop; 44px tall for touch and narrow screens. */
 const TOUCH_TARGET = 'pointer-coarse:min-h-11 max-md:min-h-11'
@@ -191,7 +191,11 @@ export function OnboardingSetupPage() {
   const search = useSearch({ from: '/setup' })
   const legacy = search.experience === 'legacy'
     || (search.experience !== 'platform' && getOnboardingMode() === 'legacy')
-  if (legacy) return <SetupPage visibilityProjectName={search.setupProject ?? search.project} />
+  if (legacy) {
+    return <Suspense fallback={<SetupLoading />}>
+      <SetupPage visibilityProjectName={search.setupProject ?? search.project} />
+    </Suspense>
+  }
 
   // `setupProject` and the `onboarding` frames are older first-run links; each
   // named a project, and every one of them was first-run setup.
@@ -199,7 +203,9 @@ export function OnboardingSetupPage() {
   if (projectName) {
     const track: SetupTrackName | undefined = search.track
       ?? (search.onboarding === 'site-health' ? 'agent-readiness' : undefined)
-    return <ProjectSetupTracker key={projectName} projectName={projectName} firstRun={search.onboarding !== undefined} track={track} />
+    return <Suspense fallback={<SetupLoading />}>
+      <ProjectSetupTracker key={projectName} projectName={projectName} firstRun={search.onboarding !== undefined} track={track} />
+    </Suspense>
   }
   // Keyed by the address, so the entry decides afresh after it moves to Add a project.
   const addProject = search.experience === 'platform'

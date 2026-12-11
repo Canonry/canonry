@@ -19,6 +19,8 @@ export { sentimentClassifierInput, sentimentHash } from './sentiment-input.js'
 export {
   refreshSnapshotMentionIdentity,
   snapshotsWithSentimentResults,
+  writeRescoredSnapshots,
+  type RescoredSnapshot,
   type SnapshotMentionIdentityRefresh,
 } from './sentiment-mention-identity.js'
 import { AppError, routeFamiliesOf, runtimeStateMissing, describeError, operationAccess, OperationAccesses, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, matchOperationTemplate, storedOnlyRefused } from '@canonry/canonry-contracts'
@@ -31,10 +33,12 @@ import { resolveOAuthAccessToken } from './oauth.js'
 import { projectRoutes } from './projects.js'
 import type { ProjectRoutesOptions } from './projects.js'
 import { queryRoutes } from './queries.js'
+import { queryTopicRoutes } from './query-topics.js'
 import type { QueryRoutesOptions } from './queries.js'
 import { competitorRoutes, type CompetitorRoutesOptions } from './competitors.js'
 import type { AppliedCompetitorAutoAliases, CompetitorAnswerAnchorReader } from './competitor-auto-aliases.js'
 import { competitorLandscapeRoutes } from './competitor-landscape.js'
+import { answerMentionRoutes } from './answer-mentions.js'
 import { competitorSuggestionRoutes } from './competitor-suggestions.js'
 import { competitorChangePreviewRoutes } from './competitor-change-preview.js'
 import { runRoutes } from './runs.js'
@@ -60,6 +64,7 @@ import { historyRoutes } from './history.js'
 import { analyticsRoutes } from './analytics.js'
 import { intelligenceRoutes } from './intelligence.js'
 import { trafficAnalyticsRoutes } from './traffic-analytics.js'
+import { trafficPagesRoutes } from './traffic-pages.js'
 import { trafficSamplesRoutes } from './traffic-samples.js'
 import { trafficUnrecognizedAgentsRoutes } from './traffic-unrecognized-agents.js'
 import { journeyRoutes } from './journeys.js'
@@ -68,6 +73,7 @@ import { referralAssessmentRoutes } from './referral-assessment.js'
 import { organicEvidenceRoutes } from './organic-evidence.js'
 import { citationRoutes } from './citations.js'
 import { citationUrlRoutes } from './citation-urls.js'
+import { citationSocialRoutes, type CitationSocialRoutesOptions } from './citation-social.js'
 import { visibilityStatsRoutes } from './visibility-stats.js'
 import { resultsExportRoutes } from './results-export.js'
 import { compositeRoutes } from './composites.js'
@@ -114,6 +120,12 @@ import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
 import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
+import { webflowRoutes, type WebflowConnectionStore } from './webflow.js'
+import { webflowDraftRoutes } from './webflow-draft-routes.js'
+import { webflowSnapshotRoutes } from './webflow-snapshot-routes.js'
+import { webflowReleaseRoutes } from './webflow-release-routes.js'
+import { webflowReadRoutes } from './webflow-read-routes.js'
+export type { WebflowConnectionStore } from './webflow.js'
 import { backlinksRoutes } from './backlinks.js'
 import type { BacklinksRoutesOptions } from './backlinks.js'
 import {
@@ -181,6 +193,8 @@ export * from './notifications/destinations.js'
 export { resolveVercelSyncDeadlineMs, resolveCloudflareQueueSyncDeadlineMs, VERCEL_MAX_SYNC_WINDOW_MS, DEFAULT_VERCEL_SYNC_DEADLINE_MS, DEFAULT_CLOUDFLARE_QUEUE_SYNC_DEADLINE_MS, TRAFFIC_SOURCE_MAX_CATCHUP_MS } from './traffic-limits.js'
 export interface ApiRoutesOptions {
   db: DatabaseClient
+  /** Replaces the network for the cited-source lookup (YouTube oEmbed). Injected in tests. */
+  citedSourceLookup?: CitationSocialRoutesOptions['citedSourceLookup']
   /** Host-reported MCP prerequisites; never starts a connection or provider probe. */
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
@@ -417,6 +431,7 @@ export interface ApiRoutesOptions {
   onBingSyncRequested?: BingRoutesOptions['onSyncRequested']
   /** WordPress connection store */
   wordpressConnectionStore?: WordpressRoutesOptions['wordpressConnectionStore']
+  webflowConnectionStore?: WebflowConnectionStore
   /** CDP browser provider callbacks */
   getCdpStatus?: CDPRoutesOptions['getCdpStatus']
   onCdpScreenshot?: CDPRoutesOptions['onCdpScreenshot']
@@ -714,6 +729,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onGenerateQueries: opts.onGenerateQueries,
       validProviderNames: opts.providerAdapters?.filter(a => a.mode === 'api').map(a => a.name),
     } satisfies QueryRoutesOptions)
+    await api.register(queryTopicRoutes)
     await api.register(competitorRoutes, {
       onCompetitorAliasesChanged: opts.onCompetitorAliasesChanged,
       onCompetitorAutoAliasRescan: opts.onCompetitorAutoAliasRescan,
@@ -721,6 +737,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       runCompetitorAutoAliasPass: opts.runCompetitorAutoAliasPass,
     } satisfies CompetitorRoutesOptions)
     await api.register(competitorLandscapeRoutes)
+    await api.register(answerMentionRoutes)
     await api.register(competitorSuggestionRoutes)
     await api.register(competitorChangePreviewRoutes)
     await api.register(runRoutes, {
@@ -777,17 +794,13 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onCompetitorAutoAliasRescan: opts.onCompetitorAutoAliasRescan,
       providerAdapters: opts.providerAdapters,
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
-      onGoogleConnectionPropertyUpdated: (domain, connectionType, propertyId) => {
-        opts.googleConnectionStore?.updateConnection(domain, connectionType, {
-          propertyId,
-          updatedAt: new Date().toISOString(),
-        })
-      },
+      googleConnectionStore: opts.googleConnectionStore,
     } satisfies ApplyRoutesOptions)
     await api.register(historyRoutes)
     await api.register(analyticsRoutes)
     await api.register(intelligenceRoutes)
     await api.register(trafficAnalyticsRoutes)
+    await api.register(trafficPagesRoutes)
     await api.register(organicEvidenceRoutes)
     await api.register(referralAssessmentRoutes)
     await api.register(trafficSamplesRoutes)
@@ -796,6 +809,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(agentJourneyRoutes, { journeyKeySecret: opts.journeyKeySecret })
     await api.register(citationRoutes)
     await api.register(citationUrlRoutes)
+    await api.register(citationSocialRoutes, { citedSourceLookup: opts.citedSourceLookup } satisfies CitationSocialRoutesOptions)
     await api.register(visibilityStatsRoutes)
     await api.register(resultsExportRoutes)
     await api.register(compositeRoutes, { sentiment: opts.sentiment, getRunnableProviderNames: opts.getRunnableProviderNames, providerRouteFamilies })
@@ -902,6 +916,11 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       publicUrl: opts.publicUrl,
       routePrefix: opts.routePrefix,
     } satisfies GoogleMarketingRoutesOptions)
+    await api.register(webflowRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowSnapshotRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowReadRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowDraftRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
+    await api.register(webflowReleaseRoutes, { webflowConnectionStore: opts.webflowConnectionStore })
     await api.register(wordpressRoutes, {
       wordpressConnectionStore: opts.wordpressConnectionStore,
       routePrefix: opts.routePrefix ?? '/api/v1',
@@ -995,6 +1014,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     } satisfies TechnicalAeoRoutesOptions)
     await api.register(trendsRoutes)
     await api.register(doctorRoutes, {
+      webflowConnectionStore: opts.webflowConnectionStore,
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
       indexNowKeyStore: opts.indexNowKeyStore,
@@ -1089,6 +1109,7 @@ export { createProjectPassQueue, type ProjectPassQueue } from './project-pass-qu
 export {
   backfillProjectAnswerMentions,
   backfillProjectAnswerMentionsInChunks,
+  readStoredGroundingSources,
   type ProjectAnswerMentionsBackfillOptions,
   type ProjectAnswerMentionsBackfillResult,
 } from './snapshot-competitor-refresh.js'

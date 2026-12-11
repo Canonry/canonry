@@ -99,6 +99,8 @@ export function readRunSnapshotEvidenceFingerprint(
  * `answerEvidence` is left out for the same reason: the migration that added
  * it must not invalidate cursors, and the evidence restates the answer and
  * sources the other columns already pin.
+ * A backfill's rescoredOwnership is attribution metadata. The citationState
+ * it changed is already included, and old cursors must survive the migration.
  * Sentiment's identity verdicts (`mentionIdentity`, `wrongSubjectTargetKeys`)
  * count only once set: a verdict changes which mentions the answer counts, so
  * it moves the fingerprint, while its absence (every answer stored before
@@ -107,7 +109,7 @@ export function readRunSnapshotEvidenceFingerprint(
 export function snapshotEvidenceFingerprint(snapshots: readonly SnapshotRow[]): string {
   const canonical = [...snapshots]
     .sort((left, right) => left.id.localeCompare(right.id))
-    .map(({ dispatchMode: _dispatchMode, providerBatchId: _providerBatchId, stopReason: _stopReason, usage: _usage, answerEvidence: _answerEvidence, mentionIdentity, wrongSubjectTargetKeys, ...evidence }) => JSON.stringify({
+    .map(({ dispatchMode: _dispatchMode, providerBatchId: _providerBatchId, stopReason: _stopReason, usage: _usage, answerEvidence: _answerEvidence, rescoredOwnership: _rescoredOwnership, mentionIdentity, wrongSubjectTargetKeys, ...evidence }) => JSON.stringify({
       ...evidence,
       ...(mentionIdentity === null ? {} : { mentionIdentity }),
       ...(wrongSubjectTargetKeys === null ? {} : { wrongSubjectTargetKeys }),

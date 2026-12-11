@@ -9,6 +9,7 @@ import { openaiAdapter } from '@canonry/canonry-provider-openai'
 import { cdpChatgptAdapter } from '@canonry/canonry-provider-cdp'
 import type { ProviderConfig, ProviderQuotaPolicy, SettingsDto } from '@canonry/canonry-contracts'
 import { createServer } from '../src/server.js'
+import { getSharedProviderExecutionGate, resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
 import { loadConfig, type CanonryConfig } from '../src/config.js'
 
 let directory: string
@@ -29,6 +30,7 @@ function request(method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown)
 }
 
 beforeEach(() => {
+  resetSharedProviderExecutionGates()
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-provider-reload-'))
   vi.stubEnv('CANONRY_CONFIG_DIR', directory)
   vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
@@ -101,6 +103,83 @@ describe('local server provider reload', () => {
       database: path.join(directory, 'other.db'), agent: { mode: 'prompt-only' },
     })
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('only sends a supported screenshot query to the configured browser and refuses mismatched evidence', async () => {
+    config.cdp = { host: '127.0.0.1', port: 9333 }
+    app = await createServer({ config, db, logger: false })
+    const evidence = {
+      provider: 'cdp:chatgpt', model: 'chatgpt-web', rawResponse: { answerText: 'Try Bear Mountain.' },
+      groundingSources: [{ uri: 'https://example.com/hikes', title: 'Mountain trails' }], searchQueries: ['weekend hikes'],
+      retrievalStatus: 'unknown' as const, retrievalContract: 'native-auto-v1' as const, screenshotPath: 'capture.png',
+    }
+    const execute = vi.spyOn(cdpChatgptAdapter, 'executeTrackedQuery').mockResolvedValue(evidence)
+    const capture = (params: Record<string, unknown>) =>
+      request('POST', '/api/v1/cdp/screenshot', { query: 'weekend hikes', ...params })
+    for (const params of [
+      { target: 'gemini' }, { targets: ['gemini'] }, { targets: ['chatgpt', 'gemini'] },
+      { targets: ['cdp:chatgpt', 'chatgpt'] }, { targets: [] }, { targets: 'chatgpt' },
+    ]) {
+      const denied = await capture(params)
+      expect(denied.statusCode).toBe(400)
+      expect(denied.json().error.code).toBe('VALIDATION_ERROR')
+    }
+    expect(execute).not.toHaveBeenCalled()
+    const allowed = await capture({ targets: ['cdp:chatgpt'] })
+    expect(allowed.statusCode).toBe(200)
+    expect(allowed.json()).toEqual({ results: [{
+      target: 'chatgpt', screenshotPath: 'capture.png', answerText: 'Try Bear Mountain.', citations: evidence.groundingSources,
+    }] })
+    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ query: 'weekend hikes' }),
+      expect.objectContaining({ provider: 'cdp:chatgpt', cdpEndpoint: 'ws://127.0.0.1:9333' }))
+    execute.mockResolvedValueOnce({ ...evidence, provider: 'gemini' })
+    const mismatch = await capture({})
+    expect(mismatch.statusCode).toBe(502)
+    expect(mismatch.json().error.code).toBe('PROVIDER_ERROR')
+    expect(mismatch.body).not.toContain('Try Bear Mountain.')
+  })
+
+  it('finishes an active browser capture but refuses stale queued approval without spending the remaining daily slot', async () => {
+    const quota = { maxConcurrency: 4, maxRequestsPerMinute: 60, maxRequestsPerDay: 2 }
+    config.cdp = { host: '127.0.0.1', port: 9333, quota }
+    save({})
+    app = await createServer({ config, db, logger: false })
+    const hold = Promise.withResolvers<void>()
+    const seen: string[] = []
+    vi.spyOn(cdpChatgptAdapter, 'executeTrackedQuery').mockImplementation(async ({ query }, provider) => {
+      seen.push(query + '@' + provider.cdpEndpoint)
+      if (query === 'in flight') await hold.promise
+      return {
+        provider: 'cdp:chatgpt', model: 'chatgpt-web', rawResponse: { answerText: query },
+        groundingSources: [], searchQueries: [query], retrievalStatus: 'unknown', retrievalContract: 'native-auto-v1',
+      }
+    })
+    const capture = async (query: string) => request('POST', '/api/v1/cdp/screenshot', { query })
+    // Observe the real wait queue to change the registration only after both
+    // HTTP requests have selected their browser. No timer guesses about I/O.
+    const arrivals = vi.spyOn(getSharedProviderExecutionGate('cdp:chatgpt', 4, 60), 'run')
+    const active = capture('in flight')
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    const queued = capture('old approval')
+    try {
+      await vi.waitFor(() => expect(arrivals).toHaveBeenCalledTimes(2))
+      save({ cdp: { host: '127.0.0.1', port: 9444, quota } })
+      expect((await request('POST', '/api/v1/settings/providers/reload', {})).statusCode).toBe(200)
+      expect(seen).toEqual(['in flight@ws://127.0.0.1:9333'])
+    } finally {
+      hold.resolve()
+    }
+    expect((await active).statusCode).toBe(200)
+    const stale = await queued
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'cdp-registration-changed' } })
+    expect((await capture('fresh approval')).statusCode).toBe(200)
+    const over = await capture('over budget')
+    expect(over.statusCode).toBe(429)
+    expect(over.json().error).toMatchObject({
+      code: 'QUOTA_EXCEEDED', details: { reason: 'cdp-daily-limit', provider: 'cdp:chatgpt', used: 2, limit: 2 },
+    })
+    expect(seen).toEqual(['in flight@ws://127.0.0.1:9333', 'fresh approval@ws://127.0.0.1:9444'])
   })
 
   it('reloads Vertex and CDP, preserves batch/pricing/full quotas in execution, and removes absent providers', async () => {

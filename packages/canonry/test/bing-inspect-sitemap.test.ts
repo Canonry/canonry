@@ -37,7 +37,7 @@ function startSitemapServer(routes: Record<string, string | undefined>): Promise
   })
 }
 
-function buildConfig(domain: string): CanonryConfig {
+function buildConfig(domain: string, siteUrl: string): CanonryConfig {
   return {
     apiUrl: 'http://localhost:4100',
     database: '/tmp/test.db',
@@ -47,7 +47,7 @@ function buildConfig(domain: string): CanonryConfig {
         {
           domain,
           apiKey: 'bing-test-key',
-          siteUrl: `https://${domain}/`,
+          siteUrl,
           createdAt: '2026-01-01T00:00:00Z',
           updatedAt: '2026-01-01T00:00:00Z',
         },
@@ -170,7 +170,7 @@ describe('executeBingInspectSitemap', () => {
     const runId = await queueRun()
     await executeBingInspectSitemap(db, runId, projectId, {
       sitemapUrl: `${s.baseUrl}/sitemap.xml`,
-      config: buildConfig('harborline-coatings.example.com'),
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
       // Instant pacing — the sweep now runs through inspectUrlsPaced, whose
       // real ~1s spacing plus retry backoff outruns the default timeout.
       pacedDeps: { sleep: async () => {}, jitter: () => 0 },
@@ -226,7 +226,7 @@ describe('executeBingInspectSitemap', () => {
     const runId = await queueRun()
     await executeBingInspectSitemap(db, runId, projectId, {
       sitemapUrl: `${s.baseUrl}/sitemap.xml`,
-      config: buildConfig('harborline-coatings.example.com'),
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
       // Instant pacing — the sweep now runs through inspectUrlsPaced, whose
       // real ~1s spacing plus retry backoff outruns the default timeout.
       pacedDeps: { sleep: async () => {}, jitter: () => 0 },
@@ -284,7 +284,7 @@ describe('executeBingInspectSitemap', () => {
     await expect(
       executeBingInspectSitemap(db, runId, projectId, {
         sitemapUrl: `${s.baseUrl}/sitemap.xml`,
-        config: buildConfig('harborline-coatings.example.com'),
+        config: buildConfig('harborline-coatings.example.com', s.baseUrl),
         pacedDeps: { sleep: async () => {}, jitter: () => 0 },
       }),
     ).rejects.toThrow(/failed for every URL/i)
@@ -320,7 +320,7 @@ describe('executeBingInspectSitemap', () => {
     const runId = await queueRun()
     await executeBingInspectSitemap(db, runId, projectId, {
       sitemapUrl: `${s.baseUrl}/sitemap.xml`,
-      config: buildConfig('harborline-coatings.example.com'),
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
       pacedDeps: { sleep: async () => {}, jitter: () => 0 },
     })
 
@@ -338,7 +338,7 @@ describe('executeBingInspectSitemap', () => {
     const runId = await queueRun()
     await expect(() => executeBingInspectSitemap(db, runId, projectId, {
       sitemapUrl: `${s.baseUrl}/sitemap.xml`,
-      config: buildConfig('harborline-coatings.example.com'),
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
       // Instant pacing — the sweep now runs through inspectUrlsPaced, whose
       // real ~1s spacing plus retry backoff outruns the default timeout.
       pacedDeps: { sleep: async () => {}, jitter: () => 0 },
@@ -402,7 +402,7 @@ describe('executeBingInspectSitemap', () => {
     const runId = await queueRun()
     await executeBingInspectSitemap(db, runId, projectId, {
       sitemapUrl: `${s.baseUrl}/sitemap.xml`,
-      config: buildConfig('harborline-coatings.example.com'),
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
       // Instant pacing — the sweep now runs through inspectUrlsPaced, whose
       // real ~1s spacing plus retry backoff outruns the default timeout.
       pacedDeps: { sleep: async () => {}, jitter: () => 0 },
@@ -439,7 +439,7 @@ describe('executeBingInspectSitemap', () => {
 
       const runId = await queueRun()
       await executeBingInspectSitemap(db, runId, projectId, {
-        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com'), pacedDeps: instant,
+        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps: instant,
       })
 
       expect(featureCompleted()).toEqual([
@@ -463,7 +463,7 @@ describe('executeBingInspectSitemap', () => {
 
       const runId = await queueRun()
       await executeBingInspectSitemap(db, runId, projectId, {
-        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com'), pacedDeps: instant,
+        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps: instant,
       })
 
       expect(featureCompleted()).toEqual([
@@ -484,7 +484,7 @@ describe('executeBingInspectSitemap', () => {
 
       const runId = await queueRun()
       await expect(executeBingInspectSitemap(db, runId, projectId, {
-        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com'), pacedDeps: instant,
+        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps: instant,
       })).rejects.toThrow(/failed for every URL/i)
 
       expect(featureCompleted()).toEqual([
@@ -537,7 +537,7 @@ describe('executeBingInspectSitemap', () => {
         if (url.endsWith('/p2')) throw throttle
         return { Url: url, HttpStatus: 200, DocumentSize: 1000 }
       })
-      const opts = { sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com'), pacedDeps: instant }
+      const opts = { sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps: instant }
 
       const first = await queueRun()
       await executeBingInspectSitemap(db, first, projectId, opts)
@@ -575,7 +575,7 @@ describe('executeBingInspectSitemap', () => {
       server = s.server
       const bingModule = await import('@canonry/canonry-integration-bing')
       const read = vi.spyOn(bingModule, 'getUrlInfo').mockImplementation(async (_apiKey, _site, url) => ({ Url: url, HttpStatus: 200, DocumentSize: 1000 }))
-      const opts = { sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com'), pacedDeps: instant }
+      const opts = { sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps: instant }
       const page = (i: number) => `https://harborline-coatings.example.com/p${i}`
       const pages = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => page(from + i))
 
@@ -614,7 +614,7 @@ describe('executeBingInspectSitemap', () => {
       const runId = await queueRun()
 
       await expect(executeBingInspectSitemap(db, runId, projectId, {
-        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com'), pacedDeps: instant,
+        sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps: instant,
       })).rejects.toThrow('ThrottleHost')
 
       expect(read).not.toHaveBeenCalled()

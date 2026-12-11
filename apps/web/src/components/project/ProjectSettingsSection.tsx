@@ -1,9 +1,9 @@
-import { useEffect, useId, useState } from 'react'
-import { formatLocaleLabel, type ResultsExportFormat } from '@canonry/canonry-contracts'
+import { useEffect, useId, useRef, useState } from 'react'
+import { describeError, formatLocaleLabel, ownedUrlPrefixesSchema, PROJECT_OWNED_URL_PREFIX_LIMIT, type ResultsExportFormat } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { addLocation, downloadResultsExport, removeLocation, setDefaultLocation, isEmbed, isPublicDemo, type ApiLocation } from '../../api.js'
+import { addLocation, downloadResultsExport, removeLocation, setDefaultLocation, isEmbed, isPublicDemo, type ApiLocation, type ProjectSettingsPatch } from '../../api.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 
@@ -11,10 +11,15 @@ export function ProjectSettingsSection({
   project,
   onUpdateProject,
 }: {
-  project: { name: string; displayName: string; canonicalDomain: string; ownedDomains: string[]; aliases: string[]; country: string; language: string; tags?: string[]; locations: Array<{ label: string; city: string; region: string; country: string; timezone?: string }>; defaultLocation: string | null }
-  onUpdateProject: (projectName: string, updates: { displayName?: string; canonicalDomain?: string; ownedDomains?: string[]; aliases?: string[]; country?: string; language?: string; locations?: Array<{ label: string; city: string; region: string; country: string; timezone?: string }>; defaultLocation?: string | null }) => Promise<void>
+  project: { name: string; configRevision: number; displayName: string; canonicalDomain: string; ownedDomains: string[]; ownedUrlPrefixes?: string[]; aliases: string[]; country: string; language: string; tags?: string[]; locations: Array<{ label: string; city: string; region: string; country: string; timezone?: string }>; defaultLocation: string | null }
+  onUpdateProject: (projectName: string, updates: ProjectSettingsPatch) => Promise<void>
 }) {
-  const [editing, setEditing] = useState(false)
+  // A background refresh must never advance the revision of an open draft.
+  const [editBase, setEditBase] = useState<typeof project | null>(null)
+  const editing = editBase !== null
+  const editButton = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
+  const base = editBase ?? project
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [displayName, setDisplayName] = useState(project.displayName)
@@ -23,6 +28,11 @@ export function ProjectSettingsSection({
   const [language, setLanguage] = useState(project.language)
   const [ownedDomains, setOwnedDomains] = useState<string[]>(project.ownedDomains ?? [])
   const [newDomain, setNewDomain] = useState('')
+  const [prefixDraft, setPrefixDraft] = useState<string>()
+  const prefixField = useRef<HTMLTextAreaElement>(null)
+  const [prefixError, setPrefixError] = useState<string>()
+  const savedPrefixes = (base.ownedUrlPrefixes ?? []).join('\n')
+  const prefixesChanged = prefixDraft !== undefined && prefixDraft !== savedPrefixes
   const [aliases, setAliases] = useState<string[]>(project.aliases ?? [])
   const [newAlias, setNewAlias] = useState('')
 
@@ -39,6 +49,11 @@ export function ProjectSettingsSection({
   const [resultsExportError, setResultsExportError] = useState<string | null>(null)
   const fieldId = useId()
 
+  useEffect(() => {
+    if (wasEditing.current && !editing) editButton.current?.focus()
+    wasEditing.current = editing
+  }, [editing])
+
   // Sync local state when project prop changes (e.g. after save)
   useEffect(() => {
     if (!editing) {
@@ -52,8 +67,9 @@ export function ProjectSettingsSection({
   }, [project, editing])
 
   function handleCancel() {
-    setEditing(false)
+    setEditBase(null)
     setError(null)
+    setPrefixError(undefined)
     setDisplayName(project.displayName)
     setCanonicalDomain(project.canonicalDomain)
     setCountry(project.country)
@@ -61,6 +77,7 @@ export function ProjectSettingsSection({
     setOwnedDomains(project.ownedDomains ?? [])
     setAliases(project.aliases ?? [])
     setNewDomain('')
+    setPrefixDraft(undefined)
     setNewAlias('')
   }
 
@@ -91,20 +108,37 @@ export function ProjectSettingsSection({
     setAliases(aliases.filter(a => a !== alias))
   }
 
+  const changes = {
+    ...(displayName !== base.displayName ? { displayName: displayName.trim() } : {}),
+    ...(canonicalDomain !== base.canonicalDomain ? { canonicalDomain: canonicalDomain.trim() } : {}),
+    ...(country !== base.country ? { country: country.trim() } : {}),
+    ...(language !== base.language ? { language: language.trim() } : {}),
+    ...(JSON.stringify(ownedDomains) !== JSON.stringify(base.ownedDomains ?? []) ? { ownedDomains } : {}),
+    ...(JSON.stringify(aliases) !== JSON.stringify(base.aliases ?? []) ? { aliases } : {}),
+  }
+  const hasChanges = prefixesChanged || Object.keys(changes).length > 0
+
   async function handleSave() {
-    if (!displayName.trim() || !canonicalDomain.trim() || !country.trim() || !language.trim()) return
+    if (!editBase || !displayName.trim() || !canonicalDomain.trim() || !country.trim() || !language.trim()) return
+    const prefixes = prefixesChanged
+      ? ownedUrlPrefixesSchema.safeParse(prefixDraft.split('\n').map(line => line.trim()).filter(Boolean))
+      : undefined
+    if (prefixes && !prefixes.success) {
+      setError(null)
+      setPrefixError(prefixes.error.issues[0]?.message)
+      prefixField.current?.focus()
+      return
+    }
     setSaving(true)
     setError(null)
     try {
       await onUpdateProject(project.name, {
-        displayName: displayName.trim(),
-        canonicalDomain: canonicalDomain.trim(),
-        ownedDomains,
-        aliases,
-        country: country.trim(),
-        language: language.trim(),
+        expectedConfigRevision: editBase.configRevision,
+        ...changes,
+        ...(prefixes ? { ownedUrlPrefixes: prefixes.data } : {}),
       })
-      setEditing(false)
+      setEditBase(null)
+      setPrefixDraft(undefined)
       addToast({
         title: 'Project settings saved',
         detail: `${displayName.trim()} was updated.`,
@@ -113,7 +147,7 @@ export function ProjectSettingsSection({
         dedupeMode: 'replace',
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save')
+      setError(describeError(err))
     } finally {
       setSaving(false)
     }
@@ -208,13 +242,6 @@ export function ProjectSettingsSection({
     }
   }
 
-  const hasChanges = displayName !== project.displayName ||
-    canonicalDomain !== project.canonicalDomain ||
-    country !== project.country ||
-    language !== project.language ||
-    JSON.stringify(ownedDomains) !== JSON.stringify(project.ownedDomains ?? []) ||
-    JSON.stringify(aliases) !== JSON.stringify(project.aliases ?? [])
-
   // An embed and the public demo are view only: stored settings stay readable,
   // but nothing that would change them is offered.
   const canChange = !isEmbed() && !isPublicDemo()
@@ -230,18 +257,11 @@ export function ProjectSettingsSection({
           <h2>Project settings</h2>
         </div>
         {canChange && !editing && (
-          <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)}>
+          <Button ref={editButton} type="button" variant="outline" size="sm" onClick={() => setEditBase(project)}>
             Edit settings
           </Button>
         )}
       </div>
-
-      {error && (
-        <div className="mb-3 rounded-md border border-negative-800/40 bg-negative-950/20 px-3 py-2 text-label-14 text-negative">
-          {error}
-          <button type="button" className="ml-2 text-negative-400 hover:text-negative-200" onClick={() => setError(null)}>×</button>
-        </div>
-      )}
 
       {canChange && editing ? (
         <div className="material-base p-4 space-y-4">
@@ -291,6 +311,32 @@ export function ProjectSettingsSection({
           </div>
 
           <div>
+            <div className="flex items-center gap-1">
+              <label htmlFor={`${fieldId}-owned-urls`} className={labelClass}>Owned URL prefixes</label>
+              <InfoTooltip text="New checks count citations to these paths and their subpages. Hosts and paths ignore case. Other pages on the same site do not count. Stored answers stay unchanged." />
+            </div>
+            <p id={`${fieldId}-owned-urls-help`} className="mb-1.5 text-copy-14 text-secondary">
+              Enter one host and path per line, up to {PROJECT_OWNED_URL_PREFIX_LIMIT}.
+            </p>
+            <textarea
+              ref={prefixField}
+              id={`${fieldId}-owned-urls`}
+              aria-invalid={prefixError ? true : undefined}
+              aria-describedby={prefixError ? `${fieldId}-owned-urls-error` : `${fieldId}-owned-urls-help`}
+              className="setup-textarea w-full"
+              rows={3}
+              spellCheck={false}
+              placeholder="github.com/owner/repo"
+              value={prefixDraft ?? savedPrefixes}
+              onChange={event => {
+                setPrefixDraft(event.target.value)
+                setPrefixError(undefined)
+              }}
+            />
+            {prefixError && <p id={`${fieldId}-owned-urls-error`} role="alert" className="mt-1 text-copy-14 text-negative">{prefixError}</p>}
+          </div>
+
+          <div>
             <label htmlFor={`${fieldId}-alias`} className={labelClass}>Aliases</label>
             <p className="mb-1.5 text-copy-14 text-secondary">
               Other brand names that may appear in answers.
@@ -319,6 +365,7 @@ export function ProjectSettingsSection({
             </div>
           </div>
 
+          {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
           <div className="flex items-center gap-2 pt-2 border-t border-default">
             <Button type="button" disabled={saving || !hasChanges || !displayName.trim() || !canonicalDomain.trim()} onClick={asyncHandler(handleSave)}>
               {saving ? 'Saving...' : 'Save changes'}
@@ -352,6 +399,14 @@ export function ProjectSettingsSection({
                   ) : (
                     <span className="text-muted">{'\u2014'}</span>
                   )}
+                </td>
+              </tr>
+              <tr className="border-b border-subtle">
+                <td className="px-4 py-2.5 text-muted text-label-14-strong">Owned URL prefixes</td>
+                <td className="px-4 py-2.5 text-strong [overflow-wrap:anywhere]">
+                  {project.ownedUrlPrefixes?.length
+                    ? project.ownedUrlPrefixes.map(prefix => <div key={prefix}>{prefix}</div>)
+                    : <span className="text-muted">{'\u2014'}</span>}
                 </td>
               </tr>
               <tr className="border-b border-subtle">

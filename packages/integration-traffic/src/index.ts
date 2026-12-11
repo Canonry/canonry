@@ -1,3 +1,4 @@
+export * from './access-log.js'
 export * from './classifier.js'
 export * from './agent-journeys.js'
 export * from './agent-trust.js'

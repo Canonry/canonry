@@ -19,7 +19,7 @@ function fill(id: string, status: RunFillDto['status']): RunFillDto {
 }
 function completeness(status: RunCompletenessDto['status'], latestFill: RunFillDto | null): RunCompletenessDto {
   const done = status === 'completed'
-  return { runId: 'run-1', status, planned: true, readable: true, expected: 4, executed: done ? 4 : 2, missing: done ? 0 : 2, missingByProvider: done ? {} : { claude: 2 }, fillable: false, refusal: null, latestFill }
+  return { runId: 'run-1', status, planned: true, readable: true, expected: 4, executed: done ? 4 : 2, missing: done ? 0 : 2, missingByProvider: done ? {} : { claude: 2 }, fillable: false, refusal: null, latestFill, capture: { answers: 0, byProvider: [] } }
 }
 
 afterEach(() => {
@@ -57,5 +57,36 @@ describe('canonry run fill', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     await expect(done).resolves.toBeUndefined()
     expect(client.getRunCompleteness).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('canonry run completeness', () => {
+  it('prints the capture status counts of a run with no plan, beside the note that it has nothing to fill', async () => {
+    const lines: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { lines.push(String(line)) })
+    client.getRunCompleteness.mockResolvedValue({
+      ...completeness('completed', null),
+      planned: false, expected: 0, executed: 0,
+      capture: {
+        answers: 30,
+        byProvider: [
+          { provider: 'gemini', answers: 10, complete: 8, partial: 1, failed: 1, unsupported: 0, notRecorded: 0 },
+          { provider: 'openai', answers: 10, complete: 10, partial: 0, failed: 0, unsupported: 0, notRecorded: 0 },
+          { provider: 'perplexity', answers: 10, complete: 6, partial: 0, failed: 0, unsupported: 0, notRecorded: 4 },
+        ],
+      },
+    })
+
+    expect(await runCli(['run', 'completeness', 'run-1', '--format', 'text'])).toBe(0)
+    expect(client.getRunCompleteness).toHaveBeenCalledWith('run-1')
+    expect(lines).toEqual([
+      'Run: run-1',
+      '  Status:   completed',
+      '  Not a measurement-plan run: there are no expected answers to count.',
+      '  Cited pages captured, of 30 stored answers:',
+      '    gemini: 8 complete, 1 partial, 1 failed',
+      '    openai: 10 complete',
+      '    perplexity: 6 complete, 4 not recorded',
+    ])
   })
 })

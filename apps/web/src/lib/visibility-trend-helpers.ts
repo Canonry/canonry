@@ -13,11 +13,7 @@ import type {
   WindowRateChange,
 } from '@canonry/canonry-contracts'
 import type { MetricTone } from '../view-models.js'
-import {
-  observedInstant,
-  type ObservedInstant,
-} from '../components/shared/ChartPrimitives.js'
-import { formatMonthDay, formatSweepDay } from './format-helpers.js'
+import { formatMonthDay, formatSweepDay, observedInstant, type ObservedInstant } from './format-helpers.js'
 
 /**
  * Pure reshaping of `BrandMetricsDto` into Recharts-ready rows for the

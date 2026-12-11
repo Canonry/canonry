@@ -469,6 +469,9 @@ importers:
       '@canonry/canonry-integration-vercel':
         specifier: workspace:*
         version: link:../integration-vercel
+      '@canonry/canonry-integration-webflow':
+        specifier: workspace:*
+        version: link:../integration-webflow
       '@canonry/canonry-integration-wordpress':
         specifier: workspace:*
         version: link:../integration-wordpress
@@ -493,6 +496,18 @@ importers:
       fastify:
         specifier: ^5.12.7
         version: 5.12.7
+      htmlparser2:
+        specifier: 10.1.0
+        version: 10.1.0
+      micromark:
+        specifier: 4.0.3
+        version: 4.0.3
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       undici:
         specifier: ^8.12.3
         version: 8.12.3
@@ -850,6 +865,15 @@ importers:
       '@canonry/canonry-contracts':
         specifier: workspace:*
         version: link:../contracts
+
+  packages/integration-webflow:
+    dependencies:
+      '@canonry/canonry-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/integration-wordpress:
     dependencies:

@@ -118,8 +118,7 @@ export async function captureCitedUrls(
       return resolveVertexGroundingRedirect(candidate, opts)
     })
   } catch {
-    // Capture is observational. A local resolver fault must not fail the
-    // provider query or change its citation/mention computations.
+    // A resolver fault leaves direct source links and domain evidence usable.
     resolved = candidates.map(() => undefined)
   }
   const acceptedPerSource = resolved.map((value): string | undefined => filterCapturedCitedUrls([value]).at(0))

@@ -1,4 +1,4 @@
-import { ProviderWorkflows } from '@canonry/canonry-contracts'
+import { equalIgnoringCase, internalError, ProviderWorkflows } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -7,17 +7,20 @@ import { competitorAliasProjectIdentity, DEFAULT_COMPETITOR_AUTO_ALIAS_MODE, dif
 import { competitorSetChangeAuditFields, competitorAliasAuditFields, competitorIdentityChanged, competitorNames, competitorWritesFromEntries, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies, pruneProviderDispatchModes, pruneProviderModelsForProviders, validateProviderDispatchModes, validateProviderModels } from './provider-models.js'
-import { requireProjectCreation } from './auth.js'
+import { requireInstanceAdministrator, requireProjectCreation } from './auth.js'
+import { assertWebsiteSelection, retainedGscSitemap, type GoogleConnectionStore } from './google.js'
+import { retireSearchSiteEvidence } from './search-site-change.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
-import { aliasArraysEqual, assertProviderModelScope, requireQualifiedAliases } from './projects.js'
+import { assertProviderModelScope, requireQualifiedAliases } from './projects.js'
 import { assertQueryReplacementAllowed, replaceProjectQueries } from './query-replace.js'
 import { activeRevisionProviders } from './run-queue.js'
 import { nextRunFromSchedule, resolvePreset, validateCron, isValidTimezone } from './schedule-utils.js'
 import { resolveWebhookTarget } from './webhooks.js'
 import { notificationAuditDiff, planNotificationSet, syncNotificationSet, type NotificationSetPlan } from './notification-writes.js'
 import { readProjectConfigState } from './project-config-state.js'
+import { assertTopicsSupported, syncConfigTopics } from './query-topics.js'
 
 class ApplyPreviewRollback extends Error {
   constructor(readonly preview: ApplyPreviewDto) {
@@ -37,7 +40,7 @@ export interface ApplyRoutesOptions {
   onCompetitorAliasesChanged?: (projectId: string, projectName: string) => void
   /** See `CompetitorRoutesOptions.onCompetitorAutoAliasRescan`; fired when apply adds a competitor. */
   onCompetitorAutoAliasRescan?: (projectId: string, projectName: string) => void
-  onGoogleConnectionPropertyUpdated?: (domain: string, connectionType: 'gsc' | 'ga4', propertyId: string) => void
+  googleConnectionStore?: GoogleConnectionStore
   /** Full descriptors from registered adapters — used to reject unknown providers and invalid model overrides. */
   providerAdapters?: ProviderAdapterInfo[]
   /** Allow webhook URLs that resolve to loopback addresses. Defaults to false. */
@@ -134,6 +137,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     }
 
     const name = config.metadata.name
+    const gscWebsite = config.spec.google?.gsc?.propertyUrl
     // Whether this caller may apply the spec turns only on the caller and the
     // project stored under its name, so it is decided before the webhook
     // lookups below: a caller these gates refuse never makes the server
@@ -157,6 +161,10 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       // A spec for a project that does not exist creates it, preview included:
       // the same gate as POST /projects.
       if (!stored) requireProjectCreation(request)
+      if (gscWebsite !== undefined) {
+        requireInstanceAdministrator(request)
+        assertWebsiteSelection('gsc', gscWebsite)
+      }
       // Same instance-level gate as PUT /projects/:name — apply may not be a
       // back door into choosing the execution model.
       assertProviderModelScope(request, stored?.providerModels ?? {}, providerModels, specProviders)
@@ -185,6 +193,9 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     // Same presence-check pattern as `notifications` above.
     const managesQueries = 'queries' in rawSpec || 'keywords' in rawSpec
     const configQueries = resolveConfigSpecQueries(config.spec)
+    // Present = declarative over the tracked queries; absent leaves topics alone.
+    const specTopics = config.spec.topics
+    const managesTopics = specTopics !== undefined
 
     // No await from here to the transaction, so this answer holds for its writes.
     const target = authorizeApply()
@@ -228,7 +239,14 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       ? undefined
       : requireSiteAuditDomains(siteAuditDomainOwner, config.spec.siteAuditDomains, 'siteAuditDomains')
 
-    // All validation done — wrap all writes in a single transaction
+    const gscStore = gscWebsite ? opts?.googleConnectionStore : undefined
+    const domain = config.spec.canonicalDomain
+    const gscConnection = gscStore?.getConnection(domain, 'gsc')
+    const gscChange = gscWebsite && gscConnection && gscConnection.propertyId !== gscWebsite
+      ? { previous: gscConnection.propertyId, propertyId: gscWebsite, sitemapUrl: retainedGscSitemap(gscConnection, gscWebsite) }
+      : null
+
+    // All validation done — wrap all SQLite writes in a single transaction.
     let projectId: string
     const lifecycle = { projectCreated: false, competitorAliasesChanged: false, competitorsAdded: false }
     let scheduleAction: 'upsert' | 'delete' | null = null
@@ -238,7 +256,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     try {
       app.db.transaction((tx) => {
       const beforeState = mode === 'preview' ? readProjectConfigState(tx, name, {
-        managed: { queries: managesQueries, competitors: true, schedule: true, notifications: hasNotifications },
+        managed: { queries: managesQueries, competitors: true, topics: managesTopics, schedule: true, notifications: hasNotifications },
       }) : null
       // Upsert project
       const existing = tx.select().from(projects).where(eq(projects.name, name)).get()
@@ -252,7 +270,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       // has no historical snapshots to backfill.
       if (existing) {
         const prevAliases = existing.aliases
-        aliasesChanged = !aliasArraysEqual(prevAliases, nextAliases)
+        aliasesChanged = !equalIgnoringCase(prevAliases, nextAliases)
       }
 
       if (existing) {
@@ -269,10 +287,12 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           specProviders,
           activeRevisionProviders(tx, existing.id),
         )
+        const ownedUrlPrefixes = config.spec.ownedUrlPrefixes ?? existing.ownedUrlPrefixes
         tx.update(projects).set({
           displayName: config.spec.displayName,
           canonicalDomain: config.spec.canonicalDomain,
           ownedDomains: config.spec.ownedDomains ?? [],
+          ownedUrlPrefixes,
           aliases: nextAliases,
           qualifiedAliases,
           country: config.spec.country,
@@ -295,15 +315,21 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           updatedAt: now,
         }).where(eq(projects.id, existing.id)).run()
 
+        const diff = {
+          ...(!equalIgnoringCase(existing.ownedUrlPrefixes, ownedUrlPrefixes)
+            ? { ownedUrlPrefixes: { before: existing.ownedUrlPrefixes, after: ownedUrlPrefixes } }
+            : {}),
+          ...(config.spec.competitorAutoAliases !== undefined && config.spec.competitorAutoAliases !== existing.competitorAutoAliases
+            ? { competitorAutoAliases: { before: existing.competitorAutoAliases, after: config.spec.competitorAutoAliases } }
+            : {}),
+        }
         writeAuditLog(tx, {
           projectId,
           actor: 'api',
           action: 'project.applied',
           entityType: 'project',
           entityId: projectId,
-          ...(config.spec.competitorAutoAliases !== undefined && config.spec.competitorAutoAliases !== existing.competitorAutoAliases
-            ? { diff: { competitorAutoAliases: { before: existing.competitorAutoAliases, after: config.spec.competitorAutoAliases } } }
-            : {}),
+          ...(Object.keys(diff).length ? { diff } : {}),
         })
       } else {
         projectId = crypto.randomUUID()
@@ -314,6 +340,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           displayName: config.spec.displayName,
           canonicalDomain: config.spec.canonicalDomain,
           ownedDomains: config.spec.ownedDomains ?? [],
+          ownedUrlPrefixes: config.spec.ownedUrlPrefixes ?? [],
           aliases: nextAliases,
           qualifiedAliases: specQualifiedAliases ?? [],
           country: config.spec.country,
@@ -365,6 +392,27 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           action: 'queries.replaced',
           entityType: 'query',
           diff: { queries: configQueries },
+        })
+      }
+
+      // Topics converge after the queries they reference are in place. They
+      // never delete or re-create a query row: membership is keyed by text.
+      if (specTopics !== undefined) {
+        const topicProject = { id: projectId, name }
+        assertTopicsSupported(tx, topicProject)
+        const topicSync = syncConfigTopics(tx, topicProject, specTopics, now)
+        writeAuditLog(tx, {
+          projectId,
+          actor: 'api',
+          action: 'query-topics.replaced',
+          entityType: 'query-topic',
+          diff: {
+            topics: specTopics.map(topic => topic.name),
+            added: topicSync.added,
+            removed: topicSync.removed,
+            queriesMoved: topicSync.assignments.length,
+            assignments: topicSync.assignments,
+          },
         })
       }
 
@@ -476,11 +524,14 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         })
       }
 
+      if (gscChange) retireSearchSiteEvidence(tx, 'google', domain, gscChange.previous, gscChange.propertyId)
+
       if (mode === 'preview') {
         const afterState = readProjectConfigState(tx, name, {
           managed: {
             queries: managesQueries,
             competitors: true,
+            topics: managesTopics,
             schedule: true,
             notifications: hasNotifications,
           },
@@ -491,7 +542,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         else if (lifecycle.competitorAliasesChanged) effects.push('competitor-rescore')
         if (lifecycle.competitorsAdded) effects.push('competitor-auto-alias-rescan')
         if (scheduleAction) effects.push('schedule-reload')
-        if ('google' in rawSpec && config.spec.google?.gsc?.propertyUrl) effects.push('gsc-property-update')
+        if (gscChange) effects.push('gsc-property-update')
         const preview = diffProjectConfigState(beforeState, afterState, { droppedAliases, effects })
         throw new ApplyPreviewRollback(preview)
       }
@@ -501,7 +552,25 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       throw error
     }
 
-    // Fire callbacks after transaction commits.
+    // Publish the website only after the evidence retirement commits. Neither
+    // SQLite nor config persistence yields to other requests within this handler.
+    let gscSaveError: ReturnType<typeof internalError> | undefined
+    if (gscStore && gscChange) {
+      const { propertyId, sitemapUrl } = gscChange
+      try {
+        if (!gscStore.updateConnection(domain, 'gsc', { propertyId, sitemapUrl, updatedAt: now })) {
+          throw new Error('The Google connection disappeared before saving the website.')
+        }
+      } catch (error) {
+        request.log.error({ err: error }, 'Failed to save the Search Console website after project apply')
+        gscSaveError = internalError(
+          'Project settings were applied, but Canonry could not save the Search Console website. Restore config writes and retry apply.',
+          { reason: 'gsc-property-save-failed', projectApplied: true },
+        )
+      }
+    }
+
+    // Notify listeners of the committed project changes even if saving the website failed.
     if (lifecycle.projectCreated) {
       notifyProjectCreated(projectId!, config.metadata.name)
     }
@@ -519,9 +588,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     if (lifecycle.competitorsAdded) {
       opts?.onCompetitorAutoAliasRescan?.(projectId!, config.metadata.name)
     }
-    if ('google' in rawSpec && config.spec.google?.gsc?.propertyUrl) {
-      opts?.onGoogleConnectionPropertyUpdated?.(config.spec.canonicalDomain, 'gsc', config.spec.google.gsc.propertyUrl)
-    }
+    if (gscSaveError) throw gscSaveError
 
     const project = app.db.select().from(projects).where(eq(projects.id, projectId!)).get()!
     return reply.status(200).send({
@@ -530,6 +597,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       displayName: project.displayName,
       canonicalDomain: project.canonicalDomain,
       ownedDomains: project.ownedDomains,
+      ownedUrlPrefixes: project.ownedUrlPrefixes,
       aliases: project.aliases,
       qualifiedAliases: project.qualifiedAliases,
       country: project.country,

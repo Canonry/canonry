@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { projectSearchSnapshotMeasurementSchema, projectSearchTargetAttributionSchema } from './snapshot-attribution.js'
 import { locationContextSchema, providerNameSchema } from './provider.js'
 import { citedUrlCaptureStatusSchema } from './cited-urls.js'
 import { measurementExecutionIdentitySchema, measurementRunScopeRequestSchema, measurementRunScopeSchema } from './measurement-plan.js'
@@ -135,7 +136,9 @@ const operatorTriggerSchema = z.enum([RunTriggers.manual, RunTriggers.probe])
 export const runTriggerRequestSchema = z.object({
   kind: z.literal(RunKinds['answer-visibility']).optional(),
   trigger: operatorTriggerSchema.optional(),
-  providers: z.array(providerNameSchema).optional(),
+  // Only omission selects the configured roster. An empty selection must
+  // never expand a paid sweep to every provider.
+  providers: z.array(providerNameSchema.trim().min(1)).min(1).optional(),
   queries: z.array(z.string().min(1)).min(1).optional(),
   /**
    * Spot-check a slice of the project's published measurement plan. Groups
@@ -335,6 +338,28 @@ export const runDtoSchema = z.object({
 })
 
 export type RunDto = z.infer<typeof runDtoSchema>
+
+/** One bulk request always uses the configured default location per project. */
+export const triggerAllRunsRequestSchema = z.object({
+  kind: runTriggerRequestSchema.shape.kind,
+  providers: runTriggerRequestSchema.shape.providers,
+  dispatchMode: runTriggerRequestSchema.shape.dispatchMode,
+  force: runTriggerRequestSchema.shape.force,
+})
+export type TriggerAllRunsRequest = z.infer<typeof triggerAllRunsRequestSchema>
+
+/** HTTP 207 includes refusals alongside queued runs. Never retry a whole partially accepted batch. */
+export const triggerAllRunsResponseSchema = z.array(z.union([
+  runDtoSchema.extend({ projectName: z.string() }),
+  z.object({
+    projectId: z.string(),
+    projectName: z.string(),
+    status: z.enum(['conflict', 'error']),
+    error: z.string(),
+    errorCode: z.string().optional(),
+  }),
+]))
+export type TriggerAllRunsResponse = z.infer<typeof triggerAllRunsResponseSchema>
 
 /**
  * Whether the project's next full answer-visibility sweep would be admitted,
@@ -653,13 +678,43 @@ export const querySnapshotDtoSchema = z.object({
 export type QuerySnapshotDto = z.infer<typeof querySnapshotDtoSchema>
 
 export const snapshotListResponseSchema = z.object({
-  snapshots: z.array(querySnapshotDtoSchema),
+  snapshots: z.array(querySnapshotDtoSchema.extend({
+    // History survives removal from the tracked basket. A plan-only execution
+    // has its own identity and may never have had a linked query.
+    queryId: z.string().nullable(),
+    query: z.string().nullable().optional(),
+    // A legacy answer without text or a stored verdict was never checked.
+    answerMentioned: z.boolean().nullable().optional(),
+    mentionState: z.union([mentionStateSchema, z.null()]).optional(),
+    visibilityState: z.union([visibilityStateSchema, z.null()]).optional(),
+    // Absent on Simple answers. Null when the pinned evidence cannot be attributed.
+    measurement: projectSearchSnapshotMeasurementSchema.nullable().optional(),
+  })),
   total: z.number().int().nonnegative(),
 })
 
 export type SnapshotListResponse = z.infer<typeof snapshotListResponseSchema>
 
+// One execution can answer for several Properties. Their outcomes must remain
+// independent, even when the underlying provider answer is the same.
+const snapshotDiffMeasurementSchema = projectSearchTargetAttributionSchema.pick({
+  queryClass: true, marketKeys: true,
+}).extend({
+  revision: z.number().int().positive().nullable(),
+  executionId: z.string().nullable(),
+  provider: z.string(),
+  model: z.string().nullable(),
+  executionChecksum: z.string().nullable(),
+  targetKey: z.string().nullable(),
+  label: z.string().nullable(),
+  run1SnapshotId: z.string().nullable(),
+  run2SnapshotId: z.string().nullable(),
+  run1Unchecked: z.boolean(),
+  run2Unchecked: z.boolean(),
+})
+
 export const snapshotDiffRowSchema = z.object({
+  measurement: snapshotDiffMeasurementSchema.optional(),
   queryId: z.string().nullable(),
   query: z.string().nullable(),
   /**

@@ -64,6 +64,7 @@ const NODE_PACKAGES = [
   'integration-traffic',
   'integration-typesafe',
   'integration-vercel',
+  'integration-webflow',
   'integration-wordpress',
   'integration-wordpress-traffic',
   'intelligence',

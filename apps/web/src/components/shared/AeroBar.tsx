@@ -28,7 +28,7 @@ import { Link, useLocation } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { heyClient, isDashboardManagedSweeps, listAgentConversations, createAgentConversation, resumeAgentConversation, deleteAgentConversation, isAeroOpenToViewers, isAeroPreview } from '../../api.js'
+import { heyClient, isDashboardManagedSweeps, listAgentConversations, createAgentConversation, resumeAgentConversation, deleteAgentConversation, aeroAllowedFor, isAeroPreview } from '../../api.js'
 import {
   getApiV1ProjectsByNameAgentProvidersOptions,
   getApiV1ProjectsOptions,
@@ -2157,15 +2157,6 @@ function ThinkingIndicator() {
  * too — a harmless fallback for legacy links that resolves id → name via
  * the cached project list before rendering.
  */
-/**
- * Whether this account may use Aero: an administrator, or a signed-in viewer
- * on an install that opened Aero to viewers. The one rule both the app shell
- * and the bar host read, so they cannot disagree.
- */
-export function aeroAllowedFor({ isAdmin, account }: { isAdmin: boolean; account: { role: 'admin' | 'viewer' } | null }): boolean {
-  return isAdmin || (account?.role === 'viewer' && isAeroOpenToViewers())
-}
-
 export function AeroBarHost() {
   // Aero is an administrator tool unless the install sets
   // `agent.allowViewers`. The routes enforce that, so this is not the security

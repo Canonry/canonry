@@ -41,6 +41,17 @@ cnry google performance <project> --start 2026-06-01 --end 2026-06-30 --order-by
 cnry google query-totals <project> --window 30d        # one row per named query (not a property total)
 ```
 
+### Read live AI and platform performance
+
+With administrator access, use `cnry google report <project> --start 2026-11-01 --end 2026-11-30 --dashboard --dimension page`.
+For MCP, call `canonry_gsc_report` with `view: "dashboard"` and `dimension: "page"`.
+Use the full-period totals and daily results in `dashboard`. Only the breakdown in `rows` uses pagination.
+Overall includes AI. Use `clickShare` and `impressionShare` for the AI fractions of overall traffic. Leave unavailable shares blank.
+
+For a social or video profile, pass the exact `sc-creator-profile:` ID from `cnry google properties` as `--site-url`.
+Keep the website selected for sync. For Google's total alone, use `--dimension total` without `--dashboard`.
+Never infer AI queries, average position, mentions or citations from these clicks and impressions.
+
 ### Discover and inspect sitemaps
 ```bash
 cnry google discover-sitemaps <project> --wait   # select a submitted GSC sitemap and queue inspection

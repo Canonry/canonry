@@ -135,6 +135,7 @@ const TELEMETRY_ERROR_CODES = new Set([
   'BING_REQUEST_INDEXING_INCOMPLETE',
   'GOOGLE_SUBMIT_SITEMAP_INCOMPLETE',
   'WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE',
+  'WEBFLOW_PAGE_META_INCOMPLETE',
   // The other ways such commands end short: `overview --all` could not read
   // every project, sitemap submission stopped between batches, `google
   // request-indexing --wait` ran out of time before Google confirmed, and
@@ -163,6 +164,13 @@ const TELEMETRY_ERROR_CODES = new Set([
   'AGENT_TURN_FAILED',
   // A file or stdin the caller named could not be read (`cli-input.ts`).
   'FILE_READ_ERROR',
+  // `backfill answer-visibility` found the database write lock taken by
+  // another process through every try at a chunk.
+  'DATABASE_LOCKED',
+  // `backfill answer-visibility` saw a project's names change more times
+  // than it starts over for.
+  'PROJECT_NAMES_CHANGED',
+  'BACKFILL_INCOMPLETE',
 ])
 
 /**

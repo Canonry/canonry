@@ -260,6 +260,17 @@ export function createGoogleMarketingCliCommands(
       },
     },
     {
+      path: ['conversion-tracking', 'options'],
+      usage: 'canonry conversion-tracking options <project> [--format json]',
+      help: 'List Google Ads conversion actions and GTM tags from stored snapshots, including inactive options.',
+      run: async input => {
+        const { conversionTrackingOptions } = await import('../commands/google-marketing.js')
+        const usage = 'canonry conversion-tracking options <project> [--format json]'
+        const project = requireProject(input, 'conversion-tracking.options', usage)
+        await conversionTrackingOptions(createClient(), project, input.format)
+      },
+    },
+    {
       path: ['conversion-tracking', 'contracts'],
       usage: 'canonry conversion-tracking contracts <project> [--format json|jsonl]',
       run: async (input) => {

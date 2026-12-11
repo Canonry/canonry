@@ -6,6 +6,7 @@ import {
   applyMeasurementPlanGroups,
   discoverMeasurementTargets,
   listMeasurementPlanVersions,
+  previewMeasurementPlan,
   publishMeasurementPlan,
   previewMeasurementPlanGroups,
   previewMeasurementPlanAssignments,
@@ -23,11 +24,17 @@ import {
   getString,
   getStringArray,
   multiStringOption,
+  requirePositional,
   requireProject,
   requireStringOption,
   stringOption,
 } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
+
+const PREVIEW_USAGE = {
+  'compile-preview': 'canonry measurement-plan compile-preview <project> <yaml|json|-> [--format json]',
+  'diff-preview': 'canonry measurement-plan diff-preview <project> <yaml|json|-> [--format json]',
+} as const
 
 const QUERY_CLASSES: readonly MeasurementQueryClassFilter[] = ['all', 'branded', 'non-brand']
 const EVIDENCE_SHAPES: readonly MeasurementEvidenceShape[] = ['sources', 'answers', 'other-queries']
@@ -113,6 +120,20 @@ export const MEASUREMENT_PLAN_CLI_COMMANDS: readonly CliCommandSpec[] = [
     await showMeasurementPlan(requireProject(input, 'measurement-plan.show', 'canonry measurement-plan show <project> [--revision N]'), revision)
   } },
   { path: ['measurement-plan', 'versions'], usage: 'canonry measurement-plan versions <project> [--format json]', run: input => listMeasurementPlanVersions(requireProject(input, 'measurement-plan.versions', 'canonry measurement-plan versions <project>')) },
+  ...(['compile-preview', 'diff-preview'] as const).map((operation): CliCommandSpec => ({
+    path: ['measurement-plan', operation],
+    usage: PREVIEW_USAGE[operation],
+    help: operation === 'compile-preview'
+      ? 'Compile a supplied v1 plan without publishing it. Requires measurement-plan.write.'
+      : 'Compare a supplied v1 plan with the active v1 revision without publishing it. Requires measurement-plan.write.',
+    run: input => {
+      const command = `measurement-plan.${operation}`
+      const usage = PREVIEW_USAGE[operation]
+      const project = requireProject(input, command, usage)
+      const source = requirePositional(input, 1, { command, usage, message: 'plan file path or - is required' })
+      return previewMeasurementPlan(project, source, operation)
+    },
+  })),
   { path: ['measurement-plan', 'publish'], usage: 'canonry measurement-plan publish <project> <yaml|json|-> [--format json] (legacy schema v1 only; refuses over an active v2 plan; for Advanced Measurement use: canonry measurement-plan advanced <project> draft-action <action.json>)', run: input => {
     const project = requireProject(input, 'measurement-plan.publish', 'canonry measurement-plan publish <project> <yaml|json|->')
     const source = input.positionals[1]

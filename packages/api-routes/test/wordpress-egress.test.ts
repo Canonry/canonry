@@ -240,7 +240,7 @@ describe('WordPress publishing routes', () => {
       seo: { title: null, description: null, noindex: null },
       schemaBlocks: [],
     })
-    expect(servedPaths()).toEqual(['/wp-json/wp/v2/plugins', '/wp-json/wp/v2/pages'])
+    expect(servedPaths().sort()).toEqual(['/wp-json/wp/v2/pages', '/wp-json/wp/v2/plugins'])
   })
 
   it('does not return an internal body that llms.txt redirects to', async () => {

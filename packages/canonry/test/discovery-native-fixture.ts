@@ -5,10 +5,10 @@ import path from 'node:path'
 import { onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
 import { createClient, migrate, projects, competitors, discoverySessions, runs } from '@canonry/canonry-db'
-import type { ProviderAdapter, ProviderConfig, RawQueryResult, NormalizedQueryResult, TrackedQueryInput } from '@canonry/canonry-contracts'
+import type { GroundingSource, ProviderAdapter, ProviderConfig, RawQueryResult, NormalizedQueryResult, TrackedQueryInput } from '@canonry/canonry-contracts'
 import { ProviderRegistry } from '../src/provider-registry.js'
 
-export interface LiteralAnswer { answerText: string; citedDomains: string[]; searchQueries?: string[] }
+export interface LiteralAnswer { answerText: string; citedDomains: string[]; groundingSources?: GroundingSource[]; searchQueries?: string[] }
 export interface LiteralProvider { seed: LiteralAnswer | Error; probes?: Record<string, LiteralAnswer>; classification?: string | Error }
 export type EmbeddingReply = 'success' | 'hang' | 'network' | 400 | 429 | 503
 const embeddingBody = z.object({ requests: z.array(z.object({ content: z.object({ parts: z.array(z.object({ text: z.string() })) }) })) })
@@ -40,8 +40,8 @@ export function nativeDiscoveryFixture(options: {
   for (const [name, responses] of Object.entries(options.providers ?? { gemini: { seed: { answerText: '', citedDomains: [] } } })) {
     let seedQuery: string | undefined
     const raw = (answer: LiteralAnswer): RawQueryResult => {
-      const result: RawQueryResult = { provider: name, model: name + '-fixture', rawResponse: { answerText: answer.answerText, citedDomains: answer.citedDomains }, groundingSources: [], searchQueries: answer.searchQueries ?? [], retrievalStatus: 'used', retrievalContract: 'search-required-v1' }
-      rawResponses.set(result, { provider: name, answerText: answer.answerText, citedDomains: answer.citedDomains, searchQueries: answer.searchQueries ?? [], groundingSources: [], retrievalStatus: 'used' })
+      const result: RawQueryResult = { provider: name, model: name + '-fixture', rawResponse: { answerText: answer.answerText, citedDomains: answer.citedDomains }, groundingSources: answer.groundingSources ?? [], searchQueries: answer.searchQueries ?? [], retrievalStatus: 'used', retrievalContract: 'search-required-v1' }
+      rawResponses.set(result, { provider: name, answerText: answer.answerText, citedDomains: answer.citedDomains, searchQueries: answer.searchQueries ?? [], groundingSources: answer.groundingSources ?? [], retrievalStatus: 'used' })
       return result
     }
     const adapter: ProviderAdapter = {

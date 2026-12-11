@@ -1,0 +1,29 @@
+{
+  "componentId": "000000000000000000000111",
+  "name": "Sample text",
+  "properties": [
+    {
+      "propertyId": "000000000000000000000112",
+      "type": "Plain Text",
+      "label": "Sample text",
+      "text": {
+        "html": null,
+        "text": "Sample text"
+      }
+    },
+    {
+      "propertyId": "000000000000000000000108",
+      "type": "Plain Text",
+      "label": "Sample text",
+      "text": {
+        "html": null,
+        "text": "Sample text"
+      }
+    }
+  ],
+  "pagination": {
+    "limit": 100,
+    "offset": 0,
+    "total": 2
+  }
+}

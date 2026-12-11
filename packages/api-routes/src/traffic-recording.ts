@@ -19,16 +19,25 @@ export function isCloudflareDirectPush(source: { sourceType: string; configJson:
     || deliveryMode === CloudflareTrafficDeliveryModes['direct-push']
 }
 
+/** A queue reset moves its recovery cursor, but only a pull observes its backlog. */
+export function trafficSourcePullWatermark(source: {
+  sourceType: string
+  configJson: Record<string, unknown>
+  lastSyncedAt: string | null
+  queueBacklogObservedAt: string | null
+}): string | null {
+  return source.sourceType === TrafficSourceTypes.cloudflare && source.configJson.deliveryMode === CloudflareTrafficDeliveryModes['queue-pull']
+    ? source.queueBacklogObservedAt
+    : source.lastSyncedAt
+}
+
 /**
- * How far the selected sources' traffic has been recorded, from their sync
- * watermarks (`last_synced_at`: every request before it has been pulled).
+ * Coverage bounds from the selected sources' sync watermarks (`last_synced_at`).
  *
- * - `anyThroughMs`: the newest watermark. Past it no selected source has
- *   reported anything, so a bucket that begins there was not measured, however
- *   long ago it was. A source whose syncs keep failing holds its watermark
- *   still, and without this its silent days read as a measured zero.
- * - `allThroughMs`: the oldest watermark. Past it at least one source has not
- *   reported yet, so a bucket that ends after it holds only part of the traffic.
+ * - `anyThroughMs`: the newest watermark. Empty buckets starting at or after
+ *   it are unmeasured. Stored hits can still exist there.
+ * - `allThroughMs`: the oldest watermark. Measured buckets ending after it
+ *   have incomplete coverage.
  *
  * Each is null when unbounded: a direct-push Cloudflare source can report at
  * any moment, and a source that never synced has no watermark to read, so
@@ -37,7 +46,7 @@ export function isCloudflareDirectPush(source: { sourceType: string; configJson:
  *
  * Project-wide, only sources that should be reporting count: an archived or
  * paused source stopping is not the project's recording stopping. One
- * selected source counts in any status, because its own history ends there.
+ * selected source counts in any status.
  */
 export interface TrafficRecordedThrough {
   anyThroughMs: number | null
@@ -53,6 +62,7 @@ export function trafficRecordedThrough(
     sourceType: trafficSources.sourceType,
     configJson: trafficSources.configJson,
     lastSyncedAt: trafficSources.lastSyncedAt,
+    queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
   }).from(trafficSources).where(sourceId
     ? and(eq(trafficSources.projectId, projectId), eq(trafficSources.id, sourceId))
     : and(
@@ -66,7 +76,8 @@ export function trafficRecordedThrough(
       watermarks.push(Number.POSITIVE_INFINITY)
       continue
     }
-    const syncedMs = row.lastSyncedAt ? Date.parse(row.lastSyncedAt) : Number.NaN
+    const pulledAt = trafficSourcePullWatermark(row)
+    const syncedMs = pulledAt ? Date.parse(pulledAt) : Number.NaN
     if (Number.isFinite(syncedMs)) watermarks.push(syncedMs)
   }
   if (watermarks.length === 0) return { anyThroughMs: null, allThroughMs: null }

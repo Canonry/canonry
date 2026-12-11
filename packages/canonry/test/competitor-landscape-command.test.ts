@@ -229,6 +229,7 @@ describe('competitor landscape CLI model filters', () => {
   it.each([
     { flags: [], expected: {} },
     { flags: ['--group-key', 'north'], expected: { groupKey: 'north' } },
+    { flags: ['--scope', 'project'], expected: { scope: 'project' } },
     { flags: ['--scope', 'all-markets'], expected: { scope: 'all-markets' } },
   ])('preserves portfolio scope with model comparison: $expected', async ({ flags, expected }) => {
     await captureLog(() => dispatchRegisteredCommand([

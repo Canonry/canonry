@@ -25,6 +25,19 @@ export const QUERY_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   } satisfies CliCommandSpec)),
   {
+    path: ['query', 'remove-id'],
+    usage: 'canonry query remove-id <project> <id> [--format json]',
+    help: 'Remove a single tracked query by its saved row ID.',
+    run: async input => {
+      const { removeQueryById } = await import('../commands/query.js')
+      const usage = 'canonry query remove-id <project> <id> [--format json]'
+      const project = requireProject(input, 'query.remove-id', usage)
+      const id = requirePositional(input, 1, { command: 'query.remove-id', usage, message: 'query ID is required' })
+      if (input.positionals.length !== 2 || id === '.' || id === '..') throw usageError('Specify exactly one valid query ID.')
+      await removeQueryById(project, id, input.format)
+    },
+  },
+  {
     path: ['query', 'add'],
     usage: 'canonry query add <project> <query...> [--format json]',
     run: async (input) => {

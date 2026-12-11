@@ -37,17 +37,19 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
+      // The contracts barrel re-exports pure helpers and schemas. Skip modules
+      // whose exports the dashboard never uses, even if they construct schemas.
+      treeshake: {
+        moduleSideEffects: [{ test: /\/packages\/contracts\/src\/[^/]+\.ts$/, sideEffects: false }],
+      },
       output: {
-        // Split large vendors into separate chunks so the main bundle stays
-        // below the 500 kB warning threshold and big libs cache independently
-        // of app code.
+        // Let the bundler split optional features by route. Manually grouping
+        // charts or Markdown drags their shared React dependencies into startup.
         manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
           if (id.includes('lucide-react')) return 'vendor-lucide'
           if (id.includes('yaml')) return 'vendor-yaml'
-          if (!id.includes('node_modules')) return undefined
-          if (id.includes('recharts')) return 'vendor-recharts'
           if (id.includes('@tanstack')) return 'vendor-tanstack'
-          if (id.includes('react-markdown') || id.includes('remark') || id.includes('micromark') || id.includes('mdast') || id.includes('unist')) return 'vendor-markdown'
           if (id.includes('@radix-ui')) return 'vendor-radix'
           return undefined
         },

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { RatioUnits, roundRatio, type RatioUnit } from './ratio-unit.js'
 
 /** A ratio in percent units (or a change in points), with the float error of the scaling removed. */
@@ -466,6 +467,20 @@ export function startOfNextDayHourInTimeZone(isoDate: string, timeZone: string):
 
 /** Matches a date-only ISO calendar date with no time component, e.g. "2026-06-30". */
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
+/** A real calendar date, or a timestamp with seconds and `Z` or a `±HH:MM` offset. */
+const ISO_INSTANT = z.union([z.iso.datetime({ offset: true }), z.iso.date()])
+
+/**
+ * Whether `value` names one instant without a guess: an ISO 8601 calendar
+ * date (`2026-06-30`, that UTC day) or a timestamp with seconds and a zone
+ * (`2026-06-30T14:00:00Z`, `2026-06-30T14:00:00+02:00`). `Date.parse` takes
+ * more and guesses: `1` is 2001, `2026-02-30` is March 2, and a timestamp
+ * with no zone is read in the server's local time.
+ */
+export function isIsoInstant(value: string): boolean {
+  return ISO_INSTANT.safeParse(value).success
+}
 
 /**
  * Parse an ISO 8601 date or date-time into epoch milliseconds for use as an

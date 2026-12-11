@@ -183,6 +183,51 @@ test('the mobile navigation keeps one version and the sidebar project names', as
   expect(within(navigation).queryByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeNull()
 })
 
+test('project search matches display name, project name and domain without changing the active project', async () => {
+  const { getByRole, router } = await renderRoute('/projects/project_citypoint/activity', {}, fixture => {
+    fixture.dashboard.projects[0]!.project.displayName = 'Midtown practice'
+  })
+  const sidebar = within(getByRole('complementary', { name: 'Primary navigation' }))
+  const list = within(sidebar.getByRole('navigation', { name: 'Tracked projects' }))
+  const search = list.getByRole('searchbox', { name: 'Search projects' })
+  const current = list.getByRole('link', { current: 'page', name: 'Midtown practice' })
+  expect(sidebar.getAllByRole('link', { current: 'page' })).toEqual([current])
+  for (const value of [' midTOWN ', 'dental NYC', 'pointdental.com']) {
+    fireEvent.change(search, { target: { value } })
+    expect(list.getAllByRole('link')).toEqual([current])
+  }
+  fireEvent.change(search, { target: { value: 'unmatched' } })
+  expect(list.getByRole('status').textContent).toBe('No matching projects')
+  expect(list.queryByRole('link')).toBeNull()
+  fireEvent.click(list.getByRole('button', { name: 'Clear search' }))
+  expect(document.activeElement).toBe(search)
+  expect(list.getByRole('link', { name: 'Harbor Legal Group' })).toBeDefined()
+  expect(list.getByRole('link', { current: 'page' }).textContent).toBe('Midtown practice')
+  expect(router.state.location.pathname).toBe('/projects/project_citypoint/activity')
+})
+
+test('collapsing projects preserves the index and carries over to the mobile menu and reloads', async () => {
+  const first = await renderRoute('/projects/project_citypoint/activity')
+  const desktop = within(first.getByRole('complementary', { name: 'Primary navigation' }))
+  fireEvent.click(desktop.getByRole('button', { name: 'Tracked projects', expanded: true }))
+  expect(desktop.queryByRole('searchbox')).toBeNull()
+  expect(desktop.queryByRole('link', { name: 'Citypoint Dental NYC' })).toBeNull()
+  expect(desktop.getByRole('link', { name: 'Projects' }).getAttribute('href')).toBe('/projects')
+  first.unmount()
+
+  const next = await renderRoute('/projects/project_citypoint/activity')
+  fireEvent.click(next.getByRole('button', { name: 'Open navigation' }))
+  const mobile = within(await next.findByRole('dialog', { name: 'Navigation' }))
+  expect(mobile.queryByRole('link', { name: 'Project settings' })).toBeNull()
+  fireEvent.click(mobile.getByRole('button', { name: 'Tracked projects', expanded: false }))
+  fireEvent.change(mobile.getByRole('searchbox', { name: 'Search projects' }), { target: { value: 'harborlegal.com' } })
+  const list = within(mobile.getByRole('navigation', { name: 'Tracked projects' }))
+  expect(list.getByRole('link').textContent).toBe('Harbor Legal Group')
+  fireEvent.click(list.getByRole('link'))
+  await waitFor(() => expect(decodeURIComponent(next.router.state.location.pathname)).toBe('/projects/Harbor Legal Group'))
+  expect(next.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
+})
+
 test.each(['/projects/project_citypoint/report', '/setup'])('hidden sidebar preference survives a reload at %s', async pathname => {
   window.localStorage.setItem('canonry:sidebarHidden', 'true')
 

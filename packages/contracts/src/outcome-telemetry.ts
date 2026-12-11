@@ -129,7 +129,7 @@ export const FEATURE_OPERATIONS = {
   google_ads: ['sync'],
   gtm: ['sync'],
   openai_ads: ['sync', 'operation', 'activation', 'reconcile'],
-  server_traffic: ['sync', 'ingest', 'backfill', 'reset'],
+  server_traffic: ['sync', 'ingest', 'backfill', 'reset', 'import'],
   backlinks: ['install', 'sync', 'extract'],
   content: ['analyze', 'brief'],
   research: ['run'],

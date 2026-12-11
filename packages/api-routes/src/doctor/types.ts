@@ -4,6 +4,7 @@ import type { GoogleConnectionStore } from '../google.js'
 import type { BingConnectionStore } from '../bing.js'
 import type { IndexNowKeyStore } from '../indexnow.js'
 import type { WordpressConnectionStore } from '../wordpress.js'
+import type { WebflowConnectionStore } from '../webflow.js'
 import type { AdsCredentialStore } from '../ads.js'
 import type { Ga4CredentialStore } from '../ga.js'
 import type { ProviderSummaryEntry } from '../settings.js'
@@ -71,6 +72,7 @@ export interface DoctorContext {
   /** IndexNow keys (config.yaml), for `indexnow.key-file`. Undefined skips the check. */
   indexNowKeyStore?: IndexNowKeyStore
   wordpressConnectionStore?: WordpressConnectionStore
+  webflowConnectionStore?: WebflowConnectionStore
   /**
    * The host's `allowLoopbackWebhooks`, so a check that dials an
    * operator-configured site admits loopback exactly where the routes do.

@@ -11,18 +11,36 @@ const mcpErrorEnvelopeSchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }).strict(),
 }).strict()
 
-/** Advertise both wire outcomes: clients validate structured errors after tools/list too. */
+// Hosted MCP builds a server per request. Cache only immutable schema
+// definitions, never a server, principal, tool result or request handler.
+const outputSchemas = new WeakMap<z.ZodObject, z.ZodObject>()
+const errorJsonSchema = z.toJSONSchema(mcpErrorEnvelopeSchema, { target: 'draft-7' })
+
+/**
+ * Advertise both wire outcomes: clients validate structured errors after tools/list too.
+ *
+ * Results pass through as the API sent them, and the runtime check below reads
+ * them as Zod input, so the JSON Schema is the input form too. A field added by
+ * a newer engine then passes the client's check as it passes this one. The
+ * output form closed every plain object, so a stdio session that started
+ * before an engine upgrade rejected the upgraded engine's results, writes
+ * included. `.strict()` objects stay closed in both forms.
+ */
 export function mcpOutputSchema(success: z.ZodObject): z.ZodObject {
+  const cached = outputSchemas.get(success)
+  if (cached) return cached
   const outcomes = z.union([success, mcpErrorEnvelopeSchema])
   // The MCP SDK requires a Zod object at the root. Keep the exact alternatives
   // in JSON Schema and use the same alternatives for runtime validation.
-  return z.looseObject({}).superRefine((value, context) => {
+  const schema = z.looseObject({}).superRefine((value, context) => {
     const parsed = outcomes.safeParse(value)
     if (!parsed.success) context.addIssue({ code: 'custom', message: 'Expected the declared success response or a Canonry error envelope.' })
   }).meta({ anyOf: [
-    z.toJSONSchema(success, { target: 'draft-7' }),
-    z.toJSONSchema(mcpErrorEnvelopeSchema, { target: 'draft-7' }),
+    z.toJSONSchema(success, { target: 'draft-7', io: 'input' }),
+    errorJsonSchema,
   ] })
+  outputSchemas.set(success, schema)
+  return schema
 }
 
 export const projectInputSchema = z.object({

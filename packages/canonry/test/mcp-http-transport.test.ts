@@ -11,12 +11,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiClient } from '../src/client.js'
 import * as clientModule from '../src/client.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
+import { GOOGLE_CLI_COMMANDS } from '../src/cli-commands/google.js'
 import { SCHEDULE_CLI_COMMANDS } from '../src/cli-commands/schedule.js'
 import type { CanonryConfig } from '../src/config.js'
 import { createServer } from '../src/server.js'
 import { handoffTarget } from './oauth-handoff.js'
 import { canonryMcpTools, toolOperationAccess, type CanonryMcpTool } from '../src/mcp/tool-registry.js'
-import { OperationAccesses, readOnlyKeyMaySend } from '@canonry/canonry-contracts'
+import { GscReportDimensions, GscReportScopes, OperationAccesses, readOnlyKeyMaySend, WEBFLOW_LIVE_READ_SCOPE } from '@canonry/canonry-contracts'
 
 /**
  * MCP over Streamable HTTP. The properties worth pinning are the ones the
@@ -270,6 +271,12 @@ async function toolsFor(built: Built, url: string, key: string): Promise<string[
   return (parsed.result?.tools ?? []).map(tool => tool.name)
 }
 
+// Plain read credentials lack administrator and named live grants.
+function plainReadTool(tool: CanonryMcpTool): boolean {
+  return tool.access === 'read' && !tool.requiredScope && !tool.anyOfScopes && tool.openApiOperations.every(readOnlyKeyMaySend)
+    && (tool.tier !== 'webflow' || toolOperationAccess(tool) === OperationAccesses.stored)
+}
+
 describe('MCP over OAuth', () => {
   let built: Built
 
@@ -280,6 +287,56 @@ describe('MCP over OAuth', () => {
   afterEach(async () => {
     vi.restoreAllMocks()
     await built.cleanup()
+  })
+
+  it('accepts Webflow image arguments above the ordinary HTTP envelope limit', async () => {
+    routeMcpClientToListener(built)
+    const asset = {
+      id: '660d907ab9e91e3e9f56385e', siteId: '6258612d1ee792848f805dcf', fileName: 'photo.png',
+      hostedUrl: 'https://cdn.prod.website-files.com/example/photo.png', format: 'png' as const,
+      mimeType: 'image/png' as const, size: 1024 * 1024, width: 1, height: 1, libraryAlt: null,
+      libraryAltState: 'missing' as const, variants: [], folderId: null, md5: 'fixture', verifiedAt: '2026-11-06T10:42:00.000Z',
+    }
+    const upload = vi.spyOn(ApiClient.prototype, 'uploadWebflowAsset').mockResolvedValue(asset)
+    const transport = new StreamableHTTPClientTransport(new URL(built.origin + '/api/v1/mcp'), {
+      requestInit: { headers: { authorization: `Bearer ${built.wildcardKey}` } },
+    })
+    const client = new Client({ name: 'webflow-large-image', version: '1' })
+    try {
+      await client.connect(transport)
+      const dataBase64 = Buffer.alloc(1024 * 1024).toString('base64')
+      const result = await client.callTool({
+        name: 'canonry_webflow_upload_asset', arguments: { project: 'demo', fileName: 'photo.png', dataBase64 },
+      })
+      expect(result.structuredContent).toEqual(asset)
+      expect(upload).toHaveBeenCalledExactlyOnceWith('demo', { fileName: 'photo.png', dataBase64 })
+    } finally {
+      await client.close()
+    }
+  })
+
+  it.each(['/mcp', '/mcp/x/wordpress'])('accepts a 10 MiB WordPress image through %s', async path => {
+    routeMcpClientToListener(built)
+    const media = { id: 1964, sourceUrl: 'https://example.com/uploads/photo.jpg', mimeType: 'image/jpeg' }
+    const upload = vi.spyOn(ApiClient.prototype, 'wordpressUploadMedia').mockResolvedValue(media)
+    const transport = new StreamableHTTPClientTransport(new URL(built.origin + '/api/v1' + path), {
+      requestInit: { headers: { authorization: `Bearer ${built.wildcardKey}` } },
+    })
+    const client = new Client({ name: 'wordpress-large-image', version: '1' })
+    try {
+      await client.connect(transport)
+      const image = Buffer.alloc(10 * 1024 * 1024)
+      image.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+      const dataBase64 = image.toString('base64')
+      const result = await client.callTool({
+        name: 'canonry_wordpress_upload_media',
+        arguments: { project: 'demo', env: 'staging', confirm: true, filename: 'photo.jpg', mimeType: media.mimeType, dataBase64 },
+      })
+      expect(result.structuredContent).toEqual(media)
+      expect(upload.mock.calls[0]?.[1].dataBase64).toBe(dataBase64)
+    } finally {
+      await client.close()
+    }
   })
 
   it('keeps Aero notes and provider details private for an admin read-only grant', async () => {
@@ -309,8 +366,9 @@ describe('MCP over OAuth', () => {
       payload: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'canonry_memory_list', arguments: { project: 'acme' } } },
     })
     const frame = memory.body.split('\n').find(line => line.startsWith('data:'))
-    const result = JSON.parse((frame ?? memory.body).replace(/^data:\s*/, '')) as { result: { isError?: boolean } }
-    expect(result.result.isError).toBe(true)
+    expect(JSON.parse((frame ?? memory.body).replace(/^data:\s*/, ''))).toMatchObject({
+      error: { code: -32602, message: 'Tool canonry_memory_list not found' },
+    })
     expect(memory.body).not.toContain('operator private strategy')
 
     const doctor = await request(built, {
@@ -318,6 +376,31 @@ describe('MCP over OAuth', () => {
       payload: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'canonry_doctor', arguments: { checks: ['config.agent-providers'] } } },
     })
     expect(doctor.body).toContain('agent-providers.restricted')
+  })
+
+  it('honors delegated viewer previews without granting plan writes or extending a read-only admin grant', async () => {
+    routeMcpClientToListener(built)
+    const project = 'preview-site'
+    const created = await request(built, {
+      method: 'PUT', url: '/api/v1/projects/' + project, headers: { authorization: `Bearer ${built.wildcardKey}` },
+      payload: { displayName: 'Preview Site', canonicalDomain: 'acme.example.com', country: 'US', language: 'en' },
+    })
+    expect(created.statusCode).toBe(201)
+    const token = await mintAccessToken(built, { role: 'viewer', scope: 'read' })
+    const tools = await toolsFor(built, '/api/v1/mcp/readonly', token)
+    expect(tools).toContain('canonry_measurement_plan_compile_preview')
+    expect(tools).toContain('canonry_measurement_plan_diff_preview')
+    expect(tools).not.toContain('canonry_measurement_plan_publish')
+    const init = await initRequest(built, token)
+    const plan = { schemaVersion: 1, targets: [{ stableKey: 'acme', label: 'Acme', urls: [{ kind: 'host', host: 'acme.example.com' }], aliases: [] }] }
+    const response = await request(built, {
+      method: 'POST', url: '/api/v1/mcp',
+      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'mcp-session-id': init.headers['mcp-session-id']! },
+      payload: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'canonry_measurement_plan_compile_preview', arguments: { project, plan } } },
+    })
+    const frame = response.body.split('\n').find(line => line.startsWith('data:'))
+    const result = JSON.parse((frame ?? response.body).replace(/^data:\s*/, ''))
+    expect(result.result?.structuredContent, response.body).toMatchObject({ ok: expect.any(Boolean), checks: expect.any(Array) })
   })
 
   it('accepts explicit research consent without granting unrelated mutations', async () => {
@@ -611,6 +694,11 @@ describe('MCP over Streamable HTTP', () => {
   it('connects Search Console and GA4 through specialist MCP, browser consent and property selection', async () => {
     const project = 'google-project'
     const siteUrl = 'sc-domain:google.example'
+    const profile = {
+      siteUrl: 'sc-creator-profile:tiktok.com/user/7539021032649156782',
+      permissionLevel: 'siteOwner', platformProperty: { platform: 'tiktok', handle: '@harborline' },
+    }
+    const page = 'https://www.tiktok.com/@harborline/video/7539021032649156783'
     const propertyId = '321'
     const realFetch = globalThis.fetch
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
@@ -624,7 +712,25 @@ describe('MCP over Streamable HTTP', () => {
         return Promise.resolve(Response.json({ access_token: 'fixture-access', refresh_token: 'fixture-refresh', expires_in: 3600 }))
       }
       if (url.href === 'https://www.googleapis.com/webmasters/v3/sites') {
-        return Promise.resolve(Response.json({ siteEntry: [{ siteUrl, permissionLevel: 'siteOwner' }] }))
+        return Promise.resolve(Response.json({ siteEntry: [{ siteUrl, permissionLevel: 'siteOwner' }, profile] }))
+      }
+      if (url.href === `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(profile.siteUrl)}/searchAnalytics/query`) {
+        const { dimensions, scope } = JSON.parse(String(init?.body)) as { dimensions: string[]; scope: string }
+        if (dimensions.length === 0) {
+          const total = scope === GscReportScopes.overall
+            ? { clicks: 10_500, impressions: 250_000, ctr: 0.042 }
+            : { clicks: 2_100, impressions: 100_000, ctr: 0.021 }
+          return Promise.resolve(Response.json({ responseAggregationType: 'byProperty', rows: [total] }))
+        }
+        if (dimensions[0] === GscReportDimensions.date) {
+          return Promise.resolve(Response.json({ responseAggregationType: 'byProperty', rows: [
+            { keys: ['2026-11-15'], clicks: 1200, impressions: 60_000, ctr: 0.02 },
+            { keys: ['2026-11-16'], clicks: 900, impressions: 40_000, ctr: 0.0225 },
+          ] }))
+        }
+        return Promise.resolve(Response.json({
+          responseAggregationType: 'byPage', rows: [{ keys: [page], clicks: 42, impressions: 1250, ctr: 0.0336 }],
+        }))
       }
       if (url.origin === 'https://analyticsadmin.googleapis.com' && url.pathname === '/v1beta/accountSummaries') {
         return Promise.resolve(Response.json({ accountSummaries: [{ displayName: 'Test account', propertySummaries: [{ displayName: 'Test property', property: 'properties/321' }] }] }))
@@ -657,9 +763,39 @@ describe('MCP over Streamable HTTP', () => {
         expect((await request(built, { method: 'GET', url: callback.pathname + callback.search })).statusCode).toBe(200)
         if (tier === 'gsc') {
           const properties = await mcp.callTool({ name: 'canonry_gsc_properties', arguments: { project } })
-          expect(properties.structuredContent).toEqual({ sites: [{ siteUrl, permissionLevel: 'siteOwner' }] })
+          expect(properties.structuredContent).toEqual({ sites: [{ siteUrl, permissionLevel: 'siteOwner' }, profile] })
           const selected = await mcp.callTool({ name: 'canonry_gsc_set_property', arguments: { project, siteUrl } })
           expect(selected.structuredContent).toMatchObject({ connectionType: 'gsc', propertyId: siteUrl })
+          const params = {
+            startDate: '2026-11-01', endDate: '2026-11-30', siteUrl: profile.siteUrl,
+            type: 'webMultimodal', dimension: 'page', limit: 10, offset: 20,
+          }
+          const report = await mcp.callTool({ name: 'canonry_gsc_report', arguments: { project, ...params, view: 'dashboard' } })
+          expect(report.structuredContent).toEqual({
+            ...params, scope: 'generativeAi', responseAggregationType: 'byPage', nextOffset: null,
+            rows: [{ key: page, clicks: 42, impressions: 1250, ctr: 0.0336, position: null }],
+            dashboard: {
+              totals: { clicks: 2100, impressions: 100_000, ctr: 0.021, position: null },
+              overall: { clicks: 10_500, impressions: 250_000, ctr: 0.042, position: null },
+              daily: [
+                { date: '2026-11-15', clicks: 1200, impressions: 60_000, ctr: 0.02, position: null },
+                { date: '2026-11-16', clicks: 900, impressions: 40_000, ctr: 0.0225, position: null },
+              ],
+              clickShare: 0.2, impressionShare: 0.4,
+            },
+          })
+          const cli = vi.spyOn(clientModule, 'createApiClient').mockReturnValue(new ApiClient(built.origin, built.wildcardKey, { skipProbe: true }))
+          const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+          try {
+            await dispatchRegisteredCommand([
+              'google', 'report', project, '--site-url', params.siteUrl, '--start', params.startDate, '--end', params.endDate,
+              '--dashboard', '--scope', 'generativeAi', '--type', 'webMultimodal', '--dimension', 'page', '--limit', '10', '--offset', '20',
+            ], 'json', GOOGLE_CLI_COMMANDS)
+            expect(log.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([report.structuredContent])
+          } finally {
+            log.mockRestore()
+            cli.mockRestore()
+          }
           const status = await mcp.callTool({ name: 'canonry_google_connections_list', arguments: { project } })
           expect(status.structuredContent).toMatchObject({ items: [expect.objectContaining({ propertyId: siteUrl })] })
         } else {
@@ -743,8 +879,40 @@ describe('MCP over Streamable HTTP', () => {
     expect(created.statusCode).toBe(200)
     const key = created.json().key as string
     const tools = await toolsFor(built, '/api/v1/mcp', key)
-    expect(tools).toEqual([...canonryMcpTools.filter(tool => tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend) && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
+    expect(tools).toEqual([...canonryMcpTools.filter(tool => plainReadTool(tool) && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
     expect(tools).not.toContain('canonry_logs_list')
+  })
+
+  it('forwards a Webflow live-read grant to the tool call on the hosted endpoint', async () => {
+    routeMcpClientToListener(built)
+    const project = 'catalog-webflow'
+    const rootHeaders = { authorization: `Bearer ${built.wildcardKey}` }
+    const created = await request(built, {
+      method: 'PUT', url: '/api/v1/projects/' + project, headers: rootHeaders,
+      payload: { displayName: 'Webflow', canonicalDomain: 'webflow.example', country: 'US', language: 'en' },
+    })
+    expect(created.statusCode).toBe(201)
+    const issued = await request(built, {
+      method: 'POST', url: '/api/v1/keys', headers: rootHeaders,
+      payload: { name: 'Webflow live reader', scopes: [WEBFLOW_LIVE_READ_SCOPE] },
+    })
+    expect(issued.statusCode).toBe(200)
+    const { key } = issued.json<{ key: string }>()
+    const endpoint = new URL(built.origin + '/api/v1/mcp')
+    const client = new Client({ name: 'webflow-scope-test', version: '1' })
+    try {
+      await client.connect(new StreamableHTTPClientTransport(endpoint, { requestInit: {
+        headers: { authorization: 'Bearer ' + key },
+      } }))
+      const names = (await client.listTools()).tools.map(tool => tool.name)
+      expect(names).toContain('canonry_webflow_status')
+      expect(names).toContain('canonry_webflow_seo_context')
+      expect(names).not.toContain('canonry_webflow_page_meta_preview')
+      const result = await client.callTool({ name: 'canonry_webflow_status', arguments: { project } })
+      expect(result.structuredContent).toEqual({ status: 'not_connected', connected: false, projectName: project })
+    } finally {
+      await client.close()
+    }
   })
 
   it('exposes internal reads only for host-approved bearers, never customer-admin OAuth', async () => {
@@ -807,9 +975,8 @@ describe('MCP over Streamable HTTP', () => {
     const tools = await toolsFor(built, url, readOnlyKey ? built.readOnlyKey : built.wildcardKey)
     const readOnly = readOnlyKey || url.endsWith('/readonly')
     const expected = canonryMcpTools.filter(tool => !tool.requiresOperator && !tool.requiresConnectionProfile && (url.endsWith('/readonly')
-      ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || tool.openApiOperations.every(readOnlyKeyMaySend))
-      // A read-only catalog lists the read tools that pass the read-only gate.
-      : !readOnly || (tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend)))).map(tool => tool.name)
+      ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || plainReadTool(tool))
+      : !readOnly || plainReadTool(tool))).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
     expect(tools).toEqual(expect.arrayContaining([
       'canonry_project_overview', 'canonry_visibility_report',
@@ -818,19 +985,22 @@ describe('MCP over Streamable HTTP', () => {
       'canonry_measurement_question_result', 'canonry_measurement_property_competitors',
       'canonry_measurement_changes', 'canonry_measurement_data_quality',
       'canonry_gsc_performance', 'canonry_ga_status', 'canonry_gbp_locations',
-      'canonry_ads_status', 'canonry_traffic_sources_list', 'canonry_memory_list',
+      'canonry_ads_status', 'canonry_traffic_sources_list',
       'canonry_research_runs_list', 'canonry_measurement_setup',
       'canonry_google_ads_status', 'canonry_gtm_status', 'canonry_conversion_tracking_contracts',
     ]))
+    expect(tools.includes('canonry_memory_list')).toBe(!readOnlyKey)
     expect(tools.includes('canonry_research_batch_start')).toBe(!readOnly)
     expect(tools).not.toContain('canonry_load_toolkit')
   })
 
-  it('exposes the entire read catalog to an OAuth reader without write tools', async () => {
+  it('exposes the authorized read tools to an OAuth reader', async () => {
     const token = await mintAccessToken(built, { role: 'admin', scope: 'read' })
     const tools = await toolsFor(built, '/api/v1/mcp', token)
-    const expected = canonryMcpTools.filter(tool => tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend) && !tool.requiresOperator).map(tool => tool.name)
+    const expected = canonryMcpTools.filter(tool => plainReadTool(tool) && !tool.requiresOperator).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
+    expect(tools).not.toContain('canonry_measurement_plan_compile_preview')
+    expect(tools).not.toContain('canonry_measurement_plan_diff_preview')
   })
 
   it('a /readonly endpoint narrows even a WILDCARD key', async () => {

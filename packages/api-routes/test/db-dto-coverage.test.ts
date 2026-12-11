@@ -3,6 +3,8 @@ import { getTableColumns, getTableName, is, Table } from 'drizzle-orm'
 import { z } from 'zod'
 import * as dbSchema from '@canonry/canonry-db'
 import {
+  webflowSnapshotSchema,
+  webflowSnapshotObservationSchema,
   adsAdDtoSchema,
   adsAdGroupDtoSchema,
   adsCampaignDtoSchema,
@@ -32,6 +34,7 @@ import {
   researchRunQuerySchema,
   researchRunSummarySchema,
   seoProfileSchema,
+  sourceOwnerDtoSchema,
   seoRunSchema,
   seoTaskSchema,
   ga4AiReferralDtoSchema,
@@ -59,6 +62,7 @@ import {
   providerBatchSummaryDtoSchema,
   providerConnectionLastTestDtoSchema,
   queryDtoSchema,
+  queryTopicDtoSchema,
   querySnapshotDtoSchema,
   recommendationExplanationDtoSchema,
   recommendationBriefDtoSchema,
@@ -231,6 +235,31 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Storage rows are projected into OperationalLogEntryDto; sequence, raw storage columns, and byte accounting never leave the log store.',
   },
+  webflowSnapshotRuns: {
+    kind: 'dto',
+    dto: webflowSnapshotSchema,
+    internal: {
+      connectionCreatedAt: 'Binds observations to the same connection generation.',
+      resolvedHost: 'The snapshot host resolves to this value when the caller omitted the host.',
+      resumeKey: 'Only an authorized writer receives a resume cursor in the sync response.',
+      leaseOwner: 'Internal sync lease identity.',
+      leaseUntil: 'Lease expiry controls concurrent requests.',
+      nextCursor: 'Continuation into the live inventory, never a stored-read cursor.',
+      updatedAt: 'Checkpoint time for lease recovery.',
+      retryAt: 'Returned in the sync response envelope.',
+      projectSignals: 'Returned separately by the context read with the selected date window.',
+      analysisRevision: 'Internal ingestion fingerprint for previously saved integrations.',
+      analysisSourceChanged: 'Projected into analysisCoverage and analysisWarning.',
+    },
+  },
+  webflowSnapshotObservations: {
+    kind: 'dto',
+    dto: webflowSnapshotObservationSchema,
+    internal: {
+      snapshotId: 'Parent snapshot is returned once in the context envelope.',
+      observation: 'Stored JSON projected into the selected public evidence sections and signal window.',
+    },
+  },
   socialMentions: {
     kind: 'internal-only',
     reason: 'Social monitoring storage only; its public DTO arrives with the social monitoring API (#98).',
@@ -268,6 +297,18 @@ const COVERAGE: Record<string, CoverageEntry> = {
       provenance: 'Discovery provenance tag; internal bookkeeping.',
     },
   },
+  queryTopics: {
+    kind: 'dto',
+    dto: queryTopicDtoSchema,
+    internal: {
+      projectId: 'Implied by the route scope (/projects/:name/topics).',
+      nameKey: 'Uniqueness key derived from `name` (case and spacing ignored); `name` is the field readers use.',
+    },
+  },
+  queryTopicMembers: {
+    kind: 'internal-only',
+    reason: 'Which topic each query belongs to, keyed by normalized query text so a query removed and added again keeps its topic. Surfaced as each topic\'s `queries` (and the list\'s `unassigned`) on GET /projects/:name/topics, and as the rows of visibility-stats `byTopic`; a member whose query is not tracked now is dormant and shown nowhere.',
+  },
   marketCompetitorNames: {
     kind: 'dto',
     dto: competitorDtoSchema,
@@ -281,6 +322,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     dto: runDtoSchema,
     internal: {
       providerDispatchModes: 'Exposed as `dispatchModes` on the run DTO ({} when null).',
+      citationOwnership: 'Internal dispatch inputs for scoring delayed answers. The DTO exposes the resulting citation state.',
       pendingProviderErrors: 'Sync-provider errors held while finalization waits on a provider batch; folded into `error` at finalize.',
       providerFailures: 'Exposed as `providerFailures` on the run detail while the run is queued or running; a finished run reports them in `error`.',
       plannedAnswers: 'Exposed as `plannedAnswers` on the run detail once a sweep records it, and as `progress.answersPlanned` on the setup read.',
@@ -326,13 +368,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: querySnapshotDtoSchema,
     internal: {
+      rescoredOwnership: 'Preserves the attribution behind a backfilled citation. The DTO carries the resulting state.',
       queryText: 'Renamed to `query` on the DTO (self-describing when queries row is deleted).',
       measurementExecutionId: 'Plan-run attribution; read through the measurement report, not the snapshot DTO.',
       screenshotPath: 'Debug-only artifact path; not surfaced on the snapshot DTO.',
       rawResponse: 'Raw provider payload; exposed via a separate endpoint, not the snapshot DTO.',
       providerBatchId: 'Links the answer to its provider_batches row; the run detail lists the batches.',
       answerEvidence: 'Serialized as the public `evidence` field, only for answers that recorded evidence.',
-      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`.',
+      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`, and listed as stored on each results export record.',
     },
   },
   schedules: {
@@ -956,6 +999,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: discoveryProbeDtoSchema,
     internal: {
+      competitorCandidates: 'Promotion evidence after owned pages are removed. The probe DTO retains the original cited domains.',
       rawResponse: 'Raw provider payload; internal debugging artifact.',
     },
   },
@@ -1272,6 +1316,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Transport-neutral transactional idempotency claims; never returned to an API caller.',
   },
+  trafficLogImportHours: {
+    kind: 'internal-only',
+    reason: 'Fingerprints of imported access-log lines, claimed in the rollup transaction for idempotent imports; only their counts reach a caller, as linesImported and linesDuplicate.',
+  },
   rawEventSamples: {
     kind: 'dto', dto: trafficSampleDtoSchema,
     internal: { ipHash: 'Never exposed, including legacy non-null hashes.', projectId: 'Route scope.', createdAt: 'Ingest bookkeeping.', eventType: 'Exposed as kind with hyphenated wire values.', classifierDetailsJson: 'Exposed as classifier with only declared public fields.' },
@@ -1318,6 +1366,21 @@ const COVERAGE: Record<string, CoverageEntry> = {
   migrationsTable: {
     kind: 'internal-only',
     reason: 'Internal migration bookkeeping; never exposed.',
+  },
+  webflowDraftCreateAttempts: {
+    kind: 'internal-only',
+    reason: 'Durable staged CMS create fences keyed by destination and hashed reference. Draft receipts expose only the verified Webflow item.',
+  },
+  sourceOwners: {
+    kind: 'dto',
+    dto: sourceOwnerDtoSchema,
+    internal: {
+      projectId: 'Resolved from the project in the route path.',
+    },
+  },
+  citedSourceDetails: {
+    kind: 'internal-only',
+    reason: 'Lookup store for cited links (a YouTube video\'s title and channel). /projects/:name/citations/social projects it into each row\'s title, account and owner.',
   },
   projectSearchDocs: {
     kind: 'internal-only',

@@ -12,8 +12,8 @@ import { bucketCliCommandDuration, trackEvent, type TelemetryProperties, type Tr
  * the built-in Aero agent, and raw API callers.
  *
  * WHY ON THE SERVER. Every one of those surfaces reaches Canonry as an API
- * request, and the MCP adapter is barred from importing telemetry (root
- * AGENTS.md, MCP adapter boundary). So the first-party clients LABEL their
+ * request, and the MCP adapter is barred from importing telemetry
+ * (src/mcp/AGENTS.md, MCP adapter boundary). So the first-party clients LABEL their
  * requests with `USAGE_TELEMETRY_HEADERS` and the server, which already emits
  * as `cli-server`, turns each labelled request into an event.
  *

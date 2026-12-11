@@ -161,9 +161,9 @@ export async function disableSchedule(project: string, format?: string, kind?: s
   console.log(`Schedule disabled for "${project}" (kind: ${result.kind})`)
 }
 
-export async function removeSchedule(project: string, format?: string, kind?: string): Promise<void> {
+export async function removeSchedule(project: string, format?: string, kind?: string, expectedUpdatedAt?: string): Promise<void> {
   const client = getClient()
-  await client.deleteSchedule(project, kind)
+  await client.deleteSchedule(project, kind, expectedUpdatedAt)
   const resolvedKind = kind ?? 'answer-visibility'
   if (isMachineFormat(format)) {
     printJson({ project, kind: resolvedKind, removed: true })

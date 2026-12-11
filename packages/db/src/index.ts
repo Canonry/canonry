@@ -11,3 +11,6 @@ export * from './snapshot-helpers.js'
 export * from './sentiment-repository.js'
 export * from './seo-schema.js'
 export * from './seo-repository.js'
+
+export * from './webflow-snapshot-schema.js'
+export * from './webflow-snapshot-repository.js'

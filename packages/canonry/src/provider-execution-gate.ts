@@ -2,11 +2,11 @@
  * Per-provider in-process concurrency and rolling-minute dispatch guard.
  * Daily quota is persisted separately because it must survive restarts.
  */
-import { providerConnectionName } from '@canonry/canonry-contracts'
+import { describeError, providerConnectionName, ProviderNames } from '@canonry/canonry-contracts'
 
 export class ProviderExecutionGate {
   private readonly window: number[] = []
-  private readonly waiters: Array<() => void> = []
+  private readonly waiters: Array<(now: number) => void> = []
   private rateTimer: ReturnType<typeof setTimeout> | undefined
   private dispatching = false
   private inFlight = 0
@@ -19,11 +19,20 @@ export class ProviderExecutionGate {
     this.dispatchQueued()
   }
 
-  async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  /** admit runs synchronously at the front of the queue, before charging a dispatch. */
+  async run<T>(task: () => Promise<T>, signal?: AbortSignal, admit?: () => void): Promise<T> {
     if (signal?.aborted) throw signal.reason
     return new Promise<T>((resolve, reject) => {
-      const dispatch = () => {
+      const dispatch = (now: number) => {
         signal?.removeEventListener('abort', cancel)
+        try {
+          admit?.()
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(describeError(error)))
+          return
+        }
+        this.window.push(now)
+        this.inFlight++
         void this.execute(task, resolve, reject)
       }
       const cancel = () => {
@@ -64,10 +73,7 @@ export class ProviderExecutionGate {
         const now = Date.now(); const windowStart = now - 60_000
         while (this.window.length > 0 && this.window[0]! < windowStart) this.window.shift()
         if (this.window.length >= this.maxPerMinute) break
-        // Reserve both budgets at dispatch; a rate waiter holds no active slot.
-        this.window.push(now)
-        this.inFlight++
-        this.waiters.shift()!()
+        this.waiters.shift()!(now)
       }
     } finally { this.dispatching = false }
     if (this.waiters.length > 0 && this.inFlight < Math.max(1, this.maxConcurrency)) {
@@ -92,6 +98,12 @@ export class ProviderExecutionGate {
  */
 const sharedGates = new Map<string, ProviderExecutionGate>()
 
+// CDP reuses one signed-in ChatGPT tab. Even a higher configured quota must
+// never let a second query navigate away from the first query's answer.
+function sharedConcurrency(connection: string, configured: number): number {
+  return connection === ProviderNames.cdpChatgpt ? 1 : configured
+}
+
 /**
  * The one gate for this provider, process-wide. A registration updates its
  * policy without discarding active calls or dispatch history. A run can still
@@ -106,7 +118,7 @@ export function getSharedProviderExecutionGate(
   const key = providerConnectionName(providerName.trim().toLocaleLowerCase('en'))
   const existing = sharedGates.get(key)
   if (existing) return existing
-  const gate = new ProviderExecutionGate(maxConcurrency, maxPerMinute)
+  const gate = new ProviderExecutionGate(sharedConcurrency(key, maxConcurrency), maxPerMinute)
   sharedGates.set(key, gate)
   return gate
 }
@@ -116,8 +128,9 @@ export function updateSharedProviderExecutionGate(
   maxConcurrency: number,
   maxPerMinute: number,
 ): void {
-  getSharedProviderExecutionGate(providerName, maxConcurrency, maxPerMinute)
-    .updatePolicy(maxConcurrency, maxPerMinute)
+  const key = providerConnectionName(providerName.trim().toLocaleLowerCase('en'))
+  getSharedProviderExecutionGate(key, maxConcurrency, maxPerMinute)
+    .updatePolicy(sharedConcurrency(key, maxConcurrency), maxPerMinute)
 }
 
 /**
