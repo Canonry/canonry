@@ -14,6 +14,7 @@ import { Button } from '../components/ui/button.js'
 import { Card } from '../components/ui/card.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
+import { AccessLogImportButton } from '../components/server-traffic/AccessLogImportForm.js'
 import { useAccount } from '../contexts/account-context.js'
 import { extractErrorMessage } from '../lib/extract-error-message.js'
 import {
@@ -218,7 +219,10 @@ export function LatestSyncSection({ detail, canSync, action }: {
   if (detail.sourceType === TrafficSourceTypes['generic-log']) {
     return (
       <section>
-        <p className="eyebrow mb-4">Access-log imports</p>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="eyebrow">Access-log imports</p>
+          {action}
+        </div>
         <Card className="px-4 py-3 text-label-14 text-secondary">
           This source holds imported access logs, so nothing syncs it.{' '}
           {detail.lastSyncedAt ? `Newest request read from a log: ${formatRelative(detail.lastSyncedAt)}.` : 'No log has been imported yet.'}
@@ -483,7 +487,9 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
     )
   }
 
-  const syncButton = <SyncNowButton sourceType={detail.sourceType} canSync={canSync} pending={sync.isPending} onSync={() => void handleSync()} />
+  const sourceAction = detail.sourceType === TrafficSourceTypes['generic-log']
+    ? <AccessLogImportButton projectName={projectName} />
+    : <SyncNowButton sourceType={detail.sourceType} canSync={canSync} pending={sync.isPending} onSync={() => void handleSync()} />
 
   return (
     <div className="space-y-8">
@@ -495,7 +501,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
         </div>
         <div className="flex items-center gap-2">
           <ToneBadge tone={toneFromTrafficSourceStatus(detail.status)}>{detail.status}</ToneBadge>
-          {syncButton}
+          {sourceAction}
         </div>
       </div>}
 
@@ -531,7 +537,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
         </div>
       </section>
 
-      <LatestSyncSection detail={detail} canSync={canSync} action={!standalone && syncButton} />
+      <LatestSyncSection detail={detail} canSync={canSync} action={!standalone && sourceAction} />
 
       <section>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">

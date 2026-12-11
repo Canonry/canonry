@@ -214,8 +214,11 @@ non-null `conversionRateUnavailableReason` means no rate is quotable. Keep a
 platform's paid and organic figures apart, and remember the credit is GA4 last
 click, which undercounts upper-funnel platforms.
 
-For Cloud Run, WordPress, Vercel, or Cloudflare, use `cnry traffic status` and
-`cnry traffic events` for crawler and AI-referral evidence. Before you quote a
+For live sources or imported nginx and Apache logs, check `cnry traffic status`
+and use `cnry traffic events` for individual bots. Compare traffic with cited
+answers by path using `cnry traffic pages <project>` (`canonry_traffic_pages`).
+Keep branded and non-brand citations separate. A partial log cannot prove
+complete coverage. Before you quote a
 server-side AI referral total, run `cnry traffic referral-assessment` for the
 same dates (`canonry_traffic_referral_assessment` over MCP) and review its
 candidate bursts. Quote the unchanged headline beside the separate adjusted

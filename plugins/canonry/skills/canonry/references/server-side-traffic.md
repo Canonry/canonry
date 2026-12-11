@@ -450,9 +450,9 @@ flowchart LR
 7. Attach the printed route in Cloudflare and set it to **Fail open** — it
    defaults to OFF.
 8. Attach the asset-exclusion route if step 5 called for one.
-9. Activate the source and set a `traffic-sync` schedule. Connect syncs once
-   and does not schedule; use `*/15 * * * *`, not daily, so a failed sync can
-   still recover inside the queue's retention window.
+9. For Queue pull, activate the source if it was staged. Check the project's
+   `traffic-sync` schedule. Shorten the interval if a backlog builds.
+   Direct push needs no schedule.
 10. Send the smoke requests and run the Canonry doctor.
 
 A full operator walkthrough with copy-paste commands lives in
@@ -1081,6 +1081,16 @@ For a site whose traffic reaches none of the sources above (a VPS, a container
 host, or a CDN that gives you log files), import the web server's access log.
 The first import that reads a line creates the project's `generic-log` source.
 
+In the dashboard, open **Traffic → Connect a source → Access-log files**.
+Select multiple plain or gzip files and choose **Import files**. Files run in
+selection order; select older rotated files first. An existing log source also
+has an **Import logs** button. The queue lasts until the window closes; saved
+traffic remains. Failed or stopped files can be retried, and the counts shown
+belong to the current attempt. Switching from a recording source requires a
+separate confirmation that pauses it and removes its sync schedule. Save any
+custom cadence before switching. Reactivating a pull source creates the
+default schedule if none exists. Retry the failed file after switching.
+
 ```bash
 # nginx `combined` (the default log format) or Apache Combined Log Format.
 # Plain or gzip.
@@ -1089,8 +1099,8 @@ cnry traffic import <project> --file /var/log/nginx/access.log.2.gz --format jso
 
 # Rotated files, oldest first. Stop at a file that fails, so a newer file is
 # not imported before an older one.
-for f in $(ls -tr /var/log/nginx/access.log*); do
-  cnry traffic import <project> --file "$f" || break
+for file in /var/log/nginx/access.log.2.gz /var/log/nginx/access.log.1 /var/log/nginx/access.log; do
+  cnry traffic import my-site --file "$file" || break
 done
 ```
 
@@ -1107,8 +1117,9 @@ than its probe count as AI user fetches in any order.
 The line layout is `host ident user [time] "request" status bytes "referer"
 "user-agent"`. Fields after the user agent are ignored, so nginx's common
 `main` format (with `"$http_x_forwarded_for"` at the end) also reads.
-`canonry_traffic_import` (MCP) takes up to 5,000 lines (1 MiB) of log text per
-call. Use the CLI for a whole file: it streams the file and sends it in parts.
+`canonry_traffic_import` (MCP) accepts up to 5,000 lines and 1,048,576 UTF-16
+code units of log text per call (1 MiB for ASCII). The CLI and dashboard stream
+whole files and send them in parts.
 
 What an import does:
 
@@ -1324,11 +1335,12 @@ schema change, the stored rollups are untouched.
 | Surface | What's rendered |
 |---|---|
 | Project dashboard `/projects/:name/activity` | Live source table + 24h totals + GA4 referrals (combined view) |
-| Top-level `/traffic` route | Cross-project source admin (connect, sync, archive) |
+| Top-level `/traffic` route | Connect sources, inspect sync status and import multiple plain or gzip access logs |
+| `cnry traffic pages <project> --engine chatgpt` | Compare ChatGPT citations, crawler hits, assistant fetches and referral arrivals by path. Omit `--engine` to include all engines. |
 | `cnry traffic analytics <project> --period 30 --format json` | Complete stored 7/14/30/90/180-day totals, prior-window changes, operator/path/product breakdowns, and daily history |
 | `cnry journeys summary <project>` | AI visitors, how many came back and through which entry, from every traffic source |
 | `cnry doctor --project <name>` | Source health checks, including last-observed Worker drift for direct and Queue sources plus Queue local credential/sync state |
-| MCP toolkit `traffic` | Read/status tools plus pull-source setup/sync tools. Cloudflare connect is local-CLI-only so Worker secrets cannot enter an MCP transcript. |
+| MCP toolkit `traffic` | Read per-page evidence with `canonry_traffic_pages`, import log text with `canonry_traffic_import`, or set up and sync pull sources. Connect Cloudflare through the local CLI to keep Worker secrets out of MCP transcripts. |
 
 Traffic analytics aggregates every matching stored row before limiting ranked
 paths. A zero count means no matching events were stored for that metric and
@@ -1368,8 +1380,8 @@ or queued message runs that version. Queue pull also keeps its pull-lag checks.
 ## Scheduling
 
 `cnry schedule` supports `--kind traffic-sync` for pull sources. Activation of
-Queue, Cloud Run, WordPress, or Vercel creates or repoints this schedule at a
-30-minute cadence.
+Queue, Cloud Run, WordPress, or Vercel repoints an existing schedule without
+changing its cadence, or creates a 30-minute schedule if none exists.
 Cloudflare direct push is event-driven and must not receive a traffic-sync
 schedule. Recurring syncs are safe because of the adapter's overlap ring or
 durable Queue receipts.
@@ -1430,7 +1442,7 @@ domains, or PII are surfaced.
   records the `cache` HIT/MISS label), and `cloud-run` logs every request that
   reaches the service, missing only what a CDN ahead of Cloud Run serves at its
   own edge.
-- **Crawled paths.** `topCrawledPaths` reports bot requests by path. Read citation evidence separately with `cnry run show <run-id> --format json`.
+- **Crawled paths.** Compare bot requests with cited answers in `cnry traffic pages <project>`. Inspect an individual answer and its sources with `cnry run show <run-id> --format json`.
 - **Verified vs unverified.** Verified crawler counts include only
   published-IP-range-verified hits. Unverified crawler counts remain separate:
   those bots claim a known UA but
