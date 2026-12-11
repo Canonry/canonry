@@ -139,6 +139,18 @@ describe('createServer config persistence', () => {
     expect((await app!.inject({ method: 'DELETE', url, headers })).json()).toEqual({ removed: true })
     saveConfig({ ...beforeMigration, dashboardPasswordHash: 'migrated' }, file)
     expect(loadConfig(file).indexnow?.keys).toEqual([])
+
+    const sibling = { ...beforeMigration.indexnow!.keys![0]!, projectId: 'other', key: 'synthetic-two' }
+    const edited = { ...beforeMigration, indexnow: { keys: [sibling] } }
+    fs.writeFileSync(file, 'indexnow: [')
+    expect((await set()).json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'indexnow-config-invalid' } })
+    expect(fs.readFileSync(file, 'utf8')).toBe('indexnow: [')
+    fs.writeFileSync(file, stringify(edited))
+    expect((await set()).statusCode).toBe(200)
+    expect(loadConfig(file).indexnow?.keys).toContainEqual(sibling)
+    // Another writer removes this project's key while the server is running.
+    fs.writeFileSync(file, stringify(edited))
+    expect((await app!.inject({ method: 'GET', url, headers })).json().configured).toBe(false)
   })
 
   it('disconnects only the reviewed WordPress connection and keeps memory intact on a failed save', async () => {

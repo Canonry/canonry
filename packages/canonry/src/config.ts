@@ -1180,6 +1180,11 @@ export function saveConfigPatch(
     }
   }
 
+  if (patch.indexnow && !baseRead) {
+    throw conflict('Cannot read IndexNow settings. Check the server configuration before retrying.', {
+      reason: 'indexnow-config-invalid',
+    })
+  }
   const merged = { ...base, ...patch }
 
   // Always preserve these critical production settings if they exist on disk.

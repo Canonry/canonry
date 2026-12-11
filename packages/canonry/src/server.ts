@@ -131,7 +131,7 @@ import {
   setGoogleAuthConfig,
   upsertGoogleConnection,
 } from "./google-config.js";
-import { createIndexNowKeyStore, removeIndexNowKey } from "./indexnow-config.js";
+import { createIndexNowKeyStore, refreshIndexNowKeys, removeIndexNowKey } from "./indexnow-config.js";
 import {
   getGoogleAdsAuthConfig,
   getGoogleAdsConnection,
@@ -1461,6 +1461,9 @@ export async function createServer(opts: {
     const previousGoogleAdsConnections = opts.config.googleAds?.connections;
     const previousGtmConnections = opts.config.gtm?.connections;
     const previousWebflow = opts.config.webflow;
+    if (opts.config.indexnow || (persistedConfigPath && fs.existsSync(persistedConfigPath))) {
+      refreshIndexNowKeys(opts.config, persistedConfigPath);
+    }
     const previousIndexNow = opts.config.indexnow;
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
@@ -2240,7 +2243,7 @@ export async function createServer(opts: {
   }
 
   // IndexNow keys, one per project, in ~/.canonry/config.yaml.
-  const indexNowKeyStore = createIndexNowKeyStore(opts.config, (patch) => persistConfigPatch(patch));
+  const indexNowKeyStore = createIndexNowKeyStore(opts.config, persistedConfigPath, (patch) => persistConfigPatch(patch));
 
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {
