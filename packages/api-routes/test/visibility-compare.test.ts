@@ -261,6 +261,32 @@ describe('computeVisibilityCompare — share of voice', () => {
     expect(metricOf(dto, 'cited-rate-non-brand').to).toMatchObject({ numerator: 1, denominator: 1, excludedUnknown: 1, excludedNotMeasured: 1 })
   })
 
+  it('counts a class cited rate\'s no-search answers apart from its unknown captures, as the pooled cited rate does', () => {
+    // A frozen frame records capture completeness and retrieval. An answer
+    // written without a web search leaves the cited denominator as
+    // excludedNoRetrieval, never as an unknown capture; an incomplete source
+    // list stays unknown even when that answer did not search either, and an
+    // engine without sources is not measured however it answered.
+    const queries = [{ id: 'category', query: 'best services' }]
+    const row = (over: Partial<VisibilityCompareSnapshotInput> = {}) =>
+      snap({ queryId: 'category', provider: 'openai', queryClass: 'non-brand', citationChecked: true, retrievalStatus: 'used', ...over })
+    const month = [
+      row({ citationState: 'cited' }),
+      row(),
+      row({ retrievalStatus: 'not-used' }),
+      row({ citationChecked: false, retrievalStatus: 'not-used' }),
+      row({ provider: 'local', citationState: 'not-measured', retrievalStatus: 'not-used' }),
+    ]
+    const dto = computeVisibilityCompare(build(month, month, { queries, frozenClassification: true }))
+    const expected = { availability: 'available', point: 0.5, ciLow: 0.0945, ciHigh: 0.9055, numerator: 1, denominator: 2, excludedUnknown: 1, excludedNoRetrieval: 1, excludedNotMeasured: 1 }
+    expect(metricOf(dto, 'cited-rate-non-brand').from).toEqual(expected)
+    expect(metricOf(dto, 'cited-rate-non-brand').to).toEqual(expected)
+    // The pooled cited rate reads the same five answers and agrees.
+    expect(metricOf(dto, 'cited-rate').from).toEqual(expected)
+    // Brand recall needs no search: the mention rate keeps all five answers.
+    expect(metricOf(dto, 'mention-rate-non-brand').from).toMatchObject({ numerator: 0, denominator: 5, excludedUnknown: 0 })
+  })
+
   it('does not exclude an answer whose retrieval could not be detected (unknown)', () => {
     // `unknown` means detection did not prove an absence; laundering it into a
     // no-search exclusion would assert a fact the observation never made.
