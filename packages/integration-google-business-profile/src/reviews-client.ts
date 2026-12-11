@@ -137,9 +137,10 @@ export async function replyToReview(
   })
   if (!response.ok) throw new GbpApiError('Google reply failed', response.status, null, null)
   const reply = await response.json() as { comment?: unknown; updateTime?: unknown; reviewReplyState?: unknown }
+  if (reply.comment !== comment) throw new Error('Unconfirmed Google reply')
   if (reply.reviewReplyState === 'REJECTED') throw new GbpApiError('Google rejected the reply', 422, null, null)
-  if (reply.comment !== comment || (reply.reviewReplyState !== undefined &&
-      reply.reviewReplyState !== 'PENDING' && reply.reviewReplyState !== 'APPROVED'))
+  if (reply.reviewReplyState !== undefined &&
+      reply.reviewReplyState !== 'PENDING' && reply.reviewReplyState !== 'APPROVED')
     throw new Error('Unconfirmed Google reply')
   return gbpReviewReplyReceiptSchema.parse({
     attemptId: request.attemptId, reviewName, status: 'accepted', comment, updateTime: reply.updateTime,

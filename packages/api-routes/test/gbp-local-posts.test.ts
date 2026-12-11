@@ -680,7 +680,7 @@ describe('Google review replies', () => {
 
   it.each([
     { reply: { ...ack, reviewReplyState: 'REJECTED' }, reason: 'gbp-reply-rejected' },
-    { reply: { ...ack, comment: 'A different reply' }, reason: 'gbp-reply-uncertain' },
+    { reply: { ...ack, reviewReplyState: 'REJECTED', comment: 'A different reply' }, reason: 'gbp-reply-uncertain' },
   ])('refuses a misleading success response and preserves $reason', async ({ reply, reason }) => {
     const f = await fixture()
     const fetch = vi.fn(async (_url: string, init: RequestInit) => Response.json(init.method === 'PUT' ? reply : review))
