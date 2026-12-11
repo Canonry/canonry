@@ -1,6 +1,7 @@
+import { competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
 import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
+import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, projects, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
 import {
   AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, CitedUrlCaptureStatuses, combineCitationStates, findOwnedUrlPrefix,
   isCitationStateMeasured, readCitationState,
@@ -689,8 +690,11 @@ export async function analyticsRoutes(app: FastifyInstance) {
         mentionIdentity: querySnapshots.mentionIdentity,
         answerText: querySnapshots.answerText,
         citedDomains: querySnapshots.citedDomains,
+        ...competitorLinkColumns,
       })
       .from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+      .innerJoin(projects, eq(runs.projectId, projects.id))
       .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
       .where(inArray(querySnapshots.runId, latestGroupRunIds))
       .all())
@@ -698,6 +702,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Resolve answer mentions, and read each citation through the shared rule
     const snapshots = rawSnapshots.map(s => ({
       ...s,
+      citedDomains: competitorCitationDomains(s),
       citationState: readCitationState(s),
       resolvedMentioned: mentionResolver.mentioned(s),
     }))

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createClient,
@@ -99,6 +100,33 @@ describe('GET /visibility-compare', () => {
     expect(mentionRate.to.denominator).toBe(1)
     expect(mentionRate.to.point).toBe(1)
     expect(dto.to.runCount).toBe(1) // the probe run is not counted
+  })
+
+  it('counts a tracked shared host in Simple cited share only for a co-cited sibling', async () => {
+    const { db } = ctx
+    const ownedUrlPrefixes = ['github.com/acme/tools']
+    const repo = 'https://github.com/Acme/tools/releases?utm_source=openai'
+    db.update(projects).set({ ownedUrlPrefixes }).run()
+    db.update(runs).set({ citationOwnership: { domains: ['cmp.example.com'], ownedUrlPrefixes } }).run()
+    db.update(competitors).set({ domain: 'github.com' }).run()
+    for (const [createdAt, citedUrls] of [
+      ['2026-05-10T12:00:00.000Z', [repo]],
+      ['2026-06-10T12:00:00.000Z', [repo, 'https://github.com/acme/tools-fork']],
+    ] as const) {
+      db.update(querySnapshots).set({
+        citedDomains: ['github.com'], citedUrls: [...citedUrls], captureStatus: 'complete',
+        answerText: 'Cmp publishes installation instructions on GitHub.',
+      }).where(eq(querySnapshots.createdAt, createdAt)).run()
+    }
+
+    const response = await get('/api/v1/projects/cmp/visibility-compare?from=2026-05&to=2026-06')
+    expect(response.statusCode, response.body).toBe(200)
+    const dto = visibilityCompareDtoSchema.parse(response.json())
+    expect(dto.metrics.find(metric => metric.key === 'cited-share-of-voice')).toMatchObject({
+      queryClass: 'non-brand',
+      from: { numerator: 1, denominator: 1, point: 1 },
+      to: { numerator: 1, denominator: 2, point: 0.5 },
+    })
   })
 
   it('echoes the month windows and marks low run counts', async () => {

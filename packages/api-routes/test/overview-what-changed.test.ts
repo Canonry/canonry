@@ -269,6 +269,12 @@ describe('What changed: Simple projects', () => {
     const overview = projectOverviewDtoSchema.parse(full.json())
     expect(overview.scores.competitorPressure).toMatchObject(pressure)
     expect(overview.competitors).toMatchObject([{ citationCount: 1, totalQueries: 4, citedQueries: ['open source both'] }])
+    const gaps = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/analytics/gaps?window=all' })
+    expect(gaps.json().cited).toEqual(expect.arrayContaining([
+      expect.objectContaining({ queryId: 'direct', competitorsCiting: [] }),
+      expect.objectContaining({ queryId: 'backfill', competitorsCiting: [] }),
+      expect.objectContaining({ queryId: 'both', competitorsCiting: ['github.com'] }),
+    ]))
     for (const url of ['/api/v1/runs/sweep', '/api/v1/projects/acme/snapshots']) {
       const response = await app.inject({ method: 'GET', url })
       const rows = response.json().snapshots

@@ -6,8 +6,9 @@
  * state: `runId` is a request parameter for this response only.
  */
 
+import { competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
 import { createHash } from 'node:crypto'
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
@@ -39,6 +40,7 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   measurementPlanVersions,
+  projects,
   querySnapshots,
   runs,
   simpleMeasurementDefinitions,
@@ -123,9 +125,9 @@ type VisibilitySnapshot = Pick<typeof querySnapshots.$inferSelect,
   | 'requestedContext'
   | 'supportedContext'
   | 'createdAt'
->
+> & { competitorCitedDomains: string[] }
 
-function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[]): Map<string, VisibilitySnapshot[]> {
+function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[], includeEvidence: boolean): Map<string, VisibilitySnapshot[]> {
   const byRun = new Map<string, VisibilitySnapshot[]>()
   if (runIds.length === 0) return byRun
   const rows = db.select({
@@ -143,6 +145,8 @@ function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[]):
     answerText: querySnapshots.answerText,
     recommendedCompetitors: querySnapshots.recommendedCompetitors,
     citedDomains: querySnapshots.citedDomains,
+    citationPrefixes: competitorLinkColumns.citationPrefixes,
+    citationGrounding: includeEvidence ? competitorLinkColumns.citationGrounding : sql<null>`null`,
     citedUrls: querySnapshots.citedUrls,
     captureStatus: querySnapshots.captureStatus,
     retrievalStatus: querySnapshots.retrievalStatus,
@@ -151,10 +155,14 @@ function loadVisibilitySnapshots(db: DatabaseClient, runIds: readonly string[]):
     requestedContext: querySnapshots.requestedContext,
     supportedContext: querySnapshots.supportedContext,
     createdAt: querySnapshots.createdAt,
-  }).from(querySnapshots).where(inArray(querySnapshots.runId, [...runIds])).all()
+  }).from(querySnapshots)
+    .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+    .innerJoin(projects, eq(runs.projectId, projects.id))
+    .where(inArray(querySnapshots.runId, [...runIds])).all()
   for (const row of rows) {
     const snapshots = byRun.get(row.runId) ?? []
-    snapshots.push(row)
+    const { citationPrefixes: _prefixes, citationGrounding: _grounding, ...snapshot } = row
+    snapshots.push({ ...snapshot, competitorCitedDomains: includeEvidence ? competitorCitationDomains(row) : [] })
     byRun.set(row.runId, snapshots)
   }
   return byRun
@@ -187,14 +195,14 @@ function preparedAnswerProse(answerText: string | null) {
 }
 
 function competitorSignals(
-  snapshot: Pick<VisibilitySnapshot, 'answerText' | 'citedDomains'>,
+  snapshot: Pick<VisibilitySnapshot, 'answerText' | 'competitorCitedDomains'>,
   matchers: ReadonlyMap<string, ReturnType<typeof compileBrandAliases>>,
   preparedAnswerText = preparedAnswerProse(snapshot.answerText),
 ): { mentioned: string[]; cited: string[] } {
   const mentioned = preparedAnswerText === null
     ? []
     : [...matchers].filter(([, matcher]) => matcherMatchesText(matcher, preparedAnswerText)).map(([domain]) => domain)
-  const citedDomains = new Set(snapshot.citedDomains.map(value => {
+  const citedDomains = new Set(snapshot.competitorCitedDomains.map(value => {
     try {
       return normalizeMeasurementHost(value)
     } catch {
@@ -836,7 +844,7 @@ function advancedReaderInput(
     const plan = usePresentation ? presentationPlan : candidate.source.plan
     // Read one run at a time so cold history does not retain all source answer
     // bodies alongside the compact trend observations.
-    const snapshots = loadVisibilitySnapshots(db, [candidate.run.id]).get(candidate.run.id) ?? []
+    const snapshots = loadVisibilitySnapshots(db, [candidate.run.id], includeEvidence).get(candidate.run.id) ?? []
     return advancedRun(
       candidate.run,
       version,
@@ -902,7 +910,7 @@ function simpleRunInput(
   definition: SimpleMeasurementDefinition | undefined,
   includeEvidence: boolean,
 ): VisibilityReportRunInput {
-  const snapshots = loadVisibilitySnapshots(db, [run.id]).get(run.id) ?? []
+  const snapshots = loadVisibilitySnapshots(db, [run.id], includeEvidence).get(run.id) ?? []
   return definition
     ? frozenSimpleRun(run, definition, snapshots, includeEvidence)
     : legacySimpleRun(project, run, snapshots, includeEvidence)
@@ -1192,7 +1200,7 @@ export function readVisibilityComparisonRuns(db: DatabaseClient, projectId: stri
   const rowsById = new Map(versionRows.map(version => [version.id, version]))
   const versions = parseV2Versions(versionRows)
   const heads = comparableChainHeads(versionRows, rowsById)
-  const byRun = loadVisibilitySnapshots(db, sourceRuns.map(run => run.id))
+  const byRun = loadVisibilitySnapshots(db, sourceRuns.map(run => run.id), includeEvidence)
   let unavailable = false
   const selected: VisibilityReportRunInput[] = sourceRuns.flatMap(run => {
     const source = versions.get(run.measurementPlanVersionId!)

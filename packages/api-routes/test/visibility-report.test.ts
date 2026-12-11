@@ -168,7 +168,14 @@ function seedAdvancedRun(input: {
   return id
 }
 
-function seedSimpleRun(id: string, capturedAt: string, withDefinition: boolean, requestedModel = 'simple-pin', qualifiedAliases?: string[], competitorAliases = ['Challenger']): void {
+function seedSimpleRun(
+  id: string,
+  capturedAt: string,
+  withDefinition: boolean,
+  requestedModel = 'simple-pin',
+  qualifiedAliases?: string[],
+  competitor = { domain: 'challenger.example', label: 'Challenger', aliases: ['Challenger'] },
+): void {
   db.insert(runs).values({
     id,
     projectId,
@@ -190,7 +197,7 @@ function seedSimpleRun(id: string, capturedAt: string, withDefinition: boolean, 
       identity: { displayName: 'Frozen Northstar', aliases: ['Northstar'], canonicalDomain: 'northstar.example', ownedDomains: [], qualifiedAliases },
       country: 'US', language: 'en', location: null,
       engines: [{ provider: 'openai', requestedModel }],
-      competitors: [{ domain: 'challenger.example', label: 'Challenger', aliases: competitorAliases }],
+      competitors: [competitor],
       queries: [{ queryId: 'simple-query', queryText: 'frozen simple query', provenance: 'manual' }],
     })
     db.insert(simpleMeasurementDefinitions).values({
@@ -921,7 +928,9 @@ describe('visibility report route', () => {
 
   it('compares sweeps whose frozen competitors differ only in their names, as auto-detected names do after each sweep', async () => {
     seedSimpleRun('simple-first', FIRST, true)
-    seedSimpleRun('simple-auto-name', SECOND, true, 'simple-pin', undefined, ['Challenger', 'Challenger Labs'])
+    seedSimpleRun('simple-auto-name', SECOND, true, 'simple-pin', undefined, {
+      domain: 'challenger.example', label: 'Challenger', aliases: ['Challenger', 'Challenger Labs'],
+    })
     const stored = db.select().from(simpleMeasurementDefinitions).all()
     expect(stored.map(row => row.definition.competitors?.[0]?.aliases)).toEqual([['Challenger'], ['Challenger', 'Challenger Labs']])
 
@@ -1138,6 +1147,42 @@ async function read<T>(route: string, query: string): Promise<T> {
 function population(body: VisibilityReportResponse, queryClass: 'branded' | 'non-brand' | 'unknown') {
   return body.populations.find(row => row.queryClass === queryClass)!
 }
+
+it.each(['simple', 'advanced'] as const)('counts a tracked shared host in %s competitor coverage only for a co-cited sibling', async mode => {
+  const github = { domain: 'github.com', label: 'GitHub', aliases: ['GitHub'] }
+  const ownedUrlPrefixes = ['github.com/acme/tools']
+  db.update(projects).set({ ownedUrlPrefixes }).run()
+  db.update(competitors).set({ domain: github.domain }).run()
+  if (mode === 'simple') {
+    seedSimpleRun('simple-owned', FIRST, true, undefined, undefined, github)
+  } else {
+    const frozenPlan = measurementPlanV2Fixture({
+      groups: [{ ...measurementPlanV2Fixture().groups[0]!, competitors: [{ stableKey: 'github', ...github }] }],
+    })
+    const versionId = seedVersion(1, frozenPlan)
+    activate(versionId)
+    seedAdvancedRun({ versionId, frozenPlan, createdAt: FIRST })
+  }
+  db.update(runs).set({ citationOwnership: { domains: ['northstar.example'], ownedUrlPrefixes } }).run()
+  const repo = 'https://github.com/Acme/tools/releases?utm_source=openai'
+  const query = `mode=${mode}&provider=openai&queryClass=non-brand`
+  for (const [urls, hits] of [
+    [[repo], 0],
+    [[repo, 'https://github.com/acme/tools-fork'], 1],
+  ] as const) {
+    db.update(querySnapshots).set({
+      citedDomains: [github.domain], citedUrls: [...urls],
+      answerText: 'Northstar publishes installation instructions on GitHub.',
+    }).run()
+    const result = population(await read<VisibilityReportResponse>('visibility-report', query), 'non-brand')
+    expect(result.competitors).toEqual([{
+      domain: github.domain,
+      answerCount: 1,
+      mentionCoverage: { numerator: 1, denominator: 1, rate: 1 },
+      citationCoverage: { numerator: hits, denominator: 1, rate: hits },
+    }])
+  }
+})
 
 describe('visibility report citation coverage with incomplete source capture', () => {
   it('leaves a saved unchecked answer out of both sides of every citation rate and counts it beside the rate', async () => {
