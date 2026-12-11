@@ -18207,6 +18207,546 @@ export type ProjectOverviewDto = {
     contextLabel: string;
 };
 
+export type ProjectOverviewSummaryDto = {
+    project: {
+        id: string;
+        name: string;
+        displayName?: string;
+        canonicalDomain: string;
+        ownedDomains: Array<string>;
+        aliases: Array<string>;
+        qualifiedAliases: Array<string>;
+        country: string;
+        language: string;
+        tags: Array<string>;
+        labels: {
+            [key: string]: string;
+        };
+        providers: Array<string>;
+        providerModels: {
+            [key: string]: string;
+        };
+        providerDispatchModes: {
+            [key: string]: 'sync' | 'batch';
+        };
+        locations: Array<{
+            label: string;
+            city: string;
+            region: string;
+            country: string;
+            timezone?: string;
+        }>;
+        defaultLocation?: string | null;
+        measurement: {
+            marketingHosts: Array<string>;
+            brandTerms: Array<string>;
+            leadEventNames: Array<string>;
+            countKeyEvents?: boolean;
+        };
+        autoExtractBacklinks: boolean;
+        negativeReviewMaxStars?: number | null;
+        siteAuditMaxPages?: number | null;
+        siteAuditDomains: Array<string>;
+        /**
+         * Answer-derived competitor alias detection mode for the unattended passes queued after a completed or partial sweep, a competitor add, an unblock or a market pin write that changes pins. `preview` (every project's default): the pass scores the stored answers and logs what it would add or remove, storing nothing. `apply`: the pass stores the detected names and removes stored ones it no longer keeps; the read-time competitor matchers then use them, restating every period's competitor counts (see competitorIdentityChangedAt). `off`: no pass runs. An explicit apply (POST /projects/{name}/competitor-auto-aliases) stores in every mode; switching to preview or off keeps names already stored. Absent only from a server that predates the setting.
+         */
+        competitorAutoAliases?: 'off' | 'preview' | 'apply';
+        answerFieldsRecompute?: 'full' | 'competitors' | null;
+        configSource: 'cli' | 'api' | 'config-file';
+        configRevision: number;
+        createdAt?: string;
+        updatedAt?: string;
+    };
+    mentionCoverage: {
+        selection: {
+            mode: 'simple' | 'advanced';
+            queryClass: 'branded' | 'non-brand' | 'unknown' | 'all';
+            scope: {
+                id: string;
+                label: string;
+                kind: 'project' | 'group' | 'market' | 'property';
+                targetCount: number;
+                parentGroupIds?: Array<string>;
+                marketKeys?: Array<string>;
+            };
+            market?: {
+                id: string;
+                label: string;
+                kind: 'project' | 'group' | 'market' | 'property';
+                targetCount: number;
+                parentGroupIds?: Array<string>;
+                marketKeys?: Array<string>;
+            };
+            provider: string | null;
+            model: string | null;
+            location: {
+                kind: 'all';
+            } | {
+                kind: 'none';
+            } | {
+                kind: 'exact';
+                value: string;
+            };
+            time: {
+                from: string | null;
+                to: string | null;
+            };
+            revision: number | null;
+            run: {
+                id: string | null;
+                explicit: boolean;
+            };
+            provenance: {
+                kind: 'frozen-simple';
+                definitionRevision: null;
+            } | {
+                kind: 'legacy-simple';
+                definitionRevision: null;
+            } | {
+                kind: 'frozen-advanced';
+                definitionRevision: number;
+            } | {
+                kind: 'unsupported-advanced-v1';
+                definitionRevision: number;
+            };
+            measurement: {
+                state: 'measured' | 'not-measured' | 'partial';
+                activeRevision: number | null;
+                measuredRevision: number | null;
+                awaitingSweep: boolean;
+                pendingAssignmentCount: number;
+                completedAt: string | null;
+            };
+            availability: {
+                state: 'available';
+            } | {
+                state: 'unsupported';
+                reason: 'advanced-v1';
+            };
+        };
+        populations: Array<{
+            queryClass: 'branded' | 'non-brand' | 'unknown';
+            queryCount: number;
+            answerCount: number;
+            mentionCoverage: {
+                numerator: number | null;
+                denominator: number | null;
+                rate: number | null;
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                unattributed?: number;
+                unchecked?: number;
+                citationNotMeasured?: number;
+            };
+            citationCoverage: {
+                numerator: number | null;
+                denominator: number | null;
+                rate: number | null;
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                unattributed?: number;
+                unchecked?: number;
+                citationNotMeasured?: number;
+            };
+        }>;
+    };
+    queryClassScope: {
+        queryClass: 'all';
+        figures: Array<string>;
+        note: string;
+    };
+    sentiment?: {
+        configured: boolean;
+        branded: {
+            state: 'disabled' | 'not-measured' | 'processing' | 'partial' | 'complete' | 'failed' | 'canceled' | 'unsupported';
+            reason: string | null;
+            provisional: boolean;
+            coverage: {
+                selected: number;
+                eligibleAssessments: number;
+                unadmittedAssessments: number;
+                judged: number;
+                distinctSourceAnswers: number;
+                eligibleAnswers?: number;
+                ratedAnswers?: number;
+                ratedAnswerRate?: number | null;
+                /**
+                 * Distinct admitted answers where every assessed subject in the selected scope is absent. Expected for non-brand queries; not missing classification. Null while disabled.
+                 */
+                subjectNotMentioned?: number | null;
+                counts: {
+                    favorable: number;
+                    mixed: number;
+                    unfavorable: number;
+                    factual: number;
+                    'subject-not-mentioned': number;
+                    'wrong-subject': number;
+                    'ambiguous-subject': number;
+                    'ambiguous-judgment': number;
+                    'subject-not-applicable': number;
+                    'unsupported-language': number;
+                    'missing-source-text': number;
+                    'input-too-large': number;
+                    'invalid-conclusion-evidence': number;
+                    pending: number;
+                    running: number;
+                    'waiting-to-retry': number;
+                    failed: number;
+                    canceled: number;
+                };
+                expectedProviderSlots: number;
+                completedProviderSlots: number;
+            };
+            score: {
+                favorableRate: number | null;
+                mixedRate: number | null;
+                unfavorableRate: number | null;
+                favorableDisplay: string;
+                mixedDisplay: string;
+                unfavorableDisplay: string;
+                interval: {
+                    low: number;
+                    high: number;
+                } | null;
+                method: 'wilson-independent-v1';
+                limitation: string;
+            };
+            selection: {
+                runId: string | null;
+                runIds?: Array<string>;
+                revision: number | null;
+                mode: 'simple' | 'advanced';
+                queryClass: 'branded' | 'non-brand';
+                scope: 'project' | 'property' | 'group' | 'market';
+                queryId?: string;
+                scopeKey?: string;
+                marketKey?: string;
+                provider?: string;
+                model?: string;
+                location?: string;
+                evaluationDefinitionId: string | null;
+                executionNodeKey?: string;
+            };
+            runIds: Array<string>;
+        };
+        nonBrand: {
+            state: 'disabled' | 'not-measured' | 'processing' | 'partial' | 'complete' | 'failed' | 'canceled' | 'unsupported';
+            reason: string | null;
+            provisional: boolean;
+            coverage: {
+                selected: number;
+                eligibleAssessments: number;
+                unadmittedAssessments: number;
+                judged: number;
+                distinctSourceAnswers: number;
+                eligibleAnswers?: number;
+                ratedAnswers?: number;
+                ratedAnswerRate?: number | null;
+                /**
+                 * Distinct admitted answers where every assessed subject in the selected scope is absent. Expected for non-brand queries; not missing classification. Null while disabled.
+                 */
+                subjectNotMentioned?: number | null;
+                counts: {
+                    favorable: number;
+                    mixed: number;
+                    unfavorable: number;
+                    factual: number;
+                    'subject-not-mentioned': number;
+                    'wrong-subject': number;
+                    'ambiguous-subject': number;
+                    'ambiguous-judgment': number;
+                    'subject-not-applicable': number;
+                    'unsupported-language': number;
+                    'missing-source-text': number;
+                    'input-too-large': number;
+                    'invalid-conclusion-evidence': number;
+                    pending: number;
+                    running: number;
+                    'waiting-to-retry': number;
+                    failed: number;
+                    canceled: number;
+                };
+                expectedProviderSlots: number;
+                completedProviderSlots: number;
+            };
+            score: {
+                favorableRate: number | null;
+                mixedRate: number | null;
+                unfavorableRate: number | null;
+                favorableDisplay: string;
+                mixedDisplay: string;
+                unfavorableDisplay: string;
+                interval: {
+                    low: number;
+                    high: number;
+                } | null;
+                method: 'wilson-independent-v1';
+                limitation: string;
+            };
+            selection: {
+                runId: string | null;
+                runIds?: Array<string>;
+                revision: number | null;
+                mode: 'simple' | 'advanced';
+                queryClass: 'branded' | 'non-brand';
+                scope: 'project' | 'property' | 'group' | 'market';
+                queryId?: string;
+                scopeKey?: string;
+                marketKey?: string;
+                provider?: string;
+                model?: string;
+                location?: string;
+                evaluationDefinitionId: string | null;
+                executionNodeKey?: string;
+            };
+            runIds: Array<string>;
+        };
+        headlineQueryClass?: 'branded';
+        pooledOverall?: {
+            state: 'disabled' | 'not-measured' | 'processing' | 'partial' | 'complete' | 'failed' | 'canceled' | 'unsupported';
+            reason: string | null;
+            provisional: boolean;
+            coverage: {
+                selected: number;
+                eligibleAssessments: number;
+                unadmittedAssessments: number;
+                judged: number;
+                distinctSourceAnswers: number;
+                eligibleAnswers?: number;
+                ratedAnswers?: number;
+                ratedAnswerRate?: number | null;
+                /**
+                 * Distinct admitted answers where every assessed subject in the selected scope is absent. Expected for non-brand queries; not missing classification. Null while disabled.
+                 */
+                subjectNotMentioned?: number | null;
+                counts: {
+                    favorable: number;
+                    mixed: number;
+                    unfavorable: number;
+                    factual: number;
+                    'subject-not-mentioned': number;
+                    'wrong-subject': number;
+                    'ambiguous-subject': number;
+                    'ambiguous-judgment': number;
+                    'subject-not-applicable': number;
+                    'unsupported-language': number;
+                    'missing-source-text': number;
+                    'input-too-large': number;
+                    'invalid-conclusion-evidence': number;
+                    pending: number;
+                    running: number;
+                    'waiting-to-retry': number;
+                    failed: number;
+                    canceled: number;
+                };
+                expectedProviderSlots: number;
+                completedProviderSlots: number;
+            };
+            score: {
+                favorableRate: number | null;
+                mixedRate: number | null;
+                unfavorableRate: number | null;
+                favorableDisplay: string;
+                mixedDisplay: string;
+                unfavorableDisplay: string;
+                interval: {
+                    low: number;
+                    high: number;
+                } | null;
+                method: 'wilson-independent-v1';
+                limitation: string;
+            };
+            queryClass: 'all';
+            pooled?: true;
+            runIds: Array<string>;
+        };
+        /**
+         * Deprecated compatibility field. Pooled branded and non-brand assessments; never use as the sentiment headline.
+         */
+        overall?: {
+            state: 'disabled' | 'not-measured' | 'processing' | 'partial' | 'complete' | 'failed' | 'canceled' | 'unsupported';
+            reason: string | null;
+            provisional: boolean;
+            coverage: {
+                selected: number;
+                eligibleAssessments: number;
+                unadmittedAssessments: number;
+                judged: number;
+                distinctSourceAnswers: number;
+                eligibleAnswers?: number;
+                ratedAnswers?: number;
+                ratedAnswerRate?: number | null;
+                /**
+                 * Distinct admitted answers where every assessed subject in the selected scope is absent. Expected for non-brand queries; not missing classification. Null while disabled.
+                 */
+                subjectNotMentioned?: number | null;
+                counts: {
+                    favorable: number;
+                    mixed: number;
+                    unfavorable: number;
+                    factual: number;
+                    'subject-not-mentioned': number;
+                    'wrong-subject': number;
+                    'ambiguous-subject': number;
+                    'ambiguous-judgment': number;
+                    'subject-not-applicable': number;
+                    'unsupported-language': number;
+                    'missing-source-text': number;
+                    'input-too-large': number;
+                    'invalid-conclusion-evidence': number;
+                    pending: number;
+                    running: number;
+                    'waiting-to-retry': number;
+                    failed: number;
+                    canceled: number;
+                };
+                expectedProviderSlots: number;
+                completedProviderSlots: number;
+            };
+            score: {
+                favorableRate: number | null;
+                mixedRate: number | null;
+                unfavorableRate: number | null;
+                favorableDisplay: string;
+                mixedDisplay: string;
+                unfavorableDisplay: string;
+                interval: {
+                    low: number;
+                    high: number;
+                } | null;
+                method: 'wilson-independent-v1';
+                limitation: string;
+            };
+            queryClass: 'all';
+            pooled?: true;
+            runIds: Array<string>;
+        };
+    };
+    whatChanged: {
+        mode: 'simple' | 'advanced';
+        latestCheck: {
+            runIds: Array<string>;
+            createdAt: string;
+        } | null;
+        comparison: {
+            state: 'available';
+            previousRunIds: Array<string>;
+        } | {
+            state: 'unavailable';
+            reason: 'not-measured' | 'no-previous-check' | 'definition-changed' | 'model-changed' | 'partial-run' | 'legacy-plan' | 'unreadable';
+        };
+        lostMentions: {
+            queryCount: number;
+            queries: Array<{
+                queryId: string | null;
+                query: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                providers: Array<string>;
+                locations: Array<string | null>;
+                properties: Array<{
+                    key: string;
+                    label: string;
+                }>;
+                markets: Array<{
+                    key: string;
+                    label: string;
+                }>;
+            }>;
+            truncated: boolean;
+        };
+        lostCitations: {
+            queryCount: number;
+            queries: Array<{
+                queryId: string | null;
+                query: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                providers: Array<string>;
+                locations: Array<string | null>;
+                properties: Array<{
+                    key: string;
+                    label: string;
+                }>;
+                markets: Array<{
+                    key: string;
+                    label: string;
+                }>;
+            }>;
+            truncated: boolean;
+        };
+        gainedMentions?: {
+            queryCount: number;
+            queries: Array<{
+                queryId: string | null;
+                query: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                providers: Array<string>;
+                locations: Array<string | null>;
+                properties: Array<{
+                    key: string;
+                    label: string;
+                }>;
+                markets: Array<{
+                    key: string;
+                    label: string;
+                }>;
+            }>;
+            truncated: boolean;
+        };
+        gainedCitations?: {
+            queryCount: number;
+            queries: Array<{
+                queryId: string | null;
+                query: string;
+                queryClass: 'branded' | 'non-brand' | null;
+                providers: Array<string>;
+                locations: Array<string | null>;
+                properties: Array<{
+                    key: string;
+                    label: string;
+                }>;
+                markets: Array<{
+                    key: string;
+                    label: string;
+                }>;
+            }>;
+            truncated: boolean;
+        };
+        activeRuns: {
+            count: number;
+            runIds: Array<string>;
+        };
+        items: Array<{
+            id: string;
+            tone: 'positive' | 'caution' | 'negative' | 'neutral';
+            title: string;
+            detail: string;
+            actionLabel: string;
+            href: string;
+        }>;
+    };
+    competitorPressure: {
+        label: string;
+        value: string;
+        delta: string;
+        tone: 'positive' | 'caution' | 'negative' | 'neutral';
+        description: string;
+        tooltip?: string;
+        trend: Array<number>;
+        progress?: number;
+        providerCoverage?: string;
+    };
+    competitorCount: number;
+    providerCoverage?: string;
+    visibilitySummary: {
+        label: string;
+        value: string;
+        tone: 'positive' | 'caution' | 'negative' | 'neutral';
+    };
+    queryCounts: {
+        totalQueries: number;
+        citedQueries: number;
+        citationNotMeasuredQueries: number;
+    };
+};
+
 export type ProjectSetupDto = {
     project: {
         name: string;
@@ -44972,6 +45512,49 @@ export type GetApiV1ProjectOverviewsResponses = {
 };
 
 export type GetApiV1ProjectOverviewsResponse = GetApiV1ProjectOverviewsResponses[keyof GetApiV1ProjectOverviewsResponses];
+
+export type GetApiV1ProjectsByNameOverviewSummaryData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * Location label to include.
+         */
+        location?: string;
+        /**
+         * Include runs at or after this ISO timestamp.
+         */
+        since?: string;
+    };
+    url: '/api/v1/projects/{name}/overview-summary';
+};
+
+export type GetApiV1ProjectsByNameOverviewSummaryErrors = {
+    /**
+     * Invalid time filter.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameOverviewSummaryError = GetApiV1ProjectsByNameOverviewSummaryErrors[keyof GetApiV1ProjectsByNameOverviewSummaryErrors];
+
+export type GetApiV1ProjectsByNameOverviewSummaryResponses = {
+    /**
+     * Overview summary returned.
+     */
+    200: ProjectOverviewSummaryDto;
+};
+
+export type GetApiV1ProjectsByNameOverviewSummaryResponse = GetApiV1ProjectsByNameOverviewSummaryResponses[keyof GetApiV1ProjectsByNameOverviewSummaryResponses];
 
 export type GetApiV1ProjectsByNameOverviewData = {
     body?: never;

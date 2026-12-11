@@ -523,6 +523,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/source-owners': 'included',
   'DELETE /api/v1/projects/{name}/source-owners': 'included',
   'GET /api/v1/projects/{name}/overview': 'included',
+  'GET /api/v1/projects/{name}/overview-summary': 'included',
   'GET /api/v1/projects/{name}/search': 'included',
   'GET /api/v1/doctor': 'included',
   'GET /api/v1/projects/{name}/doctor': 'included',

@@ -3,6 +3,7 @@ import { useQuery, useQueries, useQueryClient, type QueryClient } from '@tanstac
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import {
   fetchProjectOverview,
+  fetchProjectOverviewSummary,
   heyClient,
   isEmbed,
 } from '../api.js'
@@ -19,6 +20,8 @@ import { PROJECTS_REFRESH_IDLE_MS, PROJECTS_REFRESH_MS, RUNS_STALE_MS, STATIC_VI
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
 
+type CachedOverview = Pick<ProjectData, 'project' | 'overview' | 'overviewSummary'>
+
 /**
  * Portfolio pages load one summary per project. The application shell opts
  * out with `includeOverviews: false` and builds navigation from project/run
@@ -27,17 +30,16 @@ import { useInitialDashboard } from '../contexts/dashboard-context.js'
  *
  * Overview attention items come from the server summary; this hook does not
  * fetch answer bodies or derive evidence-based alerts in the browser.
- */
-/**
+ *
  * The project's most recently loaded overview, under whichever key it was
  * read. `useQueries` gives a changed key a new observer with nothing of its
  * own to keep, so `keepPreviousData` would show nothing; the cache still
  * holds the earlier key's overview.
  */
-function lastLoadedOverview(queryClient: QueryClient, projectId: string): ProjectData | undefined {
-  let latest: { updatedAt: number; data: ProjectData } | undefined
-  for (const query of queryClient.getQueryCache().findAll({ queryKey: ['project-overview-slim', projectId] })) {
-    const data = query.state.data as ProjectData | undefined
+function lastLoadedOverview(queryClient: QueryClient, prefix: readonly string[]): CachedOverview | undefined {
+  let latest: { updatedAt: number; data: CachedOverview } | undefined
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: prefix })) {
+    const data = query.state.data as CachedOverview | undefined
     if (data !== undefined && (latest === undefined || query.state.dataUpdatedAt > latest.updatedAt)) {
       latest = { updatedAt: query.state.dataUpdatedAt, data }
     }
@@ -47,7 +49,10 @@ function lastLoadedOverview(queryClient: QueryClient, projectId: string): Projec
 
 interface DashboardOverviewOptions {
   includeSettings?: boolean
-  /** Keep project/run metadata available without starting per-project `/overview` reads. */
+  includeActivity?: boolean
+  /** The legacy wizard uses saved competitor details to resume a draft. */
+  setup?: { projectName?: string }
+  /** Keep project/run metadata available without starting per-project summary reads. */
   includeOverviews?: boolean
   /** Setup owns project creation and invalidates this query explicitly. */
   pauseProjectPolling?: boolean
@@ -56,12 +61,13 @@ interface DashboardOverviewOptions {
 export function useDashboardOverview(initialDashboard?: DashboardVm | null, options: DashboardOverviewOptions = {}) {
   const contextDashboard = useInitialDashboard()
   const effectiveInitial = initialDashboard ?? contextDashboard?.dashboard ?? null
-  const includeSettings = options.includeSettings ?? true
+  const includeSettings = (options.includeSettings ?? true) && !isEmbed()
   const includeOverviews = options.includeOverviews ?? true
   const pauseProjectPolling = options.pauseProjectPolling ?? false
   const { isAdmin } = useAccount()
   const queryClient = useQueryClient()
-  const loadActivity = !effectiveInitial && includeOverviews && !isEmbed()
+  const setup = options.setup
+  const loadActivity = !effectiveInitial && includeOverviews && !setup && options.includeActivity !== false && !isEmbed()
 
   // Scope to answer-visibility so integration syncs don't fill the 500-row
   // server cap and starve the dashboard of sweep runs (see PR #590).
@@ -129,88 +135,75 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
 
   // Optional summaries are shared with portfolio-page consumers. Disabled
   // shell observers can use their cached results without starting requests.
+  const requested = (name: string) => includeOverviews && (!setup?.projectName || setup.projectName === name)
   const projectOverviewQueries = useQueries({
     queries: projects.map((project) => {
       const projectRuns = runsByProject.get(project.id) ?? []
-      // Use the latest run id as a cache-bust key so the overview refetches
-      // after a sweep completes. Mirrors the pattern in `useDashboard`.
+      // Locations in the same sweep can finish independently. A second
+      // completed sibling changes the evidence even if the first id stays put.
       const completedRuns = projectRuns
         .filter(r =>
           (r.status === RunStatuses.completed || r.status === RunStatuses.partial)
           && r.kind === RunKinds['answer-visibility']
           && r.trigger !== RunTriggers.probe)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      const cacheBustKey = completedRuns.length > 0 ? completedRuns[0]!.id : 'no-run'
+      const latestAt = completedRuns[0]?.createdAt
+      const cacheBustKey = completedRuns.filter(run => run.createdAt === latestAt).map(run => run.id).sort().join(',') || 'no-run'
+      const prefix = setup ? ['setup', 'overview', project.name, project.id] : ['project-overview-slim', project.id]
 
       // Starting, queuing or failing a run never refetches the overview:
       // "What changed" takes runs in progress from this polled run list.
       return {
-        queryKey: ['project-overview-slim', project.id, cacheBustKey] as const,
-        queryFn: async (): Promise<ProjectData> => {
-          const overview = await fetchProjectOverview(project.name).catch(() => null)
-          return {
-            project,
-            runs: projectRuns,
-            queries: [],
-            competitors: [],
-            timeline: [],
-            latestRunDetails: [],
-            previousRunDetails: [],
-            gscCoverage: null,
-            bingCoverage: null,
-            dbInsights: null,
-            overview,
+        queryKey: [...prefix, cacheBustKey] as const,
+        queryFn: async (): Promise<CachedOverview> => {
+          if (setup) {
+            const overview = await fetchProjectOverview(project.name).catch(() => null)
+            return { project, overview: overview?.project?.id === project.id ? overview : null }
           }
+          const summary = await fetchProjectOverviewSummary(project.name).catch(() => null)
+          return { project, overviewSummary: summary?.project?.id === project.id ? summary : null }
         },
-        enabled: !effectiveInitial && includeOverviews && projectsQuery.isSuccess && runsQuery.isSuccess,
+        enabled: !effectiveInitial && requested(project.name) && projectsQuery.isSuccess && runsQuery.isSuccess,
         staleTime: STATIC_VISIBILITY_STALE_MS,
         // A completed sweep changes the key. Keep the project's last overview
         // on screen until the new one lands, rather than blanking the page to
         // its skeleton.
-        placeholderData: () => lastLoadedOverview(queryClient, project.id),
+        placeholderData: () => lastLoadedOverview(queryClient, prefix),
       }
     }),
   })
 
-  const allProjectOverviewsLoaded = !includeOverviews || projectOverviewQueries.every(q => q.isSuccess)
+  const pendingProjectIds = new Set(projects
+    .filter((project, index) => !effectiveInitial && requested(project.name) && projectOverviewQueries[index]?.isPending)
+    .map(project => project.id))
+  // Setup chooses its initial project and draft from saved evidence. Portfolio
+  // rows can be opened immediately and fill in independently.
+  const setupFailed = !!setup && !setup.projectName && !effectiveInitial
+    && projectOverviewQueries.some(query => query.isError || (query.isSuccess && !query.isFetching && !query.data.overview))
+  const waitingForSetup = !!setup && (setupFailed || pendingProjectIds.size > 0
+    || projectOverviewQueries.some(query => query.isEnabled && (query.isPlaceholderData || query.isFetching)))
 
   const dashboard = useMemo(() => {
     if (effectiveInitial) return effectiveInitial
     if (!projectsQuery.data || !runsQuery.data) return null
-    if (projects.length > 0 && !allProjectOverviewsLoaded) return null
+    if (waitingForSetup) return null
     const projectsById = new Map(projects.map(project => [project.id, project]))
 
-    const projectDataList: ProjectData[] = includeOverviews
-      ? projectOverviewQueries
-        .map((q) => {
-          if (!q.data) return null
-          const project = projectsById.get(q.data.project.id)
-          if (!project) return null
-          // Cached summaries outlive metadata edits and newly-started sweeps.
-          // Use the current lists for project fields and run badges.
-          return {
-            ...q.data,
-            project,
-            runs: runsByProject.get(project.id) ?? [],
-          }
-        })
-        .filter((d): d is ProjectData => d != null)
-      : projects.map((project, index) => {
-        const cached = projectOverviewQueries[index]?.data
-        return {
-          project,
-          runs: runsByProject.get(project.id) ?? [],
-          queries: [],
-          competitors: [],
-          timeline: [],
-          latestRunDetails: [],
-          previousRunDetails: [],
-          gscCoverage: null,
-          bingCoverage: null,
-          dbInsights: null,
-          overview: cached?.overview ?? null,
-        }
-      })
+    // Always use current metadata for links and the polled run list for badges.
+    const projectDataList: ProjectData[] = projects.map((project, index) => {
+      const cached = projectOverviewQueries[index]?.data
+      return {
+        project,
+        runs: runsByProject.get(project.id) ?? [],
+        queries: [],
+        competitors: [],
+        timeline: [],
+        latestRunDetails: [],
+        previousRunDetails: [],
+        overview: cached?.overview,
+        overviewSummary: cached?.overviewSummary,
+      }
+    })
 
     const built = buildDashboard(projectDataList, settingsQuery.data ?? null)
     if (loadActivity) {
@@ -220,7 +213,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
       built.portfolioOverview.activitySince = activityQuery.data?.since
     }
     return built
-  }, [effectiveInitial, projectsQuery.data, runsQuery.data, settingsQuery.data, includeOverviews, allProjectOverviewsLoaded, projectOverviewQueries, projects, runsByProject, loadActivity, activityQuery.data])
+  }, [effectiveInitial, projectsQuery.data, runsQuery.data, settingsQuery.data, waitingForSetup, projectOverviewQueries, projects, runsByProject, loadActivity, activityQuery.data])
 
   const isError = !effectiveInitial && (projectsQuery.isError || runsQuery.isError)
   const isLoading = !effectiveInitial && !dashboard && !isError
@@ -230,7 +223,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
       projectsQuery.refetch(),
       runsQuery.refetch(),
       ...(loadActivity ? [activityQuery.refetch()] : []),
-      ...(includeOverviews ? projectOverviewQueries.map(query => query.refetch()) : []),
+      ...projectOverviewQueries.filter(query => query.isEnabled).map(query => query.refetch()),
     ]
     if (includeSettings && isAdmin) {
       queries.push(settingsQuery.refetch())
@@ -239,7 +232,6 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   }, [
     includeSettings,
     isAdmin,
-    includeOverviews,
     loadActivity,
     activityQuery.refetch,
     projectOverviewQueries,
@@ -252,6 +244,9 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     dashboard,
     isLoading,
     isError,
+    pendingProjectIds,
+    setupFailed,
+    settingsError: settingsQuery.isError,
     activityLoading: loadActivity && activityQuery.isPending,
     activityError: loadActivity && activityQuery.isError,
     refetch,

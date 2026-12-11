@@ -1940,13 +1940,15 @@ const rawCanonryMcpTools = [
     description: 'One-call project summary with latest run, health, insights and movement. whatChanged is the dashboard\'s "What changed": queries that lost a mention, lost a citation, gained a mention or gained a citation in the latest check (lostMentions, lostCitations, gainedMentions, gainedCitations; each query once per direction, mentions and citations counted apart, with engines, locations and Advanced Properties; a query can lose on one engine and gain on another), runs in progress, and the rows the dashboard lists, red for losses, positive for gains, toned by the larger count when both; comparison says when nothing could be compared. Servers before 7.123.0 send no gained fields. mentionCoverage preserves independent branded, non-brand and unknown answer populations with frozen Simple or Advanced selection; default headlines use non-brand. queryClassScope names legacy pooled fields, including scores.mention: never use those as class-specific coverage or as a fallback. Sentiment headline is sentiment.branded; non-brand exceptions remain separate. Read canonry_visibility_report for Property, group and market detail, canonry_run_preview for the next full manual sweep workload and admission, and canonry_run_completeness or canonry_measurement_data_quality for saved-run completeness. Run status and health are not a completeness check; canonry_doctor checks configuration and integrations, not sweeps. When the system prompt has no Project shape line, call canonry_measurement_plan_get before inferring the absence of an Advanced plan or Properties. Cited figures leave out answers whose engine returns no sources: `citationNotMeasured` / `queryCounts.citationNotMeasuredQueries` count them, and a cited rate with none measured is null, never 0. Filterable by location and time window.',
     access: 'read',
     tier: 'core',
-    inputSchema: projectInputSchema.extend(overviewFiltersSchema.shape),
-    annotations: readAnnotations(),
-    openApiOperations: ['GET /api/v1/projects/{name}/overview'],
-    handler: (client, input) => client.getProjectOverview(input.project, {
-      location: input.location,
-      since: input.since,
+    inputSchema: projectInputSchema.extend({
+      ...overviewFiltersSchema.shape,
+      summary: z.boolean().optional().describe('Return only the compact dashboard fields: coverage, sentiment, competitor pressure and What changed. Omit for the full project overview.'),
     }),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/overview', 'GET /api/v1/projects/{name}/overview-summary'],
+    handler: (client, input) => input.summary
+      ? client.getProjectOverviewSummary(input.project, { location: input.location, since: input.since })
+      : client.getProjectOverview(input.project, { location: input.location, since: input.since }),
   }),
   defineTool({
     name: 'canonry_organic_evidence',

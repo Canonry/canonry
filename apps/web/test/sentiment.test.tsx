@@ -526,7 +526,7 @@ describe('sentiment presentation', () => {
       // The engine that answered is named, and its answer renders as formatted text, not raw Markdown.
       expect(dialog.textContent).toContain('Answered by OpenAI (source-model)')
       const answer = [...dialog.querySelectorAll('details')].find(node => node.querySelector('summary')?.textContent === 'Original answer from OpenAI')!
-      expect(answer.querySelector('h4')?.textContent).toBe('North Hall reviews')
+      await waitFor(() => expect(answer.querySelector('h4')?.textContent).toBe('North Hall reviews'))
       expect(answer.querySelector('strong')?.textContent).toBe('excellent')
       expect(answer.textContent).not.toMatch(/##|\*\*/)
       expect(dialog.textContent).toContain('No complaint was identified.')

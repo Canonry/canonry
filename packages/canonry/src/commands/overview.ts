@@ -7,6 +7,7 @@ import {
   type OverviewWhatChangedQueryDto,
   type OverviewWhatChangedSignalDto,
   type ProjectOverviewDto,
+  type ProjectOverviewSummaryDto,
   type ProjectOverviewWhatChangedDto,
   type RunsAttentionDto,
   type ScoreSummaryDto,
@@ -26,10 +27,17 @@ export interface ShowOverviewOpts {
   format?: string
   location?: string
   since?: string
+  summary?: boolean
 }
 
 export async function showOverview(project: string, opts: ShowOverviewOpts): Promise<void> {
   const client = createApiClient()
+  if (opts.summary) {
+    const summary = await client.getProjectOverviewSummary(project, { location: opts.location, since: opts.since })
+    if (isMachineFormat(opts.format)) printJson(summary)
+    else renderSummary(summary)
+    return
+  }
   const overview = await client.getProjectOverview(project, {
     location: opts.location,
     since: opts.since,
@@ -220,6 +228,37 @@ function mentionCoverageText(value: VisibilityReportRate | undefined): string {
   return `${formatPercent(value.rate, RatioUnits.fraction)} (${value.numerator}/${value.denominator} answers)`
 }
 
+function printMentionCoverage(coverage: ProjectOverviewDto['mentionCoverage']): void {
+  const nonBrand = coverage?.populations.find(population => population.queryClass === 'non-brand')
+  console.log(`  Mention · non-brand queries: ${mentionCoverageText(nonBrand?.mentionCoverage)}`)
+  for (const population of coverage?.populations ?? []) {
+    if (population.queryClass === 'non-brand' || population.queryCount === 0) continue
+    console.log(`  Mention · ${population.queryClass === 'unknown' ? 'unclassified' : population.queryClass} queries: ${mentionCoverageText(population.mentionCoverage)}`)
+  }
+  if (coverage?.selection.measurement.state === 'partial') console.log('    Incomplete sweep; missing answers are not negative results.')
+}
+
+function printBrandedSentiment(sentiment: ProjectOverviewDto['sentiment']): void {
+  const branded = sentiment?.branded
+  if (sentiment?.configured && branded && branded.coverage.judged > 0 && branded.score.favorableRate !== null) {
+    console.log(`\n  Sentiment: ${branded.score.favorableDisplay} favorable · branded queries`)
+    console.log(`    ${branded.coverage.counts.favorable} favorable / ${branded.coverage.judged} judged${branded.provisional ? ' · provisional' : ''}`)
+  }
+}
+
+function renderSummary(overview: ProjectOverviewSummaryDto): void {
+  const { project } = overview
+  console.log(`Overview: ${project.displayName ?? project.name} (${project.name})`)
+  console.log(`  Domain:   ${project.canonicalDomain}`)
+  printMentionCoverage(overview.mentionCoverage)
+  console.log(`  Cited · all queries: ${overview.visibilitySummary.value}`)
+  printScore('Competitor press.', overview.competitorPressure)
+  console.log(`  Competitors: ${overview.competitorCount}`)
+  if (overview.providerCoverage) console.log(`  Provider coverage: ${overview.providerCoverage}`)
+  printBrandedSentiment(overview.sentiment)
+  printWhatChanged(overview.whatChanged)
+}
+
 function renderHuman(overview: ProjectOverviewDto): void {
   const {
     project: meta,
@@ -258,14 +297,7 @@ function renderHuman(overview: ProjectOverviewDto): void {
   if (overview.whatChanged) printWhatChanged(overview.whatChanged)
 
   console.log('\nScores:')
-  const coverage = overview.mentionCoverage
-  const nonBrand = coverage?.populations.find(population => population.queryClass === 'non-brand')
-  console.log(`  Mention · non-brand queries: ${mentionCoverageText(nonBrand?.mentionCoverage)}`)
-  for (const population of coverage?.populations ?? []) {
-    if (population.queryClass === 'non-brand' || population.queryCount === 0) continue
-    console.log(`  Mention · ${population.queryClass === 'unknown' ? 'unclassified' : population.queryClass} queries: ${mentionCoverageText(population.mentionCoverage)}`)
-  }
-  if (coverage?.selection.measurement.state === 'partial') console.log('    Incomplete sweep; missing answers are not negative results.')
+  printMentionCoverage(overview.mentionCoverage)
   printScore('Cited · all queries', scores.visibility)
   printScore('Mention share    ', scores.mentionShare)
   printMentionShareBreakdown(scores.mentionShare)
@@ -277,11 +309,7 @@ function renderHuman(overview: ProjectOverviewDto): void {
 
   // Sentiment is a branded figure, as on the dashboard: non-brand answers name the
   // brand almost only to recommend it. JSON keeps branded, nonBrand and overall.
-  const brandedSentiment = overview.sentiment?.branded
-  if (overview.sentiment?.configured && brandedSentiment && brandedSentiment.coverage.judged > 0 && brandedSentiment.score.favorableRate !== null) {
-    console.log(`\n  Sentiment: ${brandedSentiment.score.favorableDisplay} favorable · branded queries`)
-    console.log(`    ${brandedSentiment.coverage.counts.favorable} favorable / ${brandedSentiment.coverage.judged} judged${brandedSentiment.provisional ? ' · provisional' : ''}`)
-  }
+  printBrandedSentiment(overview.sentiment)
 
   // Cited is out of the queries with an answer whose sources were checked;
   // an engine that returns no sources is not measured, never a miss.

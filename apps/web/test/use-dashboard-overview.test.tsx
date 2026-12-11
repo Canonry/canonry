@@ -55,7 +55,7 @@ describe('useDashboardOverview', () => {
     let overviewReads = 0
     const restoreFetch = mockFetch((path) => {
       const url = new URL(path, 'http://localhost')
-      if (url.pathname === '/api/v1/projects/alpha/overview') {
+      if (url.pathname === '/api/v1/projects/alpha/overview-summary') {
         overviewReads += 1
         return jsonResponse(null)
       }
@@ -107,7 +107,7 @@ describe('useDashboardOverview', () => {
     }
     const restoreFetch = mockFetch((path) => {
       const url = new URL(path, 'http://localhost')
-      if (/\/projects\/[^/]+\/overview$/.test(url.pathname)) return jsonResponse(null)
+      if (/\/projects\/[^/]+\/overview-summary$/.test(url.pathname)) return jsonResponse(null)
       if (url.pathname === '/api/v1/projects') return jsonResponse([metadataProject, beta])
       if (url.pathname === '/api/v1/runs/attention') return jsonResponse(activity)
       if (url.pathname === '/api/v1/runs' && url.searchParams.get('kind') === RunKinds['answer-visibility']) return jsonResponse(sweeps)
@@ -144,7 +144,7 @@ describe('useDashboardOverview', () => {
     const project = { id: metadataProject.id, name: metadataProject.name, displayName: metadataProject.displayName }
     const restoreFetch = mockFetch((path) => {
       const url = new URL(path, 'http://localhost')
-      if (/\/projects\/[^/]+\/overview$/.test(url.pathname)) return jsonResponse(null)
+      if (/\/projects\/[^/]+\/overview-summary$/.test(url.pathname)) return jsonResponse(null)
       if (url.pathname === '/api/v1/projects') return jsonResponse([metadataProject])
       if (url.pathname === '/api/v1/runs/attention') {
         if (failActivity) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Activity unavailable' } }, 500)
@@ -182,7 +182,7 @@ describe('useDashboardOverview', () => {
     let activityReads = 0
     const restoreFetch = mockFetch((path) => {
       const url = new URL(path, 'http://localhost')
-      if (/\/projects\/[^/]+\/overview$/.test(url.pathname)) return jsonResponse(null)
+      if (/\/projects\/[^/]+\/overview-summary$/.test(url.pathname)) return jsonResponse(null)
       if (url.pathname === '/api/v1/projects') return jsonResponse([metadataProject])
       if (url.pathname === '/api/v1/runs/attention') {
         activityReads += 1
@@ -249,6 +249,27 @@ describe('useDashboardOverview', () => {
     expect(projectReads).toBe(1)
   })
 
+  test('legacy setup never initializes a replacement competitor list from a missing or foreign overview', async () => {
+    let recovered = false
+    const restoreFetch = mockFetch(path => {
+      if (path === '/api/v1/projects') return jsonResponse([metadataProject])
+      if (path.startsWith('/api/v1/runs')) return jsonResponse([])
+      if (path === '/api/v1/projects/alpha/overview') return jsonResponse({
+        project: recovered ? metadataProject : { ...metadataProject, id: 'other-id' },
+        competitors: [{ id: 'rival', domain: 'saved-rival.example', aliases: ['Saved Rival'], citationCount: 0, totalQueries: 0 }],
+        scores: { mention: {}, competitorPressure: { value: 'None' } }, queryCounts: { totalQueries: 0, citedQueries: 0 }, topInsights: [], attentionItems: [],
+      })
+      return jsonResponse({ error: 'Unexpected read' }, 404)
+    })
+    onTestFinished(restoreFetch)
+    const { result } = renderHook(() => useDashboardOverview(null, { includeSettings: false, setup: {} }), { wrapper })
+    await waitFor(() => expect(result.current.setupFailed).toBe(true))
+    expect(result.current.dashboard).toBeNull()
+    recovered = true
+    await act(async () => { await result.current.refetch() })
+    await waitFor(() => expect(result.current.dashboard?.projects[0]?.competitors.map(row => row.domain)).toEqual(['saved-rival.example']))
+  })
+
   test('refreshes run history by project in the metadata dashboard without loading overviews', async () => {
     const beta = { ...metadataProject, id: 'beta-id', name: 'beta', displayName: 'Beta' }
     let sweeps: RunDto[] = []
@@ -267,7 +288,7 @@ describe('useDashboardOverview', () => {
     )
 
     await waitFor(() => expect(result.current.dashboard?.projects.map(project => project.project.name)).toEqual(['alpha', 'beta']))
-    expect(paths.some(path => /\/overview(?:\?|$)/.test(path))).toBe(false)
+    expect(paths.some(path => /\/overview(?:-summary)?(?:\?|$)/.test(path))).toBe(false)
     expect(paths.filter(path => path.startsWith('/api/v1/runs')).every(path =>
       new URL(path, 'http://localhost').searchParams.get('kind') === RunKinds['answer-visibility'])).toBe(true)
 
@@ -284,7 +305,7 @@ describe('useDashboardOverview', () => {
       ['alpha', ['alpha-west', 'alpha-east']],
       ['beta', ['beta-only']],
     ]))
-    expect(paths.some(path => /\/overview(?:\?|$)/.test(path))).toBe(false)
+    expect(paths.some(path => /\/overview(?:-summary)?(?:\?|$)/.test(path))).toBe(false)
     expect(paths.filter(path => path.startsWith('/api/v1/runs')).every(path =>
       new URL(path, 'http://localhost').searchParams.get('kind') === RunKinds['answer-visibility'])).toBe(true)
   })

@@ -23,6 +23,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
+import type { ObservedInstant } from '../../lib/format-helpers.js'
 
 // Re-export Recharts components that pages may need directly
 export {
@@ -159,18 +160,7 @@ export const CHART_TONE = {
  * localizing formatters, and the calendar formatters cannot shift it. There is
  * no longer any path from a synthetic boundary to a wrong day.
  */
-export type ObservedInstant = string & { readonly __observedInstant: unique symbol }
-
-/**
- * The ONLY constructor for an `ObservedInstant`. Call it exactly where a real
- * timestamp enters the UI — a sweep time the API observed. Never call it on a
- * bucket boundary or another derived key: that is the one remaining way to
- * reintroduce the bug, and it is now a deliberate, greppable act rather than
- * something a formatter does silently.
- */
-export function observedInstant(iso: string): ObservedInstant {
-  return iso as ObservedInstant
-}
+export { observedInstant, type ObservedInstant } from '../../lib/format-helpers.js'
 
 /** `2026-03-15` / `2026-03-15T…` → the calendar fields exactly as written. */
 function calendarParts(value: string): { year: number; month: number; day: number } | null {

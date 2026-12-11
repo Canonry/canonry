@@ -370,7 +370,7 @@ test.each([false, true])('deleting a project updates the live portfolio before n
     if (project) {
       const endpoint = projectPath?.[2]
       if (!endpoint) return jsonResponse(project)
-      if (endpoint === 'overview') return jsonResponse(null)
+      if (endpoint === 'overview' || endpoint === 'overview-summary') return jsonResponse(null)
       if (endpoint === 'measurement-plan') return jsonResponse({ active: null })
       if (endpoint === 'measurement-setup') return jsonResponse({
         state: 'simple', nextAction: 'start_setup', mode: 'simple', answerVisibilityProviderReady: true,

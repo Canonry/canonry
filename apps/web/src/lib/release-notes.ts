@@ -36,6 +36,13 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.149.0',
+    highlights: () => [{
+      title: 'Faster dashboard loading',
+      text: 'The overview loads project summaries with less processing, and smaller downloads speed up your first visit. Your reports and metrics stay the same.',
+    }],
+  },
+  {
     version: '7.148.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'Brand mentions by query and engine',

@@ -30,6 +30,7 @@ import {
   visibilityReportQuerySchema,
   visibilityReportResponseSchema,
   type MeasurementPlanV2,
+  type ProjectOverviewMentionCoverageDto,
   type SimpleMeasurementDefinition,
   type VisibilityReportPopulationClass,
   type VisibilityReportQuery,
@@ -1001,6 +1002,7 @@ function simpleReaderInput(
   project: { id: string; displayName: string; canonicalDomain: string },
   query: VisibilityReportQuery,
   includeHistory: boolean,
+  selectedEvidence: boolean,
 ): VisibilityReportReaderInput {
   // A pinned run reads exactly that run. Otherwise a location filter keeps the
   // runs that measured that location, and each sweep is read as one result.
@@ -1020,7 +1022,7 @@ function simpleReaderInput(
     definitions: ReturnType<typeof frozenSimpleDefinitions>,
     includeEvidence: boolean,
   ) => mergeSimpleSweep(sweep.map(run => ({ run, input: simpleRunInput(db, project, run, definitions.get(run.id), includeEvidence) })))
-  const candidates = materializedSweeps.map(sweep => readSweep(sweep, frozen, sweep === selectedSweep))
+  const candidates = materializedSweeps.map(sweep => readSweep(sweep, frozen, selectedEvidence && sweep === selectedSweep))
   if (pinned && !candidates.some(run => run.id === query.runId)) {
     throw validationError(`Measurement run "${query.runId}" is not an eligible simple result.`)
   }
@@ -1066,7 +1068,7 @@ export function readVisibilityReport(
   options: { includeHistory?: boolean } = {},
 ) {
   const includeHistory = options.includeHistory !== false
-  return readReport(db, project, rawQuery, { includeHistory, includeAdvancedPrevious: includeHistory }).report
+  return readReport(db, project, rawQuery, { includeHistory, overview: false }).report
 }
 
 /**
@@ -1080,7 +1082,8 @@ export type OverviewAdvancedSweeps =
   | { plan: 'v2'; current: VisibilityReportRunInput | null; previous: VisibilityReportPreviousRunInput | null }
 
 /**
- * The overview's coverage read, without history. On an Advanced project it
+ * The overview's coverage read, without detail-only competitor matching,
+ * evidence or history. On an Advanced project it
  * also returns the selected sweep and its predecessor, so What changed
  * compares the very run the coverage headline reads instead of rebuilding it.
  * `advanced` is null on a Simple project.
@@ -1089,8 +1092,21 @@ export function readOverviewVisibility(
   db: DatabaseClient,
   project: { id: string; displayName: string; canonicalDomain: string },
   rawQuery: Record<string, unknown>,
-): { report: VisibilityReportResponse; advanced: OverviewAdvancedSweeps | null } {
-  return readReport(db, project, rawQuery, { includeHistory: false, includeAdvancedPrevious: true })
+): { coverage: ProjectOverviewMentionCoverageDto; advanced: OverviewAdvancedSweeps | null } {
+  const { report, advanced } = readReport(db, project, rawQuery, { includeHistory: false, overview: true })
+  return {
+    advanced,
+    coverage: {
+      selection: report.selection,
+      populations: report.populations.map(({ queryClass, summary }) => ({
+        queryClass,
+        queryCount: summary.queryCount,
+        answerCount: summary.answerCount,
+        mentionCoverage: summary.mentionCoverage,
+        citationCoverage: summary.citationCoverage,
+      })),
+    },
+  }
 }
 
 /**
@@ -1118,7 +1134,7 @@ function readReport(
   db: DatabaseClient,
   project: { id: string; displayName: string; canonicalDomain: string },
   rawQuery: Record<string, unknown>,
-  options: { includeHistory: boolean; includeAdvancedPrevious: boolean },
+  options: { includeHistory: boolean; overview: boolean },
 ): { report: VisibilityReportResponse; advanced: OverviewAdvancedSweeps | null } {
   const query = parseQuery(rawQuery)
   const { includeHistory } = options
@@ -1130,12 +1146,12 @@ function readReport(
       if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) {
         return { report: unsupportedAdvancedResponse(query, active), advanced: { plan: 'legacy' } }
       }
-      const input = advancedReaderInput(db, project.id, active, query, includeHistory, options.includeAdvancedPrevious)
+      const input = advancedReaderInput(db, project.id, active, query, includeHistory, includeHistory || options.overview, !options.overview)
       const report = buildVisibilityReport(input)
       const current = input.runs.find(run => run.id === report.selection.run.id) ?? null
       return { report, advanced: { plan: 'v2', current, previous: input.previous ?? null } }
     }
-    const simple = simpleReaderInput(db, project, query, includeHistory)
+    const simple = simpleReaderInput(db, project, query, includeHistory, !options.overview)
     // Simple mode reads planless sweeps only. On a v2 project with no planless
     // sweep at all, the default read would answer "not measured", which reads
     // as an empty project rather than as the wrong mode. Refuse only that

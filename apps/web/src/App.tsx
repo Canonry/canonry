@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 
@@ -24,6 +24,7 @@ import { CitationStates, formatModelName, openRouterRouteModel, RunKinds, RunSta
 import { asyncHandler } from './lib/async-handler.js'
 import { ANSWER_CITATION_LABEL, formatErrorLog } from './lib/format-helpers.js'
 import { viewerRoleLabel,
+  aeroAllowedFor,
   getEmbedConfig,
   getPublicBase,
   dashboardShowsWhatsNewOnly,
@@ -71,8 +72,6 @@ import { StatusBadge } from './components/shared/StatusBadge.js'
 import { Drawer } from './components/layout/Drawer.js'
 import { TrackedProjects, type ProjectScroll } from './components/layout/TrackedProjects.js'
 import { FooterLinks } from './components/layout/FooterLinks.js'
-import { EvidenceDetailModal } from './components/layout/EvidenceDetailModal.js'
-import { AnswerMarkdown } from './components/shared/AnswerMarkdown.js'
 import { SourceLink } from './components/shared/SourceLink.js'
 import { resolveProjectNameFromPathname } from './lib/project-route.js'
 import { findEvidenceForModal, findRunById } from './mock-data.js'
@@ -86,13 +85,21 @@ import { Toaster } from './components/layout/Toaster.js'
 import { AvailableUpdateBadge, ReleaseNotesBadge } from './components/layout/ReleaseNotesBadge.js'
 import { DemoNotice } from './components/layout/DemoNotice.js'
 import { TaskCenter } from './components/layout/TaskCenter.js'
-import { AeroBarHost, aeroAllowedFor } from './components/shared/AeroBar.js'
 import { RUNS_STALE_MS } from './queries/query-client.js'
 import { invalidateQueriesForRunKind } from './queries/run-invalidations.js'
 import { formatTrackedRunKind } from './lib/run-labels.js'
 import { toRunListItem } from './build-dashboard.js'
 
-import { Outlet, Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { Outlet, Link, lazyRouteComponent, useLocation, useNavigate } from '@tanstack/react-router'
+
+const AeroBarHost = lazyRouteComponent(() => import('./components/shared/AeroBar.js'), 'AeroBarHost')
+const EvidenceDetailModal = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDetailModal')
+const AnswerMarkdown = lazyRouteComponent(() => import('./components/shared/AnswerMarkdown.js'), 'AnswerMarkdown')
+
+/** The server-rendered fixtures cannot wait for a suspended drawer or agent bar. */
+export function preloadShellDetails() {
+  return Promise.all([AeroBarHost.preload?.(), EvidenceDetailModal.preload?.(), AnswerMarkdown.preload?.()])
+}
 
 function terminalToneForRun(status: string): ToastTone {
   if (status === 'completed') return 'positive'
@@ -307,10 +314,7 @@ export function RootLayout() {
 
   // ── Context-based initial data (tests inject via DashboardProvider) ──
   const contextDashboard = useInitialDashboard()
-  // Read-only embed mode (#716). Resolved once (the injected config is fixed for
-  // the page lifetime). In embed mode the root shell is chromeless, so it should
-  // not fetch instance settings just to build nav/settings state it will not
-  // render. The server-side embed tab policy intentionally blocks /settings.
+  // Read-only embed mode (#716). The injected config is fixed for the page lifetime.
   const embed = useMemo(() => getEmbedConfig(), [])
   const resourceLinksVisible = useMemo(shouldShowDashboardResourceLinks, [])
   const feedbackPointersVisible = useMemo(shouldShowDashboardFeedback, [])
@@ -350,8 +354,8 @@ export function RootLayout() {
 
   // ── Data fetching via TanStack Query ──
   const { dashboard, isLoading, isError, refetch: refreshData } = useDashboard(undefined, {
-    includeSettings: !embed,
-    // The sidebar needs project identities; each page owns its analytics.
+    // The sidebar needs project identities. Pages own their settings and analytics.
+    includeSettings: false,
     includeOverviews: false,
     pauseProjectPolling: location.pathname === '/setup',
   })
@@ -617,6 +621,11 @@ export function RootLayout() {
   }
 
   const navigationVersion = whatsNewOnly ? undefined : documentBuild?.version ?? serviceStatus?.version
+  const loadingAnswer = evidenceId ? (
+    <Drawer open title="Loading answer" subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
+      <p role="status" className="text-copy-14 text-secondary">Loading answer…</p>
+    </Drawer>
+  ) : null
   const footer = (showVersion: boolean) => {
     const version = showVersion && navigationVersion !== 'unknown' ? navigationVersion : undefined
     if (!resourceLinksVisible && !version) return null
@@ -950,7 +959,11 @@ export function RootLayout() {
                     {snap.answerText && (
                       <details className="mt-1">
                         <summary className="text-label-12 text-muted cursor-pointer hover:text-secondary">Answer preview</summary>
-                        <div className="mt-2 text-copy-14 text-secondary"><AnswerMarkdown>{snap.answerText}</AnswerMarkdown></div>
+                        <div className="mt-2 text-copy-14 text-secondary">
+                          <Suspense fallback={<span role="status">Loading answer…</span>}>
+                            <AnswerMarkdown>{snap.answerText}</AnswerMarkdown>
+                          </Suspense>
+                        </div>
                       </details>
                     )}
                   </div>
@@ -992,25 +1005,22 @@ export function RootLayout() {
         </Drawer>
       ) : null}
 
-      {evidenceId && !selectedEvidenceContext ? (
-        <Drawer open title={evidenceLoading ? 'Loading answer' : 'Answer unavailable'} subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
-          {evidenceLoading ? (
-            <p role="status" className="text-copy-14 text-secondary">Loading answer…</p>
-          ) : (
-            <>
+      {evidenceId ? (
+        <Suspense fallback={loadingAnswer}>
+          {selectedEvidenceContext ? (
+            <EvidenceDetailModal evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
+          ) : evidenceLoading ? loadingAnswer : (
+            <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
               <p role="alert" className="text-copy-14 text-secondary">{evidenceError || evidenceProjectError ? 'Could not load this answer.' : 'This answer is not in the available query evidence.'}</p>
               <Button type="button" variant="outline" onClick={() => { void refetchEvidence() }}>Retry</Button>
-            </>
+            </Drawer>
           )}
-        </Drawer>
-      ) : null}
-      {selectedEvidenceContext ? (
-        <EvidenceDetailModal evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
+        </Suspense>
       ) : null}
 
       <RunNotificationObserver />
       <Toaster />
-      {agentBarVisible ? <AeroBarHost /> : null}
+      {agentBarVisible && currentProjectName ? <Suspense fallback={null}><AeroBarHost /></Suspense> : null}
     </div>
     </Dialog.Root>
   )

@@ -730,6 +730,7 @@ function isOverviewRead(url: string): boolean {
     'competitors',
     'timeline',
     'overview',
+    'overview-summary',
     'visibility-report',
     'analytics/metrics',
     // Stored historical competitor evidence. This path does not call a
