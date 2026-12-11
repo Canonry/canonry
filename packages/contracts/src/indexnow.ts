@@ -175,7 +175,7 @@ export const indexNowSubmitRequestSchema = z.strictObject({
   'IndexNow submission JSON cannot exceed 8 MiB. Split the URLs into smaller groups.')
 export type IndexNowSubmitRequest = z.infer<typeof indexNowSubmitRequestSchema>
 
-export const indexNowRejectedUrlReasonSchema = z.enum(['invalid-url', 'not-project-domain'])
+export const indexNowRejectedUrlReasonSchema = z.enum(['invalid-url', 'not-project-domain', 'outside-key-directory'])
 export type IndexNowRejectedUrlReason = z.infer<typeof indexNowRejectedUrlReasonSchema>
 export const IndexNowRejectedUrlReasons = indexNowRejectedUrlReasonSchema.enum
 

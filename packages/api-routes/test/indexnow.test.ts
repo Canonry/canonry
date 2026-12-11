@@ -252,6 +252,22 @@ describe('IndexNow submit', () => {
     expect(storedSubmissions()).toEqual([])
   })
 
+  it('keeps a custom key inside its directory in both preview and recorded batches', async () => {
+    const keyLocation = page('catalog/key.txt')
+    files.set('/catalog/key.txt', { status: 200, body: KEY })
+    await setKey('local', { key: KEY, keyLocation })
+    const allowed = page('catalog/sale/shoes?size=9')
+    const outside = [page('help/faq'), page('catalogue/shoes'), page('catalog/../help'), page('catalog/%2e%2e%2fhelp')]
+    const urls = [...outside, allowed]
+    for (const dryRun of [true, false]) {
+      const result = await submitted('local', { urls, dryRun })
+      expect(result.rejected.map(item => item.reason)).toEqual(outside.map(() => 'outside-key-directory'))
+      expect(result.hosts[0]!.urls).toEqual([allowed])
+    }
+    expect(indexNowRequests).toEqual([{ host: '127.0.0.1', key: KEY, keyLocation, urlList: [allowed] }])
+    expect(storedSubmissions()).toMatchObject([{ urls: [allowed] }])
+  })
+
   it('previews: checks the key file and refuses what it cannot send, then sends and records nothing', async () => {
     const result = await submitted('local', {
       dryRun: true,

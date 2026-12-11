@@ -410,6 +410,8 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
 
     // 2. Only the project's own pages: the key proves ownership of its hosts, nobody else's.
     const domains = effectiveDomains(project)
+    const custom = record.keyLocation ? new URL(record.keyLocation) : null
+    const directory = custom ? new URL('.', custom).pathname : '/'
     const byHost = new Map<string, { origin: string; urls: string[] }>()
     for (const url of candidates) {
       if (!hostMatchesAnyDomain(url, domains)) {
@@ -417,6 +419,13 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
         continue
       }
       const parsed = new URL(url)
+      // A custom file only proves ownership of its directory and descendants.
+      // URL resolves dot segments. Encoded separators can obscure another path.
+      if (custom?.hostname === parsed.hostname && directory !== '/'
+        && (!parsed.pathname.startsWith(directory) || /%(?:2f|5c|25)/i.test(parsed.pathname))) {
+        rejected.push({ url, reason: IndexNowRejectedUrlReasons['outside-key-directory'], message: 'Outside the custom key file directory. Use a key file at the site root to cover other paths.' })
+        continue
+      }
       const group = byHost.get(parsed.hostname)
       if (group) {
         group.urls.push(url)
