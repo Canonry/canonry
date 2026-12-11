@@ -10101,9 +10101,38 @@ export type GbpLiveReviews = {
         starRating: number | null;
         comment: string | null;
         reviewerName: string | null;
+        replyComment: string | null;
+        replyUpdateTime: string | null;
         createTime: string | null;
         updateTime: string;
     }>;
+};
+
+export type GbpReviewReplyRequest = {
+    accountName: string;
+    locationName: string;
+    reviewName: string;
+    expectedUpdateTime: string;
+    expectedStarRating: number;
+    expectedComment: string | null;
+    comment: string;
+    attemptId: string;
+};
+
+export type GbpReviewReplyReceipt = {
+    attemptId: string;
+    reviewName: string;
+    status: 'accepted';
+    comment: string;
+    updateTime: string;
+};
+
+export type GbpReviewReplyAttempt = {
+    attemptId: string;
+    reviewName: string;
+    commentDigest: string;
+    status: 'accepted' | 'rejected' | 'uncertain';
+    updateTime: string | null;
 };
 
 export type GbpLocalPostCreate = {
@@ -38247,6 +38276,95 @@ export type GetApiV1ProjectsByNameGbpReviewsLiveResponses = {
 };
 
 export type GetApiV1ProjectsByNameGbpReviewsLiveResponse = GetApiV1ProjectsByNameGbpReviewsLiveResponses[keyof GetApiV1ProjectsByNameGbpReviewsLiveResponses];
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query: {
+        /**
+         * Exact attempt UUID.
+         */
+        attemptId: string;
+        /**
+         * Exact Google review resource.
+         */
+        reviewName: string;
+        /**
+         * Lowercase SHA-256 hex digest of the exact UTF-8 reply.
+         */
+        commentDigest: string;
+    };
+    url: '/api/v1/projects/{name}/gbp/reviews/attempt';
+};
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptErrors = {
+    /**
+     * No matching reply attempt.
+     */
+    400: ErrorEnvelope;
+    /**
+     * GBP read not authorized.
+     */
+    403: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptError = GetApiV1ProjectsByNameGbpReviewsAttemptErrors[keyof GetApiV1ProjectsByNameGbpReviewsAttemptErrors];
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptResponses = {
+    /**
+     * Saved attempt status. Never resend an uncertain attempt.
+     */
+    200: GbpReviewReplyAttempt;
+};
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptResponse = GetApiV1ProjectsByNameGbpReviewsAttemptResponses[keyof GetApiV1ProjectsByNameGbpReviewsAttemptResponses];
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyData = {
+    body: GbpReviewReplyRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/gbp/reviews/reply';
+};
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyErrors = {
+    /**
+     * Invalid review, reply or attempt.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Review reply not authorized or target unavailable.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Review changed, already answered or already claimed.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Google preflight failed or reply could not be confirmed. Do not resubmit an uncertain reply.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyError = PostApiV1ProjectsByNameGbpReviewsReplyErrors[keyof PostApiV1ProjectsByNameGbpReviewsReplyErrors];
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyResponses = {
+    /**
+     * Google accepted the exact reply. Public visibility depends on moderation.
+     */
+    200: GbpReviewReplyReceipt;
+};
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyResponse = PostApiV1ProjectsByNameGbpReviewsReplyResponses[keyof PostApiV1ProjectsByNameGbpReviewsReplyResponses];
 
 export type GetApiV1ProjectsByNameGbpLocalPostAttemptData = {
     body?: never;

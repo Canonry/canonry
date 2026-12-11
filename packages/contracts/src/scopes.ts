@@ -1,4 +1,4 @@
-import { GBP_POSTS_WRITE_SCOPE } from './gbp-local-posts.js'
+import { GBP_POSTS_WRITE_SCOPE, GBP_REVIEWS_WRITE_SCOPE } from './gbp-local-posts.js'
 /**
  * API-key scope tokens and the read-only classifier.
  *
@@ -91,7 +91,7 @@ function grantsWrite(scope: string): boolean {
 /** Named mutation grants constrained to explicit routes; null means legacy broad access. */
 export function restrictedWriteScopes(scopes: readonly string[]): readonly string[] | null {
   const writes = scopes.filter(grantsWrite)
-  const restricted = new Set([GOOGLE_MARKETING_WRITE_SCOPE, ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE, WEBFLOW_PUBLISH_SCOPE])
+  const restricted = new Set([GOOGLE_MARKETING_WRITE_SCOPE, ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, GBP_REVIEWS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE, WEBFLOW_PUBLISH_SCOPE])
   return writes.length > 0 && writes.every(scope => restricted.has(scope)) ? writes : null
 }
 

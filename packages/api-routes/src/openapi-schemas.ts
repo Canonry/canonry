@@ -1,6 +1,6 @@
 import { mcpProfileDtoSchema } from '@canonry/canonry-contracts'
 import { chatGptModelListDtoSchema, chatGptModelSelectionRequestSchema, chatGptStatusDtoSchema, createUserInvitationRequestSchema, userInvitationDtoSchema, userInvitationListDtoSchema } from '@canonry/canonry-contracts'
-import { gbpLocalPostDtoSchema, gbpLocalPostListSchema, gbpLocalPostAttemptSchema, gbpLiveReviewsSchema, gbpLocalPostCreateSchema } from '@canonry/canonry-contracts'
+import { gbpLocalPostDtoSchema, gbpLocalPostListSchema, gbpLocalPostAttemptSchema, gbpLiveReviewsSchema, gbpReviewReplyRequestSchema, gbpReviewReplyReceiptSchema, gbpReviewReplyAttemptSchema, gbpLocalPostCreateSchema } from '@canonry/canonry-contracts'
 /**
  * Centralized OpenAPI schema registry for canonry's API responses.
  *
@@ -604,6 +604,9 @@ const SCHEMA_TABLE = {
   GbpLocalPostList: gbpLocalPostListSchema,
   GbpLocalPostAttempt: gbpLocalPostAttemptSchema,
   GbpLiveReviews: gbpLiveReviewsSchema,
+  GbpReviewReplyRequest: gbpReviewReplyRequestSchema,
+  GbpReviewReplyReceipt: gbpReviewReplyReceiptSchema,
+  GbpReviewReplyAttempt: gbpReviewReplyAttemptSchema,
   GbpLocalPostCreate: gbpLocalPostCreateSchema,
   GbpAccountListResponse: gbpAccountListResponseSchema,
   GbpDailyMetricListResponse: gbpDailyMetricListResponseSchema,

@@ -1715,6 +1715,13 @@ cnry gbp places <project> [--location locations/{n}]
                                                    # latest Places-API rendered-listing snapshot per location: the
                                                    # server-derived `amenities` the public listing advertises (#648 cross-reference).
                                                    # Needs a Places API key (places.apiKey / GOOGLE_PLACES_API_KEY)
+cnry gbp reviews live <project> --account accounts/{n} --location locations/{n}
+                                                   # live reviews and owner replies for one selected location
+cnry gbp reviews attempt <project> --attempt UUID --review <resource> --digest SHA256
+                                                   # check a saved attempt with gbp.read, without contacting Google
+cnry gbp reviews reply <project> --request <file> --format json
+                                                   # publish one approved reply with gbp.reviews.write
+                                                   # see google-business-profile.md for the request fields
 cnry gbp reviews <project> [--location locations/{n}] [--negative] [--limit N]
                                                    # stored reviews newest first, plus each location's Business Profile
                                                    # review access (ok / unavailable + reason / error) and latest rating.
