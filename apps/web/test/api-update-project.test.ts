@@ -103,3 +103,10 @@ test.each([
   expect(puts[0]).toMatchObject({ aliases: storedProject.aliases, displayName: storedProject.displayName })
   expect(updated.siteAuditMaxPages).toBe(budget)
 })
+
+test('unrelated PUTs omit stored owned URL prefixes', async () => {
+  const puts = captureProjectPuts({ ...storedProject, ownedUrlPrefixes: ['github.com/northstar/northstar'] })
+  await updateProject('demo', { aliases: ['Northstar'] })
+  expect(puts).toHaveLength(1)
+  expect(puts[0]).not.toHaveProperty('ownedUrlPrefixes')
+})

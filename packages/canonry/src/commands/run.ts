@@ -13,6 +13,7 @@ import {
   type ProviderBatchSummaryDto,
   type ProviderDispatchMode,
   type RunAdmissionDto,
+  type TriggerAllRunsRequest,
   type RunPreviewDto,
   type RunCompletenessDto,
   type RunDetailDto,
@@ -20,7 +21,7 @@ import {
   type RunErrorDto,
   type RunUsageSummaryRow,
 } from '@canonry/canonry-contracts'
-import { type CliExitCode, CliError, EXIT_SYSTEM_ERROR, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, systemError } from '../cli-error.js'
+import { type CliExitCode, CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, systemError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 import { SNAPSHOT_CELL_LEGEND, citationGlyph, mentionGlyph } from '../snapshot-cell.js'
 
@@ -193,6 +194,23 @@ function throwIfRunAllFailed(notStarted: NotStarted, waited: readonly WaitedRun[
     exitCode: mostSevereExitCode(notStarted.projects.map(p => p.exitCode)),
     details: { projectCount: notStarted.projectCount, notStarted: notStarted.projects },
   })
+}
+
+export async function showRunAdmission(project: string, selection: 'manual' | 'scheduled', format?: string): Promise<void> {
+  const admission = await getClient().runAdmission(project, selection)
+  if (isMachineFormat(format)) return printJson(admission)
+  for (const line of admissionScopeLines(admission, `${project} (${selection})`, true)) console.log(line)
+}
+
+export async function triggerRunBatch(request: TriggerAllRunsRequest, format?: string): Promise<void> {
+  const rows = await getClient().triggerAllRuns(request)
+  if (format === 'jsonl') emitJsonl(rows)
+  else if (isMachineFormat(format)) printJson(rows)
+  else for (const row of rows) console.log(`${row.projectName}  ${row.status}  ${'id' in row ? row.id : row.error}`)
+  const projects: NotStartedProject[] = rows.flatMap(row => 'id' in row ? [] : [{
+    project: row.projectName, code: row.errorCode ?? 'RUN_IN_PROGRESS', error: row.error, exitCode: EXIT_USER_ERROR,
+  }])
+  throwIfRunAllFailed({ projectCount: rows.length, projects }, null)
 }
 
 export async function triggerRun(project: string, opts?: { provider?: string; queries?: string[]; groups?: string[]; targets?: string[]; wait?: boolean; format?: string; location?: string; allLocations?: boolean; noLocation?: boolean; probe?: boolean; dispatchMode?: ProviderDispatchMode; force?: boolean }): Promise<void> {
@@ -560,35 +578,44 @@ export async function showRun(id: string, format?: string): Promise<void> {
   printRunDetail(run)
 }
 
+export async function showRunBrowserDiff(project: string, runId: string): Promise<void> {
+  printJson(await getClient().getBrowserDiff(project, runId))
+}
+
 export async function listRuns(
-  project: string,
-  opts?: { format?: string; limit?: number; kind?: string; excludeKind?: string; excludeKinds?: string[]; status?: string; since?: string; until?: string },
+  project: string | undefined,
+  opts: { format?: string; limit?: number; kind?: string; excludeKind?: string; excludeKinds?: string[]; status?: string; since?: string; until?: string; includeProbe?: boolean } = {},
 ): Promise<void> {
   const client = getClient()
-  const runs = await client.listRuns(project, opts?.limit, opts?.kind, opts?.status, opts?.excludeKind, opts?.excludeKinds, opts?.since, opts?.until)
+  const { format, until, includeProbe, ...filters } = opts
+  const runs = project === undefined
+    ? await client.listAllRuns({ ...filters, includeProbe })
+    : await client.listRuns(project, opts.limit, opts.kind, opts.status, opts.excludeKind, opts.excludeKinds, opts.since, until)
 
-  if (opts?.format === 'json') {
+  if (format === 'json') {
     printJson(runs)
     return
-  } else if (opts?.format === 'jsonl') {
+  } else if (format === 'jsonl') {
     // Prepend `project` (the line loses it when lifted out of the per-project
     // envelope); spread the run last so its own fields win. Probe runs stay in.
-    emitJsonl(runs.map(run => ({ project, ...run })))
+    emitJsonl(project === undefined ? runs : runs.map(run => ({ project, ...run })))
     return
   }
 
+  const scope = project === undefined ? 'all accessible projects' : `"${project}"`
   if (runs.length === 0) {
-    console.log(`No runs found for "${project}".`)
+    console.log(`No runs found for ${scope}.`)
     return
   }
 
-  console.log(`Runs for "${project}" (${runs.length}):\n`)
-  console.log('  ID                                    STATUS      KIND                TRIGGER    CREATED')
+  console.log(`Runs for ${scope} (${runs.length}):\n`)
+  const projectColumn = project === undefined ? '  PROJECT ID' : ''
+  console.log('  ID                                    STATUS      KIND                TRIGGER    CREATED' + projectColumn)
   console.log('  ────────────────────────────────────  ──────────  ──────────────────  ─────────  ───────────────────────')
 
   for (const run of runs) {
     console.log(
-      `  ${run.id}  ${run.status.padEnd(10)}  ${run.kind.padEnd(18)}  ${run.trigger.padEnd(9)}  ${run.createdAt}`,
+      `  ${run.id}  ${run.status.padEnd(10)}  ${run.kind.padEnd(18)}  ${run.trigger.padEnd(9)}  ${run.createdAt}${project === undefined ? `  ${run.projectId}` : ''}`,
     )
     if ((run.status === RunStatuses.failed || run.status === RunStatuses.partial) && run.error) {
       console.log(`    error: ${formatRunErrorOneLine(run.error)}`)
@@ -738,11 +765,30 @@ function missingSummary(completeness: RunCompletenessDto): string {
   return parts.length ? parts.join(', ') : 'none'
 }
 
+/** Stored answers per provider by the capture status of their cited pages. An older server sends none. */
+function printCapture(completeness: RunCompletenessDto): void {
+  const capture = completeness.capture as RunCompletenessDto['capture'] | undefined
+  if (!capture) return
+  if (capture.answers === 0) {
+    console.log('  Cited pages: no stored answers')
+    return
+  }
+  console.log(`  Cited pages captured, of ${capture.answers} stored answers:`)
+  for (const entry of capture.byProvider) {
+    const counts = [
+      [entry.complete, 'complete'], [entry.partial, 'partial'], [entry.failed, 'failed'],
+      [entry.unsupported, 'unsupported'], [entry.notRecorded, 'not recorded'],
+    ] as const
+    console.log(`    ${entry.provider}: ${counts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`).join(', ')}`)
+  }
+}
+
 function printCompleteness(completeness: RunCompletenessDto): void {
   console.log(`Run: ${completeness.runId}`)
   console.log(`  Status:   ${completeness.status}`)
   if (!completeness.planned) {
     console.log('  Not a measurement-plan run: there are no expected answers to count.')
+    printCapture(completeness)
     return
   }
   if (!completeness.readable) {
@@ -757,6 +803,7 @@ function printCompleteness(completeness: RunCompletenessDto): void {
   if (fill) {
     console.log(`  Last fill: ${fill.id} ${fill.status}, ${fill.filled}/${fill.expected} recorded${fill.error ? `. ${fill.error}` : ''}`)
   }
+  printCapture(completeness)
 }
 
 export async function showRunCompleteness(runId: string, format?: string): Promise<void> {

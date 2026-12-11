@@ -1,5 +1,6 @@
 import type {
   GscPerformanceDailyDto,
+  GscReportParams,
   GscQueryTotalsDto,
   GscSubmitSitemapsResponseDto,
   GscUrlInspectionDto,
@@ -8,8 +9,8 @@ import type {
 import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
-import { emitJsonl, printJson } from '../cli-output.js'
-import { formatPercent, shellQuote } from '@canonry/canonry-contracts'
+import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
+import { formatPercent, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -124,16 +125,18 @@ export async function googleConnect(project: string, opts: { type: string; publi
   }
 }
 
-export async function googleDisconnect(project: string, opts: { type: string; format?: string }): Promise<void> {
+export async function googleDisconnect(project: string, opts: { type: string; confirmShared?: string; format?: string }): Promise<void> {
   const client = getClient()
-  await client.googleDisconnect(project, opts.type)
+  await client.googleDisconnect(project, opts.type, opts.confirmShared)
 
   if (isMachineFormat(opts.format)) {
     printJson({ project, type: opts.type, disconnected: true })
     return
   }
 
-  console.log(`Disconnected Google ${opts.type.toUpperCase()} from project "${project}".`)
+  console.log(opts.confirmShared
+    ? 'Disconnected Google Business Profile and cleared locations, reviews and metrics for all approved projects.'
+    : `Disconnected Google ${opts.type.toUpperCase()} from project "${project}".`)
 }
 
 export async function googleStatus(project: string, format?: string): Promise<void> {
@@ -194,9 +197,47 @@ export async function googleProperties(project: string, format?: string): Promis
   console.log(`  ${'SITE URL'.padEnd(urlWidth)}  PERMISSION`)
   console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(12)}`)
   for (const site of sites) {
-    console.log(`  ${site.siteUrl.padEnd(urlWidth)}  ${site.permissionLevel}`)
+    const profile = site.platformProperty
+    const label = profile ? `  ${[gscPlatformLabel(profile.platform), profile.handle].filter(Boolean).join(' ')}` : ''
+    console.log(`  ${site.siteUrl.padEnd(urlWidth)}  ${site.permissionLevel}${label}`)
   }
-  console.log(`\nUse "canonry google set-property <project> <siteUrl>" to select a property.`)
+  console.log('\nUse "canonry google set-property <project> <siteUrl>" to select a website.')
+  if (sites.some(site => isGscPlatformProperty(site.siteUrl))) {
+    console.log('Use "canonry google report <project> --site-url <siteUrl> --start <date> --end <date>" for a platform.')
+  }
+}
+
+export async function googleReport(project: string, params: GscReportParams, format?: string): Promise<void> {
+  const data = await getClient().gscReport(project, params)
+  if (format === 'json') return printJson(data)
+  const { rows, ...report } = data
+  if (format === 'jsonl') return emitJsonlPage({ kind: 'gsc-report', project, ...report }, rows)
+
+  const scope = report.scope === GscReportScopes.generativeAi ? 'Generative AI' : 'Overall (includes generative AI)'
+  console.log(`${scope} · ${report.type} · ${report.siteUrl} · ${report.startDate} to ${report.endDate} (Pacific)`)
+  if (report.dashboard) {
+    const { totals, overall, clickShare, impressionShare } = report.dashboard
+    const summarize = (value: typeof totals) => value
+      ? `${value.clicks.toLocaleString()} clicks · ${value.impressions.toLocaleString()} impressions · ${formatPercent(value.ctr, 'fraction')} CTR`
+      : 'Unavailable'
+    const position = totals?.position == null ? '' : ` · ${totals.position.toFixed(1)} average position`
+    console.log(`Period total · ${summarize(totals)}${position}`)
+    if (report.scope === GscReportScopes.generativeAi) {
+      console.log(`Overall · ${summarize(overall)}`)
+      console.log(`AI share of overall · Clicks ${formatPercent(clickShare, 'fraction')} · Impressions ${formatPercent(impressionShare, 'fraction')}`)
+    }
+  }
+  if (rows.length === 0) {
+    console.log(`Google returned no rows at offset ${report.offset}.`)
+    return
+  }
+  const position = rows.some(row => row.position !== null)
+  console.log(`    CLICKS  IMPRESSIONS       CTR${position ? '  POSITION' : ''}  ${report.dimension.toUpperCase()}`)
+  for (const row of rows) {
+    const rank = position ? (row.position?.toFixed(1) ?? '—').padStart(10) : ''
+    console.log(`${row.clicks.toLocaleString().padStart(10)}${row.impressions.toLocaleString().padStart(13)}${formatPercent(row.ctr, 'fraction').padStart(10)}${rank}  ${row.key ?? 'Total'}`)
+  }
+  if (report.nextOffset !== null) console.log(`Next page: --offset ${report.nextOffset}`)
 }
 
 export async function googleSetProperty(project: string, propertyUrl: string, format?: string): Promise<void> {
@@ -546,21 +587,10 @@ export async function googlePerformance(project: string, opts: {
 }): Promise<void> {
   const client = getClient()
   const params: Record<string, string> = {}
-  // An explicit --start/--end window wins over the relative --days window.
-  // The CLI rejects both being passed, so this is a precedence rule for the
-  // programmatic callers, not a silent pick.
-  if (opts.startDate || opts.endDate) {
-    if (opts.startDate) params.startDate = opts.startDate
-    if (opts.endDate) params.endDate = opts.endDate
-  } else if (opts.days) {
-    // Forward the SPAN, never client-computed dates. Deriving bounds here
-    // pinned them to the UTC clock and sent them as explicit dates, which the
-    // route honours over its own anchor — so `--days 30` skipped the
-    // published-day anchoring entirely, could end a Pacific day in the future,
-    // and spanned 31 inclusive dates for a 30-day request. The server resolves
-    // the span against the same frontier every other window uses.
-    params.days = String(opts.days)
-  }
+  // Resolve the inclusive span on the server in Google's Pacific calendar.
+  if (opts.startDate) params.startDate = opts.startDate
+  else if (opts.days !== undefined) params.days = String(opts.days)
+  if (opts.endDate) params.endDate = opts.endDate
   if (opts.window) params.window = opts.window
   if (opts.keyword) params.query = opts.keyword
   if (opts.page) params.page = opts.page

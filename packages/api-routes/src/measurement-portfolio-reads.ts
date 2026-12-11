@@ -11,6 +11,7 @@ import { and, desc, eq, inArray, lt, or } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   AI_PROVIDER_INFRA_DOMAINS,
+  CitedUrlCaptureStatuses,
   MEASUREMENT_CHANGES_DEFAULT_SORT,
   MEASUREMENT_CHANGES_NOISE_ANSWERS,
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
@@ -28,6 +29,7 @@ import {
   RunTriggers,
   brandKeyFromText,
   effectiveDomains,
+  findOwnedUrlPrefix,
   hostMatchesAnyDomain,
   hostOf,
   measurementChangesQuerySchema,
@@ -86,6 +88,7 @@ import {
 import { comparableMeasurementVersionIds, measurementRunExpectedSlots } from './measurement-report-adapter.js'
 import { measurementRunCompleteness } from './measurement-run-completeness.js'
 import { formatRunFill } from './run-fill.js'
+import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 import { snapshotEvidenceFingerprint } from './snapshot-evidence-fingerprint.js'
 import { observedCompetitorNames } from './mention-share-inputs.js'
 
@@ -987,6 +990,7 @@ function portfolioResponse(
   plan: MeasurementPlanV2,
   query: MeasurementPortfolioSummaryQuery,
   ownDomains: readonly string[],
+  ownedUrlPrefixes: readonly string[],
 ): MeasurementPortfolioSummaryResponse {
   if ((query.list === MeasurementPortfolioLists['observed-names'] || query.list === MeasurementPortfolioLists['cited-domains'])
     && query.answers !== 'not-mentioned') {
@@ -1111,7 +1115,7 @@ function portfolioResponse(
       detailsOmitted: ['weakestProperties.answerEvidence', 'tiedAtWeakest.byMetro', 'tiedAtWeakest.namedInstead'],
     } : {}),
     weakestAnswerSources: {
-      ...weakestAnswerSources([...sourceRows, ...tie.rows], ownDomains),
+      ...weakestAnswerSources(db, [...sourceRows, ...tie.rows], ownDomains, ownedUrlPrefixes),
       ...(query.compact ? { basis: 'initial-weakest-selection-and-zero-signal-tie' as const } : {}),
     },
     mentionRanking: mentionRanking(ranked, query.compact ? Number.POSITIVE_INFINITY : limit),
@@ -1230,13 +1234,15 @@ function tieNamedInstead(
 /**
  * Cited domains over the weakest Properties' measured answers, each stored
  * answer counted once, whether or not its text was captured. `ownDomainAnswers`
- * counts the answers citing any of the project's own domains, so whether the
+ * counts answers citing a project domain or owned URL prefix, so whether the
  * brand's site was cited for these Properties is read, not inferred from a
  * top-domains list (a Property's own citation coverage counts only its page).
  */
 function weakestAnswerSources(
+  db: DatabaseClient,
   rows: readonly { targetKey: string; population: TargetPopulation }[],
   ownDomains: readonly string[],
+  ownedUrlPrefixes: readonly string[],
 ): MeasurementPortfolioAnswerSources {
   const properties = new Set<string>()
   const answers = new Map<string, SourceAnswer>()
@@ -1247,8 +1253,23 @@ function weakestAnswerSources(
   const readHost = createCitedHostReader()
   const domains = domainRows([...answers.values()], MEASUREMENT_PORTFOLIO_ANSWER_SOURCES_LIMIT, readHost)
   let ownDomainAnswers = 0
+  const incomplete: string[] = []
   for (const answer of answers.values()) {
-    if ([...answerDomains(answer, readHost).keys()].some(host => hostMatchesAnyDomain(host, ownDomains))) ownDomainAnswers++
+    if ([...answerDomains(answer, readHost).keys()].some(host => hostMatchesAnyDomain(host, ownDomains))
+      || answer.citedUrls.some(url => findOwnedUrlPrefix(url, ownedUrlPrefixes))) {
+      ownDomainAnswers++
+    } else if (ownedUrlPrefixes.length && answer.snapshot.captureStatus !== CitedUrlCaptureStatuses.complete) {
+      incomplete.push(answer.snapshot.id)
+    }
+  }
+  // Only load raw payloads for selected, still-unmatched answers. The measurement
+  // kernel intentionally leaves a partial capture unchecked for Property credit.
+  for (let offset = 0; offset < incomplete.length; offset += 100) {
+    const rows = db.select({ raw: querySnapshots.rawResponse }).from(querySnapshots)
+      .where(inArray(querySnapshots.id, incomplete.slice(offset, offset + 100))).all()
+    for (const row of rows) {
+      if (readStoredGroundingSources(row.raw).some(g => findOwnedUrlPrefix(g.uri, ownedUrlPrefixes))) ownDomainAnswers++
+    }
   }
   return { properties: properties.size, answers: answers.size, domains: domains.rows, domainTotal: domains.total, ownDomainAnswers }
 }
@@ -1893,7 +1914,7 @@ export async function measurementPortfolioReadRoutes(app: FastifyInstance) {
       const raw = compact === 'true' || compact === 'false' ? { ...nestedRaw, compact: compact === 'true' } : nestedRaw
       const query = parseLimitQuery(raw, measurementPortfolioSummaryQuerySchema, 'Invalid measurement portfolio summary query')
       const { active, plan } = activeV2Plan(app.db, project.id, 'Portfolio summary')
-      return portfolioResponse(app.db, active, plan, query, effectiveDomains(project))
+      return portfolioResponse(app.db, active, plan, query, effectiveDomains(project), project.ownedUrlPrefixes)
     },
   )
 

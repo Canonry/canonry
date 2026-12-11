@@ -36,6 +36,177 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.159.0',
+    highlights: ({ canWrite }) => canWrite ? [{
+      title: 'Upload access logs from your dashboard',
+      text: 'Open Traffic, choose Connect a source, then Access-log files. Select several nginx or Apache Combined logs, including gzip files.',
+      bullets: [
+        'Follow each file’s confirmed results and retry a stopped or failed import.',
+        'Add more files from an existing log source’s Import logs button.',
+      ],
+    }] : [],
+  },
+  {
+    version: '7.158.0',
+    // Importing needs write authority. A hosted dashboard's readers import
+    // through their agent (MCP takes log text), so they get no CLI command.
+    highlights: ({ whatsNewOnly, canWrite }) => canWrite ? [{
+      title: 'Import AI traffic from server logs',
+      text: 'If your site runs on your own server, import its nginx or Apache access log to see AI crawler visits, AI user fetches and AI referrals.',
+      bullets: whatsNewOnly
+        ? [
+            'Importing the same lines again, or an overlapping rotated file, never counts a request twice.',
+            'Ask your agent to import the log lines.',
+          ]
+        : [
+            'Plain or gzip files. Importing a file again, or an overlapping rotated file, never counts a request twice.',
+            'Ask your agent to import log lines, or run the command below.',
+          ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic import <project> --file /var/log/nginx/access.log' } : {}),
+    }] : [],
+  },
+  {
+    version: '7.155.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Per-page AI traffic and citations for one engine',
+      text: 'Ask your agent which pages ChatGPT cites and how much ChatGPT traffic they get, or pick Gemini, Claude, Perplexity or another engine.',
+      bullets: [
+        'Traffic counts the crawlers, assistant fetches and visitors of the company behind the engine; cited answers count only that engine’s answers.',
+        'A figure the engine has nothing for shows as not measured, never as zero.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic pages <project> --engine chatgpt' } : {}),
+    }],
+  },
+  {
+    version: '7.154.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'AI traffic beside citations, per page',
+      text: 'Ask your agent which pages AI answers cite, and how often AI crawlers, assistants and visitors from AI answers reach each one.',
+      bullets: [
+        'One list of your pages with AI crawler visits, assistant fetches, AI referral arrivals and cited answers for the same dates.',
+        'Cited answers are split into non-brand and branded queries; ad clicks, search engine crawlers and redirects are counted apart.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic pages <project> --since <YYYY-MM-DD>' } : {}),
+    }],
+  },
+  {
+    version: '7.152.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Mention verdicts in exported answers',
+      text: 'JSON and CSV exports now include wrong-subject verdicts and affected Properties, so exported mention counts can follow the same rules as your reports.',
+      ...(!whatsNewOnly ? { command: 'canonry results export <project> --format json' } : {}),
+    }],
+  },
+  {
+    version: '7.151.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
+      title: 'Count citations to your GitHub repository or npm package',
+      text: 'In Project settings, add an owned URL prefix so new checks count links to that page and its subpages.',
+      ...(!whatsNewOnly ? { command: 'canonry project update <project> --add-owned-url github.com/owner/repo' } : {}),
+    }] : [],
+  },
+  {
+    version: '7.150.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Cited share of voice counts non-brand queries',
+      text: 'Monthly comparisons now leave out queries that name you when they count cited share of voice, as mention share already did, so a share you quoted earlier may read lower.',
+      ...(!whatsNewOnly ? { command: 'canonry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>' } : {}),
+    }],
+  },
+  {
+    version: '7.149.0',
+    highlights: () => [{
+      title: 'Faster dashboard loading',
+      text: 'The overview loads project summaries with less processing, and smaller downloads speed up your first visit. Your reports and metrics stay the same.',
+    }],
+  },
+  {
+    version: '7.148.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Brand mentions by query and engine',
+      text: 'Ask your agent how often saved answers name a company for queries that contain a word or phrase.',
+      bullets: [
+        'Read all your project summaries or a full analytics report in one agent call.',
+        'With approval, your agent can compare WordPress pages on staging and live sites or update page metadata.',
+        'Source rankings and competitor comparisons now use all saved history when you select a query class. Ask for the latest sweep to narrow the time range.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry answer-mentions <project> --query-contains insurance --query-class non-brand' } : {}),
+    }],
+  },
+  {
+    version: '7.147.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
+      title: 'Google AI and platform performance',
+      text: 'Open Search engines → Google → AI performance to see how much of your search traffic comes from Google’s AI features.',
+      bullets: [
+        'Check your website or a verified YouTube, Instagram, TikTok or X profile.',
+        'Chart clicks, impressions and CTR, see your top pages and compare properties.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry google report <project> --start <YYYY-MM-DD> --end <YYYY-MM-DD> --dashboard --dimension page' } : {}),
+    }] : [],
+  },
+  {
+    version: '7.146.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Source mix by category',
+      text: 'Ask your agent what share of AI answers cite a forum, a video or a social post, for each engine.',
+      bullets: [
+        'An answer counts once per source category, so each share reads as answers that cite at least one.',
+        'Limit the read to the newest sweeps, so older answers do not dilute it.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry sources <project> --last-sweeps 4 --by-provider' } : {}),
+    }],
+  },
+  {
+    version: '7.145.0',
+    highlights: ({ canWrite }) => [{
+      title: 'Find projects in the sidebar',
+      text: 'Search tracked projects by name or domain.',
+      bullets: [
+        'Scroll through projects without losing the main links, or collapse the list.',
+        ...(canWrite ? ['Open a project and choose More, then Project settings.'] : []),
+      ],
+    }],
+  },
+  {
+    version: '7.142.0',
+    // Every reader sees results by topic; making topics and moving queries needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Results by topic',
+      text: 'A By topic table on AI Visibility shows how often each group of your queries gets you mentioned and cited.',
+      bullets: [
+        ...(canWrite ? ['Make topics and move queries between them on the Queries tab.'] : []),
+        'Open a topic to see each engine. Earlier answers count under the topic each query is in today.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry visibility-stats <project> --by topic' } : {}),
+    }],
+  },
+  {
+    version: '7.141.0',
+    // Every reader can ask which social posts get cited; naming an owner needs write authority.
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Cited social posts and who owns them',
+      text: 'Ask your agent which Reddit threads, YouTube videos and other social posts AI answers cite, with the title, community or channel behind each one.',
+      bullets: [
+        'A video or thread counts once however it was linked, with the queries and engines that cite it.',
+        ...(canWrite ? ['Mark a channel, community or profile as yours or a competitor\'s to see whose posts get cited.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry citations social <project>' } : {}),
+    }],
+  },
+  {
+    version: '7.140.0',
+    highlights: ({ whatsNewOnly, canWrite }) => [{
+      title: 'Webflow SEO and page changes',
+      text: 'Ask your agent to compare saved Webflow snapshots and show which pages changed.',
+      bullets: [
+        'Check titles, headings, links and image descriptions against the page visitors saw.',
+        ...(canWrite ? ['With publishing access, preview a draft and publish one approved post while other edits stay staged.'] : []),
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry webflow seo-context <project> --stored-only' } : {}),
+    }],
+  },
+  {
     version: '7.139.0',
     // Every audience gets faster relevance-ranked search across project evidence;
     // write-authorized operators also get Aero note/conversation recall, and

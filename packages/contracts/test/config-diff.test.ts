@@ -7,9 +7,10 @@ const state = (overrides: Partial<ProjectConfigState> = {}): ProjectConfigState 
   fields: { displayName: 'Example' },
   queries: [],
   competitors: [],
+  topics: [],
   schedule: null,
   notifications: [],
-  managed: { queries: true, competitors: true, schedule: true, notifications: true },
+  managed: { queries: true, competitors: true, topics: false, schedule: true, notifications: true },
   detachedSnapshotCount: 0,
   ...overrides,
 })
@@ -93,5 +94,29 @@ describe('diffProjectConfigState', () => {
     expect(result.fields).toMatchObject({ displayName: { before: 'Example', after: 'Changed' } })
     expect(result.competitors.droppedAliases).toEqual([{ domain: 'old.example', alias: 'Old Brand', reason: 'other-competitor' }])
     expect(result.effects).toEqual(['competitor-rescore', 'schedule-reload'])
+  })
+
+  it('reads a query\'s topic by normalized text and reports each move once, in a preview that parses', () => {
+    const queries = [{ id: 'q1', text: 'Emergency dentist' }, { id: 'q2', text: ' emergency dentist ' }, { id: 'q3', text: 'implants' }]
+    const topic = (id: string, name: string, topicQueries: string[]) => ({ id, name, description: null, sortOrder: 0, queries: topicQueries })
+    const before = state({ queries, topics: [topic('t1', 'Urgent', ['EMERGENCY DENTIST'])] })
+    const after = state({
+      queries,
+      managed: { queries: true, competitors: true, topics: true, schedule: true, notifications: true },
+      topics: [topic('t2', 'Restorative', ['Emergency dentist', ' emergency dentist ', 'implants'])],
+    })
+    const result = diffProjectConfigState(before, after)
+    expect(result.topics).toEqual({
+      managed: true,
+      added: ['Restorative'],
+      removed: ['Urgent'],
+      changed: [],
+      assignments: [
+        { query: 'Emergency dentist', from: 'Urgent', to: 'Restorative' },
+        { query: 'implants', from: null, to: 'Restorative' },
+      ],
+    })
+    expect(result.changed).toBe(true)
+    expect(applyPreviewDtoSchema.parse(result)).toEqual(result)
   })
 })

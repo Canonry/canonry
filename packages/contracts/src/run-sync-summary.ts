@@ -31,6 +31,8 @@ const count = z.number().int().nonnegative()
 /** What one Cloudflare Queue sync did, and why it stopped. */
 export const cloudflareQueueDrainSummarySchema = z.object({
   type: z.literal('cloudflare-queue'),
+  /** Queue that supplied these observations. Older summaries did not record it. */
+  queueId: z.string().min(1).optional(),
   stopReason: cloudflareQueueDrainStopReasonSchema,
   /** Pulls that returned a response. A failed pull is not counted. */
   pulls: count,
@@ -48,6 +50,12 @@ export const cloudflareQueueDrainSummarySchema = z.object({
   acceptedEvents: count,
   /** Events already received earlier: redeliveries of messages that were saved before. */
   duplicateEvents: count,
+  /**
+   * Events inside a span an access-log import of the project already read,
+   * left to the import. With `acceptedEvents` and `duplicateEvents`, every
+   * event the drain delivered. Absent on runs stored before it was kept.
+   */
+  logImportCoveredEvents: count.optional(),
   /** Backlog Cloudflare reported on the first pull. Null when no pull returned. */
   backlogAtFirstPull: count.nullable(),
   /** Backlog Cloudflare reported on the last pull. Null when no pull returned. */

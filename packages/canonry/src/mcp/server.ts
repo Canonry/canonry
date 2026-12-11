@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { CLIENT_INFO_META_KEY, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { isReadOnlyKey, readOnlyKeyMaySend, restrictedWriteScopes, RESEARCH_RUN_SCOPE, OperationAccesses, upgradeCaveatFor } from '@canonry/canonry-contracts'
+import {
+  ADS_ACTIVATE_SCOPE, ADS_APPROVE_SCOPE, ADS_WRITE_SCOPE, isReadOnlyKey, OperationAccesses,
+  GOOGLE_MARKETING_LIVE_READ_SCOPE, READ_SEMANTIC_OPERATIONS,
+  readOnlyKeyMaySend, restrictedWriteScopes, upgradeCaveatFor, WEBFLOW_LIVE_READ_SCOPE,
+  WEBFLOW_WRITE_SCOPE, WILDCARD_SCOPE,
+} from '@canonry/canonry-contracts'
 import { createApiClient, runWithUsageTags, type ApiClient, type ServerUpdateAvailable } from '../client.js'
 import { PACKAGE_VERSION } from '../package-version.js'
 import { canonryMcpTools, toolOperationAccess, type CanonryMcpTool } from './tool-registry.js'
@@ -20,6 +25,9 @@ export interface CanonryMcpServerOptions {
   scope?: CanonryMcpScope
   /** Actual credential grants, separate from an explicit read-only endpoint/flag. */
   credentialScopes?: readonly string[]
+  projectBound?: boolean
+  /** A verified dashboard viewer can use read-semantic previews. */
+  viewer?: boolean
   /** Host-derived authority from auth or /keys/self. Missing means denied. */
   operator?: boolean
   /** Verified profile availability for this credential and configured instance. */
@@ -109,7 +117,7 @@ export function createCanonryMcpServerWithCatalog(options: CanonryMcpServerOptio
   ;(server as unknown as WithValidate).validateToolInput = async (_tool, args) => args
 
   const entries: DynamicCatalogEntry[] = []
-  for (const registryTool of getCanonryMcpTools(scope, options.tiers, options.credentialScopes, options.operator, options.connectionProfile)) {
+  for (const registryTool of getCanonryMcpTools(scope, options.tiers, options.credentialScopes, options.operator, options.connectionProfile, options)) {
     const tool = registryTool as CanonryMcpTool
     const handler = tool.handler as (client: ApiClient, input: unknown) => Promise<unknown>
     const registered = server.registerTool(
@@ -171,7 +179,8 @@ const loadToolkitInputSchema = z.object({
 })
 
 const helpInputSchema = z.object({
-  intent: z.string().max(200).optional().describe('Workflow (status, diagnose, prospecting, measurement, integrations, reports, seo, operations, start) or a short task description. Use start for a new user.'),
+  intent: z.string().max(200).optional().describe('Workflow (status, diagnose, mentions, citations, prospecting, measurement, integrations, reports, seo, wordpress, webflow, operations, start) or a short task description. Use start for a new user.'),
+  load: z.boolean().optional().describe('On progressive stdio, enable the single toolkit for a matched stored read before returning. No change for broad workflows or fixed catalogs.'),
   includeCatalog: z.boolean().optional().describe('Include full toolkit details. Omit for a compact, actionable route.'),
   playbook: z.string().regex(PLAYBOOK_SLUG).optional().describe('Slug from a help result\'s `playbooks`, such as "regression-playbook". Returns that analyst playbook in full instead of a route.'),
 })
@@ -196,8 +205,21 @@ function registerMetaTools(
           return { content: [{ type: 'text' as const, text: readPlaybook(parsed.playbook) }] }
         }
         const update = readUpdateAvailable(opts.updateAvailable)
+        const playbooks = availablePlaybooks()
+        const describe = (snapshot: ReturnType<DynamicToolCatalog['helpResult']>) =>
+          operationsHelp(snapshot, opts.mode, parsed.intent, parsed.includeCatalog, playbooks)
+        const snapshot = catalog.helpResult()
+        let route = describe(snapshot)
+        const preferred = route.preferredTool
+        if (parsed.load && opts.mode === 'stdio-progressive' && preferred) {
+          const toolkit = snapshot.toolkits.find(t => !t.loaded && t.tools.includes(preferred))
+          if (toolkit) {
+            catalog.loadToolkit(toolkit.name)
+            route = describe(catalog.helpResult())
+          }
+        }
         const result = {
-          ...operationsHelp(catalog.helpResult(), opts.mode, parsed.intent, parsed.includeCatalog, availablePlaybooks()),
+          ...route,
           ...(update ? { updateAvailable: updateNoticePayload(update) } : {}),
         }
         return { ...jsonToolResult(result), structuredContent: result }
@@ -223,18 +245,41 @@ function registerMetaTools(
   )
 }
 
+const ADS_MUTATION_SCOPES = [ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE]
+
+function authorizedForScopes(tool: CanonryMcpTool, scopes: readonly string[] | undefined): boolean {
+  if (scopes === undefined || scopes.includes(WILDCARD_SCOPE)) return true
+  if (tool.requiredScope && !scopes.includes(tool.requiredScope)) return false
+  if (tool.anyOfScopes && !tool.anyOfScopes.some(scope => scopes.includes(scope))) return false
+  // Sync spends quota and writes a snapshot. Selection may save without
+  // refreshing when the caller did not grant live access.
+  if (tool.name === 'canonry_google_ads_sync' || tool.name === 'canonry_gtm_sync') {
+    return scopes.includes(GOOGLE_MARKETING_LIVE_READ_SCOPE)
+  }
+  if (tool.tier !== 'webflow' || tool.requiredScope) return true
+  if (toolOperationAccess(tool) !== OperationAccesses.live) return true
+  return scopes.includes(WEBFLOW_LIVE_READ_SCOPE) || scopes.includes(WEBFLOW_WRITE_SCOPE)
+}
+
 export function getCanonryMcpTools(
   scope: CanonryMcpScope = 'all',
   tiers?: readonly CanonryMcpTier[],
   credentialScopes?: readonly string[],
   operator = false,
   connectionProfile = false,
+  { projectBound = false, viewer = false }: Pick<CanonryMcpServerOptions, 'projectBound' | 'viewer'> = {},
 ) {
   const readOnlyCredential = credentialScopes !== undefined && isReadOnlyKey(credentialScopes)
   const readOnly = scope === 'read-only' || readOnlyCredential
   const restricted = credentialScopes && restrictedWriteScopes(credentialScopes)
   const authorized = canonryMcpTools.filter(tool => (!tool.requiresOperator || operator)
-    && (!tool.requiresConnectionProfile || connectionProfile))
+    && (!tool.requiresInstance || !projectBound)
+    && (!tool.requiresConnectionProfile || connectionProfile)
+    // A narrow action grant cannot run unrelated POST previews.
+    && (!restricted || tool.access !== 'read' || Boolean(tool.requiredScope) || tool.openApiOperations.every(readOnlyKeyMaySend))
+    && (authorizedForScopes(tool, credentialScopes)
+      || (viewer && tool.access === 'read' && tool.openApiOperations.length > 0
+        && tool.openApiOperations.every(operation => READ_SEMANTIC_OPERATIONS.has(operation)))))
   // A tool the server's read-only gate refuses (a POST preview that keeps
   // write-scope authorization) would only 403 for a read-only credential, so
   // no catalog built for one lists it, stored-only included.
@@ -247,7 +292,7 @@ export function getCanonryMcpTools(
       if (!restricted || tool.access === 'read') return true
       if (tool.requiredScope && restricted.includes(tool.requiredScope)) return true
       // Preserve existing Ads catalogs; their API handlers enforce individual grants.
-      return restricted.some(grant => grant !== RESEARCH_RUN_SCOPE) && tool.tier === 'ads'
+      return tool.tier === 'ads' && ADS_MUTATION_SCOPES.some(grant => restricted.includes(grant))
     })
   if (!tiers) return byScope
   const wanted = new Set<CanonryMcpTier>(tiers)

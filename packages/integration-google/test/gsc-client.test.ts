@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { listSites, listSitemaps, submitSitemap, fetchSearchAnalytics, inspectUrl, publishUrlNotification } from '../src/gsc-client.js'
+import { listSites, listSitemaps, submitSitemap, fetchGscReport, fetchSearchAnalytics, inspectUrl, publishUrlNotification } from '../src/gsc-client.js'
 import { GSC_API_BASE } from '../src/constants.js'
 import { GoogleApiError } from '../src/types.js'
 
@@ -36,6 +36,10 @@ describe('listSites', () => {
     const sites = [
       { siteUrl: 'https://example.com/', permissionLevel: 'siteOwner' },
       { siteUrl: 'sc-domain:example.com', permissionLevel: 'siteFullUser' },
+      {
+        siteUrl: 'sc-creator-profile:tiktok.com/user/7539021032649156782',
+        permissionLevel: 'siteOwner', platformProperty: { platform: 'tiktok', handle: '@example' },
+      },
     ]
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(JSON.stringify({ siteEntry: sites }), { status: 200 }))
     globalThis.fetch = fetch
@@ -155,6 +159,85 @@ describe('submitSitemap', () => {
     await expect(submitSitemap('test-token', 'sc-domain:example.com', 'https://example.com/sitemap.xml')).resolves.toBeUndefined()
     expect(fetch).toHaveBeenCalledTimes(1)
     expectRequest(fetch.mock.calls[0]!, 'https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aexample.com/sitemaps/https%3A%2F%2Fexample.com%2Fsitemap.xml', 'PUT', 'test-token')
+  })
+})
+
+describe('fetchGscReport', () => {
+  const profile = 'sc-creator-profile:youtube.com/channel/UC38IQsAvIsxxjztdMZQtwHA'
+  const opts = {
+    startDate: '2026-11-01', endDate: '2026-11-30', type: 'webMultimodal', scope: 'generativeAi',
+    dimension: 'page', limit: 2, offset: 4,
+  } as const
+
+  it('retries a throttled platform page with the same AI scope and stops at the requested page', async () => {
+    const page = {
+      responseAggregationType: 'byPage',
+      rows: [
+        { keys: ['https://www.youtube.com/watch?v=vHKs1mXw3Bo'], clicks: 14, impressions: 112, ctr: 0.125 },
+        { keys: ['https://www.youtube.com/shorts/b6dCqT3w2Hj'], clicks: 0, impressions: 23, ctr: 0 },
+      ],
+    }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response('Rate limited', { status: 429, headers: { 'Retry-After': '2' } }))
+      .mockResolvedValueOnce(Response.json(page))
+    globalThis.fetch = fetch
+    vi.useFakeTimers()
+    try {
+      const pending = fetchGscReport('token', profile, opts)
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending).toEqual(page)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(fetch).toHaveBeenCalledTimes(2)
+    for (const call of fetch.mock.calls) {
+      expectRequest(call, 'https://www.googleapis.com/webmasters/v3/sites/sc-creator-profile%3Ayoutube.com%2Fchannel%2FUC38IQsAvIsxxjztdMZQtwHA/searchAnalytics/query', 'POST', 'token', {
+        startDate: '2026-11-01', endDate: '2026-11-30', type: 'webMultimodal', scope: 'generativeAi',
+        dimensions: ['page'], rowLimit: 2, startRow: 4,
+      })
+    }
+  })
+
+  it('requests totals without a synthetic dimension and distinguishes missing rows from malformed data', async () => {
+    const total = { clicks: 12, impressions: 400, ctr: 0.03 }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ rows: [total] }))
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(Response.json({ rows: [total] }))
+      .mockResolvedValueOnce(Response.json({ rows: [{ ...total, ctr: null }] }))
+    globalThis.fetch = fetch
+    const totals = { ...opts, type: 'discover', dimension: 'total', offset: 0 } as const
+    expect(await fetchGscReport('token', 'sc-domain:example.com', totals)).toEqual({ rows: [total] })
+    expectRequest(fetch.mock.calls[0]!, 'https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aexample.com/searchAnalytics/query', 'POST', 'token', {
+      startDate: '2026-11-01', endDate: '2026-11-30', type: 'discover', scope: 'generativeAi',
+      dimensions: [], rowLimit: 2, startRow: 0,
+    })
+    expect(await fetchGscReport('token', profile, opts)).toEqual({})
+    await expect(fetchGscReport('token', profile, opts)).rejects.toMatchObject({ status: 502 })
+    await expect(fetchGscReport('token', profile, totals)).rejects.toMatchObject({ status: 502 })
+  })
+
+  it('refuses AI queries and unsupported AI types before sending traffic, without falling back to overall', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(new Response('Permission denied', { status: 403 }))
+    globalThis.fetch = fetch
+    await expect(fetchGscReport('token', profile, { ...opts, type: 'news' })).rejects.toMatchObject({ status: 400 })
+    await expect(fetchGscReport('token', profile, { ...opts, dimension: 'query' })).rejects.toMatchObject({ status: 400 })
+    expect(fetch).not.toHaveBeenCalled()
+    await fetchGscReport('token', profile, { ...opts, type: 'news', dimension: 'query', scope: 'overall' })
+    await expect(fetchGscReport('token', profile, opts)).rejects.toMatchObject({ status: 403 })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not label overall results as AI traffic if Google ignores the requested scope', async () => {
+    const page = { rows: [{ keys: ['https://example.com/guide'], clicks: 12, impressions: 400, ctr: 0.03, position: 4.1 }] }
+    globalThis.fetch = async () => Response.json(page)
+    const site = 'https://example.com/'
+    await expect(fetchGscReport('token', site, opts)).rejects.toMatchObject({ status: 502 })
+    expect(await fetchGscReport('token', site, { ...opts, scope: 'overall' })).toEqual(page)
   })
 })
 

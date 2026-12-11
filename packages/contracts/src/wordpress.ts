@@ -1,3 +1,4 @@
+import { detectImageMimeType } from './image-bytes.js'
 import { z } from 'zod'
 import { batchItemErrorCodeSchema } from './batch-item-errors.js'
 
@@ -38,6 +39,14 @@ export const wordpressStatusDtoSchema = z.object({
   adminUrl: z.string().nullable().optional(),
 })
 export type WordpressStatusDto = z.infer<typeof wordpressStatusDtoSchema>
+
+export const wordpressStagingStatusDtoSchema = z.object({
+  stagingConfigured: z.boolean(),
+  stagingUrl: z.string().nullable(),
+  wpStagingActive: z.boolean(),
+  adminUrl: z.string(),
+})
+export type WordpressStagingStatusDto = z.infer<typeof wordpressStagingStatusDtoSchema>
 
 export const wordpressPageSummaryDtoSchema = z.object({
   id: z.number(),
@@ -155,6 +164,13 @@ export const wordpressSchemaBlockDtoSchema = z.object({
   json: z.record(z.string(), z.unknown()),
 })
 export type WordpressSchemaBlockDto = z.infer<typeof wordpressSchemaBlockDtoSchema>
+
+export const wordpressPageSchemaDtoSchema = z.object({
+  env: wordpressEnvSchema,
+  slug: z.string(),
+  blocks: z.array(wordpressSchemaBlockDtoSchema),
+})
+export type WordpressPageSchemaDto = z.infer<typeof wordpressPageSchemaDtoSchema>
 
 export const wordpressPageDetailDtoSchema = wordpressPageSummaryDtoSchema.extend({
   env: wordpressEnvSchema,
@@ -343,54 +359,7 @@ const BASE64_DECODE_TABLE = (() => {
   return table
 })()
 
-export function detectWordpressMediaMimeType(bytes: Uint8Array): WordpressMediaMimeType | null {
-  if (
-    bytes.length >= 8
-    && bytes[0] === 0x89
-    && bytes[1] === 0x50
-    && bytes[2] === 0x4e
-    && bytes[3] === 0x47
-    && bytes[4] === 0x0d
-    && bytes[5] === 0x0a
-    && bytes[6] === 0x1a
-    && bytes[7] === 0x0a
-  ) {
-    return 'image/png'
-  }
-  if (
-    bytes.length >= 3
-    && bytes[0] === 0xff
-    && bytes[1] === 0xd8
-    && bytes[2] === 0xff
-  ) {
-    return 'image/jpeg'
-  }
-  if (
-    bytes.length >= 12
-    && bytes[0] === 0x52
-    && bytes[1] === 0x49
-    && bytes[2] === 0x46
-    && bytes[3] === 0x46
-    && bytes[8] === 0x57
-    && bytes[9] === 0x45
-    && bytes[10] === 0x42
-    && bytes[11] === 0x50
-  ) {
-    return 'image/webp'
-  }
-  if (
-    bytes.length >= 6
-    && bytes[0] === 0x47
-    && bytes[1] === 0x49
-    && bytes[2] === 0x46
-    && bytes[3] === 0x38
-    && (bytes[4] === 0x37 || bytes[4] === 0x39)
-    && bytes[5] === 0x61
-  ) {
-    return 'image/gif'
-  }
-  return null
-}
+export const detectWordpressMediaMimeType = detectImageMimeType
 
 export function expectedWordpressMediaMimeForFilename(filename: string): WordpressMediaMimeType | null {
   const dotIndex = filename.lastIndexOf('.')

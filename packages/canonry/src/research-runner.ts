@@ -7,6 +7,7 @@ import {
   determineAnswerMentioned,
   effectiveBrandNames,
   effectiveDomains,
+  externalCitedDomains,
   extractRecommendedCompetitors,
   isBrowserProvider,
   mapWithConcurrency,
@@ -15,6 +16,7 @@ import {
   OutcomeSurfaces,
   OutcomeTriggers,
   PROVIDER_NAMES,
+  ProviderNames,
   adapterConnectionName,
   IncompleteAnswerError,
   isCitationMeasurable,
@@ -28,6 +30,7 @@ import {
   type OutcomeReasonCode,
   type OutcomeTrigger,
 } from '@canonry/canonry-contracts'
+import { captureCitedUrls } from './cited-url-capture.js'
 import { computeCitedCompetitorDomains, determineCitationState } from './citation-utils.js'
 import type { ProviderRegistry } from './provider-registry.js'
 import { getSharedProviderExecutionGate } from './provider-execution-gate.js'
@@ -129,6 +132,9 @@ export async function executeResearchRun(
           return provider.adapter.executeTrackedQuery({ query: row.queryText, canonicalDomains: domains, competitorDomains, ...(run.location ? { location: run.location } : {}) }, config)
         })
         const normalized = provider.adapter.normalizeResult(raw)
+        const citedUrls = project.ownedUrlPrefixes.length && isCitationMeasurable(normalized) && run.provider === ProviderNames.gemini
+          ? (await captureCitedUrls(run.provider, normalized.groundingSources)).citedUrls
+          : null
         const namedCompetitors = extractRecommendedCompetitors(
           normalized.answerText,
           domains,
@@ -137,7 +143,12 @@ export async function executeResearchRun(
           brands,
           competitorAliases,
         )
-        const citedCompetitorDomains = computeCitedCompetitorDomains(normalized.citedDomains, competitorDomains)
+        const externalDomains = project.ownedUrlPrefixes.length
+          ? externalCitedDomains(normalized.citedDomains, [
+            ...(citedUrls ?? []), ...normalized.groundingSources.map(source => source.uri),
+          ], project.ownedUrlPrefixes)
+          : normalized.citedDomains
+        const citedCompetitorDomains = computeCitedCompetitorDomains(externalDomains, competitorDomains)
         const completed = db.update(researchRunQueries).set({
           status: ResearchQueryStatuses.completed, servedModel: raw.servedModel ?? null,
           answerText: normalized.answerText, groundingSources: normalized.groundingSources,
@@ -145,7 +156,7 @@ export async function executeResearchRun(
           namedCompetitors, citedCompetitorDomains,
           answerMentioned: determineAnswerMentioned(normalized.answerText, brands, domains),
           // Sources the answer is not tied to cannot say whether a domain was cited.
-          citationState: isCitationMeasurable(normalized) ? determineCitationState(normalized, domains) : null,
+          citationState: isCitationMeasurable(normalized) ? determineCitationState(normalized, domains, project.ownedUrlPrefixes, citedUrls) : null,
           rawResponse: raw.rawResponse as Record<string, unknown>,
           answerEvidence: raw.evidence ?? null,
           finishedAt: new Date().toISOString(),

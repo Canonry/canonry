@@ -5854,6 +5854,156 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       backfillAgentSearchDocs(tx)
     },
   },
+  {
+    version: 227,
+    name: 'webflow-seo-snapshots',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS webflow_snapshot_runs (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        site_id TEXT NOT NULL,
+        connection_created_at TEXT NOT NULL,
+        locale_id TEXT,
+        host TEXT,
+        resolved_host TEXT,
+        full INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        resume_key TEXT NOT NULL,
+        lease_owner TEXT,
+        lease_until TEXT,
+        next_cursor TEXT,
+        source_revision TEXT,
+        catalog_complete INTEGER NOT NULL DEFAULT 1,
+        total INTEGER,
+        seen INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        finished_at TEXT,
+        retry_at TEXT,
+        failure TEXT,
+        project_signals TEXT,
+        analysis_revision TEXT,
+        analysis_source_changed INTEGER NOT NULL DEFAULT 0
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_webflow_snapshot_resume ON webflow_snapshot_runs(resume_key)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_webflow_snapshot_active ON webflow_snapshot_runs(project_id) WHERE status = 'running'`,
+      `CREATE INDEX IF NOT EXISTS idx_webflow_snapshot_scope ON webflow_snapshot_runs(project_id, site_id, connection_created_at, locale_id, host, started_at)`,
+      `CREATE TABLE IF NOT EXISTS webflow_snapshot_observations (
+        snapshot_id TEXT NOT NULL REFERENCES webflow_snapshot_runs(id) ON DELETE CASCADE,
+        identity TEXT NOT NULL,
+        observation TEXT NOT NULL,
+        PRIMARY KEY (snapshot_id, identity)
+      )`,
+    ],
+  },
+  {
+    version: 228,
+    name: 'webflow-draft-create-attempts',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS webflow_draft_create_attempts (
+        destination TEXT NOT NULL,
+        reference_hash TEXT NOT NULL,
+        slug_hash TEXT NOT NULL,
+        item_id TEXT,
+        PRIMARY KEY (destination, reference_hash)
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_webflow_draft_pending_slug
+        ON webflow_draft_create_attempts(destination, slug_hash) WHERE item_id IS NULL`,
+    ],
+  },
+  {
+    version: 229,
+    name: 'source-owners-and-cited-source-details',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS source_owners (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        pattern TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        competitor_domain TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_source_owners_project_pattern ON source_owners(project_id, pattern)`,
+      `CREATE TABLE IF NOT EXISTS cited_source_details (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        url TEXT NOT NULL,
+        platform TEXT NOT NULL,
+        status TEXT NOT NULL,
+        title TEXT,
+        account_key TEXT,
+        account_name TEXT,
+        http_status INTEGER,
+        fetched_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_cited_source_details_project_url ON cited_source_details(project_id, url)`,
+    ],
+  },
+  {
+    version: 230,
+    name: 'query-topics',
+    // Operator-chosen topics for a Simple project's tracked queries. Membership
+    // is keyed by normalized query text, not by the query row, so a query
+    // removed and added again keeps its topic and topic writes never touch
+    // `queries`. Existing projects start with no topics: every query reads as
+    // Unassigned. A member's topic must be its own project's: the composite
+    // key refuses a row that pairs one project with another's topic.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS query_topics (
+        id          TEXT PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        name        TEXT NOT NULL,
+        name_key    TEXT NOT NULL,
+        description TEXT,
+        sort_order  INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_query_topics_project_name ON query_topics(project_id, name_key)`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_query_topics_project_id ON query_topics(project_id, id)`,
+      `CREATE TABLE IF NOT EXISTS query_topic_members (
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        query_key   TEXT NOT NULL,
+        topic_id    TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        PRIMARY KEY (project_id, query_key),
+        FOREIGN KEY (project_id, topic_id) REFERENCES query_topics(project_id, id) ON DELETE CASCADE
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_query_topic_members_topic ON query_topic_members(topic_id)`,
+    ],
+  },
+  {
+    version: 231,
+    name: 'project-owned-url-prefixes',
+    statements: [
+      `ALTER TABLE projects ADD COLUMN owned_url_prefixes TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE runs ADD COLUMN citation_ownership TEXT`,
+      `ALTER TABLE query_snapshots ADD COLUMN rescored_ownership TEXT`,
+      `ALTER TABLE discovery_probes ADD COLUMN competitor_candidates TEXT`,
+    ],
+  },
+  {
+    version: 232,
+    name: 'traffic-log-import-hours',
+    // Fingerprints of imported access-log lines, per project and UTC hour, so
+    // importing a file again or an overlapping rotated file never counts a
+    // request twice, and the span of the hour the log read, which a pulled
+    // source reading back over the hour leaves to the import. Written in the
+    // same transaction as the rollups.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS traffic_log_import_hours (
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        ts_hour         TEXT NOT NULL,
+        fingerprints    BLOB NOT NULL,
+        line_count      INTEGER NOT NULL,
+        covered_from    TEXT NOT NULL,
+        covered_through TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        PRIMARY KEY (project_id, ts_hour)
+      )`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

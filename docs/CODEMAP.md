@@ -29,7 +29,7 @@ Bundled via `packages/canonry/build-web.ts` → `packages/canonry/assets/`. Lowe
 | `src/pages/ProjectPage.tsx` | Project shell + tab router (`overview`, `portfolio`, `search-console`, `seo-data`, `journeys`, `conversions`, `local`, `queries`, `client-queries`, `discovery`, `activity`, `traffic`, `backlinks`, `agent-readiness`, `history`, `settings`); the `agent-readiness` tab is labeled **Agent Readiness**, and the deprecated `/technical-aeo` route redirects to it | Extract before adding hooks |
 | `src/pages/OverviewPage.tsx` | Portfolio overview (project list, sparkline, health cards) | "What changed" is built in `build-dashboard.ts` with contracts `portfolioWhatChangedItems`, the roll-up `canonry overview --all` prints: each project's rows from its server `whatChanged` lost and gained counts, its runs in progress from the polled run list, then the unchanged, not-compared and couldn't-load rows, or one all-clear or awaiting row. The counts come only from the server; the page loads no answer evidence. Activity is `GET /runs/attention` |
 | `src/pages/ProjectsPage.tsx` / `src/pages/HistoryPage.tsx` / `src/pages/RunsPage.tsx` / `src/pages/SettingsPage.tsx` / `src/pages/BacklinksPage.tsx` / `src/pages/TrafficPage.tsx` | Top-level page components | |
-| `src/components/project/*` | Section components including `GscSection`, `SiteHealthSection`, `SiteGraphSigma`, `TechnicalAeoSection`, `DiscoverySection`, `CitationVisibilitySection`, `VisibilityTrendSection`, `ActivitySection`, `BacklinksSection`, and `GbpSection` | The Agent Readiness map uses Sigma and Graphology to draw the server's published coordinates. |
+| `src/components/project/*` | Section components including `GscSection`, `SiteHealthSection`, `SiteGraphSigma`, `TechnicalAeoSection`, `DiscoverySection` (tracked queries grouped by topic), `CitationVisibilitySection`, `TopicVisibilitySection` (By topic), `VisibilityTrendSection`, `ActivitySection`, `BacklinksSection`, and `GbpSection` | The Agent Readiness map uses Sigma and Graphology to draw the server's published coordinates. |
 | `src/components/project/advanced-measurement/*` | Advanced Measurement UI (`AdvancedMeasurementSection`, `AdvancedMeasurementSetupWizard`, adapters) | |
 | `src/components/shared/*` | `ChartPrimitives` (Recharts wrapper), `AeroBar`, `BrandLockup`, `ToneBadge`, `ProviderBadge`, `StatusBadge` | |
 | `src/components/ui/*` | `button`, `card`, `badge`, `sheet` (Radix + Tailwind) | |
@@ -93,6 +93,8 @@ bundled into this one.
 | Path | Role |
 |------|------|
 | `src/index.ts` | Plugin entry, `ApiRoutesOptions`, global error handler |
+| `src/webflow-read-service.ts`, `src/webflow-seo-page.ts` | Project inventory, CMS and page content, public HTML and saved crawl evidence |
+| `src/webflow-snapshot-routes.ts`, `src/webflow-sync.ts`, `src/webflow-snapshot-reads.ts` | Collect public evidence, replay saved observations and compare snapshots |
 | `src/helpers.ts` | `resolveProject()`, `writeAuditLog()`, and `notProbeRun()`. Apply `notProbeRun()` to aggregate reads. Operator run lists and explicit run detail include probes. |
 | `src/auth.ts` | API key + session, `hashApiKey`, `requireScope`, read-only gate (method-based), `requirePaidReadScope` for billed GETs |
 | `src/projects.ts` | `PUT /projects/:name` upsert |
@@ -103,6 +105,7 @@ bundled into this one.
 | `src/queries.ts` / `src/query-replace.ts` | Query basket ops — `replaceProjectQueries` is only declarative replace (preserves FKs) |
 | `src/query-identity.ts` | One tracked query per text ignoring case: `appendProjectQueries`, startup/hourly merge of stored case-variant pairs |
 | `src/query-class-read.ts` | `readQueryClasses`: the branded / non-brand `queryClass` on every `/queries` row (text classifier for a simple project or a schema v1 plan, stored assignment class under an active schema v2 plan) |
+| `src/query-topics.ts` | Query topics (Simple projects): topic CRUD, `PUT /topic-assignments`, `syncConfigTopics` for `spec.topics`, the current-membership read behind `visibility-stats?groupBy=topic`, and `readQueryTopicScope`, the `topic=` filter on `visibility-stats` and `analytics/metrics` (rules in `contracts/src/query-topics.ts`) |
 | `src/technical-aeo.ts` | Agent Readiness routes, served at `/agent-readiness/…` with deprecated `/technical-aeo/…` twins: exact-identity `POST /agent-readiness/runs`; legacy score/page/trend reads; bounded crawl summary, page inventory, hierarchy, links/neighbors, semantic subgraph/path, complete-run changes, opt-in dead-links, persisted `/agent-readiness/graph` visualization projection (with server-owned `rootNodeKey`), and `GET /agent-readiness/runs` scan history with per-scan `hasCrawlData`. Legacy score-only runs answer crawl-scoped reads with their no-crawl shape; only unknown run ids 404. All use `notProbeRun()`. |
 | `src/composites.ts` | Composite reads (`/overview`, `/search`) |
 | `src/overview-what-changed.ts` | `/overview.whatChanged`: lost and gained mentions and citations in the latest check, one per query and direction, and runs in progress (Simple and Advanced rules) |
@@ -121,7 +124,7 @@ Single source of truth for API ↔ web ↔ CLI types. Every new route adds a Zod
 Batch dispatch: `src/provider-batch.ts` (dispatch mode, batch status, usage, price schemas, adapter capability), `src/run-dispatch.ts` (`resolveRunDispatchModes`, ineligibility reasons, ledger outcomes, `summarizeRunUsage`), and `src/sweep-pricing.ts` (built-in `DEFAULT_MODEL_PRICES`, `resolveModelPrice`, `estimateAnswerCostMicros`, `buildSnapshotUsage`, `usageCount`: per-answer cost estimates; update a model price here).
 
 ### `packages/db/` — Drizzle ORM, SQLite client, migrations
-Schema in `src/schema.ts`. ER diagram in `docs/data-model.md`.
+See the [schema](../packages/db/src/schema.ts) and the [relationship diagrams](data-model.md#entity-relationships).
 
 ### `packages/config/` — Typed env parsing
 
@@ -135,7 +138,7 @@ Provider packages implement `ProviderAdapter` from `packages/contracts/src/provi
 - `packages/provider-answer-services/src/core/` contains the adapter factory, HTTP and SSE readers, and evidence assembly. `packages/provider-answer-services/src/services/index.ts` registers vendors.
 
 ### Integrations (`packages/integration-*`)
-`integration-google`, `integration-google-ads` (read-only Google Ads discovery and snapshots), `integration-google-analytics`, `integration-bing`, `integration-google-business-profile`, `integration-google-places`, `integration-google-tag-manager` (read-only GTM discovery and live-container snapshots), `integration-openai-ads`, `integration-dataforseo`, `integration-typesafe`, `integration-wordpress`, `integration-commoncrawl`, `integration-cloud-run`, `integration-cloudflare-worker` (transport-neutral edge batch + ES-module direct-push / Queue-producer delivery), `integration-cloudflare-queue` (Queues HTTP pull/ack client), `integration-vercel`, `integration-traffic`, `integration-wordpress-traffic`.
+`integration-google`, `integration-google-ads` (read-only Google Ads discovery and snapshots), `integration-google-analytics`, `integration-bing`, `integration-google-business-profile`, `integration-google-places`, `integration-google-tag-manager` (read-only GTM discovery and live-container snapshots), `integration-openai-ads`, `integration-dataforseo`, `integration-typesafe`, `integration-wordpress`, `integration-webflow`, `integration-commoncrawl`, `integration-cloud-run`, `integration-cloudflare-worker` (transport-neutral edge batch + ES-module direct-push / Queue-producer delivery), `integration-cloudflare-queue` (Queues HTTP pull/ack client), `integration-vercel`, `integration-traffic`, `integration-wordpress-traffic`.
 
 ### Other
 `packages/api-client-generated/` — Hey API generated SDK (`src/generated/`), regenerated by `pnpm gen`.

@@ -3,6 +3,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib'
 import { createClient, migrate, apiKeys, projects, runs, users, type DatabaseClient } from '@canonry/canonry-db'
 import { hashUserPassword } from '@canonry/canonry-api-routes'
 import { RunKinds } from '@canonry/canonry-contracts'
@@ -12,6 +13,7 @@ import type { CanonryConfig } from '../src/config.js'
 
 const FIXTURE_HTML =
   '<!doctype html><html><head><title>canonry</title></head><body><div id="root"></div></body></html>'
+const FIXTURE_SCRIPT = fs.readFileSync(new URL('../../../apps/web/src/lib/ui-telemetry-install.ts', import.meta.url), 'utf8')
 
 const EMBED_ENV = [
   'CANONRY_EMBED',
@@ -60,7 +62,9 @@ async function buildServer(
   fs.mkdirSync(assetsDir, { recursive: true })
   if (withIndexHtml) fs.writeFileSync(path.join(assetsDir, 'index.html'), indexHtml)
   // A real static asset so we can assert the framing header is NOT set on it.
-  fs.writeFileSync(path.join(assetsDir, 'app.js'), 'console.log(1)')
+  fs.writeFileSync(path.join(assetsDir, 'app.js'), FIXTURE_SCRIPT)
+  fs.writeFileSync(path.join(assetsDir, 'app.js.br'), brotliCompressSync(FIXTURE_SCRIPT))
+  fs.writeFileSync(path.join(assetsDir, 'app.js.gz'), gzipSync(FIXTURE_SCRIPT))
 
   const dbPath = path.join(tmpDir, 'test.db')
   const db = createClient(dbPath)
@@ -175,13 +179,26 @@ describe('server embed mode (#716)', () => {
     }
   })
 
-  it('serves the fixture index.html via the assetsDir seam', async () => {
-    const { app, cleanup } = await buildServer()
+  it('serves dynamically injected HTML and correctly encoded static JavaScript', async () => {
+    const { app, cleanup } = await buildServer(undefined, true, { basePath: '/canonry' })
     try {
-      const res = await app.inject({ method: 'GET', url: '/' })
+      const res = await app.inject({ method: 'GET', url: '/canonry/' })
       expect(res.statusCode).toBe(200)
       expect(res.headers['content-type']).toContain('text/html')
       expect(res.body).toContain('id="root"')
+      expect(injectedConfig(res.body).basePath).toBe('/canonry/')
+      expect(res.headers['cache-control']).toBe('no-cache, must-revalidate')
+      for (const encoding of ['br', 'gzip', 'identity']) {
+        const asset = await app.inject({ method: 'GET', url: '/canonry/app.js', headers: { 'accept-encoding': encoding } })
+        expect(asset.statusCode).toBe(200)
+        expect(asset.headers['content-type']).toContain('javascript')
+        expect(asset.headers['vary']).toMatch(/\baccept-encoding\b/i)
+        expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable')
+        expect(asset.headers['content-encoding']).toBe(encoding === 'identity' ? undefined : encoding)
+        const decoded = encoding === 'br' ? brotliDecompressSync(asset.rawPayload)
+          : encoding === 'gzip' ? gunzipSync(asset.rawPayload) : asset.rawPayload
+        expect(decoded.toString()).toBe(FIXTURE_SCRIPT)
+      }
     } finally {
       await cleanup()
     }

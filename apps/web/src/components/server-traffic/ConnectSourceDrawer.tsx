@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowLeft, Bot, Check, Cloud, Copy, ExternalLink, Globe, Shield, Triangle } from 'lucide-react'
+import { ArrowLeft, Bot, Check, Cloud, Copy, ExternalLink, Globe, Shield, Triangle, Upload } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
 
-import { triggerServerTrafficBackfill } from '../../api.js'
+import { isEmbed, isPublicDemo, triggerServerTrafficBackfill } from '../../api.js'
+import { useAccount } from '../../contexts/account-context.js'
 import {
   useConnectServerTrafficCloudRun,
   useConnectServerTrafficVercel,
@@ -15,8 +16,9 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { shellQuote, type CloudRunTrafficSetup } from '@canonry/canonry-contracts'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
+import { AccessLogImportForm } from './AccessLogImportForm.js'
 
-type SourceType = 'cloudflare' | 'wordpress' | 'cloud-run' | 'vercel'
+type SourceType = 'cloudflare' | 'wordpress' | 'cloud-run' | 'vercel' | 'generic-log'
 type Step = 'pick' | SourceType
 
 /**
@@ -40,6 +42,8 @@ export function ConnectSourceDrawer({
   projectName: string
 }) {
   const navigate = useNavigate()
+  const { canWrite } = useAccount()
+  const canImport = canWrite && !isEmbed() && !isPublicDemo()
   const [handoffTarget, setHandoffTarget] = useState(initialCloudRunTarget)
   const [cloudRunBackfill, setCloudRunBackfill] = useState(!initialCloudRunTarget || initialCloudRunTarget.startFromNow === false)
   const firstStep = handoffTarget ? 'cloud-run' : 'pick'
@@ -79,13 +83,15 @@ export function ConnectSourceDrawer({
     >
       <SheetContent onCloseAutoFocus={event => { if (onClosed) { event.preventDefault(); onClosed() } }}>
         {step === 'pick' ? (
-          <SourceTypePicker onPick={setStep} />
+          <SourceTypePicker onPick={setStep} canImport={canImport} />
         ) : step === 'cloudflare' ? (
           <CloudflareGuide projectName={projectName} onBack={() => setStep('pick')} onClose={handleClose} />
         ) : step === 'wordpress' ? (
           <WordpressSourceForm {...formProps} />
         ) : step === 'vercel' ? (
           <VercelSourceForm {...formProps} />
+        ) : step === 'generic-log' ? (
+          <AccessLogImportForm key={projectName} projectName={projectName} onBack={formProps.onBack} onClose={handleClose} onDone={formProps.onSourceConnected} />
         ) : (
           <CloudRunSourceForm {...formProps} initialTarget={handoffTarget} backfill={cloudRunBackfill} onBackfillChange={setCloudRunBackfill} />
         )}
@@ -125,20 +131,26 @@ const SOURCE_TYPES: Array<{
     needs: 'A service account that can read logs',
     icon: Cloud,
   },
+  {
+    type: 'generic-log',
+    name: 'Access-log files',
+    needs: 'nginx or Apache Combined logs, plain text or gzip',
+    icon: Upload,
+  },
 ]
 
-function SourceTypePicker({ onPick }: { onPick: (type: SourceType) => void }) {
+function SourceTypePicker({ onPick, canImport }: { onPick: (type: SourceType) => void; canImport: boolean }) {
   return (
     <>
       <SheetHeader>
         <SheetTitle>Connect a traffic source</SheetTitle>
         <SheetDescription>
-          Pick where your site runs. Canonry reads AI crawler visits and AI referrals from there.
+          Pick where your site runs or import access-log files to read AI traffic.
         </SheetDescription>
       </SheetHeader>
 
       <div className="mt-6 flex flex-col gap-3">
-        {SOURCE_TYPES.map(({ type, name, needs, icon: Icon }) => (
+        {SOURCE_TYPES.filter(source => source.type !== 'generic-log' || canImport).map(({ type, name, needs, icon: Icon }) => (
           <button
             key={type}
             type="button"
@@ -157,7 +169,7 @@ function SourceTypePicker({ onPick }: { onPick: (type: SourceType) => void }) {
       </div>
 
       <p className="mt-6 text-copy-13 text-secondary">
-        Your agent can set up any of these for you. Pick a source to copy instructions for it.
+        Your agent can connect a provider for you, or you can import access-log files here.
       </p>
     </>
   )

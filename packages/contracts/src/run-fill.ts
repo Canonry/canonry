@@ -95,6 +95,36 @@ export const runFillDtoSchema = z.object({
 })
 export type RunFillDto = z.infer<typeof runFillDtoSchema>
 
+const answerCount = z.number().int().nonnegative()
+
+/**
+ * One provider's stored answers in a run, counted by the capture status of
+ * their cited pages. The five counts add up to `answers`.
+ */
+export const runCaptureProviderSchema = z.object({
+  provider: z.string(),
+  answers: answerCount,
+  /** Every source link the engine returned was captured as a page (an answer with no sources counts here). */
+  complete: answerCount,
+  /** Some source links were captured and some were not. */
+  partial: answerCount,
+  /** The engine returned source links and none was captured, or the capture step itself failed. */
+  failed: answerCount,
+  /** The engine's sources are not captured as pages. */
+  unsupported: answerCount,
+  /** Stored before capture status existed: its pages are unknown, never "complete". */
+  notRecorded: answerCount,
+})
+export type RunCaptureProvider = z.infer<typeof runCaptureProviderSchema>
+
+export const runCaptureSchema = z.object({
+  /** Stored answers in the run, across providers. */
+  answers: answerCount,
+  /** Providers in text order. A provider with no stored answer is absent. */
+  byProvider: z.array(runCaptureProviderSchema),
+})
+export type RunCapture = z.infer<typeof runCaptureSchema>
+
 export const runCompletenessDtoSchema = z.object({
   runId: z.string(),
   status: runStatusSchema,
@@ -115,6 +145,13 @@ export const runCompletenessDtoSchema = z.object({
   /** Why it would not, when that reason is permanent. */
   refusal: z.object({ code: runFillRefusalCodeSchema, message: z.string() }).nullable(),
   latestFill: runFillDtoSchema.nullable(),
+  /**
+   * The run's stored answers by the capture status of their cited pages, per
+   * provider. Counted for every run, planned or not. Reads of cited pages
+   * skip `notRecorded` answers and count any status but `complete` as
+   * incomplete.
+   */
+  capture: runCaptureSchema,
 })
 export type RunCompletenessDto = z.infer<typeof runCompletenessDtoSchema>
 

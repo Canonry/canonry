@@ -207,7 +207,7 @@ A run with missing slots finalizes as `partial`. Nothing fills it automatically.
 Fill it synchronously, at the sync price:
 
 ```bash
-canonry run completeness <run-id>          # what is missing, and whether a fill is admitted
+canonry run completeness <run-id>          # what is missing, whether a fill is admitted, and capture status counts per provider
 canonry run fill <run-id> --provider claude --wait
 ```
 

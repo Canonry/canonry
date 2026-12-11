@@ -172,11 +172,12 @@ describe('ui telemetry', () => {
     for (const event of sent) expect(uiTelemetryEventSchema.safeParse(event).success).toBe(true)
   })
 
-  it('tells a project create (201) from an update (200) on the upsert', () => {
+  it('counts a project creation separately from a replacement or partial update', () => {
     const { sent } = capture()
     recordUiApiResult({ method: 'PUT', route: '/api/v1/projects/{name}', status: 201 })
     recordUiApiResult({ method: 'PUT', route: '/api/v1/projects/{name}', status: 200 })
-    expect(actions(sent)).toEqual([['project.create', undefined], ['project.update', undefined]])
+    recordUiApiResult({ method: 'PATCH', route: '/api/v1/projects/{name}', status: 200 })
+    expect(actions(sent)).toEqual([['project.create', undefined], ['project.update', undefined], ['project.update', undefined]])
   })
 
   it('reports unexpected 4xx, every 5xx and network failures, but not expected statuses', () => {
@@ -188,6 +189,7 @@ describe('ui telemetry', () => {
     recordUiApiResult({ method: 'GET', route: '/api/v1/projects/{name}/agent-readiness/runs/{runId}/progress', status: 404 })
     recordUiApiResult({ method: 'GET', route: '/api/v1/projects/{name}/backlinks/domains', status: 404 })
     recordUiApiResult({ method: 'POST', route: '/api/v1/projects', status: 409 })
+    recordUiApiResult({ method: 'PATCH', route: '/api/v1/projects/{name}', status: 409 })
     recordUiApiResult({ method: 'GET', route: '/api/v1/projects/{name}', status: 401 })
     recordUiApiResult({ method: 'POST', route: '/api/v1/telemetry/ui', status: 500 })
     recordUiApiResult({ method: 'GET', route: '/api/v1/projects/acme-co/runs', status: 500 })

@@ -1,5 +1,9 @@
+import { TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH, WEBFLOW_MAX_IMAGE_BASE64, WORDPRESS_MEDIA_MAX_BASE64_LENGTH } from '@canonry/canonry-contracts'
+
 export const CANONRY_MCP_TIERS = [
   'seo',
+  'webflow',
+  'wordpress',
   'core',
   'monitoring',
   'setup',
@@ -14,14 +18,26 @@ export const CANONRY_MCP_TIERS = [
   'gtm',
   'conversion-tracking',
   'traffic',
-  'wordpress',
   'agent',
   'discovery',
 ] as const
 export type CanonryMcpTier = typeof CANONRY_MCP_TIERS[number]
 
+/** Largest enabled upload plus the JSON-RPC envelope and metadata. */
+export function mcpUploadBodyLimit(tiers: readonly CanonryMcpTier[]): number | undefined {
+  const bytes = Math.max(
+    tiers.includes('webflow') ? WEBFLOW_MAX_IMAGE_BASE64 : 0,
+    tiers.includes('wordpress') ? WORDPRESS_MEDIA_MAX_BASE64_LENGTH : 0,
+    // A JSON control character in access-log text occupies six bytes.
+    tiers.includes('traffic') ? TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH * 6 : 0,
+  )
+  return bytes > 0 ? bytes + 64 * 1024 : undefined
+}
+
 export const CANONRY_MCP_TOOLKIT_NAMES = [
   'seo',
+  'webflow',
+  'wordpress',
   'monitoring',
   'setup',
   'gsc',
@@ -33,7 +49,6 @@ export const CANONRY_MCP_TOOLKIT_NAMES = [
   'gtm',
   'conversion-tracking',
   'traffic',
-  'wordpress',
   'agent',
   'discovery',
 ] as const
@@ -54,21 +69,33 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
     whenToLoad: 'Load to inspect saved organic-search estimates, manage exact SEO profiles or explicitly refresh evidence. Search Console observations and AI citation and mention coverage remain separate.',
   },
   {
+    name: 'wordpress',
+    title: 'WordPress pages and SEO',
+    description: 'Read connected WordPress pages, compare live and staging content, and manage approved page, metadata and schema changes.',
+    whenToLoad: 'Load for WordPress audits, structured data, publishing or staging. Configure site credentials privately first.',
+  },
+  {
+    name: 'webflow',
+    title: 'Webflow site and CMS',
+    description: 'Read site inventory and SEO evidence, collect and compare local snapshots, and manage approved CMS drafts and item releases.',
+    whenToLoad: 'Load for Webflow inventory, staged and live CMS comparison, public SEO and JSON-LD checks, offline snapshot changes, or approved edits and publication.',
+  },
+  {
     name: 'monitoring',
     title: 'Measurement, runs, insights, health',
-    description: 'Inspect portfolio and Property measurement, question results, branded and non-brand sentiment and evidence, cited pages and threads (new ones per sweep), content opportunities and addressed-target records, run history, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
-    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, listing the threads and pages engines cite, marking or restoring addressed content targets, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
+    description: 'Inspect portfolio and Property measurement, query results, branded and non-brand sentiment and evidence, source owners and YouTube channel lookups, saved content briefs and analysis, project analytics, run history, intelligence insights, health timelines, and bounded Agent Readiness reads (score, overview, issues, page audit evidence, focused subgraphs, paths, and scan changes).',
+    whenToLoad: 'Load when finding weak Properties, reviewing answers, sentiment and competitors, checking or recording who owns a channel or community, looking up missing YouTube channels, marking or restoring addressed content targets, checking data quality, tying an Agent Readiness page score to concrete findings, investigating site architecture, comparing scans, or diagnosing regressions.',
   },
   {
     name: 'setup',
     title: 'Project setup and measurement',
-    description: 'Manage project configuration, Advanced Measurement drafts, query assets, competitors, schedules, and notification webhooks.',
+    description: 'Read locations and stored backlinks. Manage project configuration, Advanced Measurement drafts, query assets, competitors, schedules, and notification webhooks.',
     whenToLoad: 'Load when onboarding a project, editing its measurement plan, or managing tracked queries, competitors, schedules, or which events a webhook receives.',
   },
   {
     name: 'gsc',
     title: 'Google Search Console',
-    description: 'Read GSC performance, per-query totals, inspections, coverage, sitemaps, and deindexed URLs, and run a Search Console sync when stored data is stale.',
+    description: 'Read stored GSC data, inspect indexing and sitemaps, run a sync, or request live generative AI and platform performance.',
     whenToLoad: 'Load to connect Search Console, select a property, inspect indexing, coverage and sitemaps, or refresh search data with a Search Console sync.',
   },
   {
@@ -116,14 +143,8 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'traffic',
     title: 'Server-side traffic ingestion',
-    description: 'Read complete 7/14/30/90/180-day traffic analytics and crawler / AI-referral hourly rollups straight from server logs (no GA dependency), assess AI-referral bursts from stored evidence (raw counts, candidate bursts, a separate adjusted estimate, coverage limits), connect Cloud Run / WordPress / Vercel sources, trigger syncs, and backfill Cloud Run / Vercel windows.',
-    whenToLoad: 'Load when you need server-log evidence of crawler hits, user-triggered agent request journeys or AI-referral sessions (e.g. confirming GPTBot or ChatGPT-User on a page), when reviewing candidate AI-referral bursts before quoting server-side AI referral totals, or when wiring up / syncing a traffic source.',
-  },
-  {
-    name: 'wordpress',
-    title: 'WordPress posts',
-    description: 'Read blog posts and create or edit drafts on a connected live or staging site.',
-    whenToLoad: 'Load to find a post by caller reference, inspect its current revision or prepare a draft for review.',
+    description: 'Read complete 7/14/30/90/180-day traffic analytics and crawler / AI-referral hourly rollups straight from server logs (no GA dependency), assess AI-referral bursts from stored evidence (raw counts, candidate bursts, a separate adjusted estimate, coverage limits), connect Cloud Run / WordPress / Vercel sources, import nginx or Apache access-log lines, trigger syncs, and backfill Cloud Run / Vercel windows.',
+    whenToLoad: 'Load when you need server-log evidence of crawler hits, user-triggered agent request journeys or AI-referral sessions (e.g. confirming GPTBot or ChatGPT-User on a page), when reviewing candidate AI-referral bursts before quoting server-side AI referral totals, when wiring up / syncing a traffic source, or when importing a web server access log for a site on another host.',
   },
   {
     name: 'agent',

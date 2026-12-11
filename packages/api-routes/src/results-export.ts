@@ -1,6 +1,6 @@
 import { and, asc, eq, gte, lte } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { parseJsonColumn, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { queries, querySnapshots, runs } from '@canonry/canonry-db'
 import {
   citationStateToCited,
   OutcomeStatuses,
@@ -10,13 +10,13 @@ import {
   runStatusSchema,
   runTriggerSchema,
   validationError,
-  type GroundingSource,
   type ResultsExportDto,
   type ResultsExportFormat,
   type ResultsExportRecord,
 } from '@canonry/canonry-contracts'
 import { notProbeRun, resolveProject } from './helpers.js'
 import { withFeatureOutcome } from './feature-outcome.js'
+import { readStoredEvidence } from './stored-evidence.js'
 
 const CSV_COLUMNS = [
   'export_schema_version',
@@ -55,6 +55,11 @@ const CSV_COLUMNS = [
   'search_queries_json',
   // Vendor-neutral evidence (search answer services); empty for engines.
   'answer_evidence_json',
+  // Sentiment's identity verdicts, appended so earlier columns keep their
+  // positions: `wrong-subject` or empty (Simple), and the Properties judged
+  // wrong-subject (Advanced).
+  'mention_identity',
+  'wrong_subject_target_keys_json',
 ] as const
 
 function parseFormat(value: string | undefined): ResultsExportFormat {
@@ -91,24 +96,6 @@ function parseDateBounds(since: string | undefined, until: string | undefined): 
     throw validationError('"until" must be on or after "since"')
   }
   return { sinceIso, untilIso }
-}
-
-function readEvidence(rawResponse: string | null): {
-  groundingSources: GroundingSource[]
-  searchQueries: string[]
-} {
-  const parsed = parseJsonColumn<Record<string, unknown>>(rawResponse, {})
-  const groundingSources = Array.isArray(parsed.groundingSources)
-    ? parsed.groundingSources
-      .filter((source): source is { uri: string; title?: string } =>
-        typeof source === 'object' && source !== null && typeof (source as { uri?: unknown }).uri === 'string',
-      )
-      .map(source => ({ uri: source.uri, title: typeof source.title === 'string' ? source.title : '' }))
-    : []
-  const searchQueries = Array.isArray(parsed.searchQueries)
-    ? parsed.searchQueries.filter((query): query is string => typeof query === 'string')
-    : []
-  return { groundingSources, searchQueries }
 }
 
 function recordMentionState(answerMentioned: boolean | null): ResultsExportRecord['mentionState'] {
@@ -163,6 +150,8 @@ export function renderResultsExportCsv(report: ResultsExportDto): string {
     JSON.stringify(record.groundingSources),
     JSON.stringify(record.searchQueries),
     record.answerEvidence ? JSON.stringify(record.answerEvidence) : null,
+    record.mentionIdentity,
+    JSON.stringify(record.wrongSubjectTargetKeys),
   ].map(csvCell).join(','))
   return [CSV_COLUMNS.join(','), ...rows].join('\r\n') + '\r\n'
 }
@@ -213,6 +202,8 @@ export async function resultsExportRoutes(app: FastifyInstance) {
         citationState: querySnapshots.citationState,
         retrievalStatus: querySnapshots.retrievalStatus,
         answerMentioned: querySnapshots.answerMentioned,
+        mentionIdentity: querySnapshots.mentionIdentity,
+        wrongSubjectTargetKeys: querySnapshots.wrongSubjectTargetKeys,
         citedDomains: querySnapshots.citedDomains,
         citedUrls: querySnapshots.citedUrls,
         captureStatus: querySnapshots.captureStatus,
@@ -233,7 +224,7 @@ export async function resultsExportRoutes(app: FastifyInstance) {
       .all()
 
     const records: ResultsExportRecord[] = rows.map(row => {
-      const evidence = readEvidence(row.rawResponse)
+      const evidence = readStoredEvidence(row.rawResponse)
       const citationState = readCitationState(row)
       return {
         runId: row.runId,
@@ -252,8 +243,13 @@ export async function resultsExportRoutes(app: FastifyInstance) {
         location: row.location,
         citationState,
         cited: citationStateToCited(citationState),
+        // The stored mention, which already leaves out a name match that
+        // sentiment judged wrong-subject (`refreshSnapshotMentionIdentity`);
+        // the two verdict fields say which answers that applied to.
         answerMentioned: row.answerMentioned,
         mentionState: recordMentionState(row.answerMentioned),
+        mentionIdentity: row.mentionIdentity ?? null,
+        wrongSubjectTargetKeys: row.wrongSubjectTargetKeys ?? [],
         citedDomains: row.citedDomains,
         citedUrls: row.citedUrls,
         captureStatus: row.captureStatus,

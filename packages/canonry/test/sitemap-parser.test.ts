@@ -3,6 +3,7 @@ import dns from 'node:dns/promises'
 import http from 'node:http'
 import { gzipSync } from 'node:zlib'
 import { fetchAndParseSitemap } from '../src/sitemap-parser.js'
+import { runFailure } from '../src/sync-outcome.js'
 
 function createServer(routes: Record<string, string>): Promise<{ server: http.Server; baseUrl: string }> {
   return new Promise((resolve) => {
@@ -46,7 +47,7 @@ describe('fetchAndParseSitemap', () => {
     const s = await createServer({ '/sitemap.xml': xml })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)
     expect(urls.length).toBe(3)
     expect(urls.includes('https://example.com/')).toBeTruthy()
     expect(urls.includes('https://example.com/about')).toBeTruthy()
@@ -64,7 +65,7 @@ describe('fetchAndParseSitemap', () => {
     const s = await createServer({ '/sitemap.xml': xml })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)
     expect(urls.length).toBe(2)
   })
 
@@ -103,7 +104,7 @@ describe('fetchAndParseSitemap', () => {
     })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)
     expect(urls.length).toBe(2)
     expect(urls.includes('https://example.com/page1')).toBeTruthy()
     expect(urls.includes('https://example.com/page2')).toBeTruthy()
@@ -113,7 +114,7 @@ describe('fetchAndParseSitemap', () => {
     const s = await createServer({})
     server = s.server
 
-    await expect(() => fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)).rejects.toThrow('404')
+    await expect(() => fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)).rejects.toThrow('404')
   })
 
   it('returns empty array for sitemap with no URLs', async () => {
@@ -124,7 +125,7 @@ describe('fetchAndParseSitemap', () => {
     const s = await createServer({ '/sitemap.xml': xml })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)
     expect(urls.length).toBe(0)
   })
 
@@ -155,7 +156,7 @@ describe('fetchAndParseSitemap', () => {
     })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml.gz`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml.gz`, s.baseUrl)
     expect(urls.length).toBe(2)
     expect(urls.includes('https://example.com/page1')).toBeTruthy()
     expect(urls.includes('https://example.com/page2')).toBeTruthy()
@@ -195,14 +196,12 @@ describe('fetchAndParseSitemap', () => {
     })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)
     expect(urls).toEqual(['https://example.com/page-from-good-child'])
   })
 
   it('rejects sitemap URLs that resolve to private / metadata ranges (SSRF guard)', async () => {
-    // Literal addresses — no DNS, deterministic. Loopback is intentionally
-    // allowed (see `sitemapFetch`), but these non-loopback internal ranges
-    // and the cloud metadata IP must be blocked before any fetch.
+    // Literal addresses exercise the egress policy without DNS.
     await expect(() => fetchAndParseSitemap('http://169.254.169.254/sitemap.xml')).rejects.toThrow(/rejected/)
     await expect(() => fetchAndParseSitemap('http://10.0.0.5/sitemap.xml')).rejects.toThrow(/rejected/)
     await expect(() => fetchAndParseSitemap('http://192.168.1.1/sitemap.xml')).rejects.toThrow(/rejected/)
@@ -244,7 +243,7 @@ describe('fetchAndParseSitemap', () => {
     })
     server = s.server
 
-    expect(await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)).toEqual(['https://example.com/moved'])
+    expect(await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)).toEqual(['https://example.com/moved'])
   })
 
   // The redirect is checked like the first request. 0.0.0.0 reaches this
@@ -274,13 +273,38 @@ describe('fetchAndParseSitemap', () => {
     })
     server = s.server
 
-    // The message names the sitemap that was asked for and the hop that was refused.
+    const error = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl).catch((err: unknown) => err)
+    expect(runFailure(error)).toMatchObject({ reasonCode: 'BLOCKED_UNSAFE_URL' })
     const port = Number(new URL(s.baseUrl).port)
-    await expect(() => fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)).rejects.toThrow(new Error(
-      `Sitemap ${s.baseUrl}/sitemap.xml rejected: Refused to connect to ${new URL(location(port)).host}: ` +
-      'must not resolve to a private or loopback address',
-    ))
+    expect(error).toMatchObject({
+      message: `Sitemap ${s.baseUrl}/sitemap.xml rejected: Refused to connect to ${new URL(location(port)).host}: outside the selected local site`,
+    })
     expect(served).toEqual(['/sitemap.xml'])
+  })
+
+  it('limits local sitemap overrides and nested files to the selected local site', async () => {
+    const served: string[] = []
+    const routes: Record<string, string> = {}
+    const s = await createServer(routes)
+    server = s.server
+    server.on('request', req => served.push(req.url ?? ''))
+    const sitemapUrl = s.baseUrl + '/sitemap.xml'
+    const alias = sitemapUrl.replace('127.0.0.1', 'external.example.com')
+    vi.spyOn(dns, 'resolve4').mockResolvedValue(['127.0.0.1'])
+    vi.spyOn(dns, 'resolve6').mockResolvedValue([])
+    routes['/sitemap.xml'] = `<sitemapindex>
+      <sitemap><loc>${s.baseUrl}/approved.xml</loc></sitemap>
+      <sitemap><loc>${alias.replace('sitemap.xml', 'secret.xml')}</loc></sitemap>
+    </sitemapindex>`
+    routes['/approved.xml'] = '<urlset><url><loc>https://example.com/about</loc></url></urlset>'
+    routes['/secret.xml'] = '<urlset><url><loc>https://internal.example/private</loc></url></urlset>'
+    for (const url of [sitemapUrl, alias]) {
+      const error = await fetchAndParseSitemap(url, new URL(alias).origin).catch((err: unknown) => err)
+      expect(runFailure(error)).toMatchObject({ reasonCode: 'BLOCKED_UNSAFE_URL' })
+    }
+    expect(served).toEqual([])
+    expect(await fetchAndParseSitemap(sitemapUrl, s.baseUrl)).toEqual(['https://example.com/about'])
+    expect(served).toEqual(['/sitemap.xml', '/approved.xml'])
   })
 
   it('rejects a nested sitemap-index entry pointing at an internal host', async () => {
@@ -310,7 +334,7 @@ describe('fetchAndParseSitemap', () => {
     })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)
     expect(urls).toEqual([])
   })
 
@@ -350,7 +374,7 @@ describe('fetchAndParseSitemap', () => {
     })
     server = s.server
 
-    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`)
+    const urls = await fetchAndParseSitemap(`${s.baseUrl}/sitemap.xml`, s.baseUrl)
     expect(urls).toEqual(['https://example.com/dedup-page'])
     expect(childCalls.length).toBe(1)
   })

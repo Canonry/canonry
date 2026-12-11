@@ -5,73 +5,63 @@ description: Shared Canonry vocabulary, evidence scope, comparison rules, and au
 
 <!-- Generated from docs/agent-operations/v1.md by pnpm guide:sync. Do not edit. -->
 
-> **Built-in Aero:** your available `canonry_*` tools are already loaded, and
-> you read this guide through `read_skill_doc` (slug `agent-operations`). Your
-> catalog does not include `canonry_help` or `canonry_load_toolkit`; the
-> connection and navigation steps below are for external MCP hosts. It also
-> leaves out the provider connection actions the guide names
-> (`canonry_provider_test`, `canonry_provider_settings_update` and
-> `canonry_providers_reload`): they spend on or change the operator's
-> install-wide provider accounts, so the operator runs them from the dashboard
-> or CLI. Your project-scoped tools use the current session's project.
-> Dashboard selections are not passed to chat: resolve the requested Property,
-> market, filters, or page before making a scoped claim. The
-> `portfolio-analysis` and `site-health` skill docs cover those investigations
-> for Simple and Advanced portfolios.
+> **Built-in Aero:** use the current project. Check the Property, market,
+> filters and page because chat does not inherit dashboard selections.
+> Use `read_skill_doc` for `portfolio-analysis` and `site-health`.
+> External hosts use `canonry_help` and `canonry_load_toolkit`.
+> Leave `canonry_provider_test`, `canonry_provider_settings_update` and
+> `canonry_providers_reload` to the administrator. Only operators can use
+> `canonry_telemetry_get`, `canonry_telemetry_update` and `canonry_logs_list`.
+> None of those eight tools is available in Aero.
 
 # Canonry Operations Guide v1
 
-Canonry is an agent-first AI visibility platform. MCP is the universal entry
-point for connected agents. Host-native skills are optional upgrades, not a
-prerequisite or a permission mechanism.
+MCP is the universal entry point for connected agents.
+Host-native skills are optional upgrades. They grant no permissions.
 
 ## Connect and choose a route
 
-Read the initialization guidance, then call `canonry_help` with an `intent`:
-`status`, `diagnose`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
-`seo`, `reports`, `start`, or a short task
-description. Use `start` when the user is new or unsure what to ask. Select an accessible project with `canonry_projects_list` before
-using its exact name in project tools. Inspect each listed tool's input schema;
-help suggests tool names, not invented arguments or authorization.
+Read the initialization guidance. Call `canonry_help` with a task description
+in `intent`. Use `start` for a new user. Other intents include `status`,
+`diagnose`, `mentions`, `citations`, `operations`, `prospecting`, `measurement`,
+`integrations`, `connections`, `seo`, `wordpress`, `webflow` and `reports`.
+Use an exact project name from `canonry_projects_list`. Check each tool's input schema.
 
-Help returns a versioned, compact route: connection `mode`, available `next`
-tools, workflow guidance, approval boundaries, and this guide's URL. It performs
-no provider calls, reads no project data, and changes no permissions.
-`next` lists stored reads. Optional `actions` lists loaded tools for work that
-requires approval; listing an action does not authorize or execute it.
-`includeCatalog: true` additionally returns toolkit details when needed.
+Help returns the connection `mode`, available stored reads in `next`, guidance,
+approval requirements and the guide URL. It reads no project data, calls no
+providers and changes no permissions. Get approval before using a tool in
+`actions`. Use `includeCatalog: true` for toolkit details.
 
-Analysis routes also return `playbooks`: Canonry's analyst playbooks for that
-work, the same files its built-in agent reads. Read each one before
-interpreting results. `canonry_help({ playbook: "<slug>" })` returns its full
-text, a note on using it over MCP, and every available slug. Playbooks are
-guidance, not permission.
+For a specific question, call `preferredTool` when it appears in `next`.
+Hosted catalogs are fixed. On progressive stdio, pass `load: true` with the
+intent to load the matching toolkit. Otherwise, use `canonry_load_toolkit`
+with a name from `loadToolkits`. Loading changes discovery only.
 
-Hosted connections use a fixed catalog. Help only suggests tools offered by that
-connection; it never tells a hosted agent to dynamically load a toolkit. A
-progressive local stdio connection may return `loadToolkits`: call
-`canonry_load_toolkit` with one returned name, await it, then call help again.
-Loading only changes local tool discovery, never server authority.
+Read the recommended `playbooks` before interpreting results.
+`canonry_help({ playbook: "<slug>" })` returns the full text, MCP instructions
+and available slugs. A playbook grants no permissions.
 
-The optional `canonry://agent-operations/v1` MCP resource contains this same
-guide. If the host cannot read resources or open links, continue through help.
 Do not install a plugin, local runtime, or skill merely to use connected MCP.
-An installed Codex or Claude Canonry skill contains a generated copy of this
-guide plus links to host-native references. It does not replace runtime help.
+The optional resource
+`canonry://agent-operations/v1` and the Codex and Claude skills include this
+guide. If links or resources are unavailable, continue with help.
 
 ## Vocabulary and evidence
 
 - **Mentioned** means the brand appears in answer text. **Cited** means its
   domain appears in source links. Either, both, or neither can occur; never
   compute one signal from the other.
+- Use `canonry_answer_mentions` to count answers naming a brand. Pass
+  `queryContains` to filter the query text, `queryClass` to select one class,
+  and `brand` to check an additional name. Search returns ranked examples.
+  For cited videos and their stored owners use `canonry_citation_social`.
 - `answerMentioned: null` means not checked, not false. Missing runs and empty
   populations mean no measurement, not zero visibility.
 - `citationState: not-measured` (with `cited: null`) means the adapter captures
   no structured sources, as with Local chat completions. Canonry excludes those
   answers from cited rates and counts them in `citationNotMeasured`. The cited
   rate is null when there are no measured citations. Canonry still measures
-  mentions on those answers. Other reads show the
-  same state in their own shape:
+  mentions on those answers. Other reads show not-measured as:
   - visibility report: an answer's `citationUnavailableReason:
     citation-not-measured`, or a rate's `reason: citation-not-measured`;
   - Advanced metrics: `{state: unavailable, reason: citation_not_measured}`;
@@ -122,13 +112,18 @@ settings on a matching running local server and reports whether they became
 active. If the server is offline, start it to apply the saved settings. For an
 explicit reload of the connected server's own config, use
 `canonry settings reload-providers` or `canonry_providers_reload` with install
-administrator authority. Remote servers are never reloaded automatically by
-bootstrap, and a local server that belongs to another install is left alone.
+administrator authority. Bootstrap never reloads a remote server or a local
+server that belongs to another install.
 Ports and database settings still need a restart.
 
 **Diagnose:** inspect stored history and comparable evidence. Explain what
 changed separately from why it might have changed. A hypothesis is not a
 measured cause. Propose bounded verification if stored evidence is insufficient.
+
+**Cited sources:** `canonry_citation_urls` lists cited pages and
+`canonry_citation_social` cited videos and posts with their owner; `query`
+narrows either to one query. Owner `unknown` never means "not ours".
+`byPlatform`, `byOwner` and `groups` overlap: never add them up.
 
 **Agent Readiness:** read `canonry_agent_readiness_issues` for stored findings,
 affected-page counts and example URLs, then `canonry_agent_readiness_issue_pages`
@@ -144,7 +139,7 @@ Inspect stored provider settings first. Agree on the company, domain, selected
 providers, and queries before starting the quota-spending snapshot action.
 Browser-only selection requires manual queries. Progressive stdio help offers
 the discovery toolkit when this connection permits snapshots; load it, then
-call help again. Fixed catalogs offer only already available actions. Read-only
+call help again. Read-only
 and restricted connections must not bypass missing snapshot access.
 
 **Measurement:** inspect the existing setup and results before proposing edits.
@@ -159,6 +154,9 @@ Use a supported preview where available, inspect its exact destination and
 revision, then seek approval for the actual change. A preview may itself require
 write permission; never treat a dry-run flag as a universal safety guarantee.
 
+Query topics (`canonry_topics_list`) group a Simple project's queries. Topic
+writes need approval and never change a query or its history.
+
 `canonry_discover_harvest` reads saved probes and can send query text to Gemini
 to check for paraphrases. Get approval for that live work. Harvest requires an
 administrator account or a bearer key with `*` scope and access to the project.
@@ -166,8 +164,7 @@ Use the saved session read for stored-only work. Promoting candidates needs its
 own approval.
 
 **Integrations:** inspect stored connection state and snapshot freshness first.
-For project setup, call `canonry_help({intent:"connect"})`. Its actions and
-toolkit suggestions reflect the current MCP connection. The getting-started
+For project setup, call `canonry_help({intent:"connect"})`. The getting-started
 playbook covers browser consent, saved credentials and resource selection.
 Provider configuration evidence does not prove a browser event fired or a
 conversion was recorded. Connection, resource selection, refresh/sync, and live
@@ -185,7 +182,8 @@ Properties individually; do not silently replace mention ranking with citation
 ranking. Compact `nextCursor` completes only `pageList`; use `list` to enumerate
 one ranking, markets, observed names or cited domains, preserving filters.
 First-page sibling lists are bounded summaries. Keep sample sizes and ties
-visible. Preparing a report does not
+visible. By topic, read `canonry_visibility_stats` with `groupBy:
+"topic"` and say membership is current. Preparing a report does not
 authorize new measurement.
 
 ## Authority and approval
@@ -206,7 +204,7 @@ optional Local key. Both require `settings.write`; neither accepts credentials.
 A reset, restoring the endpoint and removing the Local key included, also
 requires install administrator authority. Pass the `revision` from
 `canonry_provider_settings_get` as `expectedRevision` to reject a stale edit.
-Server telemetry reads and updates additionally require operator authority.
+Server telemetry reads and updates also require operator authority.
 Ordinary audit-history reads omit internal telemetry events and their state.
 
 Operator authority is deny-by-default and separate from customer admin roles.
@@ -228,12 +226,11 @@ application logger and Fastify request/error logging. It requires an
 instance-wide `logs.read` grant (or wildcard) and a host-approved direct bearer.
 Browser sessions, OAuth/delegated credentials, customer admins, and project-scoped
 keys cannot use it, even with a project filter or a matching allowlist ID.
-A `logs.read`-only key is read-only automatically, without a
+A `logs.read`-only key is read-only without a
 second `read` marker. Named `*.read` scopes cannot grant mutations; an explicit
 write grant is needed and remains subject to its route gates. Returned messages
 are sanitized and bounded; raw request or response bodies, headers, cookies,
-provider payloads, and stacks are not
-part of the queryable surface. The same secret-redaction policy runs before
+provider payloads, and stacks are never queryable. The same secret-redaction policy runs before
 console output and storage. Do not deliberately log secrets: redaction is a
 defense in depth, not permission to put credentials into diagnostic strings.
 Opaque escaped payloads containing secret assignments are omitted when safe

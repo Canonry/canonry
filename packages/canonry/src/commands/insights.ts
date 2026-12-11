@@ -1,3 +1,4 @@
+import type { InsightDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
@@ -33,6 +34,16 @@ export async function listInsights(
     return
   }
 
+  printInsights(insights)
+}
+
+export async function getInsight(project: string, id: string, format?: string): Promise<void> {
+  const insight = await createApiClient().getInsight(project, id)
+  if (isMachineFormat(format)) return printJson(insight)
+  printInsights([insight])
+}
+
+function printInsights(insights: InsightDto[]): void {
   for (const insight of insights) {
     const severity = insight.severity.toUpperCase().padEnd(8)
     const dismissed = insight.dismissed ? ' [dismissed]' : ''

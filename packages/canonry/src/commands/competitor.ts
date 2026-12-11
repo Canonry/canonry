@@ -103,6 +103,19 @@ async function waitForCompetitorFields(client: ReturnType<typeof getClient>, pro
   }
 }
 
+export async function replaceCompetitors(project: string, competitors: string[], acknowledgeBulkAdd?: boolean, format?: string): Promise<void> {
+  const rows = await createApiClient().replaceCompetitors(project, { competitors, acknowledgeBulkAdd })
+  if (format === 'jsonl') return emitJsonl(rows)
+  if (isMachineFormat(format)) return printJson(rows)
+  console.log(`Tracking ${rows.length} competitors for ${project}.`)
+}
+
+export async function removeCompetitorById(project: string, id: string, format?: string): Promise<void> {
+  await createApiClient().deleteCompetitorById(project, id)
+  if (isMachineFormat(format)) return printJson({ ok: true })
+  console.log(`Removed competitor ${id} from ${project}.`)
+}
+
 /** Import curated competitors in a single append, retaining aliases per entry. */
 export async function importCompetitors(project: string, filePath: string, format?: string, completion: CompetitorCompletionOptions = {}): Promise<void> {
   const timeout = completionTimeout(completion)

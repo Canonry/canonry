@@ -57,6 +57,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Projects",
     "summary": "Add, remove, list competitors and their aliases"
   },
+  "topics": {
+    "section": "Projects",
+    "summary": "Group tracked queries into topics you choose"
+  },
   "run": {
     "section": "Monitoring",
     "summary": "Trigger visibility sweeps"
@@ -69,6 +73,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Monitoring",
     "summary": "One-shot AI perception report"
   },
+  "snapshots": {
+    "section": "Monitoring",
+    "summary": "List stored query snapshots and compare two runs"
+  },
   "status": {
     "section": "Monitoring",
     "summary": "Show project summary"
@@ -76,6 +84,10 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   "evidence": {
     "section": "Monitoring",
     "summary": "Show per-query results"
+  },
+  "answer-mentions": {
+    "section": "Monitoring",
+    "summary": "Count stored answers naming each brand by query and provider"
   },
   "answerability": {
     "section": "Monitoring",
@@ -91,7 +103,7 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "insights": {
     "section": "Monitoring",
-    "summary": "Show intelligence insights"
+    "summary": "List insights, inspect one by ID or dismiss it"
   },
   "health": {
     "section": "Monitoring",
@@ -113,13 +125,17 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
     "section": "Integrations",
     "summary": "Bing Webmaster Tools"
   },
+  "webflow": {
+    section: "Integrations",
+    summary: "Connect a Webflow site and inspect pages, collections, items, assets and published URLs",
+  },
   "wordpress": {
     "section": "Integrations",
     "summary": "WordPress REST API"
   },
   "traffic": {
     "section": "Integrations",
-    "summary": "Server-side traffic ingestion (Cloud Run)"
+    "summary": "Connect server traffic sources and inspect stored requests"
   },
   "journeys": {
     "section": "Integrations",
@@ -203,7 +219,11 @@ export const CLI_ROOT_SUMMARIES: Record<string, { section: string; summary: stri
   },
   "citations": {
     "section": "Monitoring",
-    "summary": "Read stored citation evidence"
+    "summary": "Read stored citation evidence and look up cited videos"
+  },
+  "source-owners": {
+    "section": "Monitoring",
+    "summary": "List, set, remove who owns a cited social channel or community"
   },
   "visibility-stats": {
     "section": "Monitoring",

@@ -185,12 +185,13 @@ describe('computeVisibilityCompare — share of voice', () => {
     expect(metricOf(dto, 'mention-share-of-voice').from).toMatchObject({ numerator: 1, denominator: 3 })
   })
 
-  it('labels named SoV pooled when no project identity can classify the basket', () => {
+  it('labels both share-of-voice metrics pooled when no project identity can classify the basket', () => {
     const competitors = [{ domain: 'rival.com', brandTokens: ['rival'] }]
     const s = () => snap({ queryId: 'q1', provider: 'openai', answerText: 'Rival is one option.' })
     const dto = computeVisibilityCompare(build([s()], [s()], { competitors }))
 
     expect(metricOf(dto, 'mention-share-of-voice').queryClass).toBe('pooled')
+    expect(metricOf(dto, 'cited-share-of-voice').queryClass).toBe('pooled')
   })
 
   it('leaves a no-retrieval answer out of the cited denominator but keeps it in the mention denominator', () => {
@@ -261,6 +262,32 @@ describe('computeVisibilityCompare — share of voice', () => {
     expect(metricOf(dto, 'cited-rate-non-brand').to).toMatchObject({ numerator: 1, denominator: 1, excludedUnknown: 1, excludedNotMeasured: 1 })
   })
 
+  it('counts a class cited rate\'s no-search answers apart from its unknown captures, as the pooled cited rate does', () => {
+    // A frozen frame records capture completeness and retrieval. An answer
+    // written without a web search leaves the cited denominator as
+    // excludedNoRetrieval, never as an unknown capture; an incomplete source
+    // list stays unknown even when that answer did not search either, and an
+    // engine without sources is not measured however it answered.
+    const queries = [{ id: 'category', query: 'best services' }]
+    const row = (over: Partial<VisibilityCompareSnapshotInput> = {}) =>
+      snap({ queryId: 'category', provider: 'openai', queryClass: 'non-brand', citationChecked: true, retrievalStatus: 'used', ...over })
+    const month = [
+      row({ citationState: 'cited' }),
+      row(),
+      row({ retrievalStatus: 'not-used' }),
+      row({ citationChecked: false, retrievalStatus: 'not-used' }),
+      row({ provider: 'local', citationState: 'not-measured', retrievalStatus: 'not-used' }),
+    ]
+    const dto = computeVisibilityCompare(build(month, month, { queries, frozenClassification: true }))
+    const expected = { availability: 'available', point: 0.5, ciLow: 0.0945, ciHigh: 0.9055, numerator: 1, denominator: 2, excludedUnknown: 1, excludedNoRetrieval: 1, excludedNotMeasured: 1 }
+    expect(metricOf(dto, 'cited-rate-non-brand').from).toEqual(expected)
+    expect(metricOf(dto, 'cited-rate-non-brand').to).toEqual(expected)
+    // The pooled cited rate reads the same five answers and agrees.
+    expect(metricOf(dto, 'cited-rate').from).toEqual(expected)
+    // Brand recall needs no search: the mention rate keeps all five answers.
+    expect(metricOf(dto, 'mention-rate-non-brand').from).toMatchObject({ numerator: 0, denominator: 5, excludedUnknown: 0 })
+  })
+
   it('does not exclude an answer whose retrieval could not be detected (unknown)', () => {
     // `unknown` means detection did not prove an absence; laundering it into a
     // no-search exclusion would assert a fact the observation never made.
@@ -315,6 +342,77 @@ describe('computeVisibilityCompare — no competitive frame', () => {
     }
     // The absolute cited rate still reports the citations — the frame-free info lives there.
     expect(metricOf(dto, 'cited-rate').from.point).toBe(1)
+  })
+
+  it('reports no competitive frame for a frozen class whose rows track no competitor, though the other class tracks one', () => {
+    // A market where only the branded Target tracks Rival. The frame's
+    // competitor list is every row's union, so it names Rival, but the
+    // non-brand rows share of voice reads track nobody: scored, the share
+    // would be the project's own count over itself.
+    const queries = [{ id: 'brand', query: 'Demo pricing' }, { id: 'cat', query: 'best crm tools' }]
+    const competitors = [{ domain: 'rival.example', brandTokens: [] }]
+    const row = (queryId: string, queryClass: 'branded' | 'non-brand', tracked: string[], named: string[] = []) => snap({
+      queryId, provider: 'openai', queryClass, citationState: 'cited', citationChecked: true, answerMentioned: true,
+      competitorDomains: tracked, competitorMentions: named, competitorCitations: named,
+    })
+    const branded = row('brand', 'branded', ['rival.example'], ['rival.example'])
+    const untracked = [row('cat', 'non-brand', []), row('cat', 'non-brand', []), branded]
+    const dto = computeVisibilityCompare(build(untracked, untracked, { queries, competitors, frozenClassification: true }))
+    const unscored = { availability: 'no-competitive-frame', point: null, ciLow: null, ciHigh: null, numerator: 2, denominator: 0 }
+    expect(metricOf(dto, 'mention-share-of-voice')).toMatchObject({ queryClass: 'non-brand', verdict: 'insufficient-data' })
+    expect(metricOf(dto, 'mention-share-of-voice').from).toEqual(unscored)
+    expect(metricOf(dto, 'cited-share-of-voice')).toMatchObject({ queryClass: 'non-brand', verdict: 'insufficient-data' })
+    expect(metricOf(dto, 'cited-share-of-voice').from).toEqual({ ...unscored, excludedUnknown: 0 })
+
+    // The same answers once the non-brand rows track Rival, which one of them names and cites: 2 to 1.
+    const tracked = [row('cat', 'non-brand', ['rival.example'], ['rival.example']), row('cat', 'non-brand', ['rival.example']), branded]
+    const scored = computeVisibilityCompare(build(tracked, tracked, { queries, competitors, frozenClassification: true }))
+    for (const key of ['mention-share-of-voice', 'cited-share-of-voice'] as const) {
+      expect(metricOf(scored, key).from, key).toMatchObject({ availability: 'available', point: 0.6667, numerator: 2, denominator: 3 })
+    }
+  })
+})
+
+describe('computeVisibilityCompare — cited share of voice reads non-brand queries', () => {
+  // Engines cite the project's own site for the branded query, and mostly
+  // Rival for the category queries. Pooled, the project leads Rival 7 to 4;
+  // over non-brand queries it trails 1 to 4.
+  const queries = [
+    { id: 'brand', query: 'Demo pricing' },
+    { id: 'cat-a', query: 'best crm tools' },
+    { id: 'cat-b', query: 'crm for startups' },
+  ]
+  const competitors = [{ domain: 'rival.com', brandTokens: ['rival'] }]
+  const month = (): VisibilityCompareSnapshotInput[] => [
+    ...Array.from({ length: 6 }, () => snap({ queryId: 'brand', provider: 'openai', citationState: 'cited', citedDomains: ['demo.com'] })),
+    snap({ queryId: 'cat-a', provider: 'openai', citationState: 'cited', citedDomains: ['demo.com', 'rival.com'] }),
+    snap({ queryId: 'cat-a', provider: 'openai', citedDomains: ['rival.com'] }),
+    snap({ queryId: 'cat-b', provider: 'openai', citedDomains: ['www.rival.com'] }),
+    snap({ queryId: 'cat-b', provider: 'openai', citedDomains: ['rival.com'] }),
+    // An engine without sources answers the branded query; it leaves every cited figure.
+    snap({ queryId: 'brand', provider: 'local', citationState: 'not-measured' }),
+  ]
+
+  it('counts only non-brand answers, so pooled brand citations cannot flip the ranking', () => {
+    const dto = computeVisibilityCompare(build(month(), month(), { queries, competitors, brandNames: ['Demo'] }))
+    const share = metricOf(dto, 'cited-share-of-voice')
+    expect(share).toMatchObject({ queryClass: 'non-brand', driftRobust: true, verdict: 'within-noise' })
+    // 1 project citation against 4 Rival citations (www. matches as a subdomain).
+    for (const side of [share.from, share.to]) {
+      expect(side).toEqual({ availability: 'available', point: 0.2, ciLow: 0.0362, ciHigh: 0.6245, numerator: 1, denominator: 5 })
+    }
+    // The same project citations the class rates count: 1 non-brand + 6 branded = the 7 pooled.
+    expect(metricOf(dto, 'cited-rate-non-brand').from).toMatchObject({ numerator: 1, denominator: 4 })
+    expect(metricOf(dto, 'cited-rate-branded').from).toMatchObject({ numerator: 6, denominator: 6, excludedNotMeasured: 1 })
+    expect(metricOf(dto, 'cited-rate').from).toMatchObject({ numerator: 7, denominator: 10, excludedNotMeasured: 1 })
+  })
+
+  it('pools every answer, labelled pooled, only when no brand name can split the basket', () => {
+    const dto = computeVisibilityCompare(build(month(), month(), { queries, competitors }))
+    expect(metricOf(dto, 'cited-share-of-voice')).toMatchObject({
+      queryClass: 'pooled',
+      from: { point: 0.6364, numerator: 7, denominator: 11, excludedNotMeasured: 1 },
+    })
   })
 })
 
@@ -640,10 +738,14 @@ describe('computeVisibilityCompare — answer matching', () => {
 
     // Non-brand May answers: the project is named in 4 (Demo Co, démo-co,
     // DemoCo, Demo Co), Rival in 3 and Other Tool in 2, so share is 4 / 9.
-    // June: project 2, Rival 2, Other Tool 1, so 2 / 5. Claude changed model,
-    // so it is excluded from every metric but still reported. Class rates split
-    // the same basket into non-brand (q-cat, q-alt) and branded (q-brand); a
-    // null mention leaves only the mention denominator (excludedUnknown).
+    // June: project 2, Rival 2, Other Tool 1, so 2 / 5. Cited share reads the
+    // same non-brand answers: May, the project is cited once against Rival
+    // and Other Tool once each (1 / 3); June, once against Rival once (1 / 2).
+    // June's branded citation (q-brand) stays out; pooled, it would read 2 / 3.
+    // Claude changed model, so it is excluded from every metric but still
+    // reported. Class rates split the same basket into non-brand (q-cat, q-alt)
+    // and branded (q-brand); a null mention leaves only the mention
+    // denominator (excludedUnknown).
     expect(dto).toEqual({
       project: 'demo',
       from: { month: '2026-05', since: '2026-05-01T00:00:00.000Z', until: '2026-05-31T23:59:59.999Z', runCount: 7, lowRunCount: false },
@@ -657,10 +759,10 @@ describe('computeVisibilityCompare — answer matching', () => {
           rateRatio: 0.9, direction: 'down', verdict: 'within-noise',
         },
         {
-          key: 'cited-share-of-voice', label: 'Cited share of voice', queryClass: 'all', driftRobust: true,
+          key: 'cited-share-of-voice', label: 'Cited share of voice', queryClass: 'non-brand', driftRobust: true,
           from: { availability: 'available', point: 0.3333, ciLow: 0.0615, ciHigh: 0.7923, numerator: 1, denominator: 3 },
-          to: { availability: 'available', point: 0.6667, ciLow: 0.2077, ciHigh: 0.9385, numerator: 2, denominator: 3 },
-          rateRatio: 2, direction: 'up', verdict: 'within-noise',
+          to: { availability: 'available', point: 0.5, ciLow: 0.0945, ciHigh: 0.9055, numerator: 1, denominator: 2 },
+          rateRatio: 1.5, direction: 'up', verdict: 'within-noise',
         },
         {
           key: 'mention-rate', label: 'Named rate', queryClass: 'all', driftRobust: false,

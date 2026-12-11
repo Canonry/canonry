@@ -97,6 +97,34 @@ beforeEach(() => {
   fetchAndParseSitemapMock.mockReset()
 })
 
+it.each([
+  ['gsc-sync', executeGscSync],
+  ['inspect-sitemap', executeInspectSitemap],
+] as const)('%s discards a refresh after reauthorization and resumes with the current grant', async (kind, execute) => {
+  const db = setup({ kind })
+  const settings = config({ tokenExpiresAt: '2020-01-01T00:00:00Z' })
+  const saveConfigPatch = vi.fn()
+  const pending = Promise.withResolvers<{ access_token: string; expires_in: number }>()
+  refreshAccessTokenMock.mockReturnValueOnce(pending.promise)
+  fetchSearchAnalyticsMock.mockResolvedValue([])
+  fetchAndParseSitemapMock.mockResolvedValue(['https://harborline.example.com/'])
+  inspectUrlMock.mockResolvedValue({ inspectionResult: { indexStatusResult: { verdict: 'PASS' } } })
+  const run = execute(db, 'run_1', 'proj_gsc', { config: settings, saveConfigPatch })
+  const entry = settings.google!.connections![0]!
+  settings.google!.connections![0] = { ...entry, grantId: 'new-grant', accessToken: 'new-token', tokenExpiresAt: '2099-01-01T00:00:00Z' }
+  pending.resolve({ access_token: 'stale', expires_in: 3600 })
+  await expect(run).rejects.toMatchObject({ code: 'OPERATION_IN_PROGRESS' })
+  expect(saveConfigPatch).not.toHaveBeenCalled()
+  expect(fetchSearchAnalyticsMock).not.toHaveBeenCalled()
+  expect(fetchAndParseSitemapMock).not.toHaveBeenCalled()
+  expect(db.select().from(runs).get()).toMatchObject({ status: 'failed' })
+  db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind, status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+  await execute(db, 'run_2', 'proj_gsc', { config: settings, saveConfigPatch })
+  const calls = [...fetchSearchAnalyticsMock.mock.calls, ...inspectUrlMock.mock.calls]
+  expect(calls[0]?.[0]).toBe('new-token')
+  expect(refreshAccessTokenMock).toHaveBeenCalledOnce()
+})
+
 describe('search_console sync outcome', () => {
   it('reports rows and distinct pages after the sync is saved', async () => {
     const db = setup()

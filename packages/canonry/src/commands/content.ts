@@ -204,12 +204,27 @@ export async function generateContentBrief(project: string, targetRef: string, o
     forceRefresh: opts.force,
   })
 
-  // Object command — jsonl degrades to the json document (no streamable collection).
-  if (isMachineFormat(opts.format)) {
-    printJson(response)
-    return
-  }
+  printBrief(response, opts.format)
+}
 
+export async function analyzeContent(project: string, targetRef: string, opts: BriefOpts): Promise<void> {
+  const analysis = await createApiClient().analyzeContent(project, targetRef, {
+    provider: opts.provider, model: opts.model, forceRefresh: opts.force,
+  })
+  if (isMachineFormat(opts.format)) return printJson(analysis)
+  console.log(analysis.responseText)
+}
+
+export async function showSavedContent(project: string, targetRef: string, kind: 'analysis' | 'saved-brief', format?: string) {
+  const client = createApiClient()
+  if (kind === 'saved-brief') return printBrief(await client.getContentBrief(project, targetRef), format)
+  const analysis = await client.getContentAnalysis(project, targetRef)
+  if (isMachineFormat(format)) return printJson(analysis)
+  console.log(analysis.responseText)
+}
+
+function printBrief(response: RecommendationBriefDto, format?: string) {
+  if (isMachineFormat(format)) return printJson(response)
   const b = response.brief
   console.log(`Brief for: ${b.targetQuery}`)
   console.log(`Surface:   ${b.winnabilityClass}`)

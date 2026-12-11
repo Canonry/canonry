@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes, type OutcomeTelemetryEvent } from '../src/index.js'
 import { featureOutcomes } from './feature-outcome-capture.js'
-import { resultsExportDtoSchema, type AnswerEvidence } from '@canonry/canonry-contracts'
+import { parseCsvRecords, resultsExportDtoSchema, type AnswerEvidence } from '@canonry/canonry-contracts'
 
 interface ResultExportResponse {
   schemaVersion: string
@@ -25,6 +25,8 @@ interface ResultExportResponse {
     cited: boolean
     answerMentioned: boolean | null
     mentionState: string | null
+    mentionIdentity: string | null
+    wrongSubjectTargetKeys: string[]
     citedUrls: string[] | null
     captureStatus: string | null
     sourceCount: number | null
@@ -232,6 +234,9 @@ describe('GET /api/v1/projects/:name/results/export', () => {
       cited: true,
       answerMentioned: true,
       mentionState: 'mentioned',
+      // No sentiment verdict on this answer.
+      mentionIdentity: null,
+      wrongSubjectTargetKeys: [],
       answerText: 'Acme, Inc. is a cited answer.',
       groundingSources: [{ uri: 'https://acme.example/guide', title: 'Acme guide' }],
       searchQueries: ['acme guide'],
@@ -245,6 +250,8 @@ describe('GET /api/v1/projects/:name/results/export', () => {
       runStatus: 'partial',
       answerMentioned: null,
       mentionState: null,
+      mentionIdentity: null,
+      wrongSubjectTargetKeys: [],
       citedUrls: null,
       captureStatus: null,
       sourceCount: null,
@@ -362,12 +369,16 @@ describe('GET /api/v1/projects/:name/results/export', () => {
 
     const csv = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/acme/results/export?format=csv' })
     const [header, ...lines] = csv.body.trimEnd().split('\r\n')
-    expect(header!.split(',').at(-1)).toBe('answer_evidence_json')
+    // Columns added later are appended, so every earlier column keeps its position.
+    expect(header!.split(',').slice(-3)).toEqual(['answer_evidence_json', 'mention_identity', 'wrong_subject_target_keys_json'])
     const serviceLine = lines.find(line => line.includes('service evidence query'))!
     expect(serviceLine).toContain('""citationBasis"":""answer-support""')
     expect(serviceLine).toContain('""relationship"":""search-result""')
-    // Engine rows leave the column empty.
-    expect(lines.find(line => line.includes('Acme, Inc. is a cited answer.'))!.endsWith(',')).toBe(true)
+    // Engine rows leave the evidence column empty.
+    const [columns, ...rows] = parseCsvRecords(csv.body, (message) => { throw new Error(message) })
+    const evidenceColumn = columns!.fields.indexOf('answer_evidence_json')
+    const engineRow = rows.find(row => row.fields.includes('Acme, Inc. is a cited answer.'))!
+    expect(engineRow.fields[evidenceColumn]).toBe('')
   })
 
   it('rejects invalid export filters', async () => {

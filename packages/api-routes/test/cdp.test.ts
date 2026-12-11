@@ -156,7 +156,7 @@ describe('POST /api/v1/cdp/screenshot', () => {
     expect(body.results[0].target).toBe('chatgpt')
     expect(body.results[0].answerText).toBe('Answer for: best coffee NYC')
     expect(body.results[0].citations).toHaveLength(1)
-    expect(onCdpScreenshot).toHaveBeenCalledWith('best coffee NYC', ['chatgpt'])
+    expect(onCdpScreenshot).toHaveBeenCalledWith('best coffee NYC', ['chatgpt'], expect.any(AbortSignal))
     await app.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
@@ -171,7 +171,7 @@ describe('POST /api/v1/cdp/screenshot', () => {
       url: '/api/v1/cdp/screenshot',
       payload: { query: 'test' },
     })
-    expect(onCdpScreenshot).toHaveBeenCalledWith('test', undefined)
+    expect(onCdpScreenshot).toHaveBeenCalledWith('test', undefined, expect.any(AbortSignal))
     await app.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
@@ -329,7 +329,7 @@ describe('GET /api/v1/projects/:name/runs/:runId/browser-diff', () => {
     expect(res.statusCode).toBe(404)
   })
 
-  it('returns a summary and per-query comparison for a run with api + browser snapshots', async () => {
+  it('compares measured API and browser citations without counting an unmeasured side as a miss', async () => {
     const { querySnapshots, runs, queries } = await import('@canonry/canonry-db')
 
     // Create project via API so it lands in the shared DB
@@ -395,10 +395,18 @@ describe('GET /api/v1/projects/:name/runs/:runId/browser-diff', () => {
     })
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload)
-    expect(body.summary).toBeDefined()
-    expect(body.summary.total).toBeGreaterThanOrEqual(1)
-    expect(body.queries).toBeInstanceOf(Array)
+    expect(body.summary).toEqual({ total: 1, agreed: 1, disagreed: 0, apiOnly: 0, browserOnly: 0 })
     expect(body.queries[0].agreement).toBe('agree-cited')
+
+    // A historical capture without retrieval cannot disagree with a citation.
+    const { and, eq } = await import('drizzle-orm')
+    db.update(querySnapshots).set({ citationState: 'not-cited', retrievalStatus: 'not-applicable' })
+      .where(and(eq(querySnapshots.runId, runId), eq(querySnapshots.provider, 'openai'))).run()
+    const unmeasured = await app.inject({ method: 'GET', url: `/api/v1/projects/diff-test2/runs/${runId}/browser-diff` })
+    expect(unmeasured.json()).toMatchObject({
+      summary: { total: 1, agreed: 0, disagreed: 0, apiOnly: 0, browserOnly: 0 },
+      queries: [{ agreement: 'no-data', api: { citationState: 'not-measured' }, browser: { citationState: 'cited' } }],
+    })
   })
 })
 

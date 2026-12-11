@@ -3,9 +3,12 @@ import {
   brandLabelFromDomain,
   competitorLabelFromDomain,
   extractDomainsFromText,
+  findOwnedUrlPrefix,
+  normalizeOwnedUrlPrefix,
   hostMatchesDomain,
   hostOf,
   normalizeUrlPath,
+  stripTrackingUrlQuery,
   normalizeHostname,
   redactUrlPrivateFields,
   registrableDomain,
@@ -77,6 +80,40 @@ describe('domain identity', () => {
     expect(hostMatchesDomain('https://docs.example.com/x', 'example.com')).toBe(true)
     expect(hostMatchesDomain('notexample.com', 'example.com')).toBe(false)
     expect(hostMatchesDomain('example.com.evil.test', 'example.com')).toBe(false)
+  })
+})
+
+describe('owned URL prefixes', () => {
+  const repo = 'github.com/Canonry/canonry'
+  const npm = 'npmjs.com/package/@canonry/canonry'
+  it('stores display spelling and identifies exact repositories and packages across tracking links', () => {
+    expect(normalizeOwnedUrlPrefix(' HTTPS://WWW.GitHub.com/Canonry/canonry/ ')).toBe(repo)
+    expect(normalizeOwnedUrlPrefix('http://www.npmjs.com/package/@canonry/canonry')).toBe(npm)
+    for (const url of [
+      'https://github.com/Canonry/canonry',
+      'https://github.com/Canonry/canonry?utm_source=openai',
+      'https://github.com/%43anonry/canonry',
+      'https://github.com:443/Canonry/canonry',
+      'http://github.com:80/Canonry/canonry',
+      'https://www.GitHub.com/canonry/CANONRY/blob/main/README.md?ref=docs#install',
+    ]) expect(findOwnedUrlPrefix(url, [npm, repo])).toBe(repo)
+    expect(findOwnedUrlPrefix('https://www.npmjs.com/package/@Canonry/canonry/v/7.147.3', [repo, npm])).toBe(npm)
+    expect(findOwnedUrlPrefix('https://github.com/AINYC/canonry', [repo, 'github.com/AINYC/canonry'])).toBe('github.com/AINYC/canonry')
+  })
+
+  it('folds case on Unicode path segments without treating encoded slashes as separators', () => {
+    const prefix = normalizeOwnedUrlPrefix('example.com/École')!
+    expect(findOwnedUrlPrefix('https://example.com/%C3%A9cole/programme', [prefix])).toBe(prefix)
+    expect(findOwnedUrlPrefix('https://example.com/école%2Fprogramme', [prefix])).toBeUndefined()
+  })
+
+  it.each([
+    'github.com/Canonry', 'github.com/Canonry/agent-readiness', 'github.com/Canonry/aeo-audit/blob/main/README.md',
+    'github.com/Canonry/canonry-fork', 'github.com/Canonryx/canonry', 'github.com/AINYC/canonry',
+    'gist.github.com/Canonry/canonry', 'github.com/Canonry/canonry/../aeo-audit',
+    'npmjs.com/package/@canonry/canonry-contracts', 'github.com/Canonry/canonry%2Ffork',
+  ])('does not claim https://%s', path => {
+    expect(findOwnedUrlPrefix('https://' + path, [repo, npm])).toBeUndefined()
   })
 })
 
@@ -331,4 +368,11 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
       'normalizeUrlPath output changed: bump URL_PATH_NORMALIZATION_VERSION so startup repairs stored GA paths',
     ).toEqual(golden)
   })
+})
+
+it('strips escaped tracking keys and empty segments while preserving meaningful raw query bytes', () => {
+  const query = (search: string) => stripTrackingUrlQuery(new URL('https://example.com/' + search))
+  expect(query('?&utm_source=x&&')).toBe('')
+  expect(query('?utm%5Fsource=x&ref%20id=a%2Bb&&x&x=&%75TM_medium=s')).toBe('?ref%20id=a%2Bb&x&x=')
+  expect(query('?bad%=50%&utm_source=x')).toBe('?bad%=50%')
 })

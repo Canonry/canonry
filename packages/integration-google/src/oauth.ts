@@ -1,4 +1,4 @@
-import { isTransientNetworkError, withRetry } from '@canonry/canonry-contracts'
+import { isTransientNetworkError, operationInProgress, withRetry } from '@canonry/canonry-contracts'
 import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, GOOGLE_REQUEST_TIMEOUT_MS } from './constants.js'
 import type { GoogleTokenResponse } from './types.js'
 import { GoogleAuthError } from './types.js'
@@ -198,4 +198,41 @@ export async function refreshAccessToken(
   }
 
   return (await res.json()) as GoogleTokenResponse
+}
+
+interface GoogleGrant {
+  grantId?: string
+  createdAt: string
+  createdByProjectId?: string | null
+  refreshToken?: string | null
+  accessToken?: string
+  tokenExpiresAt?: string | null
+  propertyId?: string | null
+}
+
+/** Compare the pre-request snapshot with the live grant and write synchronously.
+ * OAuth may omit refresh_token on re-consent. Only a new authorization rotates
+ * grantId. A sibling refresh of the same grant can safely supply its token. */
+export function commitGoogleTokenRefresh(
+  before: GoogleGrant,
+  current: GoogleGrant | undefined,
+  tokens: GoogleTokenResponse,
+  save: (patch: { accessToken: string; tokenExpiresAt: string; updatedAt: string }) => GoogleGrant | undefined,
+): { accessToken: string; propertyId: string | null } {
+  const changed = () => operationInProgress('The Google connection changed while refreshing authorization. Retry the request.')
+  if (!current || current.grantId !== before.grantId || current.refreshToken !== before.refreshToken
+    || current.createdAt !== before.createdAt || (current.createdByProjectId ?? null) !== (before.createdByProjectId ?? null)
+    || (current.propertyId ?? null) !== (before.propertyId ?? null)) throw changed()
+
+  if (current.accessToken !== before.accessToken || current.tokenExpiresAt !== before.tokenExpiresAt) {
+    if (!current.accessToken || !(Date.parse(current.tokenExpiresAt ?? '') > Date.now())) throw changed()
+    return { accessToken: current.accessToken, propertyId: current.propertyId ?? null }
+  }
+  const saved = save({
+    accessToken: tokens.access_token,
+    tokenExpiresAt: new Date(Date.now() + tokens.expires_in * 1000).toISOString(),
+    updatedAt: new Date().toISOString(),
+  })
+  if (!saved) throw changed()
+  return { accessToken: tokens.access_token, propertyId: saved.propertyId ?? null }
 }

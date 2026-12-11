@@ -8,6 +8,7 @@ import {
 } from './run.js'
 import { citedUrlCaptureStatusSchema } from './cited-urls.js'
 import { answerEvidenceSchema } from './answer-evidence.js'
+import { mentionIdentitySchema } from './mention-identity.js'
 
 /** Download format for the historical answer-engine results export. */
 export const resultsExportFormatSchema = z.enum(['json', 'csv'])
@@ -19,7 +20,8 @@ export type ResultsExportFormat = z.infer<typeof resultsExportFormatSchema>
  * "not evaluated" state of legacy snapshots. `citationState: not-measured`
  * with `cited: null` marks an answer whose engine returns no sources; an older
  * row of such an engine stored `not-cited` and exports as `not-measured`
- * (`readCitationState`).
+ * (`readCitationState`). `mentionIdentity` and `wrongSubjectTargetKeys` carry
+ * sentiment's stored identity verdicts (`countsAsMention`).
  */
 export const resultsExportRecordSchema = z.object({
   runId: z.string(),
@@ -44,6 +46,25 @@ export const resultsExportRecordSchema = z.object({
   answerMentioned: z.boolean().nullable(),
   // A union keeps OpenAPI generators from dropping `null` on this enum.
   mentionState: z.union([mentionStateSchema, z.null()]),
+  /**
+   * `wrong-subject` when sentiment found this answer is about another subject
+   * that shares the project's name, such as a namesake company.
+   * `answerMentioned` is already false for it, as in every other mention read,
+   * even when the answer text names the brand. Null when no sentiment verdict
+   * changes the mention, and always on an Advanced portfolio answer, whose
+   * verdicts are per Property (`wrongSubjectTargetKeys`). Defaults to null in
+   * an export written before the field existed.
+   */
+  mentionIdentity: z.union([mentionIdentitySchema, z.null()]).default(null),
+  /**
+   * Advanced portfolio answers: the stable keys of the Properties (plan
+   * targets) whose latest sentiment verdict on this answer is `wrong-subject`.
+   * Their mention figures do not count this answer as naming them.
+   * `answerMentioned` is the portfolio brand, which no Property verdict
+   * changes. Empty when there is none, and always on a Simple project's
+   * answer. Defaults to empty in an export written before the field existed.
+   */
+  wrongSubjectTargetKeys: z.array(z.string()).default([]),
   citedDomains: z.array(z.string()),
   /** NULL means the snapshot predates cited-URL capture; [] means captured with zero URLs. */
   citedUrls: z.array(z.string()).nullable(),

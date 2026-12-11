@@ -788,6 +788,37 @@ test("Disconnect asks before clearing the project's Business Profile data, and k
   expect(connectionReads).toBe(readsBeforeDisconnect + 1)
 })
 
+test('shared GBP deletion shows affected projects and waits for a separate confirmation', async () => {
+  const confirmations: Array<string | null> = []
+  const restoreFetch = mockFetch((url, init) => {
+    const { pathname, searchParams } = new URL(url)
+    if (pathname.endsWith('/projects/test-project/gbp/connection') && init?.method === 'DELETE') {
+      confirmations.push(searchParams.get('confirmShared'))
+      if (confirmations.length === 1) return jsonResponse({
+        error: {
+          code: 'VALIDATION_ERROR', message: 'Shared removal needs confirmation.',
+          details: {
+            reason: 'gbp-shared-disconnect-unconfirmed', affectedProjects: ['sibling', 'test-project'], confirmShared: 'reviewed-project-list',
+          },
+        },
+      }, 400)
+      return new Response(null, { status: 204 })
+    }
+    const read = connectedGbpRead(pathname, [makeLocation({})])
+    if (read) return read
+    throw new Error(`Unexpected fetch: ${url}`)
+  })
+  onTestFinished(restoreFetch)
+  renderGbpSection()
+  fireEvent.click(await screen.findByRole('button', { name: GBP_DISCONNECT_COPY.disconnect }))
+  fireEvent.click(screen.getByRole('button', { name: GBP_DISCONNECT_COPY.confirm }))
+  const group = within(screen.getByRole('group', { name: GBP_DISCONNECT_COPY.confirmTitle }))
+  expect((await group.findByRole('alert')).textContent).toContain('sibling, test-project')
+  expect(confirmations).toEqual([null])
+  fireEvent.click(group.getByRole('button', { name: 'Disconnect and clear all listed projects' }))
+  await waitFor(() => expect(confirmations).toEqual([null, 'reviewed-project-list']))
+})
+
 test('Disconnect shows the ownership refusal in the confirmation and clears it when reopened', async () => {
   const message = 'This Google GBP connection is owned by a different project. Disconnect from the owning project instead.'
   const restoreFetch = mockFetch((url, init) => {

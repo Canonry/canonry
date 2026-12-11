@@ -28,6 +28,7 @@ const WRITE_CALL = new RegExp(`\\b(?:${[
 type CommandWrite = { command: string; values?: CliValues }
 
 const FILE_WRITERS: Readonly<Record<string, readonly CommandWrite[] | string>> = {
+  'cli-commands/webflow-drafts.ts': [{ command: 'webflow.preview', values: { out: 'private-review.html' } }],
   'commands/bootstrap.ts': [{ command: 'bootstrap' }],
   'commands/cdp.ts': [{ command: 'cdp.connect' }],
   'commands/daemon.ts': [{ command: 'start' }, { command: 'stop' }],

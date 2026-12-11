@@ -3,10 +3,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   projectOverviewDtoSchema,
+  projectOverviewSummaryDtoSchema,
   RunKinds,
   RunStatuses,
   RunTriggers,
@@ -16,6 +17,7 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   createClient,
+  competitors,
   migrate,
   projects,
   queries,
@@ -62,6 +64,12 @@ async function readWhatChanged(project: string, query = ''): Promise<ProjectOver
   const whatChanged = projectOverviewDtoSchema.parse(response.json()).whatChanged
   if (whatChanged === undefined) throw new Error('The overview carries no whatChanged')
   return whatChanged
+}
+
+async function readSummary(project: string, query = '') {
+  const response = await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/overview-summary${query}` })
+  expect(response.statusCode, response.body).toBe(200)
+  return projectOverviewSummaryDtoSchema.parse(response.json())
 }
 
 const NO_QUERIES = { queryCount: 0, queries: [], truncated: false }
@@ -187,8 +195,11 @@ describe('What changed: Simple projects', () => {
     addAnswer('run_1', 'q_kept', { mentioned: true, cited: true })
     addAnswer('run_2', 'q_kept', { mentioned: true, cited: true })
     addAnswer('run_3', 'q_kept', { mentioned: false, cited: false })
+    db.insert(competitors).values({ id: 'rival', projectId: PROJECT_ID, domain: 'rival.example', createdAt: FIRST }).run()
+    db.update(querySnapshots).set({ citedDomains: ['rival.example'] })
+      .where(and(eq(querySnapshots.runId, 'run_2'), eq(querySnapshots.queryId, 'q_best'))).run()
 
-    expect(await readWhatChanged('acme')).toEqual({
+    const expected = {
       mode: 'simple',
       latestCheck: { runIds: ['run_2'], createdAt: SECOND },
       comparison: { state: 'available', previousRunIds: ['run_1'] },
@@ -208,7 +219,71 @@ describe('What changed: Simple projects', () => {
         lostMentionsRow(PROJECT_ID, 'acme', 'Acme Coatings', '1 query lost a mention in the latest check.'),
         lostCitationsRow(PROJECT_ID, 'acme', 'Acme Coatings', '2 queries lost a citation in the latest check.'),
       ],
+    }
+    expect(await readWhatChanged('acme')).toEqual(expected)
+    // The compact transport must preserve the actual signals and latest check,
+    // including legacy unknown-class evidence and a newer cancelled run.
+    const summary = await readSummary('acme')
+    expect(summary.whatChanged).toEqual(expected)
+    expect(summary.project.id).toBe(PROJECT_ID)
+    expect(summary.queryClassScope).toMatchObject({ queryClass: 'all', figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'] })
+    expect(summary.mentionCoverage.populations.find(row => row.queryClass === 'unknown')).toMatchObject({
+      queryCount: 4, answerCount: 5,
+      mentionCoverage: { numerator: 2, denominator: 5, rate: 0.4 },
+      citationCoverage: { numerator: 1, denominator: 5, rate: 0.2 },
     })
+    expect(summary.queryCounts).toEqual({ totalQueries: 4, citedQueries: 1, citationNotMeasuredQueries: 0 })
+    expect(summary.visibilitySummary).toMatchObject({ label: 'Citation Coverage', value: '25.0%' })
+    expect(summary.competitorPressure).toMatchObject({ value: 'Moderate', delta: '2 overlapping citations' })
+    expect(summary.competitorCount).toBe(1)
+    expect((await readSummary('acme', '?since=2026-09-05T00%3A00%3A00.000Z')).whatChanged.comparison)
+      .toEqual({ state: 'unavailable', reason: 'no-previous-check' })
+  })
+
+  it('excludes owned-only links from competitor pressure and detail while keeping co-cited siblings', async () => {
+    seedProject()
+    const prefix = 'github.com/acme/tools'
+    const ownership = { domains: ['acme.example'], ownedUrlPrefixes: [prefix] }
+    const repo = 'https://' + prefix
+    db.insert(competitors).values({ id: 'host', projectId: PROJECT_ID, domain: 'github.com', createdAt: FIRST }).run()
+    addRun('sweep', FIRST, { citationOwnership: ownership })
+    for (const id of ['direct', 'resolved', 'both']) {
+      addQuery(id, 'open source ' + id)
+      addAnswer('sweep', id, { mentioned: false, cited: true, answerText: 'GitHub hosts the source.' })
+      db.update(querySnapshots).set({
+        citedDomains: ['github.com'],
+        citedUrls: id === 'direct' ? null : [repo],
+        rawResponse: JSON.stringify({ groundingSources: [{ uri: id === 'both' ? repo + '-fork' : id === 'direct' ? repo : 'https://redirect.example/123' }] }),
+      }).where(eq(querySnapshots.queryId, id)).run()
+    }
+    // A separate run had no prefix at dispatch. Its backfilled attribution wins.
+    addRun('rescored', FIRST, { citationOwnership: { ...ownership, ownedUrlPrefixes: [] } })
+    addQuery('backfill', 'open source packages')
+    addAnswer('rescored', 'backfill', { mentioned: false, cited: true })
+    db.update(querySnapshots).set({ citedDomains: ['github.com'], citedUrls: [repo], rescoredOwnership: ownership })
+      .where(eq(querySnapshots.queryId, 'backfill')).run()
+
+    const pressure = { value: 'Moderate', delta: '1 overlapping citations' }
+    expect((await readSummary('acme')).competitorPressure).toMatchObject(pressure)
+    const full = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/overview' })
+    const overview = projectOverviewDtoSchema.parse(full.json())
+    expect(overview.scores.competitorPressure).toMatchObject(pressure)
+    expect(overview.competitors).toMatchObject([{ citationCount: 1, totalQueries: 4, citedQueries: ['open source both'] }])
+    const gaps = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/analytics/gaps?window=all' })
+    expect(gaps.json().cited).toEqual(expect.arrayContaining([
+      expect.objectContaining({ queryId: 'direct', competitorsCiting: [] }),
+      expect.objectContaining({ queryId: 'backfill', competitorsCiting: [] }),
+      expect.objectContaining({ queryId: 'both', competitorsCiting: ['github.com'] }),
+    ]))
+    for (const url of ['/api/v1/runs/sweep', '/api/v1/projects/acme/snapshots']) {
+      const response = await app.inject({ method: 'GET', url })
+      const rows = response.json().snapshots
+      expect(rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ queryId: 'direct', citedDomains: ['github.com'], citedCompetitorDomains: [], mentionedCompetitorDomains: ['github.com'] }),
+        expect.objectContaining({ queryId: 'resolved', citedCompetitorDomains: [] }),
+        expect.objectContaining({ queryId: 'both', citedCompetitorDomains: ['github.com'] }),
+      ]))
+    }
   })
 
   it('counts gains like losses, each query once per direction, so a query can lose on one engine and gain on another', async () => {
@@ -430,6 +505,8 @@ describe('What changed: Simple projects', () => {
 
     // The overview's location filter keeps only that location's answers.
     const michigan = await readWhatChanged('acme', '?location=michigan')
+    expect((await readSummary('acme')).whatChanged).toEqual(whatChanged)
+    expect((await readSummary('acme', '?location=michigan')).whatChanged).toEqual(michigan)
     expect(michigan.latestCheck).toEqual({ runIds: ['run_mi_2'], createdAt: SECOND })
     expect(michigan.lostMentions).toEqual(NO_QUERIES)
     expect(michigan.items).toEqual([gainedMentionsRow(PROJECT_ID, 'acme', 'Acme Coatings', '1 query gained a mention in the latest check.')])
@@ -594,10 +671,13 @@ describe('What changed: Advanced projects', () => {
   it('counts each Property\'s lost mention and lost citation against the comparable previous sweep, each query once', async () => {
     const frozenPlan = measurementPlanV2Fixture()
     const versionId = publish(frozenPlan)
+    db.insert(queries).values(frozenPlan.querySnapshots.map(query => ({
+      id: query.queryId, projectId: PROJECT_ID, query: query.queryText, createdAt: FIRST,
+    }))).run()
     sweep('run_1', { versionId, frozenPlan, createdAt: FIRST, nearby: NAMED_AND_CITED })
     sweep('run_2', { versionId, frozenPlan, createdAt: SECOND, nearby: NOTHING_NAMED })
 
-    expect(await readWhatChanged('northstar')).toEqual({
+    const expected = {
       mode: 'advanced',
       latestCheck: { runIds: ['run_2'], createdAt: SECOND },
       comparison: { state: 'available', previousRunIds: ['run_1'] },
@@ -610,7 +690,18 @@ describe('What changed: Advanced projects', () => {
         lostMentionsRow(PROJECT_ID, 'northstar', 'Northstar', '1 query lost a mention in the latest check.'),
         lostCitationsRow(PROJECT_ID, 'northstar', 'Northstar', '1 query lost a citation in the latest check.'),
       ],
+    }
+    expect(await readWhatChanged('northstar')).toEqual(expected)
+    const summary = await readSummary('northstar')
+    expect(summary.whatChanged).toEqual(expected)
+    expect(summary.mentionCoverage.selection.mode).toBe('advanced')
+    expect(summary.mentionCoverage.populations.find(row => row.queryClass === 'non-brand')).toMatchObject({
+      queryCount: 1, answerCount: 2,
+      mentionCoverage: { numerator: 0, denominator: 2, rate: 0 },
+      citationCoverage: { numerator: 0, denominator: 2, rate: 0 },
     })
+    expect(summary.queryCounts).toEqual({ totalQueries: 2, citedQueries: 0, citationNotMeasuredQueries: 0 })
+    expect(summary.visibilitySummary).toMatchObject({ label: 'Citation Coverage', value: '0%' })
   })
 
   it('counts each Property\'s gained mention and gained citation from the same transitions the change webhooks send', async () => {

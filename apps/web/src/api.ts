@@ -1,10 +1,12 @@
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
-import type { ChatGptModelListDto, ChatGptStatusDto } from '@canonry/canonry-contracts'
+import type { ChatGptModelListDto, ChatGptStatusDto, ProjectPatchRequest } from '@canonry/canonry-contracts'
 import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonry-contracts'
+import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
 import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, RunKinds } from '@canonry/canonry-contracts'
 import type { InstalledBuild } from './lib/installed-update.js'
+import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
 import type { ApiKeyDto, CalendarRecurrence, SchedulableRunKind, EmbedClientConfig, ErrorCode, GroundingSource, ProjectOverviewDto, ScheduleDto, NotificationDto, GscCoverageSummaryDto, GscCoverageSnapshotDto, GscPerformanceDailyDto, IndexingRequestResultDto, MetricsWindow, BrandMetricsDto, GA4AiReferralDailyDto, GA4AiReferralHistoryEntry, GA4ChannelBreakdownDto, GA4ChannelBucketDto, GA4SessionHistoryEntry, GA4SocialReferralHistoryEntry, GaTrafficResponse, InsightDto, ResultsExportFormat, CitationVisibilityResponse, BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto, TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse, DiscoveryRunRequest, DiscoverySessionDto, DiscoverySessionDetailDto, DiscoveryPromotePreview, DiscoveryPromoteRequest, DiscoveryPromoteResult, ProjectDto, ProjectCreateRequest, ProjectUpsertRequest, QueryDto, CompetitorDto, LocationContext, GoogleConnectionDto, GoogleOAuthStartResponse, GscUrlInspectionDto, GscDeindexedRowDto, BingUrlInspectionDto, BingCoverageSummaryDto, BingKeywordStatsDto, BingStatusDto, BingConnectResponseDto, BingSetSiteResponseDto, BingSitesResponseDto, BingSubmitSitemapResponseDto, GscSearchDataDto, GscPerformanceResponseDto, GscPerformanceOrderBy, SiteAuditRunRequest, SiteAuditRunResponseDto, GscSitemapDto, GscSitemapListResponseDto, GscSubmitSitemapsResponseDto, GscDiscoverSitemapsResponseDto, OnboardingTelemetryEvent, TelemetryEventAcceptedDto, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import {
@@ -13,9 +15,11 @@ import {
   getApiV1Projects,
   postApiV1Projects,
   getApiV1ProjectsByName,
+  patchApiV1ProjectsByName,
   putApiV1ProjectsByName,
   deleteApiV1ProjectsByName,
   getApiV1ProjectsByNameOverview,
+  getApiV1ProjectsByNameOverviewSummary,
   getApiV1ProjectsByNameQueries,
   putApiV1ProjectsByNameQueries,
   postApiV1ProjectsByNameQueries,
@@ -67,6 +71,7 @@ import {
   postApiV1ProjectsByNameGoogleGscSync,
   getApiV1ProjectsByNameGoogleGscPerformance,
   getApiV1ProjectsByNameGoogleGscPerformanceDaily,
+  getApiV1ProjectsByNameGoogleGscReport,
   postApiV1ProjectsByNameGoogleGscInspect,
   getApiV1ProjectsByNameGoogleGscInspections,
   getApiV1ProjectsByNameGoogleGscDeindexed,
@@ -142,6 +147,8 @@ import {
   postApiV1AuthChatgptDisconnect,
 } from '@canonry/canonry-api-client'
 import type { RunDto, RunDetailDto } from '@canonry/canonry-api-client'
+import type { TrafficLogImportRequest, TrafficLogImportResponse } from '@canonry/canonry-contracts'
+import { postApiV1ProjectsByNameTrafficImport, postApiV1ProjectsByNameTrafficSourcesByIdActivate } from '@canonry/canonry-api-client'
 export type { ProjectOverviewDto }
 export type { BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto }
 export type { TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse }
@@ -383,6 +390,11 @@ export function shouldShowDashboardAgentBar(): boolean {
 export function isAeroOpenToViewers(): boolean {
   if (typeof window === 'undefined') return false
   return window.__CANONRY_CONFIG__?.agent?.allowViewers === true
+}
+
+/** The app shell and the bar host must agree on who may use Aero. */
+export function aeroAllowedFor({ isAdmin, account }: { isAdmin: boolean; account: { role: 'admin' | 'viewer' } | null }): boolean {
+  return isAdmin || (account?.role === 'viewer' && isAeroOpenToViewers())
 }
 
 /**
@@ -862,6 +874,12 @@ export function fetchProjectOverview(
   )
 }
 
+export function fetchProjectOverviewSummary(name: string): Promise<ProjectOverviewSummaryDto> {
+  return invokeWeb<ProjectOverviewSummaryDto>(() =>
+    getApiV1ProjectsByNameOverviewSummary({ client: heyClient, path: { name } }),
+  )
+}
+
 export function createProject(name: string, body: ProjectUpsertRequest): Promise<ApiProject> {
   return invokeWeb<ApiProject>(() =>
     putApiV1ProjectsByName({ client: heyClient, path: { name }, body: body as never }),
@@ -972,7 +990,11 @@ export async function updateAliases(projectName: string, aliases: string[]): Pro
   })
 }
 
-export async function updateProject(projectName: string, updates: {
+export type ProjectSettingsPatch = Pick<ProjectPatchRequest,
+  'displayName' | 'canonicalDomain' | 'ownedDomains' | 'ownedUrlPrefixes' | 'aliases' | 'country' | 'language'
+> & { expectedConfigRevision: number }
+
+export async function updateProject(projectName: string, updates: ProjectSettingsPatch | {
   displayName?: string
   canonicalDomain?: string
   ownedDomains?: string[]
@@ -988,6 +1010,11 @@ export async function updateProject(projectName: string, updates: {
   /** Owned domains every Agent Readiness scan covers besides the main domain. Omitted keeps the stored list. */
   siteAuditDomains?: string[]
 }): Promise<ApiProject> {
+  if ('expectedConfigRevision' in updates) {
+    return invokeWeb<ApiProject>(() =>
+      patchApiV1ProjectsByName({ client: heyClient, path: { name: projectName }, body: updates }),
+    )
+  }
   const project = await fetchProject(projectName)
   return createProject(projectName, {
     displayName: updates.displayName ?? project.displayName ?? project.name,
@@ -1407,10 +1434,7 @@ export function triggerAllRuns(body?: { providers?: string[] }): Promise<ApiTrig
  */
 export type ApiGoogleConnection = GoogleConnectionDto
 
-export interface ApiGoogleProperty {
-  siteUrl: string
-  permissionLevel: string
-}
+export type ApiGoogleProperty = GscSiteDto
 
 /** Re-export of the generated `GscSearchDataDto`. */
 export type ApiGscPerformanceRow = GscSearchDataDto
@@ -1455,6 +1479,12 @@ export function googleDisconnect(project: string, type: string): Promise<void> {
 export function fetchGoogleProperties(project: string): Promise<{ sites: ApiGoogleProperty[] }> {
   return invokeWeb<{ sites: ApiGoogleProperty[] }>(() =>
     getApiV1ProjectsByNameGoogleProperties({ client: heyClient, path: { name: project } }),
+  )
+}
+
+export function fetchGscReport(project: string, query: GscReportParams): Promise<GscReportDto> {
+  return invokeWeb<GscReportDto>(() =>
+    getApiV1ProjectsByNameGoogleGscReport({ client: heyClient, path: { name: project }, query }),
   )
 }
 
@@ -2075,6 +2105,22 @@ export type ApiTrafficSyncResult = TrafficSyncResponse
 export function fetchServerTrafficSources(project: string): Promise<TrafficSourceListResponse> {
   return invokeWeb<TrafficSourceListResponse>(() =>
     getApiV1ProjectsByNameTrafficSources({ client: heyClient, path: { name: project } }),
+  )
+}
+
+export function importServerTrafficLog(
+  project: string,
+  body: TrafficLogImportRequest,
+  signal: AbortSignal,
+): Promise<TrafficLogImportResponse> {
+  return invokeWeb<TrafficLogImportResponse>(() =>
+    postApiV1ProjectsByNameTrafficImport({ client: heyClient, path: { name: project }, body, signal }),
+  )
+}
+
+export function activateServerTrafficSource(project: string, sourceId: string): Promise<TrafficSourceDto> {
+  return invokeWeb<TrafficSourceDto>(() =>
+    postApiV1ProjectsByNameTrafficSourcesByIdActivate({ client: heyClient, path: { name: project, id: sourceId } }),
   )
 }
 

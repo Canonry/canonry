@@ -221,7 +221,7 @@ describe('openapi contract', () => {
     expect(exported.required).toEqual(['apiVersion', 'kind', 'metadata', 'spec'])
     expect(exported.properties.metadata!.required).toEqual(['name', 'labels'])
     expect(spec.required).toEqual([
-      'displayName', 'canonicalDomain', 'ownedDomains', 'aliases', 'country', 'language', 'queries',
+      'displayName', 'canonicalDomain', 'ownedDomains', 'ownedUrlPrefixes', 'aliases', 'country', 'language', 'queries',
       'competitors', 'providers', 'locations', 'measurement', 'notifications',
     ])
     expect(spec.properties.schedule!.required).toEqual(['timezone', 'providers', 'enabled'])
@@ -498,5 +498,15 @@ describe('openapi contract', () => {
       unreferenced,
       `Registered schemas with no $ref in any route:\n  ${unreferenced.join('\n  ')}`,
     ).toEqual([])
+  })
+})
+
+it('requires a baseline snapshot in the Webflow changes SDK contract but allows the comparison to default', () => {
+  const paths = buildOpenApiDocument().paths ?? {}
+  expect(paths['/api/v1/projects/{name}/webflow/changes']).toMatchObject({
+    get: { parameters: expect.arrayContaining([
+      expect.objectContaining({ in: 'query', name: 'since', required: true }),
+      expect.objectContaining({ in: 'query', name: 'snapshot', required: false }),
+    ]) },
   })
 })

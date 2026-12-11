@@ -279,6 +279,28 @@ describe('run lifecycle CLI contract', () => {
     expect(row?.trigger).toBe('probe')
   })
 
+  it.each(['get', 'show'])('points runs %s <id> to run show, and still lists a project of that name', async (word) => {
+    const runId = await insertRun()
+
+    const guess = await invokeCli(['runs', word, runId, '--format', 'json'])
+    expect(guess.exitCode).toBe(1)
+    expect(guess.stdout).toBe('')
+    expect((JSON.parse(guess.stderr) as { error: unknown }).error).toMatchObject({
+      code: 'CLI_USAGE_ERROR',
+      message: `"canonry runs <project>" lists the runs of a project. To show one run, use: canonry run show ${runId}`,
+      details: { command: 'runs', suggestion: `canonry run show ${runId}` },
+    })
+    // The command it names shows that run.
+    const shown = await invokeCli(['run', 'show', runId, '--format', 'json'])
+    expect((JSON.parse(shown.stdout) as { id: string }).id).toBe(runId)
+
+    // A project named like the word still lists with the word alone.
+    await client.putProject(word, { displayName: word, canonicalDomain: `${word}.example`, country: 'US', language: 'en' })
+    const listed = await invokeCli(['runs', word, '--format', 'json'])
+    expect(listed.exitCode).toBe(undefined)
+    expect(JSON.parse(listed.stdout)).toEqual([])
+  })
+
   it('prints a JSON usage error for runs <project> --limit with a non-integer value', async () => {
     const result = await invokeCli(['runs', 'test-proj', '--limit', 'bogus', '--format', 'json'])
 

@@ -64,6 +64,13 @@ import {
   trafficConnectVercelRequestSchema,
   trafficResetRequestSchema,
   trafficDeclareGapRequestSchema,
+  trafficLogImportRequestSchema,
+  TrafficLogFormats,
+  TRAFFIC_LOG_IMPORT_FUTURE_SKEW_MS,
+  TRAFFIC_LOG_IMPORT_MAX_LINES,
+  TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH,
+  formatValidationIssues,
+  hostOf,
   classifyTrafficPath,
   linearTrend,
   TrafficPathClasses,
@@ -91,6 +98,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
   TrafficBackfillResponse,
+  TrafficLogImportResponse,
   TrafficSourceStatus,
   TrafficSourceAuthMode,
   TrafficConnectCloudflareRequest,
@@ -111,7 +119,7 @@ import type {
   CloudRunTrafficEventsPage,
   ListCloudRunTrafficEventsOptions,
 } from '@canonry/canonry-integration-cloud-run'
-import { buildTrafficProbeReport, isSelfTraffic } from '@canonry/canonry-integration-traffic'
+import { accessLogTextWithinLimits, buildTrafficProbeReport, hasAiTrafficEvidence, isSelfTraffic, readAccessLogText } from '@canonry/canonry-integration-traffic'
 import {
   listWordpressTrafficEvents,
   WordpressTrafficApiError,
@@ -173,6 +181,7 @@ import {
   rawEventSampleEventType,
   writeTrafficEventBatch,
   writeUnrecognizedAgentBuckets,
+  type TrafficWriteTransaction,
 } from './traffic-event-ingest.js'
 import {
   enforceGlobalRawEventSampleRetention,
@@ -181,6 +190,13 @@ import {
   retainedRawEventSampleTimestamp,
 } from './raw-event-sample-retention.js'
 import { releaseTrafficSyncLease, tryClaimTrafficSyncLease } from './traffic-sync-lease.js'
+import {
+  claimAccessLogEvents,
+  countedByOtherSource,
+  otherSourceCoverage,
+  withoutRequestsLogImportsCovered,
+  type AccessLogClaim,
+} from './traffic-log-import.js'
 import {
   compareTrafficEventGroups,
   decodeTrafficEventCursor,
@@ -235,6 +251,15 @@ function trafficSourceArchived(sourceId: string, sourceType: string, projectName
     ? connectSteps(integration, projectName)
     : "Connect a new source from the project's Server traffic tab."
   return validationError(`Traffic source "${sourceId}" is archived and no longer syncs. ${remediation}`, { reason: 'traffic-source-archived', sourceType, remediation })
+}
+
+/** A log source's traffic arrives through `traffic import`; there is no provider to pull from or cursor to move. */
+function trafficLogSourceNotPulled(sourceId: string, projectName: string, operation: 'sync' | 'backfill' | 'reset') {
+  const remediation = `Import the access log with \`canonry traffic import ${shellQuote(projectName)} --file <path>\`; lines already imported are skipped.`
+  return validationError(
+    `Traffic source "${sourceId}" holds imported access logs, so there is nothing to ${operation}. ${remediation}`,
+    { reason: 'traffic-log-source-not-pulled', sourceType: TrafficSourceTypes['generic-log'], remediation },
+  )
 }
 
 function sameCloudRunTarget(
@@ -593,6 +618,9 @@ const MAX_BACKFILL_DAYS = 90
 const BACKFILL_MAX_PAGES = 1_000
 const BACKFILL_SAMPLE_LIMIT = 500
 const CLOUDFLARE_INGEST_BODY_LIMIT = 256 * 1024
+// JSON escaping can grow the text: up to six bytes for a control character
+// written as \u00XX. The schema bounds the decoded text itself.
+const TRAFFIC_LOG_IMPORT_BODY_LIMIT = 7 * 1024 * 1024
 // A Queue message can be redelivered only while Cloudflare retains it. Syncs
 // read the Queue's live retention and keep dedupe receipts for that long plus
 // a replay margin (see `loadQueueReceiptPolicy` for retention changes).
@@ -639,6 +667,20 @@ function logBrowserAgentNonPageHits(log: FastifyBaseLogger, fields: { sourceId: 
   log.info(
     { sourceId: fields.sourceId, runId: fields.runId, aiUserFetchBrowserNonPageHits: fields.hits },
     'Browser agent requests other than page loads were not counted as AI user fetches',
+  )
+}
+
+/**
+ * Requests a pull, a backfill or a Queue drain received inside a span an
+ * access-log import already read are left to it
+ * (`withoutRequestsLogImportsCovered`); say so, since they are missing from
+ * `pulledEvents`.
+ */
+function logLogImportCoveredEvents(log: FastifyBaseLogger, fields: { sourceId: string, runId: string, events: number }): void {
+  if (fields.events === 0) return
+  log.info(
+    { sourceId: fields.sourceId, runId: fields.runId, logImportCoveredEvents: fields.events },
+    'Left requests an access-log import already read to the import; excluded from pulledEvents',
   )
 }
 
@@ -1255,6 +1297,23 @@ function isAuthoritativeTrafficSource(
     && !hasConnectedTrafficSourceSibling(db, source.projectId, source.id)
 }
 
+/**
+ * The other source that records the project's traffic: a connected one, or
+ * else one in `error`, which still holds the authority until another source is
+ * connected and resumes when a sync succeeds.
+ */
+function recordingTrafficSourceSibling(
+  db: DatabaseClient | TrafficTransaction,
+  projectId: string,
+  sourceId: string,
+): typeof trafficSources.$inferSelect | undefined {
+  const siblings = db.select().from(trafficSources)
+    .where(eq(trafficSources.projectId, projectId)).all()
+    .filter(row => row.id !== sourceId)
+  return siblings.find(row => row.status === TrafficSourceStatuses.connected)
+    ?? siblings.find(row => row.status === TrafficSourceStatuses.error)
+}
+
 function trafficConnectStatus(
   tx: TrafficTransaction,
   projectId: string,
@@ -1495,7 +1554,11 @@ async function runBackfillTaskHoldingLease(options: RunBackfillTaskOptions, sign
 
   let allEvents: NormalizedTrafficRequest[]
   try {
-    allEvents = await pullForBackfill(signal)
+    // Requests a log import already covers stay the import's, so a backfill
+    // over imported hours counts them once.
+    const delivered = withoutRequestsLogImportsCovered(app.db, project.id, await pullForBackfill(signal))
+    allEvents = delivered.kept
+    logLogImportCoveredEvents(app.log, { sourceId: sourceRow.id, runId, events: delivered.left })
   } catch (e) {
     if (signal.aborted) {
       // Stopped because the source changed under it; leave the source as the reset or reconnect set it.
@@ -2144,6 +2207,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       }
       return { usesPullSchedule: true }
     }
+    // Log imports hold no credential and nothing is pulled on a schedule.
+    if (source.sourceType === TrafficSourceTypes['generic-log']) return { usesPullSchedule: false }
     throw validationError(`Traffic source type "${source.sourceType}" cannot be activated`)
   }
 
@@ -3225,7 +3290,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
 
     const response: CloudflareWorkerIngestResponse = {
       acceptedEvents: writeResult.acceptedEvents,
-      droppedEvents: normalizationDrops + writeResult.duplicateEvents,
+      droppedEvents: normalizationDrops + writeResult.duplicateEvents + writeResult.logImportCoveredEvents,
       workerVersionAck: workerVersion,
       crawlerBucketRows: writeResult.crawlerBucketRows,
       aiUserFetchBucketRows: writeResult.aiUserFetchBucketRows,
@@ -3235,6 +3300,215 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
     return reply.status(200).send(response)
   })
+
+  // POST /projects/:name/traffic/import
+  //
+  // Reads raw access-log lines (nginx `combined`, Apache Combined Log Format)
+  // into the project's `generic-log` source, created on the first import. Every
+  // parsed line goes through the shared classifier and IP verification; lines
+  // with AI evidence go through the same batch writer as a Cloudflare push.
+  // Each line's fingerprint is claimed in the project's import ledger in that
+  // write transaction, so importing a file again, or an overlapping rotated
+  // file, never counts a request twice. Lines that cannot be read are counted
+  // by reason and skipped.
+  app.post<{
+    Params: { name: string }
+    Body: unknown
+  }>('/projects/:name/traffic/import', { bodyLimit: TRAFFIC_LOG_IMPORT_BODY_LIMIT }, async (request) => withFeatureOutcome(app, { feature: 'server_traffic', operation: 'import' }, async (settle) => {
+    const project = resolveProject(app.db, request.params.name)
+    const parsed = trafficLogImportRequestSchema.safeParse(request.body ?? {})
+    if (!parsed.success) {
+      throw validationError(formatValidationIssues(parsed.error.issues))
+    }
+    const { text, firstLineNumber } = parsed.data
+    const format = parsed.data.format ?? TrafficLogFormats.combined
+    if (!accessLogTextWithinLimits(text)) {
+      throw validationError(
+        `One import request carries at most ${TRAFFIC_LOG_IMPORT_MAX_LINES} lines and ${TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH} characters. \`canonry traffic import ${shellQuote(project.name)} --file <path>\` splits a file into requests that fit.`,
+        { reason: 'traffic-log-import-too-large', maxLines: TRAFFIC_LOG_IMPORT_MAX_LINES, maxTextLength: TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH },
+      )
+    }
+    const host = hostOf(project.canonicalDomain)
+    if (!host) {
+      throw validationError(
+        `Project canonicalDomain "${project.canonicalDomain}" has no hostname to read request paths against.`,
+        { reason: 'project-domain-has-no-host', canonicalDomain: project.canonicalDomain },
+      )
+    }
+
+    const receivedAt = new Date().toISOString()
+    const read = readAccessLogText(text, { format, host, firstLineNumber, notAfterMs: Date.parse(receivedAt) + TRAFFIC_LOG_IMPORT_FUTURE_SKEW_MS })
+    const candidates: NormalizedTrafficRequest[] = []
+    const withoutAiEvidence: NormalizedTrafficRequest[] = []
+    let selfTrafficExcluded = 0
+    for (const event of read.events) {
+      if (isSelfTraffic(event)) selfTrafficExcluded += 1
+      else if (hasAiTrafficEvidence(event)) candidates.push(event)
+      else withoutAiEvidence.push(event)
+    }
+    const linesWithoutAiEvidence = withoutAiEvidence.length
+
+    const logSourceOf = (db: TrafficWriteTransaction | DatabaseClient) => db.select().from(trafficSources)
+      .where(and(eq(trafficSources.projectId, project.id), eq(trafficSources.sourceType, TrafficSourceTypes['generic-log'])))
+      .all()
+      .filter(row => row.status !== TrafficSourceStatuses.archived)
+      .sort((a, b) => Number(b.status === TrafficSourceStatuses.connected) - Number(a.status === TrafficSourceStatuses.connected)
+        || b.createdAt.localeCompare(a.createdAt))[0]
+    const summary = (sourceId: string | null, sourceCreated: boolean, recordedThrough: string | null, counts?: {
+      claim: AccessLogClaim
+      write: ReturnType<typeof writeTrafficEventBatch>
+    }): TrafficLogImportResponse => ({
+      sourceId,
+      sourceCreated,
+      format,
+      linesRead: read.linesRead,
+      linesParsed: read.linesParsed,
+      linesSkipped: read.linesSkipped,
+      selfTrafficExcluded,
+      linesWithoutAiEvidence,
+      linesImported: counts?.write.acceptedEvents ?? 0,
+      linesDuplicate: counts?.claim.duplicates ?? 0,
+      linesCoveredByOtherSource: counts?.claim.coveredByOtherSource ?? 0,
+      crawlerHits: counts?.write.crawlerHits ?? 0,
+      aiUserFetchHits: counts?.write.aiUserFetchHits ?? 0,
+      aiUserFetchLikelyFakeHits: counts?.write.aiUserFetchLikelyFakeHits ?? 0,
+      aiUserFetchBrowserNonPageHits: counts?.write.aiUserFetchBrowserNonPageHits ?? 0,
+      aiReferralHits: counts?.write.aiReferralHits ?? 0,
+      unrecognizedAgentHits: counts?.write.unknownHits ?? 0,
+      crawlerBucketRows: counts?.write.crawlerBucketRows ?? 0,
+      aiUserFetchBucketRows: counts?.write.aiUserFetchBucketRows ?? 0,
+      aiReferralBucketRows: counts?.write.aiReferralBucketRows ?? 0,
+      sampleRows: counts?.write.sampleRows ?? 0,
+      firstRequestAt: read.firstRequestAt,
+      lastRequestAt: read.lastRequestAt,
+      recordedThrough,
+      issueCounts: read.issueCounts,
+      issues: read.issues,
+    })
+    // Nothing read, nothing to record: no source is created or changed.
+    if (read.linesParsed === 0) {
+      const existing = logSourceOf(app.db)
+      settle({ status: OutcomeStatuses.skipped, reasonCode: OutcomeReasonCodes.NO_DATA })
+      return summary(existing?.id ?? null, false, existing?.lastSyncedAt ?? null)
+    }
+
+    // The newest request the logs have covered, never later than now; an older
+    // file never moves it back. Read against the source row inside the write
+    // transaction, so an import another process commits meanwhile is kept.
+    const newestRequestAt = read.lastRequestAt === null || Date.parse(read.lastRequestAt) < Date.parse(receivedAt) ? read.lastRequestAt : receivedAt
+    const recorded = { through: null as string | null }
+    const recordThrough = (current: typeof trafficSources.$inferSelect | undefined) => {
+      const stored = current?.lastSyncedAt ?? null
+      recorded.through = stored === null || (newestRequestAt !== null && Date.parse(newestRequestAt) > Date.parse(stored)) ? newestRequestAt : stored
+      return { lastSyncedAt: recorded.through, lastError: null, updatedAt: receivedAt }
+    }
+    // One immediate transaction holds the write lock from choosing the source
+    // to the last write, so no other source can start recording meanwhile,
+    // and a source it creates exists only if the write commits (or, staged,
+    // for the operator to activate).
+    type Written = { staged: false, source: typeof trafficSources.$inferSelect, sourceCreated: boolean, claim: AccessLogClaim, write: ReturnType<typeof writeTrafficEventBatch> }
+    type Staged = { staged: true, source: typeof trafficSources.$inferSelect, recording: ReturnType<typeof recordingTrafficSourceSibling> }
+    const outcome = app.db.transaction((tx): Written | Staged => {
+      let source = logSourceOf(tx)
+      let sourceCreated = false
+      if (!source) {
+        const id = crypto.randomUUID()
+        tx.insert(trafficSources).values({
+          id,
+          projectId: project.id,
+          sourceType: TrafficSourceTypes['generic-log'],
+          displayName: 'Access log import',
+          // Never take over from a source that records the project's traffic,
+          // including one whose last sync failed.
+          status: recordingTrafficSourceSibling(tx, project.id, id)
+            ? TrafficSourceStatuses.paused
+            : TrafficSourceStatuses.connected,
+          lastSyncedAt: null,
+          lastCursor: null,
+          lastError: null,
+          archivedAt: null,
+          configJson: {},
+          createdAt: receivedAt,
+          updatedAt: receivedAt,
+        }).run()
+        source = tx.select().from(trafficSources).where(eq(trafficSources.id, id)).get()!
+        // Like every connect, recorded whether the source starts connected or staged.
+        writeAuditLog(tx, auditFromRequest(request, {
+          projectId: project.id,
+          actor: 'api',
+          action: 'traffic.generic-log.connected',
+          entityType: 'traffic_source',
+          entityId: id,
+          diff: { status: source.status },
+        }))
+        sourceCreated = true
+      }
+      if (!isAuthoritativeTrafficSource(tx, source)) {
+        return { staged: true, source, recording: recordingTrafficSourceSibling(tx, project.id, source.id) }
+      }
+      const coverage = otherSourceCoverage(tx, project.id, read.events)
+      let claim: AccessLogClaim = { claimed: [], duplicates: 0, coveredByOtherSource: 0 }
+      const write = writeTrafficEventBatch({
+        // Also keys the claimed lines' journeys, scanner bursts and referral
+        // arrivals, as for a push, so later parts and sources see them.
+        journeyKeySecret: opts.journeyKeySecret,
+        onJourneyError: () => { app.log.error({ sourceId: source.id }, 'AI visitor journey write failed during access-log import') },
+        db: app.db,
+        projectId: project.id,
+        sourceId: source.id,
+        events: candidates,
+        receivedAt,
+        // Unused: the import ledger, not expiring receipts, claims these lines.
+        receiptTtlMs: 0,
+        sampleLimit,
+        claimEvents: (claimTx, events) => {
+          claim = claimAccessLogEvents(claimTx, { projectId: project.id, events, read: read.events, coverage, now: receivedAt })
+          return claim.claimed
+        },
+        visitorStateAt: newestRequestAt ?? receivedAt,
+        // Authority was settled above, inside this transaction, which holds the write lock.
+        validateSource: () => {},
+        sourceUpdate: recordThrough,
+      })
+      // The writer journeyed the lines it claimed. A visitor's other requests
+      // (the pages they went on to see after arriving from an AI engine) join
+      // their journey too, as a live source records them, unless another
+      // source holds that hour. A line imported again is stored once.
+      recordJourneyBatch(tx, {
+        projectId: project.id,
+        sourceId: source.id,
+        events: withoutAiEvidence.filter(event => !countedByOtherSource(coverage, event.observedAt)),
+        secret: opts.journeyKeySecret,
+        now: receivedAt,
+      }, {
+        onError: () => { app.log.error({ sourceId: source.id }, 'AI visitor journey write failed during access-log import') },
+        outerActive: () => app.db.$client.inTransaction,
+      })
+      return { staged: false, source, sourceCreated, claim, write }
+    }, { behavior: 'immediate' })
+    if (outcome.staged) {
+      const { source, recording } = outcome
+      const activate = `canonry traffic activate ${shellQuote(project.name)} --source ${source.id}`
+      const why = recording
+        ? `"${recording.id}" (${recording.sourceType}) records the project's traffic${recording.status === TrafficSourceStatuses.error ? ', though its last sync failed' : ''}, and only one source records a project's traffic`
+        : 'it is paused'
+      settle({ status: OutcomeStatuses.failed, reasonCode: OutcomeReasonCodes.NOT_CONNECTED })
+      throw validationError(
+        `Access-log source "${source.id}" is staged: ${why}. To import logs instead, run \`${activate}\`, then import again.`,
+        { reason: 'traffic-log-source-staged', sourceId: source.id, recordingSourceId: recording?.id ?? null, remediation: activate },
+      )
+    }
+    settle({
+      status: OutcomeStatuses.succeeded,
+      counts: {
+        events: outcome.write.acceptedEvents,
+        crawlerHits: outcome.write.crawlerHits,
+        aiReferralHits: outcome.write.aiReferralHits,
+        aiUserFetchHits: outcome.write.aiUserFetchHits,
+      },
+    })
+    return summary(outcome.source.id, outcome.sourceCreated, recorded.through, { claim: outcome.claim, write: outcome.write })
+  }))
 
   // POST /projects/:name/traffic/sources/:id/sync
   //
@@ -3256,6 +3530,9 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       .get()
     if (!initialSourceRow || initialSourceRow.projectId !== project.id) {
       throw notFound('Traffic source', request.params.id)
+    }
+    if (initialSourceRow.sourceType === TrafficSourceTypes['generic-log']) {
+      throw trafficLogSourceNotPulled(initialSourceRow.id, project.name, 'sync')
     }
     let sourceRow: typeof trafficSources.$inferSelect = initialSourceRow
     const queueConfig = sourceRow.sourceType === TrafficSourceTypes.cloudflare
@@ -3312,11 +3589,12 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       let poisonMessages = 0
       let skippedUnleasedMessages = 0
       let duplicateEvents = 0
+      let logImportCoveredEvents = 0
       let backlogAtFirstPull: number | null = null
       let backlogAtLastPull: number | null = null
       const drainSummary = (stopReason: CloudflareQueueDrainStopReason): CloudflareQueueDrainSummary => ({
-        type: 'cloudflare-queue', stopReason, pulls, emptyPulls, messagesPulled, messagesAcknowledged,
-        poisonMessages, skippedUnleasedMessages, acceptedEvents, duplicateEvents,
+        type: 'cloudflare-queue', queueId: queueConfig.queueId, stopReason, pulls, emptyPulls, messagesPulled, messagesAcknowledged,
+        poisonMessages, skippedUnleasedMessages, acceptedEvents, duplicateEvents, logImportCoveredEvents,
         backlogAtFirstPull, backlogAtLastPull, elapsedMs: Date.now() - startedMs,
       })
       const finishSync = (
@@ -3332,6 +3610,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           entityType: 'traffic_source', entityId: sourceRow.id,
         })
         logBrowserAgentNonPageHits(request.log, { sourceId: sourceRow.id, runId, hits: aiUserFetchBrowserNonPageHits })
+        logLogImportCoveredEvents(request.log, { sourceId: sourceRow.id, runId, events: logImportCoveredEvents })
         try {
           opts.onTrafficSynced?.({
             status: 'completed', sourceType: sourceRow.sourceType, sourceId: sourceRow.id,
@@ -3346,6 +3625,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           crawlerBucketRows, aiUserFetchBucketRows, aiReferralBucketRows, sampleRows,
           remainingBacklogCount,
           queueDrain,
+          logImportCoveredEvents,
           windowStart: startedAt, windowEnd: committedAt,
         }
       }
@@ -3488,6 +3768,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           }
           acceptedEvents += writeResult.acceptedEvents
           duplicateEvents += writeResult.duplicateEvents
+          logImportCoveredEvents += writeResult.logImportCoveredEvents
           selfTrafficExcluded += writeResult.selfTrafficExcluded
           crawlerHits += writeResult.crawlerHits
           aiUserFetchHits += writeResult.aiUserFetchHits
@@ -4119,6 +4400,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     // transaction commits for the response + telemetry payload.
     let finishedAt = new Date().toISOString()
     let pulledEventsCount = 0
+    let logImportCoveredCount = 0
     let selfTrafficExcludedCount = 0
     let crawlerHitsCount = 0
     let aiUserFetchHitsCount = 0
@@ -4196,13 +4478,18 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         if (merged.length >= MAX_TRACKED_EVENT_IDS) break
       }
       const nextEventIds = merged
+      // Requests a log import already covers stay the import's, so a sync from
+      // an older watermark counts them once.
+      const delivered = withoutRequestsLogImportsCovered(tx, project.id, dedupedEvents)
+      const countedEvents = delivered.kept
+      logImportCoveredCount = delivered.left
 
       finishedAt = new Date().toISOString()
-      const bursts = planScannerBursts(tx, { projectId: project.id, sourceId: sourceRow.id, events: dedupedEvents, secret: opts.journeyKeySecret })
+      const bursts = planScannerBursts(tx, { projectId: project.id, sourceId: sourceRow.id, events: countedEvents, secret: opts.journeyKeySecret })
       saveScannerBursts(tx, { projectId: project.id, sourceId: sourceRow.id, windows: bursts.windows, now: finishedAt })
-      const referralArrivals = planAiReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, events: dedupedEvents, secret: opts.journeyKeySecret })
+      const referralArrivals = planAiReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, events: countedEvents, secret: opts.journeyKeySecret })
       saveAiReferralArrivals(tx, { projectId: project.id, sourceId: sourceRow.id, arrivals: referralArrivals.arrivals, now: finishedAt })
-      const report = buildTrafficProbeReport(dedupedEvents, {
+      const report = buildTrafficProbeReport(countedEvents, {
         sampleLimit,
         scannerBurstEventIds: bursts.eventIds,
         aiReferralFollowOnEventIds: referralArrivals.followOnEventIds,
@@ -4464,11 +4751,11 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       }
 
       // AI visitor journeys from the same deduplicated requests, in the same transaction.
-      recordJourneyBatch(tx, { projectId: project.id, sourceId: sourceRow.id, events: dedupedEvents, secret: opts.journeyKeySecret, now: finishedAt }, {
+      recordJourneyBatch(tx, { projectId: project.id, sourceId: sourceRow.id, events: countedEvents, secret: opts.journeyKeySecret, now: finishedAt }, {
         onError: () => { app.log.error({ sourceId: sourceRow.id }, 'AI visitor journey write failed during traffic sync') },
         outerActive: () => app.db.$client.inTransaction,
       })
-      recordAgentJourneyBatch(tx, { projectId: project.id, sourceId: sourceRow.id, events: dedupedEvents, secret: opts.journeyKeySecret, now: finishedAt, scannerBurstEventIds: bursts.eventIds }, {
+      recordAgentJourneyBatch(tx, { projectId: project.id, sourceId: sourceRow.id, events: countedEvents, secret: opts.journeyKeySecret, now: finishedAt, scannerBurstEventIds: bursts.eventIds }, {
         onError: () => { app.log.error({ sourceId: sourceRow.id }, 'Agent journey capture failed during traffic sync') },
         outerActive: () => app.db.$client.inTransaction,
       })
@@ -4547,6 +4834,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       )
     }
     logBrowserAgentNonPageHits(request.log, { sourceId: sourceRow.id, runId, hits: aiUserFetchBrowserNonPageHitsCount })
+    logLogImportCoveredEvents(request.log, { sourceId: sourceRow.id, runId, events: logImportCoveredCount })
 
     // Fire-and-forget telemetry. Never let a hook block the response.
     try {
@@ -4581,6 +4869,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       aiUserFetchBucketRows,
       aiReferralBucketRows,
       sampleRows,
+      logImportCoveredEvents: logImportCoveredCount,
       windowStart: windowStart.toISOString(),
       // The window actually synced: equals windowEnd on a full sync, or the
       // partial boundary when a Vercel drain stopped at its deadline.
@@ -4625,6 +4914,9 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       .get()
     if (!sourceRow || sourceRow.projectId !== project.id) {
       throw notFound('Traffic source', request.params.id)
+    }
+    if (sourceRow.sourceType === TrafficSourceTypes['generic-log']) {
+      throw trafficLogSourceNotPulled(sourceRow.id, project.name, 'backfill')
     }
     if (
       sourceRow.sourceType !== TrafficSourceTypes['cloud-run']
@@ -4996,6 +5288,11 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         .get()
       if (!sourceRow) {
         throw notFound('traffic source', request.params.id)
+      }
+      // Moving a log source's watermark to now would read every hour since its
+      // newest imported request as measured.
+      if (sourceRow.sourceType === TrafficSourceTypes['generic-log']) {
+        throw trafficLogSourceNotPulled(sourceRow.id, project.name, 'reset')
       }
       // Reset is cursor recovery for the current authority, never a cutover.
       // Keep every lifecycle check in this transaction so activation cannot
@@ -5655,18 +5952,16 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         for (const pt of points) {
           pt.measured = coverageKey === null ? false : seriesBucketOf(pt.bucket, granularity) >= coverageKey
         }
-        // The other end. A source whose syncs keep failing holds its watermark
-        // still, so every day after it read as a measured zero: an expired
-        // token looked like crawlers had stopped visiting. A bucket that begins
-        // after every selected source's watermark was not measured; one that
-        // ends after the oldest watermark holds only part of the traffic (a
-        // source stopped inside it, or stopped while another kept reporting).
+        // A stalled sync leaves empty buckets unmeasured. Hits at the
+        // watermark or retained from a previous source still count, but
+        // every measured bucket ending past the oldest watermark is partial.
         const recorded = trafficRecordedThrough(app.db, project.id, sourceIdParam)
         const stoppedBuckets = new Set<string>()
         for (const pt of points) {
           if (!pt.measured) continue
           const startMs = bucketStartMs(pt.bucket)
-          if (recorded.anyThroughMs !== null && startMs >= recorded.anyThroughMs) {
+          const hasHits = pt.crawlerHits > 0 || pt.aiUserFetchHits > 0 || pt.aiReferralHits > 0
+          if (!hasHits && recorded.anyThroughMs !== null && startMs >= recorded.anyThroughMs) {
             pt.measured = false
           } else if (recorded.allThroughMs !== null && nextSeriesBucketStartMs(startMs, granularity) > recorded.allThroughMs) {
             stoppedBuckets.add(pt.bucket)

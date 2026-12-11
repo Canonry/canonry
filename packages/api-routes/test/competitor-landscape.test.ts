@@ -1638,7 +1638,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
     })
     expect(nonBrand.statusCode, nonBrand.body).toBe(200)
     const body = nonBrand.json()
-    expect(body.filters).toEqual({ runId: 'sources-run', queryClass: 'non-brand', queryClassBasis: 'measurement-plan', includeByQuery: false })
+    expect(body.filters).toEqual({ runId: 'sources-run', queryClass: 'non-brand', queryClassBasis: 'measurement-plan', includeByQuery: false, lastSweeps: null })
     expect(body).not.toHaveProperty('byQuery')
     expect(body.answerTotal).toBe(2)
     expect(body.unclassifiedAnswers).toBe(0)

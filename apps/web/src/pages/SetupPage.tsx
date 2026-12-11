@@ -153,11 +153,11 @@ interface SetupPageProps {
 export function SetupPage({ visibilityProjectName }: SetupPageProps = {}) {
   const { canWrite } = useAccount()
   if (visibilityProjectName && canWrite) {
-    return <SetupPageBody visibilityProjectName={visibilityProjectName} />
+    return <SetupPageBody key={visibilityProjectName} visibilityProjectName={visibilityProjectName} />
   }
   return (
     <AdminOnly title={visibilityProjectName ? 'Set up AI Visibility' : 'Setup'}>
-      <SetupPageBody visibilityProjectName={visibilityProjectName} />
+      <SetupPageBody key={visibilityProjectName} visibilityProjectName={visibilityProjectName} />
     </AdminOnly>
   )
 }
@@ -167,8 +167,9 @@ function SetupPageBody({ visibilityProjectName }: SetupPageProps) {
   const { isAdmin } = useAccount()
   // RootLayout and this page are separate observers of the same project query.
   // Both must pause the zero-project interval while setup owns project creation.
-  const { dashboard, refetch } = useDashboard(undefined, {
+  const { dashboard, refetch, setupFailed } = useDashboard(undefined, {
     pauseProjectPolling: true,
+    setup: { projectName: visibilityProjectName },
     includeSettings: isAdmin,
   })
   const lastDashboard = useRef<DashboardVm | null>(null)
@@ -181,6 +182,15 @@ function SetupPageBody({ visibilityProjectName }: SetupPageProps) {
   const visibilityHeadingRef = useCallback<RefCallback<HTMLHeadingElement>>((node) => {
     if (node && visibilityProjectName) node.focus()
   }, [visibilityProjectName])
+
+  // The legacy wizard replaces the saved competitor list on submit. A
+  // failed initial read must never initialize an editable empty draft.
+  if (!safeDashboard && setupFailed) {
+    return <Card role="alert" className="compact-stack">
+      <p>Could not load saved project details.</p>
+      <Button type="button" variant="outline" onClick={() => { void refetch() }}>Retry</Button>
+    </Card>
+  }
 
   if (!safeDashboard) {
     return (

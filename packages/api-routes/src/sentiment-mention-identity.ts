@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, eq, inArray } from 'drizzle-orm'
 import {
   countsAsMention,
   determineAnswerMentioned,
@@ -30,9 +30,11 @@ import { sentimentHash } from './sentiment-input.js'
  * - Simple run: the verdict about the project is stored on the snapshot
  *   (`mention_identity`) and `answer_mentioned` becomes
  *   `countsAsMention(name match, verdict)`. Every recompute of the stored
- *   field (`backfillProjectAnswerMentions`) and every read-time recomputation
- *   (`resolveSnapshotMentionState`, mention share, visibility compare) applies
- *   the same rule, so none of them can resurrect the mention.
+ *   field (`backfillProjectAnswerMentions`, `canonry backfill`) and every
+ *   read-time recomputation (`resolveSnapshotMentionState`, mention share,
+ *   visibility compare) applies the same rule, so none of them can resurrect
+ *   the mention. A recompute decides it with the verdict stored when it writes
+ *   (`writeRescoredSnapshots`), not the one it read with the page.
  * - Advanced run: verdicts are per Property, so the snapshot keeps the stable
  *   keys of the Properties judged wrong-subject (`wrong_subject_target_keys`)
  *   and the report kernel drops those Properties' mentions of that answer.
@@ -44,8 +46,8 @@ import { sentimentHash } from './sentiment-input.js'
  * answer's CURRENT text: a verdict is keyed to the text it read
  * (`source_text_hash`), so once a backfill rewrites the answer an older
  * verdict no longer applies. Runs when a result is stored (inside the same
- * transaction), when a backfill rewrites answer text, and once over stored
- * history on startup.
+ * transaction), when a backfill rewrites answer text, and over stored history
+ * on startup, once per repair version (`startup-sentiment-mention-identity.ts`).
  */
 
 type Db = Pick<DatabaseClient, 'select' | 'update'>
@@ -182,6 +184,106 @@ export function refreshSnapshotMentionIdentity(db: Db, snapshotIds: readonly str
     }
   }
   return { examined, updated }
+}
+
+/** One snapshot of a page a rescore pass read and scored. */
+export interface RescoredSnapshot {
+  id: string
+  /** The fields the pass changes; may be empty. */
+  patch: Record<string, unknown>
+  /**
+   * Whether the stored answer names the project (`determineAnswerMentioned`),
+   * given only when the pass changes `answer_mentioned` from what it read.
+   * The write then decides the mention with the verdict stored at that
+   * moment, never from `patch`.
+   */
+  nameMatched?: boolean
+}
+
+export interface RescoredSnapshotsWritten {
+  /** Snapshots changed. */
+  updated: number
+  /** The page's answers stored as mentioned once the page is written. */
+  mentioned: number
+}
+
+/**
+ * Writes one page of a rescore pass, deciding each mention the pass changed
+ * with the verdict stored now: `countsAsMention(nameMatched,
+ * mention_identity)`, written only when it differs from the stored value. A
+ * pass scores a page after reading it, and the sentiment worker can store a
+ * verdict in between (from the server, while `canonry backfill` runs in
+ * another process); the verdict read with the page would put back the mention
+ * the worker's completion just took away. A mention the pass left as it read
+ * it is not decided again: the worker's completion keeps it in step with the
+ * verdict, and a decision here could only revert a newer rescore.
+ *
+ * Give every snapshot of the page: one with neither a patch nor `nameMatched`
+ * is not written but counts toward `mentioned`, and one deleted since the
+ * page was read is skipped. A page with something to write is one immediate
+ * transaction: `BEGIN IMMEDIATE` takes the write lock before the re-read
+ * (waiting out `busy_timeout`, like any writer), so no other connection can
+ * commit between the re-read and the last update. `afterWrite` runs inside
+ * it, after the updates, even when the page has nothing to write: a caller's
+ * reconciliation still needs the same lock. Without a callback, an unchanged
+ * page only counts in a read transaction.
+ *
+ * `db` is the client, never a transaction (it has no `$client`): inside
+ * another transaction this one would be a savepoint, holding only the lock
+ * the outer one took. The narrow type also keeps every read inside the lock.
+ */
+export function writeRescoredSnapshots(
+  db: Pick<DatabaseClient, 'transaction'> & { $client: Pick<DatabaseClient['$client'], 'inTransaction'> },
+  page: readonly RescoredSnapshot[],
+  afterWrite?: (tx: Db) => void,
+): RescoredSnapshotsWritten {
+  if (db.$client.inTransaction) throw new Error('writeRescoredSnapshots takes its own write lock; call it outside any transaction')
+  const writes = page.some(snapshot => snapshot.nameMatched !== undefined || Object.keys(snapshot.patch).length > 0)
+  if (!writes && !afterWrite) return db.transaction(tx => ({ updated: 0, mentioned: countMentioned(tx, page) }))
+
+  return db.transaction((tx) => {
+    const decidedIds = page.filter(snapshot => snapshot.nameMatched !== undefined).map(snapshot => snapshot.id)
+    const stored = new Map<string, { answerMentioned: boolean | null; mentionIdentity: MentionIdentity | null }>()
+    for (let offset = 0; offset < decidedIds.length; offset += SNAPSHOT_CHUNK_SIZE) {
+      const rows = tx.select({
+        id: querySnapshots.id,
+        answerMentioned: querySnapshots.answerMentioned,
+        mentionIdentity: querySnapshots.mentionIdentity,
+      }).from(querySnapshots)
+        .where(inArray(querySnapshots.id, decidedIds.slice(offset, offset + SNAPSHOT_CHUNK_SIZE)))
+        .all()
+      for (const row of rows) stored.set(row.id, row)
+    }
+
+    let updated = 0
+    for (const snapshot of page) {
+      const patch = { ...snapshot.patch }
+      if (snapshot.nameMatched !== undefined) {
+        const current = stored.get(snapshot.id)
+        if (!current) continue
+        // A value the pass put in the patch was decided with the verdict it read.
+        delete patch.answerMentioned
+        const answerMentioned = countsAsMention(snapshot.nameMatched, current.mentionIdentity)
+        if (current.answerMentioned !== answerMentioned) patch.answerMentioned = answerMentioned
+      }
+      if (Object.keys(patch).length === 0) continue
+      updated += tx.update(querySnapshots).set(patch).where(eq(querySnapshots.id, snapshot.id)).run().changes
+    }
+    afterWrite?.(tx)
+    return { updated, mentioned: countMentioned(tx, page) }
+  }, { behavior: 'immediate' })
+}
+
+/** The page's answers stored as mentioned. */
+function countMentioned(db: Db, page: readonly RescoredSnapshot[]): number {
+  let mentioned = 0
+  for (let offset = 0; offset < page.length; offset += SNAPSHOT_CHUNK_SIZE) {
+    const ids = page.slice(offset, offset + SNAPSHOT_CHUNK_SIZE).map(snapshot => snapshot.id)
+    mentioned += db.select({ count: count() }).from(querySnapshots)
+      .where(and(inArray(querySnapshots.id, ids), eq(querySnapshots.answerMentioned, true)))
+      .get()?.count ?? 0
+  }
+  return mentioned
 }
 
 /**

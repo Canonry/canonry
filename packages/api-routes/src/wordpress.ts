@@ -374,8 +374,10 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
     }
 
     const connection = guarded(stored)
-    const live = await getSiteStatus(connection, 'live')
-    const staging = connection.stagingUrl ? await getSiteStatus(connection, 'staging') : null
+    const [live, staging] = await Promise.all([
+      getSiteStatus(connection, 'live'),
+      connection.stagingUrl ? getSiteStatus(connection, 'staging') : null,
+    ])
     return {
       connected: true,
       projectName: project.name,

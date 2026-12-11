@@ -1,19 +1,20 @@
-import { and, desc, eq, gte, inArray, lt } from 'drizzle-orm'
+import { competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
+import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
+import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, projects, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
 import {
-  AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, combineCitationStates,
+  AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, CitedUrlCaptureStatuses, combineCitationStates, findOwnedUrlPrefix,
   isCitationStateMeasured, readCitationState,
-  classifySurfaceFromCategory, surfaceClassFromCompetitorType, surfaceClassLabel,
-  effectiveDomains, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
+  classifySurfaceFromCategory, ownedUrlEvidenceByHost, SurfaceClasses, surfaceClassFromCompetitorType, surfaceClassLabel,
+  effectiveDomains, emptyGapAnalysis, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
-  prepareBrandMatchText, LATEST_RUN_ID, SOURCE_BREAKDOWN_COUNT_UNITS, RatioUnits, roundRatio,
+  prepareBrandMatchText, LATEST_RUN_ID, SOURCE_BREAKDOWN_COUNT_UNITS, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT, RatioUnits, roundRatio,
 } from '@canonry/canonry-contracts'
 import type {
   BrandMetricsDto, CitationState, GapAnalysisDto, SourceBreakdownDto,
   TimeBucket, TrendDirection, GapQuery, GapCategory,
-  SourceCategory, SourceCategoryCount, ProviderMetric, QueryChangeEvent, QueryClass,
+  SourceCategory, SourceCategoryAnswerCount, SourceCategoryCount, ProviderMetric, QueryChangeEvent, QueryClass,
   RankedSourceList, SourceRankEntry, SurfaceClass, SurfaceClassCount, ModelEvidenceState,
   ModelExposureWindow, ModelPointerChangeDisclosure, ModelServiceMismatch, ExecutionIdentityChangeEvent,
   WindowChange, WindowRateChange,
@@ -21,6 +22,7 @@ import type {
 import { buildMentionShare, type MentionShareCompetitor } from '@canonry/canonry-intelligence'
 import { mentionShareCompetitors as mentionShareCompetitorsFor, projectQueryClassifier } from './mention-share-inputs.js'
 import { latestSweepRuns, planQueryClassesByRun, pooledRunIds, readCompetitorIdentityChangedAt, readCompetitorSetChangedAt } from './competitor-landscape.js'
+import { assertTopicsSupported, EMPTY_TOPIC_MESSAGE, readQueryTopicMembership, readQueryTopicScope, type QueryTopicScope } from './query-topics.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, resolveProject } from './helpers.js'
 import { buildModelAttribution, buildServedModelAttribution } from './analytics-model-attribution.js'
@@ -29,6 +31,7 @@ import {
 } from './model-evidence.js'
 import { measurementRunCompleteness } from './measurement-run-completeness.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
 // A plan run that did not fill every slot its manifest promised has not
 // measured the plan. Folding its rows into a rate or a "latest sweep"
@@ -47,17 +50,71 @@ export function measuredWhole(
 }
 
 export async function analyticsRoutes(app: FastifyInstance) {
+  type Filters = {
+    window?: string; queryClass?: string; topic?: string; limit?: string; offset?: string
+    runId?: string; lastSweeps?: string; includeByQuery?: string
+  }
+  // A run may occur in all three reports. Read its immutable manifest and
+  // current completion state once per request, never across requests.
+  function selection(request: { params: { name: string }; query: Filters }) {
+    const project = resolveProject(app.db, request.params.name)
+    const window = parseWindow(request.query.window)
+    const cutoff = windowCutoff(window)
+    const cache = new Map<string, boolean>()
+    function whole(run: Parameters<typeof measuredWhole>[1]) {
+      // These queries already select the manifest. Simple sweeps have no
+      // frozen execution slots, so they need no per-run completeness query.
+      if ('measurementManifest' in run && run.measurementManifest === null) return !isScopedRun(run)
+      const known = cache.get(run.id)
+      if (known !== undefined) return known
+      const complete = measuredWhole(app.db, run)
+      cache.set(run.id, complete)
+      return complete
+    }
+    // A composite must classify gaps from the same sweeps and cutoff as its
+    // metrics and sources. Only standalone sources can request individual runs.
+    let selected: (typeof runs.$inferSelect)[] | undefined
+    function windowRuns(ids?: string[]) {
+      if (!ids && selected) return selected
+      const rows = app.db.select().from(runs)
+        .where(and(
+          eq(runs.projectId, project.id),
+          eq(runs.kind, RunKinds['answer-visibility']),
+          inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
+          notProbeRun(),
+          cutoff ? gte(runs.createdAt, cutoff) : undefined,
+          ids ? inArray(runs.id, ids) : undefined,
+        ))
+        .orderBy(desc(runs.createdAt), desc(runs.id))
+        .all()
+        .filter(whole)
+      if (!ids) selected = rows
+      return rows
+    }
+    return { project, filters: request.query, window, cutoff, whole, windowRuns }
+  }
+  type Selection = ReturnType<typeof selection>
+  app.get<{ Params: { name: string }; Querystring: Omit<Filters, 'runId' | 'lastSweeps'> }>(
+    '/projects/:name/analytics/report', async request => {
+      const { window, queryClass, topic, limit, offset, includeByQuery } = request.query
+      const read = selection({ params: request.params, query: { window, queryClass, topic, limit, offset, includeByQuery } })
+      return { metrics: metrics(read), gaps: gaps(read), sources: sources(read) }
+    },
+  )
+
   // GET /projects/:name/analytics/metrics — citation rate trends.
   // `?queryClass=branded|non-brand` reads one class's answers only, classified
   // from the query text like mention share; omitted (`all`) pools both.
+  // `?topic=` narrows every rate, bucket and change to one topic's queries.
   app.get<{
     Params: { name: string }
-    Querystring: { window?: string; queryClass?: string }
-  }>('/projects/:name/analytics/metrics', async (request, reply) => {
-    const project = resolveProject(app.db, request.params.name)
+    Querystring: { window?: string; queryClass?: string; topic?: string }
+  }>('/projects/:name/analytics/metrics', async request => metrics(selection(request)))
+
+  function metrics({ project, filters, window, cutoff, windowRuns }: Selection): BrandMetricsDto {
     const classifyQuery = projectQueryClassifier(project)
     const mentionShareScope = classifyQuery ? 'non-brand' as const : 'pooled' as const
-    const parsedQueryClass = queryClassFilterSchema.safeParse(request.query.queryClass ?? 'all')
+    const parsedQueryClass = queryClassFilterSchema.safeParse(filters.queryClass ?? 'all')
     if (!parsedQueryClass.success) {
       throw validationError('"queryClass" must be one of: all, branded, non-brand', { issues: parsedQueryClass.error.issues })
     }
@@ -80,29 +137,35 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const inQueryClass = (text: string | null | undefined): boolean =>
       queryClass === 'all' || classifyQuery!(text) === queryClass
 
-    const window = parseWindow(request.query.window)
-    const cutoff = windowCutoff(window)
+    // One topic's current queries (Simple projects only), placed the way
+    // visibility-stats places them: by query row, or by text for an answer
+    // whose row was replaced. A query that left tracking keeps its recorded
+    // topic, so its basket changes and kept answers stay in exactly one topic.
+    // It narrows like the class filter, beside it.
+    const topicRef = filters.topic
+    // An empty `topic` is a caller's mistake, never "no filter".
+    if (topicRef !== undefined && topicRef.trim() === '') throw validationError(EMPTY_TOPIC_MESSAGE)
+    let topicScope: QueryTopicScope | undefined
+    if (topicRef !== undefined) {
+      assertTopicsSupported(app.db, project)
+      const tracked = app.db
+        .select({ id: queries.id, query: queries.query })
+        .from(queries)
+        .where(eq(queries.projectId, project.id))
+        .all()
+      topicScope = readQueryTopicScope(app.db, project.id, topicRef, tracked, readQueryTopicMembership(app.db, project.id, tracked))
+    }
+    const inTopicKey = (key: string): boolean => !topicScope || topicScope.hasKey(key)
+    const topic = topicScope ? { topic: topicScope.filter } : {}
 
-    const projectRuns = app.db
-      .select()
-      .from(runs)
-      .where(and(
-        eq(runs.projectId, project.id),
-        eq(runs.kind, RunKinds['answer-visibility']),
-        inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
-        notProbeRun(),
-        cutoff ? gte(runs.createdAt, cutoff) : undefined,
-      ))
-      .orderBy(desc(runs.createdAt))
-      .all()
-      .filter(r => measuredWhole(app.db, r))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    const projectRuns = windowRuns().slice().reverse()
 
     if (projectRuns.length === 0) {
-      return reply.send({
+      return {
         window,
         mentionShareScope,
         queryClass,
+        ...topic,
         buckets: [],
         overall: { citationRate: 0, cited: 0, total: 0, citationNotMeasured: 0, citedTotal: 0, mentionRate: 0, mentionedCount: 0 },
         byProvider: {},
@@ -119,7 +182,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
         modelPointerChanges: {},
         competitorIdentityChangedAt: readCompetitorIdentityChangedAt(app.db, project.id),
         competitorSetChangedAt: readCompetitorSetChangedAt(app.db, project.id),
-      } satisfies BrandMetricsDto)
+      } satisfies BrandMetricsDto
     }
 
     const runIds = projectRuns.map(r => r.id)
@@ -210,6 +273,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       runBasketRevision: runBasketRevision.get(s.runId) ?? null,
     }))
       .filter(s => queryClass === 'all' || s.queryClass === queryClass)
+      .filter(s => !topicScope || (s.queryId !== null ? topicScope.queryIds.has(s.queryId) : topicScope.hasKey(s.basketKey)))
     const mentionShareCompetitors = mentionShareCompetitorsFor(
       app.db
         .select(competitorIdentityColumns)
@@ -486,7 +550,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const windowChange = computeWindowChange(buckets)
 
     // Query change annotations
-    const queryChanges = computeQueryChanges(projectQueries.filter(q => inQueryClass(q.query)), cutoff)
+    const queryChanges = computeQueryChanges(
+      projectQueries.filter(q => inQueryClass(q.query) && (!topicScope || topicScope.queryIds.has(q.id))),
+      cutoff,
+    )
     // A real change event, diffed between consecutive recorded revisions rather
     // than inferred from row timestamps. Revision 1 is not a change — it is the
     // first observation of a set that already existed — so the diff starts at 2.
@@ -498,13 +565,13 @@ export async function analyticsRoutes(app: FastifyInstance) {
         return {
           revision: rev.revision,
           at: rev.createdAt,
-          added: rev.members.filter(m => !previous.has(m) && inQueryClass(m)),
-          removed: basketRevisions[i]!.members.filter(m => !current.has(m) && inQueryClass(m)),
+          added: rev.members.filter(m => !previous.has(m) && inQueryClass(m) && inTopicKey(m)),
+          removed: basketRevisions[i]!.members.filter(m => !current.has(m) && inQueryClass(m) && inTopicKey(m)),
         }
       })
-      // A change that moved only the other class's queries left this class's
-      // set as it was, so under a class filter it is no change at all.
-      .filter(change => queryClass === 'all' || change.added.length + change.removed.length > 0)
+      // A change that moved only the other class's (or another topic's)
+      // queries left this set as it was, so under a filter it is no change.
+      .filter(change => (queryClass === 'all' && !topicScope) || change.added.length + change.removed.length > 0)
       // A null cutoff is the all-time window, where every recorded change is in scope.
       .filter(change => !cutoff || change.at >= cutoff)
 
@@ -527,19 +594,16 @@ export async function analyticsRoutes(app: FastifyInstance) {
       previousExecutionChecksum = identity.checksum
     }
 
-    return reply.send({ window, mentionShareScope, queryClass, buckets, overall, byProvider, trend, mentionTrend, windowChange, queryChanges, basketChanges, executionIdentityChanges, referenceBasketRevision: latestBasket?.revision ?? null, modelAttribution, servedModelAttribution, modelServiceMismatch, modelPointerChanges, competitorIdentityChangedAt: readCompetitorIdentityChangedAt(app.db, project.id), competitorSetChangedAt: readCompetitorSetChangedAt(app.db, project.id) } satisfies BrandMetricsDto)
-  })
+    return { window, mentionShareScope, queryClass, ...topic, buckets, overall, byProvider, trend, mentionTrend, windowChange, queryChanges, basketChanges, executionIdentityChanges, referenceBasketRevision: latestBasket?.revision ?? null, modelAttribution, servedModelAttribution, modelServiceMismatch, modelPointerChanges, competitorIdentityChangedAt: readCompetitorIdentityChangedAt(app.db, project.id), competitorSetChangedAt: readCompetitorSetChangedAt(app.db, project.id) } satisfies BrandMetricsDto
+  }
 
   // GET /projects/:name/analytics/gaps — brand gap analysis
   app.get<{
     Params: { name: string }
     Querystring: { window?: string }
-  }>('/projects/:name/analytics/gaps', async (request, reply) => {
-    const project = resolveProject(app.db, request.params.name)
+  }>('/projects/:name/analytics/gaps', async request => gaps(selection(request)))
 
-    const window = parseWindow(request.query.window)
-    const cutoff = windowCutoff(window)
-
+  function gaps({ project, window, windowRuns: readWindowRuns }: Selection): GapAnalysisDto {
     // Find the latest completed-or-partial fan-out group. Multi-location
     // `--all-locations` sweeps share `createdAt`; the group is the unit and
     // classification reads snapshots across all locations in it. The single
@@ -548,32 +612,11 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Only `answer-visibility` runs carry query snapshots — a newer sync run
     // (traffic/gsc/ga/gbp/backlinks/site-audit) would otherwise become "latest"
     // and classify an empty snapshot set.
-    const completedRuns = app.db
-      .select()
-      .from(runs)
-      .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .all()
-      .filter(r => r.status === 'completed' || r.status === 'partial')
-      .filter(r => measuredWhole(app.db, r))
-    const latestGroup = groupRunsByCreatedAt(completedRuns)[0] ?? []
+    const windowRuns = readWindowRuns()
+    const latestGroup = groupRunsByCreatedAt(windowRuns)[0] ?? []
     const latestGroupRunIds = latestGroup.map(r => r.id)
     const latestRun = pickGroupRepresentative(latestGroup)
-
-    if (!latestRun) {
-      return reply.send({ cited: [], gap: [], uncited: [], citationNotMeasured: [], mentionedQueries: [], mentionGap: [], notMentioned: [], runId: '', window } satisfies GapAnalysisDto)
-    }
-
-    // All sweep runs in window (for consistency signal)
-    const windowRuns = app.db
-      .select()
-      .from(runs)
-      .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
-      .orderBy(runs.createdAt)
-      .all()
-      .filter(r => r.status === 'completed' || r.status === 'partial')
-      .filter(r => measuredWhole(app.db, r))
-      .filter(r => !cutoff || r.createdAt >= cutoff)
+    if (!latestRun) return emptyGapAnalysis(window)
 
     const windowRunIds = windowRuns.map(r => r.id)
     // Tracked competitors, resolved once, plus one compiled alias matcher each:
@@ -647,8 +690,11 @@ export async function analyticsRoutes(app: FastifyInstance) {
         mentionIdentity: querySnapshots.mentionIdentity,
         answerText: querySnapshots.answerText,
         citedDomains: querySnapshots.citedDomains,
+        ...competitorLinkColumns,
       })
       .from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+      .innerJoin(projects, eq(runs.projectId, projects.id))
       .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
       .where(inArray(querySnapshots.runId, latestGroupRunIds))
       .all())
@@ -656,6 +702,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Resolve answer mentions, and read each citation through the shared rule
     const snapshots = rawSnapshots.map(s => ({
       ...s,
+      citedDomains: competitorCitationDomains(s),
       citationState: readCitationState(s),
       resolvedMentioned: mentionResolver.mentioned(s),
     }))
@@ -775,37 +822,42 @@ export async function analyticsRoutes(app: FastifyInstance) {
     mentionedQueries.sort((a, b) => a.query.localeCompare(b.query))
     notMentioned.sort((a, b) => a.query.localeCompare(b.query))
 
-    return reply.send({ cited, gap, uncited, citationNotMeasured, mentionedQueries, mentionGap, notMentioned, runId: latestRun.id, window } satisfies GapAnalysisDto)
-  })
+    return { cited, gap, uncited, citationNotMeasured, mentionedQueries, mentionGap, notMentioned, runId: latestRun.id, window } satisfies GapAnalysisDto
+  }
 
   // GET /projects/:name/analytics/sources — source origin breakdown.
-  // `?limit=N` caps the ranked / per-provider lists to the top N domains
-  // (with an explicit long-tail rollup); omitted = the full ranked list.
-  // `?runId=` reads one run (`latest` = the latest sweep), `?queryClass=` one
-  // query class, and `?includeByQuery=false` drops the large per-query breakdown.
+  // `?offset=M&limit=N` pages each ranked list after scoring. Neither changes
+  // the denominator, category rollups or rank. Omitted = full ranked lists.
+  // `?runId=` reads one run (`latest` = the latest sweep), `?lastSweeps=N` the
+  // newest N sweeps in the window, `?queryClass=` one query class, and
+  // `?includeByQuery=false` drops the large per-query breakdown.
   app.get<{
     Params: { name: string }
-    Querystring: { window?: string; limit?: string; runId?: string; queryClass?: string; includeByQuery?: string }
-  }>('/projects/:name/analytics/sources', async (request, reply) => {
-    const project = resolveProject(app.db, request.params.name)
+    Querystring: { window?: string; limit?: string; offset?: string; runId?: string; queryClass?: string; includeByQuery?: string; lastSweeps?: string }
+  }>('/projects/:name/analytics/sources', async request => sources(selection(request)))
 
-    const window = parseWindow(request.query.window)
-    const cutoff = windowCutoff(window)
-
+  function sources({ project, filters: options, window, cutoff, whole, windowRuns: readWindowRuns }: Selection): SourceBreakdownDto {
     let limit: number | null = null
-    if (request.query.limit !== undefined) {
-      const n = Number(request.query.limit)
+    if (options.limit !== undefined) {
+      const n = Number(options.limit)
       if (!Number.isInteger(n) || n <= 0) throw validationError('"limit" must be a positive integer')
       limit = n
     }
 
     const parsedFilters = sourceBreakdownQuerySchema.safeParse({
-      runId: request.query.runId,
-      queryClass: request.query.queryClass,
-      includeByQuery: request.query.includeByQuery,
+      offset: options.offset,
+      runId: options.runId,
+      queryClass: options.queryClass,
+      includeByQuery: options.includeByQuery,
+      lastSweeps: options.lastSweeps,
     })
     if (!parsedFilters.success) {
       throw validationError('Invalid source breakdown query', { issues: parsedFilters.error.issues })
+    }
+    const offset = parsedFilters.data.offset ?? 0
+    const lastSweeps = parsedFilters.data.lastSweeps ?? null
+    if (lastSweeps !== null && parsedFilters.data.runId !== undefined) {
+      throw validationError('"lastSweeps" cannot be combined with "runId": name one run, or the newest sweeps, not both.')
     }
     // `latest` resolves to the sweep the measurement reads display, so a
     // class-scoped read can name the current sweep without knowing its id.
@@ -831,6 +883,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       queryClass,
       queryClassBasis: !splitByClass ? null : planClassified ? 'measurement-plan' as const : 'query-text' as const,
       includeByQuery,
+      lastSweeps,
     }
 
     // Deterministic classification context — own/competitor membership is read
@@ -884,7 +937,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       if (isScopedRun(requested)) {
         throw validationError(`Run "${requestedRunId}" is a spot check that measured only some queries, so it is excluded from source analytics.`)
       }
-      if (!measuredWhole(app.db, requested)) {
+      if (!whole(requested)) {
         throw validationError(`Run "${requestedRunId}" did not fill every slot its measurement plan promised, so it is excluded from source analytics.`)
       }
       if (cutoff && requested.createdAt < cutoff) {
@@ -899,40 +952,33 @@ export async function analyticsRoutes(app: FastifyInstance) {
     }
 
     // All sweep runs in window (or the one requested run)
-    const windowRuns = app.db
-      .select()
-      .from(runs)
-      .where(and(
-        eq(runs.projectId, project.id),
-        eq(runs.kind, RunKinds['answer-visibility']),
-        notProbeRun(),
-        latestRuns ? inArray(runs.id, latestRuns.map(run => run.id)) : requestedRunId ? eq(runs.id, requestedRunId) : undefined,
-      ))
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .all()
-      .filter(r => r.status === 'completed' || r.status === 'partial')
-      .filter(r => measuredWhole(app.db, r))
-      .filter(r => !cutoff || r.createdAt >= cutoff)
+    const runsInWindow = readWindowRuns(latestRuns?.map(run => run.id) ?? (requestedRunId ? [requestedRunId] : undefined))
+    // A sweep is every run that shares a timestamp: one per location of a
+    // multi-location sweep. `lastSweeps` keeps the newest N of them whole.
+    const sweepsInWindow = groupRunsByCreatedAt(runsInWindow)
+    const pooledSweeps = lastSweeps === null ? sweepsInWindow : sweepsInWindow.slice(0, lastSweeps)
+    const windowRuns = pooledSweeps.flat()
 
     if (windowRuns.length === 0) {
-      return reply.send({
-        ranked: buildRankedList(new Map(), limit, 0, 0),
+      return {
+        ranked: buildRankedList(new Map(), limit, offset, 0, 0, new Map()),
         byProvider: {},
         providersWithoutSources: [],
         providersCitationNotMeasured: [],
         answerTotal: 0,
         citationNotMeasuredAnswers: 0,
         runCount: 0,
+        sweepCount: 0,
         pooledAcrossRuns: false,
         unclassifiedAnswers: 0,
         filters,
         runId: '',
         runIds: [],
         countUnits: SOURCE_BREAKDOWN_COUNT_UNITS,
-        window, limit,
+        window, limit, offset, nextOffset: null,
         overall: [],
         ...(includeByQuery ? { byQuery: {} } : {}),
-      } satisfies SourceBreakdownDto)
+      } satisfies SourceBreakdownDto
     }
 
     // Pick the deterministic representative of the latest fan-out group as
@@ -940,7 +986,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // run in the window — per-query consistency aggregation operates on the
     // full window so multi-location and single-location callers see the same
     // shape. See #480.
-    const latestGroup = groupRunsByCreatedAt(windowRuns)[0] ?? []
+    const latestGroup = pooledSweeps[0] ?? []
     const latestRunId = pickGroupRepresentative(latestGroup)?.id ?? windowRuns[0]!.id
     const windowRunIds = windowRuns.map(r => r.id)
 
@@ -959,6 +1005,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
         retrievalStatus: querySnapshots.retrievalStatus,
         citedDomains: querySnapshots.citedDomains,
         citedUrls: querySnapshots.citedUrls,
+        // Only incomplete and legacy captures can need a raw source fallback.
+        rawResponse: project.ownedUrlPrefixes.length
+          ? sql<string | null>`case when ${querySnapshots.captureStatus} is not ${CitedUrlCaptureStatuses.complete} then ${querySnapshots.rawResponse} end`
+          : sql<string | null>`null`,
         measurementExecutionId: querySnapshots.measurementExecutionId,
       })
       .from(querySnapshots)
@@ -1003,6 +1053,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const queryCounts = new Map<string, Map<SourceCategory, Map<string, number>>>()
     const overallDomains = new Map<string, DomainAgg>()
     const providerDomains = new Map<string, Map<string, DomainAgg>>()
+    // Answers citing at least one domain of each category: one credit per
+    // (answer, category), however many of the category's domains it cites.
+    const overallCategoryAnswers = new Map<SourceCategory, number>()
+    const providerCategoryAnswers = new Map<string, Map<SourceCategory, number>>()
     const answersByProvider = new Map<string, { total: number; withSources: number }>()
     const providersAnswering = new Set<string>()
     let answersWithSources = 0
@@ -1014,7 +1068,12 @@ export async function analyticsRoutes(app: FastifyInstance) {
         citationNotMeasuredAnswers += 1
         continue
       }
-      const domains = sourceDomainsOf(snap)
+      const extraUrls = snap.rawResponse
+        ? readStoredGroundingSources(snap.rawResponse).map(g => g.uri).filter(uri => findOwnedUrlPrefix(uri, project.ownedUrlPrefixes))
+        : []
+      const citedUrls = extraUrls.length ? [...(snap.citedUrls ?? []), ...extraUrls] : snap.citedUrls ?? []
+      const domains = sourceDomainsOf({ citedDomains: snap.citedDomains, citedUrls })
+      const pageOwnership = ownedUrlEvidenceByHost(citedUrls, project.ownedUrlPrefixes)
       const providerAnswers = answersByProvider.get(snap.provider) ?? { total: 0, withSources: 0 }
       providerAnswers.total += 1
       if (domains.length > 0) {
@@ -1030,8 +1089,11 @@ export async function analyticsRoutes(app: FastifyInstance) {
         if (!qCounts) { qCounts = new Map(); queryCounts.set(queryKey, qCounts) }
       }
 
+      const answerCategories = new Set<SourceCategory>()
       for (const host of domains) {
         const { category, label, domain } = categorizeSource(host)
+        const ownedUrl = pageOwnership.get(host)?.owned === true
+        answerCategories.add(category)
         const surfaceClass = classifySurfaceFromCategory(
           domain, category, classifyCtx, storedSurfaceClasses.get(normalizeProjectDomain(domain)),
         )
@@ -1043,19 +1105,29 @@ export async function analyticsRoutes(app: FastifyInstance) {
         if (qCounts) bumpCategory(qCounts, category, domain)
 
         // Flat ranked + classified — overall and per provider
-        bumpDomain(overallDomains, domain, category, label, surfaceClass)
+        bumpDomain(overallDomains, domain, category, label, surfaceClass, ownedUrl)
         let pm = providerDomains.get(snap.provider)
         if (!pm) { pm = new Map(); providerDomains.set(snap.provider, pm) }
-        bumpDomain(pm, domain, category, label, surfaceClass)
+        bumpDomain(pm, domain, category, label, surfaceClass, ownedUrl)
+      }
+      if (answerCategories.size > 0) {
+        let providerCategories = providerCategoryAnswers.get(snap.provider)
+        if (!providerCategories) { providerCategories = new Map(); providerCategoryAnswers.set(snap.provider, providerCategories) }
+        for (const category of answerCategories) {
+          overallCategoryAnswers.set(category, (overallCategoryAnswers.get(category) ?? 0) + 1)
+          providerCategories.set(category, (providerCategories.get(category) ?? 0) + 1)
+        }
       }
     }
 
     const answerTotal = snapshots.length - citationNotMeasuredAnswers
-    const ranked = buildRankedList(overallDomains, limit, answerTotal, answersWithSources)
+    const ranked = buildRankedList(overallDomains, limit, offset, answerTotal, answersWithSources, overallCategoryAnswers)
     const byProvider: Record<string, RankedSourceList> = {}
     for (const [provider, domains] of providerDomains) {
       const answers = answersByProvider.get(provider)!
-      byProvider[provider] = buildRankedList(domains, limit, answers.total, answers.withSources)
+      byProvider[provider] = buildRankedList(
+        domains, limit, offset, answers.total, answers.withSources, providerCategoryAnswers.get(provider) ?? new Map(),
+      )
     }
     const providersWithoutSources = [...answersByProvider]
       .filter(([, answers]) => answers.withSources === 0)
@@ -1074,7 +1146,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     // Key order is deliberate: the ranked list leads, the large legacy
     // breakdowns trail, so a reader that only sees the start still gets it.
-    return reply.send({
+    return {
       ranked,
       byProvider,
       providersWithoutSources,
@@ -1082,6 +1154,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       answerTotal,
       citationNotMeasuredAnswers,
       runCount: windowRuns.length,
+      sweepCount: pooledSweeps.length,
       pooledAcrossRuns: windowRuns.length > 1,
       unclassifiedAnswers,
       filters,
@@ -1092,10 +1165,14 @@ export async function analyticsRoutes(app: FastifyInstance) {
       countUnits: SOURCE_BREAKDOWN_COUNT_UNITS,
       window,
       limit,
+      offset,
+      // Every provider domain occurs in the overall ranking, so this page
+      // boundary covers the longest list even when provider lengths differ.
+      nextOffset: limit !== null && offset + limit < ranked.domainTotal ? offset + limit : null,
       overall: buildCategoryCounts(overallCounts),
       ...(byQuery ? { byQuery } : {}),
-    } satisfies SourceBreakdownDto)
-  })
+    } satisfies SourceBreakdownDto
+  }
 }
 
 interface DomainAgg {
@@ -1104,6 +1181,7 @@ interface DomainAgg {
   category: SourceCategory
   label: string
   surfaceClass: SurfaceClass
+  ownedUrlAnswers: number
 }
 
 // --- Helpers ---
@@ -1470,10 +1548,12 @@ function bumpDomain(
   category: SourceCategory,
   label: string,
   surfaceClass: SurfaceClass,
+  ownedUrl: boolean,
 ): void {
-  const existing = map.get(domain)
-  if (existing) existing.count += 1
-  else map.set(domain, { domain, count: 1, category, label, surfaceClass })
+  const row = map.get(domain) ?? { domain, count: 0, category, label, surfaceClass, ownedUrlAnswers: 0 }
+  row.count += 1
+  if (ownedUrl) row.ownedUrlAnswers += 1
+  map.set(domain, row)
 }
 
 /**
@@ -1488,19 +1568,23 @@ function bumpDomain(
  * including answers that cite nothing, so `answerShare` reads as "share of
  * answers citing this domain". An answer from an engine that returns no sources
  * is not in it: it could not have cited any domain.
+ * `categoryAnswers` holds, per category, the answers in the scope that cite at
+ * least one of its domains; it feeds `byCategory`, which no `limit` touches.
  */
 function buildRankedList(
   domains: Map<string, DomainAgg>,
   limit: number | null,
+  offset: number,
   answerTotal: number,
   answersWithSources: number,
+  categoryAnswers: ReadonlyMap<SourceCategory, number>,
 ): RankedSourceList {
   const all = [...domains.values()]
   const totalCitedSlots = all.reduce((sum, d) => sum + d.count, 0)
   const domainTotal = all.length
 
   all.sort((a, b) => b.count - a.count || a.domain.localeCompare(b.domain))
-  const shownEntries = limit != null && limit < all.length ? all.slice(0, limit) : all
+  const shownEntries = all.slice(offset, limit === null ? undefined : offset + limit)
 
   // Competition rank over the full list: domains with equal counts share a
   // rank (1, 2, 2, 4), so a rank never orders a tie.
@@ -1508,24 +1592,33 @@ function buildRankedList(
   const ranks = all.map((d, i) => (rank = i > 0 && d.count === all[i - 1]!.count ? rank : i + 1))
   const entries: SourceRankEntry[] = shownEntries.map((d, i) => ({
     domain: d.domain,
-    rank: ranks[i]!,
+    rank: ranks[offset + i]!,
     count: d.count,
     percentage: totalCitedSlots > 0 ? roundRatio(d.count / totalCitedSlots, RatioUnits.fraction) : 0,
     answerShare: answerTotal > 0 ? roundRatio(d.count / answerTotal, RatioUnits.fraction) : 0,
     category: d.category,
     label: d.label,
     surfaceClass: d.surfaceClass,
+    ...(d.ownedUrlAnswers ? { ownedUrlAnswers: d.ownedUrlAnswers } : {}),
   }))
 
   const shownSlots = shownEntries.reduce((sum, d) => sum + d.count, 0)
 
   // Surface-class roll-up over the FULL scope (every domain, not just shown).
   const classAgg = new Map<SurfaceClass, { count: number; domainCount: number }>()
-  for (const d of all) {
-    const entry = classAgg.get(d.surfaceClass) ?? { count: 0, domainCount: 0 }
-    entry.count += d.count
+  function addClass(surface: SurfaceClass, count: number) {
+    if (count === 0) return
+    const entry = classAgg.get(surface) ?? { count: 0, domainCount: 0 }
+    entry.count += count
     entry.domainCount += 1
-    classAgg.set(d.surfaceClass, entry)
+    classAgg.set(surface, entry)
+  }
+  for (const d of all) {
+    // One slot per answer and host, including when the same answer cites
+    // both an owned repository and an unrelated repository on the host.
+    const owned = d.surfaceClass === SurfaceClasses.own ? 0 : d.ownedUrlAnswers
+    addClass(SurfaceClasses.own, owned)
+    addClass(d.surfaceClass, d.count - owned)
   }
   const bySurfaceClass: SurfaceClassCount[] = [...classAgg.entries()]
     .map(([surfaceClass, v]) => ({
@@ -1537,6 +1630,28 @@ function buildRankedList(
     }))
     .sort((a, b) => b.count - a.count || a.surfaceClass.localeCompare(b.surfaceClass))
 
+  // Category mix in answers over the FULL scope. `all` is already ranked, so
+  // each category's first domains are its most cited ones.
+  const categoryDomains = new Map<SourceCategory, DomainAgg[]>()
+  for (const d of all) {
+    const list = categoryDomains.get(d.category)
+    if (list) list.push(d)
+    else categoryDomains.set(d.category, [d])
+  }
+  const byCategory: SourceCategoryAnswerCount[] = [...categoryAnswers.entries()]
+    .map(([category, answers]) => {
+      const cited = categoryDomains.get(category) ?? []
+      return {
+        category,
+        label: categoryLabel(category),
+        answers,
+        answerShare: answerTotal > 0 ? roundRatio(answers / answerTotal, RatioUnits.fraction) : 0,
+        domainCount: cited.length,
+        topDomains: cited.slice(0, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT).map(d => ({ domain: d.domain, answers: d.count })),
+      }
+    })
+    .sort((a, b) => b.answers - a.answers || a.category.localeCompare(b.category))
+
   return {
     totalCitedSlots,
     answerTotal,
@@ -1546,6 +1661,7 @@ function buildRankedList(
     truncatedDomainCount: domainTotal - shownEntries.length,
     truncatedCitedSlots: totalCitedSlots - shownSlots,
     bySurfaceClass,
+    byCategory,
   }
 }
 

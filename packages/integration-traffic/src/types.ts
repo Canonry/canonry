@@ -33,6 +33,14 @@ export interface AiCrawlerRule {
    * pages load (`isScannerPath`).
    */
   browser?: boolean
+  /**
+   * A classic web search engine's crawler (Googlebot, Bingbot, ...), indexing
+   * for a results page rather than for an AI product. Stored with the AI
+   * crawlers; a read that reports AI crawling counts it apart
+   * (`SEARCH_ENGINE_CRAWLER_BOT_IDS`). It changes no stored row, so the
+   * classification fingerprint leaves it out.
+   */
+  searchEngine?: boolean
 }
 
 export interface AiReferrerRule {

@@ -48,15 +48,27 @@ Key files:
 - `packages/canonry/bin/canonry-mcp.mjs` — published bin shim
 - `docs/mcp.md` — install, auth, client config, safety rules, tier system, and v1 limitations
 
-The MCP adapter must follow the boundary rules in `Surface Priority → Agent
-& automation design principles → MCP adapter boundary` (rule 8 in this
-file): no DB, route, job-runner, telemetry, or logger imports; never write
-non-MCP data to stdout. Every new MCP tool must already exist as a public
+MCP adapter boundary: `canonry-mcp` may use `createApiClient()` and public
+client methods only — no DB, route, job-runner, CLI-dispatch, telemetry, or
+logger imports, and nothing on stdout but MCP frames ("Adapter rules" below
+has the detail). Every new MCP tool must already exist as a public
 API endpoint and CLI command — MCP is not a place to add capabilities.
 MCP parity is the default for every new public API/CLI capability: either add
 the matching tool, or explicitly classify the OpenAPI operation as `deferred`
 or `excluded-protocol` with a short security/protocol/product rationale in
 `openapi-classification.ts`. Do not silently skip MCP.
+
+Tool results pass through as the API sent them. `mcpOutputSchema` (`schema.ts`)
+advertises each success schema in Zod's input form and checks results against
+the same form, so a field a newer engine adds passes on any plain object, and a
+defaulted field an older engine omits is optional. `.strict()` objects stay
+closed in both places, so a field a newer engine adds to one still fails a
+session that started before the upgrade. Every SEO tool returns strict objects
+today, as do schedules, settings, provider settings and telemetry. Give a new
+response `.strict()` only when it must refuse an extra key, such as the OAuth
+hand-offs. A new enum value, or `null` where a field is not
+nullable, still fails the server's check; a DTO that must tolerate those uses a
+tolerant reader (`contracts/src/sentiment-read.ts`).
 
 ## Adapter rules
 
@@ -102,13 +114,53 @@ MCP parity is the default for every new public API/CLI capability. When adding a
 
 Cloudflare connect is intentionally deferred. It is a local deployment workflow that reads Canonry's local credential store. Direct push installs Worker secret bindings; Queue pull keeps its API token server-side. Do not add `canonry_traffic_connect_cloudflare` to MCP or Aero; agents may instruct the operator to run the CLI, inspect the exact zone route, attach it manually with Fail open, and pass both acknowledgement flags. Credentials and deployment material must not enter a transcript.
 
+Webflow page metadata preview is a live read that requires `webflow.write`. The
+apply tool uses the same grant and verifies configured metadata independently
+from public HTML. Neither tool publishes.
+
+The `webflow` toolkit exposes live reads for connection status, inventory,
+pages, page DOM, collections, CMS items and assets, plus the disconnect write.
+Live GET tools require `webflow.read-live`, `webflow.write`, or the wildcard grant.
+Pass cursor, locale and other filters through unchanged. An inventory URL is a
+candidate; preserve its resolution and publication evidence. Use a detail read
+for page content or staged and live CMS fields. `canonry_webflow_seo_page`
+requires one URL or inventory identity. Public HTML is fetched only when the
+caller selects a public section. Keep provenance, unavailable evidence and the
+original cursor selectors. `canonry_webflow_sync` collects local snapshots
+with the narrow `webflow.sync` grant. The `canonry_webflow_seo_context` and
+`canonry_webflow_changes` tools consume saved snapshots, including in
+stored-only mode. Webflow connect is deferred from MCP
+because tool arguments must never carry site tokens. Use the CLI's
+`--token-stdin` or `--token-env` option.
+
+Use `canonry_webflow_onboard` to preview mappings and `canonry_webflow_onboard_apply` to save them. Draft create/update tools write only staged items and need `webflow.write`. Pass the staged preview's exact `lastUpdated` to updates. Preview is a live read, so a stored-only catalog excludes it. Its HTML is for private review.
+
+Webflow item release and withdrawal require `webflow.publish`. Pass the reviewed staged timestamp to publish and preserve the distinct API and public outcomes.
+
 The `connections` help workflow discovers project setup in the `gsc`, `ga`,
 `bing` and `traffic` toolkits. Google returns a browser consent URL. Bing
 uses the saved Settings key. Cloud Run reuses a credential bound to the exact
 target or returns the dashboard form for private setup. Keep help filtered
 to the caller's catalog and keep account credentials out of agent prompts.
 
-`canonry_gsc_sync` mirrors `google sync --wait`: `POST /google/gsc/sync` only queues the run, so the tool polls `GET /runs/{id}` for up to 10 minutes and returns the finished run, whose `syncSummary` (type `gsc`, written by `executeGscSync` on completion) says what was stored. A failed or unfinished run is the CLI's `GOOGLE_SYNC_FAILED` / `GOOGLE_SYNC_TIMEOUT`. Like the GA4 and Bing syncs, it is a write that built-in Aero keeps.
+Keep `canonry_answer_mentions`, `canonry_run_get`, `canonry_citation_social`
+and `canonry_citation_urls` in core. Use `canonry_answer_mentions` for counts
+by query and provider. `canonry_search` returns at most 50 ranked hits and
+`totalHits` counts only those returned. A snapshot hit's `runId` opens its
+stored answers through `canonry_run_get`.
+
+The `citations` help workflow routes a question about what stored answers cite
+(pages, videos, threads, posts and whose they are) to the core citation reads.
+Source-owner rules and the YouTube lookup stay in the `monitoring` toolkit.
+For specific questions, match a subject and dimension from the ordered
+`readRoutes` before falling back to broad workflow keywords. Only name
+a stored read in the caller's catalog. `preferredTool` can identify an
+unloaded tool. `next` lists enabled tools. Only an explicit `load: true`
+on progressive stdio enables a matching toolkit. Help never fetches data.
+Keep `canonry_projects_overview` in core. Exclude cross-project reads and
+install-wide backlink diagnostics from project-bound Aero.
+
+With `wait: false`, `canonry_gsc_sync` returns the run receipt immediately. By default, `canonry_gsc_sync` mirrors `google sync --wait`: `POST /google/gsc/sync` only queues the run, so the tool polls `GET /runs/{id}` for up to 10 minutes and returns the finished run, whose `syncSummary` (type `gsc`, written by `executeGscSync` on completion) says what was stored. A failed or unfinished run is the CLI's `GOOGLE_SYNC_FAILED` / `GOOGLE_SYNC_TIMEOUT`. Like the GA4 and Bing syncs, it is a write that built-in Aero keeps.
 
 `canonry dashboard reset-password` has no MCP tool and no API route to classify. It edits the local `config.yaml` and exists for an operator who cannot sign in; reopening first-run setup is a root action on the host. Do not add a tool or a route for it: agents tell the operator to run the CLI.
 
@@ -121,7 +173,7 @@ Reload refuses provider removal or non-quota configuration changes while that pr
 ## Agent Readiness tools and deprecated names
 
 The canonical Agent Readiness tools are `canonry_agent_readiness_*` (`score`,
-`page_scores`, `trend`, `overview`, `pages`, `page_audit`, `issues`,
+`page_scores`, `trend`, `progress`, `overview`, `pages`, `page_audit`, `issues`,
 `issue_pages`, `structure`, `links`, `link_neighbors`, `dead_links`,
 `subgraph`, `path`, `changes`, `run`), each on its canonical
 `/api/v1/projects/{name}/agent-readiness/...` operation. The deprecated
@@ -165,7 +217,7 @@ MCP workflows (agent): inspect → diagnose → act. Inspect: get-project / visi
 
 - `canonry help` describes the local CLI binary and has no API route. MCP discovery remains `canonry_help({ includeCatalog: true })`, which describes the tool catalog.
 
-- MCP/Aero expose task-shaped Agent Readiness overview/issues/issue-pages/page-audit/subgraph/path/changes reads; the 20k/50k Sigma layout payload stays API/dashboard-only. CLI: `canonry agent-readiness overview|issues|issue-pages|pages|page-audit|structure|links|neighbors|dead-links|subgraph|path|changes`.
+- MCP/Aero expose task-shaped Agent Readiness overview/issues/issue-pages/page-audit/subgraph/path/changes reads; the full 20k/50k layout stays API/dashboard-only. The CLI and MCP graph read defaults to 25 nodes and 50 edges. It accepts up to 200 nodes and 500 edges. CLI: `canonry agent-readiness overview|issues|issue-pages|pages|page-audit|structure|links|neighbors|dead-links|subgraph|path|changes`.
 - `canonry_agent_readiness_issues` and `canonry_agent_readiness_issue_pages` use the typed stored API and shared bounded query/response schemas. Preserve scan date and identity, missing/partial coverage, nullable totals, truncation and pagination. Use the returned run ID for continuation; `stableIdentity: false` never proves continuity across scans. Keep critical-defect severity and `recommendationsScope`: factor recommendations differ from issue-specific defect guidance. Read access grants no edit authority.
 - Ads archive is classified `deferred`: it is irreversible and stays a human API surface.
 - `canonry serve --embed` is not an `/api/v1` operation, so it has no MCP tool (same precedent as `--base-path`).
@@ -205,6 +257,12 @@ Disconnect requires the preview's `expectedImpactRevision`; updates can bind
 `settings.write`. Keep all provider mutations excluded from native Aero. New
 credentials and new endpoints stay in the secure operator setup flow; a reset can
 only restore a connection's built-in endpoint (`reset.baseUrl`).
+
+### Webflow structured data
+
+Webflow draft tools accept JSON text in `structuredData`. The `canonry_webflow_schema_check` tool compares CMS data with public HTML and needs live read access.
+
+The Webflow asset upload tool accepts base64 bytes and returns verified public image metadata. Keep signed storage parameters outside tool arguments and responses.
 
 ## WordPress
 

@@ -2,8 +2,8 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "canonry",
   "displayName": "Canonry",
-  "version": "7.140.0",
-  "description": "Agent-first Answer Engine Optimization (AEO): measure AI search and competitors, research SEO, check Agent Readiness, analyze AI traffic, create and publish content, manage ChatGPT Ads, and improve indexing with Canonry and Aero skills plus MCP tools.",
+  "version": "7.162.0",
+  "description": "Track AI visibility for Answer Engine Optimization (AEO) and Generative Engine Optimization (GEO). Compare brand mentions and source citations across ChatGPT, Claude, Gemini and Perplexity, audit pages and draft fixes with Canonry’s MCP tools.",
   "author": {
     "name": "Canonry",
     "url": "https://canonry.ai"
@@ -14,6 +14,11 @@
   "keywords": [
     "aeo",
     "answer-engine-optimization",
+    "geo",
+    "generative-engine-optimization",
+    "ai-visibility",
+    "citation-tracking",
+    "brand-monitoring",
     "citations",
     "mentions",
     "mcp"
