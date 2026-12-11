@@ -350,6 +350,7 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     operator: 'Google',
     product: 'Googlebot',
     purpose: 'search',
+    searchEngine: true,
     // Googlebot has Smartphone / Desktop / Image / News / Video variants.
     // All match the `Googlebot/` prefix on first appearance in the UA.
     // Excludes `Googlebot-Image` etc. that ride a `Googlebot-` prefix —
@@ -361,6 +362,7 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     operator: 'Microsoft',
     product: 'bingbot',
     purpose: 'search',
+    searchEngine: true,
     userAgentPatterns: [/bingbot\//i],
   },
   {
@@ -368,6 +370,7 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     operator: 'DuckDuckGo',
     product: 'DuckDuckBot',
     purpose: 'search',
+    searchEngine: true,
     userAgentPatterns: [/DuckDuckBot/i],
   },
   {
@@ -384,6 +387,7 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     operator: 'Yandex',
     product: 'YandexBot',
     purpose: 'search',
+    searchEngine: true,
     userAgentPatterns: [/YandexBot\//i],
   },
   {
@@ -391,6 +395,7 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     operator: 'Baidu',
     product: 'Baiduspider',
     purpose: 'search',
+    searchEngine: true,
     userAgentPatterns: [/Baiduspider/i],
   },
   {
@@ -415,6 +420,15 @@ export const DEFAULT_AI_CRAWLER_RULES: AiCrawlerRule[] = [
     userAgentPatterns: [/Amzn-User\//i],
   },
 ]
+
+/**
+ * Bot IDs of the classic web search engines' crawlers (`searchEngine` rules).
+ * They are stored with the AI crawlers in `crawler_events_hourly`; a read that
+ * reports AI crawling counts them apart, never in its AI crawler figure.
+ */
+export const SEARCH_ENGINE_CRAWLER_BOT_IDS: readonly string[] = DEFAULT_AI_CRAWLER_RULES
+  .filter((rule) => rule.searchEngine === true)
+  .map((rule) => rule.id)
 
 export const DEFAULT_AI_CRAWLER_USER_AGENT_SUBSTRINGS = [
   'GPTBot/',
