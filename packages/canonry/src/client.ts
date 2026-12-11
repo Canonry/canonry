@@ -413,6 +413,8 @@ import type {
   TrafficSourceListResponse,
   TrafficStatusResponse,
   TrafficEventsResponse,
+  TrafficPagesResponse,
+  TrafficPagesSort,
   TrafficSeriesGranularity,
   TrafficConnectCloudRunRequest,
   TrafficConnectWordpressRequest,
@@ -717,6 +719,7 @@ import {
   getApiV1ProjectsByNameTrafficStatus,
   getApiV1ProjectsByNameTrafficSourcesById,
   getApiV1ProjectsByNameTrafficEvents,
+  getApiV1ProjectsByNameTrafficPages,
   // Discovery
   postApiV1ProjectsByNameDiscoverRun,
   getApiV1ProjectsByNameDiscoverSessions,
@@ -4767,6 +4770,33 @@ export class ApiClient {
           cursor: params?.cursor,
           groupBy: params?.groupBy,
         } as never,
+      }),
+    )
+  }
+
+  /** Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers, over one window. */
+  async trafficPages(
+    project: string,
+    params: {
+      since?: string; until?: string; sourceId?: string; domain?: string; path?: string; pathClass?: string
+      sort?: TrafficPagesSort; limit?: number; cursor?: string
+    } = {},
+  ): Promise<TrafficPagesResponse> {
+    return this.invoke<TrafficPagesResponse>(() =>
+      getApiV1ProjectsByNameTrafficPages({
+        client: this.heyClient,
+        path: { name: project },
+        query: {
+          since: params.since,
+          until: params.until,
+          sourceId: params.sourceId,
+          domain: params.domain,
+          path: params.path,
+          pathClass: params.pathClass,
+          sort: params.sort,
+          limit: params.limit,
+          cursor: params.cursor,
+        },
       }),
     )
   }

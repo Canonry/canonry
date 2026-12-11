@@ -744,7 +744,7 @@ Toolkits (loaded on demand):
 | `gtm` | account, container, and workspace discovery, sanitized live/draft graphs, and bounded read-only sync | Discovering GTM resource options or reviewing tag-graph evidence |
 | `conversion-tracking` | declared contracts and stored cross-provider integrity assessments with no live provider call | Checking whether stored Google Ads and GTM evidence agrees with a contract |
 | `webflow` | `canonry_webflow_status`, `canonry_webflow_onboard`, `canonry_webflow_pages`, `canonry_webflow_page`, `canonry_webflow_collections`, `canonry_webflow_items`, `canonry_webflow_item`, `canonry_webflow_assets`, `canonry_webflow_inventory`, `canonry_webflow_seo_page`, `canonry_webflow_preview`, `canonry_webflow_schema_check`, `canonry_webflow_page_meta_preview` (live reads), `canonry_webflow_onboard_apply`, `canonry_webflow_create_item`, `canonry_webflow_update_item`, `canonry_webflow_upload_asset`, `canonry_webflow_page_meta_set`, `canonry_webflow_publish_item`, `canonry_webflow_unpublish_item`, `canonry_webflow_disconnect` (writes), `canonry_webflow_sync` (snapshot collection), `canonry_webflow_seo_context` and `canonry_webflow_changes` (stored reads) | Check the saved site and its available domains and locales, onboard a blog collection, review or edit a staged CMS item, or remove the connection. Use the CLI or API to supply credentials. |
-| `traffic` | Complete 7/14/30/90/180-day stored totals and breakdowns (`canonry_traffic_analytics`), referral burst assessment (raw counts, candidate evidence, separate adjusted estimate, coverage limits), list sources, source detail (24h totals + latest run), windowed crawler/AI-referral events, stored AI visitor journeys, Cloud Run / WordPress / Vercel connect, sync, async backfill for Cloud Run/Vercel (replaces hourly rollups in a `--days` window with current classifier output; WordPress requires a retention-aware repair) | Confirming server-log evidence of crawler hits or AI-referral sessions (e.g. GPTBot, ChatGPT-User), reviewing candidate AI-referral bursts before quoting server-side AI referral totals, wiring up / syncing a Cloud Run, WordPress, or Vercel traffic source, or one-shot reclassifying supported historical logs after a classifier change |
+| `traffic` | Complete 7/14/30/90/180-day stored totals and breakdowns (`canonry_traffic_analytics`), referral burst assessment (raw counts, candidate evidence, separate adjusted estimate, coverage limits), list sources, source detail (24h totals + latest run), windowed crawler/AI-referral events, per-page AI traffic beside cited answers (`canonry_traffic_pages`), stored AI visitor journeys, Cloud Run / WordPress / Vercel connect, sync, async backfill for Cloud Run/Vercel (replaces hourly rollups in a `--days` window with current classifier output; WordPress requires a retention-aware repair) | Confirming server-log evidence of crawler hits or AI-referral sessions (e.g. GPTBot, ChatGPT-User), reviewing candidate AI-referral bursts before quoting server-side AI referral totals, wiring up / syncing a Cloud Run, WordPress, or Vercel traffic source, or one-shot reclassifying supported historical logs after a classifier change |
 | `agent` | Aero memory list/set/forget, agent clear, agent webhook detach | Reading or writing project-scoped Aero notes, clearing a stuck conversation, removing an agent webhook |
 | `discovery` | **Find queries:** start/inspect ICP discovery sessions, harvest candidate seeds, and optionally promote approved findings into tracking. **Research queries:** start one run with `canonry_research_run_start` or reviewed destinations with `canonry_research_batch_start`. Read results with `canonry_research_runs_list` and `canonry_research_run_get`. Research never adds tracked queries. | Expanding or auditing a project's tracked-query basket, or researching specific queries, models, and locations without changing tracking. |
 
@@ -1028,6 +1028,46 @@ the earliest project observation, or null. `priorWindowComplete` tests whether
 that date reaches the prior window's start. When false, headline, arrival-class,
 and operator `deltaPct` values are null. Even true does not prove continuous
 collection or the same source coverage across both windows.
+
+### Traffic pages
+
+`canonry_traffic_pages` (`GET /projects/:name/traffic/pages`, `canonry traffic pages`)
+returns one row per page path over one window of whole UTC hours (default: the
+30 days through now; a date-only `until` reads through that day): AI crawler hits (verified apart), search-engine crawler hits
+(Googlebot, Bingbot, ...), AI user fetches, AI referral arrivals (organic, paid
+ad clicks and unknown apart; `sort=arrivals` ranks by the organic ones), redirect hops
+counted apart, and the sweep answers citing the page, split `nonBrand`,
+`branded` and `unclassified`. Never add the classes: an Advanced answer whose
+query the plan assigns with both classes counts in each
+(`citations.answersInBothClasses`), and `nonBrand`/`branded` are null when the
+project cannot classify. A row's `citedAnswers` is null when no answer in the
+window had its pages captured: not measured, never "cited by none". Cited answers come from sweeps created in the
+window, never probes or spot checks; mentions are not in this read. Only the
+project's own sites join, on the stored traffic path form (`/blog/:id/x`, no
+query, no trailing slash, escaped one way: `/%7Eteam` is `/~team`, `/café` is
+`/caf%C3%A9`). A site is
+the project's own as the answering sweep saw it: the sites a published plan
+froze for its sweeps, the project's domains now for any other sweep. Traffic rows keep no host, so an Advanced project
+reads project-wide (`scope.unavailableDimensions`). Cited answers count every
+engine's and every location's answers together; for one engine's cited pages,
+use `canonry_citation_urls` with `provider`. Before reading a zero,
+check `traffic.coverageStart`, `traffic.recordedThrough`, `traffic.partialFrom`
+(from that hour at least one selected source has not reported: one whose
+syncs keep failing, one that has never synced, which
+`traffic.sourcesNeverSynced` counts, or a Cloudflare Worker queue whose next
+pull can still bring requests made before its last one) and `citations.latestRun`. Page with `nextCursor`: it keeps the first page's
+window and filters; `limit` is the only parameter it does not bind. Once the
+traffic or sweeps in that window change, its answers would be classed
+another way (the brand names or plan changed), or a change to the project's
+own sites moves a cited page (sweeps of no published plan read the current
+sites), a later page is refused (`details.reason: evidence-changed`); read
+the first page again. To page while sources sync, read it with `since` set
+to `window.since` and `until` set to `pagingUntil` (the hour before
+`traffic.partialFrom` and the current hour), out of reach of routine syncs.
+The window can still change: a sweep finishes in it, the classing or the
+project's own sites change, a backfill, reclassify or recount rewrites its
+hours, a paused source is resumed and catches up, or a late pushed batch
+lands.
 
 ### AI referral assessment
 

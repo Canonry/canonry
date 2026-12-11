@@ -471,6 +471,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'traffic.connect.vercel': 'write',
   'traffic.connect.wordpress': 'write',
   'traffic.events': 'stored',
+  'traffic.pages': 'stored',
   'traffic.referral-assessment': 'stored',
   'traffic.reset': 'write',
   'traffic.declare-gap': 'write',

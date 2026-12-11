@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createDemoServer } from '../src/demo-server.js'
-import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema } from '@canonry/canonry-contracts'
+import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema } from '@canonry/canonry-contracts'
 
 const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-integration-'))
 // The sample is seeded relative to this instant, so its dates stay fixed.
@@ -15,6 +15,7 @@ beforeAll(async () => {
   writeFileSync(join(dir, 'index.html'), '<!doctype html><html><head></head><body><div id="root"></div></body></html>')
   app = await createDemoServer({ assetsDir: dir, now: NOW })
 }, 20000)
+afterEach(() => { vi.useRealTimers() })
 afterAll(async () => { await app?.close(); network.mockRestore(); rmSync(dir, { recursive: true, force: true }) })
 
 describe('populated demo integration', () => {
@@ -165,6 +166,8 @@ describe('populated demo integration', () => {
     expect(network).not.toHaveBeenCalled()
   })
   it.each(['summit-roofing', 'harbor-resorts'])('serves populated feature reads for %s without any provider call', async name => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-09T18:00:00.000Z'))
     const paths = [
       'overview', 'visibility-report', 'traffic/analytics', 'queries', 'runs', 'google/connections',
       'google/gsc/performance/daily?window=7d', 'bing/status', 'bing/performance', 'bing/coverage',
@@ -181,15 +184,28 @@ describe('populated demo integration', () => {
     expect(network).not.toHaveBeenCalled()
   })
   it.each(['summit-roofing', 'harbor-resorts'])('populates traffic, page health and stored research for %s', async name => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-09T18:00:00.000Z'))
     const read = async (path: string) => {
       const response = await app.inject(`/api/v1/projects/${name}/${path}`)
       expect(response.statusCode, response.body).toBe(200)
       return response.json()
     }
     expect((await read('traffic/sources')).sources.length).toBeGreaterThan(0)
-    // The demo keeps its stored traffic in the 24 hours before the clock, so the
-    // route's default window holds it whenever the test runs.
     expect(JSON.stringify(await read('traffic/events'))).toContain('gptbot')
+    // Per page, over the same window as the events read: both halves join, and the split reconciles.
+    const window = 'since=2026-11-09T18:00:00.000Z&until=2026-12-09T18:00:00.000Z'
+    const pages = trafficPagesResponseSchema.parse(await read(`traffic/pages?${window}`))
+    const { totals } = await read(`traffic/events?${window}`)
+    expect(pages.scope).toEqual(name === 'harbor-resorts'
+      ? { mode: 'advanced', planRevision: 2, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'] }
+      : { mode: 'simple', planRevision: null, queryClassBasis: 'brand-names', unavailableDimensions: [] })
+    expect(totals.crawlerHits).toBeGreaterThan(0)
+    expect(totals.aiReferralLandedHits).toBeGreaterThan(0)
+    const { traffic } = pages
+    expect(traffic.aiCrawlerHits + traffic.searchEngineCrawlerHits + traffic.redirectHops.aiCrawler + traffic.redirectHops.searchEngineCrawler).toBe(totals.crawlerHits)
+    expect(traffic.aiReferralArrivals).toBe(totals.aiReferralLandedHits)
+    expect(pages.pages.some(row => (row.citedAnswers?.nonBrand ?? 0) > 0) && pages.pages.some(row => (row.citedAnswers?.branded ?? 0) > 0)).toBe(true)
     expect(JSON.stringify(await read('technical-aeo/pages'))).toContain('overallScore')
     expect(JSON.stringify(await read('research/runs'))).toContain('completed')
     const discoveries = await read('discover/sessions')

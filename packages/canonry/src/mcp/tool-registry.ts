@@ -14,6 +14,7 @@ import { metricsWindowSchema, trendSurfaceSchema } from '@canonry/canonry-contra
 import { PROVIDER_ACCOUNT_FAILURE_STREAK, PROVIDER_ACCOUNT_RETRY_HOURS, WINDOW_SETS } from '@canonry/canonry-contracts'
 import { insightSeveritySchema } from '@canonry/canonry-contracts'
 import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
+import { parseTrafficPagesPathClasses, TRAFFIC_PAGES_MAX_LIMIT, TRAFFIC_PAGES_PATH_CLASS_HINT, trafficPagesSortSchema } from '@canonry/canonry-contracts'
 import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
 import { bingConnectResponseDtoSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
 import {
@@ -4326,6 +4327,34 @@ const rawCanonryMcpTools = [
       if (input.cursor) params.cursor = input.cursor
       if (input.groupBy) params.groupBy = input.groupBy
       return client.trafficListEvents(input.project, params)
+    },
+  }),
+  defineTool({
+    name: 'canonry_traffic_pages',
+    title: 'Per-page AI traffic and cited answers',
+    description: 'One row per page of the project\'s own sites over one window of whole UTC hours (default: the 30 days through now): AI crawler hits (aiCrawlerVerifiedHits is the verified part), classic search-engine crawler hits (searchEngineCrawlerHits, never AI crawling), AI user fetches, AI referral arrivals (aiReferralOrganicArrivals, aiReferralPaidArrivals for ad clicks, and aiReferralUnknownArrivals stored before the split add up to aiReferralArrivals), Location-redirect hops per kind (redirectHops, never in the figures beside them), and citedAnswers: the answers that cite the page, split into nonBrand, branded and unclassified, never pooled (null citedAnswers means no answer in the window had its pages captured, so nothing was measured; null nonBrand and branded mean the project cannot classify queries; an Advanced answer assigned both classes counts in both, see citations.answersInBothClasses). Cited answers come from the completed or partial sweeps created in the window, never probes or spot checks; mentions are not in this read. A cited link joins a stored path on one page key (no host or query, numbers and ids as :id, no trailing slash, escaped one way: /%7Eteam is /~team, /café is /caf%C3%A9) when its host was the project\'s own for the sweep that answered: the sites a published plan froze for its sweeps, the project\'s domains now for others. Before reading a 0, check traffic.coverageStart and traffic.recordedThrough (a 0 outside them is unmeasured), traffic.partialFrom (from that hour at least one selected source has not reported: one whose syncs keep failing, one that has never synced, counted in traffic.sourcesNeverSynced, or a Cloudflare Worker queue whose next pull can still bring requests made before its last one; a 0 there is not measured) and citations.latestRun (null: no sweep in the window). Advanced portfolios are read project-wide: traffic rows keep no host, so Property, Target and market are not split (scope.unavailableDimensions). Cited answers count every engine and location together; canonry_citation_urls with provider reads one engine\'s cited pages. Stored rows only. Page with nextCursor.',
+    access: 'read',
+    tier: 'traffic',
+    inputSchema: z.object({
+      project: projectNameSchema,
+      since: z.string().min(1).optional().describe('ISO 8601 window start: a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z or +02:00); the read starts at the first whole UTC hour at or after it. Defaults to 30 days before the window end.'),
+      until: z.string().min(1).optional().describe('ISO 8601 window end, inclusive, a date or a timestamp with seconds and a zone; the read runs through the end of the UTC hour that holds it, or through the day for a date. Defaults to now. A window that holds no whole hour (05:10 to 05:50) is refused. The response\'s window.until is exclusive: sent back here it reads one hour more.'),
+      sourceId: z.string().min(1).optional().describe('Traffic from this traffic source only (canonry_traffic_sources_list). Cited answers are not split by source.'),
+      domain: z.string().min(1).optional().describe('Cited pages on this own host or its subdomains only. Traffic is not narrowed: its rows keep no host. A site that is neither one of the project\'s domains nor one a sweep\'s plan froze as its own is refused.'),
+      path: z.string().min(1).optional().describe('A page and the pages under it: "/faq" matches "/faq" and "/faq/x", never "/faqs". Case counts.'),
+      pathClass: z.string()
+        .refine((value) => parseTrafficPagesPathClasses(value) !== null, { message: `pathClass must be ${TRAFFIC_PAGES_PATH_CLASS_HINT}` })
+        .optional()
+        .describe('all (default) or comma-separated path classes, e.g. "content" for pages people read.'),
+      sort: trafficPagesSortSchema.optional().describe('cited (default): non-brand cited answers first. arrivals (organic arrivals: paid clicks never move a page up), user-fetches or crawls lead with that figure. Largest first, ties by path.'),
+      limit: z.number().int().min(1).max(TRAFFIC_PAGES_MAX_LIMIT).optional().describe('Rows per response, default 100.'),
+      cursor: z.string().min(1).optional().describe('nextCursor from the previous response; repeat the same filters. It keeps the first page\'s window. Refused with details.reason evidence-changed once the traffic or sweeps in that window change, its answers would be classed another way, or a change to the project\'s own sites moves a cited page: read the first page again. To page while sources sync, read the first page again with since set to window.since and until set to pagingUntil.'),
+    }),
+    annotations: readAnnotations(),
+    openApiOperations: ['GET /api/v1/projects/{name}/traffic/pages'],
+    handler: (client, input) => {
+      const { project, ...params } = input
+      return client.trafficPages(project, params)
     },
   }),
   defineTool({

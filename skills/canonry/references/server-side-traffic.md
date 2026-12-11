@@ -1139,6 +1139,8 @@ cnry traffic events <project> --kind ai-user-fetch,ai-referral --format json
 cnry traffic events <project> --path /faq --group-by agent --since 2026-10-26 --format json
 # Every row: follow eventRows.nextCursor until it is null (repeat the same filters):
 cnry traffic events <project> --kind crawler --since 2026-10-26 --limit 5000 --cursor <next-cursor> --format json
+# Per page, beside the answers that cite it (default window: the last 30 days):
+cnry traffic pages <project> --since 2026-10-01 --format json
 ```
 
 The `traffic status` composite returns the same per-source detail
