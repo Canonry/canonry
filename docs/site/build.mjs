@@ -1,5 +1,6 @@
 import { readFileSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { dirname, posix } from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
@@ -18,6 +19,26 @@ const pages = new Map()
 const assets = new Set()
 const search = []
 const files = []
+function git(args) {
+  try {
+    return execFileSync('git', ['-C', '../..', ...args], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    return ''
+  }
+}
+const canReadHistory = git(['rev-parse', '--is-shallow-repository']) === 'false'
+const lastModified = new Map()
+function guideDate(source) {
+  // Generated references have several inputs; a single source date would be misleading.
+  if (!canReadHistory || !source.endsWith('.md')) return
+  if (!lastModified.has(source)) {
+    const date = git(['log', '-1', '--format=%cs', '--', source])
+    lastModified.set(source, /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined)
+  }
+  return lastModified.get(source)
+}
 rmSync('dist', { force: true, recursive: true })
 function asset(name, content) {
   if (!/^[\w./-]+$/.test(name) || name.includes('..') || assets.has('/' + name)) throw Error('Bad asset ' + name)
@@ -51,8 +72,12 @@ const md = new MarkdownIt({ html: false, highlight(text, lang) {
 } })
 const escape = md.utils.escapeHtml
 const fence = md.renderer.rules.fence
-md.renderer.rules.fence = (tokens, i, options, env, self) =>
-  `<div class="code"><div><span>${escape(tokens[i].info.split(' ')[0] || 'Text')}</span><button data-copy>Copy</button></div>${fence(tokens, i, options, env, self)}</div>`
+md.renderer.rules.fence = (tokens, i, options, env, self) => {
+  if (tokens[i].info.trim() === 'mermaid') {
+    return `<figure class="diagram"><div class="diagram-view" role="region" aria-label="Diagram" tabindex="0"></div><details open><summary>Diagram source</summary><div class="code"><div><span>mermaid</span><button data-copy>Copy</button></div>${fence(tokens, i, options, env, self)}</div></details></figure>`
+  }
+  return `<div class="code"><div><span>${escape(tokens[i].info.split(' ')[0] || 'Text')}</span><button data-copy>Copy</button></div>${fence(tokens, i, options, env, self)}</div>`
+}
 md.renderer.rules.table_open = () => '<div class="table"><table>'
 md.renderer.rules.table_close = () => '</table></div>'
 
@@ -99,6 +124,7 @@ for (const page of pages.values()) {
     }
   }
   page.description = search.find(r => r.url === browserPath(page.path))?.text.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').slice(0, 155) || page.title
+  page.dateModified = guideDate(page.source)
   const article = md.renderer.render(tokens, md.options, {})
   asset(stem + '.md', page.markdown)
   asset(browserPath(page.path).slice(1) + 'index.html', layout({ page, article, headings, origin, repository, version, escape }))
@@ -107,7 +133,7 @@ for (const page of pages.values()) {
 const ordered = [...pages.values()].sort((a, b) => a.path.localeCompare(b.path))
 asset('llms-full.txt', ordered.map(p => p.markdown).join('\n---\n\n'))
 asset('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
-  ordered.map(p => `<url><loc>${origin}${browserPath(p.path)}</loc></url>`).join('\n') + '\n</urlset>')
+  ordered.map(p => `<url><loc>${origin}${browserPath(p.path)}</loc>${p.dateModified ? `<lastmod>${p.dateModified}</lastmod>` : ''}</url>`).join('\n') + '\n</urlset>')
 asset('robots.txt', 'User-agent: *\nAllow: /\nSitemap: ' + origin + '/sitemap.xml\n')
 asset('search.json', JSON.stringify(search))
 for (const [name, src] of Object.entries({

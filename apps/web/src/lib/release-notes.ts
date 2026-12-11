@@ -36,12 +36,110 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.148.0',
+    version: '7.161.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Reply to Google reviews',
       text: 'Check an unanswered Business Profile review and send the approved reply from the CLI.',
       command: 'canonry gbp reviews reply <project> --request <file> --format json',
     }] : [],
+  },
+  {
+    version: '7.159.0',
+    highlights: ({ canWrite }) => canWrite ? [{
+      title: 'Upload access logs from your dashboard',
+      text: 'Open Traffic, choose Connect a source, then Access-log files. Select several nginx or Apache Combined logs, including gzip files.',
+      bullets: [
+        'Follow each file’s confirmed results and retry a stopped or failed import.',
+        'Add more files from an existing log source’s Import logs button.',
+      ],
+    }] : [],
+  },
+  {
+    version: '7.158.0',
+    // Importing needs write authority. A hosted dashboard's readers import
+    // through their agent (MCP takes log text), so they get no CLI command.
+    highlights: ({ whatsNewOnly, canWrite }) => canWrite ? [{
+      title: 'Import AI traffic from server logs',
+      text: 'If your site runs on your own server, import its nginx or Apache access log to see AI crawler visits, AI user fetches and AI referrals.',
+      bullets: whatsNewOnly
+        ? [
+            'Importing the same lines again, or an overlapping rotated file, never counts a request twice.',
+            'Ask your agent to import the log lines.',
+          ]
+        : [
+            'Plain or gzip files. Importing a file again, or an overlapping rotated file, never counts a request twice.',
+            'Ask your agent to import log lines, or run the command below.',
+          ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic import <project> --file /var/log/nginx/access.log' } : {}),
+    }] : [],
+  },
+  {
+    version: '7.155.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Per-page AI traffic and citations for one engine',
+      text: 'Ask your agent which pages ChatGPT cites and how much ChatGPT traffic they get, or pick Gemini, Claude, Perplexity or another engine.',
+      bullets: [
+        'Traffic counts the crawlers, assistant fetches and visitors of the company behind the engine; cited answers count only that engine’s answers.',
+        'A figure the engine has nothing for shows as not measured, never as zero.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic pages <project> --engine chatgpt' } : {}),
+    }],
+  },
+  {
+    version: '7.154.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'AI traffic beside citations, per page',
+      text: 'Ask your agent which pages AI answers cite, and how often AI crawlers, assistants and visitors from AI answers reach each one.',
+      bullets: [
+        'One list of your pages with AI crawler visits, assistant fetches, AI referral arrivals and cited answers for the same dates.',
+        'Cited answers are split into non-brand and branded queries; ad clicks, search engine crawlers and redirects are counted apart.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic pages <project> --since <YYYY-MM-DD>' } : {}),
+    }],
+  },
+  {
+    version: '7.152.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Mention verdicts in exported answers',
+      text: 'JSON and CSV exports now include wrong-subject verdicts and affected Properties, so exported mention counts can follow the same rules as your reports.',
+      ...(!whatsNewOnly ? { command: 'canonry results export <project> --format json' } : {}),
+    }],
+  },
+  {
+    version: '7.151.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
+      title: 'Count citations to your GitHub repository or npm package',
+      text: 'In Project settings, add an owned URL prefix so new checks count links to that page and its subpages.',
+      ...(!whatsNewOnly ? { command: 'canonry project update <project> --add-owned-url github.com/owner/repo' } : {}),
+    }] : [],
+  },
+  {
+    version: '7.150.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Cited share of voice counts non-brand queries',
+      text: 'Monthly comparisons now leave out queries that name you when they count cited share of voice, as mention share already did, so a share you quoted earlier may read lower.',
+      ...(!whatsNewOnly ? { command: 'canonry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>' } : {}),
+    }],
+  },
+  {
+    version: '7.149.0',
+    highlights: () => [{
+      title: 'Faster dashboard loading',
+      text: 'The overview loads project summaries with less processing, and smaller downloads speed up your first visit. Your reports and metrics stay the same.',
+    }],
+  },
+  {
+    version: '7.148.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Brand mentions by query and engine',
+      text: 'Ask your agent how often saved answers name a company for queries that contain a word or phrase.',
+      bullets: [
+        'Read all your project summaries or a full analytics report in one agent call.',
+        'With approval, your agent can compare WordPress pages on staging and live sites or update page metadata.',
+        'Source rankings and competitor comparisons now use all saved history when you select a query class. Ask for the latest sweep to narrow the time range.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry answer-mentions <project> --query-contains insurance --query-class non-brand' } : {}),
+    }],
   },
   {
     version: '7.147.0',

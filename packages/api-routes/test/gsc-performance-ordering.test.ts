@@ -188,6 +188,15 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     expect([...dates][0]).toBe(DATES[0])
   })
 
+  it('anchors an inclusive day span to a historical endDate and preserves the published frontier', async () => {
+    const res = await context.app.inject({
+      method: 'GET', url: '/projects/perf/google/gsc/performance?days=2&endDate=2026-01-19',
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({ totalMatching: 80, latestAvailableDate: '2026-01-20' })
+    expect(new Set(rowsOf(res.json()).map(row => row.date))).toEqual(new Set(['2026-01-18', '2026-01-19']))
+  })
+
   it('rejects a non-positive or non-integer ?days=', async () => {
     for (const bad of ['0', '-3', '2.5', 'abc']) {
       const res = await context.app.inject({

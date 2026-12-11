@@ -1,6 +1,6 @@
-import { WINDOW_SETS } from '@canonry/canonry-contracts'
+import { TrafficLogFormats, trafficLogFormatSchema, WINDOW_SETS } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, parseIntegerOption, requirePositional, requireProject, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
+import { getBoolean, getString, parseIntegerOption, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
 import type { AgentJourneyCommandOptions } from '../commands/agent-journeys.js'
 import { usageError } from '../cli-error.js'
 
@@ -9,6 +9,7 @@ const AGENT_JOURNEYS_USAGE = `canonry traffic agent-journeys <project> ${AGENT_J
 const AGENT_JOURNEY_USAGE = `canonry traffic agent-journey <project> <journey-id> ${AGENT_JOURNEY_FLAGS}`
 // Built from the window set, so a new window reaches the error usage lines too.
 const TRAFFIC_ANALYTICS_USAGE = `canonry traffic analytics <project> [--window ${WINDOW_SETS.trafficAnalytics.join('|')}] [--format json]`
+const TRAFFIC_IMPORT_USAGE = 'canonry traffic import <project> --file <path> [--log-format combined] [--format json]'
 const agentJourneyOptions = {
   since: stringOption(), until: stringOption(), source: stringOption(), agent: stringOption(),
   trust: stringOption(), 'target-key': stringOption(), limit: stringOption(), offset: stringOption(),
@@ -336,6 +337,32 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['traffic', 'import'],
+    usage: TRAFFIC_IMPORT_USAGE,
+    help: 'Import AI crawler, AI user-fetch and AI-referral requests from a web server access log (nginx combined / Apache Combined Log Format; plain or gzip) into the project\'s access-log source. Lines already imported are skipped, so importing a file again or an overlapping rotated file never counts a request twice; import rotated files oldest first, so that on `canonry serve` a scanner\'s agent requests sent in a later part than its probe are still marked as the scanner\'s. Lines that cannot be read are counted and skipped. No provider calls.',
+    options: {
+      file: stringOption(),
+      'log-format': stringOption(),
+    },
+    run: async (input) => {
+      const { trafficImport } = await import('../commands/traffic-import.js')
+      const project = requireProject(input, 'traffic.import', TRAFFIC_IMPORT_USAGE)
+      const file = requireStringOption(input, 'file', {
+        command: 'traffic.import',
+        usage: TRAFFIC_IMPORT_USAGE,
+        message: '--file <path> is required: the access log to import',
+      })
+      const logFormat = trafficLogFormatSchema.safeParse(getString(input.values, 'log-format') ?? TrafficLogFormats.combined)
+      if (!logFormat.success) {
+        throw usageError(`Error: --log-format must be one of: ${trafficLogFormatSchema.options.join(', ')}\nUsage: ${TRAFFIC_IMPORT_USAGE}`, {
+          message: `--log-format must be one of: ${trafficLogFormatSchema.options.join(', ')}`,
+          details: { command: 'traffic.import', usage: TRAFFIC_IMPORT_USAGE, logFormat: getString(input.values, 'log-format') },
+        })
+      }
+      await trafficImport(project, { file, logFormat: logFormat.data, format: input.format })
+    },
+  },
+  {
     path: ['traffic', 'declare-gap'],
     usage: 'canonry traffic declare-gap <project> --source <id> [--format json]',
     options: {
@@ -349,6 +376,18 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         'canonry traffic declare-gap <project> --source <id>',
       )
       await trafficDeclareGap(project, { source: getString(input.values, 'source'), format: input.format })
+    },
+  },
+  {
+    path: ['traffic', 'source'],
+    usage: 'canonry traffic source <project> <source-id> [--format json]',
+    help: 'Read one source with its last sync, 24-hour totals and latest run.',
+    run: async input => {
+      const { trafficSource } = await import('../commands/traffic.js')
+      const usage = 'canonry traffic source <project> <source-id> [--format json]'
+      const project = requireProject(input, 'traffic.source', usage)
+      const id = requirePositional(input, 1, { command: 'traffic.source', usage, message: 'source ID is required' })
+      await trafficSource(project, id, input.format)
     },
   },
   {
@@ -452,13 +491,52 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['traffic', 'pages'],
+    usage: 'canonry traffic pages <project> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class all|content|sitemap|robots|asset|other[,...]] [--sort cited|arrivals|user-fetches|crawls] [--engine chatgpt|perplexity|gemini|claude|copilot|grok|deepseek|meta-ai|phind|you-com] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]',
+    help: 'Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers (non-brand, branded, unclassified), over one window of whole UTC hours: from the first hour at or after --since (default: 30 days back) through the hour that holds --until (default: now; a date reads through that day). Both take a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z). Redirect hops and search-engine crawlers are counted apart. --engine narrows both halves to one answer engine: its operator\'s bots and referrals, and its sweep providers\' answers; a figure nothing stands for reads — (not measured). Stored rows only, no provider calls.',
+    options: {
+      since: stringOption(),
+      until: stringOption(),
+      source: stringOption(),
+      domain: stringOption(),
+      path: stringOption(),
+      'path-class': stringOption(),
+      sort: stringOption(),
+      engine: stringOption(),
+      limit: stringOption(),
+      cursor: stringOption(),
+    },
+    run: async (input) => {
+      const { trafficPages } = await import('../commands/traffic.js')
+      const project = requireProject(input, 'traffic.pages', 'canonry traffic pages <project>')
+      const limit = parseIntegerOption(input, 'limit', {
+        command: 'traffic.pages',
+        usage: 'canonry traffic pages <project> [--limit 100]',
+        message: '--limit must be an integer',
+      })
+      await trafficPages(project, {
+        since: getString(input.values, 'since'),
+        until: getString(input.values, 'until'),
+        source: getString(input.values, 'source'),
+        domain: getString(input.values, 'domain'),
+        path: getString(input.values, 'path'),
+        pathClass: getString(input.values, 'path-class'),
+        sort: getString(input.values, 'sort'),
+        engine: getString(input.values, 'engine'),
+        limit,
+        cursor: getString(input.values, 'cursor'),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['traffic'],
     usage: 'canonry traffic <subcommand> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'traffic',
         usage: 'canonry traffic <subcommand> <project> [args]',
-        available: ['connect', 'activate', 'sync', 'backfill', 'reset', 'status', 'sources', 'events', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
+        available: ['connect', 'activate', 'sync', 'import', 'backfill', 'reset', 'status', 'sources', 'source', 'events', 'pages', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
       })
     },
   },

@@ -184,7 +184,7 @@ export function summitAnswer(input: { sweep: number; engine: SummitEngine; query
   return {
     answerText,
     answerMentioned: determineAnswerMentioned(answerText, brandNames, domains),
-    citationState: determineCitationState(normalized, domains),
+    citationState: determineCitationState(normalized, domains, [], citedUrls),
     citedDomains,
     citedUrls,
     competitorOverlap: computeCompetitorOverlap(normalized, competitorDomains),

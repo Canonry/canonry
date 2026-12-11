@@ -2,18 +2,7 @@ import { WINDOW_SETS } from './time-window.js'
 import { z } from 'zod'
 import { aiReferralEngineSchema } from './ai-referral-engine.js'
 import { fraction } from './ratio-unit.js'
-
-function dedupeStable(values: readonly string[], caseInsensitive = false): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const value of values) {
-    const key = caseInsensitive ? value.toLowerCase() : value
-    if (seen.has(key)) continue
-    seen.add(key)
-    result.push(value)
-  }
-  return result
-}
+import { dedupeStable } from './text-order.js'
 
 function normalizeMarketingHost(value: string): string | null {
   try {

@@ -112,11 +112,12 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['gbp', 'disconnect'],
-    usage: 'canonry gbp disconnect <project> [--format json]',
+    usage: 'canonry gbp disconnect <project> [--confirm-shared <value>] [--format json]',
+    options: { 'confirm-shared': stringOption() },
     run: async (input) => {
       const { gbpDisconnect } = await import('../commands/gbp.js')
-      const project = requireProject(input, 'gbp.disconnect', 'canonry gbp disconnect <project> [--format json]')
-      await gbpDisconnect(project, { format: input.format })
+      const project = requireProject(input, 'gbp.disconnect', 'canonry gbp disconnect <project> [--confirm-shared <value>] [--format json]')
+      await gbpDisconnect(project, { confirmShared: getString(input.values, 'confirm-shared'), format: input.format })
     },
   },
   {
@@ -229,15 +230,15 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['gbp', 'keywords'],
-    usage: 'canonry gbp keywords <project> [--location <name>] [--format json]',
+    usage: 'canonry gbp keywords <project> [--location <name>] [--month YYYY-MM] [--format json]',
     options: {
-      location: stringOption(),
+      location: stringOption(), month: stringOption(),
     },
     run: async (input) => {
       const { gbpKeywords } = await import('../commands/gbp.js')
-      const project = requireProject(input, 'gbp.keywords', 'canonry gbp keywords <project> [--location <name>] [--format json]')
+      const project = requireProject(input, 'gbp.keywords', 'canonry gbp keywords <project> [--location <name>] [--month YYYY-MM] [--format json]')
       await gbpKeywords(project, {
-        location: getString(input.values, 'location'),
+        location: getString(input.values, 'location'), month: getString(input.values, 'month'),
         format: input.format,
       })
     },

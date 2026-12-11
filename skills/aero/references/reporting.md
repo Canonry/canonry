@@ -19,7 +19,7 @@ provenance separate from answer-visibility periods.
 For project-wide month-over-month AEO claims, use `canonry_visibility_compare`
 (CLI: `cnry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>`),
 never diff two `visibility-stats --month` calls by hand. It returns the
-statistically honest comparison. **Share of voice is less exposed to an engine's broad naming propensity than an absolute rate**, and is computed over non-brand queries only (see the branded caveat below), but it does **not** bypass model continuity. The comparison is restricted to the query/provider PAIRS present in BOTH months, then to providers with one known, identical configured model id in both months. Every figure carries a Wilson interval and a `verdict`:
+statistically honest comparison. **Share of voice is less exposed to an engine's broad naming propensity than an absolute rate**, and both share figures (named and cited) are computed over non-brand queries only (see the branded caveat below), but share of voice does **not** bypass model continuity. The comparison is restricted to the query/provider PAIRS present in BOTH months, then to providers with one known, identical configured model id in both months. Every figure carries a Wilson interval and a `verdict`:
 
 - **`within-noise`** — the periods' intervals overlap. **No confirmed change; never report it as a rise or a decline.**
 - **`moved`** — disjoint intervals; a real directional move (the point sign is the direction).
@@ -29,7 +29,7 @@ statistically honest comparison. **Share of voice is less exposed to an engine's
 
 A silent upstream version bump under an unchanged configured id is undetectable; the tool does not pretend otherwise. Honor `lowRunCount` (a month under 5 sweeps → intervals too wide to resolve a move; recommend raising the sweep schedule). Report the point with its interval, not a bare number.
 
-The class rates (`mention-rate-branded`, `mention-rate-non-brand`, and their `cited-rate-*` pairs) are separate instruments with their own denominators; `classification-unavailable` means no split was possible, never a zero. On an Advanced project without a scope, those class rates come from the frozen frame in `classComparison`: judge them by `classComparison.continuity`, basket and run counts, not by the top-level `continuity`, which gates the four original metrics only. A Property, group or market scope answers entirely from the frozen frame.
+`mention-rate` and `cited-rate` (`queryClass: "all"`) pool branded and non-brand answers. They stay for compatibility; never quote them as a trend, quote a class rate. The class rates (`mention-rate-branded`, `mention-rate-non-brand`, and their `cited-rate-*` pairs) are separate instruments with their own denominators; `classification-unavailable` means no split was possible, never a zero. On an Advanced project without a scope, those class rates come from the frozen frame in `classComparison`: judge them by `classComparison.continuity`, basket and run counts, not by the top-level `continuity`, which gates the four original metrics only. A Property, group or market scope answers entirely from the frozen frame.
 
 ## Reporting by topic
 
@@ -41,7 +41,7 @@ For how a topic competes, add `shareOfVoice: true`: each row then carries its ow
 
 Never pool them into one headline. A branded question ("<brand> reviews") measures demand the brand already created: the answer names the brand because the question did, so a near-100% mention rate is the expected floor, not an achievement. A non-brand question ("best <category> for <use case>") measures demand to win, and it is the number that says whether the work is landing. A pooled figure mostly measures how famous the brand already is and hides whether anything moved.
 
-**This matters most for share of voice.** `visibility-stats --share-of-voice`, `visibility-compare`, the project overview's Mention Share card and its breakdown chart default to NON-BRAND queries. Historical competitor landscapes require explicit `queryClass: "non-brand"` (CLI: `--query-class non-brand`) for competitive percentages. Omitting the class or requesting `all` returns pooled counts and null shares. Keep the returned class (`queryClass` / `scope`) beside each figure; request branded evidence separately for brand recall.
+**This matters most for share of voice.** `visibility-stats --share-of-voice`, `visibility-compare` (named and cited share of voice), the project overview's Mention Share card and its breakdown chart default to NON-BRAND queries. Historical competitor landscapes require explicit `queryClass: "non-brand"` (CLI: `--query-class non-brand`) for competitive percentages. Omitting the class or requesting `all` returns pooled counts and null shares. Keep the returned class (`queryClass` / `scope`) beside each figure; request branded evidence separately for brand recall.
 
 Why it is enforced rather than advised: on a real basket (13 queries × 4 engines, 5 branded), the subject was named in 20 of 20 branded answers and 1 of 32 category answers. Pooled, the chart put them FIRST at ~42%. Non-brand, they were LAST at ~3%, behind all seven tracked competitors. Same run, opposite conclusion, and the pooled version is the one a client would have read as category leadership.
 

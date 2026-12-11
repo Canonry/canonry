@@ -5,6 +5,7 @@ import {
   CITATION_URL_CATEGORY_HINT,
   CITATION_URLS_DEFAULT_LIMIT,
   CITATION_URLS_MAX_LIMIT,
+  effectiveDomains,
   hostMatchesDomain,
   parseCitationUrlCategories,
   validationError,
@@ -73,16 +74,17 @@ export async function citationUrlRoutes(app: FastifyInstance) {
     const cursorParam = optionalQueryString(query, 'cursor')
     const offset = cursorParam === null ? 0 : decodePageCursor(cursorParam, cursorBasis)
 
-    const scan = scanCitedPages(app, project, scope)
+    const scan = scanCitedPages(app, project, { ...scope, ownedUrlPrefixes: project.ownedUrlPrefixes })
     const filters = {
       window: scope.window, domain, categories, provider: scope.provider, queryClass: scope.queryClass,
       query: scan.query, newInLatest: scope.newInLatest, sort: scope.sort,
     }
 
+    const ownership = { domains: effectiveDomains(project), ownedUrlPrefixes: project.ownedUrlPrefixes }
     const byUrl = new Map<string, UrlAggregate>()
     for (const answer of scan.answers) {
       for (const url of answer.pages.keys()) {
-        const { category, label, domain: host } = categorizeSource(url)
+        const { category, label, domain: host } = categorizeSource(url, ownership)
         if (domain !== null && !hostMatchesDomain(citedUrlHost(url) ?? host, domain)) continue
         if (categories.length > 0 && !categories.includes(category)) continue
         let agg = byUrl.get(url)

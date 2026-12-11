@@ -703,7 +703,7 @@ property handlers; it never invokes Google's live reads or grants write access.
 
 **Every web call into the canonry API MUST flow through the generated
 `@canonry/canonry-api-client` SDK.** Raw `fetch()` and `XMLHttpRequest` are
-banned in `apps/web/src/` (lint-enforced) — the only exceptions are
+banned in `apps/web/src/` (lint-enforced by `canonry-guards/no-raw-http-web`) — the only exceptions are
 `src/api.ts` and `src/api-aero.ts`, which are the SDK wrappers /
 EventSource consumers respectively.
 
@@ -1065,8 +1065,9 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - Pages use a `page-header` (title + subtitle + optional actions) followed by `page-section` sections. Use `page-section-divider` only when a rule adds separation that an adjacent card or table edge does not already provide. Project identity lives in the topbar breadcrumb and the project context row, with one `h1` visible below md. Simple and Advanced AI Visibility show the project-wide check and schedule in a shared row below the tab navigation and above measurement results. Embeds keep `page-header`.
 - **After a deploy.** Pages are lazy routes whose code files are named by content hash, and a deploy removes the old ones, so a tab opened before it fails when it opens a page it has not loaded. `ErrorBoundary` recognizes that error (`lib/stale-build.ts`), shows "Canonry was updated" with a Reload button instead of the raw message, and reloads by itself at most once per 30 s. TanStack Router's own once-per-message reload is not enough on its own: it never forgets, and Safari's message names no file. The server answers a missing file under `assets/` with a 404, never the app shell.
 - "/" is named Overview everywhere it appears (sidebar, mobile navigation, breadcrumb root, page title); "Projects" is the project list at `/projects`. The sidebar footer keeps product links, and the version shows once, in the lockup.
+- Portfolio reads use `/projects/:name/overview-summary`; project-detail analytics keep `/overview`. The compact cache retains its `project-overview-slim` identity and supplies the sidebar's recorded citation status.
 - Overview's "What changed" is contracts `portfolioWhatChangedItems`, the roll-up `canonry overview --all` prints too:
-  - each project's rows come from its `/overview` `whatChanged` counts, one row per signal (mentions apart from citations, each query counted once per direction): losses alone keep their red row, gains alone get a positive row, and both share one row toned by the larger count;
+  - each project's rows come from its overview summary's `whatChanged` counts, one row per signal (mentions apart from citations, each query counted once per direction): losses alone keep their red row, gains alone get a positive row, and both share one row toned by the larger count;
   - runs in progress are counted from the polled run list (`isWhatChangedActiveRun`);
   - then one row names the projects that were compared and changed on neither signal, then one names any project whose overview failed (never the all-clear);
   - with no rows at all, there is one all-clear or awaiting row.
@@ -1118,6 +1119,7 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - **AI Visibility cards:** the Simple overview is a stack of `.overview-brief` cards, each a short `av-card-title`, a compact `av-grid` of counts (`av-n-sm`) with at most one status word per row, and everything else in the shared closed `Disclosure` ("Details"). No hero, progress bars or metric tiles; a count reads "4 of 11" with its base. The one exception is the competitive card ("Where competitors are winning"), which keeps its original `.aeo-hero` / `.competitive-summary` layout: the `MentionShare` brand table with share bars, then the "Mention gaps" and "Citation gaps" rows with their linear bars. Keep a single `.metric-grid` / `.metric-card` definition for the pages that still use metric cards; a duplicate once overrode the column count.
 - **Insight cards** use soft background tints based on tone (`insight-card-positive`, `insight-card-caution`, `insight-card-negative`).
 - **Sparklines** show inline trends in overview project rows.
+- **Query class on grouped figures** (root `AGENTS.md` → "Branded vs non-brand" rule 3): a GROUP of figures sitting directly under a heading that names the class may rely on that heading for the visible label (the dashboard's AI Visibility headline strip names the class once in its `h2`), but each figure still carries the class in its own accessible text via an `sr-only` suffix beside the value.
 - Use `text-label-12` for nonessential section context; never use 10–11px text. Meaningful supporting copy is at least 13px and uses `text-secondary` or stronger.
 
 ### Text and tooltips
@@ -1126,6 +1128,7 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - **Heavy text belongs in tooltips, not inline.** A data surface shows values, one-line captions, and eyebrow labels — not prose. Multi-sentence explanations (methodology, "what this means", the evidence behind a finding) push the numbers down and break the analyst's scan, so they move into an `InfoTooltip` (`components/shared/InfoTooltip.tsx`) on the relevant heading, label, or row title. The trigger is a real keyboard-reachable button and the copy rides its `aria-label`, so nothing is lost for assistive tech or for tests (`getByRole('button', { name })`).
 - **What may stay inline:** the metric value itself, a single-line caption/subtitle, eyebrow section labels, and **empty / onboarding states** (which must instruct — a "connect this integration" empty state is the only content, not heavy text).
 - **The test:** if a sentence explains or justifies rather than labels or names, it goes in a tooltip. The section heading gets the info icon; the descriptive paragraph under it should not exist.
+- **Query copy guard** (root `AGENTS.md` → "Query vs question"): `canonry-vocabulary/no-question-ui-copy` exempts machine tokens (no whitespace, e.g. `property-questions`) and identifier attribute values (`className` / `id` / `aria-labelledby`, …; full list in `eslint-rules/canonry-vocabulary.js`). Only two files are excluded, permanently: `DiscoverySection.tsx` (discovery's generative framing, rule 3 there, can't be separated by regex) and `mock-data.ts` (test fixture).
 
 ### Competitor landscapes
 

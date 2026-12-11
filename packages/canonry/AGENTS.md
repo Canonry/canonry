@@ -61,6 +61,7 @@ The web workspace is a development dependency so recursive builds finish it befo
 Canonry then reuses the checked web output. Keep this dependency when changing build scripts.
 
 `build-web.ts` preserves `agent-workspace/` and checks asset references before copying.
+The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output; the static handler negotiates these encodings, while HTML keeps its runtime config injection.
 `build:cli` skips the SPA. `build` runs both `build:cli` and `build:web`.
 
 ### How to add a CLI command
@@ -142,6 +143,14 @@ File-level rules for the MCP pieces in this package:
 
 `traffic referral-assessment` reads `/projects/:name/traffic/referral-assessment` through the SDK. UTC date bounds and source select stored evidence; thresholds and detail limit tune only this read. JSON and MCP preserve the full response. Raw traffic totals stay unchanged. Server rows have no Property, Target or market attribution, so Simple and Advanced projects share the explicitly project/source-only diagnostic.
 
+### Access-log import
+
+`traffic import` (`src/commands/traffic-import.ts`) streams the file, gunzipping it when its first two bytes are the gzip magic, and posts it to `/projects/:name/traffic/import` in requests of at most 5,000 lines and 1 MiB. `AccessLogChunker` closes a request, once it is three quarters full, only where none of the next 500 lines repeats a timestamp already in it, so identical lines keep their occurrence index and their fingerprints on every import. At the hard bounds it closes regardless, so a second's lines that fill more than the last quarter of a request (1,250 lines or 256 KiB) can be split, and identical lines across the split count once. JSON output sums the responses, plus `file` and `parts` (import requests sent); `sourceId` stays null while no request has parsed a line and the project has no log source. A request failure before any request succeeds propagates unchanged; after one, an API error keeps its code, exit code and details, any other error becomes `TRAFFIC_IMPORT_INTERRUPTED` (exit 2), and both carry `importedThroughLine` and a rerun command that skips imported lines. A file that stops reading partway (a truncated gzip) first sends the lines it gave, then fails `TRAFFIC_IMPORT_FILE_UNREADABLE` (exit 1) with `importedThroughLine` and says to replace the file, since a rerun reads the same bytes. `canonry_traffic_import` takes log text, not a path, because a hosted MCP server cannot read the caller's files.
+
+### Traffic pages
+
+`traffic pages` reads `/projects/:name/traffic/pages` through the SDK: one row per page path with AI crawler hits, search-engine crawler hits, AI user fetches, AI referral arrivals and cited answers (non-brand, branded, unclassified; `—` when the project cannot classify), so an agent never joins `traffic events` and `citations urls` itself. `--sort`, `--path-class` and `--engine` are checked before the call; `--source` is the API's `sourceId`. `--engine` narrows both halves to one answer engine, and the text view names what stands for it and prints `—` for a figure its operator has no bot or referrer for. JSON and MCP keep the whole response; `jsonl` prints a `traffic-pages-header` line (window, scope, totals, paging) and one `traffic-page` record per row, with the paging hint on stderr. The text view states when nothing was recorded or no sweep ran, so a zero is never read as measured. Traffic rows keep no host, so Simple and Advanced projects both read project-wide.
+
 ### Content-target dismissals
 
 `content dismissals`, `content dismiss`, and `content restore` use the public
@@ -150,6 +159,12 @@ streams the records. Dismiss and restore require write scope. Restore's API
 response is 204; CLI and MCP acknowledge it with `{ targetRef, restored: true }`.
 Their MCP equivalents live in monitoring: `canonry_content_dismissals` (read),
 `canonry_content_dismiss` and `canonry_content_restore` (write).
+
+### Stored answer mentions
+
+`answer-mentions` and the core tool `canonry_answer_mentions` use the same stored API.
+`--query-contains` filters the query, while `--brand` checks an extra name in prose.
+The overall counts cover all pages. JSONL emits one query/provider row per line.
 
 ### Cited social posts and source owners
 
@@ -170,9 +185,9 @@ asks again about videos stored as having no public record. `source-owners list`,
 `source-owners set` and `source-owners remove` use the public source-owner
 client methods; list marks an entry whose competitor is no longer tracked
 `(stale)`. Set and remove require write scope. Remove's API response is
-204; CLI and MCP acknowledge it with `{ pattern, removed: true }`. Their MCP
-equivalents live in monitoring: `canonry_citation_social` and
-`canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
+204; CLI and MCP acknowledge it with `{ pattern, removed: true }`.
+`canonry_citation_social` and `canonry_citation_urls` are core reads.
+Monitoring holds `canonry_source_owners_list` (read), `canonry_citation_social_lookup`,
 `canonry_source_owner_set` and `canonry_source_owner_remove` (write).
 
 ### Stored run history
@@ -201,7 +216,7 @@ canonry doctor --check 'google.auth.*' --format jsonl
 
 directly — no `2>/dev/null`, no `| jq '(.checks // .results // [])[] | ...'`, no guessing the envelope key. Each line stands alone for `grep`/`head`/per-line `jq`.
 
-`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
+`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status/pages`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
 
 Conventions when adding `jsonl` to a command:
 
@@ -213,6 +228,8 @@ Conventions when adding `jsonl` to a command:
 - **USAGE strings** are not mass-updated to advertise `json|jsonl` (cosmetic; the global `cnry --help` and the skill reference cover discoverability) — `doctor`'s does as the exemplar.
 
 The stable, machine-readable formats are `json` and `jsonl`; `text` is decorated and not a parse target. `isMachineFormat(format)` distinguishes them.
+
+Snapshot tables render both signals (root `AGENTS.md` → "Vocabulary (Critical)" rule 6) in a two-glyph cell from `src/snapshot-cell.ts`: `C/c` cited or not, `·` citation not measured, `M/m` mentioned or not, `–` missing, with the legend above the table, as `canonry citations` and `canonry run` do.
 
 ### Whose mistake an error is
 
@@ -616,7 +633,9 @@ commit 128-row pages so a running server's writers can interleave. Startup
 runs before the server listens, so it uses `STARTUP_REPAIR_PAGE_SIZE` (4096)
 pages, which keeps the one-time pass close to single-transaction cost.
 
-`canonry backfill answer-visibility` does more than recompute `answerMentioned`. It also reparses stored provider `raw_response` payloads for supported API providers (OpenAI, Claude, Gemini, Perplexity, Muse) and refreshes derived snapshot fields such as `citationState`, `citedDomains`, `groundingSources`, and `searchQueries`.
+`canonry backfill answer-visibility` does more than recompute `answerMentioned`. It also reparses stored provider `raw_response` payloads for supported API providers (OpenAI, Claude, Gemini, Perplexity, Muse) and refreshes derived snapshot fields such as `citationState`, `citedDomains`, `groundingSources`, and `searchQueries`. A payload that yields neither answer text nor sources keeps the stored text, sources and competitors. Rescore mentions from the stored text and measured citations from cached links when available. An unfinished answer can still supply grounding sources without replacing stored prose.
+
+Citation scoring uses the project domains and owned URL prefixes pinned in `runs.citation_ownership` at dispatch, including delayed batch results and fills. Never pass prefixes into mention matching, query classification, or crawl scope. Only the explicit answer-visibility backfill applies current prefixes to historical snapshots. It reads stored cited URLs and grounding links even without a provider reparser and never follows a redirect.
 
 It writes retrieval fields in exactly one case: OpenAI rows labelled `native-auto-v1` (written by 4.139.0 through 5.19.0, which all sent a forced-search request) become `search-required-v1`, with `retrievalStatus` re-derived from the stored `apiResponse` (`correctStoredOpenAIRetrieval`, counted as `retrievalRelabeled`). NULL contracts predate the field and stay NULL; no other provider's retrieval fields are touched. Never widen this into "set every row to the adapter's current contract": a future contract change would then relabel history.
 
@@ -795,7 +814,7 @@ Registered via `src/cli-commands/measurement-plan.ts`.
 `src/commands/visibility-stats.ts`:
 
 - `visibility-stats <project>` — aggregated per-query mention/citation rates with sample size (`--since`/`--until`/`--month <YYYY-MM>`/`--last-runs`/`--by-provider`/`--share-of-voice`); `--share-of-voice` adds pooled project-vs-competitor share of voice to the envelope; collection command → jsonl streams one record per query.
-- Also `visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>` (`showVisibilityCompare`) — month-over-month AEO comparison rendered as the statistician-panel table (share-of-voice-led with `*` drift-robust marker, each cell `point [ci-lo, ci-hi]`, within-noise/moved verdict, basket + low-sweep caveat + model-change note); object command, `--format json` (jsonl degrades to json).
+- Also `visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>` (`showVisibilityCompare`) — month-over-month AEO comparison rendered as the statistician-panel table (share-of-voice-led with `*` drift-robust marker, then the non-brand and branded rates, then the two pooled rates labelled `branded and non-brand pooled` with a footnote; each cell `point [ci-lo, ci-hi]`, within-noise/moved verdict, basket + low-sweep caveat + model-change note; JSON keeps the API's order); object command, `--format json` (jsonl degrades to json).
 - Monthly class rates have distinct branded/non-brand metric keys. `--scope`, `--scope-key`, `--market-key`, `--provider`, and `--location` map to the same REST/MCP selection. Print the Advanced `classComparison` cohort separately from the preserved legacy project basket, and print the selection whenever one is set; JSON retains the complete API response. A bad selector is a usage error (exit 1).
 - `--by topic` (`groupBy=topic`) prints one row per query topic plus Unassigned, with per-engine lines, in one query class (`--query-class`, non-brand by default) and says which class and that membership is current; jsonl then streams the topic rows (with `project`, `runCount`, `membership`, `queryClass`). `--by provider` is `--by-provider`; combining `--by-provider` with `--by topic` is a usage error. `--topic <name|id|Unassigned>` narrows every figure to one topic's current queries.
 - Delegates to `ApiClient.getVisibilityStats` / `getVisibilityCompare`. Registered via `src/cli-commands/visibility-stats.ts`.
@@ -825,7 +844,7 @@ Registered via `src/cli-commands/measurement-plan.ts`.
 - `executeDiscoveryRun` — fires `executeDiscovery` (api-routes orchestrator) with Gemini-backed seed/embed/probe/classifyDomains deps, writes the `discovery.basket-divergence` insight, and hands off to `RunCoordinator.onRunCompleted` so Aero wakes up with a bucket-count payload. Forwards the run's resolved `locations` into `executeDiscovery` → `deps.seed`.
 - `classifyDomains` is one plain-text generation per session; `buildClassificationPrompt` / `parseClassificationResponse` are private helpers that build the `domain => category` prompt and parse the reply. Without a role override it retains the native Gemini adapter. `classification.provider` / `classification.model` independently selects a pi generative classify model, including OpenRouter using its shared credential. Sweep, query-class, mention and citation decisions do not inherit that role. The session's competitor-map JSON freezes evaluator provider, requested model, prompt version and nullable served model beside each category; historical entries omit it. pi's normalized generative model ID is requested provenance, so served model stays null unless transport supplies it literally.
 - `buildSeedPrompt` / `buildLocationConstraint` are private helpers that build the Gemini seed prompt — when locations are present they geo-constrain the prompt and (for 2+ locations) add a per-area seed quota of `floor(DEFAULT_SEED_COUNT / locationCount)`.
-- The probe dep computes BOTH signals from the normalized result: `citationState` from cited domains AND `answerMentioned` from the answer text via the shared `determineAnswerMentioned` (brand names from `effectiveBrandNames`, domains from `canonicalDomains`) — same helper the answer-visibility writer uses, so discovery and sweeps agree on "mentioned".
+- The probe dep computes BOTH signals from the normalized result: `citationState` from cited domains, source links and resolved owned URLs AND `answerMentioned` from the answer text via the shared `determineAnswerMentioned` (brand names from `effectiveBrandNames`, domains from `canonicalDomains`) — same helper the answer-visibility writer uses, so discovery and sweeps agree on "mentioned".
 - The embed dep wraps `embedQueries` in private `embedWithRetry` — shared `withRetry` + `isRetryableHttpError` with a per-attempt wall-clock timeout, so a transient blip between the two paid grounded phases no longer fails the session while a permanent 4xx still does.
 - `buildDefaultDeps` is internal. Exercise Discovery through `executeDiscoveryRun`, migrated SQLite, registered public SPI adapters, and the installed embedding SDK at the fetch boundary; keep literal model-request and persisted-result oracles.
 
@@ -1141,7 +1160,7 @@ top-level envelope:
 | `cli` | One-shot CLI command (`canonry run`, `canonry status`, …) |
 | `cli-server` | Long-running `canonry serve` process (set via `setTelemetrySource('cli-server')` after the server boots, so dashboard/API/scheduler-driven events ride this source) |
 | `api` | Reserved — direct API caller (cloud `apps/api`) |
-| `mcp-server` | Reserved — `canonry-mcp` stdio adapter (currently forbidden from emitting per `Surface Priority → Agent & automation design principles → MCP adapter boundary`; emission would require a separate adapter) |
+| `mcp-server` | Reserved — `canonry-mcp` stdio adapter (currently forbidden from emitting per `src/mcp/AGENTS.md` → MCP adapter boundary; emission would require a separate adapter) |
 | `wp-plugin` | Reserved — WordPress plugin |
 | `dashboard` | Setup milestones forwarded by the local API; still obeys the instance telemetry opt-out |
 | `agent-runtime` | Reserved — Aero / external agent runtimes |

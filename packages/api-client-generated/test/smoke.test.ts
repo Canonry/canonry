@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createClient,
   getApiV1Projects,
+  deleteApiV1ProjectsByNameQueriesById,
   getApiV1ProjectsByNameSentimentEvidence,
   getApiV1ProjectsByNameTechnicalAeoGraph,
   getApiV1ProjectsByNameTechnicalAeoChanges,
@@ -21,6 +22,18 @@ import {
  * if hey-api ever changes its config shape, the test fails locally.
  */
 describe('canonry-api-client', () => {
+  it('prevents URL normalization from redirecting a row delete to its parent project', async () => {
+    const fakeFetch = vi.fn(async (_request: Request) => new Response(null, { status: 204 }))
+    const client = createClient({ baseUrl: 'https://example.test/prefix', fetch: fakeFetch as typeof fetch })
+    const remove = (id: string) => deleteApiV1ProjectsByNameQueriesById({ client, path: { name: 'harbor', id } })
+    for (const id of ['.', '..', '']) {
+      expect((await remove(id)).error).toMatchObject({ code: 'VALIDATION_ERROR' })
+    }
+    expect(fakeFetch).not.toHaveBeenCalled()
+    expect((await remove('row.v1')).response?.status).toBe(204)
+    expect(fakeFetch.mock.calls[0]![0].url).toBe('https://example.test/prefix/api/v1/projects/harbor/queries/row.v1')
+  })
+
   it('sends reviewed research destinations and their retry identity without rewriting final query text', async () => {
     const fakeFetch = vi.fn(async (_request: Request) => new Response(JSON.stringify({ runs: [] }), {
       status: 202, headers: { 'content-type': 'application/json' },

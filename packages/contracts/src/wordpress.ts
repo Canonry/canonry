@@ -40,6 +40,14 @@ export const wordpressStatusDtoSchema = z.object({
 })
 export type WordpressStatusDto = z.infer<typeof wordpressStatusDtoSchema>
 
+export const wordpressStagingStatusDtoSchema = z.object({
+  stagingConfigured: z.boolean(),
+  stagingUrl: z.string().nullable(),
+  wpStagingActive: z.boolean(),
+  adminUrl: z.string(),
+})
+export type WordpressStagingStatusDto = z.infer<typeof wordpressStagingStatusDtoSchema>
+
 export const wordpressPageSummaryDtoSchema = z.object({
   id: z.number(),
   slug: z.string(),
@@ -70,6 +78,13 @@ export const wordpressSchemaBlockDtoSchema = z.object({
   json: z.record(z.string(), z.unknown()),
 })
 export type WordpressSchemaBlockDto = z.infer<typeof wordpressSchemaBlockDtoSchema>
+
+export const wordpressPageSchemaDtoSchema = z.object({
+  env: wordpressEnvSchema,
+  slug: z.string(),
+  blocks: z.array(wordpressSchemaBlockDtoSchema),
+})
+export type WordpressPageSchemaDto = z.infer<typeof wordpressPageSchemaDtoSchema>
 
 export const wordpressPageDetailDtoSchema = wordpressPageSummaryDtoSchema.extend({
   env: wordpressEnvSchema,

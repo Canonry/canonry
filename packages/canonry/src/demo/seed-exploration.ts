@@ -1,28 +1,20 @@
 import { and, eq } from 'drizzle-orm'
 import { percentOf, siteAuditPageFactorSchema } from '@canonry/canonry-contracts'
 import {
-  aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly,
   discoverySessions, discoveryProbes, researchRuns, researchRunQueries, siteAuditPages, siteAuditSnapshots, siteCrawlPages,
   trafficSources, type DatabaseClient,
 } from '@canonry/canonry-db'
 import { computeFactorAverages } from '../site-audit-factors.js'
+import { demoTrafficSourceId, insertDemoTraffic } from './traffic.js'
 import type { DemoSeedContext } from './types.js'
 
 /** Browsable stored examples, with no ingestion or research execution. */
 export function seedDemoExploration(db: DatabaseClient, context: DemoSeedContext): void {
   const createdAt = context.now.toISOString()
   for (const project of [context.simple, context.portfolio]) {
-    const sourceId = `${project.id}-traffic`
-    const shared = { projectId: project.id, sourceId, createdAt, updatedAt: createdAt }
+    const sourceId = demoTrafficSourceId(project.id)
     db.insert(trafficSources).values({ id: sourceId, projectId: project.id, sourceType: 'cloudflare', displayName: `${project.displayName} website`, status: 'active', lastSyncedAt: createdAt, configJson: { zoneName: project.domain }, createdAt, updatedAt: createdAt }).run()
-    for (let hour = 1; hour <= 24; hour++) {
-      const date = new Date(context.now.getTime() - hour * 3600000)
-      date.setUTCMinutes(0, 0, 0)
-      const tsHour = date.toISOString()
-      db.insert(crawlerEventsHourly).values({ ...shared, tsHour, botId: 'gptbot', operator: 'openai', verificationStatus: 'claimed_unverified', pathNormalized: '/', status: 200, hits: 3 + hour % 4 }).run()
-      db.insert(aiUserFetchEventsHourly).values({ ...shared, tsHour, botId: 'chatgpt-user', operator: 'openai', verificationStatus: 'claimed_unverified', pathNormalized: '/services/', status: 200, hits: 1 + hour % 2 }).run()
-      db.insert(aiReferralEventsHourly).values({ ...shared, tsHour, product: 'chatgpt', operator: 'openai', sourceDomain: 'demo-answer-engine.example', evidenceType: 'referer', landingPathNormalized: '/services/', status: 200, sessionsOrHits: 2, organicSessionsOrHits: 2 }).run()
-    }
+    insertDemoTraffic(db, project.id, sourceId, context.now)
     const runId = `demo-signals-${project.id}-crawl`
     const root = `https://${project.domain}/`
     seedPageAudits(db, project.id, runId, root, createdAt)

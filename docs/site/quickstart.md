@@ -52,4 +52,6 @@ cnry run my-site --provider gemini --wait
 cnry --stored-only visibility-stats my-site --by-provider --format json
 ```
 
-A mention counts the name in the text. A citation counts the site in the sources. If the engine supplied no usable sources, treat citation coverage as unknown. [Read the results](/query-visibility) or [compare competitors](/recipes).
+A mention counts your brand in the answer text. A citation counts a link to your site in the sources. `not-cited` means Canonry checked and found no link. `not-measured` means citation evidence was unavailable. [Read the results](/query-visibility) or [compare competitors](/recipes).
+
+To see which cited pages also receive AI traffic, [connect a source or import access logs](/guides/crawlers-citations-referrals) and run `cnry traffic pages my-site`.

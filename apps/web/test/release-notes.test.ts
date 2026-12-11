@@ -51,11 +51,6 @@ const hostedFeedback = {
 }
 
 it('shows each note only to readers who can act on it', () => {
-  const reply = { version: '7.148.0', highlights: [expect.objectContaining({ command: expect.stringContaining('gbp reviews reply') })] }
-  expect(availableReleaseNotes('7.148.0', operator)[0]).toEqual(reply)
-  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
-    expect(availableReleaseNotes('7.148.0', reader).some(note => note.version === '7.148.0')).toBe(false)
-  }
   const setup = { version: '7.128.0', highlights: [expect.objectContaining({ command: 'canonry serve' })] }
   expect(availableReleaseNotes('7.128.0', operator)[0]).toEqual(setup)
   for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
@@ -159,6 +154,42 @@ it('excludes future, malformed or inapplicable release highlights', () => {
   expect(availableReleaseNotes('7.118.0', { ...operator, showResourceLinks: false })).toEqual([])
 })
 
+it('shows both dashboard updates to hosted readers and keeps the mentions command on self-hosted dashboards', () => {
+  const reader = { ...operator, canWrite: false }
+  const hostedReader = { ...reader, whatsNewOnly: true }
+  const hosted = availableReleaseNotes('7.149.0', hostedReader).slice(0, 2)
+  expect(hosted.map(note => note.version)).toEqual(['7.149.0', '7.148.0'])
+  for (const note of hosted) expect(note.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes('8.0.0-rc.1', hostedReader)).toContainEqual(hosted[0])
+  expect(availableReleaseNotes('7.148.0', reader)[0]?.highlights[0]?.command).toContain('canonry answer-mentions')
+})
+
+it('offers access-log imports to readers who can write, with the CLI command only on self-hosted dashboards', () => {
+  const [note] = availableReleaseNotes('7.158.0', operator)
+  expect(note?.version).toBe('7.158.0')
+  expect(note?.highlights).toEqual([expect.objectContaining({
+    title: 'Import AI traffic from server logs',
+    bullets: [
+      'Plain or gzip files. Importing a file again, or an overlapping rotated file, never counts a request twice.',
+      'Ask your agent to import log lines, or run the command below.',
+    ],
+    command: 'canonry traffic import <project> --file /var/log/nginx/access.log',
+  })])
+  // A hosted dashboard's readers import through their agent: same note, no command.
+  const [hosted] = availableReleaseNotes('7.158.0', { ...operator, whatsNewOnly: true })
+  expect(hosted?.version).toBe('7.158.0')
+  expect(hosted?.highlights).toEqual([{
+    title: 'Import AI traffic from server logs',
+    text: 'If your site runs on your own server, import its nginx or Apache access log to see AI crawler visits, AI user fetches and AI referrals.',
+    bullets: [
+      'Importing the same lines again, or an overlapping rotated file, never counts a request twice.',
+      'Ask your agent to import the log lines.',
+    ],
+  }])
+  expect(availableReleaseNotes('7.158.0', { ...operator, canWrite: false }).some(release => release.version === '7.158.0')).toBe(false)
+  expect(availableReleaseNotes('7.148.0', operator).some(release => release.version === '7.158.0')).toBe(false)
+})
+
 it('offers live Google reports to administrators and keeps the CLI example on self-hosted dashboards', () => {
   const build = '7.147.0'
   expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)
@@ -168,9 +199,24 @@ it('offers live Google reports to administrators and keeps the CLI example on se
   expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('canonry google report')
 })
 
+it('tells every reader that cited share of voice counts non-brand queries, with the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.150.0', '8.0.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false }).find(note => note.version === '7.150.0')
+    expect(reader?.version).toBe('7.150.0')
+    expect(reader?.highlights).toEqual([{
+      title: 'Cited share of voice counts non-brand queries',
+      text: 'Monthly comparisons now leave out queries that name you when they count cited share of voice, as mention share already did, so a share you quoted earlier may read lower.',
+    }])
+  }
+  expect(availableReleaseNotes('7.150.0-rc.1', operator).some(note => note.version === '7.150.0')).toBe(false)
+  expect(availableReleaseNotes('7.150.0', operator)[0]?.highlights[0]?.command)
+    .toBe('canonry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>')
+})
+
 it('tells every reader about the source mix and shows the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
-  for (const build of ['7.146.0', '8.0.0-rc.1']) {
+  for (const build of ['7.146.0', '7.147.9']) {
     const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
     expect(reader?.version).toBe('7.146.0')
     expect(reader?.highlights).toHaveLength(1)
@@ -182,6 +228,30 @@ it('tells every reader about the source mix and shows the command only on a self
   }
   expect(availableReleaseNotes('7.146.0', operator)[0]?.highlights[0]?.command)
     .toBe('canonry sources <project> --last-sweeps 4 --by-provider')
+})
+
+it('tells every reader about per-page AI traffic and citations and shows the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.154.0', '7.155.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.154.0')
+    expect(reader?.highlights).toHaveLength(1)
+    expect(reader?.highlights[0]?.title).toBe('AI traffic beside citations, per page')
+    expect(reader?.highlights[0]?.command).toBeUndefined()
+  }
+  expect(availableReleaseNotes('7.154.0', operator)[0]?.highlights[0]?.command).toBe('canonry traffic pages <project> --since <YYYY-MM-DD>')
+})
+
+it('tells every reader about per-page traffic and citations for one engine and shows the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.155.0', '7.155.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.155.0')
+    expect(reader?.highlights).toHaveLength(1)
+    expect(reader?.highlights[0]?.title).toBe('Per-page AI traffic and citations for one engine')
+    expect(reader?.highlights[0]?.command).toBeUndefined()
+  }
+  expect(availableReleaseNotes('7.155.0', operator)[0]?.highlights[0]?.command).toBe('canonry traffic pages <project> --engine chatgpt')
 })
 
 it('shows saved Webflow evidence to readers and limits publishing and CLI guidance to the right audiences', () => {
@@ -233,4 +303,13 @@ it('announces project search to every reader and the settings move to writers', 
   expect(JSON.stringify(viewer)).not.toContain('Project settings')
   const writer = availableReleaseNotes('7.145.0', operator)[0]
   expect(writer?.highlights[0]?.bullets).toContainEqual(expect.stringContaining('More, then Project settings'))
+})
+
+it('limits the owned URL settings note to writers and hides the CLI example on hosted dashboards', () => {
+  const build = '7.151.0'
+  expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)
+  const hosted = availableReleaseNotes(build, { ...operator, whatsNewOnly: true })[0]
+  expect(hosted?.version).toBe(build)
+  expect(hosted?.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('--add-owned-url')
 })

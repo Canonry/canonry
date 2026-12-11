@@ -46,6 +46,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
       url: '/api/v1/apply',
       payload: config('preview-project', {
         queries: ['first query'],
+        ownedUrlPrefixes: ['github.com/Canonry/canonry'],
         competitors: ['old.example'],
         schedule: { preset: 'daily', timezone: 'UTC' },
         notifications: [{ id: 'preview-notification', channel: 'webhook', url: 'http://127.0.0.1/hook', events: ['run.completed'] }],
@@ -70,6 +71,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
 
     const changedConfig = config('preview-project', {
       displayName: 'Preview project changed',
+      ownedUrlPrefixes: ['https://www.npmjs.com/package/@canonry/canonry/'],
       aliases: ['Preview Alias'],
       queries: ['second query'],
       competitors: ['new.example'],
@@ -89,6 +91,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
       project: { id: project.id, name: 'preview-project' },
       action: 'update',
       changed: true,
+      fields: { ownedUrlPrefixes: { before: ['github.com/Canonry/canonry'], after: ['npmjs.com/package/@canonry/canonry'] } },
       queries: { managed: true, added: ['second query'], removed: ['first query'], snapshotsDetached: 1 },
       competitors: { managed: true, added: ['new.example'], removed: ['old.example'] },
       schedule: { managed: true, action: 'update' },
@@ -108,6 +111,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
 
     const applied = await app.inject({ method: 'POST', url: '/api/v1/apply', payload: changedConfig })
     expect(applied.statusCode).toBe(200)
+    expect(applied.json().ownedUrlPrefixes).toEqual(['npmjs.com/package/@canonry/canonry'])
     const audit = db.select().from(auditLog).where(and(
       eq(auditLog.projectId, project.id),
       eq(auditLog.action, 'notifications.replaced'),
@@ -117,6 +121,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
     expect(JSON.stringify(audit?.diff)).not.toContain('preview-secret')
     const exported = await app.inject({ method: 'GET', url: '/api/v1/projects/preview-project/export' })
     expect(exported.statusCode).toBe(200)
+    expect(exported.json().spec.ownedUrlPrefixes).toEqual(['npmjs.com/package/@canonry/canonry'])
     const exportedPreview = await app.inject({ method: 'POST', url: '/api/v1/apply/preview', payload: exported.json() })
     expect(exportedPreview.statusCode).toBe(200)
     expect(exportedPreview.json()).toMatchObject({ action: 'none', changed: false })
@@ -174,6 +179,7 @@ test('preview reports omitted resource removals and measurement defaults without
       url: '/api/v1/apply',
       payload: config('omitted-preview', {
         queries: ['kept query'],
+        ownedUrlPrefixes: ['github.com/Canonry/canonry'],
         competitors: [{ domain: 'stored.example', aliases: ['Stored Brand'] }],
         measurement: {
           marketingHosts: ['offers.example'],
@@ -185,6 +191,7 @@ test('preview reports omitted resource removals and measurement defaults without
     })
     expect(initial.statusCode).toBe(200)
     const projectBefore = db.select().from(projects).where(eq(projects.name, 'omitted-preview')).get()!
+    expect(projectBefore.ownedUrlPrefixes).toEqual(['github.com/Canonry/canonry'])
     const before = {
       project: db.select().from(projects).where(eq(projects.id, projectBefore.id)).get(),
       competitors: db.select().from(competitors).where(eq(competitors.projectId, projectBefore.id)).all(),
@@ -200,6 +207,7 @@ test('preview reports omitted resource removals and measurement defaults without
     })
 
     expect(preview.statusCode).toBe(200)
+    expect(preview.json().fields).not.toHaveProperty('ownedUrlPrefixes')
     expect(preview.json()).toMatchObject({
       action: 'update',
       changed: true,

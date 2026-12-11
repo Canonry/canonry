@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { z, type ZodObject } from 'zod'
 import {
   WINDOW_SETS,
+  aiReferralEngineSchema,
   AdsAdGroupBillingEventTypes,
   AdsCampaignBiddingTypes,
   AdsOperationStates,
@@ -342,6 +343,13 @@ const locationLabelParameter: OpenApiParameter = {
   in: 'path',
   required: true,
   description: 'Location label.',
+  schema: stringSchema,
+}
+
+const confirmSharedGbpParameter: OpenApiParameter = {
+  name: 'confirmShared',
+  in: 'query',
+  description: 'For a shared Business Profile grant, review error.details.affectedProjects and pass error.details.confirmShared only after approval to permanently clear their locations, reviews and metrics.',
   schema: stringSchema,
 }
 
@@ -2333,7 +2341,7 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Download historical answer-engine results',
     tags: ['exports'],
     description:
-      'Downloads one record per persisted answer-visibility query × provider observation. Citation and mention stay independent: `citationState` describes source-list attribution, while nullable `answerMentioned` describes answer-text presence. `citationState: not-measured` (with `cited` null, an empty CSV cell) marks an answer whose engine returns no sources, never a miss. Excludes probe runs by default. JSON is a versioned portable artifact; CSV is its flat spreadsheet representation. Raw provider payloads, credentials, and local paths are never included.',
+      'Downloads one record per persisted answer-visibility query × provider observation. Citation and mention stay independent: `citationState` describes source-list attribution, while nullable `answerMentioned` describes answer-text presence. On a Simple project, `answerMentioned` already leaves out an answer that sentiment judged `wrong-subject` (about another subject with the same name), and `mentionIdentity` marks it. On an Advanced portfolio answer, `answerMentioned` is the portfolio brand, which no Property verdict changes, and `wrongSubjectTargetKeys` lists the Properties judged `wrong-subject`. `citationState: not-measured` (with `cited` null, an empty CSV cell) marks an answer whose engine returns no sources, never a miss. Excludes probe runs by default. JSON is a versioned portable artifact; CSV is its flat spreadsheet representation. Raw provider payloads, credentials, and local paths are never included.',
     parameters: [
       nameParameter,
       {
@@ -2927,6 +2935,30 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/answer-mentions',
+    summary: 'Count stored answers naming each brand by query and provider',
+    description: 'Counts nonblank answers in completed and partial runs, excluding probes. Each identity counts once per answer. Totals include every matching row across pages. Observed names are heuristic and can overlap tracked brands.',
+    tags: ['analytics'],
+    parameters: [
+      nameParameter,
+      analyticsWindowParameter,
+      { name: 'queryClass', in: 'query', description: 'Defaults to non-brand or pooled if Simple classification is unavailable.', schema: { type: 'string', enum: ['non-brand', 'branded'] } },
+      { name: 'queryContains', in: 'query', description: 'Case-insensitive literal substring of the query.', schema: { type: 'string' } },
+      { name: 'brand', in: 'query', description: 'Additional name to match in answer prose.', schema: { type: 'string', maxLength: 200 } },
+      competitorLandscapeProviderParameter,
+      { name: 'targetKey', in: 'query', description: 'Advanced Property key.', schema: { type: 'string' } },
+      { name: 'marketKey', in: 'query', description: 'Advanced reporting market key.', schema: { type: 'string' } },
+      { name: 'limit', in: 'query', description: 'Query/provider rows per page, default 100.', schema: { type: 'integer', minimum: 1, maximum: 200 } },
+      { name: 'offset', in: 'query', description: 'Start of the detail page.', schema: { type: 'integer', minimum: 0 } },
+    ],
+    responses: {
+      200: jsonResponse('Stored answer mention counts returned.', 'AnswerMentionsResponse'),
+      400: errorResponse('Invalid filters or unavailable query class.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/competitor-suggestions',
     summary: 'Suggest competitors from stored evidence',
     description: 'Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.',
@@ -3154,32 +3186,14 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/runs',
     summary: 'Trigger runs for all projects',
     tags: ['runs'],
+    description: 'Queue one sweep at each authorized project’s default location. Force overrides the provider failure hold for this launch only.',
     requestBody: {
-      content: {
-        'application/json': {
-          schema: {
-            type: 'object',
-            properties: {
-              kind: stringSchema,
-              providers: stringArraySchema,
-              dispatchMode: dispatchModeRequestSchema,
-              force: {
-                type: 'boolean',
-                description: 'Call every provider: queue projects that would be refused with PROVIDERS_FAILING, and skip no '
-                  + 'provider that keeps failing on its account. Admission only; never stored.',
-              },
-            },
-          },
-        },
-      },
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/TriggerAllRunsRequest' } } },
     },
     responses: {
-      // TODO: Add `TriggerAllRunsResponse` Zod schema in contracts.
-      207: rawJsonResponse(
-        'One row per project: either a queued run or an error for that project alone. A project that cannot be measured '
-        + '(for example one whose published measurement plan expects a different number of answers per question, or one '
-        + 'whose providers all keep failing on their accounts: `errorCode: PROVIDERS_FAILING`) never prevents or hides the others.',
-        { type: 'array', items: looseObjectSchema },
+      207: jsonResponse(
+        'One row per project. Keep each queued run ID and handle individual errors and conflicts without retrying successful launches.',
+        'TriggerAllRunsResponse',
       ),
       400: errorResponse('Invalid request: an unknown provider name, or an unsupported run kind.'),
     },
@@ -3364,6 +3378,20 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/analytics/report',
+    summary: 'Read metrics, gaps and sources in one request',
+    description: 'Window applies to the entire report, query class to metrics and sources, topic to metrics, and paging to source rankings.',
+    tags: ['analytics'],
+    parameters: [nameParameter, analyticsWindowParameter, metricsQueryClassParameter, metricsTopicQueryParameter,
+      limitQueryParameter, offsetQueryParameter, sourcesIncludeByQueryParameter],
+    responses: {
+      200: jsonResponse('Combined analytics report.', 'AnalyticsReport'),
+      400: errorResponse('Invalid selection.'),
+      404: errorResponse('Project or topic not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/analytics/metrics',
     summary: 'Get citation trend analytics',
     description:
@@ -3383,8 +3411,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['analytics'],
     parameters: [nameParameter, analyticsWindowParameter],
     responses: {
-      // TODO: Add `GapAnalysisDto` Zod schema in contracts.
-      200: rawJsonResponse('Gap analysis returned.', looseObjectSchema),
+      200: jsonResponse('Gap analysis returned.', 'GapAnalysisDto'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -3399,6 +3426,7 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       analyticsWindowParameter,
       limitQueryParameter,
+      { ...offsetQueryParameter, description: 'Skip rows in each ranked list. Ranks, shares and totals span the full selection. Continue with nextOffset until null.' },
       sourcesRunIdParameter,
       sourcesQueryClassParameter,
       sourcesIncludeByQueryParameter,
@@ -3439,7 +3467,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/visibility-compare',
     summary: 'Compare AEO visibility month over month',
     description:
-      'Statistically honest month-over-month AEO comparison in one call. PRIMARY metric is share of voice (brand vs competitor mentions in the same answers), which is less exposed to broad model-wide naming propensity than an absolute rate but never bypasses model continuity. Rates are pooled per-snapshot over each month (invariant to sweep count), restricted to query/provider pairs present in BOTH months, and then restricted again to providers with exactly one known, identical configured model id in both months. `continuity` reports every provider and its model evidence; changed, mixed mid-month, or legacy-unknown models are excluded. When no provider remains, metrics return a continuity-blocked verdict rather than a directional call. `from` must be a month strictly before `to`. Adds separate branded/non-brand mention and cited rates with classification-unavailable rather than pooled fallback. Advanced class metrics read frozen Property/market/execution assignments and reuse each answer once per class. Without a scope or marketKey the four original metrics keep the project frame (provider/location narrow it the same way for Simple and Advanced) and Advanced class metrics carry their own `classComparison` cohort. A scope or marketKey answers entirely from the frozen frame and is refused when either month holds runs whose plan cannot be reconstructed (schema v1). On frozen frames, answers with incomplete source capture leave every citation figure and are counted in `excludedUnknown`. An answer the provider wrote with no retrieval step at all (retrievalStatus of not-used) cites nothing by construction, so it also leaves the cited denominator and is counted in `excludedNoRetrieval`; it stays in the mention denominator, since brand recall does not need search. An answer from an engine that returns no sources at all (citationState not-measured, a local model) leaves every cited figure, cited share of voice included, and is counted in `excludedNotMeasured`, never as unknown; it too stays in the mention denominator. A silent upstream version bump under an unchanged configured id remains undetectable. competitorIdentityChangedAt is when the project\'s competitor names last changed (a tracked competitor\'s curated or stored auto-detected names (a block counts only when it removes a stored name), a detection pass or a write that moved a market-only competitor\'s learned names, or a published revision that renames a market pin). Share of voice reads both months with the tracked competitors\' current names only, so a comparison quoted before a change to those names was restated; a market pin or learned-name change moves the time without changing share of voice. A scoped comparison (a group, market or property scope, or a marketKey) reads frozen plan history and carries no competitorIdentityChangedAt.',
+      'Statistically honest month-over-month AEO comparison in one call. PRIMARY metric is share of voice (brand vs competitor mentions in the same answers), which is less exposed to broad model-wide naming propensity than an absolute rate but never bypasses model continuity. Rates are pooled per-snapshot over each month (invariant to sweep count), restricted to query/provider pairs present in BOTH months, and then restricted again to providers with exactly one known, identical configured model id in both months. `continuity` reports every provider and its model evidence; changed, mixed mid-month, or legacy-unknown models are excluded. When no provider remains, metrics return a continuity-blocked verdict rather than a directional call. `from` must be a month strictly before `to`. Both share-of-voice metrics (named and cited) read non-brand queries only, and are pooled (queryClass pooled) only when the project has no brand name to split on. mention-rate and cited-rate (queryClass all) pool branded and non-brand queries on purpose, kept for compatibility; separate branded/non-brand mention and cited rates carry the split, with classification-unavailable rather than pooled fallback. Advanced class metrics read frozen Property/market/execution assignments and reuse each answer once per class. Without a scope or marketKey the four original metrics keep the project frame (provider/location narrow it the same way for Simple and Advanced) and Advanced class metrics carry their own `classComparison` cohort. A scope or marketKey answers entirely from the frozen frame and is refused when either month holds runs whose plan cannot be reconstructed (schema v1). On frozen frames, answers with incomplete source capture leave every citation figure and are counted in `excludedUnknown`. An answer the provider wrote with no retrieval step at all (retrievalStatus of not-used) cites nothing by construction, so on frozen frames it also leaves the cited denominator and is counted in `excludedNoRetrieval`; the project frame does not apply this exclusion and counts it as a miss. Either way it stays in the mention denominator, since brand recall does not need search. An answer from an engine that returns no sources at all (citationState not-measured, a local model) leaves every cited figure, cited share of voice included, and is counted in `excludedNotMeasured`, never as unknown; it too stays in the mention denominator. A silent upstream version bump under an unchanged configured id remains undetectable. competitorIdentityChangedAt is when the project\'s competitor names last changed (a tracked competitor\'s curated or stored auto-detected names (a block counts only when it removes a stored name), a detection pass or a write that moved a market-only competitor\'s learned names, or a published revision that renames a market pin). Share of voice reads both months with the tracked competitors\' current names only, so a comparison quoted before a change to those names was restated; a market pin or learned-name change moves the time without changing share of voice. A scoped comparison (a group, market or property scope, or a marketKey) reads frozen plan history and carries no competitorIdentityChangedAt.',
     tags: ['analytics'],
     parameters: [
       nameParameter, compareFromQueryParameter, compareToQueryParameter,
@@ -4337,28 +4365,19 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'post',
     path: '/api/v1/cdp/screenshot',
-    summary: 'Run a one-off browser query and capture screenshots',
+    summary: 'Run a one-off ChatGPT browser query and capture its screenshot',
     tags: ['cdp'],
     requestBody: {
       required: true,
-      content: {
-        'application/json': {
-          schema: {
-            type: 'object',
-            required: ['query'],
-            properties: {
-              query: stringSchema,
-              targets: stringArraySchema,
-            },
-          },
-        },
-      },
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/CdpScreenshotRequest' } } },
     },
     responses: {
-      // TODO: Add `CdpScreenshotResultDto` Zod schema in contracts.
-      200: rawJsonResponse('CDP screenshot results returned.', looseObjectSchema),
+      200: jsonResponse('CDP screenshot results returned.', 'CdpScreenshotResultDto'),
       400: errorResponse('Invalid CDP screenshot request, or Chrome is not connected. The message names how to connect it.'),
+      409: errorResponse('The browser registration changed before dispatch. Review the connection before trying again.'),
+      429: errorResponse('The instance has reached its daily one-off browser query limit.'),
       501: errorResponse('CDP screenshot support is not available.'),
+      502: errorResponse('The browser result did not match the requested provider.'),
     },
   },
   {
@@ -4865,11 +4884,11 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/google/connections/{type}',
     summary: 'Delete a Google connection',
     tags: ['google'],
-    parameters: [nameParameter, googleTypeParameter],
+    parameters: [nameParameter, googleTypeParameter, confirmSharedGbpParameter],
     responses: {
       204: { description: 'Google connection deleted.' },
-      400: errorResponse('The connection belongs to another project that tracks the same domain; nothing was removed.'),
-      403: errorResponse('Removing a shared Search Console or GA4 connection requires an instance administrator.'),
+      400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
+      403: errorResponse('Removing a shared connection requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
       409: errorResponse('A Search Console sync or inspection is in progress.'),
     },
@@ -4995,7 +5014,7 @@ const routeCatalog: OpenApiOperation[] = [
         name: 'days',
         in: 'query',
         description:
-          'Relative span in days, resolved server-side against the last published GSC date. '
+          'Inclusive span ending at endDate or the last published GSC date. An explicit startDate overrides days. '
           + 'Prefer this over client-computed start/end dates: those bypass the published-day '
           + 'anchoring and are pinned to the caller\'s clock rather than Google\'s Pacific calendar.',
         schema: stringSchema,
@@ -5251,6 +5270,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('List of discovered locations and selection summary returned.', 'GbpLocationListResponse'),
       400: errorResponse('Invalid discover request, unknown account, account-switch not opted into, or scope/API problem.'),
+      409: errorResponse('The project, connection or account changed during discovery.'),
       403: errorResponse('The Google connection was rejected; reconnect Google Business Profile.'),
       404: errorResponse('Project not found.'),
       429: errorResponse('Google has not approved the Business Profile API access form for this Google Cloud project yet (a quota of 0 requests a minute).'),
@@ -5349,12 +5369,13 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'delete',
     path: '/api/v1/projects/{name}/gbp/connection',
-    summary: 'Disconnect Google Business Profile and remove discovered locations',
+    summary: 'Disconnect Google Business Profile and clear synced data for the affected projects',
     tags: ['gbp'],
-    parameters: [nameParameter],
+    parameters: [nameParameter, confirmSharedGbpParameter],
     responses: {
       204: { description: 'Disconnected.' },
-      400: errorResponse('The connection belongs to another project that tracks the same domain; nothing was removed.'),
+      400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
+      403: errorResponse('Removing a shared connection requires an instance administrator.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -5411,6 +5432,7 @@ const routeCatalog: OpenApiOperation[] = [
     ],
     responses: {
       200: jsonResponse('Keyword impressions returned.', 'GbpKeywordImpressionListResponse'),
+      400: errorResponse('Invalid calendar month.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7309,8 +7331,7 @@ const routeCatalog: OpenApiOperation[] = [
       },
     },
     responses: {
-      // TODO: Add `WordpressSeoStateDto` to the schema table (already in contracts).
-      200: rawJsonResponse('WordPress SEO meta updated.', looseObjectSchema),
+      200: jsonResponse('WordPress SEO meta updated.', 'WordpressPageDetailDto'),
       400: errorResponse('SEO meta is unsupported or the request is invalid.'),
       404: errorResponse('Project, connection, or page not found.'),
     },
@@ -7361,7 +7382,16 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['wordpress'],
     parameters: [nameParameter, wordpressSlugQueryParameter, wordpressEnvQueryParameter],
     responses: {
-      200: jsonArrayResponse('WordPress schema blocks returned.', 'WordpressSchemaBlockDto'),
+      // Preserve the SDK's named block type inside the page envelope.
+      200: rawJsonResponse('WordPress schema blocks returned.', {
+        type: 'object',
+        required: ['env', 'slug', 'blocks'],
+        properties: {
+          env: wordpressEnvQueryParameter.schema,
+          slug: stringSchema,
+          blocks: { type: 'array', items: { $ref: '#/components/schemas/WordpressSchemaBlockDto' } },
+        },
+      }),
       400: errorResponse('Invalid slug or environment.'),
       404: errorResponse('Project, connection, or page not found.'),
     },
@@ -7508,8 +7538,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['wordpress'],
     parameters: [nameParameter],
     responses: {
-      // TODO: Add `WordpressSiteStatusDto` to the schema table (already in contracts).
-      200: rawJsonResponse('WordPress staging status returned.', looseObjectSchema),
+      200: jsonResponse('WordPress staging status returned.', 'WordpressStagingStatusDto'),
       400: errorResponse('WordPress is not configured for this project.'),
       404: errorResponse('Project not found.'),
     },
@@ -8352,12 +8381,48 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/project-overviews',
+    summary: 'Read overviews in project-list order for all projects visible to this credential',
+    tags: ['intelligence'],
+    parameters: [
+      { name: 'location', in: 'query', description: 'Location label to include.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Include runs at or after this ISO timestamp.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Project overviews with a named error for each failed project.', 'ProjectOverviews'),
+      400: errorResponse('Invalid time filter.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/overview-summary',
+    summary: 'Get stored portfolio metrics and changes for one project',
+    description:
+      'Returns the same class-separated mention and citation coverage, competitor pressure, provider coverage, sentiment and What changed as the full overview. Includes the citation status used in the project list. Omits project-detail evidence, history, integration scores and suggestions. Reads stored data only for Simple and Advanced projects.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'location', in: 'query', description: 'Location label to include.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Include runs at or after this ISO timestamp.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Overview summary returned.', 'ProjectOverviewSummaryDto'),
+      400: errorResponse('Invalid time filter.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/overview',
     summary: 'Get a composite overview of project health',
     description:
       'Bundles project info, latest run, top undismissed insights, health, independent mention and citation coverage, query-basket comparability, and separate mention/citation movement over the shared query cohort. queryClassScope labels queryCounts, scores (except mentionShare), transitions and the movement fields as pooling branded and non-brand. Answers from an engine that returns no sources (a local model) are not measured for citation: every cited figure leaves them out of numerator and denominator and reports them in `citationNotMeasured` / `citationNotMeasuredQueries`, and a cited rate with nothing measured is null. whatChanged is the dashboard\'s "What changed": the queries that lost or gained a mention and those that lost or gained a citation in the latest check (each query once per direction, the two signals counted apart; a query can lose on one engine and gain on another), the AI Visibility runs in progress (probes excluded), and the rows the dashboard lists. Simple projects compare each engine\'s answer with its previous check of the same query and location; Advanced projects compare each Property\'s answer with the comparable previous sweep. Designed for the "how is project X doing?" question so agents can answer in one call.',
     tags: ['intelligence'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      { name: 'location', in: 'query', description: 'Location label to include.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Include runs at or after this ISO timestamp.', schema: stringSchema },
+    ],
     responses: {
       200: jsonResponse('Overview returned.', 'ProjectOverviewDto'),
       404: errorResponse('Project not found.'),
@@ -8824,13 +8889,36 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse(
-        'Ingest acknowledged; droppedEvents includes normalization failures and durable-receipt duplicates. aiUserFetchBrowserNonPageHits counts browser-agent requests other than page loads, which no bucket holds.',
+        'Ingest acknowledged; droppedEvents includes normalization failures, durable-receipt duplicates and requests inside a span an access-log import of the project already read. aiUserFetchBrowserNonPageHits counts browser-agent requests other than page loads, which no bucket holds.',
         'CloudflareWorkerIngestResponse',
       ),
       400: errorResponse('Invalid ingest payload.'),
       401: errorResponse('Authentication failed (bearer, signature, timestamp, or source id mismatch).'),
       413: errorResponse('The ingest payload exceeds 256 KiB.'),
       429: errorResponse('The per-IP or authenticated-source ingest request budget was exceeded.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/traffic/import',
+    summary: 'Import AI traffic from web server access-log lines',
+    description:
+      'Reads raw access-log lines in nginx `combined` / Apache Combined Log Format into the project\'s `generic-log` traffic source, created on the first import (staged when another source records the project\'s traffic, connected or in error after a failed sync; activate it to import). Every parsed line goes through the same classifier and IP verification as live sources. Lines with AI evidence (crawlers, AI user fetches, AI referrals, unrecognized agents) are stored in the same hourly rollups; Canonry self traffic and lines without AI evidence are counted in no rollup, though the pages a visitor sees after arriving from an AI engine are kept in their journey, as a live source keeps them. Each line\'s fingerprint is claimed in the project\'s import ledger in the same transaction, so importing a file again, or an overlapping rotated file, never counts a request twice (`linesDuplicate`). Requests another of the project\'s sources (not a log import) already counted, in a UTC hour it has rollups for and at or before its `lastSyncedAt`, are left to that source (`linesCoveredByOtherSource`); in turn, a pulled source that later syncs or backfills over the span of an hour the log read leaves those requests to the log. A request that reads no line creates no source (`sourceId` null when the project has none). Lines that cannot be read are counted by reason (`issueCounts`) and skipped, never failing the request. At most 5,000 lines and 1 MiB of text per request; send a longer file in parts, keeping lines that share a timestamp in one request so identical lines keep their fingerprints. The source\'s `lastSyncedAt` becomes the newest request time read, never later than the import (`recordedThrough`); a line timed more than a day ahead is skipped (`future-timestamp`).',
+    tags: ['traffic'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TrafficLogImportRequest' },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Lines read; counts of imported, duplicate and skipped lines returned.', 'TrafficLogImportResponse'),
+      400: errorResponse('Invalid request, more than 5,000 lines or 1 MiB of text (`traffic-log-import-too-large`), a project domain with no host (`project-domain-has-no-host`), or the project\'s access-log source is staged (`traffic-log-source-staged`): another source records the project\'s traffic, or the log source is paused.'),
+      404: errorResponse('Project not found.'),
+      413: errorResponse('The request body exceeds 7 MiB.'),
     },
   },
   {
@@ -9153,6 +9241,32 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Events returned with windowed totals.', 'TrafficEventsResponse'),
       400: errorResponse('Invalid query parameters.'),
       404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/traffic/pages',
+    summary: 'Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers',
+    description:
+      'One row per page path of the project\'s own sites over one window: AI crawler hits (verified ones apart), classic search-engine crawler hits (counted apart, never as AI crawling), AI user fetches, AI referral arrivals split into organic, paid (ad clicks) and unknown, Location-redirect hops per kind (never in the figures beside them), and the answers that cite the page, split into non-brand, branded and unclassified. Both halves read the same whole UTC hours (`window`, `until` exclusive): the hourly rollups of those hours, and the completed or partial sweeps created in them, never probes or spot checks. A cited link and a stored path join on one page key: no host, query or fragment, number, long hex and UUID segments as `:id`, no trailing slash, escaped one way however a link or log wrote it (`/café` and `/cafe%CC%81` are `/caf%C3%A9`, `/%7Eteam` is `/~team`). A cited link joins when its host was the project\'s own for the sweep that answered: the sites a published plan froze for its sweeps, the project\'s domains now for any other sweep. Mentions are a separate signal and are not in this read. Traffic rows keep no host, so an Advanced portfolio\'s Property, Target and market cannot be split here (`scope.unavailableDimensions`). Cited answers count every location\'s answers together. `engine` narrows both halves to one answer engine. Stored rows only: no provider calls or writes.',
+    tags: ['traffic'],
+    parameters: [
+      nameParameter,
+      { name: 'since', in: 'query', description: 'ISO-8601 window start: a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z, or an offset such as +02:00). The read starts at the first whole UTC hour at or after it (default: 30 days of whole hours before the window end).', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'ISO-8601 window end, inclusive (default: now): a date or a timestamp with seconds and a zone, as for `since`. The read runs through the end of the UTC hour that holds it; a date-only value reads through the end of that day. The window must hold at least one whole hour (05:10 to 05:50 holds none and is refused) and lie inside the years 0000 to 9999. The response\'s `window.until` is exclusive: sent back here it reads one hour more.', schema: stringSchema },
+      { name: 'sourceId', in: 'query', description: 'Traffic from this traffic source only. Cited answers are not split by source. An unknown source is a 404.', schema: stringSchema },
+      { name: 'domain', in: 'query', description: 'Cited pages on this own host or its subdomains only. Traffic rows keep no host, so traffic is not narrowed. A host that is neither one of the project\'s domains nor a site the plan of a sweep in the window froze as its own is a 400 with `details.reason: not-own-domain`.', schema: stringSchema },
+      { name: 'path', in: 'query', description: 'A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. Written as row paths are (`/blog/2024` reads as `/blog/:id`, `/café` as `/caf%C3%A9`).', schema: stringSchema },
+      { name: 'pathClass', in: 'query', description: '`all` (default) or a comma-separated list of path classes: content, sitemap, robots, asset, other.', schema: stringSchema },
+      { name: 'sort', in: 'query', description: 'Row order, largest first: cited (default; non-brand cited answers first), arrivals (organic arrivals; paid clicks never move a page up), user-fetches or crawls. Ties by path.', schema: { type: 'string', enum: ['cited', 'arrivals', 'user-fetches', 'crawls'] } },
+      { name: 'engine', in: 'query', description: 'Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt and cloro:chatgpt; gemini: gemini and cloro:gemini; perplexity and claude: the provider of that name; meta-ai: muse), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.', schema: { type: 'string', enum: [...aiReferralEngineSchema.options] } },
+      { name: 'limit', in: 'query', description: 'Rows per page (default 100, max 1000). Tuning only: the cursor does not depend on it.', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
+      { name: 'cursor', in: 'query', description: 'The previous page\'s `nextCursor`, with the same filters. It keeps the first page\'s window; `since` and `until` may be left out. Once the traffic or sweeps in the window change, its answers would be classed another way, or a change to the project\'s own sites moves a cited page, a later page is a 400 with `details.reason: evidence-changed`: read the first page again. To page while sources sync, read the first page again with `since` set to `window.since` and `until` set to `pagingUntil`.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Pages returned with window totals.', 'TrafficPagesResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project or traffic source not found.'),
     },
   },
   {

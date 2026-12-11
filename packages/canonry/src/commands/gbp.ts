@@ -54,14 +54,16 @@ export async function gbpConnect(
   console.log('After authorizing, run `canonry gbp locations discover <project>` to fetch your locations.')
 }
 
-export async function gbpDisconnect(project: string, opts: { format?: string }): Promise<void> {
+export async function gbpDisconnect(project: string, opts: { confirmShared?: string; format?: string }): Promise<void> {
   const client = getClient()
-  await client.disconnectGbp(project)
+  await client.disconnectGbp(project, opts.confirmShared)
   if (isMachineFormat(opts.format)) {
     printJson({ project, disconnected: true })
     return
   }
-  console.log(`Disconnected GBP from project "${project}" and removed all discovered locations.`)
+  console.log(opts.confirmShared
+    ? 'Disconnected Google Business Profile and cleared locations, reviews and metrics for all approved projects.'
+    : `Disconnected GBP from project "${project}" and removed all discovered locations.`)
 }
 
 export async function gbpLocationsList(
@@ -236,10 +238,10 @@ export async function gbpMetrics(
 
 export async function gbpKeywords(
   project: string,
-  opts: { location?: string; format?: string },
+  opts: { location?: string; month?: string; format?: string },
 ): Promise<void> {
   const client = getClient()
-  const response = await client.listGbpKeywords(project, { locationName: opts.location })
+  const response = await client.listGbpKeywords(project, { locationName: opts.location, month: opts.month })
   if (isMachineFormat(opts.format)) {
     printJson(response)
     return

@@ -1,15 +1,18 @@
-import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, getStringArray, multiStringOption, parseIntegerOption, requirePositional, requireProject, stringOption } from '../cli-command-helpers.js'
+import type { CliAccessContext, CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
+import { getBoolean, getString, getStringArray, multiStringOption, parsePageOption, requirePositional, requireProject, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
-import { providerDispatchModeSchema, type ProviderDispatchMode } from '@canonry/canonry-contracts'
+import { OperationAccesses, providerDispatchModeSchema, type ProviderDispatchMode } from '@canonry/canonry-contracts'
 
 const RUN_TRIGGER_USAGE = 'canonry run trigger <project> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
 const RUN_USAGE = 'canonry run <project|--all> [--group <key>]... [--target <key>]... [--provider <name>] [--query <q>...] [--location <label>] [--all-locations] [--no-location] [--probe] [--dispatch-mode sync|batch] [--force] [--wait] [--format json]'
 const RUN_FILL_USAGE = 'canonry run fill <run-id> [--provider <name>[,<name>]] [--dry-run] [--wait] [--format json]'
-const RUNS_USAGE = 'canonry runs <project> [--limit <n>] [--kind <kind>] [--exclude-kind <kind>] [--exclude-kinds <kind>[,<kind>]]... [--status <status>] [--since <ISO>] [--until <ISO>] [--format json|jsonl]'
+const RUNS_USAGE = 'canonry runs <project> | --all [--include-probes] [--limit <n>] [--kind <kind>] [--exclude-kind <kind>] [--exclude-kinds <kind>[,<kind>]]... [--status <status>] [--since <ISO>] [--until <ISO>] [--format json|jsonl]'
 
 const RUN_LIST_USAGE = RUNS_USAGE.replace('canonry runs', 'canonry run list')
+const BROWSER_DIFF_USAGE = 'canonry run browser-diff <project> <run-id> [--format json|jsonl]'
 const RUN_LIST_OPTIONS = {
+  all: { type: 'boolean' as const },
+  'include-probes': { type: 'boolean' as const },
   limit: stringOption(),
   kind: stringOption(),
   'exclude-kind': stringOption(),
@@ -17,6 +20,13 @@ const RUN_LIST_OPTIONS = {
   status: stringOption(),
   since: stringOption(),
   until: stringOption(),
+}
+
+// Bare `run list` predates the read alias and triggers the project named
+// "list". A list filter signals an incomplete read. Resolve this once for
+// both preflight (--stored-only, --fields) and dispatch.
+function triggersListProject({ positionals, values }: CliAccessContext): boolean {
+  return positionals.length === 0 && !Object.keys(RUN_LIST_OPTIONS).some(key => values[key] !== undefined)
 }
 
 /** Words callers put before a run id when they guess how to read one run. */
@@ -41,10 +51,16 @@ function refuseSingleRunGuess(input: CliCommandInput): void {
 async function listRunsCommand(input: CliCommandInput): Promise<void> {
   const { listRuns } = await import('../commands/run.js')
   refuseSingleRunGuess(input)
-  const project = requireProject(input, 'runs', RUNS_USAGE)
+  const all = getBoolean(input.values, 'all')
+  const includeProbe = getBoolean(input.values, 'include-probes')
+  if (all && input.positionals.length) throw usageError('Provide a project or --all.')
+  if (all && input.values.until !== undefined) throw usageError('--until requires a project name.')
+  if (!all && includeProbe) throw usageError('--include-probes requires --all. Project lists already include probes.')
+  const project = all ? undefined : requireProject(input, 'runs', RUNS_USAGE)
   await listRuns(project, {
     format: input.format,
-    limit: parseIntegerOption(input, 'limit', { command: 'runs', usage: RUNS_USAGE, message: '--limit must be an integer' }),
+    includeProbe,
+    limit: parsePageOption(input, 'limit', RUNS_USAGE, all ? 5000 : Number.MAX_SAFE_INTEGER, 'runs'),
     kind: getString(input.values, 'kind'),
     excludeKind: getString(input.values, 'exclude-kind'),
     excludeKinds: getStringArray(input.values, 'exclude-kinds'),
@@ -169,6 +185,36 @@ async function triggerRunCommand(input: CliCommandInput, command: string): Promi
 
 export const RUN_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
+    path: ['run', 'admission'],
+    usage: 'canonry run admission <project> [--selection scheduled|manual] [--format json]',
+    help: 'Read provider holds without retrieving the latest answers or starting a run.',
+    options: { selection: stringOption() },
+    run: async input => {
+      const { showRunAdmission } = await import('../commands/run.js')
+      const project = requireProject(input, 'run.admission', 'canonry run admission <project> [--selection scheduled|manual]')
+      const selection = getString(input.values, 'selection') ?? 'scheduled'
+      if (selection !== 'manual' && selection !== 'scheduled') throw usageError('Use --selection scheduled or manual.')
+      await showRunAdmission(project, selection, input.format)
+    },
+  },
+  {
+    path: ['run', 'trigger-all'],
+    usage: 'canonry run trigger-all --confirm [--provider <name>]... [--dispatch-mode sync|batch] [--force] [--format json|jsonl]',
+    help: 'Spend provider credits to launch one sweep per authorized project in one API call. Each result records a run or a refusal. Do not retry successful projects.',
+    options: { confirm: { type: 'boolean' }, provider: multiStringOption(), 'dispatch-mode': stringOption(), force: { type: 'boolean' } },
+    run: async input => {
+      const { triggerRunBatch } = await import('../commands/run.js')
+      if (input.positionals.length || !input.values.confirm) throw usageError('Use run trigger-all --confirm for all authorized projects. For one project use run trigger <project>.')
+      const providers = getStringArray(input.values, 'provider')?.map(value => value.trim())
+      if (providers?.some(value => !value)) throw usageError('Each --provider needs an engine name.')
+      await triggerRunBatch({
+        providers,
+        dispatchMode: parseDispatchMode(getString(input.values, 'dispatch-mode'), 'run.trigger-all', 'canonry run trigger-all --confirm'),
+        force: input.values.force === true || undefined,
+      }, input.format)
+    },
+  },
+  {
     path: ['run', 'preview'],
     usage: 'canonry run preview <project> [--format json]',
     access: 'stored',
@@ -176,6 +222,17 @@ export const RUN_CLI_COMMANDS: readonly CliCommandSpec[] = [
     run: async (input) => {
       const { previewRun } = await import('../commands/run.js')
       await previewRun(requireProject(input, 'run.preview', 'canonry run preview <project> [--format json]'), input.format)
+    },
+  },
+  {
+    path: ['run', 'browser-diff'],
+    usage: BROWSER_DIFF_USAGE,
+    help: 'Compare stored OpenAI API and ChatGPT browser citations. Does not open a browser.',
+    run: async input => {
+      const { showRunBrowserDiff } = await import('../commands/run.js')
+      const project = requireProject(input, 'run.browser-diff', BROWSER_DIFF_USAGE)
+      const runId = requirePositional(input, 1, { command: 'run.browser-diff', usage: BROWSER_DIFF_USAGE, message: 'run ID is required' })
+      await showRunBrowserDiff(project, runId)
     },
   },
   {
@@ -270,13 +327,16 @@ export const RUN_CLI_COMMANDS: readonly CliCommandSpec[] = [
     path: ['run', 'list'],
     usage: RUN_LIST_USAGE,
     options: RUN_LIST_OPTIONS,
-    run: (input) => input.positionals.length === 0
+    help: 'Supply a project or --all to list saved runs. Bare "run list" starts a sweep for a project named "list".',
+    accessFor: input => triggersListProject(input) ? OperationAccesses.write : OperationAccesses.stored,
+    run: input => triggersListProject(input)
       ? triggerRunCommand({ ...input, positionals: ['list'] }, 'run')
       : listRunsCommand(input),
   },
   {
     path: ['runs'],
     usage: RUNS_USAGE,
+    help: 'Project lists include probes and support --until. With --all the default is 500 runs in 30 days, excluding probes. Set --since, --limit (up to 5000) or --include-probes to override.',
     options: RUN_LIST_OPTIONS,
     run: listRunsCommand,
   },

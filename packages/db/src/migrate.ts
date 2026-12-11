@@ -5973,6 +5973,37 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE INDEX IF NOT EXISTS idx_query_topic_members_topic ON query_topic_members(topic_id)`,
     ],
   },
+  {
+    version: 231,
+    name: 'project-owned-url-prefixes',
+    statements: [
+      `ALTER TABLE projects ADD COLUMN owned_url_prefixes TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE runs ADD COLUMN citation_ownership TEXT`,
+      `ALTER TABLE query_snapshots ADD COLUMN rescored_ownership TEXT`,
+      `ALTER TABLE discovery_probes ADD COLUMN competitor_candidates TEXT`,
+    ],
+  },
+  {
+    version: 232,
+    name: 'traffic-log-import-hours',
+    // Fingerprints of imported access-log lines, per project and UTC hour, so
+    // importing a file again or an overlapping rotated file never counts a
+    // request twice, and the span of the hour the log read, which a pulled
+    // source reading back over the hour leaves to the import. Written in the
+    // same transaction as the rollups.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS traffic_log_import_hours (
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        ts_hour         TEXT NOT NULL,
+        fingerprints    BLOB NOT NULL,
+        line_count      INTEGER NOT NULL,
+        covered_from    TEXT NOT NULL,
+        covered_through TEXT NOT NULL,
+        updated_at      TEXT NOT NULL,
+        PRIMARY KEY (project_id, ts_hour)
+      )`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

@@ -60,6 +60,23 @@ describe('POST /api/v1/projects/:name/runs — queries scope', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
+  // This host omits the optional provider catalog. A blank selector must
+  // still be refused before the queue can fall back to the project roster.
+  it.each(['/api/v1/runs', '/api/v1/projects/scope-proj/runs'])('rejects blank providers without an adapter catalog at %s', async url => {
+    await clearActiveRuns(db)
+    const submit = (providers: string[]) => app.inject({ method: 'POST', url, payload: { providers } })
+    for (const selection of [['   '], ['openai', ' ']]) {
+      const refused = await submit(selection)
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json().error.code).toBe('VALIDATION_ERROR')
+    }
+    const accepted = await submit([' OpenAI '])
+    expect(accepted.statusCode).toBe(url.endsWith('/scope-proj/runs') ? 201 : 207)
+    const body = accepted.json()
+    expect(Array.isArray(body) ? body[0] : body).toMatchObject({ status: 'queued' })
+    expect(db.select().from(runs).where(eq(runs.status, 'queued')).all()).toHaveLength(1)
+  })
+
   it('persists scope on the run row when a valid subset is provided', async () => {
     await clearActiveRuns(db)
 

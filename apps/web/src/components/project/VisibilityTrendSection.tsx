@@ -49,6 +49,7 @@ import { excludedAnswersFlag, formatSweepInstant, type CoverageSignal } from '..
 import { fetchAnalyticsMetrics, isDashboardManagedSweeps } from '../../api.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, useClientTable } from '../shared/DataTableControls.js'
+import { useVisibilityReportFirstPage } from '../../queries/use-visibility-report-first-page.js'
 import { DEFAULT_QUERY_STALE_MS, STATIC_VISIBILITY_STALE_MS } from '../../queries/query-client.js'
 import {
   basketChangesInBucket,
@@ -903,21 +904,6 @@ function ReportScopeBreakdown({ population, scope, scopeOptions, marketKey, onSe
     {table.rows.length === 0 ? <p className="py-3 text-copy-14 text-secondary">No {kind} match this search.</p> : null}
     <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length} totalRows={table.totalRows} itemLabel={kind} onPageChange={table.setPage} />
   </section>
-}
-
-/**
- * The report's first page for a URL selection. The project context row and the
- * workspace below it read the same key with the same observer options, so a
- * mounted AI Visibility page makes one first-page request.
- */
-export function useVisibilityReportFirstPage(projectName: string, selection: VisibilitySelectionState, { enabled }: { enabled: boolean }) {
-  return useQuery({
-    ...getApiV1ProjectsByNameVisibilityReportOptions({ client: heyClient, path: { name: projectName }, query: visibilityReportFirstPageQuery(selection) }),
-    enabled,
-    staleTime: DEFAULT_QUERY_STALE_MS,
-    retry: false,
-    placeholderData: keepPreviousData,
-  })
 }
 
 interface VisibilityWorkspaceProps {

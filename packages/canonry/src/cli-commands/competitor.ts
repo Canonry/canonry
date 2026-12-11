@@ -1,4 +1,4 @@
-import { OperationAccesses, WINDOW_SETS, competitorLandscapeQuerySchema, competitorSuggestionsQuerySchema } from '@canonry/canonry-contracts'
+import { OperationAccesses, WINDOW_SETS, competitorLandscapeModeSchema, competitorLandscapeQuerySchema, competitorSuggestionsQuerySchema } from '@canonry/canonry-contracts'
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, getString, getStringArray, multiStringOption, parseIntegerOption, requirePositional, requireProject, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
@@ -11,21 +11,50 @@ const ADD_USAGE = 'canonry competitor add <project> <domain...> [--alias <name>]
 const ALIASES_USAGE = 'canonry competitor aliases <project> <domain> [--set <name>]... [--add <name>]... [--remove <name>]... [--clear] [--block <name>]... [--unblock <name>]... [--dry-run] [--wait [--wait-timeout <seconds>]] [--format json]'
 const DETECT_USAGE = 'canonry competitor aliases detect <project> [--apply] [--dry-run] [--format json|jsonl]'
 
-const LANDSCAPE_USAGE = 'canonry competitor landscape <project> [--window 7d|30d|90d|all] [--group-key <key>|--scope all-markets] [--by-model] [--provider <provider> [--model <id>]] [--query-class all|branded|non-brand] [--answers all|not-mentioned] [--location <label>] [--run-id <id>] [--format json|jsonl]'
+const LANDSCAPE_USAGE = 'canonry competitor landscape <project> [--window 7d|30d|90d|all] [--group-key <key>|--scope project|all-markets] [--by-model] [--provider <provider> [--model <id>]] [--query-class all|branded|non-brand] [--answers all|not-mentioned] [--location <label>] [--run-id <id>] [--format json|jsonl]'
 const SUGGEST_USAGE = 'canonry competitor suggest <project> [--window 7d|30d|90d|all] [--min-answers <n>] [--query-class all|branded|non-brand] [--group-key <key>] [--limit <n>] [--format json|jsonl]'
 
 const hasValue = (values: Record<string, unknown>, key: string): boolean => values[key] !== undefined && values[key] !== false
 
-function parseLandscapeScope(value: string | undefined): 'all-markets' | undefined {
+function parseLandscapeScope(value: string | undefined) {
   if (value === undefined || value === '') return undefined
-  if (value !== 'all-markets') throw usageError(`--scope must be "all-markets" (got "${value}")`, {
-    message: '--scope must be "all-markets"',
+  const parsed = competitorLandscapeModeSchema.safeParse(value)
+  if (!parsed.success) throw usageError(`--scope must be "project" or "all-markets" (got "${value}")`, {
+    message: '--scope must be "project" or "all-markets"',
     details: { command: 'competitor.landscape', usage: LANDSCAPE_USAGE },
   })
-  return value
+  return parsed.data
 }
 
 export const COMPETITOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
+  {
+    path: ['competitor', 'replace'],
+    usage: 'canonry competitor replace <project> <domain...|--clear> --confirm [--acknowledge-bulk-add] [--format json|jsonl]',
+    help: 'Replace the tracked domains. Omitted domains are removed. Use --clear with no domains to remove all.',
+    options: { confirm: { type: 'boolean' }, clear: { type: 'boolean' }, 'acknowledge-bulk-add': { type: 'boolean' } },
+    run: async input => {
+      const { replaceCompetitors } = await import('../commands/competitor.js')
+      const project = requireProject(input, 'competitor.replace', 'canonry competitor replace <project> <domain...|--clear> --confirm')
+      const domains = input.positionals.slice(1)
+      if (!input.values.confirm || (domains.length === 0) !== Boolean(input.values.clear)) {
+        throw usageError('Specify domains or --clear, then pass --confirm to replace the full competitor list.')
+      }
+      await replaceCompetitors(project, domains, getBoolean(input.values, 'acknowledge-bulk-add'), input.format)
+    },
+  },
+  {
+    path: ['competitor', 'remove-id'],
+    usage: 'canonry competitor remove-id <project> <id> [--format json]',
+    help: 'Remove a single tracked competitor by its saved row ID.',
+    run: async input => {
+      const { removeCompetitorById } = await import('../commands/competitor.js')
+      const usage = 'canonry competitor remove-id <project> <id> [--format json]'
+      const project = requireProject(input, 'competitor.remove-id', usage)
+      const id = requirePositional(input, 1, { command: 'competitor.remove-id', usage, message: 'competitor ID is required' })
+      if (input.positionals.length !== 2 || id === '.' || id === '..') throw usageError('Specify exactly one valid competitor ID.')
+      await removeCompetitorById(project, id, input.format)
+    },
+  },
   {
     path: ['competitor', 'add'],
     usage: ADD_USAGE,

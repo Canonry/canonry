@@ -596,6 +596,10 @@ describe('operator CLI contract', () => {
       'created.example.com',
       '--owned-domain',
       'www.created.example.com',
+      '--owned-url',
+      'https://www.github.com/Created/site/',
+      '--owned-url',
+      'github.com/Created/old',
       '--display-name',
       'Created Project',
       '--format',
@@ -608,11 +612,14 @@ describe('operator CLI contract', () => {
       canonicalDomain: string
       displayName: string
       ownedDomains: string[]
+      ownedUrlPrefixes: string[]
     }
     expect(created.name).toBe('created-proj')
     expect(created.canonicalDomain).toBe('created.example.com')
     expect(created.displayName).toBe('Created Project')
     expect(created.ownedDomains).toEqual(['www.created.example.com'])
+
+    expect(created.ownedUrlPrefixes).toEqual(['github.com/Created/site', 'github.com/Created/old'])
 
     const updateResult = await invokeCli([
       'project',
@@ -620,6 +627,12 @@ describe('operator CLI contract', () => {
       'created-proj',
       '--add-domain',
       'blog.created.example.com',
+      '--add-owned-url',
+      'github.com/created/SITE',
+      '--add-owned-url',
+      'npmjs.com/package/@created/site',
+      '--remove-owned-url',
+      'https://GITHUB.com/created/OLD/',
       '--display-name',
       'Created Project V2',
       '--format',
@@ -628,9 +641,20 @@ describe('operator CLI contract', () => {
     const updated = JSON.parse(updateResult.stdout) as {
       displayName: string
       ownedDomains: string[]
+      ownedUrlPrefixes: string[]
     }
     expect(updated.displayName).toBe('Created Project V2')
     expect(updated.ownedDomains).toContain('blog.created.example.com')
+
+    expect(updated.ownedUrlPrefixes).toEqual(['github.com/Created/site', 'npmjs.com/package/@created/site'])
+    const show = await invokeCli(['project', 'show', 'created-proj', '--format', 'text'])
+    expect(show.stdout).toContain('Owned URL prefixes: github.com/Created/site, npmjs.com/package/@created/site')
+
+    const invalid = await invokeCli(['project', 'update', 'created-proj', '--remove-owned-url', 'github.com', '--format', 'json'])
+    expect(invalid.exitCode).toBe(1)
+    expect(JSON.parse(invalid.stderr)).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    const replaced = await invokeCli(['project', 'update', 'created-proj', '--owned-url', 'github.com/Created', '--format', 'json'])
+    expect(JSON.parse(replaced.stdout)).toMatchObject({ ownedUrlPrefixes: ['github.com/Created'] })
 
     const listResult = await invokeCli(['project', 'list', '--format', 'json'])
     const listed = JSON.parse(listResult.stdout) as Array<{ name: string }>

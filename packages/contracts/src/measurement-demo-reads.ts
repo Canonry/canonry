@@ -262,7 +262,7 @@ export const measurementPortfolioAnswerSourcesSchema = z.object({
   domains: z.array(measurementPortfolioCountedDomainSchema).max(MEASUREMENT_PORTFOLIO_ANSWER_SOURCES_LIMIT),
   domainTotal: measurementDemoCountSchema,
   /**
-   * Answers in the basis that cite any of the project's own domains, each
+   * Answers in the basis that cite a project domain or owned URL prefix, each
    * answer once. Optional only so an older server's response still parses.
    */
   ownDomainAnswers: measurementDemoCountSchema.optional(),

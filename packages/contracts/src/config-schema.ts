@@ -6,6 +6,7 @@ import {
   competitorAutoAliasModeInputSchema,
   findDuplicateLocationLabels,
   hasLocationLabel,
+  ownedUrlPrefixesSchema,
   PROJECT_QUALIFIED_ALIAS_LIMIT,
   PROJECT_QUALIFIED_ALIAS_MAX_LENGTH,
   siteAuditDomainsSchema,
@@ -73,6 +74,7 @@ const configSpecShape = {
   displayName: z.string().min(1),
   canonicalDomain: z.string().min(1),
   ownedDomains: z.array(z.string().min(1)).optional().default([]),
+  ownedUrlPrefixes: ownedUrlPrefixesSchema.optional(),
   aliases: z.array(z.string().min(1)).optional().default([]),
   // No default on purpose: an apply that omits it keeps the project's stored
   // list, minus names that no longer qualify against this spec's `aliases`,
@@ -198,6 +200,7 @@ export const projectConfigSchema = z.object({
 export const projectConfigExportSchema = projectConfigSchema.extend({
   spec: z.object({
     ...configSpecShape,
+    ownedUrlPrefixes: ownedUrlPrefixesSchema,
     queries: configQueryListSchema,
     providerModels: providerModelsSchema.optional(),
     schedule: configScheduleObjectSchema

@@ -124,3 +124,31 @@ document.addEventListener('keydown', e => {
     results.children[selected].scrollIntoView({ block: 'nearest' })
   }
 })
+
+// Keep the source visible until rendering succeeds, including when offline.
+const diagrams = document.querySelectorAll('.diagram')
+if (diagrams.length) {
+  try {
+    const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.esm.min.mjs')
+    await document.fonts.ready
+    mermaid.initialize({
+      startOnLoad: false, securityLevel: 'strict', theme: 'neutral', fontFamily: 'Inter, system-ui, sans-serif',
+      flowchart: { nodeSpacing: 22, rankSpacing: 38, padding: 8 },
+      er: { nodeSpacing: 22, rankSpacing: 86, minEntityWidth: 70, minEntityHeight: 40, entityPadding: 10 },
+    })
+    for (const [i, diagram] of diagrams.entries()) {
+      const view = diagram.querySelector('.diagram-view')
+      try {
+        const { svg } = await mermaid.render('diagram-' + i, diagram.querySelector('code').textContent, view)
+        view.innerHTML = svg
+        diagram.querySelector('details').open = false
+      } catch {
+        view.replaceChildren()
+        view.textContent = 'Diagram unavailable. View the source below.'
+        diagram.querySelector('details').open = true
+      }
+    }
+  } catch {
+    // Network failures leave the original, copyable source available.
+  }
+}

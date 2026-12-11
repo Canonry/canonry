@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { canonicalMeasurementPlanJson, compileMeasurementPlan, canonicalMeasurementPlanV2Json, effectiveBrandNames, visibilityCompareDtoSchema, type MeasurementPlanV2 } from '@canonry/canonry-contracts'
+import { canonicalMeasurementPlanJson, compileMeasurementPlan, canonicalMeasurementPlanV2Json, effectiveBrandNames, visibilityCompareDtoSchema, type MeasurementPlanV2, type RetrievalStatus } from '@canonry/canonry-contracts'
 import { competitors, createClient, queries, measurementPlans, measurementPlanVersions, migrate, projects, querySnapshots, runs } from '@canonry/canonry-db'
 import { computeVisibilityCompare } from '../src/visibility-compare.js'
 import { apiRoutes } from '../src/index.js'
@@ -34,13 +34,13 @@ function seedVersion(plan: MeasurementPlanV2, revision = 1, comparableToVersionI
   return id
 }
 type Slot = ReturnType<typeof buildMeasurementPlanV2Manifest>['expectedSlots'][number]
-function seedRun(plan: MeasurementPlanV2, versionId: string, createdAt: string, unknown = false, options: { answer?: (slot: Slot) => string; citedUrls?: (slot: Slot) => string[]; trigger?: 'manual' | 'probe' } = {}): void {
+function seedRun(plan: MeasurementPlanV2, versionId: string, createdAt: string, unknown = false, options: { answer?: (slot: Slot) => string; citedUrls?: (slot: Slot) => string[]; retrievalStatus?: (slot: Slot) => RetrievalStatus; trigger?: 'manual' | 'probe' } = {}): void {
   const id = crypto.randomUUID()
   const manifest = buildMeasurementPlanV2Manifest(plan)
   db.insert(runs).values({ id, projectId, kind: 'answer-visibility', status: 'completed', trigger: options.trigger ?? 'manual', measurementPlanVersionId: versionId, measurementManifest: manifest, createdAt, finishedAt: createdAt }).run()
   for (const slot of manifest.expectedSlots) {
     const citedUrls = options.citedUrls?.(slot) ?? ['https://northstar.example/locations/harbor/details']
-    db.insert(querySnapshots).values({ id: crypto.randomUUID(), runId: id, queryId: null, queryText: slot.queryText, provider: slot.provider, model: 'stable-requested-model', servedModel: 'served-model', citationState: 'cited', answerMentioned: true, answerText: unknown ? null : options.answer?.(slot) ?? 'Harbor Homes, Rival, and Unrelated live brand are recommended.', citedDomains: [...new Set(citedUrls.map(url => new URL(url).hostname))], citedUrls, captureStatus: unknown ? 'partial' : 'complete', measurementExecutionId: slot.executionId, location: slot.context?.label ?? null, requestedContext: slot.context, supportedContext: { status: 'applied', resolved: slot.context }, createdAt }).run()
+    db.insert(querySnapshots).values({ id: crypto.randomUUID(), runId: id, queryId: null, queryText: slot.queryText, provider: slot.provider, model: 'stable-requested-model', servedModel: 'served-model', citationState: citedUrls.length > 0 ? 'cited' : 'not-cited', retrievalStatus: options.retrievalStatus?.(slot) ?? null, answerMentioned: true, answerText: unknown ? null : options.answer?.(slot) ?? 'Harbor Homes, Rival, and Unrelated live brand are recommended.', citedDomains: [...new Set(citedUrls.map(url => new URL(url).hostname))], citedUrls, captureStatus: unknown ? 'partial' : 'complete', measurementExecutionId: slot.executionId, location: slot.context?.label ?? null, requestedContext: slot.context, supportedContext: { status: 'applied', resolved: slot.context }, createdAt }).run()
   }
 }
 async function compare(selection = '') {
@@ -92,6 +92,12 @@ describe('Advanced monthly comparison', () => {
     const property = await compare('&scope=property&scopeKey=bayside')
     expect(property.metrics.find(metric => metric.key === 'mention-rate-branded')?.from).toMatchObject({ numerator: 0, denominator: 2 })
     expect(property.metrics.find(metric => metric.key === 'mention-rate-non-brand')?.from).toMatchObject({ denominator: 0, point: null })
+    // No non-brand row in this scope: cited share of voice has no observations,
+    // and the frame, which records source capture, still says it left none out.
+    const citedShare = property.metrics.find(metric => metric.key === 'cited-share-of-voice')
+    for (const side of [citedShare?.from, citedShare?.to]) {
+      expect(side).toEqual({ availability: 'no-observations', point: null, ciLow: null, ciHigh: null, numerator: 0, denominator: 0, excludedUnknown: 0 })
+    }
   })
   it('intersects exact market edges, Property and provider before counting either signal', async () => {
     const plan = frozenPlan(); const id = seedVersion(plan)
@@ -122,7 +128,7 @@ describe('Advanced monthly comparison', () => {
     expect(dto.classComparison?.continuity.status).toBe('insufficient-data')
     expect(dto.metrics.find(metric => metric.key === 'mention-rate-non-brand')?.to.denominator).toBe(0)
   })
-  it('leaves answers with incomplete source capture out of every pooled citation figure', async () => {
+  it('leaves answers with incomplete source capture out of every citation figure', async () => {
     const plan = frozenPlan(); const id = seedVersion(plan)
     for (let day = 10; day < 15; day++) seedRun(plan, id, `2026-08-${day}T12:00:00.000Z`)
     for (let day = 10; day < 15; day++) seedRun(plan, id, `2026-09-${day}T12:00:00.000Z`, true)
@@ -133,9 +139,36 @@ describe('Advanced monthly comparison', () => {
     expect(cited.from).toMatchObject({ numerator: 20, denominator: 20, point: 1, excludedUnknown: 0 })
     expect(cited.to).toMatchObject({ numerator: 0, denominator: 0, point: null, availability: 'no-observations', excludedUnknown: 20 })
     expect(cited.verdict).toBe('insufficient-data')
+    // Cited share of voice reads Harbor's non-brand answers only: the two
+    // exec-nearby answers of each of the five sweeps.
     const share = dto.metrics.find(metric => metric.key === 'cited-share-of-voice')!
-    expect(share.to).toMatchObject({ numerator: 0, denominator: 0, excludedUnknown: 20 })
+    expect(share.queryClass).toBe('non-brand')
+    expect(share.to).toMatchObject({ numerator: 0, denominator: 0, excludedUnknown: 10 })
     expect(share.verdict).toBe('insufficient-data')
+  })
+  it('counts a class cited rate\'s no-search answers apart from its incomplete captures', async () => {
+    const plan = frozenPlan(); const id = seedVersion(plan)
+    // Gemini answers the non-brand query without searching the web, so with no
+    // sources; every other answer searched and cites the Harbor page.
+    const noSearch = (slot: Slot) => slot.queryText === 'homes near harbor' && slot.provider === 'gemini'
+    const options = {
+      retrievalStatus: (slot: Slot): RetrievalStatus => noSearch(slot) ? 'not-used' : 'used',
+      citedUrls: (slot: Slot) => noSearch(slot) ? [] : ['https://northstar.example/locations/harbor/details'],
+    }
+    seedRun(plan, id, before, false, options); seedRun(plan, id, after, false, options)
+    const dto = await compare('&scope=property&scopeKey=harbor')
+    const metricFor = (key: string) => dto.metrics.find(metric => metric.key === key)!
+    // The class rate leaves the no-search answer out as excludedNoRetrieval,
+    // as the pooled cited rate over the same Property does; neither calls it
+    // an unknown capture.
+    for (const side of ['from', 'to'] as const) {
+      expect(metricFor('cited-rate-non-brand')[side], side).toMatchObject({ numerator: 1, denominator: 1, excludedUnknown: 0, excludedNoRetrieval: 1 })
+      expect(metricFor('cited-rate')[side], side).toMatchObject({ numerator: 3, denominator: 3, excludedUnknown: 0, excludedNoRetrieval: 1 })
+      expect(metricFor('cited-rate-branded')[side], side).toMatchObject({ numerator: 2, denominator: 2, excludedUnknown: 0 })
+      expect(metricFor('cited-rate-branded')[side], side).not.toHaveProperty('excludedNoRetrieval')
+      // Brand recall needs no search: the class mention rate keeps that answer.
+      expect(metricFor('mention-rate-non-brand')[side], side).toMatchObject({ numerator: 2, denominator: 2 })
+    }
   })
   it('narrows the project frame by provider and location over schema-v1 history instead of reporting no sweeps', async () => {
     const plan = frozenPlan(); const id = seedVersion(plan)
@@ -233,11 +266,13 @@ describe('Advanced monthly comparison', () => {
       from: [{ domain: 'challenger.example', mentions: 2 }, { domain: 'other.example', mentions: 1 }],
       to: [{ domain: 'challenger.example', mentions: 2 }],
     })
-    // Cited share of voice pools the group's four answers. August: Harbor is
-    // cited in all 4, Challenger in the 2 OpenAI answers; September: 0 against 4.
+    // Cited share of voice reads the same two non-brand answers, not the
+    // group's four (pooled: 4 / 6, then 0 / 4). August: Harbor is cited in
+    // both, Challenger in the OpenAI answer; September: 0 against 2.
     expect(dto.metrics.find(metric => metric.key === 'cited-share-of-voice')).toMatchObject({
-      from: { numerator: 4, denominator: 6, excludedUnknown: 0 },
-      to: { numerator: 0, denominator: 4, excludedUnknown: 0 },
+      queryClass: 'non-brand',
+      from: { numerator: 2, denominator: 3, point: 0.6667, excludedUnknown: 0 },
+      to: { numerator: 0, denominator: 2, point: 0, excludedUnknown: 0 },
     })
   })
   it('leaves probe sweeps out of the frozen class frame', async () => {

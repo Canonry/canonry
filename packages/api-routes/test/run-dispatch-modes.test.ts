@@ -429,6 +429,20 @@ describe('planless runs never batch', () => {
 })
 
 describe('POST /runs (every project)', () => {
+  it.each(['/api/v1/runs', '/api/v1/projects/healthy/runs'])('never expands an empty provider selection at %s', async url => {
+    await seedPortfolio('simple', 'healthy')
+    for (const providers of [[], ['   '], ['openai', '  ']]) {
+      const refused = await inject('POST', url, { providers })
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json().error.code).toBe('VALIDATION_ERROR')
+    }
+    expect(created).toEqual([])
+    expect(db.select().from(runs).all()).toEqual([])
+    const accepted = await inject('POST', url, { providers: [' OpenAI ', 'claude'] })
+    expect(accepted.statusCode).toBe(url.endsWith('/healthy/runs') ? 201 : 207)
+    expect(created).toHaveLength(1)
+  })
+
   it.each([false, true])('reports held batch providers per project and preserves force=%s', async force => {
     await seedPortfolio('simple', 'healthy')
     const heldProjectId = await seedPortfolio('advanced', 'held')

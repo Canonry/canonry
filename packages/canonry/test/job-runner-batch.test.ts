@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ProviderBatchSubmitError, parseRunError, type ProviderAdapter, type ProviderBatchResultLine } from '@canonry/canonry-contracts'
 import { queueRunFill, queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
 import { claudeAdapter } from '@canonry/canonry-provider-claude'
-import { providerBatches, runFills, runs, sentimentCompletionReceipts, type DatabaseClient } from '@canonry/canonry-db'
+import { projects, providerBatches, runFills, runs, sentimentCompletionReceipts, type DatabaseClient } from '@canonry/canonry-db'
 import { JobRunner } from '../src/job-runner.js'
 import { addLogListener } from '../src/logger.js'
 import { ProviderBatchPoller } from '../src/provider-batch-poller.js'
@@ -357,6 +357,25 @@ describe('batch lines that produce no answer', () => {
     expect(events('run.completed').map(([, props]) => (props as { status: string }).status)).toEqual(['partial'])
   })
 
+  it('scores Advanced batch results after a restart with the prefixes in effect at dispatch', async () => {
+    const { db, projectId } = seedPlannedProject({ count: 2, providers: ['claude'] })
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Canonry/canonry'] }).run()
+    const runId = queueBatchRun(db, projectId)
+    const transport = new FakeBatchTransport()
+    const options = { transport, claude: { ...claudeAdapter, batch: transport.capability } }
+    await harness(db, options).runner.executeRun(runId, projectId)
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Canonry/agent-readiness'] }).run()
+    const first = requestRows(db, batchRows(db, runId)[0]!.id)[0]!.id
+    transport.end(transport.only().id, request => ({
+      customId: request.customId, type: 'succeeded',
+      body: claudeMessage('This repository documents installation.', {
+        url: 'https://github.com/Canonry/' + (request.customId === first ? 'canonry' : 'agent-readiness'),
+      }),
+    }))
+    await harness(db, options).poller.tick()
+    expect(snapshotRows(db, runId).map(row => row.citationState)).toEqual(['cited', 'not-cited'])
+  })
+
   it('reads Claude batch lines with the real Claude parser: a failed web search leaves its slot missing', async () => {
     const { db, projectId } = seedPlannedProject({ count: 2 })
     const runId = queueBatchRun(db, projectId)
@@ -411,8 +430,8 @@ describe('batch lines that produce no answer', () => {
 })
 
 /** A Claude Messages API answer as a batch line carries it. */
-function claudeMessage(text: string, options: { searchError?: string } = {}): Record<string, unknown> {
-  const url = 'https://example.com/property-001/widgets'
+function claudeMessage(text: string, options: { searchError?: string; url?: string } = {}): Record<string, unknown> {
+  const url = options.url ?? 'https://example.com/property-001/widgets'
   return {
     id: 'msg_01',
     type: 'message',

@@ -321,6 +321,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     dto: runDtoSchema,
     internal: {
       providerDispatchModes: 'Exposed as `dispatchModes` on the run DTO ({} when null).',
+      citationOwnership: 'Internal dispatch inputs for scoring delayed answers. The DTO exposes the resulting citation state.',
       pendingProviderErrors: 'Sync-provider errors held while finalization waits on a provider batch; folded into `error` at finalize.',
       providerFailures: 'Exposed as `providerFailures` on the run detail while the run is queued or running; a finished run reports them in `error`.',
       plannedAnswers: 'Exposed as `plannedAnswers` on the run detail once a sweep records it, and as `progress.answersPlanned` on the setup read.',
@@ -366,13 +367,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: querySnapshotDtoSchema,
     internal: {
+      rescoredOwnership: 'Preserves the attribution behind a backfilled citation. The DTO carries the resulting state.',
       queryText: 'Renamed to `query` on the DTO (self-describing when queries row is deleted).',
       measurementExecutionId: 'Plan-run attribution; read through the measurement report, not the snapshot DTO.',
       screenshotPath: 'Debug-only artifact path; not surfaced on the snapshot DTO.',
       rawResponse: 'Raw provider payload; exposed via a separate endpoint, not the snapshot DTO.',
       providerBatchId: 'Links the answer to its provider_batches row; the run detail lists the batches.',
       answerEvidence: 'Serialized as the public `evidence` field, only for answers that recorded evidence.',
-      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`.',
+      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`, and listed as stored on each results export record.',
     },
   },
   schedules: {
@@ -989,6 +991,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'dto',
     dto: discoveryProbeDtoSchema,
     internal: {
+      competitorCandidates: 'Promotion evidence after owned pages are removed. The probe DTO retains the original cited domains.',
       rawResponse: 'Raw provider payload; internal debugging artifact.',
     },
   },
@@ -1304,6 +1307,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
   trafficEventReceipts: {
     kind: 'internal-only',
     reason: 'Transport-neutral transactional idempotency claims; never returned to an API caller.',
+  },
+  trafficLogImportHours: {
+    kind: 'internal-only',
+    reason: 'Fingerprints of imported access-log lines, claimed in the rollup transaction for idempotent imports; only their counts reach a caller, as linesImported and linesDuplicate.',
   },
   rawEventSamples: {
     kind: 'dto', dto: trafficSampleDtoSchema,

@@ -21,6 +21,13 @@ measures a different population. Report every step separately; never pool them.
 | Came back | Later visits linked by the configured journey identifier | AI visitor journeys (server logs) | `cnry journeys summary\|list\|show <p>` (`canonry_journeys_summary`, `canonry_journeys_list`, `canonry_journey_get`) |
 | Converted | Lead, booking or purchase | GA4 key events plus `measurement.leadEventNames` | `cnry ga measurement-analysis <p> --window 90d --host-scope all` (`canonry_ga_measurement_analysis`) |
 
+For the first three steps per page, beside the sweep answers that cite each
+page, read `cnry traffic pages <p> --since <date> --format json`
+(`canonry_traffic_pages`). It is one call over one window, and each step keeps
+its own column: AI crawler hits (search engines and redirect hops apart), AI
+user fetches, AI referral arrivals, and cited answers split non-brand, branded
+and unclassified.
+
 Server-side hits are requests and GA4 counts sessions, and each instrument
 misses some visits the other sees, so the two never match exactly. Compare
 their trend, not their totals. Server-side arrivals stored before Canonry

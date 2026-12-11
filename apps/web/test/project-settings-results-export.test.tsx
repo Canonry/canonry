@@ -26,6 +26,7 @@ test('offers explicit CSV and JSON tracking-results downloads in Project Setting
     <ProjectSettingsSection
       project={{
         name: 'acme',
+        configRevision: 1,
         displayName: 'Acme',
         canonicalDomain: 'acme.example',
         ownedDomains: [],

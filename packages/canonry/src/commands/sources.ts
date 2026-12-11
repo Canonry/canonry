@@ -8,12 +8,13 @@ function getClient() {
 }
 
 export const SOURCES_USAGE =
-  'canonry sources <project> [--rank] [--limit N] [--by-provider] [--window 7d|30d|90d|all] [--last-sweeps N] [--query-class all|branded|non-brand] [--run-id <id>] [--include-by-query true|false] [--format json|jsonl]'
+  'canonry sources <project> [--rank] [--limit N] [--offset N] [--by-provider] [--window 7d|30d|90d|all] [--last-sweeps N] [--query-class all|branded|non-brand] [--run-id <id>] [--include-by-query true|false] [--format json|jsonl]'
 
 export interface SourcesOptions {
   rank?: boolean
   byProvider?: boolean
   limit?: number
+  offset?: number
   window?: string
   /** One answer-visibility run instead of every run in the window. */
   runId?: string
@@ -39,14 +40,14 @@ export function parseSourcesQueryClass(value: string | undefined): QueryClassFil
 }
 
 /** `--include-by-query true|false`. Undefined when the flag is absent, so the server default stands. */
-export function parseSourcesIncludeByQuery(value: string | undefined): boolean | undefined {
+export function parseSourcesIncludeByQuery(value: string | undefined, usage = SOURCES_USAGE, command = 'sources'): boolean | undefined {
   if (value === undefined) return undefined
   if (value === 'true') return true
   if (value === 'false') return false
   const message = '--include-by-query must be true or false'
-  throw usageError(`Error: ${message}\nUsage: ${SOURCES_USAGE}`, {
+  throw usageError(`Error: ${message}\nUsage: ${usage}`, {
     message,
-    details: { command: 'sources', usage: SOURCES_USAGE, option: 'include-by-query', value },
+    details: { command, usage, option: 'include-by-query', value },
   })
 }
 
@@ -82,6 +83,7 @@ export async function showSources(project: string, options: SourcesOptions): Pro
   const data = await client.getAnalyticsSources(project, {
     window: options.window,
     limit: options.limit,
+    offset: options.offset,
     ...(options.runId === undefined ? {} : { runId: options.runId }),
     ...(options.lastSweeps === undefined ? {} : { lastSweeps: options.lastSweeps }),
     ...(options.queryClass === undefined ? {} : { queryClass: options.queryClass }),
@@ -121,9 +123,11 @@ function printSourceRankings(data: SourceBreakdownDto, options: SourcesOptions):
   printCategoryMix(data.ranked)
 
   if (options.rank) {
-    console.log('\n  Top sources:')
+    console.log(data.offset ? `\n  Sources after row ${data.offset}:` : '\n  Top sources:')
     printRankedEntries(data.ranked)
   }
+
+  if (data.nextOffset != null) console.log(`  Next page: --offset ${data.nextOffset}`)
 
   if (options.byProvider) {
     console.log('\n  By provider:')
@@ -189,9 +193,12 @@ function printCategoryMix(list: RankedSourceList, indent = ''): void {
 
 function printRankedEntries(list: RankedSourceList, indent = ''): void {
   for (const e of list.entries) {
-    console.log(`${indent}    ${e.domain.padEnd(32)} ${String(e.count).padStart(4)}  ${formatPercent(e.percentage).padStart(6)}  ${e.surfaceClass}`)
+    const owned = e.ownedUrlAnswers
+      ? ` · ${e.ownedUrlAnswers} ${e.ownedUrlAnswers === 1 ? 'answer cites' : 'answers cite'} your pages`
+      : ''
+    console.log(`${indent}    ${e.domain.padEnd(32)} ${String(e.count).padStart(4)}  ${formatPercent(e.percentage).padStart(6)}  ${e.surfaceClass}${owned}`)
   }
   if (list.truncatedDomainCount > 0) {
-    console.log(`${indent}    … +${list.truncatedDomainCount} more domains (${list.truncatedCitedSlots} cited slots)`)
+    console.log(`${indent}    … +${list.truncatedDomainCount} domains outside this page (${list.truncatedCitedSlots} cited slots)`)
   }
 }

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { getApiV1ProjectsQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
-import { projectDtoSchema, projectOverviewDtoSchema, whatChangedProjectItems, type ProjectDto, type ProjectOverviewWhatChangedDto } from '@canonry/canonry-contracts'
+import { projectDtoSchema, projectOverviewSummaryDtoSchema, whatChangedProjectItems, type ProjectDto, type ProjectOverviewWhatChangedDto } from '@canonry/canonry-contracts'
 
 import { heyClient } from '../src/api.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
@@ -65,24 +65,29 @@ async function renderUnavailableOverview() {
 const ACME = projectDtoSchema.parse({ id: 'proj_acme', name: 'acme', displayName: 'Acme Coatings', canonicalDomain: 'acme.example', country: 'US', language: 'en' })
 const BETA = projectDtoSchema.parse({ id: 'proj_beta', name: 'beta', displayName: 'Beta Roofing', canonicalDomain: 'beta.example', country: 'US', language: 'en' })
 
-/** A project overview, valid against the server's own schema, carrying the given `whatChanged`. */
+/** A compact response, valid against the server's schema, with separate class populations. */
 function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChangedDto) {
-  const score = { label: 'Not measured', value: 'No data', delta: '', tone: 'neutral', description: '', trend: [] }
-  const mentionShareBase = { projectMentionSnapshots: 0, competitorMentionSnapshots: 0, combinedMentionSnapshots: 0, perCompetitor: [], ranking: [], snapshotsWithAnswerText: 0, snapshotsTotal: 0, score: null }
-  const movement = { gained: 0, lost: 0, tone: 'neutral', hasPreviousRun: false }
-  return projectOverviewDtoSchema.parse({
-    project, latestRun: { totalRuns: 0, run: null }, health: null, topInsights: [],
-    queryCounts: { totalQueries: 0, citedQueries: 0, notCitedQueries: 0, citedRate: 0, citationNotMeasuredQueries: 0, mentionedQueries: 0, notMentionedQueries: 0, mentionRate: 0 },
-    providers: [], transitions: { since: null, gained: 0, lost: 0, emerging: 0 },
-    scores: {
-      mention: score, visibility: score,
-      mentionShare: { ...score, scope: 'non-brand', breakdown: mentionShareBase, branded: mentionShareBase },
-      gapQueries: score, mentionGaps: score, indexCoverage: score, competitorPressure: score, runStatus: score,
+  return projectOverviewSummaryDtoSchema.parse({
+    project, whatChanged,
+    queryClassScope: { queryClass: 'all', figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'], note: 'All queries' },
+    mentionCoverage: {
+      selection: {
+        mode: 'simple', queryClass: 'all', scope: { id: 'project', label: 'Project', kind: 'project', targetCount: 1 },
+        provider: null, model: null, location: { kind: 'all' }, time: { from: null, to: null }, revision: null,
+        run: { id: 'run_latest', explicit: false }, provenance: { kind: 'frozen-simple', definitionRevision: null },
+        measurement: { state: 'measured', activeRevision: null, measuredRevision: null, awaitingSweep: false, pendingAssignmentCount: 0, completedAt: '2026-09-08T00:00:00.000Z' },
+        availability: { state: 'available' },
+      },
+      populations: [
+        { queryClass: 'non-brand', queryCount: 2, answerCount: 4, mentionCoverage: { numerator: 1, denominator: 4, rate: 0.25 }, citationCoverage: { numerator: 2, denominator: 4, rate: 0.5 } },
+        { queryClass: 'branded', queryCount: 1, answerCount: 2, mentionCoverage: { numerator: 2, denominator: 2, rate: 1 }, citationCoverage: { numerator: 1, denominator: 2, rate: 0.5 } },
+      ],
     },
-    movementSummary: movement, citationMovement: movement, mentionMovement: movement,
-    movementComparison: { hasPreviousRun: false, comparable: false, querySetChanged: false, previousRunAt: null, currentQueryCount: 0, previousQueryCount: 0, comparableQueryCount: 0, addedQueryCount: 0, removedQueryCount: 0, addedQueries: [], removedQueries: [] },
-    competitors: [], providerScores: [], attentionItems: [], whatChanged, runHistory: [],
-    suggestedQueries: { rows: [], totalCandidates: 0, skippedAlreadyTracked: 0 }, dateRangeLabel: 'All time', contextLabel: 'US / EN',
+    queryCounts: { totalQueries: 3, citedQueries: 2, citationNotMeasuredQueries: 0 },
+    visibilitySummary: { label: 'Citation Coverage', value: '50.0%', tone: 'positive' },
+    competitorPressure: { label: 'Competitor Pressure', value: 'Low', delta: '', tone: 'neutral', description: '', trend: [] },
+    competitorCount: project.id === ACME.id ? 1 : 0,
+    providerCoverage: '2 of 4 engines',
   })
 }
 
@@ -109,28 +114,32 @@ function whatChanged(project: ProjectDto, counts: { mentions?: number; citations
  */
 async function renderOverviewOf(read: {
   projects?: ProjectDto[]
+  holdProject?: string
+  responseProject?: (project: ProjectDto) => ProjectDto
   runs: () => unknown[]
   whatChanged: (project: ProjectDto) => ProjectOverviewWhatChangedDto | null
 }) {
   const projects = read.projects ?? [ACME]
   let overviewReads = 0
-  let holding = false
+  let holding = Boolean(read.holdProject)
+  let heldProject = read.holdProject
   const held: Array<() => void> = []
   const restore = mockFetch((url) => {
     const path = pathOf(url).split('?')[0]
     if (path === '/api/v1/projects') return jsonResponse(projects)
     if (path === '/api/v1/runs') return jsonResponse(read.runs())
     if (path === '/api/v1/runs/attention') return jsonResponse(NO_ACTIVITY)
-    const project = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/overview`)
+    const project = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/overview-summary`)
     if (project) {
       overviewReads += 1
       const respond = () => {
         const changes = read.whatChanged(project)
         return changes === null
           ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Overview unavailable' } }, 500)
-          : jsonResponse(overviewWith(project, changes))
+          : jsonResponse(overviewWith(read.responseProject?.(project) ?? project, changes))
       }
-      return holding ? new Promise<Response>(resolve => { held.push(() => resolve(respond())) }) : respond()
+      return holding && (!heldProject || heldProject === project.id)
+        ? new Promise<Response>(resolve => { held.push(() => resolve(respond())) }) : respond()
     }
     if (path === '/api/v1/settings') return jsonResponse({ providers: [] })
     return jsonResponse({})
@@ -162,7 +171,7 @@ async function renderOverviewOf(read: {
     whatChangedRows,
     refetchRuns,
     overviewReads: () => overviewReads,
-    holdOverviewReads: () => { holding = true },
+    holdOverviewReads: () => { holding = true; heldProject = undefined },
     heldOverviewReads: () => held.length,
     releaseOverviewReads: () => { holding = false; held.splice(0).forEach(release => release()) },
   }
@@ -177,6 +186,11 @@ test('What changed lists the rows each project\'s overview reports, in order', a
     { title: 'Acme Coatings lost mentions', detail: '2 queries lost a mention in the latest check.', href: '/projects/acme' },
     { title: 'Acme Coatings lost citations', detail: '1 query lost a citation in the latest check.', href: '/projects/acme' },
   ]))
+  expect(screen.getByText('1 of 4 answers · 2 of 4 engines')).toBeTruthy()
+  const projectLink = screen.getByRole('link', { name: 'Acme Coatings', exact: true })
+  expect(projectLink.getAttribute('aria-description')).toBe('Citation Coverage · 50.0%')
+  expect(projectLink.querySelector('.sidebar-dot-positive')).toBeTruthy()
+  expect(screen.getByText('Low')).toBeTruthy()
 })
 
 // Runs in progress come from the polled run list, so queuing or starting a
@@ -212,21 +226,47 @@ test('runs in progress come from the run list, and only a finished sweep reads t
     { title: 'Acme Coatings lost mentions', detail: '1 query lost a mention in the latest check.', href: '/projects/acme' },
   ]))
   expect(overviewReads()).toBe(readsBefore + 1)
+
+  // A lower-sorted location finishes in the same logical sweep. The first
+  // completed id is unchanged, but the combined evidence is now different.
+  runs.push({ ...sweep, id: 'run_a', location: 'West', status: 'completed', finishedAt: '2026-09-09T00:06:00.000Z' })
+  finished = false
+  await refetchRuns()
+  await waitFor(() => expect(whatChangedRows().map(row => row.title)).toEqual(['All projects stable']))
+  expect(overviewReads()).toBe(readsBefore + 2)
 })
 
 // A project whose overview failed has unknown changes, so the portfolio is
 // never called clear: the project is named instead.
-test('What changed names a project whose overview could not be read, after the projects that held steady', async () => {
+test.each(['failed', 'wrong-project'])('What changed names a project with a %s summary, after the projects that held steady', async failure => {
   const { whatChangedRows } = await renderOverviewOf({
     projects: [ACME, BETA],
     runs: () => [],
-    whatChanged: project => project.id === ACME.id ? null : whatChanged(project),
+    whatChanged: project => project.id === ACME.id && failure === 'failed' ? null : whatChanged(project),
+    responseProject: project => project.id === ACME.id && failure === 'wrong-project' ? BETA : project,
   })
 
   await waitFor(() => expect(whatChangedRows()).toEqual([
     { title: '1 project unchanged', detail: 'Beta Roofing. No mentions or citations changed since the previous check.', href: null },
     { title: '1 project couldn\'t be loaded', detail: 'Acme Coatings. Its changes are unknown.', href: null },
   ]))
+  expect(screen.getByText('No competitors set')).toBeTruthy()
+})
+
+test('an initial pending summary cannot turn missing evidence into unmeasured metrics or an all-clear', async () => {
+  const { heldOverviewReads, releaseOverviewReads, whatChangedRows } = await renderOverviewOf({
+    projects: [ACME, BETA], holdProject: BETA.id, runs: () => [],
+    whatChanged: project => project.id === BETA.id ? null : whatChanged(project),
+  })
+  await waitFor(() => expect(heldOverviewReads()).toBe(1))
+  // A slow sibling cannot hide the completed project's actual coverage.
+  expect(await screen.findByText('1 of 4 answers · 2 of 4 engines')).toBeTruthy()
+  expect(screen.queryByText('Not measured')).toBeNull()
+  expect(screen.queryByText('All projects stable')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull()
+  await act(async () => { releaseOverviewReads() })
+  await waitFor(() => expect(whatChangedRows().map(row => row.title)).toEqual(['1 project unchanged', "1 project couldn't be loaded"]))
+  expect(screen.getByText('Beta Roofing. Its changes are unknown.')).toBeTruthy()
 })
 
 // The failure keeps the destination's one name, the sidebar link's.

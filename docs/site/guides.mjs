@@ -8,12 +8,19 @@ export const sections = {
     ['/agents', 'For AI agents', 'docs/site/agents.md'],
     ['/recipes', 'Recipes', 'docs/site/recipes.md'],
   ],
+  'Guides': [
+    ['/guides/ai-visibility-json', 'AI mentions & citations as JSON'],
+    ['/guides/multi-location', 'AI answers by city'],
+    ['/guides/competitor-citation-gaps', 'Competitor gaps in AI answers'],
+    ['/guides/crawlers-citations-referrals', 'AI crawlers, citations & referrals'],
+  ],
   'Reference': [
     ['/cli', 'CLI reference'], ['/api', 'REST API'], ['/tools', 'MCP tools'],
     ['/handbook', 'CLI handbook', 'skills/canonry/references/canonry-cli.md'],
   ],
   'AI visibility': [
     ['/query-visibility', 'Queries & visibility'], ['/competitor-landscape', 'Competitors'],
+    ['/owned-url-prefixes', 'Owned URL prefixes'],
     ['/sentiment', 'Sentiment'], ['/portfolios', 'Markets & portfolios', 'skills/aero/references/portfolio-analysis.md'],
     ['/discovery', 'Query discovery', 'skills/aero/references/aeo-discovery.md'],
     ['/analysis', 'Analyze answers', 'skills/canonry/references/aeo-analysis.md'],

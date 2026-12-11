@@ -124,3 +124,52 @@ test('optional edge route selects the Markdown sibling and keeps non-doc request
   assert.equal((await get('/missing')).status, 404)
   assert.ok(upstream.mock.calls.every(call => new URL(call.arguments[0].url).origin === origin))
 })
+
+test('architecture diagrams retain copyable source alongside render targets and Markdown', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { JSDOM } = await import('jsdom')
+  const document = new JSDOM(readFileSync(new URL('./dist/architecture/index.html', import.meta.url), 'utf8')).window.document
+  const markdown = readFileSync(new URL('./dist/architecture.md', import.meta.url), 'utf8')
+  const sources = [...markdown.matchAll(/```mermaid\n([\s\S]*?)```/g)].map(match => match[1])
+  assert.ok(sources.length > 0)
+  const diagrams = [...document.querySelectorAll('figure.diagram')]
+  assert.equal(diagrams.length, sources.length)
+  for (const [i, diagram] of diagrams.entries()) {
+    assert.ok(diagram.querySelector('.diagram-view'))
+    assert.equal(diagram.querySelector('code').textContent, sources[i])
+    assert.ok(diagram.querySelector('details[open] [data-copy]'))
+  }
+})
+
+
+test('authored guide dates agree across visible HTML, JSON-LD and the sitemap', async t => {
+  const app = docsServer().listen(0, '127.0.0.1')
+  t.after(() => app.close())
+  await once(app, 'listening')
+  const get = async (path, accept) => {
+    const response = await fetch('http://127.0.0.1:' + app.address().port + path, { headers: { accept } })
+    assert.equal(response.status, 200)
+    return response.text()
+  }
+  const [guide, api, sitemap] = await Promise.all([
+    get('/mcp/', 'text/html'), get('/api/', 'text/html'), get('/sitemap.xml', 'application/xml'),
+  ])
+  const jsonLd = html => JSON.parse(html.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1])
+  const mcpUrl = 'https://docs.canonry.ai/mcp/'
+  const apiUrl = 'https://docs.canonry.ai/api/'
+  const written = jsonLd(guide)
+  const generated = jsonLd(api)
+  assert.equal(written['@type'], 'TechArticle')
+  assert.equal(written.url, mcpUrl)
+  assert.equal(generated.url, apiUrl)
+  assert.equal(generated.dateModified, undefined)
+  assert.ok(sitemap.includes('<url><loc>' + apiUrl + '</loc></url>'))
+  if (written.dateModified) {
+    assert.match(written.dateModified, /^\d{4}-\d{2}-\d{2}$/)
+    assert.ok(guide.includes('<time datetime="' + written.dateModified + '">' + written.dateModified + '</time>'))
+    assert.ok(sitemap.includes('<url><loc>' + mcpUrl + '</loc><lastmod>' + written.dateModified + '</lastmod></url>'))
+  } else {
+    assert.ok(!process.env.GITHUB_ACTIONS, 'CI checkout should have guide history')
+    assert.ok(sitemap.includes('<url><loc>' + mcpUrl + '</loc></url>'))
+  }
+})

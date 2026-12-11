@@ -247,3 +247,33 @@ export function classifyAiReferral(event: NormalizedTrafficRequest): ClassifiedA
 
   return null
 }
+
+/**
+ * The traffic figures one operator's stored rows can fill, as this classifier
+ * routes its rules: a user-agent rule to user fetches, any other bot rule to
+ * the crawler rows (a `searchEngine` rule apart from AI crawling there) and a
+ * referrer rule to referrals. A read narrowed to one operator reports a figure
+ * none of its rules fill as not measured, never 0. `browserAgent` is true when
+ * it runs a hosted browser agent, whose user fetches older rules counted
+ * differently. The operator matches in any ASCII case.
+ */
+export interface OperatorTrafficKinds {
+  aiCrawler: boolean
+  searchEngineCrawler: boolean
+  aiUserFetch: boolean
+  aiReferral: boolean
+  browserAgent: boolean
+}
+
+export function operatorTrafficKinds(operator: string): OperatorTrafficKinds {
+  const key = operator.toLowerCase()
+  const bots = DEFAULT_AI_CRAWLER_RULES.filter((rule) => rule.operator.toLowerCase() === key)
+  const crawlers = bots.filter((rule) => rule.purpose !== USER_FETCH_PURPOSE)
+  return {
+    aiCrawler: crawlers.some((rule) => rule.searchEngine !== true),
+    searchEngineCrawler: crawlers.some((rule) => rule.searchEngine === true),
+    aiUserFetch: bots.some((rule) => rule.purpose === USER_FETCH_PURPOSE),
+    aiReferral: DEFAULT_AI_REFERRER_RULES.some((rule) => rule.operator.toLowerCase() === key),
+    browserAgent: bots.some((rule) => rule.browser === true),
+  }
+}

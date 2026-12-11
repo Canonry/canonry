@@ -136,6 +136,25 @@ describe('buildCompetitorSuggestions', () => {
     expect(result.unresolvedNames).toEqual([])
   })
 
+  it('keeps owned repositories in the source total without recommending their host as a competitor', async () => {
+    const repo = 'https://github.com/Subject/tools'
+    const result = await buildCompetitorSuggestions({
+      project: { ...project, ownedUrlPrefixes: ['github.com/Subject/tools'] },
+      minAnswers: 1, classifications: new Map(), tracked: [], claimedCompetitorAdds: new Set(),
+      answers: [
+        { ...answer('a1', 'run-1', `GitHub hosts [Subject](${repo}).`, ['github.com']), citedUrls: [repo] },
+        { ...answer('a2', 'run-1', `Compare [Subject](${repo}/tree/main) with the fork.`, ['github.com']), citedUrls: [repo, repo + '-fork'] },
+        { ...answer('a3', 'run-1', `GitHub hosts [Blue Harbor](${repo}-fork).`, ['github.com']), citedUrls: [repo + '-fork'] },
+      ],
+    })
+    expect(result.sourceResults).toBe(3)
+    expect(result.candidates).toMatchObject([{
+      domain: 'github.com', namingAnswers: 2, citingAnswers: 2, pairedAnswers: 1,
+      names: [{ name: 'GitHub', answerCount: 2, pairedAnswers: 1 }, { name: 'Blue Harbor', answerCount: 1, pairedAnswers: 1 }],
+    }])
+    expect(result.unresolvedNames).toEqual([])
+  })
+
   it('does not treat a citation alone as a competitor and reports unresolved names', async () => {
     const result = await buildCompetitorSuggestions({
       project,

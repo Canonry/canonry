@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { gbpLocalPostsRoutes } from './gbp-local-posts.js'
 import { eq, and, desc, sql, inArray } from 'drizzle-orm'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
   validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
@@ -20,7 +20,7 @@ import {
   isNegativeReviewRating,
   resolveNegativeReviewMaxStars,
   gscSubmitSitemapsRequestDtoSchema,
-  gscPerformanceOrderBySchema,
+  gscPerformanceOrderBySchema, reportMonthSchema,
   GSC_AI_START_DATE, GSC_DASHBOARD_MAX_DAYS, GscReportScopes, GscReportTypes, GscReportDimensions,
   gscReportTextParamsSchema, gscReportValidationError, isGscPlatformProperty, type GscReportDto,
   formatIsoDateInTimeZone,
@@ -591,6 +591,50 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     throw validationError('Google auth storage is not configured for this deployment')
   }
 
+  // A sitemap is a domain-wide setting. A project key may edit only its own
+  // unshared connection, including when a sibling appears during discovery.
+  function requireSitemapAuthority(
+    request: FastifyRequest, project: { id: string; canonicalDomain: string }, connection?: GoogleConnectionRecord,
+  ) {
+    if ((connection?.createdByProjectId && connection.createdByProjectId !== project.id)
+      || projectsSharingGoogleConnection(app.db, project.canonicalDomain).some(row => row.id !== project.id)) {
+      requireInstanceAdministrator(request)
+    }
+  }
+
+  // The grant is keyed by exact domain. Only the owner can remove it, and
+  // affecting another project also requires instance-wide authority.
+  function disconnectProjects(
+    request: FastifyRequest, project: { id: string; canonicalDomain: string }, connection: GoogleConnectionRecord, confirmShared?: string,
+  ) {
+    if (connection.createdByProjectId && connection.createdByProjectId !== project.id) {
+      throw validationError(
+        `This Google ${connection.connectionType.toUpperCase()} connection is owned by a different project. Disconnect from the owning project instead.`,
+      )
+    }
+    const sharing = projectsSharingGoogleConnection(app.db, project.canonicalDomain)
+    if (sharing.length > 1) requireInstanceAdministrator(request)
+    if (connection.connectionType === 'gbp' && sharing.length > 1) {
+      // Bind approval to the exact projects shown and the grant. Recheck it
+      // synchronously on both DELETE routes before changing either store.
+      sharing.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      const affectedProjects = sharing.map(row => row.name)
+      const expected = crypto.createHash('sha256').update(JSON.stringify([
+        project.id, project.canonicalDomain, connection.grantId, connection.createdAt, connection.createdByProjectId, sharing,
+      ])).digest('hex')
+      if (confirmShared !== expected) {
+        const remediation = `After approval, retry with confirmShared=${expected} (CLI --confirm-shared ${expected}).`
+        throw validationError(
+          `Disconnecting Google Business Profile permanently clears locations, reviews and metrics for all these projects: ${affectedProjects.join(', ')}. ${remediation}`,
+          { reason: 'gbp-shared-disconnect-unconfirmed', affectedProjects, confirmShared: expected, remediation },
+        )
+      }
+    } else if (confirmShared !== undefined) {
+      throw validationError('This confirmation does not match a shared Business Profile connection. Check the connection before retrying.')
+    }
+    return sharing
+  }
+
   // A write to a domain's OAuth `ga4` connection can move every project on
   // that domain to another GA4 property, or to none. Read where each stands
   // first, so `clearGaDataOnPropertyChange` can clear the ones that moved.
@@ -636,8 +680,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     if (telemetryRead(() => opts.googleConnectionStore?.getConnection(project.canonicalDomain, type), undefined)) attempt.update({ action: 'reauth' })
     const adminGrant = isInstanceAdministrator(request)
-    if (type !== 'gbp' && !adminGrant) {
-      if (propertyId !== undefined) throw forbidden('Selecting a Google property requires an instance administrator.')
+    if (!adminGrant) {
+      if (type !== 'gbp' && propertyId !== undefined) throw forbidden('Selecting a Google property requires an instance administrator.')
       if (projectsSharingGoogleConnection(app.db, project.canonicalDomain).some(other => other.id !== project.id)) {
         throw forbidden('Authorizing a shared Google connection requires an instance administrator.')
       }
@@ -670,7 +714,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       {
         projectId: project.id,
         projectName: project.name,
-        ...(adminGrant && type !== 'gbp' ? { instanceAdministrator: true } : {}),
+        ...(adminGrant ? { instanceAdministrator: true } : {}),
         domain: project.canonicalDomain,
         type,
         propertyId,
@@ -836,17 +880,15 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
             `before re-connecting from "${escapeHtml(projectName ?? '')}".`,
         )
     }
-    if (type === 'gsc' || type === 'ga4') {
-      // Check after the remote token exchange. The project may have moved or another project may now share its connection.
-      const sharing = projectsSharingGoogleConnection(app.db, domain)
-      if (!sharing.some(other => other.id === projectId)) {
-        attempt.failed(undefined, 'OAUTH_STATE_INVALID')
-        return reply.status(400).send('The project or its domain changed. Restart Google authorization.')
-      }
-      if (stateData.instanceAdministrator !== true && (propertyId !== undefined || sharing.length > 1)) {
-        attempt.failed(undefined, 'AUTH_DENIED')
-        return reply.status(403).send('Selecting a property or authorizing a shared connection requires an instance administrator. Restart Google authorization.')
-      }
+    // Check after the remote token exchange. The project may have moved or another project may now share its connection.
+    const sharing = projectsSharingGoogleConnection(app.db, domain)
+    if (!sharing.some(other => other.id === projectId)) {
+      attempt.failed(undefined, 'OAUTH_STATE_INVALID')
+      return reply.status(400).send('The project or its domain changed. Restart Google authorization.')
+    }
+    if (stateData.instanceAdministrator !== true && ((type !== 'gbp' && propertyId !== undefined) || sharing.length > 1)) {
+      attempt.failed(undefined, 'AUTH_DENIED')
+      return reply.status(403).send('Selecting a property or authorizing a shared connection requires an instance administrator. Restart Google authorization.')
     }
 
     const ga4Before = ga4PropertiesBefore(type, domain)
@@ -898,7 +940,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   })
 
   // DELETE /projects/:name/google/connections/:type
-  app.delete<{ Params: { name: string; type: string } }>('/projects/:name/google/connections/:type', connectionRoute(app, (request) => {
+  app.delete<{ Params: { name: string; type: string }; Querystring: { confirmShared?: string } }>('/projects/:name/google/connections/:type', connectionRoute(app, (request) => {
     const integration = googleIntegration(request.params.type)
     return integration ? { integration, action: 'disconnect' } : undefined
   }, async (request, reply, attempt) => {
@@ -916,22 +958,19 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       attempt.failed(undefined, 'NOT_CONNECTED')
       throw notFound('Google connection', type)
     }
-    if (existing.createdByProjectId && existing.createdByProjectId !== project.id) {
-      throw validationError(
-        `This Google ${type.toUpperCase()} connection is owned by a different project. Disconnect from the owning project instead.`,
-      )
-    }
-
+    const sharing = disconnectProjects(request, project, existing, request.query.confirmShared)
     const ga4Before = ga4PropertiesBefore(type, project.canonicalDomain)
-    if ((type === 'gsc' || type === 'ga4') && projectsSharingGoogleConnection(app.db, project.canonicalDomain).length > 1) {
-      requireInstanceAdministrator(request)
-    }
     changeConnection(type, project.canonicalDomain, existing.propertyId, null, (tx) => {
-      if (!store.deleteConnection(project.canonicalDomain, type)) {
+      // Business Profile grants live in config, outside this transaction.
+      // Drop the grant only after the shared evidence clear commits.
+      if (type !== 'gbp' && !store.deleteConnection(project.canonicalDomain, type)) {
         attempt.failed(undefined, 'NOT_CONNECTED')
         throw notFound('Google connection', type)
       }
       clearGaDataOnPropertyChange(tx, opts, ga4Before)
+      if (type === 'gbp') {
+        for (const affected of sharing) clearGbpProjectData(tx, affected.id)
+      }
       writeAuditLog(tx, {
         projectId: project.id,
         actor: 'api',
@@ -940,6 +979,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         entityId: type,
       })
     })
+    if (type === 'gbp' && !store.deleteConnection(project.canonicalDomain, type)) attempt.cancelled('NOT_CONNECTED')
 
     return reply.status(204).send()
   }))
@@ -1081,7 +1121,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const latestDataDate = readLatestGscDataDate(app.db, project.id)
     const resolvedWindow = daysParam === null
       ? resolveGscWindowRange(parseWindow(request.query.window), latestDataDate, gscToday())
-      : resolveGscWindowDays(daysParam, latestDataDate, gscToday())
+      : resolveGscWindowDays(daysParam, endDate ?? latestDataDate, gscToday())
     const cutoffDate = startDate ? null : resolvedWindow.startDate
     // A span bounds the TOP of the range too; a label-only request leaves the
     // upper edge to the caller's explicit `endDate`, exactly as before.
@@ -2032,10 +2072,14 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw gscPropertyNotSet(project.name)
     }
 
+    requireSitemapAuthority(request, project, conn)
+    // Config-backed stores can update the same object in place. Keep the
+    // selection we queried across the token refresh and provider request.
+    const { propertyId, sitemapUrl: previousSitemap, createdByProjectId, createdAt, grantId } = conn
     let sitemaps
     try {
       const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
-      sitemaps = await listSitemaps(accessToken, conn.propertyId)
+      sitemaps = await listSitemaps(accessToken, propertyId)
     } catch (err) {
       throw gscErrorToAppError(err, 'Failed to discover Search Console sitemaps')
     }
@@ -2049,7 +2093,14 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const primary = sitemaps.find((s) => s.isSitemapsIndex) ?? sitemaps[0]!
     const sitemapUrl = primary.path
 
-    // Store discovered sitemap URL on the connection
+    const currentProject = resolveProject(app.db, request.params.name)
+    const current = store.getConnection(project.canonicalDomain, 'gsc')
+    if (currentProject.id !== project.id || currentProject.canonicalDomain !== project.canonicalDomain
+      || !current || current.grantId !== grantId || current.createdAt !== createdAt || current.createdByProjectId !== createdByProjectId
+      || !isSameSearchSite(current.propertyId, propertyId) || current.sitemapUrl !== previousSitemap) {
+      throw operationInProgress('The project, Search Console connection or sitemap changed during discovery. Retry with the current settings.')
+    }
+    requireSitemapAuthority(request, currentProject, current)
     store.updateConnection(project.canonicalDomain, 'gsc', {
       sitemapUrl,
       updatedAt: new Date().toISOString(),
@@ -2125,9 +2176,11 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw validationError('sitemapUrl is required')
     }
 
+    const type = request.params.type as GoogleConnectionType
+    requireSitemapAuthority(request, project, store.getConnection(project.canonicalDomain, type))
     const conn = store.updateConnection(
       project.canonicalDomain,
-      request.params.type as GoogleConnectionType,
+      type,
       { sitemapUrl: sitemapUrl.trim(), updatedAt: new Date().toISOString() },
     )
     if (!conn) {
@@ -2458,7 +2511,12 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw validationError(parsed.error.issues[0]?.message ?? 'Invalid discover request')
     }
     const { selectAllNew, accountName: requestedAccount, switchAccount } = parsed.data
-    const projectDomains = projectDomainsOf(project)
+    const conn = store.getConnection(project.canonicalDomain, 'gbp')
+    if (!conn) throw notFound('Google connection', 'gbp')
+    // Some stores mutate the record in place. Capture identity before the
+    // first await so a response from a retired grant cannot repopulate data.
+    const { grantId, createdAt, createdByProjectId, gbpAccountName } = conn
+    const current = currentProjectAccount(project.id)
 
     const { accessToken } = await getValidToken(
       store, project.canonicalDomain, 'gbp', googleClientId, googleClientSecret,
@@ -2476,8 +2534,6 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     // Resolve the account this discover should target. Source of truth for a
     // project's current account is its existing locations (they all share one);
     // the connection's gbpAccountName is only a last-used cache.
-    const conn = store.getConnection(project.canonicalDomain, 'gbp')
-    const current = currentProjectAccount(project.id)
     let accountName: string
     if (requestedAccount) {
       // Validate the explicit account is one the OAuth user can actually see —
@@ -2489,7 +2545,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       }
       accountName = requestedAccount
     } else {
-      const remembered = current ?? conn?.gbpAccountName ?? null
+      const remembered = current ?? gbpAccountName ?? null
       if (remembered) {
         accountName = remembered
       } else {
@@ -2517,11 +2573,19 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw err
     }
 
+    const currentProject = resolveProject(app.db, request.params.name)
+    const grant = store.getConnection(project.canonicalDomain, 'gbp')
+    const changed = () => operationInProgress('The project, Business Profile connection or account changed during discovery. Retry with the current settings.')
+    if (currentProject.id !== project.id || currentProject.canonicalDomain !== project.canonicalDomain
+      || !grant || grant.grantId !== grantId || grant.createdAt !== createdAt || grant.createdByProjectId !== createdByProjectId
+      || currentProjectAccount(project.id) !== current) throw changed()
+
+    const projectDomains = projectDomainsOf(currentProject)
     // Remember the resolved account on the connection as a last-used cache.
-    store.updateConnection(project.canonicalDomain, 'gbp', {
+    if (!store.updateConnection(project.canonicalDomain, 'gbp', {
       gbpAccountName: accountName,
       updatedAt: new Date().toISOString(),
-    })
+    })) throw changed()
 
     const now = new Date().toISOString()
     app.db.transaction((tx) => {
@@ -2576,7 +2640,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       })
     })
 
-    return listSelectionResponse(project)
+    return listSelectionResponse(currentProject)
   })
 
   // GET /projects/:name/gbp/accounts — accounts the OAuth user can access, so
@@ -2674,29 +2738,22 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }))
 
   // DELETE /projects/:name/gbp/connection
-  // Removes the OAuth connection + every GBP row for the project: locations and
+  // Removes the OAuth connection + every GBP row for the affected projects: locations and
   // all synced performance data. These data tables only cascade on project
   // deletion, so disconnect must clear them explicitly — otherwise reads
   // (metrics / keywords / place-actions / lodging / summary) keep returning
   // stale data after a disconnect, and reconnecting a different account mixes
   // the old account's rows into the project-scoped aggregates.
-  app.delete<{ Params: { name: string } }>('/projects/:name/gbp/connection', connectionRoute(app, () => ({ integration: 'gbp', action: 'disconnect' }), async (request, reply, attempt) => {
+  app.delete<{ Params: { name: string }; Querystring: { confirmShared?: string } }>('/projects/:name/gbp/connection', connectionRoute(app, () => ({ integration: 'gbp', action: 'disconnect' }), async (request, reply, attempt) => {
     const project = resolveProject(app.db, request.params.name)
     const store = requireConnectionStore()
 
-    // Cross-project takeover defense, as on DELETE /google/connections/:type:
-    // projects tracking the same domain share one GBP connection, so only the
-    // project that created it (or any project, for a legacy row with no owner)
-    // may remove it. Refuse before clearing anything.
     const existing = store.getConnection(project.canonicalDomain, 'gbp')
-    if (existing?.createdByProjectId && existing.createdByProjectId !== project.id) {
-      throw validationError(
-        'This Google GBP connection is owned by a different project. Disconnect from the owning project instead.',
-      )
-    }
-
+    // A repeated disconnect cleans this project's orphaned data only.
+    if (!existing && request.query.confirmShared !== undefined) throw notFound('Google connection', 'gbp')
+    const sharing = existing ? disconnectProjects(request, project, existing, request.query.confirmShared) : [project]
     app.db.transaction((tx) => {
-      clearGbpProjectData(tx, project.id)
+      for (const affected of sharing) clearGbpProjectData(tx, affected.id)
       writeAuditLog(tx, {
         projectId: project.id,
         actor: 'api',
@@ -2704,7 +2761,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         entityType: 'gbp_connection',
       })
     })
-    if (!store.deleteConnection(project.canonicalDomain, 'gbp')) attempt.cancelled('NOT_CONNECTED')
+    // The grant write is not in the transaction above. Delete it only after
+    // that clear commits, so a rollback can retry the same shared project list.
+    if (!existing || !store.deleteConnection(project.canonicalDomain, 'gbp')) attempt.cancelled('NOT_CONNECTED')
 
     return reply.status(204).send()
   }))
@@ -2764,14 +2823,26 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   // is one keyword aggregated over its [periodStart, periodEnd] window).
   app.get<{
     Params: { name: string }
-    Querystring: { locationName?: string }
+    Querystring: { locationName?: string; month?: string }
   }>('/projects/:name/gbp/keywords', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const conditions = [eq(gbpKeywordImpressions.projectId, project.id)]
-    if (request.query.locationName) conditions.push(eq(gbpKeywordImpressions.locationName, request.query.locationName))
-    const rows = app.db.select().from(gbpKeywordImpressions)
-      .where(and(...conditions))
-      .all()
+    const { month, locationName } = request.query
+    if (month !== undefined && !reportMonthSchema.safeParse(month).success) throw validationError('Expected month in YYYY-MM format.')
+    // Google aggregates an entire requested range. A month must use its own
+    // saved series, never a trailing window that happens to contain it.
+    const rows = month === undefined
+      ? app.db.select().from(gbpKeywordImpressions).where(and(
+          eq(gbpKeywordImpressions.projectId, project.id),
+          locationName ? eq(gbpKeywordImpressions.locationName, locationName) : undefined,
+        )).all()
+      : app.db.select({
+          locationName: gbpKeywordMonthly.locationName, keyword: gbpKeywordMonthly.keyword,
+          periodStart: gbpKeywordMonthly.month, periodEnd: gbpKeywordMonthly.month,
+          valueCount: gbpKeywordMonthly.valueCount, valueThreshold: gbpKeywordMonthly.valueThreshold,
+        }).from(gbpKeywordMonthly).where(and(
+          eq(gbpKeywordMonthly.projectId, project.id), eq(gbpKeywordMonthly.month, month),
+          locationName ? eq(gbpKeywordMonthly.locationName, locationName) : undefined,
+        )).all()
     // Lead with exact-value keywords (highest impressions first); thresholded
     // rows have no exact count so they sort last.
     rows.sort((a, b) => (b.valueCount ?? -1) - (a.valueCount ?? -1))

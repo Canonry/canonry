@@ -11,6 +11,7 @@ import { canonryMcpTools, DEPRECATED_MCP_TOOL_ALIASES } from '../src/mcp/tool-re
 const CANONICAL_TOOLS: Record<string, string> = {
   canonry_agent_readiness_score: 'GET /api/v1/projects/{name}/agent-readiness',
   canonry_agent_readiness_page_scores: 'GET /api/v1/projects/{name}/agent-readiness/pages',
+  canonry_agent_readiness_progress: 'GET /api/v1/projects/{name}/agent-readiness/runs/{runId}/progress',
   canonry_agent_readiness_trend: 'GET /api/v1/projects/{name}/agent-readiness/trend',
   canonry_agent_readiness_overview: 'GET /api/v1/projects/{name}/agent-readiness/crawl',
   canonry_agent_readiness_pages: 'GET /api/v1/projects/{name}/agent-readiness/crawl/pages',
@@ -21,6 +22,8 @@ const CANONICAL_TOOLS: Record<string, string> = {
   canonry_agent_readiness_links: 'GET /api/v1/projects/{name}/agent-readiness/internal-links',
   canonry_agent_readiness_link_neighbors: 'GET /api/v1/projects/{name}/agent-readiness/internal-links/neighbors',
   canonry_agent_readiness_dead_links: 'GET /api/v1/projects/{name}/agent-readiness/dead-links',
+  canonry_agent_readiness_graph: 'GET /api/v1/projects/{name}/agent-readiness/graph',
+  canonry_agent_readiness_runs: 'GET /api/v1/projects/{name}/agent-readiness/runs',
   canonry_agent_readiness_subgraph: 'GET /api/v1/projects/{name}/agent-readiness/subgraph',
   canonry_agent_readiness_path: 'GET /api/v1/projects/{name}/agent-readiness/path',
   canonry_agent_readiness_changes: 'GET /api/v1/projects/{name}/agent-readiness/changes',

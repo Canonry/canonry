@@ -9,7 +9,7 @@ A "mentioned" query means the client's brand was NAMED in the AI provider's answ
 - The brand was the headline answer
 - It will persist on the next sweep
 
-A "not-mentioned" query means the answer text never named the client. `answerMentioned = null` is distinct: the mention was not checked for that snapshot — treat it as missing, not negative.
+An answer can name a different company with the same name. On a Simple project, a `wrong-subject` verdict in `mentionIdentity` makes `answerMentioned` false. On an Advanced portfolio, `wrongSubjectTargetKeys` lists the Properties excluded from that answer’s mention counts. The portfolio brand has its own `answerMentioned` value. Treat `null` as unchecked and leave it out of the denominator.
 
 **Mention share** is the competitive read: of all brand names appearing across the answer set (the project plus tracked competitors), the fraction that were the project = AI share-of-voice. A competitor taking mention share on a query you used to own is the highest-signal regression. A competitor is named by its domain label (4+ letters or digits) plus its curated aliases and the names Canonry detected from the stored answers themselves (`autoAliases`); when answers call a competitor something its domain does not say ("TuneSpoke" for `spoketuneworks.example`, a 3-letter brand), check `cnry competitor aliases detect <project>`, or the share overstates the project. Names it lists only for review mix the competitor's real names with partners, rivals, places and services: confirm in the answers that a name refers to that competitor, then add it with `cnry competitor aliases <project> <domain> --add <name>`. Never `--set` from the review list: it replaces the curated list.
 
@@ -58,6 +58,7 @@ how to fix a leaky faucet  cm      ·m     cm      0/2   0/3   ← neither: info
 
 `cnry citations urls <project>` lists every cited page once, across the sweeps in the window: how many answers cite it, how many of those mention the brand (`answersMentionUnchecked` were never checked, never "not mentioned"), the engines and queries behind it, and its first and last sweep. Links are compared one way (https, no `www.`, no `utm_*` parameters, a Reddit thread by its id), so a thread cited with and without its title slug is one row.
 
+- `--category own` shows pages on project domains and pages under the current `ownedUrlPrefixes`. A GitHub repository can count without other repositories on that host. Changing a prefix leaves the citation state of stored answers unchanged until an operator runs the backfill.
 - `--category forum,social,video` keeps discussion threads and posts, the places a person can reply.
 - `--new-in-latest` keeps pages the latest sweep cited for the first time. "First" means within the window; the default window is `all`. It needs an earlier sweep that captured pages: answers stored before page capture (August 2026) are left out and counted in `answersPagesNotCaptured`.
 - `--query "<text>"` reads one query by its exact text, whatever the case (`cnry query list <project>` shows the text). Every count and date is then that query's own: `answerTotal` is how many of its answers have captured pages. Zero means none is counted, never that its answers cite nothing. A text that is no query is refused, so a typo cannot read as an empty result. The same flag works on `cnry citations social`.
@@ -111,6 +112,8 @@ Shows which source categories AI models cite for your queries. Helps identify:
 - Whether competitors dominate specific categories
 - Content format opportunities (FAQ, how-to, comparison pages)
 
+Both `canonry_analytics_sources` and `canonry_competitor_landscape` keep all eligible history when you pass only a query class. Use `runId: "latest"` to select one sweep. For source rankings, pass `nextOffset` back as `offset` with the same filters. Each rank and share uses all matching answers across pages.
+
 For "what share of answers cite a forum (or a video, or a social post)", read `byCategory` from `cnry sources <project> --format json` or `canonry_analytics_sources`. It counts answers, once per category an answer cites, with `answerShare` over the answers whose sources were checked, overall (`ranked.byCategory`) and per engine (`byProvider.<engine>.byCategory`). Quote it with its `answerTotal`. Scope it with `--query-class non-brand` and `--last-sweeps N`; never pool branded and non-brand answers into one share. The rows overlap (one answer can cite a forum and a video), so do not add them up.
 
 ### Rates by query topic (`visibility-stats --by topic`)
@@ -133,6 +136,13 @@ Recommend briefs only for ownable targets; for ceded head terms, advise earning 
 Read both signals in `cnry analytics <project> --feature gaps`. The `notMentioned[]` and `mentionGap[]` buckets use answer text. The `gap[]` and `uncited[]` buckets use citations. Report `answerMentioned = null` as unavailable.
 
 `cnry health <project>` shows mention and citation rates with separate denominators. `cnry health <project> --history` shows both signals over time.
+
+### Who appears in answers to a set of queries
+
+Use `canonry_answer_mentions` with `queryClass` and `queryContains`. For each
+tracked brand, report `mentionCount` out of its own `answerCount`. Use `brand`
+to check an untracked name. Extracted names can overlap tracked identities
+and miss names in prose. Never add those counts together.
 
 ### Stored competitor suggestions
 

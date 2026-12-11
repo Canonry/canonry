@@ -19,10 +19,6 @@ const googleMarketingOperations = {
     'GET /api/v1/projects/{name}/conversion-tracking/contracts',
     'GET /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}',
     'GET /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}/integrity',
-  ],
-  deferred: [
-    'POST /api/v1/projects/{name}/google-ads/oauth/connect',
-    'POST /api/v1/projects/{name}/gtm/oauth/connect',
     'PUT /api/v1/projects/{name}/google-ads/selection',
     'PUT /api/v1/projects/{name}/gtm/selection',
     'DELETE /api/v1/projects/{name}/google-ads/connection',
@@ -30,6 +26,10 @@ const googleMarketingOperations = {
     'POST /api/v1/projects/{name}/conversion-tracking/contracts',
     'PUT /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}',
     'DELETE /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}',
+  ],
+  deferred: [
+    'POST /api/v1/projects/{name}/google-ads/oauth/connect',
+    'POST /api/v1/projects/{name}/gtm/oauth/connect',
   ],
   excludedProtocol: [
     'GET /api/v1/google-marketing/callback',

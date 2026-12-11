@@ -41,6 +41,31 @@ it.each(LIFECYCLE_ROWS)('native discovery persists literal lifecycle/buckets/ins
   expect(h.embeddingRequests).toHaveLength(1)
 })
 
+it('scores a resolved Gemini probe and counts only the unrelated repository as competitor evidence', async () => {
+  const proxy = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AX1'
+  const answer = (uri: string) => ({ answerText: 'Compare the two tools.', citedDomains: ['github.com'], groundingSources: [{ uri, title: 'github.com' }] })
+  const h = nativeDiscoveryFixture({ providers: { gemini: {
+    seed: { answerText: 'best monitoring tools\ncompare analytics tools', citedDomains: [] },
+    probes: {
+      'best monitoring tools': answer(proxy),
+      'compare analytics tools': answer('https://github.com/Acme/analytics-fork'),
+    },
+    classification: 'github.com => other',
+  } } })
+  h.db.update(projects).set({ ownedUrlPrefixes: ['github.com/Acme/analytics'] }).where(eq(projects.id, h.projectId)).run()
+  const embeddingFetch = globalThis.fetch
+  vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    String(input) === proxy
+      ? Promise.resolve(Response.redirect('https://github.com/Acme/analytics/issues', 302))
+      : embeddingFetch(input, init))
+  await executeDiscoveryRun(h.runOptions)
+  expect(h.db.select().from(discoveryProbes).all()).toMatchObject([
+    { query: 'best monitoring tools', bucket: 'cited', citationState: 'cited', answerMentioned: false, citedDomains: ['github.com'], competitorCandidates: [] },
+    { query: 'compare analytics tools', bucket: 'aspirational', citationState: 'not-cited', answerMentioned: false },
+  ])
+  expect(h.db.select().from(discoverySessions).get()?.competitorMap).toMatchObject([{ domain: 'github.com', hits: 1 }])
+})
+
 it('native discovery terminalizes genuine seed failure and genuine empty answer without probes/insights', async () => {
   for (const row of [
     { seed: new Error('Gemini said no'), status: 'failed', error: 'Gemini said no' },

@@ -129,6 +129,8 @@ export async function createDemoHttpServer(options: {
   readOptions?: Pick<ApiRoutesOptions, 'googleConnectionStore' | 'googleStateSecret' | 'googleMarketingCredentialStore' | 'bingConnectionStore' | 'ga4CredentialStore' | 'getBacklinksStatus' | 'listCachedReleases' | 'assessConversionTrackingIntegrity'>
   /** Scripted Aero turns per project name, built from the seeded rows. Never a live agent. */
   aeroPreviews?: ReadonlyMap<string, AeroPreviewResponse>
+  /** Runs before each allowed API read, to keep clock-relative sample rows current. */
+  beforeApiRead?: () => void
 }) {
   const { db, assetsDir, now } = options
   const html = readFileSync(join(assetsDir, 'index.html'), 'utf8')
@@ -196,6 +198,7 @@ export async function createDemoHttpServer(options: {
       if (!isDemoApiReadAllowed(method, route)) {
         return reply.code(403).send({ error: { code: 'DEMO_READ_ONLY', message: 'This action is unavailable in the view-only demo.' } })
       }
+      options.beforeApiRead?.()
       // No credentials are accepted or minted. Every visitor has the same
       // synthetic read principal, regardless of bearer or cookie headers.
       request.apiKey = { ...DEMO_VIEWER }

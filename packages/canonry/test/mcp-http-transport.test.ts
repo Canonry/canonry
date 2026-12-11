@@ -271,9 +271,9 @@ async function toolsFor(built: Built, url: string, key: string): Promise<string[
   return (parsed.result?.tools ?? []).map(tool => tool.name)
 }
 
-// Generic read credentials have no grant to contact Webflow.
-function readToolWithoutWebflowGrant(tool: CanonryMcpTool): boolean {
-  return tool.access === 'read' && tool.openApiOperations.every(readOnlyKeyMaySend)
+// Plain read credentials lack administrator and named live grants.
+function plainReadTool(tool: CanonryMcpTool): boolean {
+  return tool.access === 'read' && !tool.requiredScope && !tool.anyOfScopes && tool.openApiOperations.every(readOnlyKeyMaySend)
     && (tool.tier !== 'webflow' || toolOperationAccess(tool) === OperationAccesses.stored)
 }
 
@@ -315,6 +315,30 @@ describe('MCP over OAuth', () => {
     }
   })
 
+  it.each(['/mcp', '/mcp/x/wordpress'])('accepts a 10 MiB WordPress image through %s', async path => {
+    routeMcpClientToListener(built)
+    const media = { id: 1964, sourceUrl: 'https://example.com/uploads/photo.jpg', mimeType: 'image/jpeg' }
+    const upload = vi.spyOn(ApiClient.prototype, 'wordpressUploadMedia').mockResolvedValue(media)
+    const transport = new StreamableHTTPClientTransport(new URL(built.origin + '/api/v1' + path), {
+      requestInit: { headers: { authorization: `Bearer ${built.wildcardKey}` } },
+    })
+    const client = new Client({ name: 'wordpress-large-image', version: '1' })
+    try {
+      await client.connect(transport)
+      const image = Buffer.alloc(10 * 1024 * 1024)
+      image.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46])
+      const dataBase64 = image.toString('base64')
+      const result = await client.callTool({
+        name: 'canonry_wordpress_upload_media',
+        arguments: { project: 'demo', env: 'staging', confirm: true, filename: 'photo.jpg', mimeType: media.mimeType, dataBase64 },
+      })
+      expect(result.structuredContent).toEqual(media)
+      expect(upload.mock.calls[0]?.[1].dataBase64).toBe(dataBase64)
+    } finally {
+      await client.close()
+    }
+  })
+
   it('keeps Aero notes and provider details private for an admin read-only grant', async () => {
     routeMcpClientToListener(built)
     const rootHeaders = { authorization: `Bearer ${built.wildcardKey}` }
@@ -342,8 +366,9 @@ describe('MCP over OAuth', () => {
       payload: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'canonry_memory_list', arguments: { project: 'acme' } } },
     })
     const frame = memory.body.split('\n').find(line => line.startsWith('data:'))
-    const result = JSON.parse((frame ?? memory.body).replace(/^data:\s*/, '')) as { result: { isError?: boolean } }
-    expect(result.result.isError).toBe(true)
+    expect(JSON.parse((frame ?? memory.body).replace(/^data:\s*/, ''))).toMatchObject({
+      error: { code: -32602, message: 'Tool canonry_memory_list not found' },
+    })
     expect(memory.body).not.toContain('operator private strategy')
 
     const doctor = await request(built, {
@@ -351,6 +376,31 @@ describe('MCP over OAuth', () => {
       payload: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'canonry_doctor', arguments: { checks: ['config.agent-providers'] } } },
     })
     expect(doctor.body).toContain('agent-providers.restricted')
+  })
+
+  it('honors delegated viewer previews without granting plan writes or extending a read-only admin grant', async () => {
+    routeMcpClientToListener(built)
+    const project = 'preview-site'
+    const created = await request(built, {
+      method: 'PUT', url: '/api/v1/projects/' + project, headers: { authorization: `Bearer ${built.wildcardKey}` },
+      payload: { displayName: 'Preview Site', canonicalDomain: 'acme.example.com', country: 'US', language: 'en' },
+    })
+    expect(created.statusCode).toBe(201)
+    const token = await mintAccessToken(built, { role: 'viewer', scope: 'read' })
+    const tools = await toolsFor(built, '/api/v1/mcp/readonly', token)
+    expect(tools).toContain('canonry_measurement_plan_compile_preview')
+    expect(tools).toContain('canonry_measurement_plan_diff_preview')
+    expect(tools).not.toContain('canonry_measurement_plan_publish')
+    const init = await initRequest(built, token)
+    const plan = { schemaVersion: 1, targets: [{ stableKey: 'acme', label: 'Acme', urls: [{ kind: 'host', host: 'acme.example.com' }], aliases: [] }] }
+    const response = await request(built, {
+      method: 'POST', url: '/api/v1/mcp',
+      headers: { authorization: `Bearer ${token}`, accept: MCP_ACCEPT, 'mcp-session-id': init.headers['mcp-session-id']! },
+      payload: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'canonry_measurement_plan_compile_preview', arguments: { project, plan } } },
+    })
+    const frame = response.body.split('\n').find(line => line.startsWith('data:'))
+    const result = JSON.parse((frame ?? response.body).replace(/^data:\s*/, ''))
+    expect(result.result?.structuredContent, response.body).toMatchObject({ ok: expect.any(Boolean), checks: expect.any(Array) })
   })
 
   it('accepts explicit research consent without granting unrelated mutations', async () => {
@@ -829,7 +879,7 @@ describe('MCP over Streamable HTTP', () => {
     expect(created.statusCode).toBe(200)
     const key = created.json().key as string
     const tools = await toolsFor(built, '/api/v1/mcp', key)
-    expect(tools).toEqual([...canonryMcpTools.filter(tool => readToolWithoutWebflowGrant(tool) && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
+    expect(tools).toEqual([...canonryMcpTools.filter(tool => plainReadTool(tool) && !tool.requiresOperator && !tool.requiresConnectionProfile).map(tool => tool.name), 'canonry_help'])
     expect(tools).not.toContain('canonry_logs_list')
   })
 
@@ -925,8 +975,8 @@ describe('MCP over Streamable HTTP', () => {
     const tools = await toolsFor(built, url, readOnlyKey ? built.readOnlyKey : built.wildcardKey)
     const readOnly = readOnlyKey || url.endsWith('/readonly')
     const expected = canonryMcpTools.filter(tool => !tool.requiresOperator && !tool.requiresConnectionProfile && (url.endsWith('/readonly')
-      ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || tool.openApiOperations.every(readOnlyKeyMaySend))
-      : !readOnly || readToolWithoutWebflowGrant(tool))).map(tool => tool.name)
+      ? toolOperationAccess(tool) === OperationAccesses.stored && (!readOnlyKey || plainReadTool(tool))
+      : !readOnly || plainReadTool(tool))).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
     expect(tools).toEqual(expect.arrayContaining([
       'canonry_project_overview', 'canonry_visibility_report',
@@ -935,10 +985,11 @@ describe('MCP over Streamable HTTP', () => {
       'canonry_measurement_question_result', 'canonry_measurement_property_competitors',
       'canonry_measurement_changes', 'canonry_measurement_data_quality',
       'canonry_gsc_performance', 'canonry_ga_status', 'canonry_gbp_locations',
-      'canonry_ads_status', 'canonry_traffic_sources_list', 'canonry_memory_list',
+      'canonry_ads_status', 'canonry_traffic_sources_list',
       'canonry_research_runs_list', 'canonry_measurement_setup',
       'canonry_google_ads_status', 'canonry_gtm_status', 'canonry_conversion_tracking_contracts',
     ]))
+    expect(tools.includes('canonry_memory_list')).toBe(!readOnlyKey)
     expect(tools.includes('canonry_research_batch_start')).toBe(!readOnly)
     expect(tools).not.toContain('canonry_load_toolkit')
   })
@@ -946,8 +997,10 @@ describe('MCP over Streamable HTTP', () => {
   it('exposes the authorized read tools to an OAuth reader', async () => {
     const token = await mintAccessToken(built, { role: 'admin', scope: 'read' })
     const tools = await toolsFor(built, '/api/v1/mcp', token)
-    const expected = canonryMcpTools.filter(tool => readToolWithoutWebflowGrant(tool) && !tool.requiresOperator).map(tool => tool.name)
+    const expected = canonryMcpTools.filter(tool => plainReadTool(tool) && !tool.requiresOperator).map(tool => tool.name)
     expect(tools).toEqual([...expected, 'canonry_help'])
+    expect(tools).not.toContain('canonry_measurement_plan_compile_preview')
+    expect(tools).not.toContain('canonry_measurement_plan_diff_preview')
   })
 
   it('a /readonly endpoint narrows even a WILDCARD key', async () => {
