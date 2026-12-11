@@ -61,6 +61,7 @@ The web workspace is a development dependency so recursive builds finish it befo
 Canonry then reuses the checked web output. Keep this dependency when changing build scripts.
 
 `build-web.ts` preserves `agent-workspace/` and checks asset references before copying.
+The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output; the static handler negotiates these encodings, while HTML keeps its runtime config injection.
 `build:cli` skips the SPA. `build` runs both `build:cli` and `build:web`.
 
 ### How to add a CLI command

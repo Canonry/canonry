@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { afterEach, expect, test, vi } from 'vitest'
 import { fingerprint, runArtifactTask, snapshotDirectory } from '../scripts/artifact-cache.js'
 import { copyWebAssets } from '../scripts/web-assets.js'
@@ -140,20 +141,39 @@ test('generator failure preserves existing output and removes temporary files', 
   expect(fs.existsSync(f.cacheFile)).toBe(false)
 })
 
-test('SPA copies retain agent assets, remove old chunks, and leave matching files untouched', () => {
+test('SPA copies publish current compressed bytes, retire old chunks, and preserve matching assets', () => {
   const f = fixture()
   const source = path.join(f.dir, 'web-dist')
   f.write(source, 'index.html', '<script src="./assets/new.js"></script>')
-  f.write(source, 'assets/new.js', 'new')
+  const javascript = fs.readFileSync(new URL('../apps/web/src/build-dashboard.ts', import.meta.url), 'utf8')
+  f.write(source, 'assets/new.js', javascript)
   f.write(f.outputDir, 'assets/old.js', 'old')
+  f.write(f.outputDir, 'assets/old.js.br', 'old compressed asset')
   f.write(f.outputDir, 'agent-workspace/skills/canonry/SKILL.md', 'operator skill')
   expect(copyWebAssets(source, f.outputDir)).toBe(1)
+  const asset = path.join(f.outputDir, 'assets/new.js')
+  expect(brotliDecompressSync(fs.readFileSync(asset + '.br')).toString()).toBe(javascript)
+  expect(gunzipSync(fs.readFileSync(asset + '.gz')).toString()).toBe(javascript)
+  expect(fs.readFileSync(asset, 'utf8')).toBe(javascript)
+  expect(fs.existsSync(path.join(source, 'assets/new.js.br'))).toBe(false)
   const html = path.join(f.outputDir, 'index.html')
   fs.utimesSync(html, 1000, 1000)
+  fs.utimesSync(asset + '.br', 1000, 1000)
   copyWebAssets(source, f.outputDir)
   expect(fs.statSync(html).mtimeMs).toBe(1_000_000)
+  expect(fs.statSync(asset + '.br').mtimeMs).toBe(1_000_000)
   expect(fs.existsSync(path.join(f.outputDir, 'assets/old.js'))).toBe(false)
+  expect(fs.existsSync(path.join(f.outputDir, 'assets/old.js.br'))).toBe(false)
   expect(fs.readFileSync(path.join(f.outputDir, 'agent-workspace/skills/canonry/SKILL.md'), 'utf8')).toBe('operator skill')
+  f.write(source, 'assets/new.js', javascript + '\n// Updated dashboard build\n')
+  copyWebAssets(source, f.outputDir)
+  expect(brotliDecompressSync(fs.readFileSync(asset + '.br')).toString()).toBe(javascript + '\n// Updated dashboard build\n')
+  expect(gunzipSync(fs.readFileSync(asset + '.gz')).toString()).toBe(javascript + '\n// Updated dashboard build\n')
+  f.write(source, 'assets/new.js', 'export const tiny = 1\n')
+  copyWebAssets(source, f.outputDir)
+  expect(fs.readFileSync(asset, 'utf8')).toBe('export const tiny = 1\n')
+  expect(fs.existsSync(asset + '.br')).toBe(false)
+  expect(fs.existsSync(asset + '.gz')).toBe(false)
   f.write(source, 'index.html', '<script src="./assets/missing.js"></script>')
   const before = snapshotDirectory(f.outputDir)
   expect(() => copyWebAssets(source, f.outputDir)).toThrow('missing assets')

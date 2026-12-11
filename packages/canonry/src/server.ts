@@ -4324,6 +4324,7 @@ export async function createServer(opts: {
       // Don't serve index.html automatically — we handle it with config injection
       serve: true,
       index: false,
+      preCompressed: true,
       // Hashed asset filenames (Vite emits `index-<hash>.js`,
       // `vendor-recharts-<hash>.js`, etc.) are content-addressed: the URL
       // changes whenever the file changes. Safe to cache aggressively —
