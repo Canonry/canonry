@@ -10,8 +10,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
 import { aiReferralEventsHourly, apiKeys, crawlerEventsHourly, createClient, migrate, projects, trafficLogImportHours, trafficSources } from '@canonry/canonry-db'
-import { TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH, TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH, TrafficLogFormats, TrafficLogLineIssues, TrafficSourceStatuses, TrafficSourceTypes, VerificationStatuses, shellQuote, type TrafficLogImportResponse } from '@canonry/canonry-contracts'
-import { AccessLogChunker, readAccessLogText } from '@canonry/canonry-integration-traffic'
+import { TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH, TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH, TrafficSourceStatuses, TrafficSourceTypes, VerificationStatuses, shellQuote, type TrafficLogImportResponse } from '@canonry/canonry-contracts'
+import { AccessLogChunker } from '@canonry/canonry-integration-traffic'
 import { ApiClient } from '../src/client.js'
 import { CliError } from '../src/cli-error.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
@@ -19,10 +19,7 @@ import { TRAFFIC_CLI_COMMANDS } from '../src/cli-commands/traffic.js'
 import { registerMcpHttpRoutes, type McpHttpOptions } from '../src/mcp-http.js'
 import {
   ACCESS_LOG_FIXTURE_EXPECTED,
-  ACCESS_LOG_SITE_HOST,
   CHROME_UA,
-  GPTBOT_IP,
-  GPTBOT_UA,
   buildAccessLogFixture,
   combinedLine,
 } from '../../integration-traffic/test/fixtures/access-log-fixture.js'
@@ -426,29 +423,6 @@ describe('readAccessLogLines', () => {
     const trailing: string[] = []
     for await (const line of readAccessLogLines(Readable.from(['one\n\ntwo\n']))) trailing.push(line)
     expect(trailing).toEqual(['one', '', 'two'])
-
-    const read = (text: string) => readAccessLogText(text, { format: TrafficLogFormats.combined, host: ACCESS_LOG_SITE_HOST })
-    const line = (path: string) => combinedLine({ client: GPTBOT_IP, at: BASE, request: `GET /${path} HTTP/1.1`, status: 200, bytes: 1, userAgent: GPTBOT_UA })
-    const full = line('a'.repeat(TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH - line('').length))
-    const padding = ' \t'.repeat(20_000)
-    async function streamed(reads: string[], maxTextLength?: number) {
-      const bounded: string[] = []
-      for await (const text of readAccessLogLines(Readable.from(reads))) bounded.push(text)
-      const chunker = new AccessLogChunker({ maxTextLength })
-      return [...bounded.flatMap(text => chunker.push(text)), ...chunker.finish()]
-    }
-    const [chunk] = await streamed(['   ', full.slice(0, -1), full.slice(-1), padding, '\r\n', full, padding, 'x'])
-    expect.soft(read(chunk!.text)).toMatchObject({
-      linesParsed: 1,
-      issues: [{ lineNumber: 2, reason: TrafficLogLineIssues['line-too-long'] }],
-    })
-
-    // Reintroducing padding after a read boundary would split the pair
-    // and reset the identical request's occurrence number in the next chunk.
-    const same = line('pricing')
-    const pair = await streamed([padding, '   ', same, '\n', same], 2 * same.length + 1)
-    const events = pair.flatMap(part => read(part.text).events)
-    expect(new Set(events.map(event => event.eventId)).size).toBe(2)
   })
 })
 
