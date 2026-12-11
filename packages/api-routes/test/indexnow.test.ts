@@ -469,7 +469,18 @@ describe('IndexNow submit', () => {
       expect(indexNowRequests).toEqual([])
       expect(storedSubmissions()).toEqual([])
       sitemap(entry('new'))
-      const result = await submitted('local', approved)
+      // A config edit can replace the key without changing its timestamp or location.
+      const saved = keys.get(projectIds.local!)!
+      const replacement = 'replacement-key'
+      keys.set(saved.projectId, { ...saved, key: replacement })
+      serveKey(replacement)
+      const rotated = await submit('local', approved)
+      expect(rotated.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'indexnow-selection-changed' } })
+      expect(indexNowRequests).toEqual([])
+      expect(storedSubmissions()).toEqual([])
+      const fresh = await submitted('local', { ...input, dryRun: true })
+      const result = await submitted('local', { ...input, approvalDigest: fresh.approvalDigest })
+      expect(JSON.stringify([fresh, result, storedSubmissions()])).not.toContain(replacement)
 
       expect(indexNowRequests.map((request) => request.urlList)).toEqual([[page('new')]])
       expect(storedSubmissions()).toMatchObject([{ source: 'sitemap', sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01', urlCount: 1 }])

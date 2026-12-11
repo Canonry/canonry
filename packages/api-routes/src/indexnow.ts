@@ -443,7 +443,7 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
 
     // Sitemap entries are canonical and sorted. Bind the digest to what the
     // operator reviewed, including the source, project and key revision.
-    const digest = useSitemap ? crypto.createHash('sha256').update(JSON.stringify([
+    const digest = useSitemap ? crypto.createHmac('sha256', record.key).update(JSON.stringify([
       project.id, domains, record.updatedAt, record.keyLocation, sitemapUrl, body.since, [...byHost],
     ])).digest('hex') : undefined
     if (body.approvalDigest && body.approvalDigest !== digest) {
