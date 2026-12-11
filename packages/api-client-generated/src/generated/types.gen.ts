@@ -6064,6 +6064,7 @@ export type ProjectOverviews = Array<{
             };
             syncSummary?: {
                 type: 'cloudflare-queue';
+                queueId?: string;
                 stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
                 pulls: number;
                 emptyPulls: number;
@@ -12128,6 +12129,7 @@ export type LatestProjectRunDto = {
         };
         syncSummary?: {
             type: 'cloudflare-queue';
+            queueId?: string;
             stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
             pulls: number;
             emptyPulls: number;
@@ -12480,6 +12482,7 @@ export type TriggerAllRunsResponse = Array<{
     };
     syncSummary?: {
         type: 'cloudflare-queue';
+        queueId?: string;
         stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
         pulls: number;
         emptyPulls: number;
@@ -17568,6 +17571,7 @@ export type ProjectOverviewDto = {
             };
             syncSummary?: {
                 type: 'cloudflare-queue';
+                queueId?: string;
                 stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
                 pulls: number;
                 emptyPulls: number;
@@ -19658,6 +19662,7 @@ export type RunDetailDto = {
     };
     syncSummary?: {
         type: 'cloudflare-queue';
+        queueId?: string;
         stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
         pulls: number;
         emptyPulls: number;
@@ -20021,6 +20026,7 @@ export type RunDto = {
     };
     syncSummary?: {
         type: 'cloudflare-queue';
+        queueId?: string;
         stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
         pulls: number;
         emptyPulls: number;
@@ -20111,6 +20117,7 @@ export type RunsAttentionDto = {
             };
             syncSummary?: {
                 type: 'cloudflare-queue';
+                queueId?: string;
                 stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
                 pulls: number;
                 emptyPulls: number;
@@ -22914,6 +22921,7 @@ export type TrafficSourceDetailDto = {
         error: string | null;
         syncSummary?: {
             type: 'cloudflare-queue';
+            queueId?: string;
             stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
             pulls: number;
             emptyPulls: number;
@@ -23042,6 +23050,7 @@ export type TrafficStatusResponse = {
             error: string | null;
             syncSummary?: {
                 type: 'cloudflare-queue';
+                queueId?: string;
                 stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
                 pulls: number;
                 emptyPulls: number;
@@ -23088,6 +23097,7 @@ export type TrafficSyncResponse = {
     remainingBacklogCount?: number;
     queueDrain?: {
         type: 'cloudflare-queue';
+        queueId?: string;
         stopReason: 'backlog-empty' | 'empty-pulls' | 'unleased-only' | 'deadline' | 'batch-cap' | 'error';
         pulls: number;
         emptyPulls: number;

@@ -31,6 +31,8 @@ const count = z.number().int().nonnegative()
 /** What one Cloudflare Queue sync did, and why it stopped. */
 export const cloudflareQueueDrainSummarySchema = z.object({
   type: z.literal('cloudflare-queue'),
+  /** Queue that supplied these observations. Older summaries did not record it. */
+  queueId: z.string().min(1).optional(),
   stopReason: cloudflareQueueDrainStopReasonSchema,
   /** Pulls that returned a response. A failed pull is not counted. */
   pulls: count,

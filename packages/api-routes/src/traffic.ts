@@ -3315,7 +3315,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
       let backlogAtFirstPull: number | null = null
       let backlogAtLastPull: number | null = null
       const drainSummary = (stopReason: CloudflareQueueDrainStopReason): CloudflareQueueDrainSummary => ({
-        type: 'cloudflare-queue', stopReason, pulls, emptyPulls, messagesPulled, messagesAcknowledged,
+        type: 'cloudflare-queue', queueId: queueConfig.queueId, stopReason, pulls, emptyPulls, messagesPulled, messagesAcknowledged,
         poisonMessages, skippedUnleasedMessages, acceptedEvents, duplicateEvents,
         backlogAtFirstPull, backlogAtLastPull, elapsedMs: Date.now() - startedMs,
       })
