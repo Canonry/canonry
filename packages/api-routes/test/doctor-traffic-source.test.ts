@@ -834,6 +834,46 @@ describe('check definitions', () => {
   })
 })
 
+describe('access-log import sources', () => {
+  const syncLagCheck = checkById('traffic.source.sync-lag')
+  const IMPORT_STEP = 'Import a newer access log with `POST /projects/<project>/traffic/import`.'
+
+  it('points a log-only project with no data at an import, and one with a pulled source at a sync', async () => {
+    insertTrafficSource(h, { sourceType: 'generic-log', displayName: 'Access log import' })
+    expect(await recentDataCheck.run(ctxFor(h))).toMatchObject({
+      status: 'fail', code: 'traffic.recent-data.empty', remediation: IMPORT_STEP,
+    })
+
+    insertTrafficSource(h, { sourceType: 'cloud-run' })
+    const mixed = await recentDataCheck.run(ctxFor(h))
+    expect(mixed.code).toBe('traffic.recent-data.empty')
+    expect(mixed.remediation).toContain('run a manual sync')
+  })
+
+  it('names the newest imported request when the imported data is old, where a pulled source names its last sync', async () => {
+    const imported = isoMinusDays(15)
+    const logSource = insertTrafficSource(h, { sourceType: 'generic-log', displayName: 'Access log import', lastSyncedAt: imported })
+    insertCrawlerHit(h, logSource, { tsHour: imported })
+    expect(await recentDataCheck.run(ctxFor(h))).toMatchObject({
+      status: 'warn', code: 'traffic.recent-data.stale', remediation: `Newest imported request: ${imported}. ${IMPORT_STEP}`,
+    })
+
+    h.db.update(trafficSources).set({ sourceType: 'cloud-run' }).run()
+    expect((await recentDataCheck.run(ctxFor(h))).remediation).toBe(
+      `Last sync: ${imported}. Run \`canonry traffic sync <project> --source <id>\` to refresh, or check the source connection.`,
+    )
+  })
+
+  it('does not report sync lag for a log source, which a pulled source with the same watermark does', async () => {
+    const watermark = new Date(Date.now() - 5 * 60 * 60_000).toISOString()
+    insertTrafficSource(h, { sourceType: 'generic-log', displayName: 'Access log import', lastSyncedAt: watermark })
+    expect(await syncLagCheck.run(ctxFor(h))).toMatchObject({ status: 'skipped', code: 'traffic.sync-lag.push-only' })
+
+    h.db.update(trafficSources).set({ sourceType: 'cloud-run' }).run()
+    expect(await syncLagCheck.run(ctxFor(h))).toMatchObject({ status: 'warn', code: 'traffic.sync-lag.behind' })
+  })
+})
+
 // Suppress unused-warnings by referencing the type used in the validator factories.
 export type _Suppress = TrafficSourceProbe extends infer T ? T : never
 export type _CheckOutput = CheckOutput

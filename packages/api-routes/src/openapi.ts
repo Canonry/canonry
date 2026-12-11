@@ -8861,13 +8861,36 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse(
-        'Ingest acknowledged; droppedEvents includes normalization failures and durable-receipt duplicates. aiUserFetchBrowserNonPageHits counts browser-agent requests other than page loads, which no bucket holds.',
+        'Ingest acknowledged; droppedEvents includes normalization failures, durable-receipt duplicates and requests inside a span an access-log import of the project already read. aiUserFetchBrowserNonPageHits counts browser-agent requests other than page loads, which no bucket holds.',
         'CloudflareWorkerIngestResponse',
       ),
       400: errorResponse('Invalid ingest payload.'),
       401: errorResponse('Authentication failed (bearer, signature, timestamp, or source id mismatch).'),
       413: errorResponse('The ingest payload exceeds 256 KiB.'),
       429: errorResponse('The per-IP or authenticated-source ingest request budget was exceeded.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/traffic/import',
+    summary: 'Import AI traffic from web server access-log lines',
+    description:
+      'Reads raw access-log lines in nginx `combined` / Apache Combined Log Format into the project\'s `generic-log` traffic source, created on the first import (staged when another source records the project\'s traffic, connected or in error after a failed sync; activate it to import). Every parsed line goes through the same classifier and IP verification as live sources. Lines with AI evidence (crawlers, AI user fetches, AI referrals, unrecognized agents) are stored in the same hourly rollups; Canonry self traffic and lines without AI evidence are counted in no rollup, though the pages a visitor sees after arriving from an AI engine are kept in their journey, as a live source keeps them. Each line\'s fingerprint is claimed in the project\'s import ledger in the same transaction, so importing a file again, or an overlapping rotated file, never counts a request twice (`linesDuplicate`). Requests another of the project\'s sources (not a log import) already counted, in a UTC hour it has rollups for and at or before its `lastSyncedAt`, are left to that source (`linesCoveredByOtherSource`); in turn, a pulled source that later syncs or backfills over the span of an hour the log read leaves those requests to the log. A request that reads no line creates no source (`sourceId` null when the project has none). Lines that cannot be read are counted by reason (`issueCounts`) and skipped, never failing the request. At most 5,000 lines and 1 MiB of text per request; send a longer file in parts, keeping lines that share a timestamp in one request so identical lines keep their fingerprints. The source\'s `lastSyncedAt` becomes the newest request time read, never later than the import (`recordedThrough`); a line timed more than a day ahead is skipped (`future-timestamp`).',
+    tags: ['traffic'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TrafficLogImportRequest' },
+        },
+      },
+    },
+    responses: {
+      200: jsonResponse('Lines read; counts of imported, duplicate and skipped lines returned.', 'TrafficLogImportResponse'),
+      400: errorResponse('Invalid request, more than 5,000 lines or 1 MiB of text (`traffic-log-import-too-large`), a project domain with no host (`project-domain-has-no-host`), or the project\'s access-log source is staged (`traffic-log-source-staged`): another source records the project\'s traffic, or the log source is paused.'),
+      404: errorResponse('Project not found.'),
+      413: errorResponse('The request body exceeds 7 MiB.'),
     },
   },
   {

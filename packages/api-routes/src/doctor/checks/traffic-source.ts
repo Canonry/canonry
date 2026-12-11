@@ -60,10 +60,21 @@ function isActiveSource(source: TrafficSourceProbe): boolean {
   return source.status !== TrafficSourceStatuses.paused
 }
 
+/** A source fed by access-log imports: nothing is pulled, so it has no sync to lag. */
+function isLogImportSource(source: TrafficSourceProbe): boolean {
+  return source.sourceType === TrafficSourceTypes['generic-log']
+}
+
+const LOG_IMPORT_STEP = 'Import a newer access log with `POST /projects/<project>/traffic/import`.'
+
 function recentDataRemediation(sources: TrafficSourceProbe[], lastSyncedAt: string | null): string {
   const hasCloudflare = sources.some(isCloudflareDirectPush)
-  const hasPullSource = sources.some(source => !isCloudflareDirectPush(source))
+  const hasLogImport = sources.some(isLogImportSource)
+  const hasPullSource = sources.some(source => !isCloudflareDirectPush(source) && !isLogImportSource(source))
 
+  if (hasLogImport && !hasCloudflare && !hasPullSource) {
+    return lastSyncedAt ? `Newest imported request: ${lastSyncedAt}. ${LOG_IMPORT_STEP}` : LOG_IMPORT_STEP
+  }
   if (hasCloudflare && !hasPullSource) {
     return 'Confirm the Cloudflare Worker is deployed on the zone route and forwarding to canonry; reconnect Cloudflare to regenerate the Worker if needed.'
   }
@@ -415,7 +426,9 @@ const recentDataCheck: CheckDefinition = {
       status: CheckStatuses.fail,
       code: 'traffic.recent-data.empty',
       summary: `No traffic data in the last ${RECENT_DATA_FAIL_DAYS} days. The source is connected but isn't ingesting.`,
-      remediation: 'Verify the source\'s configuration with `canonry traffic sources <project>` and run a manual sync to confirm credentials + scopes are still valid.',
+      remediation: activeSources.every(isLogImportSource)
+        ? LOG_IMPORT_STEP
+        : 'Verify the source\'s configuration with `canonry traffic sources <project>` and run a manual sync to confirm credentials + scopes are still valid.',
       details: { sourceCount: activeSources.length, pausedCount: sources.length - activeSources.length },
     }
   },
@@ -679,12 +692,12 @@ const syncLagCheck: CheckDefinition = {
         summary: 'Only paused or staged traffic sources are configured — pull sync lag does not apply.',
       }
     }
-    const sources = activeSources.filter(source => !isCloudflareDirectPush(source))
+    const sources = activeSources.filter(source => !isCloudflareDirectPush(source) && !isLogImportSource(source))
     if (activeSources.length > 0 && sources.length === 0) {
       return {
         status: CheckStatuses.skipped,
         code: 'traffic.sync-lag.push-only',
-        summary: 'Only push traffic sources are connected — pull sync lag does not apply.',
+        summary: 'Only push or access-log import traffic sources are connected — pull sync lag does not apply.',
       }
     }
     if (sources.length === 0) {

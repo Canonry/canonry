@@ -50,6 +50,12 @@ export const cloudflareQueueDrainSummarySchema = z.object({
   acceptedEvents: count,
   /** Events already received earlier: redeliveries of messages that were saved before. */
   duplicateEvents: count,
+  /**
+   * Events inside a span an access-log import of the project already read,
+   * left to the import. With `acceptedEvents` and `duplicateEvents`, every
+   * event the drain delivered. Absent on runs stored before it was kept.
+   */
+  logImportCoveredEvents: count.optional(),
   /** Backlog Cloudflare reported on the first pull. Null when no pull returned. */
   backlogAtFirstPull: count.nullable(),
   /** Backlog Cloudflare reported on the last pull. Null when no pull returned. */

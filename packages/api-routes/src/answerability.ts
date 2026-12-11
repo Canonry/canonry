@@ -238,6 +238,8 @@ export const ANSWERABILITY_NEXT_STEPS = {
   'server-traffic': {
     setUp: (project: string) => `Connect a traffic source (canonry_traffic_connect_cloud_run, canonry_traffic_connect_vercel or canonry_traffic_connect_wordpress; Cloudflare only from the CLI: \`canonry traffic connect cloudflare ${shellQuote(project)} --zone-id <id> --account-id <id>\`).`,
     refresh: () => `Sync the source (canonry_traffic_sync, ${APPROVAL}).`,
+    /** When every source holds imported access logs, which nothing syncs. */
+    refreshImported: (project: string) => `Import a newer access log (\`POST /projects/${encodeURIComponent(project)}/traffic/import\`).`,
   },
   'business-profile': {
     setUp: (project: string) => `Connect Business Profile (\`canonry gbp connect ${shellQuote(project)}\`), then select locations (canonry_gbp_location_select).`,
@@ -267,7 +269,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
     setUp: (project: string) => `Connect Tag Manager on the project's Conversions page, then select a container (\`canonry gtm select ${shellQuote(project)} --account <account-id> --container <container-id>\`).`,
     refresh: () => `Sync Tag Manager (canonry_gtm_sync, ${APPROVAL}).`,
   },
-} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string }>
+} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string; refreshImported?: (project: string) => string }>
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -606,6 +608,9 @@ function readServerTraffic(ctx: ReadContext): SignalRead {
     .from(trafficSources).where(and(eq(trafficSources.projectId, ctx.project.id), isNull(trafficSources.archivedAt))).all()
   const rows = ctx.rows.filter(row => row.integration === StatusIntegrations.traffic)
   const steps = ANSWERABILITY_NEXT_STEPS['server-traffic']
+  const refresh = sources.length > 0 && sources.every(source => source.sourceType === TrafficSourceTypes['generic-log'])
+    ? steps.refreshImported(ctx.project.name)
+    : steps.refresh()
   const lastUpdatedAt = latestOf(sources.map(source => instantOf(source.lastSyncedAt))) ?? instantOf(lastHour)
   let graded: Graded
   if (sources.length === 0) {
@@ -614,11 +619,11 @@ function readServerTraffic(ctx: ReadContext): SignalRead {
       : { state: AnswerabilityStates['not-set-up'], reason: 'No server-side traffic source is connected.', nextStep: steps.setUp(ctx.project.name), lastUpdatedAt: null }
   } else if (rows.length > 0 && rows.every(row => row.state === IntegrationStates.failing)) {
     const error = rows.map(row => row.latestError).find(Boolean)
-    graded = { state: AnswerabilityStates.failing, reason: `Every traffic source's last syncs failed${to ? `, so stored events end ${to}` : ''}.${error ? ` Latest error: ${truncateUtf16(error, ERROR_LIMIT)}` : ''}`, nextStep: `Fix the cause the error names, then: ${steps.refresh()}`, lastUpdatedAt }
+    graded = { state: AnswerabilityStates.failing, reason: `Every traffic source's last syncs failed${to ? `, so stored events end ${to}` : ''}.${error ? ` Latest error: ${truncateUtf16(error, ERROR_LIMIT)}` : ''}`, nextStep: `Fix the cause the error names, then: ${refresh}`, lastUpdatedAt }
   } else if (!lastHour) {
-    graded = { state: AnswerabilityStates.empty, reason: 'No crawler, AI fetch or AI referral event is stored yet.', nextStep: steps.refresh(), lastUpdatedAt }
+    graded = { state: AnswerabilityStates.empty, reason: 'No crawler, AI fetch or AI referral event is stored yet.', nextStep: refresh, lastUpdatedAt }
   } else if (ctx.now.getTime() - Date.parse(lastHour) > RECENT_DATA_WARN_DAYS * DAY_MS) {
-    graded = { state: AnswerabilityStates.stale, reason: `The newest stored event is from ${to}, more than ${RECENT_DATA_WARN_DAYS} days ago.`, nextStep: steps.refresh(), lastUpdatedAt }
+    graded = { state: AnswerabilityStates.stale, reason: `The newest stored event is from ${to}, more than ${RECENT_DATA_WARN_DAYS} days ago.`, nextStep: refresh, lastUpdatedAt }
   } else {
     graded = READY(lastUpdatedAt)
   }

@@ -199,6 +199,18 @@ acknowledge an upstream buffer only after commit. Set `expires_at` to cover the
 transport's complete replay or redelivery horizon; do not reuse the bounded
 `traffic_sources.last_event_ids` pull-overlap ring for pushed or buffered events.
 
+Migration 232 adds `traffic_log_import_hours`, the access-log import ledger: one
+row per project and UTC hour an import read, `fingerprints` a BLOB of the sorted
+8-byte fingerprints of the AI lines imported for that hour, `line_count` how
+many, and `covered_from` / `covered_through` the first and last request the log
+read in that hour, which every other write path (pull syncs, backfills, and the
+Cloudflare Queue drain and direct push through `writeTrafficEventBatch`) leaves
+to the log.
+An imported log can be any age, so rows do not expire like receipts; they
+cascade with the project. A row is keyed by project, not source, so a line is
+never counted twice even after the log source is archived and a new one made.
+It is written only inside the import's rollup transaction.
+
 ### Transaction boundaries
 
 Multi-table writes must be wrapped in a single `db.transaction()` call. `writeAuditLog()` takes the transaction (`Pick<DatabaseClient, 'insert'>`), so the audit write commits with the change.

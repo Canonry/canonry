@@ -492,7 +492,8 @@ export type CloudflareWorkerIngestRequest = CloudflareEdgeEventBatch
 /**
  * Acknowledgement returned by `POST /traffic/cloudflare/ingest`. `acceptedEvents`
  * is the count that normalized and reached the rollup pipeline.
- * `droppedEvents` includes normalization failures and duplicate durable receipts.
+ * `droppedEvents` includes normalization failures, duplicate durable receipts
+ * and requests inside a span an access-log import of the project already read.
  * The `*BucketRows` / `sampleRows` fields report how many hourly-rollup and
  * sample rows the batch touched —
  * diagnostic only; the Worker ignores the body.
@@ -539,6 +540,13 @@ export const trafficSyncResponseSchema = z.object({
   aiUserFetchBucketRows: z.number().int().nonnegative(),
   aiReferralBucketRows: z.number().int().nonnegative(),
   sampleRows: z.number().int().nonnegative(),
+  /**
+   * Requests the sync received inside a span an access-log import of the
+   * project already read (its first to its last request in their UTC hour,
+   * AI evidence or not): left to the import, not counted again and not in
+   * `pulledEvents`. Optional so a newer client reads an older API.
+   */
+  logImportCoveredEvents: z.number().int().nonnegative().optional(),
   /** Residual upstream Queue depth after a bounded sync; present for Queue pull. */
   remainingBacklogCount: z.number().int().nonnegative().optional(),
   /** What the Queue drain did and why it stopped; present for Queue pull. */
@@ -616,8 +624,8 @@ export const trafficLogLineIssueSchema = z.enum([
   /** The `[time]` field is not a day, month, year (to 9999 in UTC), time and UTC offset. */
   'invalid-timestamp',
   /**
-   * The `[time]` is later than the import allows (`notAfterMs`): a server
-   * clock that is wrong, not a request already served.
+   * The `[time]` is more than `TRAFFIC_LOG_IMPORT_FUTURE_SKEW_MS` after the
+   * import: a server clock that is wrong, not a request already served.
    */
   'future-timestamp',
   /** The request has no method and path: `"-"`, TLS bytes sent to the HTTP port, or a proxy `CONNECT`. */
@@ -636,8 +644,28 @@ export const TRAFFIC_LOG_IMPORT_MAX_LINES = 5_000
 export const TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH = 1_048_576
 /** A longer line is counted as `line-too-long` and skipped. */
 export const TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH = 16_384
+/**
+ * A request timed more than this after the import is skipped as
+ * `future-timestamp`. A day covers any clock a few minutes or hours fast.
+ */
+export const TRAFFIC_LOG_IMPORT_FUTURE_SKEW_MS = 86_400_000
 /** Most skipped lines an import response names by line number. */
 export const TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT = 20
+
+/**
+ * `POST /projects/:name/traffic/import` — read raw access-log lines. A file
+ * longer than one request is sent in parts, with lines that share a
+ * timestamp kept in one part so identical lines keep their fingerprints.
+ */
+export const trafficLogImportRequestSchema = z.object({
+  /** Default `combined`. */
+  format: trafficLogFormatSchema.optional(),
+  /** Raw log lines separated by `\n` (`\r\n` accepted). At most `TRAFFIC_LOG_IMPORT_MAX_LINES` lines. */
+  text: z.string().max(TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH),
+  /** Line number of the first line in its file, so skipped lines are reported by file line. Default 1. */
+  firstLineNumber: z.number().int().positive().max(2_147_483_647).optional(),
+})
+export type TrafficLogImportRequest = z.infer<typeof trafficLogImportRequestSchema>
 
 export const trafficLogLineIssueCountSchema = z.object({
   reason: trafficLogLineIssueSchema,
@@ -650,6 +678,84 @@ export const trafficLogLineIssueSampleSchema = z.object({
   reason: trafficLogLineIssueSchema,
 })
 export type TrafficLogLineIssueSample = z.infer<typeof trafficLogLineIssueSampleSchema>
+
+/**
+ * What one import request read and stored. Lines add up:
+ * `linesRead = linesParsed + linesSkipped` and
+ * `linesParsed = selfTrafficExcluded + linesWithoutAiEvidence + linesImported + linesDuplicate + linesCoveredByOtherSource`.
+ * Hit counts cover `linesImported` only, and one line can count in more than
+ * one kind (a crawler sent from an AI answer page is a crawler hit and an AI
+ * referral hit).
+ */
+export const trafficLogImportResponseSchema = z.object({
+  /**
+   * The project's `generic-log` traffic source the lines were imported into;
+   * null when no line was read and the project has none (no source is created
+   * for a request that reads nothing).
+   */
+  sourceId: z.string().nullable(),
+  /** True when this request created that source. */
+  sourceCreated: z.boolean(),
+  format: trafficLogFormatSchema,
+  /** Non-blank lines in the request. */
+  linesRead: z.number().int().nonnegative(),
+  /** Lines that matched the format. */
+  linesParsed: z.number().int().nonnegative(),
+  /** Lines counted in `issueCounts` and skipped. */
+  linesSkipped: z.number().int().nonnegative(),
+  /** Requests from Canonry's own tooling; never stored. */
+  selfTrafficExcluded: z.number().int().nonnegative(),
+  /**
+   * Requests with no AI evidence (people's browsers, uptime checks, plain HTTP
+   * clients); counted in no rollup. The pages a visitor went on to see after
+   * arriving from an AI engine are kept in that visitor's journey.
+   */
+  linesWithoutAiEvidence: z.number().int().nonnegative(),
+  /** Requests with AI evidence stored by this request. */
+  linesImported: z.number().int().nonnegative(),
+  /** Requests with AI evidence that an earlier import already stored; not counted again. */
+  linesDuplicate: z.number().int().nonnegative(),
+  /**
+   * Requests with AI evidence another of the project's traffic sources (not a
+   * log import) already counted: in a UTC hour it stored requests in
+   * (rollups, journeys, agent journeys or samples), at or before where its
+   * counting ends (its `lastSyncedAt`, or the end of a capped WordPress
+   * drain's window); for a line in an hour's first second, also the hour
+   * before, once that source read past the line. Not
+   * stored, so a request a live source and the log both saw is counted once.
+   * In turn, another source that later delivers requests inside the span an
+   * import read leaves them to the log (`logImportCoveredEvents`).
+   */
+  linesCoveredByOtherSource: z.number().int().nonnegative(),
+  crawlerHits: z.number().int().nonnegative(),
+  aiUserFetchHits: z.number().int().nonnegative(),
+  /** Requests that claimed a user-triggered agent but were judged likely fake; never in `aiUserFetchHits`. */
+  aiUserFetchLikelyFakeHits: z.number().int().nonnegative(),
+  /** Browser agents' (Google-Agent, Claude-Agent) requests other than page loads; never in `aiUserFetchHits`. */
+  aiUserFetchBrowserNonPageHits: z.number().int().nonnegative(),
+  aiReferralHits: z.number().int().nonnegative(),
+  /** Self-identified agents no rule names yet (`canonry traffic unrecognized`). */
+  unrecognizedAgentHits: z.number().int().nonnegative(),
+  crawlerBucketRows: z.number().int().nonnegative(),
+  aiUserFetchBucketRows: z.number().int().nonnegative(),
+  aiReferralBucketRows: z.number().int().nonnegative(),
+  sampleRows: z.number().int().nonnegative(),
+  /** Oldest request time among the parsed lines (UTC ISO 8601); null when none parsed. */
+  firstRequestAt: z.string().nullable(),
+  /** Newest request time among the parsed lines (UTC ISO 8601); null when none parsed. */
+  lastRequestAt: z.string().nullable(),
+  /**
+   * The source's `lastSyncedAt` after this request: the newest request time
+   * any import has read, never later than the import. Hours after it read as
+   * not measured, not as zero.
+   */
+  recordedThrough: z.string().nullable(),
+  /** Skipped lines by reason, in reason order; reasons with no line are left out. */
+  issueCounts: z.array(trafficLogLineIssueCountSchema),
+  /** The first skipped lines, at most `TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT`. */
+  issues: z.array(trafficLogLineIssueSampleSchema),
+})
+export type TrafficLogImportResponse = z.infer<typeof trafficLogImportResponseSchema>
 
 /**
  * Async backfill response — returned as soon as the run row is created and the

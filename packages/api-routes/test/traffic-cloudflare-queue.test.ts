@@ -100,7 +100,7 @@ function storedDrain(h: Awaited<ReturnType<typeof harness>>, sourceId: string) {
 function drain(fields: Record<string, unknown>) {
   return {
     type: 'cloudflare-queue', queueId: 'queue-1', pulls: 0, emptyPulls: 0, messagesPulled: 0, messagesAcknowledged: 0, poisonMessages: 0,
-    skippedUnleasedMessages: 0, acceptedEvents: 0, duplicateEvents: 0, backlogAtFirstPull: null, backlogAtLastPull: null,
+    skippedUnleasedMessages: 0, acceptedEvents: 0, duplicateEvents: 0, logImportCoveredEvents: 0, backlogAtFirstPull: null, backlogAtLastPull: null,
     elapsedMs: expect.any(Number), ...fields,
   }
 }

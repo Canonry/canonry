@@ -1308,6 +1308,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Transport-neutral transactional idempotency claims; never returned to an API caller.',
   },
+  trafficLogImportHours: {
+    kind: 'internal-only',
+    reason: 'Fingerprints of imported access-log lines, claimed in the rollup transaction for idempotent imports; only their counts reach a caller, as linesImported and linesDuplicate.',
+  },
   rawEventSamples: {
     kind: 'dto', dto: trafficSampleDtoSchema,
     internal: { ipHash: 'Never exposed, including legacy non-null hashes.', projectId: 'Route scope.', createdAt: 'Ingest bookkeeping.', eventType: 'Exposed as kind with hyphenated wire values.', classifierDetailsJson: 'Exposed as classifier with only declared public fields.' },

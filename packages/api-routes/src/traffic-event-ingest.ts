@@ -24,6 +24,7 @@ import { recordAgentJourneyBatch } from './agent-journey-capture.js'
 import { planScannerBursts, saveScannerBursts } from './agent-scanner-bursts.js'
 import { planAiReferralArrivals, saveAiReferralArrivals } from './ai-referral-arrivals.js'
 import { addLikelyFakeAgentHits } from './likely-fake-agent-rollup.js'
+import { withoutRequestsLogImportsCovered } from './traffic-log-import.js'
 
 // Signatures expire after five minutes. Keep receipts for one additional
 // replay window so clock skew and an edge retry cannot double-count, without
@@ -113,8 +114,10 @@ export interface WriteTrafficEventBatchOptions {
    * Claims the events this batch counts, inside the write transaction; the
    * rest count as duplicates. Only input events the hook returns are counted,
    * each event id once, in input order. Default: one `traffic_event_receipts`
-   * row per event id, expiring after `receiptTtlMs`. Log imports claim in
-   * their own permanent ledger instead.
+   * row per event id, expiring after `receiptTtlMs`, for the events outside
+   * the spans an access-log import of the project already read
+   * (`withoutRequestsLogImportsCovered`). Log imports claim in their own
+   * permanent ledger instead.
    */
   claimEvents?: (tx: TrafficWriteTransaction, events: readonly NormalizedTrafficRequest[]) => NormalizedTrafficRequest[]
   /**
@@ -131,6 +134,8 @@ export interface WriteTrafficEventBatchOptions {
 export interface WriteTrafficEventBatchResult {
   acceptedEvents: number
   duplicateEvents: number
+  /** Events inside a span an access-log import of the project already read; with no `claimEvents` only. */
+  logImportCoveredEvents: number
   selfTrafficExcluded: number
   crawlerHits: number
   aiUserFetchHits: number
@@ -169,6 +174,7 @@ export function writeTrafficEventBatch(
   const expiresAt = new Date(Date.parse(opts.receivedAt) + opts.receiptTtlMs).toISOString()
   let acceptedEvents = 0
   let duplicateEvents = 0
+  let logImportCoveredEvents = 0
   let crawlerBucketRows = 0
   let aiUserFetchBucketRows = 0
   let aiReferralBucketRows = 0
@@ -229,7 +235,11 @@ export function writeTrafficEventBatch(
       }
       duplicateEvents = opts.events.length - claimedEvents.length
     } else {
-      for (const event of opts.events) {
+      // A Queue drain delivers messages days old, and a Worker retries a
+      // push: requests inside a span a log import already read stay the import's.
+      const delivered = withoutRequestsLogImportsCovered(tx, opts.projectId, opts.events)
+      logImportCoveredEvents = delivered.left
+      for (const event of delivered.kept) {
         const claim = tx
           .insert(trafficEventReceipts)
           .values({
@@ -562,6 +572,7 @@ export function writeTrafficEventBatch(
   return {
     acceptedEvents,
     duplicateEvents,
+    logImportCoveredEvents,
     selfTrafficExcluded,
     crawlerHits,
     aiUserFetchHits,
