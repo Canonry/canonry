@@ -2,9 +2,19 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers, type HealthSnapshotDto, type ProjectOverviewDto, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import {
+  CitationStates,
+  RunKinds,
+  RunStatuses,
+  RunTriggers,
+  type HealthSnapshotDto,
+  type ProjectOverviewDto,
+  type TrafficPagesResponse,
+  type VisibilityReportResponse,
+} from '@canonry/canonry-contracts'
 import { createClient, healthSnapshots, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
@@ -238,6 +248,24 @@ describe('spot checks stay out of sweep series and latest-sweep picks', () => {
 
     const landscape = await get<{ runIds: string[] }>('/api/v1/projects/spot/analytics/competitors?runId=latest')
     expect(landscape.body.runIds).toEqual([ctx.latestSweep.id])
+  })
+
+  it('traffic pages count cited answers from the two sweeps only, and name the latest sweep', async () => {
+    // Give every stored answer a captured page: a cited one links the project's /guide.
+    ctx.db.update(querySnapshots).set({ captureStatus: 'complete', citedUrls: ['https://spot.example.com/guide'] })
+      .where(eq(querySnapshots.citationState, CitationStates.cited)).run()
+    ctx.db.update(querySnapshots).set({ captureStatus: 'complete', citedUrls: ['https://other.example.com/guide'] })
+      .where(eq(querySnapshots.citationState, CitationStates['not-cited'])).run()
+    const { status, body } = await get<TrafficPagesResponse>('/api/v1/projects/spot/traffic/pages?since=2026-11-10T00:00:00.000Z&until=2026-11-10T23:00:00.000Z')
+    expect(status).toBe(200)
+    // The 11:30 spot check is the newest run; taken as the latest sweep it would be named here.
+    expect(body.citations).toMatchObject({
+      latestRun: { id: ctx.latestSweep.id, createdAt: ctx.latestSweep.createdAt }, runCount: 2, sweepsWithPages: 2,
+      // Two answers per sweep. With the spot checks: 6.
+      answers: { nonBrand: 4, branded: 0, unclassified: 0 },
+    })
+    // A at 10:00, A and B at 11:00 cite /guide. With the 10:30 spot check (B cited): 4.
+    expect(body.pages.map(row => [row.path, row.citedAnswers])).toEqual([['/guide', { nonBrand: 3, branded: 0, unclassified: 0 }]])
   })
 
   it('analytics sources refuses a pinned spot check with a reason that names it', async () => {

@@ -64,6 +64,7 @@ import { historyRoutes } from './history.js'
 import { analyticsRoutes } from './analytics.js'
 import { intelligenceRoutes } from './intelligence.js'
 import { trafficAnalyticsRoutes } from './traffic-analytics.js'
+import { trafficPagesRoutes } from './traffic-pages.js'
 import { trafficSamplesRoutes } from './traffic-samples.js'
 import { trafficUnrecognizedAgentsRoutes } from './traffic-unrecognized-agents.js'
 import { journeyRoutes } from './journeys.js'
@@ -794,6 +795,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(analyticsRoutes)
     await api.register(intelligenceRoutes)
     await api.register(trafficAnalyticsRoutes)
+    await api.register(trafficPagesRoutes)
     await api.register(organicEvidenceRoutes)
     await api.register(referralAssessmentRoutes)
     await api.register(trafficSamplesRoutes)

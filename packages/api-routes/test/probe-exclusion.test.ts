@@ -323,6 +323,24 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.posts.map((post) => post.url)).toEqual(['https://reddit.com/r/aeo/comments/1real1'])
   })
 
+  it('traffic/pages credits the pages the real run cites, never a probe\'s', async () => {
+    const cite = (runId: string, citedUrls: string[]) => ctx.db.insert(querySnapshots).values({
+      id: crypto.randomUUID(), runId, queryId: ctx.queryId, provider: 'openai', citationState: 'cited',
+      citedDomains: [], citedUrls, captureStatus: 'complete', answerMentioned: false, createdAt: new Date().toISOString(),
+    }).run()
+    cite(ctx.realRunId, ['https://real-brand.example.com/pricing'])
+    cite(ctx.probeRunId, ['https://real-brand.example.com/probe-only'])
+
+    const { status, body } = await get<{
+      citations: { latestRun: { id: string } | null; runCount: number }
+      pages: Array<{ path: string; citedAnswers: { nonBrand: number | null; branded: number | null; unclassified: number } }>
+    }>('/api/v1/projects/probe-excl/traffic/pages')
+    expect(status).toBe(200)
+    expect(body.citations.latestRun?.id).toBe(ctx.realRunId)
+    expect(body.citations.runCount).toBe(1)
+    expect(body.pages.map((page) => [page.path, page.citedAnswers])).toEqual([['/pricing', { nonBrand: 1, branded: 0, unclassified: 0 }]])
+  })
+
   it('overview composite returns the real run as latest answer-visibility run', async () => {
     const { body } = await get<{ latestRun: { run: { id: string } | null } | null }>(
       `/api/v1/projects/probe-excl/overview`,
