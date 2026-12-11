@@ -120,7 +120,7 @@ import { createProviderSettingsController } from "./provider-settings.js";
 import { createProviderConnectionTestStore } from "./provider-connection-tests.js";
 import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbedProjectTabs } from "./embed.js";
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
-import { saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
+import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
 import { getPlacesConfig } from "./places-config.js";
 import {
   getGoogleAuthConfig,
@@ -2469,9 +2469,9 @@ export async function createServer(opts: {
       createdAt: string;
       updatedAt: string;
     }) => {
-      const updated = upsertWordpressConnection(opts.config, connection);
-      persistConfigPatch(opts.config);
-      return updated;
+      return editWordpressConnection(opts.config, persistedConfigPath, connection.projectName, config =>
+        upsertWordpressConnection(config, connection),
+      );
     },
     updateConnection: (
       projectName: string,
@@ -2484,14 +2484,14 @@ export async function createServer(opts: {
         updatedAt: string;
       }>,
     ) => {
-      const updated = patchWordpressConnection(opts.config, projectName, patch);
-      if (updated) persistConfigPatch(opts.config);
-      return updated;
+      return editWordpressConnection(opts.config, persistedConfigPath, projectName, config =>
+        patchWordpressConnection(config, projectName, patch),
+      );
     },
     deleteConnection: (projectName: string) => {
-      const removed = removeWordpressConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
+      return editWordpressConnection(opts.config, persistedConfigPath, projectName, config =>
+        removeWordpressConnection(config, projectName),
+      );
     },
   } as const;
 
