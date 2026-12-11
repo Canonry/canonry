@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.162.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'WordPress blog drafts',
+      text: 'Review a post on staging and use its revision to edit the draft on sites with the Canonry post module.',
+      command: 'canonry wordpress post <project> <id> --staging --format json',
+    }] : [],
+  },
+  {
     version: '7.161.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Reply to Google reviews',

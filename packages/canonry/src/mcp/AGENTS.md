@@ -263,3 +263,7 @@ only restore a connection's built-in endpoint (`reset.baseUrl`).
 Webflow draft tools accept JSON text in `structuredData`. The `canonry_webflow_schema_check` tool compares CMS data with public HTML and needs live read access.
 
 The Webflow asset upload tool accepts base64 bytes and returns verified public image metadata. Keep signed storage parameters outside tool arguments and responses.
+
+## WordPress
+
+The `wordpress` toolkit uses the connected site, with no credentials or local paths in tool inputs. Post reads call the provider and stay out of stored-only. Create and update are writes. A reference lets the caller recover an uncertain create with `canonry_wordpress_posts`.

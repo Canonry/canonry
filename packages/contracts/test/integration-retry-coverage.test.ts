@@ -34,7 +34,6 @@ const KNOWN_WITHOUT_RETRY = new Set([
   'integration-cloud-run',
   'integration-openai-ads',
   'integration-vercel',
-  'integration-wordpress',
   'integration-wordpress-traffic',
   // These two call through an injected `fetchImpl`, which the scanner below
   // did not recognise until it matched that form too; they predate the rule

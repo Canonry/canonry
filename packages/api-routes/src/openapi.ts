@@ -41,6 +41,7 @@ import {
   webflowChangesQuerySchema,
   webflowPageDetailQuerySchema,
   webflowPagesQuerySchema,
+  wordpressPostStatusFilterSchema,
 } from '@canonry/canonry-contracts'
 import {
   buildComponentSchemas,
@@ -743,6 +744,14 @@ const wordpressEnvQueryParameter: OpenApiParameter = {
   in: 'query',
   description: 'WordPress environment to target.',
   schema: { type: 'string', enum: ['live', 'staging'] },
+}
+
+const wordpressPostIdParameter: OpenApiParameter = {
+  name: 'id',
+  in: 'path',
+  required: true,
+  description: 'WordPress post ID.',
+  schema: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
 }
 
 const wordpressSlugQueryParameter: OpenApiParameter = {
@@ -7210,6 +7219,89 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('WordPress page returned.', 'WordpressPageDetailDto'),
       400: errorResponse('Invalid slug or environment.'),
       404: errorResponse('Project, connection, or page not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/wordpress/posts',
+    summary: 'List WordPress posts',
+    description: 'Pass the returned nextCursor with the same environment and filters to continue.',
+    tags: ['wordpress'],
+    parameters: [
+      nameParameter,
+      wordpressEnvQueryParameter,
+      {
+        name: 'status',
+        in: 'query',
+        description: 'Filter by post status.',
+        schema: { type: 'string', enum: wordpressPostStatusFilterSchema.options },
+      },
+      {
+        name: 'reference',
+        in: 'query',
+        description: 'Filter by the exact caller reference.',
+        schema: stringSchema,
+      },
+      {
+        name: 'cursor',
+        in: 'query',
+        description: 'Opaque cursor returned by the preceding result.',
+        schema: stringSchema,
+      },
+    ],
+    responses: {
+      200: jsonResponse('WordPress posts returned.', 'WordpressPostListDto'),
+      400: errorResponse('Invalid filters, cursor, environment, or missing connection.'),
+      404: errorResponse('Project not found.'),
+      502: errorResponse('WordPress read failed.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/wordpress/posts/{id}',
+    summary: 'Get a WordPress post by ID',
+    tags: ['wordpress'],
+    parameters: [nameParameter, wordpressPostIdParameter, wordpressEnvQueryParameter],
+    responses: {
+      200: jsonResponse('WordPress post returned.', 'WordpressPostDetailDto'),
+      400: errorResponse('Invalid post ID, environment, or missing connection.'),
+      404: errorResponse('Project or post not found.'),
+      502: errorResponse('WordPress read failed.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/wordpress/posts',
+    summary: 'Create a WordPress draft post',
+    description: 'The selected WordPress site and caller reference identify a draft creation. ' +
+      'If the reference already identifies a post, returns that post with adopted set to true and preserves its fields. ' +
+      'Otherwise creates and verifies a new draft. Provide either reference or noReference (true).',
+    tags: ['wordpress'],
+    parameters: [nameParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/WordpressCreatePostRequest' } } } },
+    responses: {
+      200: jsonResponse('WordPress draft created or existing post adopted.', 'WordpressPostCreateDto'),
+      400: errorResponse('Invalid draft request, missing connection, or caller reference meta unavailable.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The requested slug is already taken or the caller reference is ambiguous.'),
+      502: errorResponse('WordPress write or verification failed. For UNKNOWN_OUTCOME, inspect WordPress before attempting another write.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/wordpress/posts/{id}',
+    summary: 'Update a WordPress post',
+    description: 'The site must support guarded draft updates. Supply the expectedRevision from the reviewed post. Updates the supplied fields and verifies the result. ' +
+      'The post keeps its status and caller reference.',
+    tags: ['wordpress'],
+    parameters: [nameParameter, wordpressPostIdParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/WordpressUpdatePostRequest' } } } },
+    responses: {
+      200: jsonResponse('WordPress post updated.', 'WordpressPostDetailDto'),
+      400: errorResponse('Invalid post update, environment, or missing connection.'),
+      404: errorResponse('Project or post not found.'),
+      409: errorResponse('The post changed since it was read or the requested slug is already taken.'),
+      502: errorResponse('WordPress write or verification failed. For UNKNOWN_OUTCOME, inspect WordPress before attempting another write.'),
     },
   },
   {

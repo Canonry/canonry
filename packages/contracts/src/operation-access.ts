@@ -56,6 +56,8 @@ export const LIVE_READ_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/projects/{name}/wordpress/status',
   'GET /api/v1/projects/{name}/wordpress/pages',
   'GET /api/v1/projects/{name}/wordpress/page',
+  'GET /api/v1/projects/{name}/wordpress/posts',
+  'GET /api/v1/projects/{name}/wordpress/posts/{id}',
   'GET /api/v1/projects/{name}/wordpress/schema',
   'GET /api/v1/projects/{name}/wordpress/schema/status',
   'GET /api/v1/projects/{name}/wordpress/llms-txt',

@@ -455,6 +455,10 @@ const expectedToolNames = [
   'canonry_conversion_tracking_contract_create',
   'canonry_conversion_tracking_contract_update',
   'canonry_conversion_tracking_contract_delete',
+  'canonry_wordpress_posts',
+  'canonry_wordpress_post',
+  'canonry_wordpress_create_post',
+  'canonry_wordpress_update_post',
   'canonry_wordpress_status',
   'canonry_wordpress_pages',
   'canonry_wordpress_page',
@@ -1013,8 +1017,16 @@ describe('MCP tool registry', () => {
     }
   })
 
+  it('keeps remote WordPress drafts off stored-only connections and restricts edits to writers', () => {
+    const wordpress = (scope: Parameters<typeof getCanonryMcpTools>[0]) =>
+      getCanonryMcpTools(scope).filter(tool => tool.tier === 'wordpress' && tool.name.includes('_post')).map(tool => tool.name)
+    expect(wordpress('stored-only')).toEqual([])
+    expect(wordpress('read-only')).toEqual(['canonry_wordpress_posts', 'canonry_wordpress_post'])
+    expect(wordpress('all')).toEqual(expect.arrayContaining(['canonry_wordpress_create_post', 'canonry_wordpress_update_post']))
+  })
+
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(305)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(307)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,

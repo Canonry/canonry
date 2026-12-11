@@ -212,6 +212,13 @@ describe('canonry-mcp stdio', () => {
     expect(envelope.error.code).toBe('VALIDATION_ERROR')
     expect(envelope.error.details?.issues).toBeTruthy()
 
+    await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'wordpress' } })
+    const posts = await client.callTool({
+      name: 'canonry_wordpress_posts',
+      arguments: { project: 'acme', env: 'staging', status: 'draft', reference: 'r-1' },
+    })
+    expect(posts.structuredContent).toEqual({ env: 'staging', posts: [], nextCursor: null })
+
     const trafficLoad = await client.callTool({ name: 'canonry_load_toolkit', arguments: { name: 'traffic' } })
     expect(trafficLoad.isError).not.toBe(true)
 
@@ -564,6 +571,12 @@ async function startStubApi(onRunRequest?: (body: unknown) => void, onRequest?: 
 
 function handleRequest(request: IncomingMessage, response: ServerResponse, onRunRequest?: (body: unknown) => void): void {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+  if (request.method === 'GET' && url.pathname === '/api/v1/projects/acme/wordpress/posts'
+    && url.searchParams.get('reference') === 'r-1' && url.searchParams.get('status') === 'draft'
+    && url.searchParams.get('env') === 'staging') {
+    send(response, { env: 'staging', posts: [], nextCursor: null })
+    return
+  }
   if (url.pathname === '/api/v1/projects/acme/gbp/reviews/attempt') {
     send(response, { ...replyLookup, status: 'uncertain', updateTime: null })
     return

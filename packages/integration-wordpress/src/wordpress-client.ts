@@ -130,6 +130,27 @@ function buildAuthErrorMessage(res: Response, responseText: string): string {
   return 'WordPress credentials are invalid or lack permission for this action'
 }
 
+export function fetchWordpressRest(
+  connection: WordpressClientConnection,
+  siteUrl: string,
+  path: string,
+  init?: RequestInit,
+  timeoutMs = WP_REQUEST_TIMEOUT_MS,
+): Promise<Response> {
+  const isFormDataBody = typeof FormData !== 'undefined' && init?.body instanceof FormData
+  return (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
+    ...init,
+    // Do not let global fetch follow redirects with Basic Auth credentials.
+    redirect: 'error',
+    headers: {
+      'Authorization': `Basic ${encodeBasicAuth(connection.username, connection.appPassword)}`,
+      ...(init?.body != null && !isFormDataBody ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers ?? {}),
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+}
+
 async function fetchJson<T>(
   connection: WordpressClientConnection,
   siteUrl: string,
@@ -137,26 +158,7 @@ async function fetchJson<T>(
   init?: RequestInit,
   timeoutMs = WP_REQUEST_TIMEOUT_MS,
 ): Promise<{ body: T; response: Response }> {
-  // Recommendation: Use HTTPS for authenticated REST calls to protect Basic Auth credentials
-  if (siteUrl.startsWith('http:')) {
-    // We don't block, but warn in logs if we had a proper logger here.
-    // The credentials (Basic Auth) are being sent over plaintext.
-  }
-
-  const isFormDataBody = typeof FormData !== 'undefined' && init?.body instanceof FormData
-  const encoded = encodeBasicAuth(connection.username, connection.appPassword)
-  const res = await (connection.fetchImpl ?? fetch)(`${normalizeSiteUrl(siteUrl)}${path}`, {
-    ...init,
-    // Defense-in-depth for direct callers without createGuardedFetch: never
-    // auto-follow unvalidated redirects with Basic Auth credentials.
-    redirect: 'error',
-    headers: {
-      'Authorization': `Basic ${encoded}`,
-      ...(init?.body != null && !isFormDataBody ? { 'Content-Type': 'application/json' } : {}),
-      ...(init?.headers ?? {}),
-    },
-    signal: AbortSignal.timeout(timeoutMs),
-  })
+  const res = await fetchWordpressRest(connection, siteUrl, path, init, timeoutMs)
 
   if (res.status === 401 || res.status === 403) {
     const text = await readBoundedText(res, 64 * 1024).catch(() => '')
@@ -176,6 +178,7 @@ async function fetchJson<T>(
     const text = await readBoundedText(res, 64 * 1024).catch(() => '')
     // A proxy may echo the request header or its value. Remove both before
     // shortening the diagnostic, so a partial credential cannot survive.
+    const encoded = encodeBasicAuth(connection.username, connection.appPassword)
     let detail = (text || res.statusText).replaceAll(`Basic ${encoded}`, '***').replaceAll(encoded, '***')
     if (connection.appPassword) detail = detail.replaceAll(connection.appPassword, '***')
     if (connection.username) detail = detail.replaceAll(connection.username, '***')

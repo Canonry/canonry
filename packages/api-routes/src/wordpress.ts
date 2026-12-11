@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { eq } from 'drizzle-orm'
 import { projects } from '@canonry/canonry-db'
 import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
 import {
   AppError,
   asRecord,
@@ -16,8 +17,13 @@ import {
   OutcomeStatuses,
   providerError,
   providerRateLimited,
+  unknownOutcome,
   validateWordpressMediaBytes,
   validationError,
+  wordpressCreatePostRequestSchema,
+  wordpressEnvSchema,
+  wordpressListPostsInputSchema,
+  wordpressUpdatePostRequestSchema,
 } from '@canonry/canonry-contracts'
 import type {
   OutcomeReasonCode,
@@ -31,26 +37,30 @@ import {
   buildManualStagingPush,
   bulkSetSeoMeta,
   createPage,
+  createPost,
   deploySchemaFromProfile,
   diffPageAcrossEnvironments,
   getLlmsTxt,
   getPageDetail,
   getPageSchema,
+  getPost,
   getSchemaStatus,
   getSiteStatus,
   getWpStagingAdminUrl,
   listActivePlugins,
   listPages,
+  listPosts,
   parseEnv,
   runAudit,
   setSeoMeta,
   updatePageBySlug,
+  updatePost,
   uploadMedia,
   verifyWordpressConnection,
   WordpressApiError,
 } from '@canonry/canonry-integration-wordpress'
 import type { SchemaProfileFile, WordpressClientConnection, WordpressConnectionRecord } from '@canonry/canonry-integration-wordpress'
-import { createGuardedFetch, EgressFailedError, EgressRefusedError } from './guarded-fetch.js'
+import { createGuardedFetch, EgressFailedError, EgressRefusedError, type GuardedFetch } from './guarded-fetch.js'
 import { failedOutcome, reportFeatureOutcome, withFeatureOutcome, type FeatureOutcome } from './feature-outcome.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { resolveWebhookTarget } from './webhooks.js'
@@ -66,6 +76,9 @@ interface IndexingErrorBody {
 }
 
 const WORDPRESS_MEDIA_UPLOAD_BODY_LIMIT = 16 * 1024 * 1024
+
+const wordpressPostEnvironmentSchema = z.strictObject({ env: wordpressEnvSchema.optional() })
+const wordpressListPostsQuerySchema = wordpressListPostsInputSchema.extend(wordpressPostEnvironmentSchema.shape)
 
 export interface WordpressConnectionStore {
   getConnection: (projectName: string) => WordpressConnectionRecord | undefined
@@ -107,6 +120,10 @@ function toAppError(error: WordpressApiError): AppError {
       return new AppError('AUTH_INVALID', error.message, error.statusCode)
     case 'NOT_FOUND':
       return new AppError('NOT_FOUND', error.message, error.statusCode)
+    case 'CONFLICT':
+      return conflict(error.message)
+    case 'UNKNOWN_OUTCOME':
+      return unknownOutcome(error.message)
     case 'UNSUPPORTED':
     case 'VALIDATION_ERROR':
       return validationError(error.message)
@@ -181,6 +198,24 @@ function schemaDeployOutcome(results: WordpressSchemaDeployEntryResultDto[]): Fe
   return { status: deployed > 0 ? OutcomeStatuses.partial : OutcomeStatuses.failed, reasonCode, counts }
 }
 
+function parsePostInput<T>(schema: z.ZodType<T>, input: unknown): T {
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) {
+    throw validationError(parsed.error.issues.map(issue => (
+      issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message
+    )).join('. '))
+  }
+  return parsed.data
+}
+
+function parsePostId(value: string): number {
+  const id = Number(value)
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(id) || id < 1) {
+    throw validationError('WordPress post id must be a positive integer')
+  }
+  return id
+}
+
 export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoutesOptions) {
   const allowLoopback = opts.allowLoopbackWebhooks === true
 
@@ -196,6 +231,14 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
   // there (`http://169.254.169.254/...`), would otherwise be a
   // credential-bearing SSRF. Checking the URL once at connect is not enough.
   const egressFetch = createGuardedFetch({ allowLoopback })
+  const sendPostMutation = createGuardedFetch({ allowLoopback, honorErrorRedirect: true })
+  const fetchPostWrite: GuardedFetch = (input, init) => {
+    const method = (init?.method ?? 'GET').toUpperCase()
+    // Preflight and verification use the usual per-hop guard. A mutation must
+    // stop on a redirect because WordPress may already have accepted the write.
+    const fetchImpl = method === 'GET' || method === 'HEAD' || method === 'OPTIONS' ? egressFetch : sendPostMutation
+    return fetchImpl(input, init)
+  }
   function guarded(connection: WordpressConnectionRecord): WordpressClientConnection {
     return {
       ...connection,
@@ -402,6 +445,64 @@ export async function wordpressRoutes(app: FastifyInstance, opts: WordpressRoute
       }
       const env = parseEnvInput(request.query?.env)
       return getPageDetail(connection, slug, env)
+    })
+  })
+
+  app.get<{ Params: { name: string } }>('/projects/:name/wordpress/posts', async (request) => {
+    return withWordpressErrorHandling(async () => {
+      const { env, ...filters } = parsePostInput(wordpressListPostsQuerySchema, request.query)
+      const project = resolveProject(app.db, request.params.name)
+      const connection = requireConnection(requireStore(), project.name)
+      return listPosts(connection, filters, env)
+    })
+  })
+
+  app.get<{ Params: { name: string; id: string } }>('/projects/:name/wordpress/posts/:id', async (request) => {
+    return withWordpressErrorHandling(async () => {
+      const id = parsePostId(request.params.id)
+      const { env } = parsePostInput(wordpressPostEnvironmentSchema, request.query)
+      const project = resolveProject(app.db, request.params.name)
+      const connection = requireConnection(requireStore(), project.name)
+      return getPost(connection, id, env)
+    })
+  })
+
+  app.post<{ Params: { name: string } }>('/projects/:name/wordpress/posts', async (request) => {
+    return withWordpressErrorHandling(async () => {
+      const { env, ...input } = parsePostInput(wordpressCreatePostRequestSchema, request.body)
+      const project = resolveProject(app.db, request.params.name)
+      const connection = { ...requireConnection(requireStore(), project.name), fetchImpl: fetchPostWrite }
+      const post = await createPost(connection, input, env)
+      if (!post.adopted) {
+        writeAuditLog(app.db, {
+          projectId: project.id,
+          actor: 'api',
+          action: 'wordpress.post-created',
+          entityType: 'wordpress_post',
+          entityId: String(post.id),
+          diff: { env: post.env },
+        })
+      }
+      return post
+    })
+  })
+
+  app.patch<{ Params: { name: string; id: string } }>('/projects/:name/wordpress/posts/:id', async (request) => {
+    return withWordpressErrorHandling(async () => {
+      const id = parsePostId(request.params.id)
+      const { env, ...input } = parsePostInput(wordpressUpdatePostRequestSchema, request.body)
+      const project = resolveProject(app.db, request.params.name)
+      const connection = { ...requireConnection(requireStore(), project.name), fetchImpl: fetchPostWrite }
+      const post = await updatePost(connection, id, input, env)
+      writeAuditLog(app.db, {
+        projectId: project.id,
+        actor: 'api',
+        action: 'wordpress.post-updated',
+        entityType: 'wordpress_post',
+        entityId: String(post.id),
+        diff: { env: post.env },
+      })
+      return post
     })
   })
 

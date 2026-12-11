@@ -383,6 +383,7 @@ import {
   visibilityStatsDtoSchema,
   wordpressAuditDtoSchema,
   wordpressBulkMetaResultDtoSchema,
+  wordpressCreatePostRequestSchema,
   wordpressDiffDtoSchema,
   wordpressLlmsTxtDtoSchema,
   wordpressManualAssistDtoSchema,
@@ -390,6 +391,9 @@ import {
   wordpressOnboardResultDtoSchema,
   wordpressPageDetailDtoSchema,
   wordpressPageListDtoSchema,
+  wordpressPostCreateDtoSchema,
+  wordpressPostDetailDtoSchema,
+  wordpressPostListDtoSchema,
   wordpressSchemaBlockDtoSchema,
   wordpressSchemaDeployResultDtoSchema,
   wordpressSchemaStatusResultDtoSchema,
@@ -424,6 +428,7 @@ import {
   webflowUploadAssetRequestSchema,
   webflowUploadedAssetSchema,
   wordpressStatusDtoSchema,
+  wordpressUpdatePostRequestSchema,
 } from '@canonry/canonry-contracts'
 
 /**
@@ -846,6 +851,7 @@ const SCHEMA_TABLE = {
   VisibilityStatsDto: visibilityStatsDtoSchema,
   WordpressAuditDto: wordpressAuditDtoSchema,
   WordpressBulkMetaResultDto: wordpressBulkMetaResultDtoSchema,
+  WordpressCreatePostRequest: wordpressCreatePostRequestSchema,
   WordpressDiffDto: wordpressDiffDtoSchema,
   WordpressLlmsTxtDto: wordpressLlmsTxtDtoSchema,
   WordpressManualAssistDto: wordpressManualAssistDtoSchema,
@@ -853,6 +859,9 @@ const SCHEMA_TABLE = {
   WordpressOnboardResultDto: wordpressOnboardResultDtoSchema,
   WordpressPageDetailDto: wordpressPageDetailDtoSchema,
   WordpressPageListDto: wordpressPageListDtoSchema,
+  WordpressPostCreateDto: wordpressPostCreateDtoSchema,
+  WordpressPostDetailDto: wordpressPostDetailDtoSchema,
+  WordpressPostListDto: wordpressPostListDtoSchema,
   WordpressSchemaBlockDto: wordpressSchemaBlockDtoSchema,
   WordpressSchemaDeployResultDto: wordpressSchemaDeployResultDtoSchema,
   WordpressSchemaStatusResultDto: wordpressSchemaStatusResultDtoSchema,
@@ -887,6 +896,7 @@ const SCHEMA_TABLE = {
   WebflowUploadAssetRequest: webflowUploadAssetRequestSchema,
   WebflowUploadedAsset: webflowUploadedAssetSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
+  WordpressUpdatePostRequest: wordpressUpdatePostRequestSchema,
 
   // Shared envelope used by every 4xx/5xx response. Defined locally because
   // the API never returns this from a typed handler — it's emitted by the

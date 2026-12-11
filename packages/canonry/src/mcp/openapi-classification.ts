@@ -479,6 +479,10 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/wordpress/staging/status': 'included',
   'POST /api/v1/projects/{name}/wordpress/staging/push': 'included',
   // Onboarding can include private WordPress credentials. Use the CLI or dashboard.
+  'GET /api/v1/projects/{name}/wordpress/posts': 'included',
+  'GET /api/v1/projects/{name}/wordpress/posts/{id}': 'included',
+  'POST /api/v1/projects/{name}/wordpress/posts': 'included',
+  'PATCH /api/v1/projects/{name}/wordpress/posts/{id}': 'included',
   'POST /api/v1/projects/{name}/wordpress/onboard': 'deferred',
   'POST /api/v1/projects/{name}/ga/connect': 'included',
   'DELETE /api/v1/projects/{name}/ga/disconnect': 'included',
