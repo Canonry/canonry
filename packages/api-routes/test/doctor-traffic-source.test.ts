@@ -836,7 +836,7 @@ describe('check definitions', () => {
 
 describe('access-log import sources', () => {
   const syncLagCheck = checkById('traffic.source.sync-lag')
-  const IMPORT_STEP = 'Import a newer access log with `POST /projects/<project>/traffic/import`.'
+  const IMPORT_STEP = 'Import a newer access log with `canonry traffic import <project> --file <path>`.'
 
   it('points a log-only project with no data at an import, and one with a pulled source at a sync', async () => {
     insertTrafficSource(h, { sourceType: 'generic-log', displayName: 'Access log import' })

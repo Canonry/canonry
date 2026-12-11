@@ -36,6 +36,25 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.158.0',
+    // Importing needs write authority. A hosted dashboard's readers import
+    // through their agent (MCP takes log text), so they get no CLI command.
+    highlights: ({ whatsNewOnly, canWrite }) => canWrite ? [{
+      title: 'Import AI traffic from server logs',
+      text: 'If your site runs on your own server, import its nginx or Apache access log to see AI crawler visits, AI user fetches and AI referrals.',
+      bullets: whatsNewOnly
+        ? [
+            'Importing the same lines again, or an overlapping rotated file, never counts a request twice.',
+            'Ask your agent to import the log lines.',
+          ]
+        : [
+            'Plain or gzip files. Importing a file again, or an overlapping rotated file, never counts a request twice.',
+            'Ask your agent to import log lines, or run the command below.',
+          ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic import <project> --file /var/log/nginx/access.log' } : {}),
+    }] : [],
+  },
+  {
     version: '7.155.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'Per-page AI traffic and citations for one engine',

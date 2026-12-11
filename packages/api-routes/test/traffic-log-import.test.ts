@@ -1218,7 +1218,7 @@ describe('access-log source authority', () => {
         code: 'VALIDATION_ERROR',
         details: {
           reason: 'traffic-log-source-not-pulled', sourceType: 'generic-log',
-          remediation: 'Import the access log with `POST /projects/test-project/traffic/import`; lines already imported are skipped.',
+          remediation: 'Import the access log with `canonry traffic import test-project --file <path>`; lines already imported are skipped.',
         },
       })
     }
@@ -1262,7 +1262,7 @@ describe('readers of a log source', () => {
     }).signals.find(signal => signal.signal === 'server-traffic')!
     expect(await serverTraffic()).toMatchObject({
       state: 'stale',
-      nextStep: 'Import a newer access log (`POST /projects/test-project/traffic/import`).',
+      nextStep: 'Import a newer access log (`canonry traffic import test-project --file <path>`, or canonry_traffic_import, needs approval).',
     })
     // Control: with a pulled source beside it, the next step is a sync.
     await h.connectCloudRun()

@@ -1,4 +1,4 @@
-import { WEBFLOW_MAX_IMAGE_BASE64, WORDPRESS_MEDIA_MAX_BASE64_LENGTH } from '@canonry/canonry-contracts'
+import { TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH, WEBFLOW_MAX_IMAGE_BASE64, WORDPRESS_MEDIA_MAX_BASE64_LENGTH } from '@canonry/canonry-contracts'
 
 export const CANONRY_MCP_TIERS = [
   'seo',
@@ -28,6 +28,8 @@ export function mcpUploadBodyLimit(tiers: readonly CanonryMcpTier[]): number | u
   const bytes = Math.max(
     tiers.includes('webflow') ? WEBFLOW_MAX_IMAGE_BASE64 : 0,
     tiers.includes('wordpress') ? WORDPRESS_MEDIA_MAX_BASE64_LENGTH : 0,
+    // A JSON control character in access-log text occupies six bytes.
+    tiers.includes('traffic') ? TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH * 6 : 0,
   )
   return bytes > 0 ? bytes + 64 * 1024 : undefined
 }
@@ -141,8 +143,8 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'traffic',
     title: 'Server-side traffic ingestion',
-    description: 'Read complete 7/14/30/90/180-day traffic analytics and crawler / AI-referral hourly rollups straight from server logs (no GA dependency), assess AI-referral bursts from stored evidence (raw counts, candidate bursts, a separate adjusted estimate, coverage limits), connect Cloud Run / WordPress / Vercel sources, trigger syncs, and backfill Cloud Run / Vercel windows.',
-    whenToLoad: 'Load when you need server-log evidence of crawler hits, user-triggered agent request journeys or AI-referral sessions (e.g. confirming GPTBot or ChatGPT-User on a page), when reviewing candidate AI-referral bursts before quoting server-side AI referral totals, or when wiring up / syncing a traffic source.',
+    description: 'Read complete 7/14/30/90/180-day traffic analytics and crawler / AI-referral hourly rollups straight from server logs (no GA dependency), assess AI-referral bursts from stored evidence (raw counts, candidate bursts, a separate adjusted estimate, coverage limits), connect Cloud Run / WordPress / Vercel sources, import nginx or Apache access-log lines, trigger syncs, and backfill Cloud Run / Vercel windows.',
+    whenToLoad: 'Load when you need server-log evidence of crawler hits, user-triggered agent request journeys or AI-referral sessions (e.g. confirming GPTBot or ChatGPT-User on a page), when reviewing candidate AI-referral bursts before quoting server-side AI referral totals, when wiring up / syncing a traffic source, or when importing a web server access log for a site on another host.',
   },
   {
     name: 'agent',

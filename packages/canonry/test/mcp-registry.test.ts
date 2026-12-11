@@ -265,6 +265,7 @@ const expectedToolNames = [
   'canonry_traffic_sync',
   'canonry_traffic_backfill',
   'canonry_traffic_reset',
+  'canonry_traffic_import',
   'canonry_traffic_declare_gap',
   'canonry_snapshot',
   'canonry_project_setup',
@@ -1097,7 +1098,7 @@ describe('MCP tool registry', () => {
     expect(counts.get('google-ads')).toBe(8)
     expect(counts.get('gtm')).toBe(9)
     expect(counts.get('conversion-tracking')).toBe(6)
-    expect(counts.get('traffic')).toBe(21)
+    expect(counts.get('traffic')).toBe(22)
     expect(counts.get('agent')).toBe(12)
     expect(counts.get('discovery')).toBe(11)
   })

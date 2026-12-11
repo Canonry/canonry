@@ -239,7 +239,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
     setUp: (project: string) => `Connect a traffic source (canonry_traffic_connect_cloud_run, canonry_traffic_connect_vercel or canonry_traffic_connect_wordpress; Cloudflare only from the CLI: \`canonry traffic connect cloudflare ${shellQuote(project)} --zone-id <id> --account-id <id>\`).`,
     refresh: () => `Sync the source (canonry_traffic_sync, ${APPROVAL}).`,
     /** When every source holds imported access logs, which nothing syncs. */
-    refreshImported: (project: string) => `Import a newer access log (\`POST /projects/${encodeURIComponent(project)}/traffic/import\`).`,
+    refreshImported: (project: string) => `Import a newer access log (\`canonry traffic import ${shellQuote(project)} --file <path>\`, or canonry_traffic_import, ${APPROVAL}).`,
   },
   'business-profile': {
     setUp: (project: string) => `Connect Business Profile (\`canonry gbp connect ${shellQuote(project)}\`), then select locations (canonry_gbp_location_select).`,

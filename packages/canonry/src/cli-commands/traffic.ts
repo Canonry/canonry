@@ -1,6 +1,6 @@
-import { WINDOW_SETS } from '@canonry/canonry-contracts'
+import { TrafficLogFormats, trafficLogFormatSchema, WINDOW_SETS } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, parseIntegerOption, requirePositional, requireProject, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
+import { getBoolean, getString, parseIntegerOption, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
 import type { AgentJourneyCommandOptions } from '../commands/agent-journeys.js'
 import { usageError } from '../cli-error.js'
 
@@ -9,6 +9,7 @@ const AGENT_JOURNEYS_USAGE = `canonry traffic agent-journeys <project> ${AGENT_J
 const AGENT_JOURNEY_USAGE = `canonry traffic agent-journey <project> <journey-id> ${AGENT_JOURNEY_FLAGS}`
 // Built from the window set, so a new window reaches the error usage lines too.
 const TRAFFIC_ANALYTICS_USAGE = `canonry traffic analytics <project> [--window ${WINDOW_SETS.trafficAnalytics.join('|')}] [--format json]`
+const TRAFFIC_IMPORT_USAGE = 'canonry traffic import <project> --file <path> [--log-format combined] [--format json]'
 const agentJourneyOptions = {
   since: stringOption(), until: stringOption(), source: stringOption(), agent: stringOption(),
   trust: stringOption(), 'target-key': stringOption(), limit: stringOption(), offset: stringOption(),
@@ -336,6 +337,32 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['traffic', 'import'],
+    usage: TRAFFIC_IMPORT_USAGE,
+    help: 'Import AI crawler, AI user-fetch and AI-referral requests from a web server access log (nginx combined / Apache Combined Log Format; plain or gzip) into the project\'s access-log source. Lines already imported are skipped, so importing a file again or an overlapping rotated file never counts a request twice; import rotated files oldest first, so that on `canonry serve` a scanner\'s agent requests sent in a later part than its probe are still marked as the scanner\'s. Lines that cannot be read are counted and skipped. No provider calls.',
+    options: {
+      file: stringOption(),
+      'log-format': stringOption(),
+    },
+    run: async (input) => {
+      const { trafficImport } = await import('../commands/traffic-import.js')
+      const project = requireProject(input, 'traffic.import', TRAFFIC_IMPORT_USAGE)
+      const file = requireStringOption(input, 'file', {
+        command: 'traffic.import',
+        usage: TRAFFIC_IMPORT_USAGE,
+        message: '--file <path> is required: the access log to import',
+      })
+      const logFormat = trafficLogFormatSchema.safeParse(getString(input.values, 'log-format') ?? TrafficLogFormats.combined)
+      if (!logFormat.success) {
+        throw usageError(`Error: --log-format must be one of: ${trafficLogFormatSchema.options.join(', ')}\nUsage: ${TRAFFIC_IMPORT_USAGE}`, {
+          message: `--log-format must be one of: ${trafficLogFormatSchema.options.join(', ')}`,
+          details: { command: 'traffic.import', usage: TRAFFIC_IMPORT_USAGE, logFormat: getString(input.values, 'log-format') },
+        })
+      }
+      await trafficImport(project, { file, logFormat: logFormat.data, format: input.format })
+    },
+  },
+  {
     path: ['traffic', 'declare-gap'],
     usage: 'canonry traffic declare-gap <project> --source <id> [--format json]',
     options: {
@@ -509,7 +536,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
       unknownSubcommand(input.positionals[0], {
         command: 'traffic',
         usage: 'canonry traffic <subcommand> <project> [args]',
-        available: ['connect', 'activate', 'sync', 'backfill', 'reset', 'status', 'sources', 'source', 'events', 'pages', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
+        available: ['connect', 'activate', 'sync', 'import', 'backfill', 'reset', 'status', 'sources', 'source', 'events', 'pages', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
       })
     },
   },

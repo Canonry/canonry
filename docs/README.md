@@ -57,7 +57,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`webflow-onboarding.md`](webflow-onboarding.md) | current | operators | Preview a Webflow collection schema and apply a blog mapping |
 | [`wordpress-setup.md`](wordpress-setup.md) | current | operators | WordPress REST + Application Password setup, staging diffs, and manual handoff workflows |
 | [`cloudflare-traffic-setup.md`](cloudflare-traffic-setup.md) | current | operators | Cloudflare Queue-pull server-side traffic: token scopes, queue + HTTP pull consumer, request-volume sizing, asset-exclusion and fail-open routes |
-| [`server-side-traffic.md`](../skills/canonry/references/server-side-traffic.md) | current | operators | Cloudflare direct-push or Queue-pull and Cloud Run, WordPress, and Vercel pull-source setup, smoke tests, rollback, and troubleshooting |
+| [`server-side-traffic.md`](../skills/canonry/references/server-side-traffic.md) | current | operators | Cloudflare direct-push or Queue-pull and Cloud Run, WordPress, and Vercel pull-source setup, nginx/Apache access-log import, smoke tests, rollback, and troubleshooting |
 | [`sentiment.md`](sentiment.md) | current | operators, contributors | Sentiment configuration, permissions, and measurement scope |
 
 ## Implementation Records
