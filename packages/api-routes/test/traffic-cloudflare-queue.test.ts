@@ -99,7 +99,7 @@ function storedDrain(h: Awaited<ReturnType<typeof harness>>, sourceId: string) {
 /** A drain summary with zero counts, overridden per test. */
 function drain(fields: Record<string, unknown>) {
   return {
-    type: 'cloudflare-queue', pulls: 0, emptyPulls: 0, messagesPulled: 0, messagesAcknowledged: 0, poisonMessages: 0,
+    type: 'cloudflare-queue', queueId: 'queue-1', pulls: 0, emptyPulls: 0, messagesPulled: 0, messagesAcknowledged: 0, poisonMessages: 0,
     skippedUnleasedMessages: 0, acceptedEvents: 0, duplicateEvents: 0, backlogAtFirstPull: null, backlogAtLastPull: null,
     elapsedMs: expect.any(Number), ...fields,
   }
@@ -113,6 +113,29 @@ async function connectAndSync(h: Awaited<ReturnType<typeof harness>>) {
 }
 
 describe('Cloudflare Queue pull lifecycle', () => {
+  it('keeps each drain tied to its queue when reconnect reuses the source', async () => {
+    const h = await harness({ queuePull: async () => ({ messages: [], messageBacklogCount: 0, skippedUnleasedMessageCount: 0 }) })
+    try {
+      const first = await connectAndSync(h)
+      expect(first.synced.statusCode, first.synced.body).toBe(200)
+      const initial = first.synced.json()
+      expect(initial.queueDrain.queueId).toBe('queue-1')
+      const reconnect = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: { ...queuePayload, queueId: 'queue-2' } })
+      expect(reconnect.statusCode, reconnect.body).toBe(200)
+      expect(reconnect.json().sourceId).toBe(first.sourceId)
+      const second = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${first.sourceId}/sync`, payload: {} })
+      expect(second.statusCode, second.body).toBe(200)
+      expect(second.json().queueDrain.queueId).toBe('queue-2')
+      const initialRun = h.db.select().from(runs).where(eq(runs.id, initial.runId)).get()!
+      expect(initialRun.syncSummary).toMatchObject({ queueId: 'queue-1' })
+      const currentRun = h.db.select().from(runs).where(eq(runs.id, second.json().runId)).get()!
+      expect(currentRun.syncSummary).toMatchObject({ queueId: 'queue-2' })
+    } finally {
+      await h.app.close()
+      h.db.$client.close()
+    }
+  })
+
   it('stages a second delivery mode and activates it atomically without leaking the Queue token', async () => {
     const h = await harness()
     const direct = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: {} })
