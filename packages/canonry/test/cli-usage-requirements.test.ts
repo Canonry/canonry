@@ -643,7 +643,7 @@ describe('CLI usage lines show what each command requires', () => {
     expect(requirementsOf('query.preview')).toContain('positional 2')
     // In the command module: an option object, a variable copied from it, and a helper there.
     expect(requirementsOf('ga.connect')).toContain('--property-id')
-    expect(requirementsOf('wordpress.connect')).toContain('--app-password')
+    expect(requirementsOf('wordpress.connect')).toContain(oneOf('app-password', 'app-password-env', 'app-password-stdin'))
     expect(requirementsOf('ads.campaign.create')).toContain('--input')
     // One of two options.
     expect(requirementsOf('bing.connect')).toContain('--api-key or --use-saved-key')

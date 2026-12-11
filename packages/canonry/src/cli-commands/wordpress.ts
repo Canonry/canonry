@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import type { WordpressEnv } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, getString, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
-import { usageError } from '../cli-error.js'
+import { CliError, isMachineFormat, usageError } from '../cli-error.js'
+import { readStdinLine } from '../cli-input.js'
 import { describeError } from '@canonry/canonry-contracts'
 
 function resolveEnv(input: CliCommandInput, command: string, usage: string): WordpressEnv | undefined {
@@ -89,9 +90,59 @@ function resolveContent(
   })
 }
 
-// Both commands refuse to run without an Application Password, so their usage lines require it.
-const CONNECT_USAGE = 'canonry wordpress connect <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--default-env live|staging] [--format json]'
-const ONBOARD_USAGE = 'canonry wordpress onboard <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]'
+const PASSWORD_USAGE = '(--app-password-stdin | --app-password-env <VAR> | --app-password <password>)'
+const CONNECT_USAGE = `canonry wordpress connect <project> --url <url> --user <user> ${PASSWORD_USAGE} [--staging-url <url>] [--default-env live|staging] [--format json]`
+const ONBOARD_USAGE = `canonry wordpress onboard <project> --url <url> --user <user> ${PASSWORD_USAGE} [--staging-url <url>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]`
+const PASSWORD_DEPRECATION = '--app-password is deprecated and will be removed in the next minor release. Use --app-password-stdin or --app-password-env <VAR>.'
+
+const passwordOptions = {
+  'app-password-stdin': { type: 'boolean' },
+  'app-password-env': stringOption(),
+  'app-password': stringOption(),
+} as const
+
+function passwordRequired(project: string, message: string): CliError {
+  return new CliError({ code: 'WORDPRESS_APP_PASSWORD_REQUIRED', message, details: { project } })
+}
+
+async function resolvePassword(input: CliCommandInput, project: string): Promise<string> {
+  const legacy = getString(input.values, 'app-password')
+  const variable = getString(input.values, 'app-password-env')
+  const fromStdin = getBoolean(input.values, 'app-password-stdin')
+  const sources = Number(legacy !== undefined) + Number(variable !== undefined) + Number(fromStdin)
+  if (sources > 1) {
+    throw usageError('Error: choose only one WordPress Application Password source')
+  }
+  if (!legacy && !variable && !fromStdin) {
+    throw passwordRequired(project, 'WordPress Application Password is required. Use --app-password-stdin or --app-password-env <VAR>.')
+  }
+  if (fromStdin) {
+    if (process.stdin.isTTY) {
+      throw usageError('Error: pipe the WordPress Application Password to --app-password-stdin or use --app-password-env <VAR>')
+    }
+    const password = await readStdinLine('WordPress Application Password')
+    if (!password?.trim()) {
+      throw passwordRequired(project, 'WordPress Application Password is required on the first line of stdin.')
+    }
+    return password
+  }
+  if (variable !== undefined) {
+    const password = Object.hasOwn(process.env, variable) ? process.env[variable] : undefined
+    if (!password?.trim()) {
+      throw passwordRequired(project, 'WordPress Application Password is required in the environment variable named by --app-password-env.')
+    }
+    return password
+  }
+  if (!legacy?.trim()) {
+    throw passwordRequired(project, 'WordPress Application Password is required. Use --app-password-stdin or --app-password-env <VAR>.')
+  }
+  const notice = isMachineFormat(input.format)
+    ? JSON.stringify({ notice: { code: 'DEPRECATED_OPTION', message: PASSWORD_DEPRECATION } })
+    : `Warning: ${PASSWORD_DEPRECATION}`
+  process.stderr.write(`${notice}\n`)
+  return legacy
+}
+
 // One page by slug, or many from a file: the two forms take different arguments.
 const SET_META_USAGE = 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--live|--staging] [--format json]'
 const SET_META_FROM_USAGE = 'canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]'
@@ -105,10 +156,11 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['wordpress', 'connect'],
     usage: CONNECT_USAGE,
+    help: PASSWORD_DEPRECATION,
     options: {
       url: stringOption(),
       user: stringOption(),
-      'app-password': stringOption(),
+      ...passwordOptions,
       'staging-url': stringOption(),
       'default-env': stringOption(),
     },
@@ -136,7 +188,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await wordpressConnect(project, {
         url,
         user,
-        appPassword: getString(input.values, 'app-password'),
+        appPassword: await resolvePassword(input, project),
         stagingUrl: getString(input.values, 'staging-url'),
         defaultEnv: defaultEnvValue as WordpressEnv | undefined,
         format: input.format,
@@ -456,10 +508,11 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['wordpress', 'onboard'],
     usage: ONBOARD_USAGE,
+    help: PASSWORD_DEPRECATION,
     options: {
       url: stringOption(),
       user: stringOption(),
-      'app-password': stringOption(),
+      ...passwordOptions,
       'staging-url': stringOption(),
       profile: stringOption(),
       'skip-schema': { type: 'boolean', default: false },
@@ -483,7 +536,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await wordpressOnboard(project, {
         url,
         user,
-        appPassword: getString(input.values, 'app-password'),
+        appPassword: await resolvePassword(input, project),
         stagingUrl: getString(input.values, 'staging-url'),
         defaultEnv: resolveEnv(input, 'wordpress.onboard', usage),
         profile: getString(input.values, 'profile'),

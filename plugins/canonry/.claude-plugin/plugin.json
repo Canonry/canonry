@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "canonry",
   "displayName": "Canonry",
-  "version": "7.159.0",
+  "version": "7.160.0",
   "description": "Track AI visibility for Answer Engine Optimization (AEO) and Generative Engine Optimization (GEO). Compare brand mentions and source citations across ChatGPT, Claude, Gemini and Perplexity, audit pages and draft fixes with Canonry’s MCP tools.",
   "author": {
     "name": "Canonry",
