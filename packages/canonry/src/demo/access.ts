@@ -177,6 +177,7 @@ const DEMO_READ_ROUTES: ReadonlySet<string> = new Set(withLegacyAgentReadinessPa
   '/api/v1/projects/:name/timeline',
   '/api/v1/projects/:name/trends',
   '/api/v1/projects/:name/traffic/events',
+  '/api/v1/projects/:name/traffic/pages',
   '/api/v1/projects/:name/traffic/sources',
   '/api/v1/projects/:name/traffic/sources/:id',
   '/api/v1/projects/:name/traffic/status',

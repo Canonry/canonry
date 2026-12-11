@@ -464,13 +464,50 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['traffic', 'pages'],
+    usage: 'canonry traffic pages <project> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class all|content|sitemap|robots|asset|other[,...]] [--sort cited|arrivals|user-fetches|crawls] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]',
+    help: 'Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers (non-brand, branded, unclassified), over one window of whole UTC hours: from the first hour at or after --since (default: 30 days back) through the hour that holds --until (default: now; a date reads through that day). Both take a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z). Redirect hops and search-engine crawlers are counted apart. Stored rows only, no provider calls.',
+    options: {
+      since: stringOption(),
+      until: stringOption(),
+      source: stringOption(),
+      domain: stringOption(),
+      path: stringOption(),
+      'path-class': stringOption(),
+      sort: stringOption(),
+      limit: stringOption(),
+      cursor: stringOption(),
+    },
+    run: async (input) => {
+      const { trafficPages } = await import('../commands/traffic.js')
+      const project = requireProject(input, 'traffic.pages', 'canonry traffic pages <project>')
+      const limit = parseIntegerOption(input, 'limit', {
+        command: 'traffic.pages',
+        usage: 'canonry traffic pages <project> [--limit 100]',
+        message: '--limit must be an integer',
+      })
+      await trafficPages(project, {
+        since: getString(input.values, 'since'),
+        until: getString(input.values, 'until'),
+        source: getString(input.values, 'source'),
+        domain: getString(input.values, 'domain'),
+        path: getString(input.values, 'path'),
+        pathClass: getString(input.values, 'path-class'),
+        sort: getString(input.values, 'sort'),
+        limit,
+        cursor: getString(input.values, 'cursor'),
+        format: input.format,
+      })
+    },
+  },
+  {
     path: ['traffic'],
     usage: 'canonry traffic <subcommand> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'traffic',
         usage: 'canonry traffic <subcommand> <project> [args]',
-        available: ['connect', 'activate', 'sync', 'backfill', 'reset', 'status', 'sources', 'source', 'events', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
+        available: ['connect', 'activate', 'sync', 'backfill', 'reset', 'status', 'sources', 'source', 'events', 'pages', 'samples', 'analytics', 'referral-assessment', 'agent-journeys', 'agent-journey'],
       })
     },
   },

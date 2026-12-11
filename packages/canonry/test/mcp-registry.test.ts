@@ -258,6 +258,7 @@ const expectedToolNames = [
   'canonry_journeys_list',
   'canonry_journey_get',
   'canonry_traffic_events',
+  'canonry_traffic_pages',
   'canonry_traffic_connect_cloud_run',
   'canonry_traffic_connect_wordpress',
   'canonry_traffic_connect_vercel',
@@ -1011,7 +1012,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(303)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(304)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -1096,7 +1097,7 @@ describe('MCP tool registry', () => {
     expect(counts.get('google-ads')).toBe(8)
     expect(counts.get('gtm')).toBe(9)
     expect(counts.get('conversion-tracking')).toBe(6)
-    expect(counts.get('traffic')).toBe(20)
+    expect(counts.get('traffic')).toBe(21)
     expect(counts.get('agent')).toBe(12)
     expect(counts.get('discovery')).toBe(11)
   })

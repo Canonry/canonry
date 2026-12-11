@@ -143,6 +143,10 @@ File-level rules for the MCP pieces in this package:
 
 `traffic referral-assessment` reads `/projects/:name/traffic/referral-assessment` through the SDK. UTC date bounds and source select stored evidence; thresholds and detail limit tune only this read. JSON and MCP preserve the full response. Raw traffic totals stay unchanged. Server rows have no Property, Target or market attribution, so Simple and Advanced projects share the explicitly project/source-only diagnostic.
 
+### Traffic pages
+
+`traffic pages` reads `/projects/:name/traffic/pages` through the SDK: one row per page path with AI crawler hits, search-engine crawler hits, AI user fetches, AI referral arrivals and cited answers (non-brand, branded, unclassified; `—` when the project cannot classify), so an agent never joins `traffic events` and `citations urls` itself. `--sort` and `--path-class` are checked before the call; `--source` is the API's `sourceId`. JSON and MCP keep the whole response; `jsonl` prints a `traffic-pages-header` line (window, scope, totals, paging) and one `traffic-page` record per row, with the paging hint on stderr. The text view states when nothing was recorded or no sweep ran, so a zero is never read as measured. Traffic rows keep no host, so Simple and Advanced projects both read project-wide.
+
 ### Content-target dismissals
 
 `content dismissals`, `content dismiss`, and `content restore` use the public
@@ -208,7 +212,7 @@ canonry doctor --check 'google.auth.*' --format jsonl
 
 directly — no `2>/dev/null`, no `| jq '(.checks // .results // [])[] | ...'`, no guessing the envelope key. Each line stands alone for `grep`/`head`/per-line `jq`.
 
-`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
+`jsonl` is wired into **every collection command** (a command whose primary output is a list) — `insights`, `runs`, `evidence`, `history`, `query/keyword/competitor list`, `topics list`, `notify list/events`, the `google`/`bing`/`ga` reads, `ads geo search`, `ads conversions pixels/event-settings`, `traffic events/sources/status/pages`, `discover list/show`, `content targets/sources/gaps`, `backlinks list/releases`, `project list/locations`, `agent memory list`, `agent providers`, `status --all`, and `doctor`. The per-command primary collection + the context each line carries is catalogued in `skills/canonry/references/canonry-cli.md` ("Output schema per command" + "Output Formats"). Composite/object commands (`ads account`, `analytics`, `ga traffic`/`attribution`, `gbp summary`, index `coverage`) have **no** `jsonl` — they stay `json`.
 
 Conventions when adding `jsonl` to a command:
 
