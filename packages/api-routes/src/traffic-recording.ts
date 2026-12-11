@@ -19,6 +19,18 @@ export function isCloudflareDirectPush(source: { sourceType: string; configJson:
     || deliveryMode === CloudflareTrafficDeliveryModes['direct-push']
 }
 
+/** A queue reset moves its recovery cursor, but only a pull observes its backlog. */
+export function trafficSourcePullWatermark(source: {
+  sourceType: string
+  configJson: Record<string, unknown>
+  lastSyncedAt: string | null
+  queueBacklogObservedAt: string | null
+}): string | null {
+  return source.sourceType === TrafficSourceTypes.cloudflare && source.configJson.deliveryMode === CloudflareTrafficDeliveryModes['queue-pull']
+    ? source.queueBacklogObservedAt
+    : source.lastSyncedAt
+}
+
 /**
  * Coverage bounds from the selected sources' sync watermarks (`last_synced_at`).
  *
@@ -50,6 +62,7 @@ export function trafficRecordedThrough(
     sourceType: trafficSources.sourceType,
     configJson: trafficSources.configJson,
     lastSyncedAt: trafficSources.lastSyncedAt,
+    queueBacklogObservedAt: trafficSources.queueBacklogObservedAt,
   }).from(trafficSources).where(sourceId
     ? and(eq(trafficSources.projectId, projectId), eq(trafficSources.id, sourceId))
     : and(
@@ -63,7 +76,8 @@ export function trafficRecordedThrough(
       watermarks.push(Number.POSITIVE_INFINITY)
       continue
     }
-    const syncedMs = row.lastSyncedAt ? Date.parse(row.lastSyncedAt) : Number.NaN
+    const pulledAt = trafficSourcePullWatermark(row)
+    const syncedMs = pulledAt ? Date.parse(pulledAt) : Number.NaN
     if (Number.isFinite(syncedMs)) watermarks.push(syncedMs)
   }
   if (watermarks.length === 0) return { anyThroughMs: null, allThroughMs: null }
