@@ -79,6 +79,7 @@ describe('WordPress posts', () => {
       }
       if (request.method === 'POST') {
         writes++
+        expect(target.pathname).toBe('/wp-json/canonry/v1/drafts')
         expect(JSON.parse(String(request.body))).toEqual({
           title: input.title, slug: input.slug, content: input.content, excerpt: input.excerpt,
           categories: [1], tags: [], status: 'draft', meta: { _canonry_reference: input.reference },

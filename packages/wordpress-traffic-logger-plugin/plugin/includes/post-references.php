@@ -218,6 +218,13 @@ final class PostReferences
 
     public static function registerDraftRoute(): void
     {
+        register_rest_route('canonry/v1', '/drafts', [
+            'methods' => 'POST',
+            'permission_callback' => static function (): bool {
+                return current_user_can(get_post_type_object('post')->cap->create_posts);
+            },
+            'callback' => [self::class, 'createDraft'],
+        ]);
         register_rest_route('canonry/v1', '/drafts/(?P<id>[1-9][0-9]*)', [
             'methods' => 'POST',
             'permission_callback' => static function ($request): bool {
@@ -225,6 +232,22 @@ final class PostReferences
             },
             'callback' => [self::class, 'updateDraft'],
         ]);
+    }
+
+    /** A referenced create must never reach core when this module has been disabled. */
+    public static function createDraft(\WP_REST_Request $request)
+    {
+        $fields = $request->get_json_params();
+        $reference = $fields['meta'][self::META] ?? null;
+        if (!is_string($reference) || trim($reference) === '' || ($fields['status'] ?? '') !== 'draft' ||
+            array_diff(array_keys($fields), self::FIELDS, ['status', 'meta']) ||
+            array_keys($fields['meta']) !== [self::META]) {
+            return new \WP_Error('canonry_invalid_draft', 'Supply a draft and caller reference.', ['status' => 400]);
+        }
+        $create = new \WP_REST_Request('POST', '/wp/v2/posts');
+        $create->set_body_params($fields);
+        $create->set_param('context', 'edit');
+        return rest_do_request($create);
     }
 
     public static function updateDraft(\WP_REST_Request $request)

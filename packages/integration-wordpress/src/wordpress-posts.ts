@@ -327,7 +327,8 @@ async function createAndReadPost(
   if (posts.some(post => post.slug === input.slug)) {
     throw new WordpressApiError('CONFLICT', 'A WordPress post already uses this slug.', 409)
   }
-  const { body, response } = await request(connection, site, `${POSTS}?context=edit&_fields=${DETAIL_FIELDS}`, {
+  const endpoint = reference === null ? POSTS : '/wp-json/canonry/v1/drafts'
+  const { body, response } = await request(connection, site, `${endpoint}?context=edit&_fields=${DETAIL_FIELDS}`, {
     method: 'POST',
     headers: reference === null ? { 'X-Canonry-Unreferenced': '1' } : undefined,
     body: JSON.stringify({
