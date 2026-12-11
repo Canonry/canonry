@@ -1266,13 +1266,16 @@ cnry indexnow set-key <project> <key> [--key-location <url>]   # save the key th
 cnry indexnow status <project>                                 # masked key, the key file IndexNow reads, the last submission (stored, no network)
 cnry indexnow submit <project> <url>... --dry-run              # check each host's key file and list what would be sent; sends and records nothing
 cnry indexnow submit <project> <url>...                        # send named URLs
-cnry indexnow submit <project> --sitemap [--sitemap-url <url>] [--since YYYY-MM-DD]  # send the sitemap's URLs, or only those whose lastmod is on or after the date
+cnry indexnow submit <project> --sitemap [--sitemap-url <url>] [--since YYYY-MM-DD] --dry-run --format json
+cnry indexnow submit <project> --sitemap [--sitemap-url <url>] [--since YYYY-MM-DD] --approval-digest <approvalDigest>
 cnry indexnow submissions <project> [--limit n]                # recorded requests, newest first (stored, no network)
 cnry indexnow remove-key <project>                             # forget the key; recorded submissions stay
 cnry doctor --project <project> --check indexnow.key-file      # fetch the key file and check it holds exactly the key
 ```
 
 IndexNow tells the search engines that use it, Bing among them, that pages are new or changed; Google does not take part. It needs no account: the site proves it owns a host by serving the key, alone, as plain text at `https://<host>/<key>.txt`, or at `--key-location` on the same host. A key is 8 to 128 letters, digits and dashes. The key is kept in `config.yaml` and every answer, record and log shows it masked (`7c1f…0a2c`).
+
+Review every page in `hosts[].urls` before sending. A sitemap send requires the preview's `approvalDigest` with the same selection options. If the selection changes, preview again and get fresh approval. Named URL requests accept up to 50,000 URLs in 8 MiB of JSON. Custom key files cover only their own directory and descendants.
 
 `submit` refuses URLs off the project's domains, groups the rest by host and checks each host's key file first: www and the bare domain are two hosts, each with its own file. A host whose key file fails is not sent. Up to 10,000 URLs go in one request and a host stops at the first request IndexNow does not take. Each request is recorded with its time, host, URL count and IndexNow's HTTP status: `200` accepted, `202` received while IndexNow checks the key file (normal for a new key), `400`/`403`/`422` rejected (a malformed request, a key file IndexNow could not verify, a URL not on the host), `429` too many requests (IndexNow also sends it for a host it treats as spam). `--since` leaves out sitemap URLs with no `<lastmod>` and refuses a sitemap that gives none.
 

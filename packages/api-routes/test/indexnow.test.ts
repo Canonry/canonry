@@ -455,10 +455,21 @@ describe('IndexNow submit', () => {
       expect(result.rejected).toEqual([{ url: 'https://elsewhere.test/new', reason: 'not-project-domain', message: expect.any(String) }])
     })
 
-    it('records the sitemap and since on what it sends', async () => {
-      sitemap(`<url><loc>${page('new')}</loc><lastmod>2026-12-05</lastmod></url>`)
-
-      const result = await submitted('local', { sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01' })
+    it('requires the exact approved sitemap selection and records its source', async () => {
+      const input = { sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01' }
+      const entry = (slug: string) => `<url><loc>${page(slug)}</loc><lastmod>2026-12-05</lastmod></url>`
+      sitemap(entry('new'))
+      const preview = await submitted('local', { ...input, dryRun: true })
+      const missing = await submit('local', input)
+      expect(missing.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'indexnow-approval-required' } })
+      const approved = { ...input, approvalDigest: preview.approvalDigest }
+      sitemap(entry('other'))
+      const changed = await submit('local', approved)
+      expect(changed.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'indexnow-selection-changed' } })
+      expect(indexNowRequests).toEqual([])
+      expect(storedSubmissions()).toEqual([])
+      sitemap(entry('new'))
+      const result = await submitted('local', approved)
 
       expect(indexNowRequests.map((request) => request.urlList)).toEqual([[page('new')]])
       expect(storedSubmissions()).toMatchObject([{ source: 'sitemap', sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01', urlCount: 1 }])
@@ -468,14 +479,14 @@ describe('IndexNow submit', () => {
     it('refuses since when the sitemap dates no page', async () => {
       sitemap(`<url><loc>${page('a')}</loc></url><url><loc>${page('b')}</loc></url>`)
 
-      const res = await submit('local', { sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01' })
+      const res = await submit('local', { sitemapUrl: `${siteOrigin}/sitemap.xml`, since: '2026-12-01', dryRun: true })
 
       expect(res.statusCode).toBe(400)
       expect(res.json().error.details).toEqual({ reason: 'sitemap-without-lastmod', sitemapUrl: `${siteOrigin}/sitemap.xml` })
     })
 
     it('refuses a sitemap it cannot read', async () => {
-      const res = await submit('local', { sitemapUrl: `${siteOrigin}/missing.xml` })
+      const res = await submit('local', { sitemapUrl: `${siteOrigin}/missing.xml`, dryRun: true })
 
       expect(res.statusCode).toBe(400)
       expect(res.json().error.details).toEqual({ reason: 'sitemap-unreadable', sitemapUrl: `${siteOrigin}/missing.xml` })

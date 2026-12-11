@@ -6521,7 +6521,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/indexnow/submit',
     summary: 'Submit new and changed pages to IndexNow',
-    description: 'Tells the IndexNow search engines (Bing, Yandex, Naver, Seznam, Yep) about pages: the urls given, or the pages in a sitemap, optionally only those whose <lastmod> is on or after since. Only URLs on the project\'s domains are sent; others come back in rejected. For each host the key file is checked first, and nothing is sent for a host whose key file is missing or wrong. URLs go in requests of up to 10,000, each recorded with IndexNow\'s HTTP status: 200 accepted, 202 received with the key not yet checked, 400, 403 or 422 rejected, 429 rate limited. Answers 200 with the outcome per host whatever IndexNow said. dryRun checks the key file and lists the URLs without sending or recording anything.',
+    description: 'Tells the IndexNow search engines (Bing, Yandex, Naver, Seznam, Yep) about pages: the urls given, or the pages in a sitemap, optionally only those whose <lastmod> is on or after since. Only URLs on the project\'s domains are sent; others come back in rejected. For each host the key file is checked first, and nothing is sent for a host whose key file is missing or wrong. URLs go in requests of up to 10,000, each recorded with IndexNow\'s HTTP status: 200 accepted, 202 received with the key not yet checked, 400, 403 or 422 rejected, 429 rate limited. Answers 200 with the outcome per host whatever IndexNow said. dryRun checks the key file and lists the URLs without sending or recording anything. After reviewing the full list, repeat the sitemap selection with its approvalDigest to send. A changed selection requires another preview.',
     tags: ['indexnow'],
     parameters: [nameParameter],
     requestBody: {
@@ -6534,7 +6534,8 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('IndexNow submission results returned.', 'IndexNowSubmitResponseDto'),
-      400: errorResponse('Invalid submission, no key saved, or the sitemap could not be read.'),
+      400: errorResponse('Invalid submission, missing or stale approval, no key saved, or the sitemap could not be read.'),
+      413: errorResponse('Request body exceeds 8 MiB.'),
       404: errorResponse('Project not found.'),
     },
   },

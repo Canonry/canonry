@@ -159,10 +159,11 @@ Canonry keeps the key in `config.yaml` and shows it masked everywhere else.
 **3. Preview, then send:**
 ```bash
 cnry indexnow submit <project> https://example.com/new-page https://example.com/updated-page --dry-run
-cnry indexnow submit <project> --sitemap --since 2026-12-01 --dry-run   # sitemap pages whose lastmod is on or after the date
-cnry indexnow submit <project> --sitemap --since 2026-12-01
+cnry indexnow submit <project> --sitemap --since 2026-12-01 --dry-run --format json
+# After approval of every URL in hosts[].urls
+cnry indexnow submit <project> --sitemap --since 2026-12-01 --approval-digest <approvalDigest>
 ```
-The dry run checks each host's key file and lists what would be sent, without sending or recording anything. URLs off the project's domains are refused, and a host whose key file fails is not sent. Over MCP: `canonry_indexnow_submit` with `dryRun: true` first.
+The dry run checks each host's key file and lists what would be sent, without sending or recording anything. URLs off the project's domains are refused, and a host whose key file fails is not sent. A custom key covers only its directory and descendants on its host. Over MCP, call `canonry_indexnow_submit` with `dryRun: true`, then obtain approval for the full list in `hosts[].urls`. Send the exact approved URLs explicitly, or repeat the sitemap options with the returned `approvalDigest` and omit `dryRun`. If the selection changes, preview again and request fresh approval. Never approve a truncated list.
 
 **4. Read the record:** `cnry indexnow submissions <project>` lists each request with its time, host, URL count and IndexNow's HTTP status. `200` means accepted; `202` means received while IndexNow checks the key file, which is normal for a new key; `403` or `422` means the key file or a URL needs fixing; `429` means too many requests. Exit `1` means fix something first; exit `2` means IndexNow was busy or unreachable, so try again later.
 
@@ -176,7 +177,7 @@ The dry run checks each host's key file and lists what would be sent, without se
 | Notify participating search engines of changed URLs | `cnry indexnow submit <project> <url>...` (preview with `--dry-run`) |
 | Audit what Google currently knows | `cnry google coverage <project>` |
 | Audit what Bing currently knows | `cnry bing coverage <project>` |
-| Fast crawl of new/updated pages on Bing | `cnry indexnow submit <project> --sitemap --since <date>` |
+| Fast crawl of new/updated pages on Bing | `cnry indexnow submit <project> --sitemap --since <date> --dry-run --format json` then send the approved URLs |
 | Ask Google to refetch changed sitemaps | `cnry google submit-sitemap <project> --all` |
 | Ongoing Google crawl health | `cnry google sync` (MCP: `canonry_gsc_sync`) + `cnry google performance` |
 | Ongoing Bing crawl health | Bing WMT sitemap + `cnry bing performance` |

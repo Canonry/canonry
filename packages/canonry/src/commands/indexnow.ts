@@ -151,7 +151,12 @@ function printSubmitResult(project: string, result: IndexNowSubmitResponseDto): 
 
   console.log()
   if (result.dryRun) {
-    console.log(`Would send ${urlCount(summary.notSent - notSentForKeyFiles(result))}. Run again without --dry-run to send.`)
+    console.log(`Would send ${urlCount(summary.notSent - notSentForKeyFiles(result))}.`)
+    if (result.approvalDigest) {
+      console.log(result.hosts.some(host => host.urls.length > URLS_SHOWN_PER_HOST)
+        ? 'Preview with --format json to review every URL and get the approval digest.'
+        : `After reviewing these URLs, replace --dry-run with --approval-digest ${result.approvalDigest}.`)
+    }
   } else if (summary.selected === 0 && summary.rejected === 0) {
     console.log('Nothing to send.')
   } else {
@@ -211,6 +216,7 @@ export async function indexNowSubmit(project: string, opts: {
   sitemap: boolean
   sitemapUrl?: string
   since?: string
+  approvalDigest?: string
   dryRun: boolean
   format?: string
 }): Promise<void> {
@@ -219,6 +225,7 @@ export async function indexNowSubmit(project: string, opts: {
   if (opts.sitemap) body.sitemap = true
   if (opts.sitemapUrl !== undefined) body.sitemapUrl = opts.sitemapUrl
   if (opts.since !== undefined) body.since = opts.since
+  if (opts.approvalDigest !== undefined) body.approvalDigest = opts.approvalDigest
   if (opts.dryRun) body.dryRun = true
   const result = await createApiClient().indexNowSubmit(project, body)
   if (isMachineFormat(opts.format)) printJson(result)

@@ -5,7 +5,7 @@ import { getBoolean, getString, parseIntegerOption, requirePositional, requirePr
 const STATUS_USAGE = 'canonry indexnow status <project> [--format json]'
 const SET_KEY_USAGE = 'canonry indexnow set-key <project> <key> [--key-location <url>] [--format json]'
 const REMOVE_KEY_USAGE = 'canonry indexnow remove-key <project> [--format json]'
-const SUBMIT_USAGE = 'canonry indexnow submit <project> [url...] [--sitemap] [--sitemap-url <url>] [--since <date>] [--dry-run] [--format json]'
+const SUBMIT_USAGE = 'canonry indexnow submit <project> [url...] [--sitemap] [--sitemap-url <url>] [--since <date>] [--dry-run | --approval-digest <digest>] [--format json]'
 const SUBMISSIONS_USAGE = 'canonry indexnow submissions <project> [--limit <n>] [--format json]'
 const GROUP_USAGE = 'canonry indexnow <status|set-key|remove-key|submit|submissions> <project> [args]'
 
@@ -45,11 +45,12 @@ export const INDEXNOW_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['indexnow', 'submit'],
     usage: SUBMIT_USAGE,
-    help: 'Tell the search engines that use IndexNow, such as Bing, that pages are new or changed. Pass URLs, or --sitemap to send every URL in the site\'s sitemap (or --sitemap-url), and --since <date> to send only sitemap URLs whose lastmod is on or after that date. Each host\'s key file is checked first; URLs off the project\'s domains are refused. --dry-run checks the key files and lists what would be sent without sending. Exit 1: a URL was refused, a key file failed or IndexNow rejected the request. Exit 2: IndexNow was busy or unreachable; try again later.',
+    help: 'Tell the search engines that use IndexNow, such as Bing, that pages are new or changed. Pass URLs, or --sitemap to send every URL in the site\'s sitemap (or --sitemap-url), and --since <date> to send only sitemap URLs whose lastmod is on or after that date. Each host\'s key file is checked first; URLs off the project\'s domains are refused. --dry-run checks the key files and lists what would be sent without sending. To send a sitemap, review all URLs in --dry-run --format json, then replace --dry-run with --approval-digest <approvalDigest>. Exit 1: a URL was refused, a key file failed or IndexNow rejected the request. Exit 2: IndexNow was busy or unreachable; try again later.',
     options: {
       sitemap: { type: 'boolean', default: false },
       'sitemap-url': stringOption(),
       since: stringOption(),
+      'approval-digest': stringOption(),
     },
     supportsDryRun: true,
     // A dry run reads the site (key files, the sitemap) but sends nothing.
@@ -62,6 +63,7 @@ export const INDEXNOW_CLI_COMMANDS: readonly CliCommandSpec[] = [
         sitemap: getBoolean(input.values, 'sitemap'),
         sitemapUrl: getString(input.values, 'sitemap-url'),
         since: getString(input.values, 'since'),
+        approvalDigest: getString(input.values, 'approval-digest'),
         dryRun: input.dryRun,
         format: input.format,
       })

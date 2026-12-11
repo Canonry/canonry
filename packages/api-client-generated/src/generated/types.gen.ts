@@ -12118,7 +12118,7 @@ export type IndexNowSubmissionsResponseDto = {
 
 export type IndexNowSubmitRequest = {
     /**
-     * Pages to submit. Use these, or a sitemap, not both.
+     * Up to 50,000 pages in an 8 MiB JSON request. Omit when using a sitemap.
      */
     urls?: Array<string>;
     /**
@@ -12134,6 +12134,10 @@ export type IndexNowSubmitRequest = {
      */
     since?: string | string;
     /**
+     * Required for a sitemap send. Use the digest from the dry run after approving the exact URLs.
+     */
+    approvalDigest?: string;
+    /**
      * Check the key file and list the URLs that would be sent, without sending or recording anything.
      */
     dryRun?: boolean;
@@ -12141,6 +12145,10 @@ export type IndexNowSubmitRequest = {
 
 export type IndexNowSubmitResponseDto = {
     dryRun: boolean;
+    /**
+     * Returned by a sitemap preview with verified hosts. Approves only this selection.
+     */
+    approvalDigest?: string;
     source: 'urls' | 'sitemap';
     sitemapUrl: string | null;
     since: string | null;
@@ -12180,7 +12188,7 @@ export type IndexNowSubmitResponseDto = {
     };
     rejected: Array<{
         url: string;
-        reason: 'invalid-url' | 'not-project-domain';
+        reason: 'invalid-url' | 'not-project-domain' | 'outside-key-directory';
         message: string;
     }>;
     hosts: Array<{
@@ -41163,13 +41171,17 @@ export type PostApiV1ProjectsByNameIndexnowSubmitData = {
 
 export type PostApiV1ProjectsByNameIndexnowSubmitErrors = {
     /**
-     * Invalid submission, no key saved, or the sitemap could not be read.
+     * Invalid submission, missing or stale approval, no key saved, or the sitemap could not be read.
      */
     400: ErrorEnvelope;
     /**
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * Request body exceeds 8 MiB.
+     */
+    413: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameIndexnowSubmitError = PostApiV1ProjectsByNameIndexnowSubmitErrors[keyof PostApiV1ProjectsByNameIndexnowSubmitErrors];

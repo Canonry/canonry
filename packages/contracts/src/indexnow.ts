@@ -169,6 +169,8 @@ export const indexNowSubmitRequestSchema = z.strictObject({
   sitemapUrl: z.string().trim().min(1).optional().describe('The sitemap to read. Implies sitemap.'),
   since: indexNowSinceSchema.optional()
     .describe('Only sitemap pages whose <lastmod> is on or after this date (YYYY-MM-DD, or a date and time with an offset). Implies sitemap.'),
+  approvalDigest: z.string().regex(/^[a-f0-9]{64}$/).optional()
+    .describe('Required for a sitemap send. Use the digest from the dry run after approving the exact URLs.'),
   dryRun: z.boolean().optional()
     .describe('Check the key file and list the URLs that would be sent, without sending or recording anything.'),
 }).refine(body => new TextEncoder().encode(JSON.stringify(body)).byteLength <= INDEXNOW_SUBMIT_BODY_LIMIT,
@@ -197,6 +199,7 @@ export type IndexNowHostResultDto = z.infer<typeof indexNowHostResultDtoSchema>
 
 export const indexNowSubmitResponseDtoSchema = z.object({
   dryRun: z.boolean(),
+  approvalDigest: z.string().optional().describe('Returned by a sitemap preview with verified hosts. Approves only this selection.'),
   source: indexNowSubmissionSourceSchema,
   sitemapUrl: z.string().nullable(),
   since: z.string().nullable(),

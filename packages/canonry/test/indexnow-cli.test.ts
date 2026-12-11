@@ -219,38 +219,17 @@ describe('canonry indexnow submit', () => {
     })
     const args = ['indexnow', 'submit', 'local', '--sitemap-url', `${siteOrigin}/sitemap.xml`, '--since', '2026-12-01']
 
-    const preview = await invokeCli([...args, '--dry-run'])
-
+    const preview = await invokeCli([...args, '--dry-run', '--format', 'json'])
     expect(preview.exitCode).toBeUndefined()
-    expect(preview.stdout).toBe([
-      'IndexNow submission for local (dry run: nothing sent)',
-      `Source: ${siteOrigin}/sitemap.xml, changed since 2026-12-01`,
-      'Found 3 URLs: 1 unchanged, 2 selected',
-      '',
-      `127.0.0.1: key file OK (${keyLocation()})`,
-      '  Would send: 2 URLs',
-      `    ${page('edited')}`,
-      `    ${page('new')}`,
-      '',
-      'Would send 2 URLs. Run again without --dry-run to send.',
-    ].join('\n'))
+    const plan = parseJsonOutput(preview.stdout) as { approvalDigest: string; hosts: Array<{ urls: string[] }> }
+    expect(plan.hosts[0]!.urls).toEqual([page('edited'), page('new')])
     expect(indexNowRequests).toEqual([])
     expect(await client.indexNowSubmissions('local')).toEqual({ submissions: [] })
 
     indexNowAnswers.push(() => answer('received-202'))
-    const sent = await invokeCli(args)
-
+    const sent = await invokeCli([...args, '--approval-digest', plan.approvalDigest, '--format', 'json'])
     expect(sent.exitCode).toBeUndefined()
-    expect(sent.stdout).toBe([
-      'IndexNow submission for local',
-      `Source: ${siteOrigin}/sitemap.xml, changed since 2026-12-01`,
-      'Found 3 URLs: 1 unchanged, 2 selected',
-      '',
-      `127.0.0.1: key file OK (${keyLocation()})`,
-      '  Sent 2 URLs: received, key file not checked yet (HTTP 202)',
-      '',
-      'Sent 2, accepted 2, not sent 0.',
-    ].join('\n'))
+    expect(parseJsonOutput(sent.stdout)).toMatchObject({ summary: { sent: 2, accepted: 2 } })
     expect(indexNowRequests).toEqual([{ host: '127.0.0.1', key: KEY, keyLocation: keyLocation(), urlList: [page('edited'), page('new')] }])
 
     const [record] = (await client.indexNowSubmissions('local')).submissions

@@ -355,6 +355,12 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
     if (!useSitemap && (body.urls?.length ?? 0) === 0) {
       throw validationError('Name at least one URL, or use the sitemap (sitemap, sitemapUrl or since).', { reason: 'indexnow-no-urls' })
     }
+    if (useSitemap && !dryRun && !body.approvalDigest) {
+      throw validationError('Preview the sitemap with dryRun, review the URLs and pass its approvalDigest to send.', { reason: 'indexnow-approval-required' })
+    }
+    if (body.approvalDigest && (!useSitemap || dryRun)) {
+      throw validationError('Use approvalDigest only when sending a reviewed sitemap.', { reason: 'indexnow-unexpected-approval' })
+    }
     const source: IndexNowSubmissionSource = useSitemap ? IndexNowSubmissionSources.sitemap : IndexNowSubmissionSources.urls
 
     // 1. The candidate URLs, and how many the changed-since filter left out.
@@ -433,6 +439,15 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
       } else {
         byHost.set(parsed.hostname, { origin: `${parsed.protocol}//${parsed.hostname}`, urls: [url] })
       }
+    }
+
+    // Sitemap entries are canonical and sorted. Bind the digest to what the
+    // operator reviewed, including the source, project and key revision.
+    const digest = useSitemap ? crypto.createHash('sha256').update(JSON.stringify([
+      project.id, domains, record.updatedAt, record.keyLocation, sitemapUrl, body.since, [...byHost],
+    ])).digest('hex') : undefined
+    if (body.approvalDigest && body.approvalDigest !== digest) {
+      throw validationError('The sitemap selection or project setup changed. Preview and approve the current URLs again.', { reason: 'indexnow-selection-changed' })
     }
 
     // 3. Per host: check its key file, then send its URLs in requests of up to 10,000.
@@ -521,6 +536,7 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
 
     return {
       dryRun,
+      ...(dryRun && digest && hosts.length && hosts.every(host => host.keyFile.ok) ? { approvalDigest: digest } : {}),
       source,
       sitemapUrl,
       since: body.since ?? null,
