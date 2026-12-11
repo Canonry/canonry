@@ -22529,6 +22529,95 @@ export type TrafficEventsResponse = {
     };
 };
 
+export type TrafficPagesResponse = {
+    window: {
+        since: string;
+        until: string;
+    };
+    filters: {
+        sourceId: string | null;
+        domain: string | null;
+        path: string | null;
+        pathClasses: Array<'content' | 'sitemap' | 'robots' | 'asset' | 'other'>;
+        sort: 'cited' | 'arrivals' | 'user-fetches' | 'crawls';
+    };
+    scope: {
+        mode: 'simple' | 'advanced';
+        planRevision: number | null;
+        queryClassBasis: 'plan-assignments' | 'brand-names' | 'unavailable';
+        unavailableDimensions: Array<'property' | 'target' | 'market'>;
+    };
+    traffic: {
+        aiCrawlerHits: number;
+        aiCrawlerVerifiedHits: number;
+        searchEngineCrawlerHits: number;
+        aiUserFetchHits: number;
+        aiReferralArrivals: number;
+        aiReferralOrganicArrivals: number;
+        aiReferralPaidArrivals: number;
+        aiReferralUnknownArrivals: number;
+        redirectHops: {
+            aiCrawler: number;
+            searchEngineCrawler: number;
+            aiUserFetch: number;
+            aiReferral: number;
+        };
+        coverageStart: string | null;
+        recordedThrough: string | null;
+        allSourcesRecordedThrough: string | null;
+        sourcesNeverSynced: number;
+        partialFrom: string | null;
+        aiReferralCountingChangedAt: string | null;
+        aiUserFetchCountingChangedAt: string | null;
+    };
+    citations: {
+        latestRun: {
+            id: string;
+            createdAt: string;
+        } | null;
+        runCount: number;
+        sweepsWithPages: number;
+        answers: {
+            nonBrand: number | null;
+            branded: number | null;
+            unclassified: number;
+        };
+        answersPagesNotCaptured: number;
+        answersPagesIncomplete: number;
+        answersInBothClasses: number;
+        citedHosts: Array<string>;
+    };
+    total: number;
+    returned: number;
+    truncated: boolean;
+    nextCursor: string | null;
+    pagingUntil: string | null;
+    pages: Array<{
+        path: string;
+        pathClass: 'content' | 'sitemap' | 'robots' | 'asset' | 'other';
+        aiCrawlerHits: number;
+        aiCrawlerVerifiedHits: number;
+        searchEngineCrawlerHits: number;
+        aiUserFetchHits: number;
+        aiReferralArrivals: number;
+        aiReferralOrganicArrivals: number;
+        aiReferralPaidArrivals: number;
+        aiReferralUnknownArrivals: number;
+        redirectHops: {
+            aiCrawler: number;
+            searchEngineCrawler: number;
+            aiUserFetch: number;
+            aiReferral: number;
+        };
+        citedAnswers: {
+            nonBrand: number | null;
+            branded: number | null;
+            unclassified: number;
+        } | null;
+        citedHosts: Array<string>;
+    }>;
+};
+
 export type TrafficSamplesResponse = {
     scope: {
         project: string;
@@ -47384,6 +47473,77 @@ export type GetApiV1ProjectsByNameTrafficEventsResponses = {
 };
 
 export type GetApiV1ProjectsByNameTrafficEventsResponse = GetApiV1ProjectsByNameTrafficEventsResponses[keyof GetApiV1ProjectsByNameTrafficEventsResponses];
+
+export type GetApiV1ProjectsByNameTrafficPagesData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * ISO-8601 window start: a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z, or an offset such as +02:00). The read starts at the first whole UTC hour at or after it (default: 30 days of whole hours before the window end).
+         */
+        since?: string;
+        /**
+         * ISO-8601 window end, inclusive (default: now): a date or a timestamp with seconds and a zone, as for `since`. The read runs through the end of the UTC hour that holds it; a date-only value reads through the end of that day. The window must hold at least one whole hour (05:10 to 05:50 holds none and is refused) and lie inside the years 0000 to 9999. The response's `window.until` is exclusive: sent back here it reads one hour more.
+         */
+        until?: string;
+        /**
+         * Traffic from this traffic source only. Cited answers are not split by source. An unknown source is a 404.
+         */
+        sourceId?: string;
+        /**
+         * Cited pages on this own host or its subdomains only. Traffic rows keep no host, so traffic is not narrowed. A host that is neither one of the project's domains nor a site the plan of a sweep in the window froze as its own is a 400 with `details.reason: not-own-domain`.
+         */
+        domain?: string;
+        /**
+         * A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. Written as row paths are (`/blog/2024` reads as `/blog/:id`, `/café` as `/caf%C3%A9`).
+         */
+        path?: string;
+        /**
+         * `all` (default) or a comma-separated list of path classes: content, sitemap, robots, asset, other.
+         */
+        pathClass?: string;
+        /**
+         * Row order, largest first: cited (default; non-brand cited answers first), arrivals (organic arrivals; paid clicks never move a page up), user-fetches or crawls. Ties by path.
+         */
+        sort?: 'cited' | 'arrivals' | 'user-fetches' | 'crawls';
+        /**
+         * Rows per page (default 100, max 1000). Tuning only: the cursor does not depend on it.
+         */
+        limit?: number;
+        /**
+         * The previous page's `nextCursor`, with the same filters. It keeps the first page's window; `since` and `until` may be left out. Once the traffic or sweeps in the window change, its answers would be classed another way, or a change to the project's own sites moves a cited page, a later page is a 400 with `details.reason: evidence-changed`: read the first page again. To page while sources sync, read the first page again with `since` set to `window.since` and `until` set to `pagingUntil`.
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/projects/{name}/traffic/pages';
+};
+
+export type GetApiV1ProjectsByNameTrafficPagesErrors = {
+    /**
+     * Invalid query parameters.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or traffic source not found.
+     */
+    404: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameTrafficPagesError = GetApiV1ProjectsByNameTrafficPagesErrors[keyof GetApiV1ProjectsByNameTrafficPagesErrors];
+
+export type GetApiV1ProjectsByNameTrafficPagesResponses = {
+    /**
+     * Pages returned with window totals.
+     */
+    200: TrafficPagesResponse;
+};
+
+export type GetApiV1ProjectsByNameTrafficPagesResponse = GetApiV1ProjectsByNameTrafficPagesResponses[keyof GetApiV1ProjectsByNameTrafficPagesResponses];
 
 export type PostApiV1ProjectsByNameDiscoverRunData = {
     body?: {

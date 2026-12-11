@@ -27,6 +27,8 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/ga/acquisition': 'included',
   'GET /api/v1/projects/{name}/traffic/referral-assessment': 'included',
   'GET /api/v1/projects/{name}/traffic/samples': 'included',
+  // The following CLI/MCP slice exposes this stored read as a native tool.
+  'GET /api/v1/projects/{name}/traffic/pages': 'deferred',
   'GET /api/v1/projects/{name}/traffic/agent-journeys': 'included',
   'GET /api/v1/projects/{name}/traffic/agent-journeys/{journeyId}': 'included',
   'GET /api/v1/projects/{name}/traffic/unrecognized-agents': 'included',

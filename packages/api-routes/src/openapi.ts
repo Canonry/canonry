@@ -9192,6 +9192,31 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'get',
+    path: '/api/v1/projects/{name}/traffic/pages',
+    summary: 'Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers',
+    description:
+      'One row per page path of the project\'s own sites over one window: AI crawler hits (verified ones apart), classic search-engine crawler hits (counted apart, never as AI crawling), AI user fetches, AI referral arrivals split into organic, paid (ad clicks) and unknown, Location-redirect hops per kind (never in the figures beside them), and the answers that cite the page, split into non-brand, branded and unclassified. Both halves read the same whole UTC hours (`window`, `until` exclusive): the hourly rollups of those hours, and the completed or partial sweeps created in them, never probes or spot checks. A cited link and a stored path join on one page key: no host, query or fragment, number, long hex and UUID segments as `:id`, no trailing slash, escaped one way however a link or log wrote it (`/café` and `/cafe%CC%81` are `/caf%C3%A9`, `/%7Eteam` is `/~team`). A cited link joins when its host was the project\'s own for the sweep that answered: the sites a published plan froze for its sweeps, the project\'s domains now for any other sweep. Mentions are a separate signal and are not in this read. Traffic rows keep no host, so an Advanced portfolio\'s Property, Target and market cannot be split here (`scope.unavailableDimensions`). Cited answers count every engine\'s and every location\'s answers together; the cited URLs read with `provider` gives one engine\'s cited pages. Stored rows only: no provider calls or writes.',
+    tags: ['traffic'],
+    parameters: [
+      nameParameter,
+      { name: 'since', in: 'query', description: 'ISO-8601 window start: a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z, or an offset such as +02:00). The read starts at the first whole UTC hour at or after it (default: 30 days of whole hours before the window end).', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'ISO-8601 window end, inclusive (default: now): a date or a timestamp with seconds and a zone, as for `since`. The read runs through the end of the UTC hour that holds it; a date-only value reads through the end of that day. The window must hold at least one whole hour (05:10 to 05:50 holds none and is refused) and lie inside the years 0000 to 9999. The response\'s `window.until` is exclusive: sent back here it reads one hour more.', schema: stringSchema },
+      { name: 'sourceId', in: 'query', description: 'Traffic from this traffic source only. Cited answers are not split by source. An unknown source is a 404.', schema: stringSchema },
+      { name: 'domain', in: 'query', description: 'Cited pages on this own host or its subdomains only. Traffic rows keep no host, so traffic is not narrowed. A host that is neither one of the project\'s domains nor a site the plan of a sweep in the window froze as its own is a 400 with `details.reason: not-own-domain`.', schema: stringSchema },
+      { name: 'path', in: 'query', description: 'A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. Written as row paths are (`/blog/2024` reads as `/blog/:id`, `/café` as `/caf%C3%A9`).', schema: stringSchema },
+      { name: 'pathClass', in: 'query', description: '`all` (default) or a comma-separated list of path classes: content, sitemap, robots, asset, other.', schema: stringSchema },
+      { name: 'sort', in: 'query', description: 'Row order, largest first: cited (default; non-brand cited answers first), arrivals (organic arrivals; paid clicks never move a page up), user-fetches or crawls. Ties by path.', schema: { type: 'string', enum: ['cited', 'arrivals', 'user-fetches', 'crawls'] } },
+      { name: 'limit', in: 'query', description: 'Rows per page (default 100, max 1000). Tuning only: the cursor does not depend on it.', schema: { type: 'integer', minimum: 1, maximum: 1000 } },
+      { name: 'cursor', in: 'query', description: 'The previous page\'s `nextCursor`, with the same filters. It keeps the first page\'s window; `since` and `until` may be left out. Once the traffic or sweeps in the window change, its answers would be classed another way, or a change to the project\'s own sites moves a cited page, a later page is a 400 with `details.reason: evidence-changed`: read the first page again. To page while sources sync, read the first page again with `since` set to `window.since` and `until` set to `pagingUntil`.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Pages returned with window totals.', 'TrafficPagesResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project or traffic source not found.'),
+    },
+  },
+  {
     method: 'post',
     path: '/api/v1/projects/{name}/discover/run',
     summary: 'Start a tracked-basket discovery session',
