@@ -50,7 +50,13 @@ Use [Cloro](/providers/cloro) for supported AI answer surfaces. Use [DataForSEO]
 
 ## Follow a citation to the site
 
-Inspect [server logs](/server-traffic) for crawlers, user fetches and referrals. Compare the landing page in [GA4](/google-analytics-setup). A crawler request alone tells you nothing about how many people arrived. To join crawler hits, user fetches and referrals with cited pages, follow [Compare AI crawler visits with citations and referrals](/guides/crawlers-citations-referrals).
+Use a connected source or [import access logs](/guides/crawlers-citations-referrals#import-several-log-files). To see which pages ChatGPT cited and how many visits arrived from it, run this on your project.
+
+```bash
+cnry --stored-only traffic pages my-site --engine chatgpt --format json
+```
+
+Compare referral arrivals with branded and non-brand cited answers [by page](/guides/crawlers-citations-referrals). Check coverage before interpreting a zero. A crawler hit alone cannot tell you whether someone clicked through. [GA4](/google-analytics-setup) measures browser sessions separately.
 
 ## Plan a content change
 

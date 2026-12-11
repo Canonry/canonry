@@ -7,6 +7,7 @@ Find the part of Canonry Open Source that fits the job. The [docs directory](/di
 - [Read a project summary and see what changed](/cli/overview).
 - [Track queries and sources](/query-visibility) or [discover new queries](/discovery).
 - [Compare competitors](/competitor-landscape), [inspect sentiment](/sentiment) and [analyze answers](/analysis).
+- [Export mentions, citations and wrong-subject verdicts](/guides/ai-visibility-json#fields-in-each-record).
 - [Track multiple markets on one domain](/portfolios) and [manage measurement plans](/cli/measurement-plan).
 - [Choose a provider](/providers) or [collect answers through Cloro](/providers/cloro).
 
@@ -15,7 +16,7 @@ Find the part of Canonry Open Source that fits the job. The [docs directory](/di
 - [Audit Agent Readiness](/site-health) and [check backlinks](/cli/backlinks).
 - [Research keywords and market rankings with DataForSEO](/seo-data).
 - [Measure server-side AI traffic](/server-traffic), [import nginx or Apache access logs](/server-traffic#importing-an-access-log) and [check referrals in GA4](/google-analytics-setup).
-- [Compare AI traffic with cited answers for each page](/cli/traffic#cnry-traffic-pages).
+- [Import multiple logs in the dashboard or CLI](/guides/crawlers-citations-referrals#import-several-log-files) and [compare traffic with cited answers by page and engine](/cli/traffic#cnry-traffic-pages).
 - [Connect Search Console](/google-search-console-setup) or [Bing Webmaster Tools](/bing-webmaster-setup).
 
 ## Improve pages and campaigns
