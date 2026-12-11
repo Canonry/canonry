@@ -1,5 +1,5 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
-import { backfillProjectAnswerMentions, competitorIdentityColumns, createRunCompetitorResolver, readMarketCompetitorNames, refreshSnapshotMentionIdentity } from '@canonry/canonry-api-routes'
+import { backfillProjectAnswerMentions, competitorIdentityColumns, createRunCompetitorResolver, readMarketCompetitorNames, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type RescoredSnapshot } from '@canonry/canonry-api-routes'
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm'
 import type { GroundingSource, NormalizedQueryResult, RetrievalContract, RetrievalStatus } from '@canonry/canonry-contracts'
 import { auditLog, createClient, gaAiReferrals, gaTrafficSnapshots, migrate, parseJsonColumn, competitors, projects, querySnapshots, RawEventSampleEventTypes, rawEventSamples, runs } from '@canonry/canonry-db'
@@ -118,8 +118,10 @@ export async function backfillAnswerVisibilityCommand(opts?: {
         }).from(querySnapshots)
           .where(inArray(querySnapshots.runId, batchRunIds))
           .all()
-        const pendingUpdates: Array<{ id: string; patch: Record<string, unknown> }> = []
+        const page: RescoredSnapshot[] = []
         const rewrittenIds: string[] = []
+        let pending = 0
+        let pageMentioned = 0
 
         for (const snapshot of snapshotRows) {
           examined++
@@ -132,21 +134,18 @@ export async function backfillAnswerVisibilityCommand(opts?: {
           // but only while the text it judged stands: a rewritten answer's
           // verdict is re-read from the results for its new text below.
           const textChanged = (snapshot.answerText ?? '') !== answerText
-          const nextValue = countsAsMention(
-            determineAnswerMentioned(answerText, projectBrandNames, projectDomains),
-            textChanged ? null : snapshot.mentionIdentity,
-          )
-
-          if (nextValue) mentioned++
+          const nameMatched = determineAnswerMentioned(answerText, projectBrandNames, projectDomains)
+          const nextValue = countsAsMention(nameMatched, textChanged ? null : snapshot.mentionIdentity)
+          const mentionChanged = snapshot.answerMentioned !== nextValue
+          if (nextValue) pageMentioned++
 
           const nextPatch: Record<string, unknown> = {}
 
-          if (snapshot.answerMentioned !== nextValue) {
-            nextPatch.answerMentioned = nextValue
-          }
-
           if (textChanged) {
             nextPatch.answerText = answerText
+            // Written as is: a stored verdict judged the old text, and the
+            // refresh after the write reads the new text's.
+            if (mentionChanged) nextPatch.answerMentioned = nextValue
             rewrittenIds.push(snapshot.id)
           }
 
@@ -203,27 +202,22 @@ export async function backfillAnswerVisibilityCommand(opts?: {
             Object.assign(nextPatch, retrievalCorrection)
           }
 
-          if (Object.keys(nextPatch).length > 0) {
-            pendingUpdates.push({ id: snapshot.id, patch: nextPatch })
-          }
+          // A changed mention of an answer whose text stands is decided by the
+          // write, with the verdict stored then.
+          page.push({ id: snapshot.id, patch: nextPatch, nameMatched: mentionChanged && !textChanged ? nameMatched : undefined })
+          if (Object.keys(nextPatch).length > 0 || mentionChanged) pending++
         }
 
-        if (pendingUpdates.length > 0) {
-          if (isDryRun) {
-            wouldUpdate += pendingUpdates.length
-          } else {
-            db.transaction((tx) => {
-              for (const update of pendingUpdates) {
-                tx.update(querySnapshots)
-                  .set(update.patch)
-                  .where(eq(querySnapshots.id, update.id))
-                  .run()
-              }
-              // A verdict judged the old text; re-read the rewritten answers'.
-              if (rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, rewrittenIds)
-            })
-            updated += pendingUpdates.length
-          }
+        if (isDryRun) {
+          wouldUpdate += pending
+          mentioned += pageMentioned
+        } else {
+          const written = writeRescoredSnapshots(db, page, (tx) => {
+            // A verdict judged the old text; re-read the rewritten answers'.
+            if (rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, rewrittenIds)
+          })
+          updated += written.updated
+          mentioned += written.mentioned
         }
       }
     }
