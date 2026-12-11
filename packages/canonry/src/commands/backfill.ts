@@ -1,4 +1,5 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { answerIdentityChanged, backfillProjectAnswerMentions, createRunCompetitorResolver, readAnswerIdentity, readStoredGroundingSources, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type AnswerIdentity, type AnswerIdentityFingerprint, type RescoredSnapshot } from '@canonry/canonry-api-routes'
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm'
 import type { GroundingSource, NormalizedQueryResult, RetrievalContract, RetrievalStatus } from '@canonry/canonry-contracts'
@@ -971,7 +972,7 @@ function answerScoring(db: DatabaseClient, identity: AnswerIdentity): AnswerScor
 
 function visibilityIdentityChanged(scoring: AnswerScoring, current: AnswerIdentity): boolean {
   return answerIdentityChanged(scoring.fingerprint, current.fingerprint)
-    || JSON.stringify(scoring.ownedUrlPrefixes) !== JSON.stringify(current.ownedUrlPrefixes)
+    || !isDeepStrictEqual(scoring.ownedUrlPrefixes, current.ownedUrlPrefixes)
 }
 
 interface VisibilityCounts {
@@ -1015,6 +1016,9 @@ function backfillProjectAnswerVisibility(
   const counts: VisibilityCounts = { examined: 0, updated: 0, wouldUpdate: 0, mentioned: 0, reparsed: 0, providerErrors: 0, retrievalRelabeled: 0, restarts: 0 }
   const initial = readAnswerIdentity(db, project.id)
   if (!initial) return counts
+  // A restart may keep an answer cited but credit a different URL. Only
+  // revisit attribution that this invocation actually committed.
+  const committedCitations = new Set<string>()
   let scoring = answerScoring(db, initial)
   /** Whether the identity changed since `scoring` was read, which then scores with the new one; null once the project is gone. */
   const identityChanged = (): boolean | null => {
@@ -1047,7 +1051,7 @@ function backfillProjectAnswerVisibility(
             continue passes
           }
         }
-        const chunk = scoreVisibilityChunk(db, chunkIds, scoring, planVersionByRun)
+        const chunk = scoreVisibilityChunk(db, chunkIds, scoring, planVersionByRun, committedCitations)
         if (isDryRun) {
           counts.wouldUpdate += chunk.pending
           counts.mentioned += chunk.mentioned
@@ -1069,6 +1073,9 @@ function backfillProjectAnswerVisibility(
             if (counts.restarts === VISIBILITY_MAX_RESTARTS) throw projectNamesChanged(project.name, isDryRun)
             counts.restarts++
             continue passes
+          }
+          for (const { id, patch } of chunk.page) {
+            if (patch.rescoredOwnership) committedCitations.add(id)
           }
           counts.updated += written.updated
           counts.mentioned += written.mentioned
@@ -1145,14 +1152,17 @@ function scoreVisibilityChunk(
   chunkIds: string[],
   scoring: AnswerScoring,
   planVersionByRun: ReadonlyMap<string, string | null>,
+  committedCitations: ReadonlySet<string>,
 ): ScoredVisibilityChunk {
   const { projectDomains, ownedUrlPrefixes, projectBrandNames, competitorsForRun } = scoring
+  const ownership = { domains: projectDomains, ownedUrlPrefixes }
   const snapshotRows = db.select({
     id: querySnapshots.id,
     runId: querySnapshots.runId,
     executionId: querySnapshots.measurementExecutionId,
     provider: querySnapshots.provider,
     citationState: querySnapshots.citationState,
+    rescoredOwnership: querySnapshots.rescoredOwnership,
     answerMentioned: querySnapshots.answerMentioned,
     mentionIdentity: querySnapshots.mentionIdentity,
     answerText: querySnapshots.answerText,
@@ -1213,9 +1223,10 @@ function scoreVisibilityChunk(
       }
       if (answerReparse || snapshot.citedUrls?.length || evidence.groundingSources.length) {
         const state = determineCitationState(evidence, projectDomains, ownedUrlPrefixes, snapshot.citedUrls)
-        if (snapshot.citationState !== state) {
-          nextPatch.citationState = state
-          nextPatch.rescoredOwnership = { domains: projectDomains, ownedUrlPrefixes }
+        const changed = snapshot.citationState !== state
+        if (changed) nextPatch.citationState = state
+        if (changed || (committedCitations.has(snapshot.id) && !isDeepStrictEqual(snapshot.rescoredOwnership, ownership))) {
+          nextPatch.rescoredOwnership = ownership
         }
       }
     }
