@@ -17,8 +17,11 @@ and the local `canonry-mcp` adapter. Together they guide your agent through:
   Tools, and GA4 evidence with query discovery and one-off research.
 - **Agent Readiness:** crawl pages, score how ready each one is for AI agents
   and answer engines, inspect findings, and review internal links.
-- **AI traffic:** inspect crawler visits, user-triggered AI fetches, and
-  referral arrivals from server logs.
+- **AI traffic:** use `canonry_traffic_pages` to compare crawler visits, assistant
+  fetches, referral arrivals and cited answers by page. Filter by engine and
+  keep branded and non-brand citations separate. With write access, send
+  nginx or Apache Combined log text to `canonry_traffic_import`. For multiple
+  plain or gzip files, use the [dashboard or CLI](https://docs.canonry.ai/guides/crawlers-citations-referrals).
 - **Content, publishing, and indexing:** find content gaps, prepare WordPress
   drafts and structured data, publish approved content, and submit sitemaps and
   URLs to Google and Bing.

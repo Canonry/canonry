@@ -101,6 +101,8 @@ export const UI_ACTIONS = [
   'integration.connect',
   'integration.disconnect',
   'traffic.sync',
+  'traffic.import',
+  'traffic.source.activate',
   /** A Bing data sync was queued from the dashboard. */
   'bing.sync',
   /** A sitemap was submitted to Google or Bing from the dashboard (`integration` says which). */

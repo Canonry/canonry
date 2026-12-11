@@ -318,6 +318,8 @@ const ACTION_BY_ROUTE: ReadonlyArray<ActionRow> = [
   ['POST', '/api/v1/projects/{name}/traffic/connect/cloud-run', 'integration.connect', 'traffic_cloud_run'],
   ['POST', '/api/v1/projects/{name}/traffic/connect/wordpress', 'integration.connect', 'traffic_wordpress'],
   ['POST', '/api/v1/projects/{name}/traffic/sources/{id}/sync', 'traffic.sync'],
+  ['POST', '/api/v1/projects/{name}/traffic/import', 'traffic.import'],
+  ['POST', '/api/v1/projects/{name}/traffic/sources/{id}/activate', 'traffic.source.activate'],
   ['POST', '/api/v1/projects/{name}/notifications', 'notification.save'],
   ['POST', '/api/v1/projects/{name}/measurement-plan/draft/actions/publish', 'measurement_plan.publish'],
   // Only the Property page's name editor writes this action from the dashboard.
@@ -353,6 +355,7 @@ function googleConnectionAction(method: string, template: string, path: string |
  * a project name that is taken. These are not UI defects and are not reported.
  */
 const EXPECTED_STATUSES: ReadonlyArray<readonly [method: string | '*', template: RegExp, statuses: readonly number[]]> = [
+  ['POST', /^\/api\/v1\/projects\/\{name\}\/traffic\/import$/, [400]],
   ['GET', /^\/api\/v1\/projects\/\{name\}\/schedule$/, [404]],
   ['*', /^\/api\/v1\/projects\/\{name\}\/measurement-plan(?:\/draft(?:\/.*)?)?$/, [404, 409, 412]],
   ['GET', /^\/api\/v1\/projects\/\{name\}\/agent-readiness\/runs\/\{runId\}\/progress$/, [404]],

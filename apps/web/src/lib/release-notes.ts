@@ -36,6 +36,17 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.159.0',
+    highlights: ({ canWrite }) => canWrite ? [{
+      title: 'Upload access logs from your dashboard',
+      text: 'Open Traffic, choose Connect a source, then Access-log files. Select several nginx or Apache Combined logs, including gzip files.',
+      bullets: [
+        'Follow each file’s confirmed results and retry a stopped or failed import.',
+        'Add more files from an existing log source’s Import logs button.',
+      ],
+    }] : [],
+  },
+  {
     version: '7.158.0',
     // Importing needs write authority. A hosted dashboard's readers import
     // through their agent (MCP takes log text), so they get no CLI command.

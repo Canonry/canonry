@@ -147,6 +147,8 @@ import {
   postApiV1AuthChatgptDisconnect,
 } from '@canonry/canonry-api-client'
 import type { RunDto, RunDetailDto } from '@canonry/canonry-api-client'
+import type { TrafficLogImportRequest, TrafficLogImportResponse } from '@canonry/canonry-contracts'
+import { postApiV1ProjectsByNameTrafficImport, postApiV1ProjectsByNameTrafficSourcesByIdActivate } from '@canonry/canonry-api-client'
 export type { ProjectOverviewDto }
 export type { BacklinkSource, BacklinkSummaryDto, BacklinkDomainDto, BacklinkListResponse, BacklinksInstallStatusDto, BacklinksInstallResultDto, CcAvailableRelease, CcCachedRelease, CcReleaseSyncDto }
 export type { TrafficSourceDto, TrafficSourceDetailDto, TrafficSourceListResponse, TrafficStatusResponse, TrafficEventsResponse, TrafficConnectCloudRunRequest, TrafficConnectWordpressRequest, TrafficConnectVercelRequest, TrafficSyncResponse, TrafficBackfillResponse }
@@ -2103,6 +2105,22 @@ export type ApiTrafficSyncResult = TrafficSyncResponse
 export function fetchServerTrafficSources(project: string): Promise<TrafficSourceListResponse> {
   return invokeWeb<TrafficSourceListResponse>(() =>
     getApiV1ProjectsByNameTrafficSources({ client: heyClient, path: { name: project } }),
+  )
+}
+
+export function importServerTrafficLog(
+  project: string,
+  body: TrafficLogImportRequest,
+  signal: AbortSignal,
+): Promise<TrafficLogImportResponse> {
+  return invokeWeb<TrafficLogImportResponse>(() =>
+    postApiV1ProjectsByNameTrafficImport({ client: heyClient, path: { name: project }, body, signal }),
+  )
+}
+
+export function activateServerTrafficSource(project: string, sourceId: string): Promise<TrafficSourceDto> {
+  return invokeWeb<TrafficSourceDto>(() =>
+    postApiV1ProjectsByNameTrafficSourcesByIdActivate({ client: heyClient, path: { name: project, id: sourceId } }),
   )
 }
 

@@ -38,7 +38,7 @@ Use Canonry for AEO/GEO + SEO and even performance marketing. Your agent can com
 
 ### AI Visibility
 
-Track brand mentions and citations by query and answer engine. See where competitors win, then open the exact answer and sources behind each result. [Docs →](docs/query-visibility.md)
+Track brand mentions and citations by query and answer engine. Compare your share of mentions and citations on non-brand queries, then open the answers behind the numbers. [JSON and CSV exports](docs/guides/ai-visibility-json.md#fields-in-each-record) show when an answer referred to a different company with the same name. [Docs →](docs/query-visibility.md)
 
 <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Where competitors are winning: mention share against two competitors, mention and citation gaps, and mentioned and cited counts by engine, with sample data" width="100%" /></picture></a>
 
@@ -50,7 +50,9 @@ After you connect Search Console, open **Search engines → Google → AI perfor
 
 ### Server-Side AI Traffic
 
-See what AI agents actually do on your site, from your server logs: which pages GPTBot, ClaudeBot, Meta AI, and Grok crawl, which pages ChatGPT, Claude, and Meta AI open for users, and who clicks through. [Docs →](skills/canonry/references/server-side-traffic.md)
+Connect a [live traffic source](skills/canonry/references/server-side-traffic.md) or import several nginx or Apache Combined logs at once in **Traffic → Connect a source → Access-log files**. The dashboard reads plain text and gzip files in order and reports duplicates for each file. From the CLI, run `cnry traffic import my-site --file access.log.2.gz` once per file.
+
+Which pages does ChatGPT cite, crawl, or send visitors to? Run `cnry traffic pages my-site --engine chatgpt` to see crawler visits, assistant fetches, referral arrivals, and cited answers side by side. Omit `--engine` for all engines. [Compare traffic and citations by page →](docs/guides/crawlers-citations-referrals.md)
 
 <a href="skills/canonry/references/server-side-traffic.md"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/traffic.png" alt="Server traffic for the last 24 hours: 105 AI crawler visits, 35 AI user fetches, and 46 AI referral sessions, with an hourly chart, with sample data" width="100%" /></picture></a>
 
