@@ -36,6 +36,19 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.148.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Brand mentions by query and engine',
+      text: 'Ask your agent how often saved answers name a company for queries that contain a word or phrase.',
+      bullets: [
+        'Read all your project summaries or a full analytics report in one agent call.',
+        'With approval, your agent can compare WordPress pages on staging and live sites or update page metadata.',
+        'Source rankings and competitor comparisons now use all saved history when you select a query class. Ask for the latest sweep to narrow the time range.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry answer-mentions <project> --query-contains insurance --query-class non-brand' } : {}),
+    }],
+  },
+  {
     version: '7.147.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
       title: 'Google AI and platform performance',

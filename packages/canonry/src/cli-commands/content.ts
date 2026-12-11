@@ -3,6 +3,11 @@ import { requireProject, requirePositional, parseIntegerOption, getString } from
 import { usageError } from '../cli-error.js'
 import { shellQuote, winnabilityClassSchema } from '@canonry/canonry-contracts'
 
+const SAVED_CONTENT_USAGE = {
+  'analysis': 'canonry content analysis <project> <targetRef> [--format json]',
+  'saved-brief': 'canonry content saved-brief <project> <targetRef> [--format json]',
+} as const
+
 export const CONTENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['content', 'dismissals'],
@@ -99,6 +104,36 @@ export const CONTENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const usage = 'canonry content gaps <project> [--format json]'
       const project = requireProject(input, 'content gaps', usage)
       await listContentGaps(project, { format: input.format })
+    },
+  },
+  ...(['analysis', 'saved-brief'] as const).map((kind): CliCommandSpec => ({
+    path: ['content', kind],
+    usage: SAVED_CONTENT_USAGE[kind],
+    help: 'Read a saved recommendation without calling a provider. Missing results return NOT_FOUND.',
+    options: {},
+    run: async input => {
+      const { showSavedContent } = await import('../commands/content.js')
+      const command = `content ${kind}`
+      const usage = SAVED_CONTENT_USAGE[kind]
+      const project = requireProject(input, command, usage)
+      const targetRef = requirePositional(input, 1, { command, usage, message: 'targetRef is required' })
+      await showSavedContent(project, targetRef, kind, input.format)
+    },
+  })),
+  {
+    path: ['content', 'analyze'],
+    usage: 'canonry content analyze <project> <targetRef> [--provider <p>] [--model <m>] [--force] [--format json]',
+    help: 'Explain a recommendation. A cache miss or --force uses provider credits. Use content analysis for saved results only.',
+    options: { provider: { type: 'string' }, model: { type: 'string' }, force: { type: 'boolean' } },
+    run: async input => {
+      const { analyzeContent } = await import('../commands/content.js')
+      const usage = 'canonry content analyze <project> <targetRef> [--provider <p>] [--model <m>] [--force]'
+      const project = requireProject(input, 'content.analyze', usage)
+      const targetRef = requirePositional(input, 1, { command: 'content.analyze', usage, message: 'targetRef is required' })
+      await analyzeContent(project, targetRef, {
+        provider: getString(input.values, 'provider'), model: getString(input.values, 'model'),
+        force: input.values.force === true, format: input.format,
+      })
     },
   },
   {

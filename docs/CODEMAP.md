@@ -124,7 +124,7 @@ Single source of truth for API ↔ web ↔ CLI types. Every new route adds a Zod
 Batch dispatch: `src/provider-batch.ts` (dispatch mode, batch status, usage, price schemas, adapter capability), `src/run-dispatch.ts` (`resolveRunDispatchModes`, ineligibility reasons, ledger outcomes, `summarizeRunUsage`), and `src/sweep-pricing.ts` (built-in `DEFAULT_MODEL_PRICES`, `resolveModelPrice`, `estimateAnswerCostMicros`, `buildSnapshotUsage`, `usageCount`: per-answer cost estimates; update a model price here).
 
 ### `packages/db/` — Drizzle ORM, SQLite client, migrations
-Schema in `src/schema.ts`. ER diagram in `docs/data-model.md`.
+See the [schema](../packages/db/src/schema.ts) and the [relationship diagrams](data-model.md#entity-relationships).
 
 ### `packages/config/` — Typed env parsing
 

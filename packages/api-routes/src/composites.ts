@@ -27,6 +27,7 @@ import {
 import { SentimentService, type SentimentServiceOptions } from './sentiment-service.js'
 import { buildMentionShareInputs, projectQueryClassifier } from './mention-share-inputs.js'
 import {
+  AppError,
   ALL_SEARCH_HIT_KINDS,
   CitationStates,
   DEFAULT_SEARCH_HIT_KINDS,
@@ -154,11 +155,32 @@ export async function compositeRoutes(app: FastifyInstance, options: {
   app.get<{
     Params: { name: string }
     Querystring: { location?: string; since?: string }
-  }>('/projects/:name/overview', async (request, reply) => {
-    const project = resolveProject(app.db, request.params.name)
+  }>('/projects/:name/overview', async request =>
+    overview(resolveProject(app.db, request.params.name), request.query.location, parseSinceFilter(request.query.since)))
 
-    const filterLocation = (request.query.location ?? '').trim() || null
-    const sinceIso = parseSinceFilter(request.query.since)
+  // No /projects/:name path here. Restrict the source rows to the verified
+  // credential before reading any sibling state, exactly like GET /projects.
+  app.get<{ Querystring: { location?: string; since?: string } }>('/project-overviews', async request => {
+    const since = parseSinceFilter(request.query.since)
+    const scoped = request.apiKey?.projectId
+    const rows = app.db.select().from(projects).where(scoped ? eq(projects.id, scoped) : undefined).all()
+    return rows.map(project => {
+      try {
+        return overview(project, request.query.location, since)
+      } catch (err) {
+        if (!(err instanceof AppError)) request.log.error({ err, projectId: project.id }, 'Project overview failed')
+        return {
+          project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
+          error: err instanceof AppError && err.statusCode < 500
+            ? { code: err.code, message: err.message }
+            : { code: 'INTERNAL_ERROR', message: 'Project overview unavailable' },
+        }
+      }
+    })
+  })
+
+  function overview(project: typeof projects.$inferSelect, location: string | undefined, sinceIso: string | null) {
+    const filterLocation = (location ?? '').trim() || null
 
     // Load all runs once. We need the absolute-latest for `latestRun.run`
     // (any kind), the latest answer-visibility run for snapshot-driven
@@ -445,8 +467,8 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       dateRangeLabel: 'All time',
       contextLabel: `${project.country} / ${project.language.toUpperCase()}`,
     }
-    return reply.send(result)
-  })
+    return result
+  }
 
   // GET /projects/:name/search?q=... — FTS5 full-text search across project
   // evidence (snapshots, insights, research, social mentions, GBP reviews),

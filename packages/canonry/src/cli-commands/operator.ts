@@ -1,7 +1,7 @@
 import { WINDOW_SETS } from '@canonry/canonry-contracts'
 import { SOURCES_USAGE, parseSourcesIncludeByQuery, parseSourcesQueryClass, showSources } from '../commands/sources.js'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, getStringArray, multiStringOption, parseIntegerOption, requireProject, stringOption } from '../cli-command-helpers.js'
+import { getBoolean, getString, getStringArray, multiStringOption, parseIntegerOption, parsePageOption, requireProject, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 
 const RESULTS_EXPORT_USAGE = 'canonry results export <project> [--format json|csv] [--since <ISO>] [--until <ISO>] [--include-probes] [--output <path>|-]'
@@ -14,22 +14,18 @@ function parseResultsExportFormat(value: string | undefined): 'json' | 'csv' {
 
 const RESULTS_CLEAR_USAGE = 'canonry results clear <project> [--run <id> ...] [--research-run <id> ...] [--confirm] [--format json|jsonl]'
 
-function parseHistoryPageOption(
-  input: CliCommandInput,
-  key: 'limit' | 'offset',
-  usage: string,
-): number | undefined {
-  const value = getString(input.values, key)
-  if (value === undefined) return undefined
-  if (!/^\d+$/.test(value)) {
-    throw usageError(`Error: --${key} must be a ${key === 'limit' ? 'whole number from 1 to 500' : 'nonnegative integer'}\nUsage: ${usage}`)
+const sourcePageOptions = {
+  limit: stringOption(),
+  offset: stringOption(),
+  'include-by-query': stringOption(),
+}
+
+function sourcePage(input: CliCommandInput, command: 'sources' | 'analytics', usage: string) {
+  return {
+    limit: parsePageOption(input, 'limit', usage, Number.MAX_SAFE_INTEGER),
+    offset: parsePageOption(input, 'offset', usage),
+    includeByQuery: parseSourcesIncludeByQuery(getString(input.values, 'include-by-query'), usage, command),
   }
-  const parsed = Number(value)
-  const valid = Number.isSafeInteger(parsed) && (key === 'limit' ? parsed >= 1 && parsed <= 500 : parsed >= 0)
-  if (!valid) {
-    throw usageError(`Error: --${key} must be a ${key === 'limit' ? 'whole number from 1 to 500' : 'nonnegative integer'}\nUsage: ${usage}`)
-  }
-  return parsed
 }
 
 export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
@@ -131,8 +127,8 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
       if (getBoolean(input.values, 'all') && input.positionals.length > 0) throw usageError('Use a project or --all, not both.')
       const project = getBoolean(input.values, 'all') ? undefined : requireProject(input, 'history', usage)
       await showHistory(project, input.format, {
-        limit: parseHistoryPageOption(input, 'limit', usage),
-        offset: parseHistoryPageOption(input, 'offset', usage),
+        limit: parsePageOption(input, 'limit', usage),
+        offset: parsePageOption(input, 'offset', usage),
         since: getString(input.values, 'since'),
         until: getString(input.values, 'until'),
         actionPrefix: getString(input.values, 'action-prefix'),
@@ -165,9 +161,10 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['analytics'],
     windows: WINDOW_SETS.metrics,
-    usage: 'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--topic <name>] [--format json]',
+    usage: 'canonry analytics <project> [--feature metrics|gaps|sources] [--window 7d|30d|90d|all] [--query-class all|branded|non-brand] [--topic <name>] [--limit N] [--offset N] [--include-by-query true|false] [--format json]',
     options: {
       feature: stringOption(),
+      ...sourcePageOptions,
       window: stringOption(),
       'query-class': stringOption(),
       topic: stringOption(),
@@ -184,8 +181,12 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
           details: { command: 'analytics', usage: ANALYTICS_USAGE, option: 'topic' },
         })
       }
+      if (feature && feature !== 'sources' && Object.keys(sourcePageOptions).some(key => input.values[key] !== undefined)) {
+        throw usageError(`Error: --limit, --offset and --include-by-query require sources in the result.\nUsage: ${ANALYTICS_USAGE}`)
+      }
       await showAnalytics(project, {
         feature,
+        ...sourcePage(input, 'analytics', ANALYTICS_USAGE),
         window: getString(input.values, 'window'),
         queryClass: parseAnalyticsQueryClass(getString(input.values, 'query-class')),
         topic,
@@ -200,11 +201,10 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
     options: {
       rank: { type: 'boolean', default: false },
       'by-provider': { type: 'boolean', default: false },
-      limit: stringOption(),
+      ...sourcePageOptions,
       window: stringOption(),
       'query-class': stringOption(),
       'run-id': stringOption(),
-      'include-by-query': stringOption(),
       'last-sweeps': stringOption(),
     },
     run: async (input) => {
@@ -212,11 +212,7 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await showSources(project, {
         rank: getBoolean(input.values, 'rank'),
         byProvider: getBoolean(input.values, 'by-provider'),
-        limit: parseIntegerOption(input, 'limit', {
-          message: '--limit must be an integer',
-          usage: SOURCES_USAGE,
-          command: 'sources',
-        }),
+        ...sourcePage(input, 'sources', SOURCES_USAGE),
         lastSweeps: parseIntegerOption(input, 'last-sweeps', {
           message: '--last-sweeps must be an integer',
           usage: SOURCES_USAGE,
@@ -225,7 +221,6 @@ export const OPERATOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
         window: getString(input.values, 'window'),
         runId: getString(input.values, 'run-id'),
         queryClass: parseSourcesQueryClass(getString(input.values, 'query-class')),
-        includeByQuery: parseSourcesIncludeByQuery(getString(input.values, 'include-by-query')),
         format: input.format,
       })
     },

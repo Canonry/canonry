@@ -1441,6 +1441,23 @@ describe('analytics fan-out (#480)', () => {
     expect(allCited).toContain('polyurea roof coating')
   })
 
+  it('excludes the entire older fan-out from a bounded report, including gap classifications', async () => {
+    const read = async (window: string) => {
+      const res = await app.inject({ method: 'GET', url: `/api/v1/projects/fanout-analytics/analytics/report?window=${window}` })
+      expect(res.statusCode).toBe(200)
+      return res.json()
+    }
+    expect(await read('7d')).toMatchObject({
+      metrics: { overall: { total: 0 } },
+      gaps: { runId: '', cited: [], gap: [], uncited: [], mentionedQueries: [], mentionGap: [], notMentioned: [] },
+      sources: { runCount: 0 },
+    })
+    expect(await read('all')).toMatchObject({
+      gaps: { cited: [{ query: 'polyurea roof coating', consistency: { totalRuns: 1 } }] },
+      sources: { runCount: 2 },
+    })
+  })
+
   it('/analytics/gaps returns a deterministic representative runId', async () => {
     const res1 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/gaps' })
     const res2 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/gaps' })
@@ -1748,9 +1765,26 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
     expect(body.byProvider.openai.entries).toHaveLength(2) // openai has exactly 4 distinct
   })
 
-  it('rejects a non-positive limit', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources?limit=0' })
+  it('finishes the overall ranking even after every provider page has ended', async () => {
+    const url = '/api/v1/projects/rank-site/analytics/sources?limit=3&offset=12'
+    const page = sourceBreakdownDtoSchema.parse((await app.inject({ method: 'GET', url })).json())
+    expect(page).toMatchObject({
+      offset: 12, nextOffset: null,
+      ranked: {
+        entries: [{ rank: 3, count: 1 }, { rank: 3, count: 1 }],
+        domainTotal: 14, totalCitedSlots: 17, truncatedDomainCount: 12, truncatedCitedSlots: 15,
+      },
+      byProvider: {
+        gemini: { entries: [], domainTotal: 11, truncatedCitedSlots: 13 },
+        openai: { entries: [], domainTotal: 4, truncatedCitedSlots: 4 },
+      },
+    })
+  })
+
+  it.each(['limit=0', 'offset=-1', 'offset=1.5'])('rejects invalid source pagination %s', async query => {
+    const res = await app.inject({ method: 'GET', url: `/api/v1/projects/rank-site/analytics/sources?${query}` })
     expect(res.statusCode).toBe(400)
+    expect(res.json().error.code).toBe('VALIDATION_ERROR')
   })
 
   it('omits a provider that produced a snapshot but no grounding sources from byProvider', async () => {

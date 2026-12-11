@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   parseMeasurementRunManifestV1,
+  triggerAllRunsResponseSchema,
   type MeasurementGroup,
   type MeasurementTarget,
   type MeasurementTargetQuerySelection,
@@ -631,11 +632,12 @@ describe('the all-projects trigger, when one project cannot be measured', () => 
     const batch = await request('POST', '/api/v1/runs', { providers: ['claude'] })
 
     expect(batch.statusCode).toBe(207)
-    const rows = batch.json() as Array<{ projectName: string; id?: string; status?: string; error?: string }>
+    const rows = triggerAllRunsResponseSchema.parse(batch.json())
 
     // The valid project is queued, and the response says so with its run id —
     // work that was dispatched is never hidden behind another project's error.
     const queued = rows.find(row => row.projectName === 'aardvark')!
+    if (!('id' in queued)) throw new Error(queued.error)
     expect(queued.id).toBeTruthy()
     expect(queued.status).toBe('queued')
     expect(db.select().from(runs).where(eq(runs.id, queued.id!)).get()).toBeDefined()
@@ -644,7 +646,7 @@ describe('the all-projects trigger, when one project cannot be measured', () => 
     const refused = rows.find(row => row.projectName === 'planned')!
     expect(refused.status).toBe('error')
     expect(refused.error).toMatch(/answer\(s\) per question/)
-    expect(refused.id).toBeUndefined()
+    expect(refused).not.toHaveProperty('id')
 
     // And nothing was queued for the refused project.
     const plannedRuns = db.select().from(runs).all().filter(row => row.id !== settledRunId && row.id !== queued.id)
@@ -708,12 +710,14 @@ describe('multi-context plan runs', () => {
 describe('documented failure modes', () => {
   it('the all-projects trigger is documented as returning a list', () => {
     const spec = buildOpenApiDocument({ title: 'test', description: 'test' }) as {
-      paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema?: { type?: string } }> }> }>>
+      paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema?: { type?: string; $ref?: string } }> }> }>>
+      components: { schemas: Record<string, { type?: string }> }
     }
     // The route answers one row per project; documenting an object made every
     // generated client type the batch result as a single run.
     const schema = spec.paths['/api/v1/runs']!.post!.responses['207']!.content!['application/json']!.schema!
-    expect(schema.type).toBe('array')
+    const shape = schema.$ref ? spec.components.schemas[schema.$ref.split('/').at(-1)!] : schema
+    expect(shape?.type).toBe('array')
   })
 
   it('the spec says the run trigger can answer 400', () => {

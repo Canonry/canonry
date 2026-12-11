@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { isIP } from 'node:net'
 
-import { forbidden, isReadOnlyKey, McpTransportStatuses, HostedMcpStatuses, HostedMcpUnavailableReasons, WEBFLOW_MAX_IMAGE_BASE64, type McpHealth, type HostedMcpHealth, type McpPluginConnection } from '@canonry/canonry-contracts'
+import { forbidden, isReadOnlyKey, UserRoles, McpTransportStatuses, HostedMcpStatuses, HostedMcpUnavailableReasons, type McpHealth, type HostedMcpHealth, type McpPluginConnection } from '@canonry/canonry-contracts'
 import { apiKeys, dashboardSessions, type DatabaseClient } from '@canonry/canonry-db'
 import { hashApiKey, blockedAddressReason, stripIpv6Brackets, MCP_DELEGATED_KEY_MAX_AGE_MS } from '@canonry/canonry-api-routes'
 import { and, eq, isNull } from 'drizzle-orm'
@@ -12,7 +12,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { ApiClient, type ServerUpdateAvailable } from './client.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { createCanonryMcpServer } from './mcp/server.js'
-import { CANONRY_MCP_TIERS, CANONRY_MCP_TOOLKIT_NAMES, type CanonryMcpTier } from './mcp/toolkits.js'
+import { CANONRY_MCP_TIERS, CANONRY_MCP_TOOLKIT_NAMES, mcpUploadBodyLimit, type CanonryMcpTier } from './mcp/toolkits.js'
 
 /**
  * MCP over Streamable HTTP.
@@ -369,7 +369,11 @@ export function registerMcpHttpRoutes(scope: FastifyInstance, opts: McpHttpOptio
     // so a runtime-loaded tool is never callable, Claude delivers the
     // notification and ignores it, and Gemini Enterprise requires an admin to
     // re-import actions by hand.
-    const scopes = request.principal?.scopes ?? request.apiKey?.scopes ?? []
+    // Match the authority of the key used for the downstream REST call.
+    // The OAuth readonly endpoint mints a read key even for administrators.
+    const scopes = segment.readOnly && !request.apiKey && request.principal?.kind === 'user'
+      ? ['read']
+      : request.principal?.scopes ?? request.apiKey?.scopes ?? []
 
     // THE INNER HOP NEEDS A CREDENTIAL THAT WORKS ON REST ROUTES.
     //
@@ -388,7 +392,7 @@ export function registerMcpHttpRoutes(scope: FastifyInstance, opts: McpHttpOptio
     let sessionKey: SessionKey | null = null
     if (needsApiCredential && !request.apiKey && request.principal?.kind === 'user') {
       if (!request.principal.oauthGrantId) throw forbidden('MCP OAuth credentials require an active authorization grant.')
-      sessionKey = mintSessionKey(opts.db, segment.readOnly ? ['read'] : scopes, request.principal.id, request.principal.oauthGrantId, now())
+      sessionKey = mintSessionKey(opts.db, scopes, request.principal.id, request.principal.oauthGrantId, now())
     }
     const client = new ApiClient(opts.selfApiUrl, sessionKey?.raw ?? bearer, {
       skipProbe: true,
@@ -404,6 +408,8 @@ export function registerMcpHttpRoutes(scope: FastifyInstance, opts: McpHttpOptio
       server = createCanonryMcpServer({
         scope: segment.readOnly ? 'stored-only' : isReadOnlyKey(scopes) ? 'read-only' : 'all',
         credentialScopes: scopes,
+        projectBound: Boolean(request.principal?.projectId),
+        viewer: (request.principal?.kind === 'user' ? request.principal.role : request.principal?.delegatedUser?.role) === UserRoles.viewer,
         operator: request.operatorAccess === true,
         connectionProfile: Boolean(opts.issuer && !request.principal?.projectId
           && (request.principal?.kind === 'user' || request.principal?.delegatedUser)
@@ -646,8 +652,7 @@ export function registerMcpHttpRoutes(scope: FastifyInstance, opts: McpHttpOptio
     // POST carries requests, GET opens the optional SSE stream, DELETE ends the
     // session. All three are the same handler over the same segment.
     const run = (request: FastifyRequest, reply: FastifyReply) => handle(request, reply, segment)
-    const bodyLimit = !segment.readOnly && segment.tiers.includes('webflow')
-      ? WEBFLOW_MAX_IMAGE_BASE64 + 64 * 1024 : undefined
+    const bodyLimit = segment.readOnly ? undefined : mcpUploadBodyLimit(segment.tiers)
     scope.post(pathname, { config, bodyLimit }, run)
     scope.get(pathname, { config }, run)
     scope.delete(pathname, { config }, run)

@@ -2,7 +2,6 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { EMBED_QUERIES_WRITE_SCOPE, readOnlyKeyMaySend } from '@canonry/canonry-contracts'
@@ -20,12 +19,6 @@ import { getCanonryMcpTools } from '../src/mcp/server.js'
 // operation an MCP tool sends goes to a real server with a `['read']` key:
 // the gate must refuse it exactly when the rule says a read-only key may not
 // send it. A tool listed for a read-only key then never meets that refusal.
-//
-// Gates a route applies on its own (administrator surfaces, paid and live
-// reads that need a named grant) are outside that rule, so docs/mcp.md names
-// the tools a read-only catalog keeps that such a gate refuses. The last two
-// tests hold that list, and the narrow-key note beside it, to the server.
-
 const READ_ONLY_REFUSAL = 'This API key is read-only and cannot perform write operations.'
 const TOKEN = 'cnry_mcp_read_only_gate'
 const NARROW_TOKEN = 'cnry_mcp_narrow_write_gate'
@@ -33,21 +26,6 @@ const NARROW_SCOPES = ['read', 'research.run']
 const EMBED_TOKEN = 'cnry_mcp_embed_query_gate'
 const EMBED_SCOPES = ['read', EMBED_QUERIES_WRITE_SCOPE]
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
-const repoRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)), '..', '..')
-
-/** The tools docs/mcp.md names as listed for a read-only key yet refused by their own route. */
-function documentedRouteRefusals(): { listed: string[]; storedOnly: string[] } {
-  const docs = fs.readFileSync(path.join(repoRoot, 'docs', 'mcp.md'), 'utf8')
-  const start = docs.indexOf('With an install-wide key that holds only `read`, these tools stay listed')
-  const storedStart = docs.indexOf('The `stored-only` catalog for such a key lists', start)
-  expect(start, 'route-gate paragraph in docs/mcp.md').toBeGreaterThan(-1)
-  expect(storedStart, 'stored-only sentence in docs/mcp.md').toBeGreaterThan(start)
-  const names = (text: string) => [...new Set([...text.matchAll(/`(canonry_[a-z0-9_]+)`/g)].map(match => match[1]!))].sort()
-  return {
-    listed: names(docs.slice(start, storedStart)),
-    storedOnly: names(docs.slice(storedStart, docs.indexOf('\n', storedStart))),
-  }
-}
 
 describe('read-only MCP catalog and the server read-only gate', () => {
   let app: ReturnType<typeof Fastify>
@@ -115,7 +93,7 @@ describe('read-only MCP catalog and the server read-only gate', () => {
     }
   })
 
-  it('names in docs/mcp.md exactly the listed tools whose own route refuses a read key', async () => {
+  it('never advertises a tool that a plain read key cannot call', async () => {
     const refused: string[] = []
     for (const tool of getCanonryMcpTools('read-only', undefined, ['read'])) {
       for (const operation of tool.openApiOperations) {
@@ -127,23 +105,30 @@ describe('read-only MCP catalog and the server read-only gate', () => {
         }
       }
     }
-    const storedOnly = new Set(getCanonryMcpTools('stored-only', undefined, ['read']).map(tool => tool.name))
-    const documented = documentedRouteRefusals()
-    const sorted = [...refused].sort()
-    expect(sorted).toEqual(documented.listed)
-    expect(sorted.filter(name => storedOnly.has(name))).toEqual(documented.storedOnly)
+    expect(refused).toEqual([])
+    const names = (scopes: string[], projectBound = false) =>
+      new Set(getCanonryMcpTools('all', undefined, scopes, false, false, { projectBound }).map(tool => tool.name))
+    expect(names(['*']).has('canonry_memory_list')).toBe(true)
+    expect(names(['*'], true).has('canonry_memory_list')).toBe(false)
+    expect(names(['*'], true).has('canonry_discover_harvest')).toBe(true)
+    expect(names(['gbp.read']).has('canonry_gbp_reviews_live')).toBe(true)
+    expect(names(['gbp.posts.write']).has('canonry_gbp_reviews_live')).toBe(false)
+    for (const scope of ['ads.write', 'ads.activate', 'ads.approve']) {
+      expect(names([scope]).has('canonry_ads_account')).toBe(true)
+    }
   })
 
-  it('lists every read tool for a narrow write key, so it keeps the four previews the server refuses it', async () => {
+  it('omits POST previews that the server refuses for a narrow write key', async () => {
     const previews = ['canonry_apply_config_preview', 'canonry_competitors_change_preview', 'canonry_queries_replace_preview', 'canonry_query_tracking_preview']
     for (const [token, scopes] of [[NARROW_TOKEN, NARROW_SCOPES], [EMBED_TOKEN, EMBED_SCOPES]] as const) {
       const listed = new Map(getCanonryMcpTools('all', undefined, scopes).map(tool => [tool.name, tool]))
       for (const name of previews) {
-        const tool = listed.get(name)
-        expect(tool?.access, `${scopes.join(',')}: ${name}`).toBe('read')
-        for (const operation of tool!.openApiOperations) {
+        expect(listed.has(name), name).toBe(false)
+        const tool = canonryMcpTools.find(candidate => candidate.name === name)!
+        for (const operation of tool.openApiOperations) {
           const response = await send(operation, token)
           expect(response.statusCode, `${scopes.join(',')}: ${operation}`).toBe(403)
+          expect(response.json().error.code).toBe('FORBIDDEN')
           const message = response.json().error.message
           if (token === EMBED_TOKEN && name === 'canonry_query_tracking_preview') {
             // This route declares the embed grant, so that key passes the

@@ -1,7 +1,7 @@
 import { loadConfig, saveConfigPatch } from '../config.js'
 import { createApiClient } from '../client.js'
-import { CliError, exitCodeFor, isMachineFormat } from '../cli-error.js'
-import { cdpChromeLaunchHint, describeError } from '@canonry/canonry-contracts'
+import { CliError, exitCodeFor, isMachineFormat, parseCliInput } from '../cli-error.js'
+import { cdpChromeLaunchHint, cdpScreenshotRequestSchema, describeError } from '@canonry/canonry-contracts'
 import { trackCliConnection } from '../cli-connection-telemetry.js'
 import { outcomeFailure } from '../outcome-telemetry.js'
 import { printJson } from '../cli-output.js'
@@ -126,14 +126,12 @@ export async function cdpScreenshot(query: string, opts?: { targets?: string; fo
     })
   }
 
+  const body = parseCliInput(cdpScreenshotRequestSchema, {
+    query, targets: opts?.targets?.split(',').map(target => target.trim()),
+  }, 'The browser query', { command: 'cdp.screenshot' })
   const client = getClient()
-  const body: Record<string, unknown> = { query }
-  if (opts?.targets) {
-    body.targets = opts.targets.split(',').map(s => s.trim())
-  }
-
   try {
-    const response = await client.cdpScreenshot(query, body.targets as string[] | undefined)
+    const response = await client.cdpScreenshot(body.query, body.targets)
 
     if (isMachineFormat(opts?.format)) {
       printJson(response)

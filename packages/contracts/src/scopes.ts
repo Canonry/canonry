@@ -20,6 +20,9 @@ export const READ_ONLY_SCOPE = 'read'
 /** Full access. The default `canonry init` root key carries this. */
 export const WILDCARD_SCOPE = '*'
 
+/** Read dashboard accounts and invitations for this instance. */
+export const USERS_READ_SCOPE = 'users.read'
+
 /** Run bounded research without granting tracking or settings writes. */
 export const RESEARCH_RUN_SCOPE = 'research.run'
 
@@ -88,7 +91,7 @@ function grantsWrite(scope: string): boolean {
 /** Named mutation grants constrained to explicit routes; null means legacy broad access. */
 export function restrictedWriteScopes(scopes: readonly string[]): readonly string[] | null {
   const writes = scopes.filter(grantsWrite)
-  const restricted = new Set([ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE, WEBFLOW_PUBLISH_SCOPE])
+  const restricted = new Set([GOOGLE_MARKETING_WRITE_SCOPE, ADS_WRITE_SCOPE, ADS_APPROVE_SCOPE, ADS_ACTIVATE_SCOPE, RESEARCH_RUN_SCOPE, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, GBP_POSTS_WRITE_SCOPE, EMBED_QUERIES_WRITE_SCOPE, WEBFLOW_WRITE_SCOPE, WEBFLOW_SYNC_SCOPE, WEBFLOW_PUBLISH_SCOPE])
   return writes.length > 0 && writes.every(scope => restricted.has(scope)) ? writes : null
 }
 
@@ -111,5 +114,5 @@ export function intersectScopes(authority: readonly string[], requested: readonl
  * write grants still win, subject to each route's own capability gates.
  */
 export function isReadOnlyKey(scopes: readonly string[]): boolean {
-  return scopes.some(scope => scope === READ_ONLY_SCOPE || scope === WEBFLOW_LIVE_READ_SCOPE || scope.endsWith('.read')) && !scopes.some(grantsWrite)
+  return scopes.some(scope => scope === READ_ONLY_SCOPE || scope === WEBFLOW_LIVE_READ_SCOPE || scope === GOOGLE_MARKETING_LIVE_READ_SCOPE || scope.endsWith('.read')) && !scopes.some(grantsWrite)
 }

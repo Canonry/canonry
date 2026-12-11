@@ -63,14 +63,19 @@ const expectedToolNames = [
   'canonry_mcp_profile',
   'canonry_projects_list',
   'canonry_project_get',
+  'canonry_project_locations',
   'canonry_project_delete_preview',
+  'canonry_projects_overview',
   'canonry_project_overview',
   'canonry_organic_evidence',
+  'canonry_analytics_gaps',
+  'canonry_analytics',
   'canonry_analytics_metrics',
   'canonry_analytics_sources',
   'canonry_competitor_landscape',
   'canonry_competitors_suggest',
   'canonry_competitors_change_preview',
+  'canonry_answer_mentions',
   'canonry_search',
   'canonry_doctor',
   'canonry_status',
@@ -79,11 +84,13 @@ const expectedToolNames = [
   'canonry_results_clear',
   'canonry_project_history',
   'canonry_history_global',
+  'canonry_runs_all',
   'canonry_runs_list',
   'canonry_activity',
   'canonry_run_preview',
   'canonry_runs_latest',
   'canonry_run_get',
+  'canonry_run_browser_diff',
   'canonry_run_completeness',
   'canonry_run_fill',
   'canonry_timeline_get',
@@ -106,6 +113,8 @@ const expectedToolNames = [
   'canonry_content_dismissals',
   'canonry_content_dismiss',
   'canonry_content_restore',
+  'canonry_content_analysis',
+  'canonry_content_brief_get',
   'canonry_content_brief',
   'canonry_content_map',
   'canonry_content_sources',
@@ -120,7 +129,13 @@ const expectedToolNames = [
   'canonry_notification_events',
   'canonry_notifications_list',
   'canonry_notification_update',
+  'canonry_backlinks_doctor',
+  'canonry_backlinks_syncs',
+  'canonry_backlinks_status',
+  'canonry_backlinks_releases',
   'canonry_backlinks_latest_release',
+  'canonry_backlinks_summary',
+  'canonry_backlinks_history',
   'canonry_backlinks_domains',
   'canonry_backlinks_sources',
   'canonry_settings_get',
@@ -176,6 +191,9 @@ const expectedToolNames = [
   'canonry_bing_sites',
   'canonry_bing_set_site',
   'canonry_bing_coverage',
+  'canonry_bing_coverage_history',
+  'canonry_bing_inspections',
+  'canonry_bing_performance',
   'canonry_bing_submit_sitemap',
       'canonry_bing_sync',
   'canonry_bing_traffic',
@@ -341,6 +359,7 @@ const expectedToolNames = [
   'canonry_agent_readiness_changes',
   'canonry_agent_readiness_score',
   'canonry_agent_readiness_page_scores',
+  'canonry_agent_readiness_progress',
   'canonry_agent_readiness_trend',
   'canonry_sitemaps',
   'canonry_trends',
@@ -393,6 +412,72 @@ const expectedToolNames = [
   'canonry_ads_ad_update',
   'canonry_ads_ad_pause',
   'canonry_ads_sync',
+  'canonry_agent_readiness_graph',
+  'canonry_project_create',
+  'canonry_project_delete',
+  'canonry_project_location_add',
+  'canonry_project_location_remove',
+  'canonry_project_location_default',
+  'canonry_query_remove_by_id',
+  'canonry_competitor_remove_by_id',
+  'canonry_competitors_replace',
+  'canonry_run_admission',
+  'canonry_runs_trigger_all',
+  'canonry_notification_test',
+  'canonry_agent_readiness_runs',
+  'canonry_content_analyze',
+  'canonry_backlinks_install',
+  'canonry_backlinks_sync',
+  'canonry_backlinks_prune',
+  'canonry_backlinks_extract',
+  'canonry_bing_url_children',
+  'canonry_bing_links',
+  'canonry_bing_fetched_urls',
+  'canonry_bing_inspect_url',
+  'canonry_bing_inspect_sitemap',
+  'canonry_bing_request_indexing',
+  'canonry_bing_disconnect',
+  'canonry_google_disconnect',
+  'canonry_gsc_set_sitemap',
+  'canonry_gsc_inspect',
+  'canonry_gsc_discover_sitemaps',
+  'canonry_gsc_inspect_sitemap',
+  'canonry_gsc_request_indexing',
+  'canonry_ga_disconnect',
+  'canonry_ads_disconnect',
+  'canonry_google_ads_select',
+  'canonry_gtm_select',
+  'canonry_google_ads_disconnect',
+  'canonry_gtm_disconnect',
+  'canonry_conversion_tracking_contract_create',
+  'canonry_conversion_tracking_contract_update',
+  'canonry_conversion_tracking_contract_delete',
+  'canonry_wordpress_status',
+  'canonry_wordpress_pages',
+  'canonry_wordpress_page',
+  'canonry_wordpress_schema',
+  'canonry_wordpress_schema_status',
+  'canonry_wordpress_llms_txt',
+  'canonry_wordpress_audit',
+  'canonry_wordpress_diff',
+  'canonry_wordpress_staging_status',
+  'canonry_wordpress_disconnect',
+  'canonry_wordpress_upload_media',
+  'canonry_wordpress_create_page',
+  'canonry_wordpress_update_page',
+  'canonry_wordpress_set_meta',
+  'canonry_wordpress_bulk_set_meta',
+  'canonry_wordpress_schema_deploy',
+  'canonry_wordpress_schema_manual',
+  'canonry_wordpress_llms_txt_manual',
+  'canonry_wordpress_staging_push',
+  'canonry_keys_list',
+  'canonry_users_list',
+  'canonry_user_invitations',
+  'canonry_agent_providers',
+  'canonry_agent_transcript',
+  'canonry_cdp_status',
+  'canonry_cdp_screenshot',
   // Deprecated names, registered after every canonical tool.
   'canonry_technical_aeo_score',
   'canonry_technical_aeo_pages',
@@ -622,8 +707,10 @@ describe('MCP tool registry', () => {
     }
 
     const graphOperation = 'GET /api/v1/projects/{name}/agent-readiness/graph'
-    expect(MCP_OPENAPI_OPERATION_CLASSIFICATIONS[graphOperation]).toBe('deferred')
-    expect(canonryMcpTools.flatMap(tool => tool.openApiOperations)).not.toContain(graphOperation)
+    const graph = canonryMcpTools.find(tool => tool.name === 'canonry_agent_readiness_graph')!
+    expect(graph.openApiOperations).toEqual([graphOperation])
+    expect(graph.inputSchema.safeParse({ project: 'acme', maxNodes: 200, maxEdges: 500 }).success).toBe(true)
+    expect(graph.inputSchema.safeParse({ project: 'acme', maxNodes: 20_000, maxEdges: 50_000 }).success).toBe(false)
 
     const livePreviewOperation = 'GET /api/v1/projects/{name}/agent-readiness/runs/{runId}/page-health-preview'
     expect(MCP_OPENAPI_OPERATION_CLASSIFICATIONS[livePreviewOperation]).toBe('excluded-protocol')
@@ -695,8 +782,8 @@ describe('MCP tool registry', () => {
       ['canonry_measurement_plan_get', 'read', 'GET /api/v1/projects/{name}/measurement-plan'],
       ['canonry_measurement_plan_versions', 'read', 'GET /api/v1/projects/{name}/measurement-plan/versions'],
       ['canonry_measurement_plan_version_get', 'read', 'GET /api/v1/projects/{name}/measurement-plan/versions/{revision}'],
-      ['canonry_measurement_plan_compile_preview', 'write', 'POST /api/v1/projects/{name}/measurement-plan/compile-preview'],
-      ['canonry_measurement_plan_diff_preview', 'write', 'POST /api/v1/projects/{name}/measurement-plan/diff-preview'],
+      ['canonry_measurement_plan_compile_preview', 'read', 'POST /api/v1/projects/{name}/measurement-plan/compile-preview'],
+      ['canonry_measurement_plan_diff_preview', 'read', 'POST /api/v1/projects/{name}/measurement-plan/diff-preview'],
       ['canonry_measurement_plan_publish', 'write', 'PUT /api/v1/projects/{name}/measurement-plan'],
       ['canonry_measurement_plan_segment_retire', 'write', 'POST /api/v1/projects/{name}/measurement-plan/segments/{stableKey}/retire'],
       ['canonry_measurement_overview', 'read', 'GET /api/v1/projects/{name}/measurement-overview'],
@@ -744,7 +831,7 @@ describe('MCP tool registry', () => {
     }
   })
 
-  it('reads the latest sweep for class-scoped sources and landscape unless a run, a window or the newest sweeps are given', async () => {
+  it('preserves the API history default and explicit sweep selections for class-scoped sources and landscape', async () => {
     const sources = canonryMcpTools.find(candidate => candidate.name === 'canonry_analytics_sources')!
     const landscape = canonryMcpTools.find(candidate => candidate.name === 'canonry_competitor_landscape')!
     for (const tool of [sources, landscape]) {
@@ -924,7 +1011,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(261)
+    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(303)
     expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
     expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
     // The read-only catalog lists the read tools that pass the read-only gate,
@@ -968,11 +1055,16 @@ describe('MCP tool registry', () => {
       'canonry_mcp_profile',
       'canonry_projects_list',
       'canonry_project_get',
+      'canonry_projects_overview',
       'canonry_project_overview',
+      'canonry_answer_mentions',
       'canonry_search',
       'canonry_doctor',
       'canonry_status',
       'canonry_answerability',
+      'canonry_run_get',
+      'canonry_citation_urls',
+      'canonry_citation_social',
       'canonry_settings_get',
       'canonry_key_self',
       'canonry_apply_config',
@@ -994,18 +1086,18 @@ describe('MCP tool registry', () => {
     for (const tool of canonryMcpTools) {
       counts.set(tool.tier, (counts.get(tool.tier) ?? 0) + 1)
     }
-    // 66 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
-    expect(counts.get('monitoring')).toBe(89)
-    expect(counts.get('setup')).toBe(81)
-    expect(counts.get('gsc')).toBe(16)
-    expect(counts.get('ga')).toBe(17)
+    // 81 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
+    expect(counts.get('monitoring')).toBe(98)
+    expect(counts.get('setup')).toBe(106)
+    expect(counts.get('gsc')).toBe(22)
+    expect(counts.get('ga')).toBe(18)
     expect(counts.get('gbp')).toBe(18)
-    expect(counts.get('ads')).toBe(26)
-    expect(counts.get('google-ads')).toBe(6)
-    expect(counts.get('gtm')).toBe(7)
-    expect(counts.get('conversion-tracking')).toBe(3)
+    expect(counts.get('ads')).toBe(27)
+    expect(counts.get('google-ads')).toBe(8)
+    expect(counts.get('gtm')).toBe(9)
+    expect(counts.get('conversion-tracking')).toBe(6)
     expect(counts.get('traffic')).toBe(20)
-    expect(counts.get('agent')).toBe(10)
+    expect(counts.get('agent')).toBe(12)
     expect(counts.get('discovery')).toBe(11)
   })
 
@@ -1378,6 +1470,39 @@ describe('MCP tool registry', () => {
       .map(([operation]) => operation)
 
     expect([...referencedOperations].sort()).toEqual(includedOperations.sort())
+
+    // An included endpoint is unusable for a narrower question when MCP
+    // silently drops its filter. Include nested inputs such as request.*.
+    const aliases: Record<string, string> = {
+      'canonry_doctor.check': 'checks',
+      'canonry_content_targets.include-in-progress': 'includeInProgress',
+      'canonry_content_targets.winnability-class': 'winnabilityClass',
+    }
+    function fields(schema: unknown, names = new Set<string>()): Set<string> {
+      if (!schema || typeof schema !== 'object') return names
+      if ('properties' in schema && schema.properties && typeof schema.properties === 'object') {
+        for (const key of Object.keys(schema.properties)) names.add(key)
+      }
+      for (const nested of Object.values(schema)) fields(nested, names)
+      return names
+    }
+    for (const tool of canonryMcpTools) {
+      if (tool.deprecatedAliasOf) continue
+      const input = fields(tool.inputJsonSchema)
+      for (const operation of tool.openApiOperations) {
+        const [method, path] = operation.split(' ')
+        const methods = doc.paths[path!] as Record<string, { parameters?: { in: string; name: string }[] }>
+        for (const param of methods[method!.toLowerCase()]?.parameters ?? []) {
+          if (param.in !== 'query') continue
+          const key = tool.name + '.' + param.name
+          if (key === 'canonry_project_export.includeSecrets') {
+            expect(input.has(param.name), key).toBe(false)
+          } else {
+            expect(input.has(aliases[key] ?? param.name), key).toBe(true)
+          }
+        }
+      }
+    }
   })
 
   it('routes paid research through the write client path', () => {
@@ -1636,11 +1761,16 @@ describe('Dynamic tool catalog', () => {
     expect(help.coreTools).toEqual([
       'canonry_projects_list',
       'canonry_project_get',
+      'canonry_projects_overview',
       'canonry_project_overview',
+      'canonry_answer_mentions',
       'canonry_search',
       'canonry_doctor',
       'canonry_status',
       'canonry_answerability',
+      'canonry_run_get',
+      'canonry_citation_urls',
+      'canonry_citation_social',
       'canonry_settings_get',
       'canonry_key_self',
       'canonry_apply_config',
@@ -1650,7 +1780,7 @@ describe('Dynamic tool catalog', () => {
       'canonry_run_cancel',
       'canonry_agent_webhook_attach',
     ])
-    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
+    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'wordpress', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
     expect(help.toolkits.every(t => !t.loaded)).toBe(true)
 
     const monitoringFirst = catalog.loadToolkit('monitoring')
@@ -1676,7 +1806,7 @@ describe('Dynamic tool catalog', () => {
 
     const help = catalog.helpResult()
     expect(help.eager).toBe(true)
-    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic', 'webflow'])
+    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic', 'webflow', 'wordpress'])
     expect(help.toolkits.every(t => t.loaded)).toBe(true)
   })
 
@@ -1689,6 +1819,9 @@ describe('Dynamic tool catalog', () => {
       'canonry_conversion_tracking_contracts',
       'canonry_conversion_tracking_contract_get',
       'canonry_conversion_tracking_integrity',
+      'canonry_conversion_tracking_contract_create',
+      'canonry_conversion_tracking_contract_update',
+      'canonry_conversion_tracking_contract_delete',
     ])
   })
 

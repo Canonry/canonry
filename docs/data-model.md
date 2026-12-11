@@ -1,135 +1,43 @@
 # Data Model
 
-Source of truth: `packages/db/src/schema.ts`
+Canonry stores project data in SQLite. The [schema](../packages/db/src/schema.ts) defines the tables and their constraints.
+The [architecture guide](architecture.md) shows how Canonry collects and uses this data.
 
 ## Entity Relationships
 
+### Tracked queries and saved answers
+
+A project owns its current queries and its run history. Each saved answer belongs to one run.
+If you remove a query, SQLite clears its `query_id` on past answers. The snapshots keep the original `query_text`.
+
 ```mermaid
 erDiagram
-  runtime_logs {
-    integer sequence PK
-    text ts
-    text actor
-    text requestId
-    text context
-  }
-  runtime_log_metadata {
-    text id PK
-    text cursorNamespace
-    integer nextSequence
-    integer captureErrors
-    integer dropped
-  }
-  projects ||--o{ queries : has
-  projects ||--o{ query_topics : groups
-  query_topics ||--o{ query_topic_members : holds
-  projects ||--o{ competitors : has
-  projects ||--o{ runs : has
-  projects ||--o| measurement_plans : "activates"
-  projects ||--o{ measurement_plan_versions : "publishes"
-  projects ||--o{ measurement_segments : "identifies"
-  measurement_plan_versions ||--o{ runs : "optionally pins"
-  projects ||--o{ schedules : has
-  projects ||--o{ notifications : has
-  notifications ||--o{ review_webhook_deliveries : delivers
-  projects ||--o{ audit_log : has
-  projects ||--o{ insights : has
-  projects ||--o{ health_snapshots : has
-  projects ||--o{ social_mentions : "monitors"
-  runs ||--o{ social_mentions : finds
-  projects ||--o{ social_connections : "authenticates"
-
-  projects ||--o| sentiment_settings : "opts in"
-  runs ||--o{ sentiment_completion_receipts : "durably completes"
-  sentiment_definitions ||--o{ sentiment_jobs : "freezes evaluator"
-  projects ||--o{ sentiment_jobs : "admits"
-  sentiment_jobs ||--o{ sentiment_job_items : "selects"
-  sentiment_work_items ||--o{ sentiment_job_items : "shares assessment"
-  query_snapshots ||--o{ sentiment_work_items : "assesses subjects"
-  sentiment_work_items ||--o| sentiment_results : "stores once"
-  sentiment_work_items ||--o{ sentiment_attempts : "records dispatches"
-  runs ||--o| sentiment_alert_runs : "alerted once"
-
-  runs ||--o{ query_snapshots : contains
-  runs ||--o{ run_fills : "completed by"
-  runs ||--o{ provider_batches : "dispatches"
-  provider_batches ||--o{ provider_batch_requests : "maps custom_id to slot"
-  provider_batches ||--o{ query_snapshots : "recorded"
-  runs ||--o{ insights : "analyzed in"
-  runs ||--o{ health_snapshots : "scored in"
-  queries ||--o{ query_snapshots : "tracked in"
-
-  runs ||--o| site_crawl_run_requests : "freezes request identity"
-  runs ||--o{ site_crawl_attempts : "executes"
-  runs ||--o| site_crawl_snapshots : "publishes"
-  site_crawl_attempts ||--o| site_crawl_graph_layouts : "publishes derived layout"
-  site_crawl_attempts ||--o{ site_crawl_pages : "observes"
-  site_crawl_attempts ||--o{ site_crawl_edges : "observes"
-  site_crawl_graph_layouts ||--o{ site_crawl_graph_nodes : "positions sampled pages"
-  site_crawl_graph_layouts ||--o{ site_crawl_graph_edges : "samples rendered edges"
-  site_crawl_attempts ||--o{ site_crawl_findings : "derives"
-  site_crawl_attempts ||--o{ site_crawl_event_receipts : "checkpoints"
-
-  projects ||--o| ga_connections : "has (1:1)"
-  projects ||--o{ ga_traffic_snapshots : has
-  projects ||--o{ ga_daily_totals : has
-  projects ||--o{ ga_window_metrics : has
-  projects ||--o{ ga_traffic_summaries : has
-  projects ||--o{ ga_ai_referrals : has
-  projects ||--o{ ga_social_referrals : has
-  projects ||--o{ ga_search_landing_windows : has
-  projects ||--o{ ga_search_landing_pages : has
-
-  projects ||--o{ gbp_locations : has
-  projects ||--o{ gbp_daily_metrics : has
-  projects ||--o{ gbp_keyword_impressions : has
-  projects ||--o{ gbp_keyword_monthly : has
-  projects ||--o{ gbp_place_actions : has
-  projects ||--o{ gbp_lodging_snapshots : has
-  projects ||--o{ gbp_attributes_snapshots : has
-  projects ||--o{ gbp_place_details : has
-  projects ||--o{ gbp_reviews : has
-  projects ||--o{ gbp_review_ratings : has
-  projects ||--o| gbp_review_settings : has
-
-  projects ||--o{ gsc_search_data : has
-  projects ||--o{ gsc_daily_totals : has
-  projects ||--o{ gsc_query_daily_totals : has
-  projects ||--o{ gsc_url_inspections : has
-  projects ||--o{ gsc_coverage_snapshots : has
-
-  projects ||--o{ bing_url_inspections : has
-  projects ||--o{ bing_keyword_stats : has
-  projects ||--o{ bing_coverage_snapshots : has
-
-  projects ||--o{ traffic_sources : has
-  traffic_sources ||--o{ traffic_event_receipts : deduplicates
-  traffic_sources ||--o{ crawler_events_hourly : "rolls up"
-  traffic_sources ||--o{ ai_user_fetch_events_hourly : "rolls up"
-  traffic_sources ||--o{ ai_referral_events_hourly : "rolls up"
-  traffic_sources ||--o{ ai_referral_visitors : "remembers arrivals"
-  traffic_sources ||--o{ raw_event_samples : "samples"
-  projects ||--o{ journey_visitors : has
-  traffic_sources ||--o{ journey_visits : "sessionizes"
-  journey_visits ||--o{ journey_events : contains
-
-  projects ||--o| agent_sessions : "active conversation"
-  projects ||--o{ agent_conversations : "saved conversations"
-  projects ||--o{ agent_memory : has
-
-  projects ||--o{ discovery_sessions : has
-  discovery_sessions ||--o{ discovery_probes : contains
-  projects ||--o{ research_runs : has
-  research_runs ||--o{ research_run_queries : contains
-  projects ||--o{ source_owners : "assigns cited social sources"
-  projects ||--o{ cited_source_details : "looks up cited videos"
-  users ||--o{ api_keys : delegates
-  users ||--o| user_external_identities : "signs in with"
-  users ||--o| chatgpt_plan_connections : "funds Aero with"
-  user_external_identities ||--o| chatgpt_plan_connections : grants
-  users ||--o{ user_invitations : accepted
-  api_keys ||--o{ dashboard_sessions : authenticates
+  Project ||--o{ Query : tracks
+  Project ||--o{ Run : owns
+  Run ||--o{ Answer : records
+  Query |o..o{ Answer : identifies
 ```
+
+A **mention** means the answer names the brand or domain in prose. A **citation** means the sources include the domain.
+A snapshot stores both observations independently. Canonry compares snapshots at read time to find changes.
+[Ad hoc research](query-visibility.md#research-and-operator-controls) keeps its own results and leaves this history unchanged.
+
+### What a run measured
+
+A Simple sweep saves its inputs at dispatch unless it is a probe. An Advanced Measurement run pins the published plan revision and saves its execution manifest.
+The active plan can change without changing the scope of a past run.
+
+```mermaid
+erDiagram
+  "Plan revision" ||..o| "Active plan" : "in use"
+  "Plan revision" |o..o{ Run : "pinned by"
+  Run ||--o| "Simple inputs" : "freezes"
+```
+
+The compiler can share one execution across assignments with the same query and context.
+A provider can answer the same query in several contexts.
+The manifest lists the expected answers by execution and provider. The published plan links each execution to its Properties, Targets and markets.
+[Query visibility](query-visibility.md) explains how scope and query class affect each result.
 
 ## Table Groups
 
@@ -137,103 +45,74 @@ erDiagram
 
 | Table | Purpose | Key Constraints |
 |-------|---------|----------------|
-| **projects** | Root entity: domain, location config, provider list, `aliases`, `qualified_aliases` (JSON: the operator-chosen subset of `aliases` that Simple sentiment tells its evaluator are the brand's own names; frozen into each Simple run's sidecar, never read by mention detection), per-project `provider_models` overrides, `provider_dispatch_modes` (JSON: provider → `sync`/`batch`, read by scheduled sweeps only), `measurement_config` (JSON: marketing hosts, brand terms, and GA4 lead-event names), optional `icp_description` (free-text ICP used by discovery seed phase), nullable `site_audit_max_pages` (migration 169: the Agent Readiness page budget for scans that set none, 1 to 50,000; null means the full site), `site_audit_domains` (migration 219, JSON NOT NULL DEFAULT `[]`: owned domains every Agent Readiness scan covers besides the main domain, as bare hosts; each is one of `owned_domains`, and a write that stops owning one drops it), `competitor_auto_aliases` (migration 171, NOT NULL DEFAULT `preview`: what the unattended answer-derived competitor alias pass does, queued after a completed or partial sweep, a competitor add, an unblock or a market pin write that changes pins: `off` runs no pass, `preview` logs and stores nothing, `apply` stores the names; an explicit apply-now stores in every mode), nullable `answer_fields_recompute` (migration 171: `full` or `competitors` while a recompute of the stored answer fields queued after an identity change is unfinished; the local server requeues it on boot), `social_platforms` (migration 225, JSON `string[]`, NOT NULL DEFAULT `[]`: the social platforms the project monitors; every existing project reads `[]`) | Unique: `name` |
-| **queries** | Tracked queries per project. `provenance` tags where the entry came from (e.g. `cli`, `discovery:<session_id>`) so adopted basket entries can be traced back to a discovery run. One row per `normalizeQueryText` key: every add path treats a case or spacing variant as the tracked query, a remove or a run's query scope names it the same way, and pairs stored earlier merge into one row with their snapshots at startup and hourly. A merged snapshot keeps the `query_text` it was asked with, so a sweep's frozen definition still reads it in its own slot. | Unique: `(projectId, query)` (exact text; the case-insensitive rule is enforced in code) |
-| **query_topics** | Operator-chosen topics that group a Simple project's tracked queries (migration 230). Manual only. `name_key` is `queryTopicNameKey(name)`, so names are unique without regard to case or spacing; "Unassigned" is reserved for queries without a topic. `sort_order` (0 to `QUERY_TOPIC_SORT_ORDER_MAX`, 1,000,000; a topic created after one at the bound shares it) orders lists and by-topic reads, ties by name; an apply keeps it when `spec.topics` lists the topics in their current order and renumbers them by position otherwise. | Unique: `(projectId, nameKey)`, `(projectId, id)`; FK: projectId → projects (CASCADE) |
-| **query_topic_members** | Which topic each query belongs to: at most one per query (migration 230). Keyed by `normalizeQueryText(query)`, the identity `query_basket_versions` uses, not by the query row, so a query removed and added again keeps its topic and no topic write touches `queries`. A member whose query is not tracked now is dormant: topic lists and by-topic rows skip it, a topic trend (`analytics/metrics?topic=`) reads it so that query's query-set changes and the answers the trend still keeps stay in its topic, and it applies again if the query is re-added. Deleting a topic deletes its members, which returns their queries to Unassigned. | PK: `(projectId, queryKey)`; FK: `(projectId, topicId)` → query_topics `(projectId, id)` (CASCADE), so a member cannot point at another project's topic; projectId → projects (CASCADE) |
-| **competitors** | Competitor domains per project. `provenance` tags origin (`cli`, `discovery:<session_id>`) for the same traceability reason. `aliases` (JSON `string[]`, migration 168, default `[]`) holds operator-curated names the competitor goes by in answer text; every competitor mention matcher layers them onto the domain label, and a Simple run freezes them into its definition. Never auto-filled from the domain label. `auto_aliases` (JSON, migration 171, default `[]`) holds names detected automatically from the project's own stored answers, each with its evidence (`CompetitorAutoAlias`: direct pairs, co-occurrences, naming answers, precision, lift, answers writing it as a name, distinct sweeps (`runs`), first and last seen, when applied); `auto_aliases` are stored only by a detection pass that applies (the project's `competitor_auto_aliases` is `apply`, or an explicit apply-now). `blocked_aliases` (JSON `string[]`, migration 171) holds names the operator blocked from that detection; removing the competitor keeps them on `market_competitor_names`, and a new row for the same domain starts with them. Readers match curated plus auto names minus blocked ones (`competitorIdentityAliases`); curated identity always wins a conflict. Every competitor list read orders by `domain`. | Unique: `(projectId, domain)` |
-| **market_competitor_names** | Answer-derived names of a competitor an Advanced market pins without a `competitors` row (migration 172): `domain` (registrable), `auto_aliases` and `blocked_aliases` as on `competitors`. Published plan revisions are immutable, so readers that score a market answer against live identity layer these onto the pin (`readMarketCompetitorNames`); a new pin by domain never copies them. A row also keeps the blocked names of a removed project competitor (with `auto_aliases` `[]` when it had no learned names), which a re-added or promoted competitor starts with: a row holding only blocked names is not empty and must be kept. | Unique: `(projectId, domain)` |
+| **projects** | Domains, brand aliases, locations, providers and project settings. `qualified_aliases` identifies the brand for Simple sentiment only. `answer_fields_recompute` records unfinished work after an identity change so the server can resume it on startup. | Unique `name` |
+| **queries** | Tracked text and its origin in `provenance`. Canonry uses `normalizeQueryText` to match case and spacing variants. | Unique `(projectId, query)` on exact text |
+| **query_topics** | Manual groups of Simple queries. Topic names ignore case and spacing. The display reserves “Unassigned” for queries without a topic. | Unique `(projectId, nameKey)` and `(projectId, id)` |
+| **query_topic_members** | One topic per normalized query key. Removing a query leaves its assignment dormant. Adding it again restores the assignment. Deleting the topic removes its assignments. | PK `(projectId, queryKey)`. The topic must belong to the same project. |
+| **competitors** | Competitor domains, origin and aliases. Matching combines curated names with accepted automatic names and excludes blocked suggestions. Curated names take precedence. | Unique `(projectId, domain)` |
+| **market_competitor_names** | Learned and blocked names for market pins without a project competitor row. Blocked names survive removal and apply again on its return. | Unique `(projectId, domain)` |
+| **query_basket_versions** | Immutable sets of normalized query text. A query can rejoin its history after removal. | PK `(projectId, revision)` |
+| **simple_measurement_definitions** | Inputs and checksum for a Simple sweep at dispatch. Probes and older runs can lack this record. | PK `runId`. Composite FK `(projectId, runId)` → runs |
+| **measurement_plan_drafts** | Editable plan. Each edit increments `etag_version` so a stale edit cannot overwrite a newer one. | Unique `projectId` |
 | **measurement_plans** | Optional active-plan pointer for a project. | PK: `projectId`; composite FK `(projectId, activeVersionId)` → plan version |
-| **measurement_plan_versions** | Immutable canonical Target-model revisions. A revision freezes project brand identity, Targets, optional reporting groups, URL matchers, query snapshots, deduplicated execution nodes with expected snapshot counts, and baseline/Target usage edges. Groups never own queries or execution edges. | Unique: `(projectId, revision)` |
-| **measurement_segments** | Stable project-local identity for a Target or group, including its immutable `kind`. Only explicit retirement permanently prevents key reuse; omission from a revision does not. First publish a revision without the key, then run `canonry measurement-plan retire <project> <stable-key>` (or the matching API/MCP mutation). Retirement is idempotent and irreversible. Labels, memberships, aliases, and URL matchers remain versioned in canonical plan JSON. | Unique: `(projectId, stableKey)` |
-| **runs** | Existing sweep executions. A run queued for a project with an active plan pins `measurement_plan_version_id` and freezes its execution graph, provider list, and any group/target scope in `measurement_manifest`; planless runs keep both null. `provider_dispatch_modes` freezes which providers go to a batch API (null = all sync); `pending_provider_errors` holds sync-provider errors while finalization waits on a batch; `skipped_providers` (nullable JSON, migration 175) freezes the providers the run does not call because each keeps failing on its account, with the streak that decided it (null = none skipped); `provider_failures` (nullable JSON, migration 216) records each engine's failures so far while a sweep runs (first reason, failed queries, whether the sweep stopped calling it), read on the run detail only while the run is active; `planned_answers` (nullable integer, migration 217) is the number of answers an answer-visibility sweep set out to collect, written by the job runner when the sweep starts from its actual work list (every query times every engine it calls, or a published plan's slots for those engines; skipped or unreachable engines left out), read as `plannedAnswers` on the run detail and as `progress.answersPlanned` on `GET /projects/:name/setup`, and null before the sweep starts and on older runs. | FK: projectId → projects; optional composite FK `(projectId, measurementPlanVersionId)` → plan version |
-| **query_snapshots** | Per-query per-provider results. `citation_state` is `cited`, `not-cited`, or `not-measured` (the engine returns no sources, such as a local model; never a miss). Older Local rows hold `not-cited` (or, before #871, a `cited` taken from answer text); read every row through `readCitationState` (contracts), which reads every Local row, and any `not-cited` with `retrieval_status = 'not-applicable'`, as not measured without rewriting them. A row written by a plan-aware run also records `measurement_execution_id`, the `requested_context` it was measured under, and `supported_context` — filled only when the provider actually forwards the location, null otherwise. Historical and planless rows keep all three null. `dispatch_mode` (`sync`/`batch`), `provider_batch_id`, `stop_reason`, and `usage` (tokens, searches, estimated cost) are null on rows that predate batch dispatch. `mention_identity` (`wrong-subject` or null) and `wrong_subject_target_keys` (JSON Property stable keys or null) cache sentiment's identity verdicts (migration 185): a Simple answer judged `wrong-subject` has `answer_mentioned` false, and an Advanced report drops the listed Properties' mentions of the answer (`docs/sentiment.md`). | FK: runId → runs, queryId → queries, providerBatchId → provider_batches (SET NULL, indexed) |
+| **measurement_plan_versions** | Published plans. `comparable_to_version_id` preserves [continuity](query-visibility.md#revision-continuity) for display changes or new reporting selections over unchanged assignments. | Unique `(projectId, revision)` |
+| **measurement_segments** | Stable identities for Targets and groups. Omitting a key from a revision preserves it. Explicit retirement permanently prevents reuse. | Unique `(projectId, stableKey)` |
+| **runs** | Run kind, trigger, status and scope. `planned_answers` counts the work selected at sweep start. `skipped_providers` and `provider_failures` explain missing work. | FK `projectId` → projects. Optional plan revision must belong to the same project. |
+| **query_snapshots** | Answer text, `answer_mentioned`, source evidence and `citation_state`. Use `readCitationState` for historical rows. A `not-measured` result does not count as a miss. `requested_context` and `supported_context` distinguish location requests from provider handling. | Unique `(runId, measurementExecutionId, provider)` for non-null execution IDs. Optional query and batch references clear on deletion. |
 | **run_fills** | One attempt to complete a partial plan run in place; its answers land in the parent run's own snapshot rows. | Composite FK `(projectId, runId)` → runs |
-| **provider_batches** | One batch submitted to a provider's asynchronous batch API for a run (see `docs/batch-mode.md`). Written as `submitting` before the submit call; carries the provider's batch id, status, counts, deadline, and the stored daily-quota reservation. | Composite FK `(projectId, runId)` → runs (CASCADE); indexes on `status`, `run_id` |
+| **provider_batches** | One asynchronous [provider batch](batch-mode.md) per submission. Canonry records the submission state, provider ID, deadline, counts and quota reservation. | Composite FK `(projectId, runId)` → runs |
 | **provider_batch_requests** | Maps each batch line's short `custom_id` (the row id) to its slot: execution id, query, requested model and location, and the ingest `outcome`. | FK: batchId → provider_batches (CASCADE), queryId → queries (SET NULL, indexed); unique `(batchId, executionId)` |
-| **research_runs** | Saved batch header for ad-hoc model research. Isolated from tracked monitoring; `initiatedBy` records the account or API key that started new runs. Historical rows can be null. | FK: projectId → projects, unique `(projectId, idempotencyKey)` |
+| **research_runs** | Ad hoc research history. `initiatedBy` records the initiating account or key. Older rows can lack this value. | FK `projectId` → projects. Unique `(projectId, idempotencyKey)` |
 | **research_run_queries** | One persisted answer/evidence result per research batch query. | FK: researchRunId → research_runs, unique `(researchRunId, position)` |
 | **schedules** | One schedule per project and run kind. Each row stores timing, timezone, and enablement. | Unique: `(projectId, kind)` |
 | **notifications** | Alert configurations per project | FK: projectId → projects |
 | **review_webhook_deliveries** | One durable delivery per negative-review event and destination (v189), empty on upgrade. `state` is `pending`, `attempting`, `sent`, `uncertain` (a chat send that got no answer, never resent), `failed` (refused, or out of retries) or `canceled`; `retry_at` is when a pending delivery is next due. An engine timer drains due rows every minute. | FK: projectId → projects, notificationId → notifications; unique (project_id, notification_id, event_id) |
 | **audit_log** | Change tracking. Authenticated actor plus nullable `credentialId` and `requestId`; client/session hints are not identity. Credential IDs remain after key deletion. | FK: projectId → projects (optional) |
 
-`research_runs` and `research_run_queries` are the durable ad-hoc research
-history. They are deliberately not linked to `queries`, `runs`, or
-`query_snapshots`: a research request never changes the tracked basket or any
-monitoring metric. New run headers preserve initiating-principal attribution;
-rows created before that field was introduced remain unattributed. Deleting a project cascades to its research runs, and
-deleting a research run cascades to its query results.
+#### `projects.provider_models`
 
-Simple projects can run without a published plan. The measurement compiler
-deduplicates execution nodes that share query text and context. Target
-assignments point to those nodes. Groups derive their reporting edges from
-member Target assignments. When the queue creates a plan-aware run, it pins the
-published revision and freezes the run manifest. Historical reads retain that
-execution context after the active plan or tracked queries change.
+The project can override the model for each provider. An empty map inherits the instance settings for future sweeps.
+
+#### `query_snapshots.model` vs `served_model`
+
+| Column | Meaning |
+|--------|---------|
+| `model` | The model Canonry requested for this answer. |
+| `served_model` | The model the provider reported. A null value means the model is unknown. |
+
+For historical comparisons, use `served_model`. A date suffix identifies a release of the same model. A different tier identifies a different model.
+Some providers report only an alias. A browser session can supply no model information at all.
+Never substitute the requested model for a missing observation.
 
 ### Agent Readiness Crawl Persistence
 
-Migration 126 adds the local full-crawl graph beside the legacy
-`site_audit_snapshots` and `site_audit_pages` scorecard tables. Migration 127
-adds the separately persisted Agent Readiness visualization projection: a
-publication-time Graphology ForceAtlas2 worker lays out a deterministic bounded
-sample (at most 20,000 nodes and 50,000 edges). Coordinates never alter the
-canonical crawl inventory or run in the browser. A new layout seeds surviving
-node keys from the prior complete, compatible layout so rescans preserve the
-operator's spatial frame while newly discovered pages receive deterministic
-hash seeds.
-Migration 128 preserves both the operator-requested crawl root and the
-effective root followed after a supported host redirect. It also indexes both
-graph-edge endpoints so derived-layout cleanup stays bounded.
-Migration 131 separates nav, header, and footer links from content links. A
-`(target page, normalized anchor)` pair carried by at least 70 percent of the
-scan's fetched pages is template chrome; on real sites that distribution is
-bimodal, so the threshold sits in an empty middle. A stored link row aggregates
-EVERY anchor the crawl saw between the same two pages, so migration 133
-corrects which anchor decides: chrome only when every anchor on the row is
-ubiquitous. Migration 131 used the most ubiquitous one, which handed an
-in-prose link that shared a row with a footer link to the same target the
-footer's ratio and hid it. Any site with a comprehensive footer had this, so
-133 re-runs the same backfill to reclassify every stored scan. Template links are excluded
-from the ForceAtlas2 physics, so positions describe content structure, but they
-are still published in the sample and tagged, so a viewer can draw them without
-a refetch and without any page moving. Below 15 fetched pages nothing is marked
-and the snapshot records `unavailable-too-few-pages`, because on a site that
-small every link looks ubiquitous. The backfill classifies every stored scan
-from rows the crawl already persisted; it deliberately does not rewrite
-immutable layout coordinates, and those rows keep `template_links_excluded = 0`
-so the map can say their positions predate the split.
-Migration 138 replaces the rule for every NEW scan. The crawler (audit engine
-4.7.0+) reports where each link occurrence sat, from the page's own landmarks,
-and those three counts are stored per link beside the landmark ruleset version
-on the snapshot. Any content occurrence makes a link editorial, navigation with
-no content occurrence makes it chrome, and `unknown` carries no evidence, so a
-link the page said nothing about falls back to ubiquity where the scan is large
-enough. Where it is not, the link is still a content link (`is_template` is a
-strict boolean on every classified row, so the layout input, the graph sample,
-both link filters, the totals, and the map all keep ONE definition of a content
-link) and `templateSource` reports `unmeasured` so a consumer can subtract it. Ubiquity keys on (target URL, anchor
-text), so it cannot see an editorial link whose anchor text matches the nav's,
-which is common when editorial and navigation links share a destination. New
-editorial links can therefore leave the measured content-link count unchanged.
-Migration 138 adds only columns and backfills NOTHING, because a crawl
-captured before the ruleset existed never observed placement and any value
-written for it would be invented; those scans keep their ubiquity
-classification and a NULL ruleset version, which is what makes reads report
-`applied` rather than `applied-placement`. Which rule produced a scan's numbers
-is reported by `template_detection` (`applied`, `applied-placement`,
-`applied-placement-with-ubiquity`, `applied-placement-partial`) and per link by
-the derived `templateSource`, so no count mixes the two rules silently.
-Changing which links reach the ForceAtlas2 input changes positions, so the
-layout algorithm moved to `site-health-fa2-v5` and v4 coordinates are not
-reused as seeds.
+A run can have several attempts. A published snapshot identifies the crawl evidence for that run.
+Each attempt keeps its own pages and links, so a retry cannot mix two inventories.
+
+```mermaid
+erDiagram
+  Run ||--o{ Attempt : starts
+  Run ||--o| Snapshot : publishes
+  Attempt ||--o{ Page : observes
+  Attempt ||--o{ Link : observes
+```
+
+The default view uses the latest UTC scan date and prefers the newest complete scan on that date.
+If all scans that day are partial, Canonry selects the largest page sample. A tie goes to the newest scan.
+Change comparisons require two complete scans.
+
+The map samples up to 20,000 nodes and 50,000 edges. Canonry saves the layout at publication.
+A layout failure leaves the crawl evidence intact. Map coordinates never count as a site change.
+
+Link placement distinguishes page content from navigation. Any content occurrence makes the link editorial.
+Without placement evidence, Canonry can use repeated anchor text and destinations across at least 15 fetched pages.
+The map can show template links without using them to position pages.
 
 | Table | Purpose | Key Constraints |
 |-------|---------|----------------|
 | **site_crawl_run_requests** | Canonical effective options and identity for a queued crawl. Its stored `maxPages` option is the resolved budget: the request's, else the project's `site_audit_max_pages`, else the full site. Its `sites` (identity schema 4) are the extra owned domains it covers: the request's, else the project's `site_audit_domains`. Identical requests may reuse one active run; different options receive a conflict. | PK: `runId`; composite FK `(projectId, runId)` → runs |
 | **site_crawl_attempts** | Mutable event-stream progress for one execution attempt. | Unique: `(runId, attemptNumber)`; composite FK to runs |
-| **site_crawl_snapshots** | Immutable terminal crawl metadata, including the requested root, effective root, which rule classified the links (`template_detection`; NULL means a scan published before it existed), and the crawler landmark ruleset behind that rule (`link_placement_ruleset_version`; NULL means the scan recorded no placement and can never be reclassified), and `sites` (migration 219: every site the scan covered, main domain first, with page counts, score and why a site was not reached; NULL means a scan made before, of the main domain only). Default reads select the newest snapshot of a completed or partial (budget-capped) run; any older run stays selectable by ID. | Unique: `runId`; composite FK to runs and attempt |
+| **site_crawl_snapshots** | Published crawl metadata. Includes the requested and effective roots, sites, coverage, termination reason and link classification rules. Older scans without `sites` cover the main domain only. | Unique `runId`. Composite keys identify the run and optional attempt. |
 | **site_crawl_pages** | URL inventory with discovery provenance, fetch/indexability state, depth, internal-link counts, and link score. `site` (migration 219) is the bare host of another owned site the scan covered; NULL is the main domain, which is every row of an older scan. `path` never carries a host. | Unique: `(projectId, runId, attemptId, nodeKey)` |
 | **site_crawl_edges** | Bounded typed link observations with occurrence, followability, anchor summaries, the crawler placement split (`placement_navigation_occurrences` / `placement_content_occurrences` / `placement_unknown_occurrences`; all NULL means the scan recorded none, which is different from all zero), and the template-link decision (`is_template` plus the `template_ratio` that the ubiquity fallback produced). NULL `is_template` means never classified, never "not a nav link". | Unique: `(projectId, runId, attemptId, edgeKey)` |
 | **site_crawl_graph_layouts** | One immutable derived-layout status per crawl attempt, with version, failure code, source totals (including the template-link share), sampled counts, and whether template links were kept out of the physics. Absent means a pre-v127 snapshot; `unavailable` means layout could not safely publish and does not invalidate the crawl. | Unique: `(projectId, runId, attemptId)` |
@@ -242,80 +121,18 @@ reused as seeds.
 | **site_crawl_findings** | Deterministic crawl findings. Dead-link rows exist only when that run opted in. | Unique: `(projectId, runId, attemptId, findingKey)` |
 | **site_crawl_event_receipts** | Idempotency receipts for streamed page, edge, metric, progress, and summary batches. | Unique: `(attemptId, sequence, batchId)` |
 
-All detail rows carry the project, run, and attempt tuple. Composite foreign
-keys prevent data from crossing project or attempt boundaries. The mutable
-attempt is not the current graph; only a complete terminal snapshot is the
-default current graph. An explicitly selected partial terminal snapshot remains
-inspectable. Layout failure, timeout, empty crawl, or absence on a legacy
-snapshot is exposed as a truthful unavailable graph state; it never makes a
-successful crawl fail or causes the UI to recompute positions.
+Agent reads use the stored page and link inventory for the selected attempt.
+The graph tables hold only the map sample. Path searches follow stored internal links.
 
-Agent reads use the canonical `site_crawl_pages` and `site_crawl_edges` rows,
-not the sampled visualization tables. A bounded semantic subgraph exposes the
-same page state, crawl depth, importance, and link evidence that the operator
-can inspect. Path reads follow persisted internal links. Run-change reads
-compare two immutable complete snapshots by stable page and edge identity at
-query time; ForceAtlas2 coordinates are never considered a website change.
-
-Migration 180 adds nullable `site_crawl_snapshots.issue_evidence`, a versioned
-record of the crawler's cross-page findings. NULL means the scan did not record
-that source; an envelope with an empty `siteIssues` list means no groups were
-observed within that scan's coverage. Existing scans are not backfilled.
-Duplicate metadata groups retain sorted, distinct affected URLs. Their stable
-keys use the full exact trimmed metadata value, issue code and identity version,
-so a changing page count or a truncated display message cannot change identity.
-If the original metadata cannot establish that identity, the group survives
-with a null key. Stored issue reads combine these groups with recorded page
-findings, independently of the score, and expose source coverage and pagination.
-The existing page/link comparison does not establish issue resolution.
-
-#### `projects.provider_models`
-
-`projects.provider_models` is a JSON map of provider name to a model ID used
-for future sweeps. `{}` inherits the instance-level provider settings. It is
-not historical attribution — for that, see the two model columns on
-`query_snapshots` below.
-
-#### `query_snapshots.model` vs `served_model`
-
-Every snapshot records two model strings, and they answer different questions:
-
-| Column | Meaning |
-|--------|---------|
-| `model` | What we **requested** — the configured model ID resolved at sweep time. |
-| `served_model` | What the provider **reported serving**, read back off its own response. Nullable. |
-
-`model` is **not** the source of truth for model continuity or trend
-interpretation. It records our request, not the model that produced the answer,
-and the two can differ: a request for `gpt-5.4` can be served by the dated
-snapshot `gpt-5.4-2026-03-05`. Attribute a
-change in answers to `served_model`; use `model` only to describe configuration.
-
-Compare `served_model` at **top-level granularity** for attribution. A dated
-snapshot is the same model for our purposes, so `gpt-5.4` → `gpt-5.4-2026-03-05`
-is not a model change, while `gpt-5.6` → `gpt-5.6-sol` is (a tier suffix is a
-different model at a different price). Comparing the raw strings would also
-manufacture a fake model change at every provider deploy boundary.
-
-Known gaps — `served_model` is nullable because absence is common and honest:
-
-- **Gemini rows recorded before this column existed are NULL.** Gemini reports
-  its identity as `modelVersion`, which the adapter dropped before storage, so
-  no served value survives for those rows. It is captured going forward.
-- **Some models disclose nothing more specific than the alias requested.**
-  `chat-latest` echoes itself, so `served_model` equals `model` and reveals no
-  underlying snapshot.
-- **CDP snapshots have no model identity at all.** That provider scrapes the
-  web UI rather than calling an API, so it never sets `served_model`.
-
-Never fall back to `model` when `served_model` is NULL — that would launder a
-configuration value into an observation. Treat NULL as unknown.
+The `issue_evidence` field stores cross-page findings. A null value means the scan did not collect that evidence.
+An empty `siteIssues` list means the scan found no groups within its coverage.
+A change in pages or links alone cannot establish that an issue has cleared.
 
 ### Integrations — Google
 
 | Table | Purpose |
 |-------|---------|
-| **google_connections** | OAuth credentials, domain-scoped. Unique: `(domain, connectionType)` |
+| **google_connections** | Domain and connection metadata. The local configuration holds OAuth credentials. Unique `(domain, connectionType)`. |
 | **gsc_search_data** | GSC search analytics data synced per run (query × page × country × device × date) |
 | **gsc_daily_totals** | GSC property-level daily totals (no query/page dimensions). Headline clicks/impressions/CTR/position + daily trend source. Unique: `(project_id, date)` |
 | **gsc_query_daily_totals** | Per-QUERY daily totals fetched with `dimensions: ['date','query']` (no `page`). Summing `gsc_search_data` by query fans one SERP into one row per ranking page, inflating impressions ~0% for single-page queries but ~500% for terms where several pages rank together. Complete for queries Google NAMES; anonymized rare queries are still absent, so it does not sum to the property total. Unique: `(project_id, date, query)` |
@@ -326,14 +143,14 @@ configuration value into an observation. Treat NULL as unknown.
 
 | Table | Purpose |
 |-------|---------|
-| **bing_connections** | API credentials, domain-scoped. Unique: `domain` |
+| **bing_connections** | Domain, site URL and originating project. The local configuration holds credentials. Unique `domain`. |
 | **bing_url_inspections** | URL inspection results from Bing |
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
 
 ### Integrations — Google Analytics
 
-Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry clears its sync data and state (`packages/api-routes/src/ga-property-data.ts`). The next sync backfills acquisition and lead events in full.
+Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry clears its sync data and state. The next sync backfills acquisition and lead events in full.
 
 | Table | Purpose |
 |-------|---------|
@@ -347,7 +164,7 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 | **ga_social_referrals** | Social media referral tracking. Unique: `(projectId, date, source, medium, channelGroup)` |
 | **ga_acquisition_daily** | GA4 session acquisition rows at `(project, date, channel group, source, medium, host, landing page)` grain. `landing_page_normalized` supports page rollups; sessions are non-negative. |
 | **ga_lead_events_daily** | GA4 configured lead-event counts at acquisition dimensions plus `event_name` and `attribution_scope`. Scope is `landing-page` or `channel`; counts are non-negative, and the full grain is unique. |
-| **ga_measurement_sync_state** | One per-project status row for the acquisition, lead and Search Console landing-page components. Acquisition and leads are `never-synced`, `ready`, or `error`, with their error/timestamp; lead scope is nullable until a lead sync establishes `landing-page` or `channel`. The landing-page component (v176, defaulted columns `search_landing_status` / `_error` / `_synced_at` / `_attempted_at`) adds `unavailable` (GA4 refused the Search Console metrics); `synced_at` is when the stored snapshot was written and `attempted_at` the last try, so a failed try keeps the old snapshot and its time. `lead_event_names` is the event set the last lead sync counted (a changed set refreshes the full GA4 window), `key_event_names` the property's key events from the last successful Admin API read, and `key_events_error` the latest failed read (v194). |
+| **ga_measurement_sync_state** | Sync status for acquisition, leads and Search Console landing pages. If GA4 refuses the metrics, the landing page status can be `unavailable`. `attempted_at` records the last attempt. A failed attempt preserves the previous snapshot and `synced_at`. A change to `lead_event_names` triggers a full refresh. `key_event_names` records the last successful read of the property settings. `key_events_error` records the latest failure. |
 | **ga_search_landing_windows** | GA4's "Google organic search traffic: Landing page + query string" report (Search Console link). Each window (`7d` / `28d` / `90d` / `180d`) ends yesterday in the property's reporting time zone. The row records the property ID, date range, time zone, GA4's TOTAL row, row count, and cap and data-quality flags. CTR and position are null when GA4 reports zero impressions. The sync can reuse fresh windows with identical request definitions. A failed sync keeps the last successful snapshot for the same property. Unique key `(project_id, window_key)`. |
 | **ga_search_landing_pages** | One landing page of one window of that report: GA4's raw `landingPagePlusQueryString` in `landing_page` (never normalized), `clicks`, `impressions`, `ctr` (0..1) and `average_position` (both null with no impressions), `active_users` (GA4's plain `activeUsers`). At most 10,000 rows per window, the most clicks, then impressions, first. Unique: `(project_id, window_key, landing_page)` |
 
@@ -357,14 +174,14 @@ Local-AEO signals. The OAuth connection reuses `google_connections` with `connec
 
 | Table | Purpose |
 |-------|---------|
-| **gbp_locations** | Discovered locations per project; `selected` flags which feed sync + analytics. `place_id` / `maps_uri` (from location metadata) link a location to the Places API. `reviews_access` / `reviews_access_reason` / `reviews_checked_at` record the last v4 reviews attempt (`ok`, `unavailable` with Google's reason such as `SERVICE_DISABLED`, or `error`). FK: projectId → projects |
+| **gbp_locations** | Locations per project. `selected` controls sync and analytics. `place_id` and `maps_uri` link the location to Google Places. `reviews_access`, `reviews_access_reason` and `reviews_checked_at` describe the latest attempt to read reviews. |
 | **gbp_daily_metrics** | Daily performance metrics per (location, date, metric). Range-replaced each sync. |
 | **gbp_keyword_impressions** | Search-keyword impressions over the trailing synced window (one aggregate per keyword; `period_start`/`period_end` are YYYY-MM). Range-replaced each sync. Unique: `(projectId, locationName, periodEnd, keyword)` |
 | **gbp_keyword_monthly** | Per-month keyword impressions series — **accumulates** across syncs (recent complete months upserted, older in-retention months preserved) so intelligence can detect month-over-month keyword drops. Unique: `(projectId, locationName, month, keyword)` |
 | **gbp_place_actions** | Booking / reservation / order CTAs per location (`provider_type` MERCHANT = direct, AGGREGATOR = OTA). Range-replaced each sync. |
-| **gbp_lodging_snapshots** | Hotel Lodging API resource, snapshot-on-change. `populated_group_count = 0` means the Lodging API returned no readable structured groups; live testing found this can happen even when the owner-facing "Hotel details" panel has amenities set, so it is a verify signal, not a confirmed gap. |
-| **gbp_attributes_snapshots** | Owner-set Business Profile attributes (Business Information API `getAttributes`), snapshot-on-change. The generic, any-category amenity / service / accessibility / identity / social-URL tags the owner has set (e.g. `has_onsite_services`, `offers_online_estimates`, `is_owned_by_women`, `url_instagram`). `attribute_count` is the count of set attributes (the API returns only set ones), so unlike lodging this is a reliable owner-readable completeness signal. Works for every business type, not just hotels. |
-| **gbp_place_details** | Places (New) rendered-listing snapshots (amenities, accessibility, editorial summary) for lodging locations, fetched via the Places API key and snapshot-on-changed. `tier` records the field-mask SKU. Cross-referenced against the lodging profile for the `gbp-listing-discrepancy` insight (#648). |
+| **gbp_lodging_snapshots** | Hotel details saved on change. A zero `populated_group_count` means Google returned no readable groups. The owner can still have amenities on file. |
+| **gbp_attributes_snapshots** | Business Profile attributes saved on change, such as amenities, accessibility features and social links. `attribute_count` counts the attributes the owner set. |
+| **gbp_place_details** | Public listing details for lodging locations. `tier` records the field selection. Canonry compares these details with the lodging profile to find discrepancies. |
 | **gbp_reviews** | One row per review per origin: `gbp` (Business Profile v4, every review) or `places` (public listing, at most five by relevance). Upserted on `(project_id, origin, review_name)`; timestamps normalized to millisecond ISO. `alert_state` (`none`, `baseline`, `stale`, `pending`, `sent`, `skipped`, `suppressed`) is the `review.negative` webhook queue. |
 | **gbp_review_settings** | Per-project review alert settings: `negative_review_max_stars`, the highest star rating that counts as negative for `review.negative` (1-4). A row exists only while a project overrides the default of 3; served as `ProjectDto.negativeReviewMaxStars`. Kept off `projects` so the root table stays unchanged. PK and cascade FK: `project_id`. |
 | **gbp_review_ratings** | Average rating and review count per location and origin, snapshot-on-change (`observed_at` re-stamped when unchanged), with the replaced values in `previous_*`. The first row per location and origin is the baseline marker for review alerts; a falling Places rating queues `review.rating-dropped` through `alert_state`. |
@@ -377,31 +194,41 @@ Local-AEO signals. The OAuth connection reuses `google_connections` with `connec
 | **ads_operations** | Durable receipts for upstream mutations. Unique `(project_id, operation_key)` plus a canonical request hash prevents duplicate sends and detects key reuse with a different request. Each new receipt is bound to the live-verified `ad_account_id`; legacy unbound receipts and receipts presented under another account remain unresolved. State is `pending`, `reconciling`, `succeeded`, `failed`, or `unknown`; ambiguous outcomes are reconciled by reading a checkpointed provider ID and are never resolved by retrying the original mutation. `reconcile_strategy` is the closed `known_entity`, `create_fingerprint`, or `manual_only` policy; an uncheckpointed create stays unknown because mutable-field equality cannot prove provenance. `reconcile_parent_id` independently binds a parented create and `reconcile_fingerprint` hashes the provider-visible safe-field projection actually compared during recovery. Attempt timestamps and an expiring worker lease support a five-attempt exponential-backoff policy; exhausted receipts remain visible as `unknown` with `ADS_RECONCILIATION_QUARANTINED` but are never reclaimed again. Stores sanitized error metadata and verification inputs, never the SDK key, URLs, or raw request payload. |
 | **ads_activation_grants** | Short-lived human approvals for one exact campaign tree. The row binds the canonical manifest hash and JSON, project, advertiser account, approver key, distinct executor key, expiry, lifecycle state, and the single activation operation that consumed it. Revocation is allowed only before execution. No provider credential or creative payload is stored. |
 | **ads_operation_steps** | Durable child checkpoints for a grant-bound campaign-tree activation. Each ordered campaign, ad-group, or ad step records the approved upstream timestamp, execution/rollback state, verified provider timestamp, and sanitized remediation text. These checkpoints let a replay inspect an ambiguous step without blindly resending activation and preserve the ads-first / groups-second / campaign-last execution order. |
-| **ads_campaigns** | Campaign snapshots, range-replaced per project on every `ads-sync`. Includes description, flight dates, upstream lifecycle timestamps, budgets in integer micros, the closed `bidding_type` vocabulary (`impressions` or `clicks`), attached `conversion_event_setting_ids`, and raw upstream targeting (the API projects location IDs). Ids are upstream ids (`cmpn_…`). |
+| **ads_campaigns** | Each sync replaces the project’s campaign snapshots. Rows keep upstream IDs, description, flight dates, lifecycle timestamps, budgets in micros, conversion events and targeting. The bidding type is `impressions` or `clicks`. |
 | **ads_ad_groups** | Ad-group snapshots incl. description, upstream lifecycle timestamps, and the closed `billing_event_type` vocabulary (`impression` or `click`). `context_hints` (JSON `string[]`) is the targeting primitive — entries are multi-line strings of newline-separated example queries; the paid/organic overlap matcher joins these against tracked queries. Cascades off `ads_campaigns`. |
 | **ads_ads** | Ad snapshots with the `chat_card` creative JSON and review status. Cascades off `ads_ad_groups`. |
-| **ads_insights_daily** | Daily paid-performance rollups, one row per `(level, entity, date)`. `spend_micros` is integer micros — the upstream insights API returns decimal dollars, normalized at ingest. `conversions` is the integer conversion count (0 when the account has no conversion tracking). Derived ratios (ctr/cpc) computed at read time. Upserts on conflict so re-syncing an in-progress day replaces. |
+| **ads_insights_daily** | Daily performance by level, entity and date. Canonry converts spend from decimal dollars to integer micros on import. A new sync replaces each matching row. Canonry calculates ratios at read time. |
 
 ### Server-Side Traffic Ingestion
 
 | Table | Purpose |
 |-------|---------|
-| **traffic_sources** | Per-connection metadata for Cloud Run, WordPress, Vercel, and Cloudflare. Status `connected` / `paused` / `error` / `archived`. Pull credentials, Cloudflare direct-push secrets, and Queue API tokens live in `~/.canonry/config.yaml`, never here; push sources store only a bearer digest. Queue pull adds nullable owner/expiry fields for one durable source-scoped sync lease, including stale-owner recovery, plus the last observed residual Queue depth and observation time so a bounded drain cannot hide remaining work. `ai_referral_older_count_until` (v211) marks when a source's AI-referral hours stopped being counted by the pre-v207 rule, which also counted a visitor's later requests; NULL for sources with no such hours. A one-time startup recount rebuilds the hours AI visitor journeys cover (Cloudflare and Cloud Run sources only) and moves the mark back to where journeys began. `ai_user_fetch_older_count_until` (v222) is the exclusive end of the last hour whose hosted browser agent (Google-Agent, Claude-Agent) AI user fetches the source counted under older rules, which counted every file, data call and beacon their pages made (high) or sent whole visits to the likely fake counts (low); from it on, those agents count their page loads only. Set by v222 and the stored traffic pass, moved back or cleared by a replace-mode backfill; NULL for sources with no such hours. FK: projectId → projects. |
+| **traffic_sources** | Connection status, source settings, sync lease and last observed queue depth. Push sources store a bearer digest. The local configuration holds secrets. `ai_referral_older_count_until` and `ai_user_fetch_older_count_until` mark hours that used earlier counting rules. FK `projectId` → projects. |
 | **traffic_event_receipts** | Durable transport-neutral idempotency claims keyed by `(source_id, event_id)`. A push receiver or buffered pull consumer claims the event in the same transaction as its rollup writes, then acknowledges upstream only after commit. `expires_at` lets each delivery mode retain claims for its full replay/redelivery horizon: direct push keeps them 10 minutes; Queue pull keeps them for the Queue's live retention (read from Cloudflare each sync) plus 10 minutes, or 14 days plus 10 minutes when that read fails. FK: sourceId → traffic_sources (cascade). |
 | **crawler_events_hourly** | Hourly rollup of server-observed bulk crawler hits (GPTBot, OAI-SearchBot, PerplexityBot, Googlebot, etc.). Composite PK `(projectId, sourceId, tsHour, botId, verificationStatus, pathNormalized, status)` so repeat syncs upsert via `hits + ?`. Excludes the per-user-fetch UAs — those land in `ai_user_fetch_events_hourly`. |
-| **ai_user_fetch_events_hourly** | Hourly rollup of on-demand per-user fetches from AI surfaces (ChatGPT-User, Perplexity-User, MistralAI-User). UA-evidenced like a crawler, but each hit was initiated by a real user inside an AI surface — kept disjoint from `crawler_events_hourly` so dashboard / API totals don't conflate machine crawl with human-in-the-loop fetch. Composite PK matches `crawler_events_hourly`. |
-| **ai_referral_events_hourly** | Hourly rollup of server-observed human AI-referral clicks (UTM or referer evidence). Composite PK matches the crawler bucket pattern. `paid_sessions_or_hits` / `organic_sessions_or_hits` split `sessions_or_hits` by traffic class; unclassified is the residual `sessions_or_hits - paid - organic`. The split rides the measure (not the PK) because the paid marker lives in the query string that `landing_path_normalized` strips, so one bucket can hold both classes. Rows written before the ingest classifier (both counters 0) surface as unclassified rather than organic. Counts are arrivals: a later page, asset or API call that carries the landing page's utm on a same-site referer is not counted again (hours before 7.87.2 did count it, about once per minute of a visit, and cannot be corrected). |
+| **ai_user_fetch_events_hourly** | Hourly counts of requests that AI services make on behalf of users. These counts exclude bulk crawls. The key follows `crawler_events_hourly`. |
+| **ai_referral_events_hourly** | Hourly AI referral arrivals by landing page. Hours before `ai_referral_older_count_until` can include later requests from the same visit. Trend comparisons exclude those hours. Subtract paid and organic arrivals from the total to get unclassified arrivals. Older rows without a split count as unclassified. |
 | **ai_referral_visitors** | Each visitor's recent AI-referral arrivals per source and engine, so ingest does not count a later request of the same visit as another arrival when it lands in a later or older batch. `visitor_key` is an HMAC (the install's journeys secret) over project, source, IP, user agent and engine; no address is stored, and nothing is stored without the secret. `arrivals` (JSON, oldest first, at most 50) marks each arrival that a same-site request stood in for; writes merge into it and `last_arrival_at` is the newest. Rows are dropped 44 days after it. PK: `(project_id, source_id, visitor_key)`. FK: sourceId → traffic_sources (cascade). |
 | **unrecognized_agent_events_hourly** | Hourly hits per bot or agent name no classifier rule recognized, PK `(projectId, sourceId, tsHour, agentName)`, with the latest user agent and path as a sample. When a rule later recognizes a name, its hours move into `crawler_events_hourly` or `ai_user_fetch_events_hourly` as claimed hits with the path `(path not recorded)` and status 0. |
-| **traffic_reclassification_state** | One row (`id = 'default'`): the fingerprint of the traffic classification rules (bot rules, Canonry's own tools, unrecognized-agent naming, agent trust, journey and browser-agent request rules) that stored traffic was last reclassified under, with the completion time and a summary. A `canonry serve` server compares it shortly after startup and reclassifies stored traffic once per change, including crawler hours whose sampled user agent today's rules file elsewhere (another crawler rule, the AI user fetch counts, the unrecognized agents, or nowhere for Canonry's own tools); the Cloud Run app (apps/api) does not. The summary also records the browser-agent request rules the pass ran under (`browserAgentRequestRules`: version and bot ids); when they differ or are missing, the pass marks every source holding browser-agent hours in `traffic_sources.ai_user_fetch_older_count_until`. |
+| **traffic_reclassification_state** | Fingerprint, completion time and summary of the last classification pass. After startup, `canonry serve` checks the fingerprint. If the rules changed, it reclassifies stored traffic. |
 | **unrecognized_agent_notify_state** | One row per unrecognized agent name a project has decided on for the `traffic.agent.discovered` alert, PK `(projectId, agentName)`: `sent` (a webhook accepted it), `skipped` (nothing subscribed), `stale` (first seen before the 7-day window) or `baseline` (first seen in the project's first 7 days of recorded traffic). Each name alerts at most once. |
 | **raw_event_samples** | Bounded sample tail for classifier debugging. Source writes reject already-expired samples and prune source-local rows; a startup and daily global sweep removes expired rows from dormant sources. Timestamps are canonical UTC, and the 30-day boundary is inclusive. FK: sourceId → traffic_sources. |
 | **journey_visitors** | AI visitor journeys: one row per keyed visitor with at least one AI-referred visit, followed from that first AI visit (earlier visits are not stored). `visitor_key` is an HMAC (the install's `journeys.visitorKeySecret`, kept in config.yaml, never here) over project, key basis, IP and user agent; `key_basis` is `ip-ua`, or `ua` for sources with no IP (Vercel), which can merge people on the same device and browser version. No IP is stored. Holds the full `user_agent`, `first_ai_at`/`first_ai_engine`, `last_ai_at` and `last_seen_at` (writes only widen these bounds), and `capped_days`, the UTC days on which the key reached the 300-requests-per-day cap (a set, so replays never count twice; AI touches are always stored). PK: `(project_id, visitor_key)`. FK: projectId → projects (cascade). |
 | **journey_visitor_aliases** | A visitor key that ingest found to be another visitor seen from a new IP (iCloud Private Relay, a mobile network): its first request loaded the same AI-tagged page as that visitor, with the same browser, within 5 seconds. Requests under `alias_key` are kept under `visitor_key`; both are keyed hashes, never an IP. Journey retention drops a row once its visitor is gone. PK: `(project_id, alias_key)`. FK: projectId → projects (cascade). |
 | **journey_visits** | 30-minute visits of those visitors: requests within 30 days after an AI visit, and the rest of a visit already kept. A late request that becomes a visit's first rewrites its `landing_path` and entry. `entry_class` is `ai` / `search` / `social` / `paid` / `referral` / `direct`, with `entry_name`, `entry_host`, `paid`, `landing_path`, `request_count` and `page_count`. A request from a different outside source starts a new visit; a same-site, sign-in, payment or booking-engine referer is a step inside one. A background data call never opens a visit or becomes its first request. FK: sourceId → traffic_sources (cascade). |
-| **journey_events** | The requests in each visit: time, method, path (query cut to `utm_*`, secret-like segments such as tokens, UUIDs and emails masked), status, `kind` (`page`, or `data` for JSON and API calls) and `ai_touch` (the request started or renewed the lookback; only page requests are AI touches). Visit times and counts are recomputed from these rows after every write. Unique `(project_id, source_id, source_event_id)` makes every traffic write path idempotent. Journey rows are deleted 180 days after their time by the daily traffic sweep, which also removes visitors left with no visits. FK: visitId → journey_visits (cascade). |
+| **journey_events** | Requests per visit, with timestamps, methods, masked paths, status and request kind. Only page requests can renew the AI lookback period. Canonry recalculates visit times and counts after each write. The unique key `(project_id, source_id, source_event_id)` prevents duplicates. The daily cleanup removes events after 180 days and visitors without visits. |
 
 ### Sentiment
+
+One answer can describe several subjects. Each work item evaluates one subject against one version of the answer and evaluator.
+Several jobs can share that assessment. Retries record separate attempts but produce at most one stored result.
+
+```mermaid
+erDiagram
+  Answer ||--o{ Assessment : supplies
+  Assessment ||--o{ Attempt : records
+  Assessment ||--o| Result : yields
+```
 
 | Table | Purpose |
 | --- | --- |
@@ -433,14 +260,22 @@ Sentiment JSON columns use native Drizzle JSON mode. Provider calls run outside 
 
 ### System
 
+The project search index excludes Aero memory and conversations. The administrator search index stores these separately.
+
+Canonry stores a unique digest, scopes and an optional project restriction for each access key.
+Delegated keys retain the originating user and grant for authorization and research attribution.
+
 | Table | Purpose |
 |-------|---------|
-| **api_keys** | API authentication. Unique: `keyHash`. Internal nullable `delegatedUserId` → users (cascade delete) preserves OAuth account authority and research attribution across the MCP-to-REST hop; ordinary/historical keys remain null. |
-| **dashboard_sessions** | Durable shared-password/API-key browser sessions (migration 173). PK: SHA-256 token digest; FK: `apiKeyId` → api_keys (cascade delete). Fixed twelve-hour expiry, indexed by key and expiry. Migration 174 adds `apiKeyHash` and nullable `passwordFingerprint` to bind the credential used at sign-in. Rotation/revocation deletes bound sessions transactionally; native startup removes sessions with missing or outdated password bindings. Named-account sessions remain in `user_sessions`. |
+| **users** | Named accounts with a unique normalized name and an administrator or viewer role. |
+| **user_sessions** | One token digest per signed-in browser. Deleting the user removes these sessions. |
+| **dashboard_sessions** | Browser sessions for password or key sign-in. Each session binds a token digest to its credential and expires after twelve hours. Rotation or revocation removes bound sessions. Named accounts use `user_sessions`. |
+| **project_search_docs** | Searchable project evidence, including answers, insights, research, social posts and reviews. The `project_search_fts` index uses these rows. |
+| **agent_search_docs** | Aero memory and conversation text for the separate `agent_search_fts` index. This excludes raw tool results. |
 | **usage_counters** | Rate limiting and usage tracking. Unique: `(scope, period, metric)` |
 | **provider_connection_tests** | The latest provider connection test per connection (migration 215; PK: `provider`, the connection name; no foreign key, since connections live in config.yaml). Holds the result as returned (`status`, redacted `message`, `model`, `checkedAt`, `durationMs`) and `fingerprint`, a keyed HMAC of the registration the test checked (key, endpoint, model, CDP endpoint, Vertex settings), never a credential. A connection's `lastTest` reads the row only while its active registration still matches the fingerprint, so a changed key or endpoint hides it while a restart or an unchanged reload keeps it; disconnecting deletes it. |
-| **doctor_health_state** | Health alert bookkeeping, one row per project (PK: `projectId` → projects, cascade delete). Holds the last scheduled doctor pass (`status`, headline `code`, `failingSignature` as sorted `status:code` pairs, and since migration 178 `failingChecks`, the same set as `status:code:id`) and the last alert a webhook accepted (`notifiedAt`, and `notifiedSignature` since migration 177, also `status:code:id`). Migration 179 adds nullable `pendingSignature`: triggering breaches owed by an unaccepted degraded alert, separate from the delivered set so quiet clearances and recurrences cannot erase retries. Pending triggers are stored before delivery, survive restarts, and stop retrying when they clear, ease or become superseded; accepted delivery clears them. The notifier compares checks by id to alert only on new or worse results, and uses the last delivered set to list what cleared. Internal only: the live report is `GET /projects/:name/doctor`. |
-| **site_health_notify_state** | Site Health alert bookkeeping, one row per project (migration 214; PK: `projectId` → projects, cascade delete). `reportedKeys` is the sorted set of critical page problems the `site-health.issue.new` webhook already reported, as `defectId|page` with the page as the first 16 hex characters of the SHA-256 of its URL; `runId` is the audit last applied. Written only by `Notifier.onSiteAuditCompleted`: after a subscriber accepts an alert (so a refused one is owed after the next audit) and when a complete scan no longer finds a problem (so a comeback is reported). A partial scan only adds. No row while no webhook lists the event. Internal only: the live list is `GET /projects/:name/technical-aeo/issues`. |
+| **doctor_health_state** | Last scheduled check, failures and accepted alerts per project. `pendingSignature` keeps undelivered breaches across restarts. Delivery or recovery clears pending breaches. The notifier compares check IDs to identify new or worse failures. |
+| **site_health_notify_state** | Critical page problems that a webhook accepted for each project. `reportedKeys` pairs the defect ID with a URL hash. A complete scan clears resolved problems so a recurrence can trigger another alert. A partial scan only adds problems. |
 | **runtime_logs** | Sanitized runtime messages and allowlisted metadata, queried with indexed identity/time filters and opaque keyset cursors. Default retention: 10,000 events/seven days. Separate from business audit history; logs contain no raw HTTP bodies, headers, or provider payloads. |
 | **runtime_log_metadata** | Store identity, sequence, and eviction accounting for restart-safe pagination and honest retention/loss reporting. Runtime diagnostic data is bounded; audit history is not pruned by this policy. |
 | **oauth_clients** | OAuth 2.1 clients for the remote MCP surface. `registration` records how one came to exist: `operator` (created deliberately) or `dynamic` (registered itself over the open RFC 7591 endpoint and chose its own display name, so the consent screen marks that name unverified). `secretHash` is NULL for a public client authenticating by PKCE alone. `redirectUris` is an exact-match allowlist, except that RFC 8252 s7.3 lets the PORT float for loopback redirects so a native app can bind an ephemeral one. Revoking a client also revokes its outstanding tokens |
@@ -465,9 +300,9 @@ invalidate histories left behind by an older writer.
 | Table | Purpose |
 |-------|---------|
 | **agent_sessions** | One active operator Aero conversation per project. Durable half of the hybrid session registry — stores transcript, queued follow-ups, and chosen provider/model so a live pi-agent-core Agent can be rehydrated after a restart. Unique: `projectId`. FK: projectId → projects |
-| **agent_provider_cooldowns** | Install-wide Aero automatic-work holds shared across projects and restarts. Primary key is a provider/credential digest. Stores a safe auth/billing reason, expiry and unique failure identity, so an older in-flight success cannot clear a newer failure. No credentials or raw provider text. The providers API exposes only reason, retry time and recovery instructions. |
+| **agent_provider_cooldowns** | Install-wide Aero automatic-work holds shared across projects and restarts. Primary key is a provider/credential digest. Stores a safe auth/billing reason, expiry and unique failure identity, so an older in-flight success cannot clear a newer failure. No credentials or raw provider text. The provider status shows only reason, retry time and recovery instructions. |
 | **agent_conversations** | Archived operator Aero conversations. Stores title, transcript, prompt snapshot, model, pending follow-ups, and timestamps. New/resume swaps with the active slot in one transaction. `llm_usage_events` and `agent_tool_events` keep the conversation id through new, resume and archive (a plain column since migration 165, because the id moves between the two tables); deleting a conversation clears it. FK: projectId → projects |
-| **agent_memory** | Project-scoped durable notes written by Aero (`remember`), the operator (CLI / API), or the compaction summarizer. Shared notes and only the active conversation's compaction summaries hydrate its system prompt under `<memory>`. Keys starting with `compaction:` are reserved for summarized transcript slices. Unique: `(projectId, key)`. FK: projectId → projects |
+| **agent_memory** | Project-scoped durable notes written by Aero (`remember`), the operator, or the compaction summarizer. Shared notes and only the active conversation's compaction summaries hydrate its system prompt under `<memory>`. Keys starting with `compaction:` are reserved for summarized transcript slices. Unique: `(projectId, key)`. FK: projectId → projects |
 
 ### Discovery (three-ring model)
 
@@ -481,11 +316,11 @@ invalidate histories left behind by an older writer.
 
 | Table | Purpose |
 |-------|---------|
-| **content_target_dismissals** | Per-recommendation "mark addressed" records. Content-target reads filter out any `target_ref` present here. List, dismiss, and restore records through the content API, CLI, or MCP. Unique: `(projectId, targetRef)`. FK: projectId → projects |
+| **content_target_dismissals** | Per-recommendation "mark addressed" records. Content-target reads filter out any `target_ref` present here. List, dismiss, and restore records through the CLI or MCP. Unique: `(projectId, targetRef)`. FK: projectId → projects |
 | **recommendation_explanations** | Cached LLM prose rationale ("Why this?") for a content recommendation. Keyed by prompt version so a template bump invalidates forward. Unique: `(projectId, targetRef, promptVersion)`. FK: projectId → projects |
 | **recommendation_briefs** | Cached LLM **structured** content brief (`brief` JSON column: `{targetQuery, winnabilityClass, angle, whyWinnable, schemaHookup, controllableSurfaceRationale}`). Separate table from `recommendation_explanations` so the structured payload and its version-keyed cache never collide with the prompt-version-blind explanation lookup. Gated to `ownable` targets. Unique: `(projectId, targetRef, promptVersion)`. FK: projectId → projects |
 | **domain_classifications** | Durable per-domain cited-surface classification (`competitorType`) accumulated from discovery completions, upserted last-write-wins. Powers the deterministic `winnabilityClass` gate on content targets without re-running discovery. Unique: `(projectId, domain)`. FK: projectId → projects |
-| **source_owners** | Who owns a cited social channel, community, profile or post: one row per `pattern` (a lowercase link on a social platform with no scheme, such as `youtube.com/@handle` or `reddit.com/r/name`), assigned to the project's own brand (`owner = 'own'`) or to a tracked competitor (`owner = 'competitor'`, with `competitor_domain`). A pattern for one link keeps the case of the link's query, such as a YouTube video id; version 7.141.0 stored those in lowercase, and such a row still covers its link. The cited social posts read applies the longest pattern that covers a link. A row whose competitor is no longer tracked is stale: it stays on record, the read ignores it, and it applies again once the competitor is tracked again. Set, list and remove through the source-owners API, CLI or MCP. Not part of `canonry apply`. Unique: `(projectId, pattern)`. FK: projectId → projects |
+| **source_owners** | Ownership of cited social channels, communities, profiles and posts. The longest matching pattern identifies the brand or a tracked competitor. Link patterns preserve query string case for IDs. A competitor assignment stays dormant while the project does not track that competitor. Unique `(projectId, pattern)`. |
 | **cited_source_details** | What an outside lookup said about one cited link, stored once per link written one way (`url`). Today only YouTube videos: `status` is `found` (with `title`, `account_key` and `account_name` for the channel, whitespace cleaned) or `unavailable` (with `http_status`; removed, private or embedding off). An `unavailable` row is asked about again only when the lookup is called with `retryUnavailable`, which rewrites it. A request YouTube refuses for a reason that is not about the video stores no row. Internal: the cited social posts read joins it for a video's title and channel. Unique: `(projectId, url)`. FK: projectId → projects |
 
 ### Webflow
@@ -498,7 +333,8 @@ invalidate histories left behind by an older writer.
 
 ## JSON Columns
 
-Several text columns store serialized JSON. Always use `parseJsonColumn()` from `@canonry/canonry-db`:
+Read columns with Drizzle’s `mode: 'json'` directly. For plain text columns that contain serialized JSON, use `parseJsonColumn()` from `@canonry/canonry-db`.
+The table uses Drizzle field names.
 
 | Table.Column | Expected Shape |
 |-------------|---------------|
@@ -507,26 +343,26 @@ Several text columns store serialized JSON. Always use `parseJsonColumn()` from 
 | `projects.tags` | `string[]` |
 | `projects.labels` | `Record<string, string>` |
 | `projects.ownedDomains` | `string[]` |
-| `measurement_plan_versions.canonicalJson` | `MeasurementPlan` (native `mode: 'json'`) |
-| `runs.measurementManifest` | `MeasurementRunManifest` (native `mode: 'json'`) |
+| `measurement_plan_versions.canonicalJson` | Serialized plan document. Use `schemaVersion` to select the decoder. |
+| `runs.measurementManifest` | `MeasurementRunManifestV1` (native `mode: 'json'`) |
 | `runs.providerDispatchModes` | `Record<provider, 'batch'>` (native `mode: 'json'`; null = every provider sync) |
 | `runs.pendingProviderErrors` | `Record<provider, message>` (native `mode: 'json'`) |
 | `runs.providerFailures` | `Record<provider, RunProviderFailure>` (native `mode: 'json'`) |
 | `projects.providerDispatchModes` | `ProviderDispatchModesMap` (native `mode: 'json'`) |
 | `competitors.aliases` | `string[]` (native `mode: 'json'`; normalized by `normalizeCompetitorAliases`) |
-| `competitors.autoAliases` | `CompetitorAutoAlias[]` (native `mode: 'json'`; written by `api-routes/src/competitor-auto-aliases.ts`, pruned by `competitor-writes.ts`) |
+| `competitors.autoAliases` | `CompetitorAutoAlias[]` (native `mode: 'json'`) |
 | `competitors.blockedAliases` | `string[]` (native `mode: 'json'`; compared by brand key) |
-| `market_competitor_names.autoAliases` | `CompetitorAutoAlias[]` (native `mode: 'json'`; written by `api-routes/src/competitor-auto-aliases.ts` and the block routes) |
+| `market_competitor_names.autoAliases` | `CompetitorAutoAlias[]` (native `mode: 'json'`) |
 | `market_competitor_names.blockedAliases` | `string[]` (native `mode: 'json'`; compared by brand key) |
 | `query_snapshots.usage` | `SnapshotUsage` (native `mode: 'json'`) |
 | `provider_batch_requests.requestedContext` | `LocationContext` (native `mode: 'json'`) |
 | `query_snapshots.citedDomains` | `string[]` |
-| `query_snapshots.groundingSources` | `GroundingSource[]` |
+| `research_run_queries.groundingSources` | `GroundingSource[]` |
 | `query_snapshots.competitorOverlap` | `string[]` (legacy mixed mention/citation evidence; never a metric source by itself) |
 | `query_snapshots.wrongSubjectTargetKeys` | `string[]` or null (Advanced Properties sentiment judged `wrong-subject` for the answer) |
 | `insights.recommendation` | `{ action: string; detail?: string }` |
 | `insights.cause` | `{ category: string; detail?: string }` |
-| `health_snapshots.providerBreakdown` | `Record<string, { citedRate: number \| null; mentionRate: number; cited: number; mentioned: number; total: number; citationNotMeasured?: number }>`. `citedRate` is `cited / (total - citationNotMeasured)`, null when none of the engine's pairs carried sources. Older snapshots lack the mention fields and `citationNotMeasured`; the API reads them as 0. |
+| `health_snapshots.providerBreakdown` | `Record<string, { citedRate: number \| null; mentionRate: number; cited: number; mentioned: number; total: number; citationNotMeasured?: number }>`. `citedRate` is `cited / (total - citationNotMeasured)`, null when none of the engine's pairs carried sources. Older snapshots lack the mention fields and `citationNotMeasured`; Canonry reads them as 0. |
 | `discovery_sessions.competitorMap` | `Array<{ domain: string; hits: number; competitorType: DiscoveryCompetitorType }>` |
 | `discovery_probes.citedDomains` | `string[]` |
 | `research_run_queries.namedCompetitors` | `string[]` |
@@ -541,8 +377,6 @@ Several text columns store serialized JSON. Always use `parseJsonColumn()` from 
 
 ## Conventions
 
-- All IDs are text (UUIDs generated with `crypto.randomUUID()`).
-- All timestamps are ISO 8601 text strings.
-- All project-owned tables cascade delete when the project is deleted.
-- Google/Bing connections are domain-scoped (not project-scoped) to support multiple projects per domain.
-- GA4 connections are project-scoped (1:1).
+- Most records use text IDs. Some tables use composite keys or integer sequences.
+- Check the schema for each foreign key’s deletion rule. Deleting a run removes its answer snapshots. Removing a query preserves them.
+- Projects with the same domain can share a Google or Bing connection. Each project can connect to one GA4 property.

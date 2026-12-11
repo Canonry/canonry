@@ -5,65 +5,56 @@ description: Shared Canonry vocabulary, evidence scope, comparison rules, and au
 
 <!-- Generated from docs/agent-operations/v1.md by pnpm guide:sync. Do not edit. -->
 
-> **Built-in Aero:** your available `canonry_*` tools are already loaded, and
-> you read this guide through `read_skill_doc` (slug `agent-operations`). Your
-> catalog does not include `canonry_help` or `canonry_load_toolkit`; the
-> connection and navigation steps below are for external MCP hosts. It also
-> leaves out the provider connection actions the guide names
-> (`canonry_provider_test`, `canonry_provider_settings_update` and
-> `canonry_providers_reload`): they spend on or change the operator's
-> install-wide provider accounts, so the operator runs them from the dashboard
-> or CLI. Your project-scoped tools use the current session's project.
-> Dashboard selections are not passed to chat: resolve the requested Property,
-> market, filters, or page before making a scoped claim. The
-> `portfolio-analysis` and `site-health` skill docs cover those investigations
-> for Simple and Advanced portfolios.
+> **Built-in Aero:** use the current project. Check the Property, market,
+> filters and page because chat does not inherit dashboard selections.
+> Use `read_skill_doc` for `portfolio-analysis` and `site-health`.
+> External hosts use `canonry_help` and `canonry_load_toolkit`.
+> Leave `canonry_provider_test`, `canonry_provider_settings_update` and
+> `canonry_providers_reload` to the administrator. Only operators can use
+> `canonry_telemetry_get`, `canonry_telemetry_update` and `canonry_logs_list`.
+> None of those eight tools is available in Aero.
 
 # Canonry Operations Guide v1
 
-Canonry is an agent-first AI visibility platform. MCP is the universal entry
-point for connected agents. Host-native skills are optional upgrades, not a
-prerequisite or a permission mechanism.
+MCP is the universal entry point for connected agents.
+Host-native skills are optional upgrades. They grant no permissions.
 
 ## Connect and choose a route
 
-Read the initialization guidance, then call `canonry_help` with an `intent`:
-`status`, `diagnose`, `citations`, `operations`, `prospecting`, `measurement`, `integrations`, `connections`,
-`seo`, `webflow`, `reports`, `start`, or a short task
-description. Use `start` when the user is new or unsure what to ask. Select an accessible project with `canonry_projects_list` before
-using its exact name in project tools. Inspect each listed tool's input schema;
-help suggests tool names, not invented arguments or authorization.
+Read the initialization guidance. Call `canonry_help` with a task description
+in `intent`. Use `start` for a new user. Other intents include `status`,
+`diagnose`, `mentions`, `citations`, `operations`, `prospecting`, `measurement`,
+`integrations`, `connections`, `seo`, `wordpress`, `webflow` and `reports`.
+Use an exact project name from `canonry_projects_list`. Check each tool's input schema.
 
-Help returns a versioned, compact route: connection `mode`, available `next`
-tools, workflow guidance, approval boundaries, and this guide's URL. It performs
-no provider calls, reads no project data, and changes no permissions.
-`next` lists stored reads. Optional `actions` lists loaded tools for work that
-requires approval; listing an action does not authorize or execute it.
-`includeCatalog: true` also returns toolkit details.
+Help returns the connection `mode`, available stored reads in `next`, guidance,
+approval requirements and the guide URL. It reads no project data, calls no
+providers and changes no permissions. Get approval before using a tool in
+`actions`. Use `includeCatalog: true` for toolkit details.
 
-Analysis routes also return `playbooks`: Canonry's analyst playbooks for that
-work, the same files its built-in agent reads. Read each one before
-interpreting results. `canonry_help({ playbook: "<slug>" })` returns its full
-text, a note on using it over MCP, and every available slug. Playbooks are
-guidance, not permission.
+For a specific question, call `preferredTool` when it appears in `next`.
+Hosted catalogs are fixed. On progressive stdio, pass `load: true` with the
+intent to load the matching toolkit. Otherwise, use `canonry_load_toolkit`
+with a name from `loadToolkits`. Loading changes discovery only.
 
-Hosted connections use a fixed catalog. Help only suggests tools offered by that
-connection; it never tells a hosted agent to dynamically load a toolkit. A
-progressive local stdio connection may return `loadToolkits`: call
-`canonry_load_toolkit` with one returned name, await it, then call help again.
-Loading only changes local tool discovery, never server authority.
+Read the recommended `playbooks` before interpreting results.
+`canonry_help({ playbook: "<slug>" })` returns the full text, MCP instructions
+and available slugs. A playbook grants no permissions.
 
-The optional `canonry://agent-operations/v1` MCP resource contains this same
-guide. If the host cannot read resources or open links, continue through help.
 Do not install a plugin, local runtime, or skill merely to use connected MCP.
-An installed Codex or Claude Canonry skill contains a generated copy of this
-guide plus links to host-native references. It does not replace runtime help.
+The optional resource
+`canonry://agent-operations/v1` and the Codex and Claude skills include this
+guide. If links or resources are unavailable, continue with help.
 
 ## Vocabulary and evidence
 
 - **Mentioned** means the brand appears in answer text. **Cited** means its
   domain appears in source links. Either, both, or neither can occur; never
   compute one signal from the other.
+- Use `canonry_answer_mentions` to count answers naming a brand. Pass
+  `queryContains` to filter the query text, `queryClass` to select one class,
+  and `brand` to check an additional name. Search returns ranked examples.
+  For cited videos and their stored owners use `canonry_citation_social`.
 - `answerMentioned: null` means not checked, not false. Missing runs and empty
   populations mean no measurement, not zero visibility.
 - `citationState: not-measured` (with `cited: null`) means the adapter captures

@@ -185,7 +185,8 @@ describe('populated demo integration', () => {
       return response.json()
     }
     expect((await read('traffic/sources')).sources.length).toBeGreaterThan(0)
-    expect(JSON.stringify(await read('traffic/events'))).toContain('gptbot')
+    // Match the day seeded by createDemoServer even after the default rolling day has passed.
+    expect(JSON.stringify(await read('traffic/events?since=2026-12-08T18:00:00Z&until=2026-12-09T18:00:00Z'))).toContain('gptbot')
     expect(JSON.stringify(await read('technical-aeo/pages'))).toContain('overallScore')
     expect(JSON.stringify(await read('research/runs'))).toContain('completed')
     const discoveries = await read('discover/sessions')
