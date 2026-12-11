@@ -232,6 +232,12 @@ It retries failed pulls with backoff. For ECR Public's Docker Official Images, i
 When the Docker Hub copy is used, the script points that image's `FROM` lines in the Dockerfile at it, because Docker cannot retag a digest-pinned image. The build must read the same file.
 BuildKit then uses the local copy instead of the registry, so leave `pull` off in `docker/build-push-action`.
 
+Docker builds push commit tags and, on version changes, release tags. The queued Publish job checks
+`main`, each live version and revision, and the candidate digest before moving `latest`.
+If a tag update fails after the images have been pushed, run **Publish** on `main` with `promote_only` enabled.
+This reuses the image from the last commit that changed Docker inputs. Check that its digest matches
+`latest` on each registry. Missing labels or different candidate digests stop promotion.
+
 The build job includes the root README, packs Canonry once, and uploads the tarball for the install smoke test and npm publication.
 The smoke job installs that artifact in a scratch directory outside the checkout and checks `canonry --version`.
 It then runs `scripts/smoke-sentiment.mjs` against the installed package. Checkout dependencies only seed synthetic data and run the harness;
@@ -247,9 +253,10 @@ Artifacts remain available for seven days; after expiry, rerun CI before retryin
 For a local artifact dry run, set `CANONRY_NPM_PUBLISH_TARBALL` to the absolute tarball path and run
 `CANONRY_NPM_PUBLISH_DRY_RUN=1 node scripts/publish-canonry-npm.mjs`.
 Without the tarball variable, the publisher retains its local build-and-publish workflow.
-Homebrew waits up to 30 minutes for npm's public metadata and tarball before dispatching the tap update.
-npm has taken 8 to 13 minutes to serve a new Canonry version, so a shorter wait fails the release.
-If the wait still runs out, npm has the package but the tap does not: once `npm view @canonry/canonry@<version> dist.tarball` answers and that URL downloads, re-run the failed `publish-homebrew` job, or run the tap's "Bump formula" workflow with that version.
+Homebrew waits for npm's public metadata and tarball before dispatching the tap update.
+If the wait expires, confirm that `npm view @canonry/canonry@<version> dist.tarball` returns a URL
+and the file downloads. Then retry `publish-homebrew` or run the tap's **Bump formula** workflow with
+that version. The tap verifies npm integrity and skips versions at or below the current formula.
 
 ## Package Verification
 
