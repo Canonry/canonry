@@ -64,6 +64,155 @@ export function normalizeTrafficPathPattern(path: string): string {
   return normalized.startsWith('/') ? normalized : `/${normalized}`
 }
 
+/** The origin a bare path is read against. Reserved (RFC 6761), never fetched. */
+const PATH_ONLY_ORIGIN = 'http://path.invalid'
+
+/**
+ * The ASCII characters a link may carry raw inside a path segment: those
+ * WHATWG URL parsing leaves as they are, less `/` and `%`. Read from the
+ * parser, so an escape decoded to one of them meets the raw form however the
+ * runtime's parser treats the rest.
+ */
+const RAW_PATH_CHARACTERS: ReadonlySet<string> = new Set(
+  Array.from({ length: 0x7e - 0x20 }, (_, offset) => String.fromCharCode(0x21 + offset))
+    .filter((character) => character !== '/' && character !== '%'
+      && new URL(`${PATH_ONLY_ORIGIN}/a${character}b`).pathname === `/a${character}b`),
+)
+const UTF8_BYTES = new TextEncoder()
+const ESCAPED_BYTE = /^%[0-9a-f]{2}$/iu
+const escapeByte = (byte: number) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+
+/**
+ * The character whose well-formed UTF-8 bytes start at `bytes[index]`, with
+ * how many bytes it takes, or null when no character starts there (RFC 3629:
+ * no overlong form, surrogate or code point past U+10FFFF). Checked byte by
+ * byte, never by a decoder that throws, so a long run of stray bytes costs
+ * no more than text. Each character is read on its own, so a byte order mark
+ * is kept wherever it sits.
+ */
+function utf8CharacterAt(bytes: readonly number[], index: number): { character: string; length: number } | null {
+  const lead = bytes[index]!
+  // The second byte's range narrows after E0, ED, F0 and F4.
+  const [length, low, high] = lead >= 0xc2 && lead <= 0xdf ? [2, 0x80, 0xbf]
+    : lead === 0xe0 ? [3, 0xa0, 0xbf]
+    : lead === 0xed ? [3, 0x80, 0x9f]
+    : lead >= 0xe1 && lead <= 0xef ? [3, 0x80, 0xbf]
+    : lead === 0xf0 ? [4, 0x90, 0xbf]
+    : lead === 0xf4 ? [4, 0x80, 0x8f]
+    : lead >= 0xf1 && lead <= 0xf3 ? [4, 0x80, 0xbf]
+    : [0, 0, 0]
+  if (length === 0 || index + length > bytes.length) return null
+  let codePoint = lead & (0xff >> (length + 1))
+  for (let offset = 1; offset < length; offset += 1) {
+    const byte = bytes[index + offset]!
+    if (offset === 1 ? byte < low || byte > high : byte < 0x80 || byte > 0xbf) return null
+    codePoint = (codePoint << 6) | (byte & 0x3f)
+  }
+  return { character: String.fromCodePoint(codePoint), length }
+}
+
+/** Text with every character a link may not carry raw escaped as UTF-8 bytes. */
+function escapePathText(text: string): string {
+  let escaped = ''
+  for (const character of text) {
+    if (character === '/' || RAW_PATH_CHARACTERS.has(character)) escaped += character
+    else for (const byte of UTF8_BYTES.encode(character)) escaped += escapeByte(byte)
+  }
+  return escaped
+}
+
+/**
+ * One spelling of a parsed (so ASCII) path, however its escapes were written:
+ * an escape of a character a link may carry raw is that character (`%7E` is
+ * `~`, `%27` is `'`), escaped UTF-8 text is decoded and put in Unicode NFC
+ * with the raw text around it (`cafe%CC%81` is `caf%C3%A9`), and every other
+ * byte keeps an upper-case escape. `%2F`, `%3F`, `%23` and `%25` stay
+ * escaped, so decoding never splits a segment, ends the path or starts an
+ * escape; a lone `%` is `%25`. A byte that is not part of a UTF-8 character
+ * stays escaped, and the text beside it is still decoded (`e%CC%81%FF` is
+ * `%C3%A9%FF`); a byte order mark is text like any other, kept where it is.
+ */
+function canonicalPathEscapes(path: string): string {
+  let written = ''
+  let text = ''
+  let utf8Run: number[] = []
+  const keepEscaped = (escapes: string) => {
+    written += escapePathText(text.normalize('NFC')) + escapes
+    text = ''
+  }
+  const closeUtf8Run = () => {
+    for (let index = 0; index < utf8Run.length;) {
+      const decoded = utf8CharacterAt(utf8Run, index)
+      if (decoded === null) {
+        keepEscaped(escapeByte(utf8Run[index]!))
+        index += 1
+      } else {
+        text += decoded.character
+        index += decoded.length
+      }
+    }
+    utf8Run = []
+  }
+  for (let index = 0; index < path.length;) {
+    const escape = path.slice(index, index + 3)
+    if (ESCAPED_BYTE.test(escape)) {
+      index += 3
+      const byte = Number.parseInt(escape.slice(1), 16)
+      if (byte >= 0x80) {
+        utf8Run.push(byte)
+        continue
+      }
+      closeUtf8Run()
+      const character = String.fromCharCode(byte)
+      if (RAW_PATH_CHARACTERS.has(character)) text += character
+      else keepEscaped(escapeByte(byte))
+      continue
+    }
+    closeUtf8Run()
+    text += path[index]
+    index += 1
+  }
+  closeUtf8Run()
+  keepEscaped('')
+  return written
+}
+
+/**
+ * The page a stored traffic path or a cited URL names, written one way so the
+ * two can be joined: the host, query string and fragment are dropped, number,
+ * long hex and UUID segments become `:id` (`normalizeTrafficPathPattern`, as
+ * stored traffic paths already are), and a trailing slash is dropped. So
+ * `https://acme.example/blog/2024/launch/?utm_source=x`, `/blog/2024/launch`
+ * and the stored `/blog/:id/launch/` are all `/blog/:id/launch`. Case counts,
+ * as it does in stored paths. A path and a URL are escaped one way however
+ * they were written (`canonicalPathEscapes`): `/café`,
+ * `https://acme.example/café`, `/caf%c3%a9` and the decomposed `/cafe%CC%81`
+ * are all `/caf%C3%A9`, and `/%7Eteam` is `/~team`. A path is read as a link
+ * is (WHATWG URL parsing): dot segments resolve, escaped ones too (`/a/../b`
+ * and `/%2e%2e/b` are `/b`, a probe for `/..` is `/`, the page a server
+ * answers it with), a backslash is a slash, and tabs and newlines are
+ * dropped. White space at either end is dropped as `String.trim` reads it,
+ * as every caller trims a cited link, a stored path or a `path` filter, so a
+ * no-break space or byte order mark there goes too; written escaped, it is
+ * text and stays. Null for a URL that is not http(s) and for a value that is
+ * neither a URL nor a path; a value that starts with `/` always has a key.
+ */
+export function trafficPagePath(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  let url: URL
+  try {
+    // A path is appended to the origin as text, not resolved as a reference,
+    // so `//double/slash` stays a path instead of naming a host.
+    url = new URL(trimmed.startsWith('/') ? `${PATH_ONLY_ORIGIN}${trimmed}` : trimmed)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  const normalized = normalizeTrafficPathPattern(canonicalPathEscapes(url.pathname))
+  return normalized.length > 1 ? normalized.replace(/\/+$/u, '') || '/' : normalized
+}
+
 function hourBucket(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
