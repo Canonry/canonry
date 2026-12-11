@@ -176,6 +176,20 @@ export function externalCitedDomains(
   })
 }
 
+/** Keep raw source lists intact and filter only the inputs to competitor metrics. */
+export function externalCitationEvidence<T extends { uri: string }>(
+  snapshot: { citedDomains: string[]; citedUrls?: readonly string[] | null },
+  groundingSources: T[],
+  prefixes: readonly string[],
+) {
+  if (!prefixes.length) return { citedDomains: snapshot.citedDomains, groundingSources }
+  const urls = [...(snapshot.citedUrls ?? []), ...groundingSources.map(source => source.uri)]
+  return {
+    citedDomains: externalCitedDomains(snapshot.citedDomains, urls, prefixes),
+    groundingSources: groundingSources.filter(source => !findOwnedUrlPrefix(source.uri, prefixes)),
+  }
+}
+
 export function categorizeSource(
   uri: string,
   project?: { domains: readonly string[]; ownedUrlPrefixes: readonly string[] },

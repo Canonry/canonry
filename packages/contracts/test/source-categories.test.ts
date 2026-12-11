@@ -1,5 +1,17 @@
 import { describe, it, expect } from 'vitest'
-import { LISTING_MARKETPLACE_DOMAINS, categorizeSource, categoryLabel, isListingMarketplace } from '../src/source-categories.js'
+import { LISTING_MARKETPLACE_DOMAINS, categorizeSource, categoryLabel, externalCitationEvidence, isListingMarketplace } from '../src/source-categories.js'
+
+it('separates an owned destination from a sibling without changing stored citation evidence', () => {
+  const prefix = 'github.com/Canonry/canonry'
+  const snapshot = { citedDomains: ['github.com'], citedUrls: ['https://' + prefix] }
+  const sources = [{ uri: 'https://' + prefix + '/issues' }]
+  const sibling = { uri: 'https://' + prefix + '-fork' }
+  expect(externalCitationEvidence(snapshot, sources, [prefix])).toEqual({ citedDomains: [], groundingSources: [] })
+  expect(externalCitationEvidence(snapshot, [...sources, sibling], [prefix])).toEqual({
+    citedDomains: ['github.com'], groundingSources: [sibling],
+  })
+  expect(externalCitationEvidence(snapshot, sources, [])).toEqual({ citedDomains: ['github.com'], groundingSources: sources })
+})
 
 describe('categorizeSource', () => {
   it('categorizes Reddit as forum', () => {

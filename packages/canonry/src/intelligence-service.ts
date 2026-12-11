@@ -13,7 +13,7 @@ import {
   readStoredGroundingSources,
   readLatestGscDataDate,
 } from '@canonry/canonry-api-routes'
-import { CitationStates, RunKinds, RunStatuses, RunTriggers, effectiveDomains, externalCitedDomains, findOwnedUrlPrefix, isCitationStateMeasured, readCitationState, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
+import { CitationStates, RunKinds, RunStatuses, RunTriggers, effectiveDomains, externalCitationEvidence, isCitationStateMeasured, readCitationState, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { createLogger } from './logger.js'
 import { pickProjectCitedDomain } from './citation-utils.js'
@@ -1139,10 +1139,9 @@ export class IntelligenceService {
       const citationUrl = citationState === CitationStates.cited
         ? pickProjectCitedDomain(domains, ownership?.domains ?? projectDomains, prefixes, r.citedUrls, groundingSources)
         : undefined
-      const citedCompetitorDomains = competitiveSignalResolver.resolve(prefixes.length ? {
-        citedDomains: externalCitedDomains(domains, [...(r.citedUrls ?? []), ...groundingSources.map(g => g.uri)], prefixes),
-        groundingSources: groundingSources.filter(g => !findOwnedUrlPrefix(g.uri, prefixes)),
-      } : { citedDomains: domains, groundingSources }).citedCompetitorDomains
+      const citedCompetitorDomains = competitiveSignalResolver.resolve(
+        externalCitationEvidence(r, groundingSources, prefixes),
+      ).citedCompetitorDomains
       snapshots.push({
         query: resolvedQuery,
         provider: r.provider,

@@ -37,6 +37,7 @@ import {
   parseRunError,
   serializeRunError,
   readCitationState,
+  externalCitationEvidence,
   retrievedSourceSchema,
   type RetrievedSource,
   OVERVIEW_ACTIVITY_DEFAULT_DAYS,
@@ -1060,6 +1061,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       displayName: projects.displayName,
       canonicalDomain: projects.canonicalDomain,
       ownedDomains: projects.ownedDomains,
+      ownedUrlPrefixes: projects.ownedUrlPrefixes,
       aliases: projects.aliases,
     })
     .from(projects)
@@ -1086,6 +1088,7 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       answerMentioned: querySnapshots.answerMentioned,
       mentionIdentity: querySnapshots.mentionIdentity,
       answerText: querySnapshots.answerText,
+      rescoredOwnership: querySnapshots.rescoredOwnership,
       citedDomains: querySnapshots.citedDomains,
       citedUrls: querySnapshots.citedUrls,
       captureStatus: querySnapshots.captureStatus,
@@ -1122,9 +1125,9 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
         && source !== null
         && typeof (source as { uri?: unknown }).uri === 'string',
     )
+    const prefixes = (s.rescoredOwnership ?? run.citationOwnership)?.ownedUrlPrefixes ?? project?.ownedUrlPrefixes ?? []
     const competitiveSignals = competitiveSignalResolver.resolve({
-      citedDomains: s.citedDomains,
-      groundingSources: signalGroundingSources,
+      ...externalCitationEvidence(s, signalGroundingSources, prefixes),
       answerText: s.answerText,
     })
     const resolvedMention = mentionResolver ? mentionResolver.resolve(s) : null

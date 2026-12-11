@@ -16,6 +16,7 @@ import { runFillInProgress,
   normalizeQueryText,
   notFound,
   readCitationState,
+  externalCitationEvidence,
   RunKinds,
   validationError,
   visibilityStateFromAnswerMentioned,
@@ -202,6 +203,8 @@ export async function historyRoutes(app: FastifyInstance) {
       .select({
         ...historySnapshotColumns,
         versionId: runs.measurementPlanVersionId,
+        rescoredOwnership: querySnapshots.rescoredOwnership,
+        citationOwnership: runs.citationOwnership,
         citedDomains: querySnapshots.citedDomains,
         sourceCount: querySnapshots.sourceCount,
         resolvedCount: querySnapshots.resolvedCount,
@@ -234,9 +237,9 @@ export async function historyRoutes(app: FastifyInstance) {
             && source !== null
             && typeof (source as { uri?: unknown }).uri === 'string',
         )
+        const prefixes = (s.rescoredOwnership ?? s.citationOwnership)?.ownedUrlPrefixes ?? project.ownedUrlPrefixes
         const competitiveSignals = competitiveSignalResolver.resolve({
-          citedDomains: s.citedDomains,
-          groundingSources,
+          ...externalCitationEvidence(s, groundingSources, prefixes),
           answerText: s.answerText,
         })
         const answerMentioned = mentionResolver.observe(s)

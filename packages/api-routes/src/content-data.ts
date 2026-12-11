@@ -42,7 +42,7 @@ import {
   CitationStates,
   filterCapturedCitedUrls,
   findOwnedUrlPrefix,
-  externalCitedDomains,
+  externalCitationEvidence,
   isVertexGroundingRedirect,
   hostMatchesDomain,
   hostOf,
@@ -725,8 +725,7 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
       }
     }
     const competitiveSignals = competitiveSignalResolver.resolve({
-      citedDomains: externalCitedDomains(snap.citedDomains, grounding.map(g => g.uri), opts.ownedUrlPrefixes),
-      groundingSources: grounding.filter(g => !findOwnedUrlPrefix(g.uri, opts.ownedUrlPrefixes)),
+      ...externalCitationEvidence(snap, grounding, opts.ownedUrlPrefixes),
       answerText: snap.answerText,
     })
     // `competitorCitationCount` is a CITATION count, so it reads the engine's

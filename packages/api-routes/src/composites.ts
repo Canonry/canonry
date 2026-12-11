@@ -32,6 +32,7 @@ import {
   CitationStates,
   DEFAULT_SEARCH_HIT_KINDS,
   isCitationStateMeasured,
+  externalCitationEvidence,
   ProjectSearchTargetCitationStates,
   queryClassSchema,
   readCitationState,
@@ -141,6 +142,10 @@ const INTEGRATION_SYNC_KINDS: ReadonlySet<string> = new Set<RunKind>([
   RunKinds['gtm-sync'],
 ])
 
+// An explicit backfill takes precedence over the ownership pinned at dispatch.
+// Null identifies old runs without a pin. An explicit empty list stays empty.
+const snapshotPrefixes = sql<string | null>`json_extract(coalesce(${querySnapshots.rescoredOwnership}, ${runs.citationOwnership}), '$.ownedUrlPrefixes')`
+
 export async function compositeRoutes(app: FastifyInstance, options: {
   sentiment?: SentimentServiceOptions
   /** Current provider registry membership, for which providers the next sweep would call. */
@@ -207,8 +212,9 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     const trackedQueries = app.db.select({ id: queries.id, query: queries.query }).from(queries)
       .where(eq(queries.projectId, project.id)).all()
     const queryIdByText = new Map(trackedQueries.map(query => [normalizeQueryText(query.query), query.id]))
-    // Citation pressure and sidebar status read only the latest sweep's stored
-    // signals. No answer bodies, provider payloads or historical snapshots.
+    // Only answers with owned paths need URL evidence. Keep answer bodies and
+    // provider payloads out of the compact read, even on those projects.
+    const needsLinks = sql`coalesce(${snapshotPrefixes}, ${JSON.stringify(project.ownedUrlPrefixes)}) != '[]'`
     const latestSnapshots = latestSweep.length === 0 ? [] : app.db.select({
       queryId: querySnapshots.queryId,
       queryText: querySnapshots.queryText,
@@ -217,12 +223,24 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       citationState: querySnapshots.citationState,
       retrievalStatus: querySnapshots.retrievalStatus,
       citedDomains: querySnapshots.citedDomains,
+      prefixes: snapshotPrefixes,
+      citedUrls: sql<string | null>`case when ${needsLinks} then ${querySnapshots.citedUrls} end`,
+      grounding: sql<string | null>`case when ${needsLinks} then case when json_valid(${querySnapshots.rawResponse})
+        then json_object('groundingSources', json_extract(${querySnapshots.rawResponse}, '$.groundingSources')) end end`,
     }).from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
       .where(inArray(querySnapshots.runId, latestSweep.map(run => run.id))).all()
       .flatMap(row => {
         const queryId = row.queryId || (row.queryText?.trim()
           ? queryIdByText.get(normalizeQueryText(row.queryText)) : undefined)
-        return queryId ? [{ ...row, queryId, citationState: readCitationState(row) }] : []
+        if (!queryId) return []
+        const prefixes = parseJsonColumn(row.prefixes, project.ownedUrlPrefixes)
+        const { citedDomains } = externalCitationEvidence(
+          { citedDomains: row.citedDomains, citedUrls: parseStringArrayOrNull(row.citedUrls) },
+          row.grounding ? parseOverviewGroundingSources(row.grounding) : [],
+          prefixes,
+        )
+        return [{ ...row, queryId, citedDomains, citationState: readCitationState(row) }]
       })
     const competitorRows = app.db.select({ domain: competitors.domain }).from(competitors)
       .where(eq(competitors.projectId, project.id)).all()
@@ -356,7 +374,7 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       .where(eq(queries.projectId, project.id))
       .all()
     const queryIdByText = new Map(projectQueries.map(q => [normalizeQueryText(q.query), q.id]))
-    const snapshotsByRun = loadSnapshotsByRunIds(app, [...snapshotRunIds], queryIdByText)
+    const snapshotsByRun = loadSnapshotsByRunIds(app, [...snapshotRunIds], queryIdByText, project.ownedUrlPrefixes)
     const latestSnapshots = latestVisRunGroup.flatMap(r => snapshotsByRun.get(r.id) ?? [])
     const previousSnapshots = previousVisRunGroup.flatMap(r => snapshotsByRun.get(r.id) ?? [])
     // Current-coverage surfaces (queryCounts, scores, provider rollups,
@@ -1163,6 +1181,7 @@ function loadSnapshotsByRunIds(
   app: FastifyInstance,
   runIds: readonly string[],
   queryIdByText: ReadonlyMap<string, string>,
+  projectPrefixes: string[],
 ): Map<string, OverviewSnapshot[]> {
   const result = new Map<string, OverviewSnapshot[]>()
   if (runIds.length === 0) return result
@@ -1181,8 +1200,11 @@ function loadSnapshotsByRunIds(
       rawResponse: querySnapshots.rawResponse,
       competitorOverlap: querySnapshots.competitorOverlap,
       citedDomains: querySnapshots.citedDomains,
+      citedUrls: querySnapshots.citedUrls,
+      prefixes: snapshotPrefixes,
     })
     .from(querySnapshots)
+    .innerJoin(runs, eq(querySnapshots.runId, runs.id))
     .where(inArray(querySnapshots.runId, [...runIds]))
     .all()
   for (const row of rows) {
@@ -1221,9 +1243,8 @@ function loadSnapshotsByRunIds(
       answerMentioned: row.answerMentioned,
       mentionIdentity: row.mentionIdentity,
       answerText: row.answerText,
-      groundingSources: parseOverviewGroundingSources(row.rawResponse),
+      ...externalCitationEvidence(row, parseOverviewGroundingSources(row.rawResponse), parseJsonColumn(row.prefixes, projectPrefixes)),
       competitorOverlap: row.competitorOverlap,
-      citedDomains: row.citedDomains,
     })
     result.set(row.runId, list)
   }
