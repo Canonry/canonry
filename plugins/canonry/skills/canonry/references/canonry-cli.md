@@ -653,6 +653,7 @@ To assess Agent Readiness, begin with `cnry agent-readiness score <project> --fo
 ## Intelligence
 
 ```bash
+cnry overview <project> --summary --format json  # one dashboard row and What changed, without detail history
 cnry insights <project>                        # list active insights (regressions, gains, opportunities)
 cnry insights <project> --type gbp-*           # filter by insight type; trailing * = prefix (e.g. only GBP insights)
 cnry insights <project> --type gbp-description-missing   # exact type match
