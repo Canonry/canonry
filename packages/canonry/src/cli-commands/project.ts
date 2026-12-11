@@ -26,12 +26,13 @@ import type { MeasurementUpdateFlags } from '../commands/project.js'
 export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['project', 'create'],
-    usage: 'canonry project create <name> [--create-only] [--domain <domain>] [--owned-domain <domain>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
-    help: 'Create or update a project. Use --create-only to refuse a name collision. Pass --domain for the public site to scan; without --display-name, the brand name comes from the domain ("summit-roofing.com" gives "Summit Roofing"). --site-audit-domain makes every Agent Readiness scan also cover that owned domain, which must also be an --owned-domain. Provider credentials are not required for Agent Readiness.',
+    usage: 'canonry project create <name> [--create-only] [--domain <domain>] [--owned-domain <domain>...] [--owned-url <host/path>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
+    help: 'Create or update a project. Use --create-only to refuse a name collision. Pass --domain for the public site to scan; without --display-name, the brand name comes from the domain ("summit-roofing.com" gives "Summit Roofing"). Repeat --owned-url to count citations to specific paths on shared sites such as github.com/owner/repo. --site-audit-domain makes every Agent Readiness scan also cover that owned domain, which must also be an --owned-domain. Provider credentials are not required for Agent Readiness.',
     options: {
       'create-only': { type: 'boolean' },
       domain: { type: 'string', short: 'd' },
       'owned-domain': multiStringOption(),
+      'owned-url': multiStringOption(),
       alias: multiStringOption(),
       'qualified-alias': multiStringOption(),
       country: stringOption(),
@@ -48,12 +49,13 @@ export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const name = requireProject(
         input,
         'project.create',
-        'canonry project create <name> [--create-only] [--domain <domain>] [--owned-domain <domain>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
+        'canonry project create <name> [--create-only] [--domain <domain>] [--owned-domain <domain>...] [--owned-url <host/path>...] [--alias <name>...] [--qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--provider-model provider=model...] [--dispatch-mode provider=sync|batch...] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--format json]',
       )
       const domain = getString(input.values, 'domain')
       await createProject(name, {
         createOnly: input.values['create-only'] === true,
         domain: domain ?? name,
+        ownedUrlPrefixes: getStringArray(input.values, 'owned-url'),
         ownedDomains: getStringArray(input.values, 'owned-domain') ?? [],
         aliases: getStringArray(input.values, 'alias') ?? [],
         qualifiedAliases: getStringArray(input.values, 'qualified-alias') ?? [],
@@ -73,13 +75,17 @@ export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['project', 'update'],
     supportsDryRun: true,
-    usage: 'canonry project update <name> [--domain <domain>] [--owned-domain <domain>...] [--add-domain <domain>...] [--remove-domain <domain>...] [--alias <name>...] [--add-alias <name>...] [--remove-alias <name>...] [--add-qualified-alias <name>...] [--remove-qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--all-providers] [--provider-model provider=model...] [--clear-provider-model <provider>...] [--dispatch-mode provider=sync|batch...] [--clear-dispatch-mode <provider>...] [--negative-review-max-stars <1-4|default>] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--add-site-audit-domain <domain>...] [--remove-site-audit-domain <domain>...] [--competitor-auto-aliases <off|preview|apply>] [--expect-revision <n>] [--lead-event <name>...] [--add-lead-event <name>...] [--remove-lead-event <name>...] [--count-key-events | --no-count-key-events] [--brand-term <term>...] [--add-brand-term <term>...] [--remove-brand-term <term>...] [--marketing-host <host>...] [--add-marketing-host <host>...] [--remove-marketing-host <host>...] [--format json] [--dry-run]',
+    usage: 'canonry project update <name> [--domain <domain>] [--owned-domain <domain>...] [--add-domain <domain>...] [--remove-domain <domain>...] [--owned-url <host/path>...] [--add-owned-url <host/path>...] [--remove-owned-url <host/path>...] [--alias <name>...] [--add-alias <name>...] [--remove-alias <name>...] [--add-qualified-alias <name>...] [--remove-qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--all-providers] [--provider-model provider=model...] [--clear-provider-model <provider>...] [--dispatch-mode provider=sync|batch...] [--clear-dispatch-mode <provider>...] [--negative-review-max-stars <1-4|default>] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--add-site-audit-domain <domain>...] [--remove-site-audit-domain <domain>...] [--competitor-auto-aliases <off|preview|apply>] [--expect-revision <n>] [--lead-event <name>...] [--add-lead-event <name>...] [--remove-lead-event <name>...] [--count-key-events | --no-count-key-events] [--brand-term <term>...] [--add-brand-term <term>...] [--remove-brand-term <term>...] [--marketing-host <host>...] [--add-marketing-host <host>...] [--remove-marketing-host <host>...] [--format json] [--dry-run]',
+    help: 'Use --owned-url to replace the list of paths that count as project citations. Use --add-owned-url or --remove-owned-url for individual paths. Repeat each flag for multiple paths.',
     accessFor: ({ values, dryRun }) => dryRun && getString(values, 'competitor-auto-aliases') === 'apply' ? OperationAccesses.stored : OperationAccesses.write,
     options: {
       domain: { type: 'string', short: 'd' },
       'owned-domain': multiStringOption(),
+      'owned-url': multiStringOption(),
       'add-domain': multiStringOption(),
       'remove-domain': multiStringOption(),
+      'add-owned-url': multiStringOption(),
+      'remove-owned-url': multiStringOption(),
       alias: multiStringOption(),
       'add-alias': multiStringOption(),
       'remove-alias': multiStringOption(),
@@ -118,7 +124,7 @@ export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const name = requireProject(
         input,
         'project.update',
-        'canonry project update <name> [--domain <domain>] [--owned-domain <domain>...] [--add-domain <domain>...] [--remove-domain <domain>...] [--alias <name>...] [--add-alias <name>...] [--remove-alias <name>...] [--add-qualified-alias <name>...] [--remove-qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--all-providers] [--provider-model provider=model...] [--clear-provider-model <provider>...] [--dispatch-mode provider=sync|batch...] [--clear-dispatch-mode <provider>...] [--negative-review-max-stars <1-4|default>] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--add-site-audit-domain <domain>...] [--remove-site-audit-domain <domain>...] [--competitor-auto-aliases <off|preview|apply>] [--expect-revision <n>] [--lead-event <name>...] [--add-lead-event <name>...] [--remove-lead-event <name>...] [--count-key-events | --no-count-key-events] [--brand-term <term>...] [--add-brand-term <term>...] [--remove-brand-term <term>...] [--marketing-host <host>...] [--add-marketing-host <host>...] [--remove-marketing-host <host>...] [--format json]',
+        'canonry project update <name> [--domain <domain>] [--owned-domain <domain>...] [--add-domain <domain>...] [--remove-domain <domain>...] [--owned-url <host/path>...] [--add-owned-url <host/path>...] [--remove-owned-url <host/path>...] [--alias <name>...] [--add-alias <name>...] [--remove-alias <name>...] [--add-qualified-alias <name>...] [--remove-qualified-alias <name>...] [--country <code>] [--language <lang>] [--display-name <name>] [--provider <name>...] [--all-providers] [--provider-model provider=model...] [--clear-provider-model <provider>...] [--dispatch-mode provider=sync|batch...] [--clear-dispatch-mode <provider>...] [--negative-review-max-stars <1-4|default>] [--site-audit-max-pages <1-50000|full>] [--site-audit-domain <domain>...] [--add-site-audit-domain <domain>...] [--remove-site-audit-domain <domain>...] [--competitor-auto-aliases <off|preview|apply>] [--expect-revision <n>] [--lead-event <name>...] [--add-lead-event <name>...] [--remove-lead-event <name>...] [--count-key-events | --no-count-key-events] [--brand-term <term>...] [--add-brand-term <term>...] [--remove-brand-term <term>...] [--marketing-host <host>...] [--add-marketing-host <host>...] [--remove-marketing-host <host>...] [--format json]',
       )
       const providers = getStringArray(input.values, 'provider')
       const expectedRevisionRaw = getString(input.values, 'expect-revision')
@@ -141,9 +147,12 @@ export const PROJECT_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await updateProjectSettings(name, {
         displayName: getString(input.values, 'display-name'),
         domain: getString(input.values, 'domain'),
+        ownedUrlPrefixes: getStringArray(input.values, 'owned-url'),
         ownedDomains: getStringArray(input.values, 'owned-domain'),
         addOwnedDomain: getStringArray(input.values, 'add-domain'),
         removeOwnedDomain: getStringArray(input.values, 'remove-domain'),
+        addOwnedUrl: getStringArray(input.values, 'add-owned-url'),
+        removeOwnedUrl: getStringArray(input.values, 'remove-owned-url'),
         aliases: getStringArray(input.values, 'alias'),
         addAlias: getStringArray(input.values, 'add-alias'),
         removeAlias: getStringArray(input.values, 'remove-alias'),

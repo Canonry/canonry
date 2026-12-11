@@ -221,7 +221,7 @@ describe('openapi contract', () => {
     expect(exported.required).toEqual(['apiVersion', 'kind', 'metadata', 'spec'])
     expect(exported.properties.metadata!.required).toEqual(['name', 'labels'])
     expect(spec.required).toEqual([
-      'displayName', 'canonicalDomain', 'ownedDomains', 'aliases', 'country', 'language', 'queries',
+      'displayName', 'canonicalDomain', 'ownedDomains', 'ownedUrlPrefixes', 'aliases', 'country', 'language', 'queries',
       'competitors', 'providers', 'locations', 'measurement', 'notifications',
     ])
     expect(spec.properties.schedule!.required).toEqual(['timezone', 'providers', 'enabled'])

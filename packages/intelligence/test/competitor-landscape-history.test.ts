@@ -122,6 +122,22 @@ describe('buildCompetitorLandscapeHistory', () => {
     })])
   })
 
+  it('attributes only the project paths on shared hosts, including mixed answers', () => {
+    const repo = 'https://github.com/Canonry/canonry'
+    const fork = repo + '-fork'
+    const result = buildCompetitorLandscapeHistory({
+      project: { domain: 'canonry.ai', label: 'Canonry', domains: [], ownedUrlPrefixes: ['github.com/Canonry/canonry'] },
+      pinned: [], shareOfVoiceEligible: true, classifications: new Map(),
+      snapshots: [
+        snapshot({ id: 'ours', citedDomains: ['github.com'], citedUrls: [repo] }),
+        snapshot({ id: 'mixed', citedDomains: ['github.com'], citedUrls: [repo, fork] }),
+        snapshot({ id: 'unknown', citedDomains: ['github.com'] }),
+      ],
+    })
+    expect(result.project).toMatchObject({ citationCount: 2, mentionCount: 0, sampleUrls: [repo] })
+    expect(result.otherSources).toMatchObject([{ domain: 'github.com', citationCount: 2, sampleUrls: [fork] }])
+  })
+
   it('counts exact owned hosts and their descendants without claiming the parent or sibling hosts', () => {
     const result = buildCompetitorLandscapeHistory({
       project: { domain: 'shop.platform.example', label: 'Shop', domains: ['shop.platform.example'] },

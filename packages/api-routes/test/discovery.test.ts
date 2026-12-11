@@ -1826,7 +1826,7 @@ describe('POST /discover/sessions/:id/promote', () => {
     projectId: string,
     opts: {
       status?: string
-      probes?: Array<{ query: string; bucket: string; citedDomains?: string[] }>
+      probes?: Array<{ query: string; bucket: string; citedDomains?: string[]; competitorCandidates?: string[] }>
       competitorMap?: Array<{ domain: string; hits: number; competitorType?: DiscoveryCompetitorType }>
     } = {},
   ): string {
@@ -1857,6 +1857,7 @@ describe('POST /discover/sessions/:id/promote', () => {
         bucket: p.bucket,
         citationState: p.bucket === 'cited' ? 'cited' : 'not-cited',
         citedDomains: p.citedDomains ?? [],
+        competitorCandidates: p.competitorCandidates,
         createdAt: now,
       }).run()
     }
@@ -1982,6 +1983,21 @@ describe('POST /discover/sessions/:id/promote', () => {
     expect(retried.statusCode, retried.body).toBe(200)
     expect((retried.json() as DiscoveryPromoteResult).promoted.competitors).toEqual(['halopanel.test'])
     expect(db.select().from(competitors).all().find(c => c.domain === 'halopanel.test')!.provenance).toBe(`discovery:${sessionId}`)
+  })
+
+  it('excludes owned-only probes when combining a shared host and its subdomains for promotion', async () => {
+    const { app, db, tmpDir } = buildAppWithRoutes()
+    cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
+    const { projectId } = seedProject(db)
+    const sessionId = seedSession(db, projectId, {
+      competitorMap: [{ domain: 'github.com', hits: 1 }, { domain: 'docs.github.com', hits: 1 }],
+      probes: [
+        { query: 'open source tooling', bucket: 'cited', citedDomains: ['github.com'], competitorCandidates: [] },
+        { query: 'developer docs', bucket: 'aspirational', citedDomains: ['github.com', 'docs.github.com'] },
+      ],
+    })
+    expect((await preview(app, sessionId)).json().suggestedCompetitors).toEqual([])
+    expect((await promote(app, sessionId)).json().promoted.competitors).toEqual([])
   })
 
   it('stores a promoted subdomain as its registrable domain, so its aliases can be set', async () => {

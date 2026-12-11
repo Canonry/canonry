@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { findOwnedUrlPrefix } from './url-normalize.js'
 import { metricsWindowSchema } from './analytics.js'
 import { queryClassFilterSchema } from './query-class.js'
 import { sourceCategorySchema, type SourceCategory } from './source-categories.js'
@@ -59,7 +60,7 @@ export function youtubeVideoId(host: string, path: string, params: URLSearchPara
  *   a live link (see `youtubeVideoId`).
  * Returns null for a value that is not an http(s) URL.
  */
-export function canonicalCitedUrl(value: string): string | null {
+export function canonicalCitedUrl(value: string, ownedUrlPrefixes: readonly string[] = []): string | null {
   let url: URL
   try {
     url = new URL(value.trim())
@@ -74,12 +75,21 @@ export function canonicalCitedUrl(value: string): string | null {
     path = `/r/${reddit[1]!.toLowerCase()}/comments/${reddit[2]!.toLowerCase()}`
   }
   const video = youtubeVideoId(host, path, url.searchParams)
-  if (video) return `https://youtube.com/watch?v=${video}`
+  if (video && !ownedUrlPrefixes.length) return `https://youtube.com/watch?v=${video}`
   const params = [...url.searchParams.entries()]
     .filter(([key]) => !/^utm_/i.test(key) && !CITED_URL_TRACKING_KEYS.has(key.toLowerCase()))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const query = params.length > 0 ? `?${new URLSearchParams(params).toString()}` : ''
-  return `https://${host}${path}${query}`
+  const grouped = video ? `https://youtube.com/watch?v=${video}` : `https://${host}${path}${query}`
+  // Collapsing m./old. hosts, Reddit slugs or video paths must never
+  // merge a project's page with a different owner's URL.
+  if (ownedUrlPrefixes.length && findOwnedUrlPrefix(value, ownedUrlPrefixes) !== findOwnedUrlPrefix(grouped, ownedUrlPrefixes)) {
+    // Keep the exact authority, including any non-default port. The matcher
+    // already ignores one www. label. Removing another could claim a sibling.
+    const original = `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}${query}`
+    return findOwnedUrlPrefix(original, ownedUrlPrefixes) === findOwnedUrlPrefix(value, ownedUrlPrefixes) ? original : null
+  }
+  return grouped
 }
 
 /** What the read's `category` accepts: one source category or a comma-separated list. */

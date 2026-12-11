@@ -38,7 +38,7 @@ function fixture(): SourceBreakdownDto {
       { domain: 'acme.com', count: 3, percentage: 0.1765, category: 'other' as const, label: 'Independent sites', surfaceClass: 'own' as const },
       { domain: 'rival.com', count: 2, percentage: 0.1176, category: 'other' as const, label: 'Independent sites', surfaceClass: 'direct-competitor' as const },
       { domain: 'booking.com', count: 1, percentage: 0.0588, category: 'directory' as const, label: 'Booking.com', surfaceClass: 'ota-aggregator' as const },
-      { domain: 'forbes.com', count: 1, percentage: 0.0588, category: 'news' as const, label: 'Forbes', surfaceClass: 'editorial-media' as const },
+      { domain: 'forbes.com', count: 1, ownedUrlAnswers: 1, percentage: 0.0588, category: 'news' as const, label: 'Forbes', surfaceClass: 'editorial-media' as const },
     ],
     truncatedDomainCount: 0,
     truncatedCitedSlots: 0,
@@ -99,6 +99,7 @@ describe('showSources', () => {
     expect(out).toMatch(/rival\.com/)
     expect(out).toMatch(/booking\.com/)
     expect(out).toMatch(/direct-competitor/)
+    expect(out).toContain('editorial-media · 1 answer cites your pages')
   })
 
   it('renders per-provider sections with --by-provider', async () => {

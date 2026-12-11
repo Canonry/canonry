@@ -136,6 +136,20 @@ describe('buildCompetitorSuggestions', () => {
     expect(result.unresolvedNames).toEqual([])
   })
 
+  it('keeps owned repositories in the source total without recommending their host as a competitor', async () => {
+    const repo = 'https://github.com/Subject/tools'
+    const result = await buildCompetitorSuggestions({
+      project: { ...project, ownedUrlPrefixes: ['github.com/Subject/tools'] },
+      minAnswers: 1, classifications: new Map(), tracked: [], claimedCompetitorAdds: new Set(),
+      answers: [
+        { ...answer('a1', 'run-1', 'GitHub hosts the code.', ['github.com']), citedUrls: [repo] },
+        { ...answer('a2', 'run-1', 'GitHub hosts both projects.', ['github.com']), citedUrls: [repo, repo + '-fork'] },
+      ],
+    })
+    expect(result.sourceResults).toBe(2)
+    expect(result.candidates).toMatchObject([{ domain: 'github.com', pairedAnswers: 1 }])
+  })
+
   it('does not treat a citation alone as a competitor and reports unresolved names', async () => {
     const result = await buildCompetitorSuggestions({
       project,

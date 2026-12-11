@@ -156,8 +156,11 @@ describe('the sites a scan covers', () => {
       return result.structuredContent
     }
 
-    expect(await call('canonry_project_update', { project: PROJECT, request: { siteAuditDomains: ['homes.northwind.example'] } }))
-      .toMatchObject({ siteAuditDomains: ['homes.northwind.example'] })
+    // A citation path on a shared host must never add the host to the scan.
+    const ownedUrlPrefixes = ['github.com/Northwind/homes']
+    expect(await call('canonry_project_update', { project: PROJECT, request: { siteAuditDomains: ['homes.northwind.example'], ownedUrlPrefixes } }))
+      .toMatchObject({ siteAuditDomains: ['homes.northwind.example'], ownedUrlPrefixes })
+    expect(await call('canonry_project_get', { project: PROJECT })).toMatchObject({ ownedUrlPrefixes })
     expect(await call('canonry_agent_readiness_run', { project: PROJECT })).toMatchObject({ status: 'queued' })
     expect(scanSites.at(-1)).toEqual(['homes.northwind.example'])
     db.$client.prepare("UPDATE runs SET status = 'completed'").run()

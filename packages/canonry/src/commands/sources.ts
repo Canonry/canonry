@@ -193,7 +193,10 @@ function printCategoryMix(list: RankedSourceList, indent = ''): void {
 
 function printRankedEntries(list: RankedSourceList, indent = ''): void {
   for (const e of list.entries) {
-    console.log(`${indent}    ${e.domain.padEnd(32)} ${String(e.count).padStart(4)}  ${formatPercent(e.percentage).padStart(6)}  ${e.surfaceClass}`)
+    const owned = e.ownedUrlAnswers
+      ? ` · ${e.ownedUrlAnswers} ${e.ownedUrlAnswers === 1 ? 'answer cites' : 'answers cite'} your pages`
+      : ''
+    console.log(`${indent}    ${e.domain.padEnd(32)} ${String(e.count).padStart(4)}  ${formatPercent(e.percentage).padStart(6)}  ${e.surfaceClass}${owned}`)
   }
   if (list.truncatedDomainCount > 0) {
     console.log(`${indent}    … +${list.truncatedDomainCount} domains outside this page (${list.truncatedCitedSlots} cited slots)`)

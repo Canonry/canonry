@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { GroundingSource } from './run.js'
-import { AI_ENGINE_SELF_DOMAINS, AI_PROVIDER_INFRA_DOMAINS, VERTEX_AI_SEARCH_PROXY_DOMAIN } from './ai-engines.js'
-import { hostMatchesAnyDomain } from './url-normalize.js'
+import { AI_ENGINE_SELF_DOMAINS, AI_PROVIDER_INFRA_DOMAINS } from './ai-engines.js'
+import { hostMatchesAnyDomain, isVertexGroundingRedirect } from './url-normalize.js'
 
 export const CITED_URL_CAPTURE_VERSION = 1
 
@@ -17,13 +17,6 @@ export const ROUTE_CAPABLE_CITED_URL_PROVIDERS = [
   'muse',
   'cdp:chatgpt',
 ] as const
-
-/** Gemini's trusted redirect proxy is an exact host + route, never a suffix match. */
-export function isVertexGroundingRedirect(url: URL): boolean {
-  return url.protocol === 'https:'
-    && url.hostname === VERTEX_AI_SEARCH_PROXY_DOMAIN
-    && url.pathname.startsWith('/grounding-api-redirect/')
-}
 
 function parseHttpUrl(value: string): URL | undefined {
   try {

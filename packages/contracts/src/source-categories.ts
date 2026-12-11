@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import { hostMatchesDomain, hostOf } from './url-normalize.js'
+import { findOwnedUrlPrefix, hostMatchesAnyDomain, hostMatchesDomain, hostOf } from './url-normalize.js'
 
 export const sourceCategorySchema = z.enum([
+  'own',
   'competitor',
   'directory',
   'social',
@@ -132,6 +133,7 @@ export const SOURCE_CATEGORY_RULES: SourceCategoryRule[] = [
 ]
 
 const CATEGORY_LABELS: Record<SourceCategory, string> = {
+  own: 'Your pages',
   competitor: 'Tracked competitors',
   directory: 'Directories & review sites',
   social: 'Social Media',
@@ -145,8 +147,44 @@ const CATEGORY_LABELS: Record<SourceCategory, string> = {
   other: 'Independent sites',
 }
 
-export function categorizeSource(uri: string): { category: SourceCategory; label: string; domain: string } {
+/** A shared host may supply both the project's own pages and unrelated pages in one answer. */
+export function ownedUrlEvidenceByHost(urls: readonly string[], prefixes: readonly string[]) {
+  const evidence = new Map<string, { owned: boolean; external: boolean }>()
+  if (prefixes.length === 0) return evidence
+  for (const url of urls) {
+    if (typeof url !== 'string') continue
+    const host = hostOf(url)
+    if (!host) continue
+    const row = evidence.get(host) ?? { owned: false, external: false }
+    if (findOwnedUrlPrefix(url, prefixes)) row.owned = true
+    else row.external = true
+    evidence.set(host, row)
+  }
+  return evidence
+}
+
+/** Omit the bare host echoed for an owned page unless the answer also cites a sibling. */
+export function externalCitedDomains(
+  domains: readonly string[],
+  urls: readonly string[],
+  prefixes: readonly string[],
+): string[] {
+  const evidence = ownedUrlEvidenceByHost(urls, prefixes)
+  return domains.filter(domain => {
+    const pages = evidence.get(hostOf(domain) ?? '')
+    return !pages?.owned || pages.external
+  })
+}
+
+export function categorizeSource(
+  uri: string,
+  project?: { domains: readonly string[]; ownedUrlPrefixes: readonly string[] },
+): { category: SourceCategory; label: string; domain: string } {
   const domain = hostOf(uri) ?? uri.trim().toLowerCase()
+
+  if (project && (hostMatchesAnyDomain(domain, project.domains) || findOwnedUrlPrefix(uri, project.ownedUrlPrefixes))) {
+    return { category: SourceCategories.own, label: CATEGORY_LABELS.own, domain }
+  }
 
   const domainLower = domain.toLowerCase()
 

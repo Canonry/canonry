@@ -1550,7 +1550,7 @@ function ProjectPageContent({
   useCompetitorLandscapeRefresh(projectName, JSON.stringify([
     competitorHistoryRevision,
     model.competitors.map(competitor => `${competitor.domain}=${[...(competitor.aliases ?? []), ...(competitor.autoAliases ?? [])].join('|')}`).sort(),
-    model.project.canonicalDomain, model.project.ownedDomains, model.project.aliases, model.project.displayName,
+    model.project.canonicalDomain, model.project.ownedDomains, model.project.ownedUrlPrefixes, model.project.aliases, model.project.displayName,
     activeMeasurementRevision,
     measurementSetupQuery.data?.draft?.etag ?? null,
   ]), competitorLandscapeReadEnabled)
@@ -2048,7 +2048,7 @@ function ProjectPageContent({
     }
   }
 
-  async function handleUpdateProject(pName: string, updates: { displayName?: string; canonicalDomain?: string; ownedDomains?: string[]; aliases?: string[]; country?: string; language?: string; locations?: Array<{ label: string; city: string; region: string; country: string; timezone?: string }>; defaultLocation?: string | null; providers?: string[]; providerModels?: Record<string, string>; siteAuditMaxPages?: number | null; siteAuditDomains?: string[] }) {
+  async function handleUpdateProject(pName: string, updates: Parameters<typeof apiUpdateProject>[1]) {
     const updated = await apiUpdateProject(pName, updates)
     queryClient.setQueryData(getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: pName } }), updated)
     // Scoped to the edited project's own cache entries — see the helper.
@@ -2670,7 +2670,7 @@ function ProjectPageContent({
         </Card>
       ) : (
         <>
-          <ProjectSettingsSection project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
+          <ProjectSettingsSection key={model.project.id} project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
           <ProjectEngineSettingsSection project={model.project} onSave={async next => { await handleUpdateProject(model.project.name, next) }} />
           <SiteHealthScanSettingsSection key={model.project.id} project={model.project} onSave={async settings => { await handleUpdateProject(model.project.name, settings) }} />
           {canWrite && !isEmbed() ? (

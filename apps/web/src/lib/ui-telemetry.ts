@@ -272,6 +272,7 @@ const ACTION_BY_ROUTE: ReadonlyArray<ActionRow> = [
   ['POST', '/api/v1/projects', 'project.create'],
   ['PUT', '/api/v1/projects/{name}', 'project.create', undefined, 201],
   ['PUT', '/api/v1/projects/{name}', 'project.update', undefined, 200],
+  ['PATCH', '/api/v1/projects/{name}', 'project.update'],
   ['DELETE', '/api/v1/projects/{name}', 'project.delete'],
   ['POST', '/api/v1/projects/{name}/queries', 'query.add'],
   ['PUT', '/api/v1/projects/{name}/queries', 'query.add'],
@@ -358,6 +359,7 @@ const EXPECTED_STATUSES: ReadonlyArray<readonly [method: string | '*', template:
   ['GET', /^\/api\/v1\/projects\/\{name\}\/backlinks\/domains$/, [404]],
   ['POST', /^\/api\/v1\/projects$/, [409]],
   ['PUT', /^\/api\/v1\/projects\/\{name\}$/, [409]],
+  ['PATCH', /^\/api\/v1\/projects\/\{name\}$/, [409]],
 ]
 
 function isExpectedStatus(method: string | undefined, template: string, status: number): boolean {

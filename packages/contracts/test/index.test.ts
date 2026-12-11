@@ -444,7 +444,7 @@ test('projectConfigExportSchema keeps the cross-field checks POST /apply runs', 
     kind: 'Project',
     metadata: { name: 'my-project', labels: {} },
     spec: {
-      displayName: 'My Project', canonicalDomain: 'example.com', ownedDomains: [], aliases: [],
+      displayName: 'My Project', canonicalDomain: 'example.com', ownedDomains: [], ownedUrlPrefixes: [], aliases: [],
       country: 'US', language: 'en', queries: ['answer visibility tools'], competitors: [], providers: [],
       locations: [nyc],
       measurement: { marketingHosts: [], brandTerms: [], leadEventNames: ['generate_lead'] },

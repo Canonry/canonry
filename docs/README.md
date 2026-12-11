@@ -32,6 +32,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`seo-data.md`](seo-data.md) | current | operators, developers | Provider-neutral SEO profiles, explicit refreshes, stored evidence and host-only financial controls |
 | [`report-retirement.md`](report-retirement.md) | current | operators, agents | Alternatives to the retired Report commands in Canonry 7 |
 | [`competitor-landscape.md`](competitor-landscape.md) | current | operators, engineers | Pinned-first historical competitor evidence for Simple and Advanced Measurement scopes |
+| [`owned-url-prefixes.md`](owned-url-prefixes.md) | current | operators, agents | Count citations to repositories, packages and other pages on shared sites |
 | [`query-visibility.md`](query-visibility.md) | current | operators, contributors | Query assignments, research promotion, market scopes, and frozen visibility results |
 | [`google-marketing.md`](google-marketing.md) | current | operators, agents | Google Ads and GTM setup, conversion evidence, integrity states, live-read authority, and v1 safety boundary |
 | [`guides/ai-visibility-json.md`](guides/ai-visibility-json.md) | current | operators, agents | Track mentions and citations from the CLI and export them as JSON for a weekly report |

@@ -20,6 +20,7 @@ afterEach(() => cleanup.splice(0).forEach(dir => fs.rmSync(dir, { recursive: tru
 function setup(opts: {
   answer?: string
   citedDomains?: string[]
+  groundingSources?: Array<{ uri: string; title: string }>
   competitorDomains?: string[]
   /** Curated aliases per competitor domain. */
   competitorAliases?: Record<string, string[]>
@@ -60,7 +61,7 @@ function setup(opts: {
     },
     normalizeResult: () => ({
       provider: 'test', answerText: opts.answer ?? 'Alpha is cited',
-      citedDomains: opts.citedDomains ?? ['alpha.com'], groundingSources: [], searchQueries: [],
+      citedDomains: opts.citedDomains ?? ['alpha.com'], groundingSources: opts.groundingSources ?? [], searchQueries: [],
       ...(opts.retrievedSources !== undefined ? { retrievedSources: opts.retrievedSources } : {}),
     }),
     healthcheck: async () => ({ ok: true, provider: 'test', message: 'ok' }),
@@ -117,6 +118,46 @@ describe('executeResearchRun', () => {
     const silent = setup({ failQueries: false })
     await executeResearchRun(silent.db, silent.registry, 'r', 'p')
     expect(silent.db.select().from(researchRunQueries).all().map(row => row.retrievedSources)).toEqual([null, null])
+  })
+
+  it('scores research against cited paths without treating retrieved pages as citations', async () => {
+    const { db, registry } = setup({
+      provider: 'gemini', answer: 'The code is available online.', citedDomains: ['github.com'], competitorDomains: ['github.com'], failQueries: false,
+      groundingSources: [{ uri: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ', title: 'github.com' }],
+      retrievedSources: [{ uri: 'https://github.com/Alpha/widgets', title: 'Widgets', kind: 'search-result', query: 'open source widgets' }],
+    })
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Alpha/widgets'] }).run()
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: 'https://github.com/Alpha/widgets' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: 'https://github.com/Alpha/widgets-demo' } }))
+    try {
+      await executeResearchRun(db, registry, 'r', 'p')
+      const rows = db.select().from(researchRunQueries).all()
+      expect(rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ citationState: 'cited', citedCompetitorDomains: [] }),
+        expect.objectContaining({ citationState: 'not-cited', citedCompetitorDomains: ['github.com'] }),
+      ]))
+      expect(rows.map(row => row.answerMentioned)).toEqual([false, false])
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
+  it('credits a tracked shared host when research cites an owned page and a sibling', async () => {
+    const { db, registry } = setup({
+      provider: 'openai', answer: 'Compare these two repositories.', citedDomains: ['github.com'],
+      competitorDomains: ['github.com'], failQueries: false,
+      groundingSources: [
+        { uri: 'https://github.com/Alpha/widgets', title: 'Widgets' },
+        { uri: 'https://github.com/Other/widgets', title: 'Other Widgets' },
+      ],
+    })
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Alpha/widgets'] }).run()
+    await executeResearchRun(db, registry, 'r', 'p')
+    expect(db.select().from(researchRunQueries).all()).toMatchObject([
+      { citationState: 'cited', citedCompetitorDomains: ['github.com'] },
+      { citationState: 'cited', citedCompetitorDomains: ['github.com'] },
+    ])
   })
 
   it('fails before dispatch when daily quota would be exceeded', async () => {

@@ -35,6 +35,7 @@ function toProjectDto(p: ApiProject): ProjectDto {
     displayName: p.displayName,
     canonicalDomain: p.canonicalDomain,
     ownedDomains: p.ownedDomains ?? [],
+    ownedUrlPrefixes: p.ownedUrlPrefixes ?? [],
     aliases: p.aliases ?? [],
     qualifiedAliases: p.qualifiedAliases,
     country: p.country,

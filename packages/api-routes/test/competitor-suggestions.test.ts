@@ -51,6 +51,35 @@ afterEach(async () => {
 })
 
 describe('GET competitor suggestions', () => {
+  it('recovers owned pages and same-host siblings for both competitor reads when capture is incomplete', async () => {
+    const repo = 'https://github.com/Demo/catalog'
+    const fork = repo + '-fork'
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Demo/catalog'] }).where(eq(projects.id, 'project_demo')).run()
+    const evidence = {
+      answerText: 'GitHub hosts the catalog and its release notes.',
+      citedDomains: ['github.com'],
+      rawResponse: JSON.stringify({ groundingSources: [{ uri: repo, title: 'Demo catalog' }] }),
+    }
+    db.update(querySnapshots).set({ ...evidence, citedUrls: null, captureStatus: 'unsupported' })
+      .where(eq(querySnapshots.id, 'snapshot_a')).run()
+    db.update(querySnapshots).set({
+      ...evidence, citedUrls: [repo], captureStatus: 'partial',
+      rawResponse: JSON.stringify({ groundingSources: [{ uri: fork, title: 'Another catalog' }] }),
+    }).where(eq(querySnapshots.id, 'snapshot_b')).run()
+
+    const landscape = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/analytics/competitors?window=all&queryClass=non-brand' })
+    expect(landscape.statusCode, landscape.body).toBe(200)
+    expect(landscape.json().project).toMatchObject({ citationCount: 2, sampleUrls: [repo] })
+    expect(landscape.json().otherSources).toContainEqual(expect.objectContaining({
+      domain: 'github.com', citationCount: 1, sampleUrls: [fork],
+    }))
+    const suggestions = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    expect(suggestions.statusCode, suggestions.body).toBe(200)
+    expect(suggestions.json().candidates).toContainEqual(expect.objectContaining({
+      domain: 'github.com', citingAnswers: 1, pairedAnswers: 1, sampleUrls: [fork],
+    }))
+  })
+
   it('normalizes bare day windows and rejects unsupported windows with allowed choices', async () => {
     const response = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=90' })
     expect(response.statusCode, response.body).toBe(200)
@@ -193,6 +222,7 @@ describe('GET competitor suggestions', () => {
   })
 
   it('refuses an exact suggestion read above the answer-text cap with narrowing guidance', async () => {
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Demo/catalog'] }).where(eq(projects.id, 'project_demo')).run()
     const rows = Array.from({ length: 10_001 }, (_, index) => ({
       id: `snapshot_cap_${index}`,
       runId: 'run_complete',
@@ -204,7 +234,7 @@ describe('GET competitor suggestions', () => {
       rawResponse: 'raw provider response must not be hydrated for the refused read',
       citedDomains: ['rival.example'],
       citedUrls: null,
-      captureStatus: 'complete' as const,
+      captureStatus: 'unsupported' as const,
       competitorOverlap: [],
       location: null,
       createdAt: NOW,

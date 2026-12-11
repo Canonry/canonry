@@ -1,5 +1,5 @@
 import { postApiV1ProjectsByNameSchedulePreview } from '@canonry/canonry-api-client'
-import type { ChatGptModelListDto, ChatGptStatusDto } from '@canonry/canonry-contracts'
+import type { ChatGptModelListDto, ChatGptStatusDto, ProjectPatchRequest } from '@canonry/canonry-contracts'
 import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonry-contracts'
 import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
@@ -15,6 +15,7 @@ import {
   getApiV1Projects,
   postApiV1Projects,
   getApiV1ProjectsByName,
+  patchApiV1ProjectsByName,
   putApiV1ProjectsByName,
   deleteApiV1ProjectsByName,
   getApiV1ProjectsByNameOverview,
@@ -987,7 +988,11 @@ export async function updateAliases(projectName: string, aliases: string[]): Pro
   })
 }
 
-export async function updateProject(projectName: string, updates: {
+export type ProjectSettingsPatch = Pick<ProjectPatchRequest,
+  'displayName' | 'canonicalDomain' | 'ownedDomains' | 'ownedUrlPrefixes' | 'aliases' | 'country' | 'language'
+> & { expectedConfigRevision: number }
+
+export async function updateProject(projectName: string, updates: ProjectSettingsPatch | {
   displayName?: string
   canonicalDomain?: string
   ownedDomains?: string[]
@@ -1003,6 +1008,11 @@ export async function updateProject(projectName: string, updates: {
   /** Owned domains every Agent Readiness scan covers besides the main domain. Omitted keeps the stored list. */
   siteAuditDomains?: string[]
 }): Promise<ApiProject> {
+  if ('expectedConfigRevision' in updates) {
+    return invokeWeb<ApiProject>(() =>
+      patchApiV1ProjectsByName({ client: heyClient, path: { name: projectName }, body: updates }),
+    )
+  }
   const project = await fetchProject(projectName)
   return createProject(projectName, {
     displayName: updates.displayName ?? project.displayName ?? project.name,

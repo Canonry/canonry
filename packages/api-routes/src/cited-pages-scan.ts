@@ -176,7 +176,7 @@ export interface CitedPagesScan {
 export function scanCitedPages(
   app: FastifyInstance,
   project: Project,
-  scope: Pick<CitedPagesScope, 'window' | 'provider' | 'queryClass'> & { query?: string | null },
+  scope: Pick<CitedPagesScope, 'window' | 'provider' | 'queryClass'> & { query?: string | null; ownedUrlPrefixes?: readonly string[] },
 ): CitedPagesScan {
   const { provider, queryClass } = scope
   const queryFilter = scope.query ?? null
@@ -299,7 +299,7 @@ export function scanCitedPages(
     const pages = new Map<string, string[]>()
     for (const raw of snap.citedUrls ?? []) {
       if (typeof raw !== 'string') continue
-      const url = canonicalCitedUrl(raw)
+      const url = canonicalCitedUrl(raw, scope.ownedUrlPrefixes)
       if (!url || isProviderInfraDomain(url)) continue
       const cited = pages.get(url)
       if (cited) cited.push(raw)

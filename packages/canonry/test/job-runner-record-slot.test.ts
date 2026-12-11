@@ -216,6 +216,7 @@ function expectedPlanRow(runId: string, provider: string, model: string, queryNu
     model,
     servedModel: `${model}-2026-07-01`,
     citationState: 'cited',
+    rescoredOwnership: null,
     answerMentioned: true,
     // Sentiment's identity verdicts arrive after the sweep, never with it.
     mentionIdentity: null,

@@ -1646,6 +1646,7 @@ function formatProject(row: typeof projects.$inferSelect, negativeReviewMaxStars
     displayName: row.displayName,
     canonicalDomain: row.canonicalDomain,
     ownedDomains: row.ownedDomains,
+    ownedUrlPrefixes: row.ownedUrlPrefixes,
     aliases: row.aliases,
     qualifiedAliases: row.qualifiedAliases,
     country: row.country,

@@ -20,6 +20,7 @@ export const sections = {
   ],
   'AI visibility': [
     ['/query-visibility', 'Queries & visibility'], ['/competitor-landscape', 'Competitors'],
+    ['/owned-url-prefixes', 'Owned URL prefixes'],
     ['/sentiment', 'Sentiment'], ['/portfolios', 'Markets & portfolios', 'skills/aero/references/portfolio-analysis.md'],
     ['/discovery', 'Query discovery', 'skills/aero/references/aeo-discovery.md'],
     ['/analysis', 'Analyze answers', 'skills/canonry/references/aeo-analysis.md'],

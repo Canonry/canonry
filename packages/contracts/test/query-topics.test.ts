@@ -126,7 +126,7 @@ describe('spec.topics in the project config', () => {
   })
 
   it('accepts the same topics in the export form', () => {
-    expect(projectConfigExportSchema.safeParse(spec({ queries: ['a'], topics: [{ name: 'T', queries: ['a'] }] })).success).toBe(true)
-    expect(projectConfigExportSchema.safeParse(spec({ queries: ['a'], topics: [{ name: 'T' }, { name: 't' }] })).success).toBe(false)
+    expect(projectConfigExportSchema.safeParse(spec({ ownedUrlPrefixes: [], queries: ['a'], topics: [{ name: 'T', queries: ['a'] }] })).success).toBe(true)
+    expect(projectConfigExportSchema.safeParse(spec({ ownedUrlPrefixes: [], queries: ['a'], topics: [{ name: 'T' }, { name: 't' }] })).success).toBe(false)
   })
 })

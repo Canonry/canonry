@@ -43,6 +43,7 @@ export function readProjectConfigState(
       displayName: project.displayName,
       canonicalDomain: project.canonicalDomain,
       ownedDomains: project.ownedDomains,
+      ownedUrlPrefixes: project.ownedUrlPrefixes,
       aliases: project.aliases,
       qualifiedAliases: project.qualifiedAliases,
       country: project.country,

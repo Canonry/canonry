@@ -3059,6 +3059,10 @@ export type ApplyPreviewDto = {
             before: Array<string> | null;
             after: Array<string> | null;
         };
+        ownedUrlPrefixes?: {
+            before: Array<string> | null;
+            after: Array<string> | null;
+        };
         aliases?: {
             before: Array<string> | null;
             after: Array<string> | null;
@@ -5365,9 +5369,10 @@ export type AnalyticsReport = {
                 count: number;
                 percentage: number;
                 answerShare?: number;
-                category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
                 label: string;
                 surfaceClass: 'own' | 'direct-competitor' | 'ota-aggregator' | 'editorial-media' | 'other';
+                ownedUrlAnswers?: number;
             }>;
             truncatedDomainCount: number;
             truncatedCitedSlots: number;
@@ -5379,7 +5384,7 @@ export type AnalyticsReport = {
                 domainCount: number;
             }>;
             byCategory?: Array<{
-                category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
                 label: string;
                 answers: number;
                 answerShare: number;
@@ -5402,9 +5407,10 @@ export type AnalyticsReport = {
                     count: number;
                     percentage: number;
                     answerShare?: number;
-                    category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                    category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
                     label: string;
                     surfaceClass: 'own' | 'direct-competitor' | 'ota-aggregator' | 'editorial-media' | 'other';
+                    ownedUrlAnswers?: number;
                 }>;
                 truncatedDomainCount: number;
                 truncatedCitedSlots: number;
@@ -5416,7 +5422,7 @@ export type AnalyticsReport = {
                     domainCount: number;
                 }>;
                 byCategory?: Array<{
-                    category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                    category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
                     label: string;
                     answers: number;
                     answerShare: number;
@@ -5457,7 +5463,7 @@ export type AnalyticsReport = {
         offset?: number;
         nextOffset?: number | null;
         overall: Array<{
-            category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+            category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
             label: string;
             count: number;
             percentage: number;
@@ -5468,7 +5474,7 @@ export type AnalyticsReport = {
         }>;
         byQuery?: {
             [key: string]: Array<{
-                category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
                 label: string;
                 count: number;
                 percentage: number;
@@ -5956,6 +5962,7 @@ export type ProjectOverviews = Array<{
         displayName?: string;
         canonicalDomain: string;
         ownedDomains: Array<string>;
+        ownedUrlPrefixes: Array<string>;
         aliases: Array<string>;
         qualifiedAliases: Array<string>;
         country: string;
@@ -6731,6 +6738,7 @@ export type ProjectOverviews = Array<{
         displayName?: string;
         canonicalDomain: string;
         ownedDomains: Array<string>;
+        ownedUrlPrefixes: Array<string>;
         aliases: Array<string>;
         qualifiedAliases: Array<string>;
         country: string;
@@ -7160,7 +7168,7 @@ export type CitationUrlsResponse = {
     filters: {
         window: '7d' | '30d' | '90d' | 'all';
         domain: string | null;
-        categories: Array<'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other'>;
+        categories: Array<'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other'>;
         provider: string | null;
         queryClass: 'all' | 'branded' | 'non-brand';
         query: string | null;
@@ -7184,7 +7192,7 @@ export type CitationUrlsResponse = {
     urls: Array<{
         url: string;
         domain: string;
-        category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+        category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
         label: string;
         answers: number;
         answersMentioned: number;
@@ -16709,6 +16717,10 @@ export type ProjectCreateRequest = {
     displayName: string;
     canonicalDomain: string;
     ownedDomains?: Array<string>;
+    /**
+     * URLs that count as project citations on shared hosts. Match the exact host and path or its descendants, ignoring case and www. Omit to keep the current list or send [] to clear it.
+     */
+    ownedUrlPrefixes?: Array<string>;
     aliases?: Array<string>;
     country: string;
     language: string;
@@ -16756,6 +16768,7 @@ export type ProjectDto = {
     displayName?: string;
     canonicalDomain: string;
     ownedDomains: Array<string>;
+    ownedUrlPrefixes: Array<string>;
     aliases: Array<string>;
     qualifiedAliases: Array<string>;
     country: string;
@@ -16808,6 +16821,10 @@ export type ProjectPatchRequest = {
     displayName?: string;
     canonicalDomain?: string;
     ownedDomains?: Array<string>;
+    /**
+     * URLs that count as project citations on shared hosts. Match the exact host and path or its descendants, ignoring case and www. Omit to keep the current list or send [] to clear it.
+     */
+    ownedUrlPrefixes?: Array<string>;
     aliases?: Array<string>;
     country?: string;
     language?: string;
@@ -16852,6 +16869,10 @@ export type ProjectUpsertRequest = {
     displayName: string;
     canonicalDomain: string;
     ownedDomains?: Array<string>;
+    /**
+     * URLs that count as project citations on shared hosts. Match the exact host and path or its descendants, ignoring case and www. Omit to keep the current list or send [] to clear it.
+     */
+    ownedUrlPrefixes?: Array<string>;
     aliases?: Array<string>;
     country: string;
     language: string;
@@ -16905,6 +16926,10 @@ export type ProjectConfig = {
         displayName: string;
         canonicalDomain: string;
         ownedDomains?: Array<string>;
+        /**
+         * URLs that count as project citations on shared hosts. Match the exact host and path or its descendants, ignoring case and www. Omit to keep the current list or send [] to clear it.
+         */
+        ownedUrlPrefixes?: Array<string>;
         aliases?: Array<string>;
         qualifiedAliases?: Array<string>;
         country: string;
@@ -16995,6 +17020,10 @@ export type ProjectConfigExport = {
         displayName: string;
         canonicalDomain: string;
         ownedDomains: Array<string>;
+        /**
+         * URLs that count as project citations on shared hosts. Match the exact host and path or its descendants, ignoring case and www. Omit to keep the current list or send [] to clear it.
+         */
+        ownedUrlPrefixes: Array<string>;
         aliases: Array<string>;
         qualifiedAliases?: Array<string>;
         country: string;
@@ -17437,6 +17466,7 @@ export type ProjectOverviewDto = {
         displayName?: string;
         canonicalDomain: string;
         ownedDomains: Array<string>;
+        ownedUrlPrefixes: Array<string>;
         aliases: Array<string>;
         qualifiedAliases: Array<string>;
         country: string;
@@ -18214,6 +18244,7 @@ export type ProjectOverviewSummaryDto = {
         displayName?: string;
         canonicalDomain: string;
         ownedDomains: Array<string>;
+        ownedUrlPrefixes: Array<string>;
         aliases: Array<string>;
         qualifiedAliases: Array<string>;
         country: string;
@@ -22048,9 +22079,10 @@ export type SourceBreakdownDto = {
             count: number;
             percentage: number;
             answerShare?: number;
-            category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+            category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
             label: string;
             surfaceClass: 'own' | 'direct-competitor' | 'ota-aggregator' | 'editorial-media' | 'other';
+            ownedUrlAnswers?: number;
         }>;
         truncatedDomainCount: number;
         truncatedCitedSlots: number;
@@ -22062,7 +22094,7 @@ export type SourceBreakdownDto = {
             domainCount: number;
         }>;
         byCategory?: Array<{
-            category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+            category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
             label: string;
             answers: number;
             answerShare: number;
@@ -22085,9 +22117,10 @@ export type SourceBreakdownDto = {
                 count: number;
                 percentage: number;
                 answerShare?: number;
-                category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
                 label: string;
                 surfaceClass: 'own' | 'direct-competitor' | 'ota-aggregator' | 'editorial-media' | 'other';
+                ownedUrlAnswers?: number;
             }>;
             truncatedDomainCount: number;
             truncatedCitedSlots: number;
@@ -22099,7 +22132,7 @@ export type SourceBreakdownDto = {
                 domainCount: number;
             }>;
             byCategory?: Array<{
-                category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+                category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
                 label: string;
                 answers: number;
                 answerShare: number;
@@ -22140,7 +22173,7 @@ export type SourceBreakdownDto = {
     offset?: number;
     nextOffset?: number | null;
     overall: Array<{
-        category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+        category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
         label: string;
         count: number;
         percentage: number;
@@ -22151,7 +22184,7 @@ export type SourceBreakdownDto = {
     }>;
     byQuery?: {
         [key: string]: Array<{
-            category: 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
+            category: 'own' | 'competitor' | 'directory' | 'social' | 'forum' | 'news' | 'reference' | 'blog' | 'ecommerce' | 'video' | 'academic' | 'other';
             label: string;
             count: number;
             percentage: number;

@@ -14,6 +14,10 @@ import {
 } from '@canonry/canonry-db'
 import { eq } from 'drizzle-orm'
 import { RunKinds } from '@canonry/canonry-contracts'
+import { geminiAdapter } from '@canonry/canonry-provider-gemini'
+import { IntelligenceService } from '../src/intelligence-service.js'
+import { JobRunner } from '../src/job-runner.js'
+import { ProviderRegistry } from '../src/provider-registry.js'
 import { backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
 import { storeAdvancedRun } from './helpers/advanced-plan.js'
 import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
@@ -55,6 +59,94 @@ describe('backfill answer-visibility provider reparsing', () => {
       process.env.CANONRY_CONFIG_DIR = originalConfigDir
     }
     fs.rmSync(tmpDir, { recursive: true, force: true })
+  })
+
+  it('scores resolved Gemini pages at dispatch and changes history only on an explicit, repeatable backfill', async () => {
+    const now = new Date().toISOString()
+    const project = 'canonry-oss'
+    const prefix = 'github.com/Canonry/canonry'
+    const destination = 'https://github.com/Canonry/canonry?utm_source=openai'
+    const redirect = 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ705bb54e'
+    const source = { uri: redirect, title: 'github.com' }
+    const answer = 'This open-source tool tracks which sources AI search engines cite.'
+    db.insert(projects).values({ id: project, name: project, displayName: 'Canonry', canonicalDomain: 'canonry.ai',
+      country: 'US', language: 'en', providers: ['gemini'], createdAt: now, updatedAt: now }).run()
+    db.insert(queries).values({ id: 'q', projectId: project, query: 'Open source AI search monitoring tools', createdAt: now }).run()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      expect(String(url)).toBe(redirect)
+      return new Response(null, { status: 302, headers: { Location: destination } })
+    })
+    const registry = new ProviderRegistry()
+    registry.register({
+      ...geminiAdapter,
+      async executeTrackedQuery() {
+        return { provider: 'gemini', model: 'gemini-2.5-flash', groundingSources: [source], searchQueries: [],
+          rawResponse: { candidates: [{ content: { parts: [{ text: answer }] }, groundingMetadata: {
+            groundingChunks: [{ web: source }], groundingSupports: [{ segment: { text: answer }, groundingChunkIndices: [0] }],
+          } }] } }
+      },
+    }, { provider: 'gemini', apiKey: 'test', quotaPolicy: { maxConcurrency: 1, maxRequestsPerMinute: 6000, maxRequestsPerDay: 100 } })
+    const runner = new JobRunner(db, registry)
+    async function sweep(id: string) {
+      db.insert(runs).values({ id, projectId: project, status: 'queued', createdAt: now }).run()
+      await runner.executeRun(id, project)
+    }
+    const rows = () => db.select().from(querySnapshots).orderBy(querySnapshots.runId).all()
+    await sweep('first')
+    expect(rows()).toMatchObject([{ citationState: 'not-cited', citedUrls: [destination], answerMentioned: false }])
+    db.update(projects).set({ ownedUrlPrefixes: [prefix] }).run()
+    await sweep('second')
+    expect(rows()).toMatchObject([{ citationState: 'not-cited' }, { citationState: 'cited', answerMentioned: false }])
+
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    async function backfill(updated: number) {
+      await backfillAnswerVisibilityCommand({ project, format: 'json' })
+      expect(JSON.parse(String(output.mock.calls.at(-1)?.[0]))).toMatchObject({ examined: 2, updated, mentioned: 0 })
+    }
+    await backfill(1)
+    expect(rows().map(row => row.citationState)).toEqual(['cited', 'cited'])
+    await backfill(0)
+    db.update(projects).set({ ownedUrlPrefixes: [] }).run()
+    await backfill(2)
+    expect(rows().map(row => row.citationState)).toEqual(['not-cited', 'not-cited'])
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the repository credited by a backfill when a different co-cited repository becomes owned', async () => {
+    const now = '2026-11-01T10:00:00Z'
+    const later = '2026-11-02T10:00:00Z'
+    const repo = 'github.com/Canonry/canonry'
+    const sibling = 'github.com/Canonry/agent-readiness'
+    db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Canonry', canonicalDomain: 'canonry.ai',
+      ownedUrlPrefixes: [repo], country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+    db.insert(runs).values({ id: 'first', projectId: 'p', status: 'completed', createdAt: now,
+      citationOwnership: { domains: ['canonry.ai'], ownedUrlPrefixes: [] } }).run()
+    const answer = { provider: 'cdp:chatgpt', queryText: 'Open source AI search tools', citationState: 'not-cited' as const,
+      answerText: 'These projects publish their source code.' }
+    db.insert(querySnapshots).values({ ...answer, id: 'a', runId: 'first', createdAt: now, citedDomains: ['github.com'],
+      citedUrls: ['https://' + sibling, 'https://' + repo] }).run()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await backfillAnswerVisibilityCommand({ project: 'p' })
+    db.update(projects).set({ ownedUrlPrefixes: [sibling] }).run()
+    db.insert(runs).values({ id: 'second', projectId: 'p', status: 'completed', createdAt: later }).run()
+    db.insert(querySnapshots).values({ ...answer, id: 'b', runId: 'second', createdAt: later, citedDomains: [] }).run()
+    const result = new IntelligenceService(db).analyzeAndPersist('second', 'p')
+    expect(result?.regressions).toMatchObject([{ previousCitationUrl: repo }])
+  })
+
+  it('rescores cached browser links without a provider reparser and leaves unmeasured rows alone', async () => {
+    const now = new Date().toISOString()
+    db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Canonry', canonicalDomain: 'canonry.ai',
+      ownedUrlPrefixes: ['github.com/Canonry/canonry'], country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+    db.insert(runs).values({ id: 'run', projectId: 'p', status: 'completed', createdAt: now }).run()
+    for (const [id, citationState] of [['a', 'not-cited'], ['b', 'not-measured']] as const) {
+      db.insert(querySnapshots).values({ id, runId: 'run', provider: 'cdp:chatgpt', queryText: 'Open source tools',
+        citationState, answerText: 'The project publishes its source code.', citedDomains: ['github.com'], createdAt: now,
+        rawResponse: JSON.stringify({ groundingSources: [{ uri: 'https://github.com/Canonry/canonry', title: 'GitHub' }] }) }).run()
+    }
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    await backfillAnswerVisibilityCommand({ project: 'p' })
+    expect(db.select().from(querySnapshots).orderBy(querySnapshots.id).all().map(row => row.citationState)).toEqual(['cited', 'not-measured'])
   })
 
   it('rebuilds routed mentions and citations from stored OpenRouter annotations while preserving model identity', async () => {

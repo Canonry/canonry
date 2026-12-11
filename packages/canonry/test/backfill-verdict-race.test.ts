@@ -319,6 +319,26 @@ describe('canonry backfill answer-visibility when the server changes the project
     expect(output).toMatchObject(counts)
   })
 
+  it.each([true, false])('retries a prefix-only change during the last chunk on Simple and Advanced runs (dryRun=%s)', async dryRun => {
+    const prefix = 'github.com/Canonry/canonry'
+    const answerText = 'The repository documents how to run the project locally.'
+    storeAnswers('r', [{ id: 'simple', answerText }])
+    storeAnswers('advanced', [{ id: 'portfolio', executionId: 'exec-builders', answerText }])
+    db.update(querySnapshots).set({ citedDomains: ['github.com'], citedUrls: ['https://' + prefix + '/tree/main'] }).run()
+    midPage.answerText = answerText
+    midPage.serverWrite = () => {
+      db.update(projects).set({ ownedUrlPrefixes: [prefix] }).where(eq(projects.id, 'p')).run()
+    }
+
+    const output = await backfill(backfillAnswerVisibilityCommand, { dryRun })
+    expect(output).toMatchObject({ examined: 2, mentioned: 0, restarts: 1, ...(dryRun ? { updated: 0, wouldUpdate: 2 } : { updated: 2 }) })
+    const expected = dryRun
+      ? { citationState: 'not-cited', rescoredOwnership: null }
+      : { citationState: 'cited', rescoredOwnership: { domains: ['canonry.ai'], ownedUrlPrefixes: [prefix] } }
+    expect(db.select({ citationState: querySnapshots.citationState, rescoredOwnership: querySnapshots.rescoredOwnership })
+      .from(querySnapshots).all()).toEqual([expected, expected])
+  })
+
   /** The server takes the alias away, then back, on each pass, for `changes` passes. */
   function flipAliasEachPass(changes: number) {
     let passes = 0

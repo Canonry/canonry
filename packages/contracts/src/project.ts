@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { validationError } from './errors.js'
 import { locationContextSchema, providerModelsSchema, providerNameSchema, type LocationContext } from './provider.js'
+import { dedupeStable } from './text-order.js'
 import { measurementConfigSchema, defaultMeasurementConfig } from './measurement.js'
 import { providerDispatchModesSchema } from './provider-batch.js'
-import { brandLabelFromDomain, normalizeProjectDomain } from './url-normalize.js'
+import { brandLabelFromDomain, normalizeOwnedUrlPrefix, normalizeProjectDomain } from './url-normalize.js'
 import { brandKeyFromText } from './brand-matching.js'
 import { gbpNegativeReviewMaxStarsSchema } from './gbp.js'
 import { SITE_AUDIT_MAX_EXTRA_SITES, siteAuditPageBudgetSchema } from './technical-aeo.js'
@@ -131,10 +132,19 @@ export const siteAuditDomainsSchema = z.array(z.string().trim().min(1).max(253))
 export const PROJECT_QUALIFIED_ALIAS_LIMIT = 20
 export const PROJECT_QUALIFIED_ALIAS_MAX_LENGTH = 200
 
+export const PROJECT_OWNED_URL_PREFIX_LIMIT = 20
+export const ownedUrlPrefixesSchema = z.array(
+  z.string().overwrite(value => normalizeOwnedUrlPrefix(value) ?? '')
+    .min(1, 'Use a public host and path such as github.com/Canonry/canonry. Omit wildcards, queries and fragments. Only HTTP and HTTPS are supported.'),
+).max(PROJECT_OWNED_URL_PREFIX_LIMIT)
+  .overwrite(values => dedupeStable(values, true))
+  .describe('URLs that count as project citations on shared hosts. Match the exact host and path or its descendants, ignoring case and www. Omit to keep the current list or send [] to clear it.')
+
 export const projectUpsertRequestSchema = z.object({
   displayName: z.string().min(1),
   canonicalDomain: z.string().min(1),
   ownedDomains: z.array(z.string().min(1)).optional(),
+  ownedUrlPrefixes: ownedUrlPrefixesSchema.optional(),
   aliases: z.array(z.string()).optional(),
   country: z.string().length(2),
   language: z.string().min(2),
@@ -196,6 +206,7 @@ export const projectPatchRequestSchema = z.object({
   displayName: z.string().min(1).optional(),
   canonicalDomain: z.string().min(1).optional(),
   ownedDomains: z.array(z.string().min(1)).optional(),
+  ownedUrlPrefixes: ownedUrlPrefixesSchema.optional(),
   aliases: z.array(z.string()).optional(),
   country: z.string().length(2).optional(),
   language: z.string().min(2).optional(),
@@ -253,6 +264,7 @@ export const projectDtoSchema = z.object({
   displayName: z.string().optional(),
   canonicalDomain: z.string(),
   ownedDomains: z.array(z.string()).default([]),
+  ownedUrlPrefixes: z.array(z.string()).default([]),
   aliases: z.array(z.string()).default([]),
   /** Operator-chosen subset of `aliases` that Simple sentiment treats as this brand's own names. */
   qualifiedAliases: z.array(z.string()).default([]),

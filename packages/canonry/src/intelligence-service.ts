@@ -1,6 +1,6 @@
 import { eq, desc, asc, and, ne, or, inArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpDailyMetrics, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails, parseJsonColumn } from '@canonry/canonry-db'
+import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpDailyMetrics, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
 import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
@@ -10,9 +10,10 @@ import {
   mergeGscQueryTotalsWithFallback,
   notScopedRun,
   readGscQueryDailyRows,
+  readStoredGroundingSources,
   readLatestGscDataDate,
 } from '@canonry/canonry-api-routes'
-import { CitationStates, RunKinds, RunStatuses, RunTriggers, effectiveDomains, isCitationStateMeasured, readCitationState, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
+import { CitationStates, RunKinds, RunStatuses, RunTriggers, effectiveDomains, externalCitedDomains, findOwnedUrlPrefix, isCitationStateMeasured, readCitationState, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { createLogger } from './logger.js'
 import { pickProjectCitedDomain } from './citation-utils.js'
@@ -54,17 +55,6 @@ function analyzableRunPredicates(projectId: string) {
     // run to the streaks of the queries it asked.
     notScopedRun(),
   ]
-}
-
-function readStoredGroundingSources(rawResponse: string | null): Array<{ uri: string }> {
-  const parsed = parseJsonColumn<Record<string, unknown>>(rawResponse, {})
-  const sources = parsed.groundingSources
-  if (!Array.isArray(sources)) return []
-  return sources.flatMap(source => {
-    if (!source || typeof source !== 'object') return []
-    const uri = (source as { uri?: unknown }).uri
-    return typeof uri === 'string' ? [{ uri }] : []
-  })
 }
 
 /**
@@ -1090,8 +1080,9 @@ export class IntelligenceService {
     // project's OWN cited URL rather than `citedDomains[0]` (which is often a
     // co-cited competitor). One PK lookup per run in the window.
     const projectDomainRow = this.db
-      .select({ canonicalDomain: projects.canonicalDomain, ownedDomains: projects.ownedDomains })
+      .select({ canonicalDomain: projects.canonicalDomain, ownedDomains: projects.ownedDomains, ownedUrlPrefixes: projects.ownedUrlPrefixes, pinned: runs.citationOwnership })
       .from(projects)
+      .leftJoin(runs, and(eq(runs.id, runId), eq(runs.projectId, projects.id)))
       .where(eq(projects.id, projectId))
       .get()
     const projectDomains = projectDomainRow
@@ -1111,9 +1102,11 @@ export class IntelligenceService {
         queryText: querySnapshots.queryText,
         provider: querySnapshots.provider,
         citationState: querySnapshots.citationState,
+        rescoredOwnership: querySnapshots.rescoredOwnership,
         retrievalStatus: querySnapshots.retrievalStatus,
         answerMentioned: querySnapshots.answerMentioned,
         citedDomains: querySnapshots.citedDomains,
+        citedUrls: querySnapshots.citedUrls,
         rawResponse: querySnapshots.rawResponse,
         snapshotLocation: querySnapshots.location,
       })
@@ -1138,11 +1131,18 @@ export class IntelligenceService {
       }
 
       const domains = r.citedDomains
-      const citedCompetitorDomains = competitiveSignalResolver.resolve({
-        citedDomains: domains,
-        groundingSources: readStoredGroundingSources(r.rawResponse),
-      }).citedCompetitorDomains
+      const groundingSources = readStoredGroundingSources(r.rawResponse)
       const citationState = readCitationState(r)
+      // A later edit must not relabel a co-cited page as the one that earned credit.
+      const ownership = r.rescoredOwnership ?? projectDomainRow?.pinned
+      const prefixes = ownership?.ownedUrlPrefixes ?? projectDomainRow?.ownedUrlPrefixes ?? []
+      const citationUrl = citationState === CitationStates.cited
+        ? pickProjectCitedDomain(domains, ownership?.domains ?? projectDomains, prefixes, r.citedUrls, groundingSources)
+        : undefined
+      const citedCompetitorDomains = competitiveSignalResolver.resolve(prefixes.length ? {
+        citedDomains: externalCitedDomains(domains, [...(r.citedUrls ?? []), ...groundingSources.map(g => g.uri)], prefixes),
+        groundingSources: groundingSources.filter(g => !findOwnedUrlPrefix(g.uri, prefixes)),
+      } : { citedDomains: domains, groundingSources }).citedCompetitorDomains
       snapshots.push({
         query: resolvedQuery,
         provider: r.provider,
@@ -1155,7 +1155,7 @@ export class IntelligenceService {
         answerMentioned: r.answerMentioned,
         // The project's OWN cited domain — never a co-cited competitor that
         // happens to sort first in the full citedDomains set.
-        citationUrl: pickProjectCitedDomain(domains, projectDomains),
+        citationUrl,
         // Snapshots carry their own location for downstream detectors. In
         // practice every snapshot in a single runId shares the run's
         // location; the per-row column is the same value duplicated, but

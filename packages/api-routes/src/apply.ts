@@ -1,4 +1,4 @@
-import { internalError, ProviderWorkflows } from '@canonry/canonry-contracts'
+import { equalIgnoringCase, internalError, ProviderWorkflows } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
@@ -13,7 +13,7 @@ import { retireSearchSiteEvidence } from './search-site-change.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
-import { aliasArraysEqual, assertProviderModelScope, requireQualifiedAliases } from './projects.js'
+import { assertProviderModelScope, requireQualifiedAliases } from './projects.js'
 import { assertQueryReplacementAllowed, replaceProjectQueries } from './query-replace.js'
 import { activeRevisionProviders } from './run-queue.js'
 import { nextRunFromSchedule, resolvePreset, validateCron, isValidTimezone } from './schedule-utils.js'
@@ -270,7 +270,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       // has no historical snapshots to backfill.
       if (existing) {
         const prevAliases = existing.aliases
-        aliasesChanged = !aliasArraysEqual(prevAliases, nextAliases)
+        aliasesChanged = !equalIgnoringCase(prevAliases, nextAliases)
       }
 
       if (existing) {
@@ -287,10 +287,12 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           specProviders,
           activeRevisionProviders(tx, existing.id),
         )
+        const ownedUrlPrefixes = config.spec.ownedUrlPrefixes ?? existing.ownedUrlPrefixes
         tx.update(projects).set({
           displayName: config.spec.displayName,
           canonicalDomain: config.spec.canonicalDomain,
           ownedDomains: config.spec.ownedDomains ?? [],
+          ownedUrlPrefixes,
           aliases: nextAliases,
           qualifiedAliases,
           country: config.spec.country,
@@ -313,15 +315,21 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           updatedAt: now,
         }).where(eq(projects.id, existing.id)).run()
 
+        const diff = {
+          ...(!equalIgnoringCase(existing.ownedUrlPrefixes, ownedUrlPrefixes)
+            ? { ownedUrlPrefixes: { before: existing.ownedUrlPrefixes, after: ownedUrlPrefixes } }
+            : {}),
+          ...(config.spec.competitorAutoAliases !== undefined && config.spec.competitorAutoAliases !== existing.competitorAutoAliases
+            ? { competitorAutoAliases: { before: existing.competitorAutoAliases, after: config.spec.competitorAutoAliases } }
+            : {}),
+        }
         writeAuditLog(tx, {
           projectId,
           actor: 'api',
           action: 'project.applied',
           entityType: 'project',
           entityId: projectId,
-          ...(config.spec.competitorAutoAliases !== undefined && config.spec.competitorAutoAliases !== existing.competitorAutoAliases
-            ? { diff: { competitorAutoAliases: { before: existing.competitorAutoAliases, after: config.spec.competitorAutoAliases } } }
-            : {}),
+          ...(Object.keys(diff).length ? { diff } : {}),
         })
       } else {
         projectId = crypto.randomUUID()
@@ -332,6 +340,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           displayName: config.spec.displayName,
           canonicalDomain: config.spec.canonicalDomain,
           ownedDomains: config.spec.ownedDomains ?? [],
+          ownedUrlPrefixes: config.spec.ownedUrlPrefixes ?? [],
           aliases: nextAliases,
           qualifiedAliases: specQualifiedAliases ?? [],
           country: config.spec.country,
@@ -588,6 +597,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       displayName: project.displayName,
       canonicalDomain: project.canonicalDomain,
       ownedDomains: project.ownedDomains,
+      ownedUrlPrefixes: project.ownedUrlPrefixes,
       aliases: project.aliases,
       qualifiedAliases: project.qualifiedAliases,
       country: project.country,

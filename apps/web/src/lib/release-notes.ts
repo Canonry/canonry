@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.151.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
+      title: 'Count citations to your GitHub repository or npm package',
+      text: 'In Project settings, add an owned URL prefix so new checks count links to that page and its subpages.',
+      ...(!whatsNewOnly ? { command: 'canonry project update <project> --add-owned-url github.com/owner/repo' } : {}),
+    }] : [],
+  },
+  {
     version: '7.150.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'Cited share of voice counts non-brand queries',

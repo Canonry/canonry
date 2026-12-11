@@ -3,6 +3,8 @@ import {
   brandKeyFromText,
   brandLabelFromDomain,
   compileBrandAliases,
+  externalCitedDomains,
+  findOwnedUrlPrefix,
   hostMatchesAnyDomain,
   hostOf,
   matchedAliasKeys,
@@ -50,6 +52,7 @@ export interface CompetitorLandscapeIdentity {
 export interface CompetitorLandscapeProjectIdentity extends CompetitorLandscapeIdentity {
   /** Every owned host, including the canonical host. */
   domains: readonly string[]
+  ownedUrlPrefixes?: readonly string[]
 }
 
 export interface CompetitorLandscapeHistoryOptions {
@@ -160,6 +163,8 @@ export function buildCompetitorLandscapeHistory(
   // Ownership is an exact-host/subdomain boundary. Reducing an owned host to
   // eTLD+1 first would claim its parent and every sibling as project evidence.
   const projectDomains = normalizedHosts([projectDomain, ...options.project.domains])
+  const prefixes = options.project.ownedUrlPrefixes ?? []
+  const isOwn = (source: string) => hostMatchesAnyDomain(source, projectDomains) || !!findOwnedUrlPrefix(source, prefixes)
   const pinned = new Map<string, Candidate>()
   for (const identity of options.pinned) {
     const domain = normalizeDomain(identity.domain)
@@ -215,9 +220,9 @@ export function buildCompetitorLandscapeHistory(
     if (frozen.size > 0) frozenBySnapshot.set(snapshot.id, frozen)
   }
   for (const snapshot of options.snapshots) {
-    for (const source of sourcesOf(snapshot)) {
+    for (const source of sourcesOf(snapshot, prefixes)) {
       const domain = normalizeDomain(source)
-      if (!domain || hostMatchesAnyDomain(source, projectDomains) || pinned.has(domain)) continue
+      if (!domain || isOwn(source) || pinned.has(domain)) continue
       // Frozen/direct candidates already own this domain. A missing discovery
       // classification must not demote their citation into otherSources.
       if (observed.has(domain)) continue
@@ -267,7 +272,7 @@ export function buildCompetitorLandscapeHistory(
 
   for (const snapshot of options.snapshots) {
     const text = snapshot.answerText?.trim() ?? ''
-    const sources = sourcesOf(snapshot)
+    const sources = sourcesOf(snapshot, prefixes)
     if (sources.length > 0) sourceResults++
     if (text === '' && sources.length > 0) missingAnswerTextResults++
 
@@ -305,7 +310,7 @@ export function buildCompetitorLandscapeHistory(
     for (const source of sources) {
       const normalized = normalizeDomain(source)
       if (!normalized) continue
-      if (hostMatchesAnyDomain(source, projectDomains)) {
+      if (isOwn(source)) {
         if (!seenCitationDomains.has(projectDomain)) {
           seenCitationDomains.add(projectDomain)
           recordCitation(projectRow, snapshot.createdAt, source, sampleUrlLimit)
@@ -558,6 +563,8 @@ function compareOtherRows(a: CompetitorLandscapeHistoryRow, b: CompetitorLandsca
   return b.citationCount - a.citationCount || a.domain.localeCompare(b.domain)
 }
 
-function sourcesOf(snapshot: CompetitorLandscapeHistorySnapshot): string[] {
-  return [...new Set([...snapshot.citedDomains, ...(snapshot.citedUrls ?? [])])]
+function sourcesOf(snapshot: CompetitorLandscapeHistorySnapshot, prefixes: readonly string[]): string[] {
+  const urls = snapshot.citedUrls ?? []
+  const hosts = prefixes.length ? externalCitedDomains(snapshot.citedDomains, urls, prefixes) : snapshot.citedDomains
+  return [...new Set([...hosts, ...urls])]
 }

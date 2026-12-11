@@ -3,7 +3,7 @@ import { getBoolean, requireProject, requirePositional, getString, parseIntegerO
 import { usageError } from '../cli-error.js'
 
 const ANSWER_MENTIONS_USAGE = 'canonry answer-mentions <project> [--query-class non-brand|branded] [--query-contains <text>] [--brand <name>] [--provider <id>] [--target <key>] [--market <key>] [--window 7d|30d|90d|all] [--limit <n>] [--offset <n>] [--format json|jsonl]'
-const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--query <text>] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
+const CITATION_URLS_USAGE = 'canonry citations urls <project> [--window 7d|30d|90d|all] [--domain <host>] [--category own,forum,social,video] [--provider <id>] [--query-class all|branded|non-brand] [--query <text>] [--new-in-latest] [--sort answers|newest] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]'
 const CITATION_SOCIAL_USAGE = 'canonry citations social <project> [--window 7d|30d|90d|all] [--platform youtube,reddit] [--owner own,competitor,other,unknown] [--competitor <domain>] [--provider <id>] [--query-class all|branded|non-brand] [--query <text>] [--new-in-latest] [--sort answers|newest] [--limit <n>] [--cursor <cursor>] [--format json|jsonl]'
 const CITATION_SOCIAL_LOOKUP_USAGE = 'canonry citations social-lookup <project> [--limit <n>] [--retry-unavailable] [--format json]'
 const SOURCE_OWNERS_LIST_USAGE = 'canonry source-owners list <project> [--format json]'

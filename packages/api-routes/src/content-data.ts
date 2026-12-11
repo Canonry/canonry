@@ -40,6 +40,10 @@ import {
 } from '@canonry/canonry-intelligence'
 import {
   CitationStates,
+  filterCapturedCitedUrls,
+  findOwnedUrlPrefix,
+  externalCitedDomains,
+  isVertexGroundingRedirect,
   hostMatchesDomain,
   hostOf,
   isCitationStateMeasured,
@@ -54,6 +58,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { notProbeRun } from './helpers.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
 const RECENT_RUNS_WINDOW = 5
 
@@ -61,6 +66,7 @@ interface ProjectRow {
   id: string
   canonicalDomain: string
   ownedDomains?: string[] | null
+  ownedUrlPrefixes?: string[]
   locations?: LocationContext[] | null
 }
 
@@ -112,6 +118,7 @@ export function loadOrchestratorInput(
     recentRunIds,
     latestRunId,
     ourDomains,
+    ownedUrlPrefixes: project.ownedUrlPrefixes ?? [],
     competitorSet,
     competitorIdentities,
     gscWindowDays,
@@ -419,6 +426,7 @@ interface BuildCandidateQueriesOpts {
   recentRunIds: string[]
   latestRunId: string
   ourDomains: Set<string>
+  ownedUrlPrefixes: readonly string[]
   competitorSet: Set<string>
   /** Tracked competitors with curated aliases, for the mention tally. */
   competitorIdentities: readonly CompetitorIdentityInput[]
@@ -504,6 +512,7 @@ function buildCandidateQueries(opts: BuildCandidateQueriesOpts): CandidateQuery[
       snapshots: snaps,
       gsc,
       ourDomains: opts.ourDomains,
+      ownedUrlPrefixes: opts.ownedUrlPrefixes,
       competitorSet: opts.competitorSet,
       competitorIdentities: opts.competitorIdentities,
       latestRunId: opts.latestRunId,
@@ -660,6 +669,7 @@ interface AggregateCandidateOpts {
   snapshots: Array<typeof querySnapshots.$inferSelect>
   gsc: AggregateGscEntry | null
   ourDomains: Set<string>
+  ownedUrlPrefixes: readonly string[]
   competitorSet: Set<string>
   /** Tracked competitors with curated aliases, for the mention tally. */
   competitorIdentities: readonly CompetitorIdentityInput[]
@@ -705,10 +715,18 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
 
   for (const snap of opts.snapshots) {
     const isLatestRun = snap.runId === opts.latestRunId
-    const grounding = extractGroundingSources(snap.rawResponse)
+    const grounding = readStoredGroundingSources(snap.rawResponse)
+    if (snap.citedUrls?.length) {
+      // A captured Gemini destination may only appear as a redirect in raw
+      // grounding. Keep direct source titles and count each page once.
+      const direct = new Set(filterCapturedCitedUrls(grounding.map(g => g.uri)))
+      for (const uri of filterCapturedCitedUrls(snap.citedUrls)) {
+        if (!direct.has(uri)) grounding.push({ uri, title: '' })
+      }
+    }
     const competitiveSignals = competitiveSignalResolver.resolve({
-      citedDomains: snap.citedDomains,
-      groundingSources: grounding,
+      citedDomains: externalCitedDomains(snap.citedDomains, grounding.map(g => g.uri), opts.ownedUrlPrefixes),
+      groundingSources: grounding.filter(g => !findOwnedUrlPrefix(g.uri, opts.ownedUrlPrefixes)),
       answerText: snap.answerText,
     })
     // `competitorCitationCount` is a CITATION count, so it reads the engine's
@@ -732,11 +750,13 @@ function aggregateCandidate(opts: AggregateCandidateOpts): CandidateQuery {
     for (const g of grounding) {
       const domain = hostOf(g.uri) ?? ''
       if (!domain) continue
-      if (findMatchingDomain(domain, opts.ourDomains)) {
+      if (findMatchingDomain(domain, opts.ourDomains) || findOwnedUrlPrefix(g.uri, opts.ownedUrlPrefixes)) {
         if (isLatestRun) ourCitedInLatestRun = true
         recordGroundingHit(ourGroundingTally, g, domain, snap.provider)
         continue
       }
+      const url = URL.parse(g.uri)
+      if (url && isVertexGroundingRedirect(url)) continue
       // Count toward the full cited surface before the tracked-competitor gate.
       citedSurfaceTally.set(domain, (citedSurfaceTally.get(domain) ?? 0) + 1)
       const competitor = findMatchingDomain(domain, opts.competitorSet)
@@ -817,27 +837,6 @@ function emptyCandidate(query: string): CandidateQuery {
     citedSurfaceDomains: [],
     runsOfHistory: 0,
   }
-}
-
-export function extractGroundingSources(rawResponse: string | null): GroundingSource[] {
-  if (!rawResponse) return []
-  try {
-    const parsed = JSON.parse(rawResponse) as unknown
-    if (parsed && typeof parsed === 'object' && 'groundingSources' in parsed) {
-      const grounding = (parsed as { groundingSources?: unknown }).groundingSources
-      if (Array.isArray(grounding)) {
-        return grounding
-          .filter(
-            (g): g is { uri: string; title?: string } =>
-              typeof g === 'object' && g !== null && typeof (g as { uri?: unknown }).uri === 'string',
-          )
-          .map((g) => ({ uri: g.uri, title: g.title ?? '' }))
-      }
-    }
-  } catch {
-    // ignore — malformed rawResponse just yields no grounding sources
-  }
-  return []
 }
 
 function extractPath(url: string): string {

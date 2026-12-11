@@ -1097,6 +1097,7 @@ export { createProjectPassQueue, type ProjectPassQueue } from './project-pass-qu
 export {
   backfillProjectAnswerMentions,
   backfillProjectAnswerMentionsInChunks,
+  readStoredGroundingSources,
   type ProjectAnswerMentionsBackfillOptions,
   type ProjectAnswerMentionsBackfillResult,
 } from './snapshot-competitor-refresh.js'

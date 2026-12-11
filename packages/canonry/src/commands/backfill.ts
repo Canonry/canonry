@@ -1,9 +1,9 @@
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
-import { answerIdentityChanged, backfillProjectAnswerMentions, createRunCompetitorResolver, readAnswerIdentity, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type AnswerIdentity, type AnswerIdentityFingerprint, type RescoredSnapshot } from '@canonry/canonry-api-routes'
+import { answerIdentityChanged, backfillProjectAnswerMentions, createRunCompetitorResolver, readAnswerIdentity, readStoredGroundingSources, refreshSnapshotMentionIdentity, writeRescoredSnapshots, type AnswerIdentity, type AnswerIdentityFingerprint, type RescoredSnapshot } from '@canonry/canonry-api-routes'
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm'
 import type { GroundingSource, NormalizedQueryResult, RetrievalContract, RetrievalStatus } from '@canonry/canonry-contracts'
 import { auditLog, createClient, gaAiReferrals, gaTrafficSnapshots, migrate, parseJsonColumn, projects, querySnapshots, RawEventSampleEventTypes, rawEventSamples, runs, type DatabaseClient } from '@canonry/canonry-db'
-import { computeCompetitorOverlap, notFound, countsAsMention, determineAnswerMentioned, extractRecommendedCompetitors, normalizeUrlPath, openRouterRouteModel, ProviderNames, RetrievalContracts, RunKinds } from '@canonry/canonry-contracts'
+import { isCitationStateMeasured, readCitationState, computeCompetitorOverlap, notFound, countsAsMention, determineAnswerMentioned, extractRecommendedCompetitors, normalizeUrlPath, openRouterRouteModel, ProviderNames, RetrievalContracts, RunKinds } from '@canonry/canonry-contracts'
 import { OPENAI_RETRIEVAL_CONTRACT, reparseStoredResult as reparseOpenAIStoredResult } from '@canonry/canonry-provider-openai'
 import { reparseStoredResult as reparseClaudeStoredResult } from '@canonry/canonry-provider-claude'
 import { reparseStoredResult as reparseGeminiStoredResult } from '@canonry/canonry-provider-gemini'
@@ -951,6 +951,7 @@ const CHUNK_WRITE_TRIES = 4
 /** What one reading of a project's identity scores its answers with. */
 interface AnswerScoring {
   fingerprint: AnswerIdentityFingerprint
+  ownedUrlPrefixes: string[]
   projectDomains: string[]
   projectBrandNames: string[]
   competitorsForRun: ReturnType<typeof createRunCompetitorResolver>
@@ -959,12 +960,18 @@ interface AnswerScoring {
 function answerScoring(db: DatabaseClient, identity: AnswerIdentity): AnswerScoring {
   return {
     fingerprint: identity.fingerprint,
+    ownedUrlPrefixes: identity.ownedUrlPrefixes,
     projectDomains: identity.projectDomains,
     projectBrandNames: identity.projectBrandNames,
     // Curated and auto-detected competitor aliases score the recomputed
     // overlap and named competitors the same way a new sweep does.
     competitorsForRun: createRunCompetitorResolver(db, identity.competitors, identity.marketNames),
   }
+}
+
+function visibilityIdentityChanged(scoring: AnswerScoring, current: AnswerIdentity): boolean {
+  return answerIdentityChanged(scoring.fingerprint, current.fingerprint)
+    || JSON.stringify(scoring.ownedUrlPrefixes) !== JSON.stringify(current.ownedUrlPrefixes)
 }
 
 interface VisibilityCounts {
@@ -981,11 +988,10 @@ interface VisibilityCounts {
 /**
  * Rescores one project's answer-visibility answers a chunk at a time
  * (`snapshotIdChunks`). The server runs in another process and can change
- * the names they are scored with between two chunks or while one is scored:
- * an alias edit and its own rescore, or a competitor a sweep detected. So the
+ * the names or owned URL prefixes between chunks or while one is scored. The
  * identity is read again before every chunk after the first and inside each
  * chunk's write transaction (`readAnswerIdentity`). A stale chunk rolls back
- * and the pass starts over with the new names, so earlier committed chunks
+ * and the pass starts over with the new rules, so earlier committed chunks
  * are rescored too. A preview checks again after its final chunk instead.
  * A change after `VISIBILITY_MAX_RESTARTS`
  * restarts stops the command with `PROJECT_NAMES_CHANGED` (exit 2).
@@ -1014,7 +1020,7 @@ function backfillProjectAnswerVisibility(
   const identityChanged = (): boolean | null => {
     const current = readAnswerIdentity(db, project.id)
     if (!current) return null
-    if (!answerIdentityChanged(scoring.fingerprint, current.fingerprint)) return false
+    if (!visibilityIdentityChanged(scoring, current)) return false
     scoring = answerScoring(db, current)
     return true
   }
@@ -1047,7 +1053,7 @@ function backfillProjectAnswerVisibility(
           counts.mentioned += chunk.mentioned
           counts.retrievalRelabeled += chunk.relabeled
         } else {
-          const written = writeVisibilityChunk(db, chunk, project.id, scoring.fingerprint)
+          const written = writeVisibilityChunk(db, chunk, project.id, scoring)
           if (!written) {
             if (tries < CHUNK_WRITE_TRIES) continue
             throw new CliError({
@@ -1094,12 +1100,12 @@ function writeVisibilityChunk(
   db: DatabaseClient,
   chunk: ScoredVisibilityChunk,
   projectId: string,
-  fingerprint: AnswerIdentityFingerprint,
+  scoring: AnswerScoring,
 ): ReturnType<typeof writeRescoredSnapshots> | { identityChanged: AnswerIdentity | null } | null {
   try {
     return writeRescoredSnapshots(db, chunk.page, (tx) => {
       const current = readAnswerIdentity(tx, projectId)
-      if (!current || answerIdentityChanged(fingerprint, current.fingerprint)) throw new VisibilityIdentityChanged(current)
+      if (!current || visibilityIdentityChanged(scoring, current)) throw new VisibilityIdentityChanged(current)
       // A verdict judged the old text; re-read the rewritten answers'.
       if (chunk.rewrittenIds.length > 0) refreshSnapshotMentionIdentity(tx, chunk.rewrittenIds)
     })
@@ -1140,7 +1146,7 @@ function scoreVisibilityChunk(
   scoring: AnswerScoring,
   planVersionByRun: ReadonlyMap<string, string | null>,
 ): ScoredVisibilityChunk {
-  const { projectDomains, projectBrandNames, competitorsForRun } = scoring
+  const { projectDomains, ownedUrlPrefixes, projectBrandNames, competitorsForRun } = scoring
   const snapshotRows = db.select({
     id: querySnapshots.id,
     runId: querySnapshots.runId,
@@ -1151,6 +1157,7 @@ function scoreVisibilityChunk(
     mentionIdentity: querySnapshots.mentionIdentity,
     answerText: querySnapshots.answerText,
     citedDomains: querySnapshots.citedDomains,
+    citedUrls: querySnapshots.citedUrls,
     competitorOverlap: querySnapshots.competitorOverlap,
     recommendedCompetitors: querySnapshots.recommendedCompetitors,
     rawResponse: querySnapshots.rawResponse,
@@ -1197,6 +1204,22 @@ function scoreVisibilityChunk(
       chunk.rewrittenIds.push(snapshot.id)
     }
 
+    // An empty payload must not erase stored evidence. Browser answers may
+    // have only cached links, including destinations resolved at collection.
+    if (isCitationStateMeasured(readCitationState(snapshot))) {
+      const evidence = answerReparse ?? {
+        citedDomains: snapshot.citedDomains,
+        groundingSources: readStoredGroundingSources(snapshot.rawResponse),
+      }
+      if (answerReparse || snapshot.citedUrls?.length || evidence.groundingSources.length) {
+        const state = determineCitationState(evidence, projectDomains, ownedUrlPrefixes, snapshot.citedUrls)
+        if (snapshot.citationState !== state) {
+          nextPatch.citationState = state
+          nextPatch.rescoredOwnership = { domains: projectDomains, ownedUrlPrefixes }
+        }
+      }
+    }
+
     if (answerReparse) {
       const normalized: NormalizedQueryResult = {
         provider: snapshot.provider,
@@ -1204,13 +1227,12 @@ function scoreVisibilityChunk(
         citedDomains: answerReparse.citedDomains,
         groundingSources: answerReparse.groundingSources,
         searchQueries: answerReparse.searchQueries,
-        // Only feeds the citation/mention helpers below, which ignore
+        // Only feeds the competitor helpers below, which ignore
         // it. Retrieval is written back solely by the narrow OpenAI
         // contract correction after this block.
         retrievalStatus: 'unknown',
       }
 
-      const nextCitationState = determineCitationState(normalized, projectDomains)
       const nextCitedDomains = answerReparse.citedDomains
       const runCompetitors = competitorsForRun(planVersionByRun.get(snapshot.runId), snapshot.executionId)
       const nextCompetitorOverlap = computeCompetitorOverlap(normalized, runCompetitors.domains, runCompetitors.aliases)
@@ -1227,9 +1249,6 @@ function scoreVisibilityChunk(
         answerReparse,
       )
 
-      if (snapshot.citationState !== nextCitationState) {
-        nextPatch.citationState = nextCitationState
-      }
       if (JSON.stringify(snapshot.citedDomains) !== JSON.stringify(nextCitedDomains)) {
         nextPatch.citedDomains = nextCitedDomains
       }
