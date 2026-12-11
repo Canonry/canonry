@@ -80,6 +80,17 @@ final class PostReferences
             return $result;
         }
 
+        return self::withSlugLock(static function () use ($request, $reference, $handler) {
+            $guard = self::checkCreate($request, $reference);
+            if ($guard !== null) {
+                return $guard;
+            }
+            return call_user_func($handler['callback'], $request);
+        });
+    }
+
+    private static function withSlugLock(callable $write)
+    {
         global $wpdb;
         $lock = 'canonry_post_write_lock';
         $owner = self::acquire($lock);
@@ -88,11 +99,7 @@ final class PostReferences
         }
 
         try {
-            $guard = self::checkCreate($request, $reference);
-            if ($guard !== null) {
-                return $guard;
-            }
-            return call_user_func($handler['callback'], $request);
+            return $write();
         } finally {
             $wpdb->delete($wpdb->options, ['option_name' => $lock, 'option_value' => $owner]);
         }
@@ -221,7 +228,6 @@ final class PostReferences
 
     public static function updateDraft(\WP_REST_Request $request)
     {
-        global $wpdb;
         $id = (int) $request->get_url_params()['id'];
         $expected = $request->get_header('X-Canonry-Revision');
         $fields = $request->get_json_params();
@@ -230,6 +236,17 @@ final class PostReferences
             return new \WP_Error('canonry_invalid_edit', 'Supply a reviewed revision and draft fields.', ['status' => 400]);
         }
 
+        $write = static function () use ($id, $expected, $fields) {
+            return self::saveDraft($id, $expected, $fields);
+        };
+        // Draft slugs are not unique in core. Check and commit renames under
+        // the same site lock as creates, before taking any database locks.
+        return isset($fields['slug']) ? self::withSlugLock($write) : $write();
+    }
+
+    private static function saveDraft(int $id, string $expected, array $fields)
+    {
+        global $wpdb;
         // Normal editor saves take the same row lock when updating wp_posts. Never fall
         // back to a native unguarded POST on installations without transactional storage.
         $tables = $wpdb->get_var($wpdb->prepare(
