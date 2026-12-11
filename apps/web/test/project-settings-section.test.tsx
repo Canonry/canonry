@@ -76,13 +76,19 @@ test('settings show saved paths, reject a host alone, and save or clear the whol
   expect((screen.getByLabelText('Owned URL prefixes') as HTMLTextAreaElement).value).toBe('github.com/Acme/store')
   change('github.com')
   submit()
-  expect(screen.getByText(/Use a public host and path/)).toBeTruthy()
+  const invalidField = screen.getByLabelText('Owned URL prefixes')
+  expect(document.activeElement).toBe(invalidField)
+  expect(invalidField.getAttribute('aria-invalid')).toBe('true')
+  const error = screen.getByRole('alert')
+  expect(error.textContent).toContain('Use a public host and path')
+  expect(invalidField.getAttribute('aria-describedby')?.split(' ')).toContain(error.id)
   expect(save).not.toHaveBeenCalled()
 
   const ownedUrlPrefixes = ['github.com/Acme/store', 'npmjs.com/package/@acme/store']
   change('https://github.com/Acme/store/\n\nwww.npmjs.com/package/@acme/store')
+  expect(screen.queryByRole('alert')).toBeNull()
   submit()
-  await screen.findByRole('button', { name: 'Edit settings' })
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit settings' })))
   expect(save).toHaveBeenCalledWith('acme', { expectedConfigRevision: 4, ownedUrlPrefixes })
 
   rerender(<ProjectSettingsSection project={{ ...saved, ownedUrlPrefixes, configRevision: 5 }} onUpdateProject={save} />)

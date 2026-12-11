@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { describeError, formatLocaleLabel, ownedUrlPrefixesSchema, PROJECT_OWNED_URL_PREFIX_LIMIT, type ResultsExportFormat } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
@@ -17,6 +17,8 @@ export function ProjectSettingsSection({
   // A background refresh must never advance the revision of an open draft.
   const [editBase, setEditBase] = useState<typeof project | null>(null)
   const editing = editBase !== null
+  const editButton = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
   const base = editBase ?? project
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -27,6 +29,8 @@ export function ProjectSettingsSection({
   const [ownedDomains, setOwnedDomains] = useState<string[]>(project.ownedDomains ?? [])
   const [newDomain, setNewDomain] = useState('')
   const [prefixDraft, setPrefixDraft] = useState<string>()
+  const prefixField = useRef<HTMLTextAreaElement>(null)
+  const [prefixError, setPrefixError] = useState<string>()
   const savedPrefixes = (base.ownedUrlPrefixes ?? []).join('\n')
   const prefixesChanged = prefixDraft !== undefined && prefixDraft !== savedPrefixes
   const [aliases, setAliases] = useState<string[]>(project.aliases ?? [])
@@ -45,6 +49,11 @@ export function ProjectSettingsSection({
   const [resultsExportError, setResultsExportError] = useState<string | null>(null)
   const fieldId = useId()
 
+  useEffect(() => {
+    if (wasEditing.current && !editing) editButton.current?.focus()
+    wasEditing.current = editing
+  }, [editing])
+
   // Sync local state when project prop changes (e.g. after save)
   useEffect(() => {
     if (!editing) {
@@ -60,6 +69,7 @@ export function ProjectSettingsSection({
   function handleCancel() {
     setEditBase(null)
     setError(null)
+    setPrefixError(undefined)
     setDisplayName(project.displayName)
     setCanonicalDomain(project.canonicalDomain)
     setCountry(project.country)
@@ -114,7 +124,9 @@ export function ProjectSettingsSection({
       ? ownedUrlPrefixesSchema.safeParse(prefixDraft.split('\n').map(line => line.trim()).filter(Boolean))
       : undefined
     if (prefixes && !prefixes.success) {
-      setError(`Owned URL prefixes: ${prefixes.error.issues[0]?.message}`)
+      setError(null)
+      setPrefixError(prefixes.error.issues[0]?.message)
+      prefixField.current?.focus()
       return
     }
     setSaving(true)
@@ -245,18 +257,11 @@ export function ProjectSettingsSection({
           <h2>Project settings</h2>
         </div>
         {canChange && !editing && (
-          <Button type="button" variant="outline" size="sm" onClick={() => setEditBase(project)}>
+          <Button ref={editButton} type="button" variant="outline" size="sm" onClick={() => setEditBase(project)}>
             Edit settings
           </Button>
         )}
       </div>
-
-      {error && (
-        <div role="alert" className="mb-3 rounded-md border border-negative-800/40 bg-negative-950/20 px-3 py-2 text-label-14 text-negative">
-          {error}
-          <button type="button" className="ml-2 text-negative-400 hover:text-negative-200" onClick={() => setError(null)}>×</button>
-        </div>
-      )}
 
       {canChange && editing ? (
         <div className="material-base p-4 space-y-4">
@@ -314,15 +319,21 @@ export function ProjectSettingsSection({
               Enter one host and path per line, up to {PROJECT_OWNED_URL_PREFIX_LIMIT}.
             </p>
             <textarea
+              ref={prefixField}
               id={`${fieldId}-owned-urls`}
-              aria-describedby={`${fieldId}-owned-urls-help`}
+              aria-invalid={prefixError ? true : undefined}
+              aria-describedby={prefixError ? `${fieldId}-owned-urls-error` : `${fieldId}-owned-urls-help`}
               className="setup-textarea w-full"
               rows={3}
               spellCheck={false}
               placeholder="github.com/owner/repo"
               value={prefixDraft ?? savedPrefixes}
-              onChange={event => setPrefixDraft(event.target.value)}
+              onChange={event => {
+                setPrefixDraft(event.target.value)
+                setPrefixError(undefined)
+              }}
             />
+            {prefixError && <p id={`${fieldId}-owned-urls-error`} role="alert" className="mt-1 text-copy-14 text-negative">{prefixError}</p>}
           </div>
 
           <div>
@@ -354,6 +365,7 @@ export function ProjectSettingsSection({
             </div>
           </div>
 
+          {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
           <div className="flex items-center gap-2 pt-2 border-t border-default">
             <Button type="button" disabled={saving || !hasChanges || !displayName.trim() || !canonicalDomain.trim()} onClick={asyncHandler(handleSave)}>
               {saving ? 'Saving...' : 'Save changes'}
