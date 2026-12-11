@@ -84,10 +84,14 @@ export interface ComputeVisibilityCompareInput {
   competitors: VisibilityCompareCompetitorInput[]
   /**
    * Project brand aliases, used to split the basket into branded and non-brand.
-   * Share of voice is the metric this comparison leads with, so it reads the
-   * non-brand class only: pooling branded queries in would make a month whose
-   * basket gained a branded query look like a month that gained category share.
-   * Empty means no split was possible and the figure stays pooled.
+   * Share of voice is the metric this comparison leads with, so both share
+   * figures (named and cited) read the non-brand class only: pooling branded
+   * queries in would make a month whose basket gained a branded query look
+   * like a month that gained category share. On a project frame, empty means
+   * no split was possible and both figures stay pooled, labelled `pooled`; a
+   * frozen frame (`frozenClassification`) splits on each row's stored class
+   * instead. `mention-rate` and `cited-rate` pool both classes on purpose
+   * (`queryClass: 'all'`), kept for compatibility beside the class rates.
    */
   brandNames?: readonly string[]
   frozenClassification?: boolean
@@ -216,10 +220,8 @@ function metric(
   return { key, label, queryClass, driftRobust, from, to, rateRatio, direction, verdict }
 }
 
-/** Counts one period's snapshots contribute to every metric, over the basket. */
-interface PeriodCounts {
-  checked: number // answerMentioned is a boolean (the mention denominator)
-  mentioned: number // answerMentioned === true
+/** Citation counts over a set of snapshots: what every citation figure reads. */
+interface CitationCounts {
   total: number // snapshots whose source capture is complete (the citation denominator)
   cited: number // citationState === 'cited'
   /** Snapshots with incomplete source capture, excluded from every citation figure. */
@@ -239,10 +241,15 @@ interface PeriodCounts {
    * could never have cited. Their mention still counts.
    */
   citationNotMeasured: number
+  competitorCited: number // sum over competitors of snapshots citing that competitor
+}
+
+/** Counts one period's snapshots contribute to every metric, over the basket. */
+interface PeriodCounts extends CitationCounts {
+  checked: number // answerMentioned is a boolean (the mention denominator)
+  mentioned: number // answerMentioned === true
   /** The frame records capture completeness (Advanced); legacy rows are always complete. */
   citationEvidence: boolean
-  projectCited: number // = cited (project's own citation)
-  competitorCited: number // sum over competitors of snapshots citing that competitor
   queriesMentioned: number // distinct basket queries mentioned by >= 1 provider
   perProvider: Map<string, { checked: number; mentioned: number; cited: number }>
   mentionShare: { breakdown: { projectMentionSnapshots: number; competitorMentionSnapshots: number; perCompetitor: Array<{ domain: string; mentionSnapshots: number }> } }
@@ -260,6 +267,57 @@ function modelEvidenceOf(snaps: readonly Attributed[]): Map<string, Array<string
   return evidence
 }
 
+/** How one snapshot counts toward the citation figures. */
+type CitationOutcome = 'not-measured' | 'unknown' | 'no-retrieval' | 'cited' | 'not-cited'
+
+function citationOutcome(snap: Attributed): CitationOutcome {
+  // An answer whose engine returns no sources measured no citation at all,
+  // and an incomplete source list proves neither a citation nor its
+  // absence, for the project or a competitor: either way the row leaves
+  // every citation figure, counted under its own reason.
+  if (snap.citationState === CitationStates['not-measured']) return 'not-measured'
+  if (snap.citationChecked === false) return 'unknown'
+  // A no-search answer has complete capture and zero cited domains by
+  // construction; it never had a chance to cite, so it is not a searched
+  // miss and leaves the cited denominator (counted separately as
+  // citationNotSearched). `unknown` detection stays in: an unobserved absence
+  // must not be laundered into a proven no-search.
+  if (snap.retrievalStatus === RetrievalStatuses['not-used']) return 'no-retrieval'
+  return snap.citationState === CitationStates.cited ? 'cited' : 'not-cited'
+}
+
+/** Competitor hosts normalized once; a competitor with an unparseable domain contributes no cited match rather than throwing. */
+function competitorHostsOf(competitors: readonly VisibilityCompareCompetitorInput[]): string[] {
+  return competitors
+    .map((c) => hostOf(c.domain))
+    .filter((h): h is string => h !== null && h.length > 0)
+}
+
+function countCitations(snaps: readonly Attributed[], competitorHosts: readonly string[]): CitationCounts {
+  const counts: CitationCounts = { total: 0, cited: 0, citationUnknown: 0, citationNotSearched: 0, citationNotMeasured: 0, competitorCited: 0 }
+  for (const snap of snaps) {
+    const outcome = citationOutcome(snap)
+    if (outcome === 'not-measured') counts.citationNotMeasured += 1
+    else if (outcome === 'unknown') counts.citationUnknown += 1
+    else if (outcome === 'no-retrieval') counts.citationNotSearched += 1
+    else counts.total += 1
+    if (outcome === 'cited') counts.cited += 1
+    if (outcome === 'not-measured' || outcome === 'unknown') continue
+    // Competitor citation, per-snapshot per-competitor (mirrors buildMentionShare's
+    // competitor counting: a snapshot citing two competitors adds two).
+    if (snap.competitorCitations !== undefined) counts.competitorCited += snap.competitorCitations.length
+    else if (competitorHosts.length > 0 && snap.citedDomains.length > 0) {
+      const citedHosts = snap.citedDomains
+        .map((d) => hostOf(d))
+        .filter((h): h is string => h !== null && h.length > 0)
+      for (const compHost of competitorHosts) {
+        if (citedHosts.some((ch) => hostMatchesDomain(ch, compHost))) counts.competitorCited += 1
+      }
+    }
+  }
+  return counts
+}
+
 function countPeriod(
   snaps: Attributed[],
   competitors: VisibilityCompareCompetitorInput[],
@@ -269,20 +327,8 @@ function countPeriod(
 ): PeriodCounts {
   let checked = 0
   let mentioned = 0
-  let total = 0
-  let cited = 0
-  let citationUnknown = 0
-  let citationNotSearched = 0
-  let citationNotMeasured = 0
-  let competitorCited = 0
   const perProvider = new Map<string, { checked: number; mentioned: number; cited: number }>()
   const mentionedQueries = new Set<string>()
-
-  // Normalize competitor hosts once; a competitor with an unparseable domain
-  // contributes no cited match rather than throwing.
-  const competitorHosts = competitors
-    .map((c) => hostOf(c.domain))
-    .filter((h): h is string => h !== null && h.length > 0)
 
   for (const snap of snaps) {
     const isMentioned = snap.answerMentioned === true
@@ -291,44 +337,13 @@ function countPeriod(
       mentioned += 1
       mentionedQueries.add(snap.queryId)
     }
-    // An answer whose engine returns no sources measured no citation at all,
-    // and an incomplete source list proves neither a citation nor its
-    // absence, for the project or a competitor: either way the row leaves
-    // every citation figure, counted under its own reason.
-    const notMeasured = snap.citationState === CitationStates['not-measured']
-    const citationKnown = !notMeasured && snap.citationChecked !== false
-    // A no-search answer has complete capture and zero cited domains by
-    // construction; it never had a chance to cite, so it is not a searched
-    // miss and leaves the cited denominator (counted separately as
-    // citationNotSearched). `unknown` detection stays in: an unobserved absence
-    // must not be laundered into a proven no-search.
-    const noRetrieval = citationKnown && snap.retrievalStatus === RetrievalStatuses['not-used']
-    if (notMeasured) citationNotMeasured += 1
-    else if (!citationKnown) citationUnknown += 1
-    else if (noRetrieval) citationNotSearched += 1
-    else total += 1
-    const isCited = citationKnown && !noRetrieval && snap.citationState === CitationStates.cited
-    if (isCited) cited += 1
-
     const pp = perProvider.get(snap.provider) ?? { checked: 0, mentioned: 0, cited: 0 }
     if (snap.answerMentioned === true || snap.answerMentioned === false) pp.checked += 1
     if (isMentioned) pp.mentioned += 1
-    if (isCited) pp.cited += 1
+    if (citationOutcome(snap) === 'cited') pp.cited += 1
     perProvider.set(snap.provider, pp)
-
-    if (!citationKnown) continue
-    // Competitor citation, per-snapshot per-competitor (mirrors buildMentionShare's
-    // competitor counting: a snapshot citing two competitors adds two).
-    if (snap.competitorCitations !== undefined) competitorCited += snap.competitorCitations.length
-    else if (competitorHosts.length > 0 && snap.citedDomains.length > 0) {
-      const citedHosts = snap.citedDomains
-        .map((d) => hostOf(d))
-        .filter((h): h is string => h !== null && h.length > 0)
-      for (const compHost of competitorHosts) {
-        if (citedHosts.some((ch) => hostMatchesDomain(ch, compHost))) competitorCited += 1
-      }
-    }
   }
+  const citations = countCitations(snaps, competitorHostsOf(competitors))
 
   let mentionShare: PeriodCounts['mentionShare'] = buildMentionShare(
     snaps.map((s) => ({
@@ -364,14 +379,8 @@ function countPeriod(
   return {
     checked,
     mentioned,
-    total,
-    cited,
-    citationUnknown,
-    citationNotSearched,
-    citationNotMeasured,
+    ...citations,
     citationEvidence: snaps.some(snapshot => snapshot.citationChecked !== undefined),
-    projectCited: cited,
-    competitorCited,
     queriesMentioned: mentionedQueries.size,
     perProvider,
     mentionShare,
@@ -475,12 +484,38 @@ export function computeVisibilityCompare(input: ComputeVisibilityCompareInput): 
   // Frames that record capture completeness say how many rows each citation
   // figure had to leave out; legacy frames are complete by construction. Any
   // frame says how many rows came from engines that return no sources.
-  const citationPeriod = (c: PeriodCounts, value: VisibilityCompareMetricPeriod): VisibilityCompareMetricPeriod => {
+  const citationPeriod = (c: CitationCounts & Pick<PeriodCounts, 'citationEvidence'>, value: VisibilityCompareMetricPeriod): VisibilityCompareMetricPeriod => {
     const measured = c.citationNotMeasured > 0 ? { ...value, excludedNotMeasured: c.citationNotMeasured } : value
     return c.citationEvidence
       ? { ...measured, excludedUnknown: c.citationUnknown, ...(c.citationNotSearched > 0 ? { excludedNoRetrieval: c.citationNotSearched } : {}) }
       : measured
   }
+
+  // Both share figures read the same answers: the non-brand class when the
+  // basket could be classified, every answer (labelled pooled) only when it
+  // could not. A branded query names the project, so engines name it and cite
+  // its own site; pooling those answers in would count brand recall as
+  // category share. A frozen frame reads its class rows.
+  const shareRows = (snaps: Attributed[], classSnaps: Attributed[]): Attributed[] => {
+    const rows = input.frozenClassification ? classSnaps : snaps
+    return classificationAvailable ? rows.filter((snapshot) => queryClassOf(snapshot) === 'non-brand') : rows
+  }
+  const fromShareRows = shareRows(fromSnaps, fromClassSnaps)
+  const toShareRows = shareRows(toSnaps, toClassSnaps)
+  // A share needs a competitive frame. A project-frame row tracks the
+  // project's competitors; a frozen row tracks its Targets' competitors, and
+  // `input.competitors` is every row's union, so a class whose rows track
+  // none has no frame even when the other class's rows do. With no rows at
+  // all, the share reports no observations instead.
+  const competitiveFrame = (rows: readonly Attributed[]): boolean => input.competitors.length > 0
+    && (rows.length === 0 || rows.some((row) => row.competitorDomains === undefined || row.competitorDomains.length > 0))
+
+  // The frame, not the class, says whether capture completeness is recorded.
+  const competitorHosts = competitorHostsOf(input.competitors)
+  const citedShareCounts = (counts: PeriodCounts, rows: readonly Attributed[]) =>
+    ({ ...countCitations(rows, competitorHosts), citationEvidence: counts.citationEvidence })
+  const fromCitedShare = citedShareCounts(fromCounts, fromShareRows)
+  const toCitedShare = citedShareCounts(toCounts, toShareRows)
 
   const metrics: VisibilityCompareMetric[] = [
     metric(
@@ -488,30 +523,30 @@ export function computeVisibilityCompare(input: ComputeVisibilityCompareInput): 
       'Named share of voice',
       classificationAvailable ? 'non-brand' : 'pooled',
       true,
-      input.competitors.length > 0
+      competitiveFrame(fromShareRows)
         ? period(fromShare.proj, fromShare.proj + fromShare.comp)
         : unavailableCompetitivePeriod(fromShare.proj),
-      input.competitors.length > 0
+      competitiveFrame(toShareRows)
         ? period(toShare.proj, toShare.proj + toShare.comp)
         : unavailableCompetitivePeriod(toShare.proj),
       continuityBlock,
     ),
-    // Share of voice is undefined without a competitive frame: with zero
-    // configured competitors the denominator degenerates to the project's own
-    // count and the metric would fabricate a 100%. buildMentionShare already
-    // refuses that on the mention side ("reporting 100% would mislead");
-    // degrade the cited side identically to a 0/0 period -> insufficient-data.
+    // Share of voice is undefined without a competitive frame
+    // (`competitiveFrame`): with no competitor tracked for the answers it
+    // reads, the denominator degenerates to the project's own count and the
+    // metric would fabricate a 100%. Both share metrics report
+    // no-competitive-frame instead -> insufficient-data.
     metric(
       'cited-share-of-voice',
       'Cited share of voice',
-      'all',
+      classificationAvailable ? 'non-brand' : 'pooled',
       true,
-      citationPeriod(fromCounts, input.competitors.length > 0
-        ? period(fromCounts.projectCited, fromCounts.projectCited + fromCounts.competitorCited)
-        : unavailableCompetitivePeriod(fromCounts.projectCited)),
-      citationPeriod(toCounts, input.competitors.length > 0
-        ? period(toCounts.projectCited, toCounts.projectCited + toCounts.competitorCited)
-        : unavailableCompetitivePeriod(toCounts.projectCited)),
+      citationPeriod(fromCitedShare, competitiveFrame(fromShareRows)
+        ? period(fromCitedShare.cited, fromCitedShare.cited + fromCitedShare.competitorCited)
+        : unavailableCompetitivePeriod(fromCitedShare.cited)),
+      citationPeriod(toCitedShare, competitiveFrame(toShareRows)
+        ? period(toCitedShare.cited, toCitedShare.cited + toCitedShare.competitorCited)
+        : unavailableCompetitivePeriod(toCitedShare.cited)),
       continuityBlock,
     ),
     metric(

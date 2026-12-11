@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.150.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Cited share of voice counts non-brand queries',
+      text: 'Monthly comparisons now leave out queries that name you when they count cited share of voice, as mention share already did, so a share you quoted earlier may read lower.',
+      ...(!whatsNewOnly ? { command: 'canonry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>' } : {}),
+    }],
+  },
+  {
     version: '7.149.0',
     highlights: () => [{
       title: 'Faster dashboard loading',

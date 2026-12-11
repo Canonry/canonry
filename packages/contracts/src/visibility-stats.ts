@@ -394,8 +394,11 @@ export const visibilityCompareMetricSchema = z.object({
   /** Human label ("Named share of voice", "Cited rate", …). */
   label: z.string(),
   /**
-   * Query class behind this metric. `all` is an intentional all-query rate;
-   * `pooled` means no usable project identity existed for the requested split.
+   * Query class behind this metric. Both share-of-voice metrics read
+   * `non-brand`. `all` marks `mention-rate` and `cited-rate`, which pool
+   * branded and non-brand queries on purpose, kept for compatibility; the
+   * class rates carry the split. `pooled` means no usable project identity
+   * existed for the requested split.
    */
   queryClass: z.enum(['all', 'branded', 'non-brand', 'pooled']),
   /**

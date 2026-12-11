@@ -173,6 +173,21 @@ it('offers live Google reports to administrators and keeps the CLI example on se
   expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('canonry google report')
 })
 
+it('tells every reader that cited share of voice counts non-brand queries, with the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.150.0', '8.0.0-rc.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.150.0')
+    expect(reader?.highlights).toEqual([{
+      title: 'Cited share of voice counts non-brand queries',
+      text: 'Monthly comparisons now leave out queries that name you when they count cited share of voice, as mention share already did, so a share you quoted earlier may read lower.',
+    }])
+  }
+  expect(availableReleaseNotes('7.150.0-rc.1', operator).some(note => note.version === '7.150.0')).toBe(false)
+  expect(availableReleaseNotes('7.150.0', operator)[0]?.highlights[0]?.command)
+    .toBe('canonry visibility-compare <project> --from <YYYY-MM> --to <YYYY-MM>')
+})
+
 it('tells every reader about the source mix and shows the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
   for (const build of ['7.146.0', '7.147.9']) {

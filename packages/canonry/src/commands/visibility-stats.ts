@@ -9,6 +9,7 @@ import {
   isVisibilityCompareClassMetric,
   type VisibilityCompareSelection,
   type VisibilityCompareMetric,
+  type VisibilityCompareMetricKey,
   type VisibilityCompareMetricPeriod,
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
@@ -117,10 +118,31 @@ function verdictCell(m: VisibilityCompareMetric): string {
 }
 
 function metricQueryClassLabel(metric: VisibilityCompareMetric): string {
-  if (metric.queryClass === 'branded') return 'branded queries'
-  if (metric.queryClass === 'non-brand') return 'non-brand queries'
-  if (metric.queryClass === 'pooled') return 'pooled queries; classification unavailable'
-  return 'all queries'
+  switch (metric.queryClass) {
+    case 'branded':
+      return 'branded queries'
+    case 'non-brand':
+      return 'non-brand queries'
+    case 'pooled':
+      return 'pooled queries; classification unavailable'
+    case 'all':
+      return 'branded and non-brand pooled'
+  }
+}
+
+/**
+ * Table order: share of voice, then the class rates (non-brand first), then
+ * the two compatibility rates that pool both classes. JSON keeps the API's order.
+ */
+const COMPARE_ROW_ORDER: Record<VisibilityCompareMetricKey, number> = {
+  'mention-share-of-voice': 0,
+  'cited-share-of-voice': 1,
+  'mention-rate-non-brand': 2,
+  'cited-rate-non-brand': 3,
+  'mention-rate-branded': 4,
+  'cited-rate-branded': 5,
+  'mention-rate': 6,
+  'cited-rate': 7,
 }
 
 /** The selection a scoped table is over, so it is never read as the whole project. */
@@ -166,7 +188,8 @@ function printVisibilityCompare(data: VisibilityCompareDto): void {
   }
 
   // Column widths.
-  const rows = data.metrics.map((m) => ({
+  const metrics = [...data.metrics].sort((a, b) => COMPARE_ROW_ORDER[a.key] - COMPARE_ROW_ORDER[b.key])
+  const rows = metrics.map((m) => ({
     label: `${m.label} · ${metricQueryClassLabel(m)}${data.classComparison && isVisibilityCompareClassMetric(m.key) ? ' · class basket' : ''}${m.driftRobust ? ' *' : ''}`,
     to: periodCell(m.to),
     from: periodCell(m.from),
@@ -189,6 +212,12 @@ function printVisibilityCompare(data: VisibilityCompareDto): void {
   }
   console.log('')
   console.log('  * share of voice is less exposed to broad model-wide naming propensity; model continuity is still required.')
+  if (metrics.some((m) => m.queryClass === 'all')) {
+    const split = metrics.some((m) => isVisibilityCompareClassMetric(m.key) && m.from.availability !== 'classification-unavailable')
+    console.log(split
+      ? '  Rows marked "branded and non-brand pooled" mix both query classes, kept for compatibility; quote the non-brand or branded row instead.'
+      : '  Rows marked "branded and non-brand pooled" mix both query classes; this comparison could not split them by class.')
+  }
   for (const provider of data.continuity.providers) {
     if (provider.status !== 'included') {
       console.log(`  Excluded for model continuity: ${provider.provider} (${provider.fromModels.join('/') || '?'} -> ${provider.toModels.join('/') || '?'}; ${provider.status.replace('-', ' ')})`)

@@ -453,6 +453,64 @@ describe('monthly class metric presentation', () => {
   })
 })
 
+describe('monthly comparison row order', () => {
+  // The API's order: share of voice, the two pooled rates, then the class rates.
+  function allMetrics(classAvailability: 'available' | 'classification-unavailable'): VisibilityCompareDto {
+    const dto = compareData('non-brand')
+    const base = dto.metrics[0]!
+    const classPeriod = { ...base.from, availability: classAvailability }
+    type Metric = VisibilityCompareDto['metrics'][number]
+    const row = (key: Metric['key'], label: string, queryClass: Metric['queryClass'], driftRobust = false): Metric => {
+      const classRate = key.startsWith('mention-rate-') || key.startsWith('cited-rate-')
+      return { ...base, key, label, queryClass, driftRobust, ...(classRate ? { from: classPeriod, to: classPeriod } : {}) }
+    }
+    dto.metrics = [
+      row('mention-share-of-voice', 'Named share of voice', 'non-brand', true),
+      { ...row('cited-share-of-voice', 'Cited share of voice', 'non-brand', true), from: { ...base.from, point: 0.2, ciLow: 0.0362, ciHigh: 0.6245, numerator: 1, denominator: 5 } },
+      row('mention-rate', 'Named rate', 'all'),
+      row('cited-rate', 'Cited rate', 'all'),
+      row('mention-rate-branded', 'Mention rate', 'branded'),
+      row('cited-rate-branded', 'Cited rate', 'branded'),
+      row('mention-rate-non-brand', 'Mention rate', 'non-brand'),
+      row('cited-rate-non-brand', 'Cited rate', 'non-brand'),
+    ]
+    return dto
+  }
+  const metricLabels = (lines: string[]) => lines.filter(line => line.startsWith('  ') && line.includes(' · ')).map(line => line.trim().split('  ')[0])
+
+  it('leads with share of voice, then the class rates, and labels the two pooled rates last', async () => {
+    const dto = allMetrics('available')
+    mockGetVisibilityCompare.mockResolvedValue(dto)
+    const human = captureOutput(() => showVisibilityCompare('acme', { from: '2026-05', to: '2026-06' }))
+    await human.run
+    expect(metricLabels(human.lines())).toEqual([
+      'Named share of voice · non-brand queries *',
+      'Cited share of voice · non-brand queries *',
+      'Mention rate · non-brand queries',
+      'Cited rate · non-brand queries',
+      'Mention rate · branded queries',
+      'Cited rate · branded queries',
+      'Named rate · branded and non-brand pooled',
+      'Cited rate · branded and non-brand pooled',
+    ])
+    // June's cell first, then May's: 1 of 5 reads 20.0% with its interval.
+    expect(human.lines().find(line => line.includes('Cited share of voice'))).toMatch(/\*\s+50\.0% \[20\.0%, 80\.0%\]\s+20\.0% \[3\.6%, 62\.5%\]\s+within noise$/)
+    expect(human.lines()).toContain('  Rows marked "branded and non-brand pooled" mix both query classes, kept for compatibility; quote the non-brand or branded row instead.')
+    // JSON keeps the API's order.
+    const machine = captureOutput(() => showVisibilityCompare('acme', { from: '2026-05', to: '2026-06', format: 'json' }))
+    await machine.run
+    expect(JSON.parse(machine.text())).toEqual(dto)
+  })
+
+  it('does not point at class rows the comparison could not fill', async () => {
+    mockGetVisibilityCompare.mockResolvedValue(allMetrics('classification-unavailable'))
+    const human = captureOutput(() => showVisibilityCompare('acme', { from: '2026-05', to: '2026-06' }))
+    await human.run
+    expect(human.lines()).toContain('  Rows marked "branded and non-brand pooled" mix both query classes; this comparison could not split them by class.')
+    expect(human.text()).not.toContain('quote the non-brand or branded row instead')
+  })
+})
+
 describe('monthly comparison selection', () => {
   it('prints the selection a scoped table covers', async () => {
     const dto = compareData('non-brand')
