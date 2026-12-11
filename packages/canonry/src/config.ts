@@ -1,3 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
+import { conflict, wordpressConnectionDtoSchema } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
@@ -652,14 +655,62 @@ function normalizeGoogleMarketingConfig(config: CanonryConfig): void {
   }
 }
 
-function normalizeWordpressConfig(config: CanonryConfig): void {
-  if (!config.wordpress) return
-  config.wordpress.connections = (config.wordpress.connections ?? []).map((connection) => ({
+const savedWordpress = z.object({
+  wordpress: z.object({
+    connections: z.array(wordpressConnectionDtoSchema.extend({
+      appPassword: z.string(),
+      defaultEnv: wordpressConnectionDtoSchema.shape.defaultEnv.optional(),
+    })).optional(),
+  }).optional(),
+})
+
+/** Apply one synchronous edit to the latest settings. Publish to the server only after rename. */
+export function editWordpressConnection<T>(
+  runtime: CanonryConfig,
+  configPath: string | undefined,
+  projectName: string,
+  edit: (config: CanonryConfig) => T,
+): T {
+  if (!configPath) return edit(runtime)
+  const disk = loadConfigRaw(configPath)
+  const connections = disk?.wordpress?.connections ?? []
+  if (!disk || !savedWordpress.safeParse(disk).success ||
+      new Set(connections.map(c => c.projectName)).size !== connections.length) {
+    throw conflict('Cannot read WordPress settings. Check the server configuration before retrying.', {
+      reason: 'wordpress-config-invalid',
+    })
+  }
+  const current = (config: CanonryConfig) => {
+    const entry = config.wordpress?.connections?.find(c => c.projectName === projectName)
+    return entry && normalizeWordpressEntry(entry)
+  }
+  if (!isDeepStrictEqual(current(disk), current(runtime))) {
+    throw conflict('The WordPress connection changed. Reload the settings before retrying.', {
+      reason: 'wordpress-connection-changed',
+    })
+  }
+  const result = edit(disk)
+  if (result) {
+    writeConfigAtomically(configPath, stringify(disk))
+    normalizeWordpressConfig(disk)
+    if (disk.wordpress) runtime.wordpress = disk.wordpress
+    else delete runtime.wordpress
+  }
+  return result
+}
+
+function normalizeWordpressEntry(connection: WordpressConnectionConfigEntry): WordpressConnectionConfigEntry {
+  return {
     ...connection,
     url: connection.url.replace(/\/$/, ''),
     stagingUrl: connection.stagingUrl?.replace(/\/$/, ''),
     defaultEnv: connection.defaultEnv ?? 'live',
-  }))
+  }
+}
+
+function normalizeWordpressConfig(config: CanonryConfig): void {
+  if (!config.wordpress) return
+  config.wordpress.connections = (config.wordpress.connections ?? []).map(normalizeWordpressEntry)
 }
 
 function normalizeCloudflareTrafficConfig(config: CanonryConfig): void {
@@ -1130,6 +1181,13 @@ export function saveConfigPatch(
   // so keep exactly what is on disk, including its absence.
   if (base.sentiment === undefined) delete merged.sentiment
   else merged.sentiment = base.sentiment
+
+  // Only editWordpressConnection owns the project list. Other writes can carry
+  // a startup snapshot from before a sibling connected or disconnected.
+  if (baseRead) {
+    if (base.wordpress) merged.wordpress = base.wordpress
+    else delete merged.wordpress
+  }
 
   // Deep-merge providers: for each provider, preserve keys that exist on disk
   // but are absent or null in the patch (e.g. vertexProject, vertexRegion,

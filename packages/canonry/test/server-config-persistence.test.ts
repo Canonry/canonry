@@ -69,7 +69,7 @@ describe('createServer config persistence', () => {
    * config is built in memory unless it is handed a `configPath` or read back
    * from a file with `loadConfig` (`loadFrom`).
    */
-  async function startDashboard(source: { configPath?: string, loadFrom?: string } = {}) {
+  async function startDashboard(source: { configPath?: string, loadFrom?: string, wordpress?: CanonryConfig['wordpress'] } = {}) {
     const database = path.join(root, 'scratch.db')
     db = createClient(database)
     migrate(db)
@@ -87,6 +87,7 @@ describe('createServer config persistence', () => {
       database,
       apiKey,
       dashboard: { showResourceLinks: true },
+      wordpress: source.wordpress,
     }
     if (source.loadFrom) {
       fs.mkdirSync(path.dirname(source.loadFrom), { recursive: true })
@@ -121,6 +122,37 @@ describe('createServer config persistence', () => {
     })
     expect(google.statusCode).toBe(200)
   }
+
+  it('disconnects only the reviewed WordPress connection and keeps memory intact on a failed save', async () => {
+    const file = path.join(root, 'wordpress', 'config.yaml')
+    const first = {
+      projectName: 'one', url: 'https://one.example', username: 'editor', appPassword: 'synthetic',
+      defaultEnv: 'live' as const, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+    }
+    const { authorization } = await startDashboard({ loadFrom: file, wordpress: { connections: [first] } })
+    const headers = { authorization }
+    const url = '/api/v1/projects/one'
+    const created = await app!.inject({ method: 'PUT', url, headers, payload: {
+      displayName: 'One', canonicalDomain: 'one.example', country: 'US', language: 'en',
+    } })
+    expect(created.statusCode).toBe(201)
+    const disconnect = () => app!.inject({ method: 'DELETE', url: url + '/wordpress/disconnect', headers })
+    const original = parse(fs.readFileSync(file, 'utf8')) as CanonryConfig
+    const second = { ...first, projectName: 'two', url: 'https://two.example/' }
+    for (const [content, reason] of [
+      ['wordpress: [', 'wordpress-config-invalid'],
+      [stringify({ ...original, wordpress: { connections: [{ ...first, username: 'replacement' }] } }), 'wordpress-connection-changed'],
+    ] as const) {
+      fs.writeFileSync(file, content)
+      expect((await disconnect()).json().error).toMatchObject({ code: 'CONFLICT', details: { reason } })
+      expect(fs.readFileSync(file, 'utf8')).toBe(content)
+    }
+    fs.writeFileSync(file, stringify({ ...original, apiUrl: 'https://updated.example', wordpress: { connections: [first, second] } }))
+    expect((await disconnect()).statusCode).toBe(204)
+    expect(parse(fs.readFileSync(file, 'utf8'))).toMatchObject({
+      apiUrl: 'https://updated.example', wordpress: { connections: [second] },
+    })
+  })
 
   it.each(['disconnect', 'project delete', 'startup'] as const)(
     'removes Webflow credentials durably during %s and preserves the other project',
