@@ -1461,20 +1461,24 @@ export async function createServer(opts: {
     const previousGoogleAdsConnections = opts.config.googleAds?.connections;
     const previousGtmConnections = opts.config.gtm?.connections;
     const previousWebflow = opts.config.webflow;
+    const previousIndexNow = opts.config.indexnow;
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
       opts.config.webflow = previousWebflow;
+      opts.config.indexnow = previousIndexNow;
     };
     const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
     const removedGtm = removeGtmConnection(opts.config, projectId);
     const removedWebflow = removeWebflowProjectConnections(opts.config, id => id === projectId);
-    if (!removedGoogleAds && !removedGtm && !removedWebflow) return undefined;
+    const removedIndexNow = removeIndexNowKey(opts.config, projectId);
+    if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return undefined;
 
     const persistCredentials = () => persistConfigPatch({
       ...(removedGoogleAds ? { googleAds: opts.config.googleAds } : {}),
       ...(removedGtm ? { gtm: opts.config.gtm } : {}),
       ...(removedWebflow ? { webflow: opts.config.webflow } : {}),
+      ...(removedIndexNow ? { indexnow: opts.config.indexnow } : {}),
     });
     try {
       persistCredentials();
@@ -1491,6 +1495,7 @@ export async function createServer(opts: {
         removeGoogleAdsConnection(opts.config, projectId);
         removeGtmConnection(opts.config, projectId);
         removeWebflowProjectConnections(opts.config, id => id === projectId);
+        removeIndexNowKey(opts.config, projectId);
         throw error;
       }
     };
@@ -4042,11 +4047,10 @@ export async function createServer(opts: {
       scheduler.removeAllForProject(projectId);
       const removedGoogleAds = removeGoogleAdsConnection(opts.config, projectId);
       const removedGtm = removeGtmConnection(opts.config, projectId);
-      const removedIndexNow = removeIndexNowKey(opts.config, projectId);
-      if (removedGoogleAds || removedGtm || removedIndexNow) {
+      if (removedGoogleAds || removedGtm) {
         persistConfigPatch({
-          ...(removedGoogleAds || removedGtm ? { googleAds: opts.config.googleAds, gtm: opts.config.gtm } : {}),
-          ...(removedIndexNow ? { indexnow: opts.config.indexnow } : {}),
+          googleAds: opts.config.googleAds,
+          gtm: opts.config.gtm,
         });
       }
     },

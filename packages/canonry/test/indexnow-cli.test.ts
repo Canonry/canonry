@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
+import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
 import { indexNowKeyPreview } from '@canonry/canonry-contracts'
@@ -57,6 +58,7 @@ let indexNowAnswers: Array<() => Response>
 let tmpDir: string
 let configPath: string
 let client: ApiClient
+let db: ReturnType<typeof createClient>
 let projectId: string
 let close: () => Promise<void>
 
@@ -96,7 +98,7 @@ beforeEach(async () => {
   vi.stubEnv('CANONRY_CONFIG_DIR', tmpDir)
   const dbPath = path.join(tmpDir, 'data.db')
   configPath = path.join(tmpDir, 'config.yaml')
-  const db = createClient(dbPath)
+  db = createClient(dbPath)
   migrate(db)
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({
@@ -182,6 +184,18 @@ describe('canonry indexnow set-key and status', () => {
 
     await invokeCli(['indexnow', 'set-key', 'local', KEY])
     expect(savedKeys()).toHaveLength(1)
+    const failed = () => expect(client.deleteProject('local')).rejects.toMatchObject({ code: 'INTERNAL_ERROR' })
+    const stillConfigured = async () => {
+      expect((await client.indexNowStatus('local')).configured).toBe(true)
+      expect(savedKeys()).toMatchObject([{ projectId, key: KEY }])
+    }
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('config write failed') })
+    await failed()
+    await stillConfigured()
+    db.run(sql.raw("CREATE TRIGGER refuse_delete BEFORE DELETE ON projects BEGIN SELECT RAISE(ABORT, 'db failure'); END"))
+    await failed()
+    await stillConfigured()
+    db.run(sql.raw('DROP TRIGGER refuse_delete'))
     await client.deleteProject('local')
     expect(savedKeys()).toEqual([])
   })
