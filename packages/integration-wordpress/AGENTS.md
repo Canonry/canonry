@@ -9,6 +9,7 @@ WordPress integration — REST API client for managing WordPress sites, generati
 | File | Role |
 |------|------|
 | `src/wordpress-client.ts` | WordPress REST API client — site management, content sync, schema generation |
+| `src/wordpress-posts.ts` | Native post reads, referenced draft creation, and checked updates |
 | `src/schema-templates.ts` | Schema.org JSON-LD templates for structured data generation |
 | `src/types.ts` | Type definitions and `WordpressApiError` custom error class |
 | `src/index.ts` | Re-exports public API |
@@ -20,6 +21,11 @@ WordPress integration — REST API client for managing WordPress sites, generati
 - **Egress**: every request (REST calls, the home page, rendered page `link`s, `llms.txt`) goes through `connection.fetchImpl` (`WordpressClientConnection`), falling back to global `fetch`. `api-routes` passes `createGuardedFetch` on every call so each address and redirect hop is checked. Never call `fetch` directly here, and never persist `fetchImpl`: the store takes the plain `WordpressConnectionRecord`. A host whose fetch throws errors of its own also passes `itemErrorCode`, the code it gives those errors on a whole request; a failed schema deploy page is coded with it (default `batchItemErrorCode`), so the guard refusing the stored URL is `VALIDATION_ERROR` on a page as on the request.
 - **Error handling**: Uses `WordpressApiError` for API-specific errors. Native tests capture one diagnostic from one request and preserve status/code/credential redaction.
 - **Native coverage**: Assert complete page/SEO DTOs, exact audit arithmetic and thresholds, independent raw-content hashes, decoded hostile JSON-LD values, and every plugin identity across pagination.
+
+Post reads can back off and retry. Submit each post write once and verify
+it with a separate authenticated read. A write without a trustworthy outcome
+returns `UNKNOWN_OUTCOME` so the caller can recover by reference or post ID.
+A reference is an exact match. Slugs only detect conflicts.
 
 ## Common Mistakes
 

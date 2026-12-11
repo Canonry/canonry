@@ -563,12 +563,24 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   }
   const stateSecret = opts.googleStateSecret
 
-  await gbpLocalPostsRoutes(app, { token: async domain => {
-    const store = opts.googleConnectionStore
-    const auth = opts.getGoogleAuthConfig?.()
-    if (!store || !auth?.clientId || !auth.clientSecret) throw validationError('Google connection is not configured.')
-    return (await getValidToken(store, domain, 'gbp', auth.clientId, auth.clientSecret)).accessToken
-  } })
+  await gbpLocalPostsRoutes(app, {
+    token: async domain => {
+      const store = opts.googleConnectionStore
+      const auth = opts.getGoogleAuthConfig?.()
+      if (!store || !auth?.clientId || !auth.clientSecret) throw validationError('Google connection is not configured.')
+      return (await getValidToken(store, domain, 'gbp', auth.clientId, auth.clientSecret)).accessToken
+    },
+    captureReviewGrant: domain => {
+      const store = requireConnectionStore()
+      const before = { ...store.getConnection(domain, 'gbp') }
+      return token => {
+        const current = store.getConnection(domain, 'gbp')
+        return !!current?.refreshToken && current.accessToken === token && current.refreshToken === before.refreshToken &&
+          current.grantId === before.grantId && current.createdAt === before.createdAt &&
+          current.createdByProjectId === before.createdByProjectId && current.gbpAccountName === before.gbpAccountName
+      }
+    },
+  })
 
   function getAuthConfig() {
     return opts.getGoogleAuthConfig?.() ?? {}

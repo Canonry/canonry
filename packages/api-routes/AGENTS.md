@@ -724,6 +724,8 @@ The dimensioned search-data table is valid for RANKING and invalid for TOTALS. R
 
 ### Google Business Profile
 
+`src/gbp-local-posts.ts` also owns `POST /gbp/reviews/reply`. It requires `gbp.reviews.write` and a selected account/location. Match the live unanswered review before claiming both the project attempt UUID and the physical review. Never retry an uncertain PUT. Exact replay returns the saved acknowledgement without calling Google. Read `GET /gbp/reviews/attempt` with `gbp.read`, the attempt UUID, review resource and exact UTF-8 reply SHA-256 to recover a saved receipt. A missing receipt does not authorize another PUT. Google offers an upsert, so another writer outside this instance can still answer between the read and write.
+
 `src/google.ts` (GBP):
 
 - OAuth connect/callback (shares the Google OAuth client; `gbp` connectionType).

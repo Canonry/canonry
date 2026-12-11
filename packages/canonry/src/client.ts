@@ -26,7 +26,8 @@ import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrafficAgentJourneys, getApiV1ProjectsByNameTrafficAgentJourneysByJourneyId, getApiV1ProjectsByNameJourneys, getApiV1ProjectsByNameJourneysByVisitorKey, getApiV1ProjectsByNameJourneysSummary } from '@canonry/canonry-api-client'
 
-import { getApiV1ProjectsByNameGbpLocalPostAttempt } from '@canonry/canonry-api-client'
+import { gbpReviewReplyAttemptSchema, type GbpReviewReplyAttempt, type GbpReviewReplyLookup, gbpReviewReplyReceiptSchema, type GbpReviewReplyRequest, type GbpReviewReplyReceipt } from '@canonry/canonry-contracts'
+import { getApiV1ProjectsByNameGbpLocalPostAttempt, getApiV1ProjectsByNameGbpReviewsAttempt, postApiV1ProjectsByNameGbpReviewsReply } from '@canonry/canonry-api-client'
 import type { GbpLocalPostList, GbpLocalPostDto, GbpLocalPostCreate, GbpLocalPostAttempt, GbpLiveReviews } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameGbpLocalPosts, getApiV1ProjectsByNameGbpLocalPost, getApiV1ProjectsByNameGbpReviewsLive, postApiV1ProjectsByNameGbpLocalPosts } from '@canonry/canonry-api-client'
 import type { TrafficSamplesQuery, TrafficSamplesResponse, TrafficUnrecognizedAgentsQuery, TrafficUnrecognizedAgentsResponse } from '@canonry/canonry-contracts'
@@ -197,8 +198,10 @@ import type {
   LocationContext,
   WordpressAuditDto,
   WordpressBulkMetaResultDto,
+  WordpressCreatePostInput,
   WordpressDiffDto,
   WordpressEnv,
+  WordpressListPostsInput,
   WordpressLlmsTxtDto,
   WordpressManualAssistDto,
   WordpressMediaDto,
@@ -208,6 +211,9 @@ import type {
   WordpressPageListDto,
   WordpressPageSchemaDto,
   WordpressStagingStatusDto,
+  WordpressPostCreateDto,
+  WordpressPostDetailDto,
+  WordpressPostListDto,
   WordpressSchemaDeployResultDto,
   WordpressSchemaStatusResultDto,
   WebflowConnectRequest,
@@ -252,6 +258,7 @@ import type {
   WebflowUploadAssetRequest,
   WebflowUploadedAsset,
   WordpressStatusDto,
+  WordpressUpdatePostInput,
   GaConnectResponse,
   GA4PropertiesDto,
   GaStatusResponse,
@@ -787,6 +794,10 @@ import {
   getApiV1ProjectsByNameWordpressStatus,
   getApiV1ProjectsByNameWordpressPages,
   getApiV1ProjectsByNameWordpressPage,
+  getApiV1ProjectsByNameWordpressPosts,
+  getApiV1ProjectsByNameWordpressPostsById,
+  postApiV1ProjectsByNameWordpressPosts,
+  patchApiV1ProjectsByNameWordpressPostsById,
   postApiV1ProjectsByNameWordpressMedia,
   postApiV1ProjectsByNameWordpressPages,
   putApiV1ProjectsByNameWordpressPage,
@@ -3609,6 +3620,49 @@ export class ApiClient {
   async readGbpReviewsLive(project: string, query: {accountName:string;locationName:string}): Promise<GbpLiveReviews> {
     return this.invoke<GbpLiveReviews>(() => getApiV1ProjectsByNameGbpReviewsLive({client:this.heyClient,path:{name:project},query}))
   }
+  async getGbpReviewReplyAttempt(project: string, query: GbpReviewReplyLookup): Promise<GbpReviewReplyAttempt> {
+    const result = await this.invoke<unknown>(() =>
+      getApiV1ProjectsByNameGbpReviewsAttempt({ client: this.heyClient, path: { name: project }, query, redirect: 'error' }),
+    )
+    const receipt = gbpReviewReplyAttemptSchema.safeParse(result)
+    if (!receipt.success || receipt.data.attemptId !== query.attemptId ||
+        receipt.data.reviewName !== query.reviewName || receipt.data.commentDigest !== query.commentDigest) {
+      throw new CliError({
+        code: 'UNKNOWN_OUTCOME',
+        message: 'The saved attempt does not match the requested reply. Check Google and do not resend.',
+        details: { reason: 'gbp-reply-uncertain' },
+        exitCode: EXIT_SYSTEM_ERROR,
+      })
+    }
+    return receipt.data
+  }
+  async replyToGbpReview(project: string, body: GbpReviewReplyRequest): Promise<GbpReviewReplyReceipt> {
+    const uncertain = () => new CliError({
+      code: 'UNKNOWN_OUTCOME',
+      message: 'The reply could not be confirmed. Check the live review before taking further action. Do not resend.',
+      details: { reason: 'gbp-reply-uncertain' },
+      exitCode: EXIT_SYSTEM_ERROR,
+    })
+    let result: unknown
+    try {
+      result = await this.invoke<unknown>(() =>
+        postApiV1ProjectsByNameGbpReviewsReply({ client: this.heyClient, path: { name: project }, body, redirect: 'error' }),
+      )
+    } catch (error) {
+      // A server error can follow Google's acceptance if the receipt write failed.
+      if (error instanceof CliError) {
+        const reason = error.details?.reason
+        const refused = error.code === 'PROVIDER_ERROR' &&
+          (reason === 'gbp-reply-preflight' || reason === 'gbp-reply-rejected')
+        if (refused || (error.exitCode === EXIT_USER_ERROR && error.code !== 'API_ERROR')) throw error
+      }
+      throw uncertain()
+    }
+    const receipt = gbpReviewReplyReceiptSchema.safeParse(result)
+    if (!receipt.success || receipt.data.attemptId !== body.attemptId ||
+        receipt.data.reviewName !== body.reviewName || receipt.data.comment !== body.comment) throw uncertain()
+    return receipt.data
+  }
   async listGbpAccounts(project: string): Promise<GbpAccountListResponse> {
     return this.invoke<GbpAccountListResponse>(() =>
       getApiV1ProjectsByNameGbpAccounts({
@@ -5672,6 +5726,56 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project },
         query: { slug, env },
+      }),
+    )
+  }
+
+  async wordpressListPosts(
+    project: string,
+    query: WordpressListPostsInput & { env?: WordpressEnv } = {},
+  ): Promise<WordpressPostListDto> {
+    return this.invoke<WordpressPostListDto>(() =>
+      getApiV1ProjectsByNameWordpressPosts({
+        client: this.heyClient,
+        path: { name: project },
+        query,
+      }),
+    )
+  }
+
+  async wordpressGetPost(project: string, id: number, env?: WordpressEnv): Promise<WordpressPostDetailDto> {
+    return this.invoke<WordpressPostDetailDto>(() =>
+      getApiV1ProjectsByNameWordpressPostsById({
+        client: this.heyClient,
+        path: { name: project, id },
+        query: { env },
+      }),
+    )
+  }
+
+  async wordpressCreatePost(
+    project: string,
+    body: WordpressCreatePostInput & { env?: WordpressEnv },
+  ): Promise<WordpressPostCreateDto> {
+    return this.invoke<WordpressPostCreateDto>(() =>
+      postApiV1ProjectsByNameWordpressPosts({
+        client: this.heyClient,
+        path: { name: project },
+        body,
+      }),
+    )
+  }
+
+  async wordpressUpdatePost(
+    project: string,
+    id: number,
+    body: WordpressUpdatePostInput & { env?: WordpressEnv },
+  ): Promise<WordpressPostDetailDto> {
+    return this.invoke<WordpressPostDetailDto>(() =>
+      patchApiV1ProjectsByNameWordpressPostsById({
+        client: this.heyClient,
+        path: { name: project, id },
+        body,
       }),
     )
   }

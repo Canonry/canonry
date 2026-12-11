@@ -915,6 +915,7 @@ Date windows and headers:
   - `gbp lodging` (latest Lodging API snapshot per hotel location — readable-group count + sync time; 0 groups is a Hotel details verify signal, not proof amenities are absent)
   - `gbp places` (latest Places-API rendered-listing snapshot per location with the server-derived `amenities` list — the GBP-vs-public-listing cross-reference, #648)
   - `gbp summary` (composite scorecard over the project's SELECTED locations: performance totals + recent-vs-prior 7d deltas computed over complete days only with a `data through <date> · Nd pending` freshness line, keyword coverage, place-action CTA presence, Lodging API readable-group counts — human-readable metric labels via `formatGbpMetricLabel`, no raw `BUSINESS_*` keys; `--format json` also carries the daily `timeseries` + `freshness` the dashboard charts consume (#658). All numbers come from `GET /gbp/summary`, the command only renders)
+  - `gbp reviews live` reads complete bounded review and owner reply evidence for one selected account and location. `gbp reviews reply` sends one approved request through the generated SDK with `gbp.reviews.write`. Preserve the exact live review revision, rating, text and attempt UUID. Verify the receipt against the request and never automatically resend an uncertain reply. MCP and Aero can inspect replies and saved attempts only. `gbp reviews attempt` binds the UUID, full review name and digest of the exact reply to a stored GET.
   - `gbp reviews` (stored reviews newest first plus each location's v4 access and latest rating; `--negative` keeps reviews at or below the project's threshold, `--limit N` caps the list. All from `GET /gbp/reviews`)
 - Q&A is not here: Google retired the API.
 
@@ -1354,3 +1355,7 @@ Feedback delivery requires a valid positive collector receipt with a non-empty i
 Webflow draft writes accept a bounded local JSON document with `--structured-data-file`. The API and MCP receive JSON text. Keep `webflow schema-check` a live read.
 
 Webflow image upload reads a bounded regular local file in the CLI and sends base64 using the public API. MCP receives only bytes. Draft Image attachments use site-owned asset IDs and separate placement alt.
+
+## WordPress drafts
+
+`wordpress posts` and `post` read WordPress live through the saved project connection. `create-post` requires a reference or explicit opt-out. `update-post` forwards the reviewed `revision` as `expectedRevision`. Keep file reads in the CLI and send content to the API. After an unknown outcome read the site before another write.

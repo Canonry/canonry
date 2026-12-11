@@ -1,8 +1,9 @@
 import fs from 'node:fs'
-import type { WordpressEnv } from '@canonry/canonry-contracts'
+import { wordpressCreatePostInputSchema, wordpressUpdatePostInputSchema, wordpressListPostsInputSchema, wordpressPostSummaryDtoSchema, type WordpressEnv } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
-import { usageError } from '../cli-error.js'
+import { getBoolean, getString, getStringArray, multiStringOption, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
+import { CliError, isMachineFormat, parseCliInput, usageError } from '../cli-error.js'
+import { readStdinLine } from '../cli-input.js'
 import { describeError } from '@canonry/canonry-contracts'
 
 function resolveEnv(input: CliCommandInput, command: string, usage: string): WordpressEnv | undefined {
@@ -89,9 +90,59 @@ function resolveContent(
   })
 }
 
-// Both commands refuse to run without an Application Password, so their usage lines require it.
-const CONNECT_USAGE = 'canonry wordpress connect <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--default-env live|staging] [--format json]'
-const ONBOARD_USAGE = 'canonry wordpress onboard <project> --url <url> --user <user> --app-password <password> [--staging-url <url>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]'
+const PASSWORD_USAGE = '(--app-password-stdin | --app-password-env <VAR> | --app-password <password>)'
+const CONNECT_USAGE = `canonry wordpress connect <project> --url <url> --user <user> ${PASSWORD_USAGE} [--staging-url <url>] [--default-env live|staging] [--format json]`
+const ONBOARD_USAGE = `canonry wordpress onboard <project> --url <url> --user <user> ${PASSWORD_USAGE} [--staging-url <url>] [--profile <file>] [--skip-schema] [--skip-submit] [--live|--staging] [--format json]`
+const PASSWORD_DEPRECATION = '--app-password is deprecated and will be removed in the next minor release. Use --app-password-stdin or --app-password-env <VAR>.'
+
+const passwordOptions = {
+  'app-password-stdin': { type: 'boolean' },
+  'app-password-env': stringOption(),
+  'app-password': stringOption(),
+} as const
+
+function passwordRequired(project: string, message: string): CliError {
+  return new CliError({ code: 'WORDPRESS_APP_PASSWORD_REQUIRED', message, details: { project } })
+}
+
+async function resolvePassword(input: CliCommandInput, project: string): Promise<string> {
+  const legacy = getString(input.values, 'app-password')
+  const variable = getString(input.values, 'app-password-env')
+  const fromStdin = getBoolean(input.values, 'app-password-stdin')
+  const sources = Number(legacy !== undefined) + Number(variable !== undefined) + Number(fromStdin)
+  if (sources > 1) {
+    throw usageError('Error: choose only one WordPress Application Password source')
+  }
+  if (!legacy && !variable && !fromStdin) {
+    throw passwordRequired(project, 'WordPress Application Password is required. Use --app-password-stdin or --app-password-env <VAR>.')
+  }
+  if (fromStdin) {
+    if (process.stdin.isTTY) {
+      throw usageError('Error: pipe the WordPress Application Password to --app-password-stdin or use --app-password-env <VAR>')
+    }
+    const password = await readStdinLine('WordPress Application Password')
+    if (!password?.trim()) {
+      throw passwordRequired(project, 'WordPress Application Password is required on the first line of stdin.')
+    }
+    return password
+  }
+  if (variable !== undefined) {
+    const password = Object.hasOwn(process.env, variable) ? process.env[variable] : undefined
+    if (!password?.trim()) {
+      throw passwordRequired(project, 'WordPress Application Password is required in the environment variable named by --app-password-env.')
+    }
+    return password
+  }
+  if (!legacy?.trim()) {
+    throw passwordRequired(project, 'WordPress Application Password is required. Use --app-password-stdin or --app-password-env <VAR>.')
+  }
+  const notice = isMachineFormat(input.format)
+    ? JSON.stringify({ notice: { code: 'DEPRECATED_OPTION', message: PASSWORD_DEPRECATION } })
+    : `Warning: ${PASSWORD_DEPRECATION}`
+  process.stderr.write(`${notice}\n`)
+  return legacy
+}
+
 // One page by slug, or many from a file: the two forms take different arguments.
 const SET_META_USAGE = 'canonry wordpress set-meta <project> <slug> [--title <title>] [--description <text>] [--noindex|--index] [--live|--staging] [--format json]'
 const SET_META_FROM_USAGE = 'canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]'
@@ -101,14 +152,98 @@ const envOptions = {
   staging: { type: 'boolean', default: false },
 } as const
 
+const postFieldOptions = {
+  ...envOptions, title: stringOption(), slug: stringOption(), 'content-file': stringOption(),
+  excerpt: stringOption(), category: multiStringOption(), tag: multiStringOption(),
+  author: stringOption(), 'featured-media': stringOption(),
+}
+const postFieldsUsage = '[--content-file <path>] [--excerpt <text>] [--category <id> ...] [--tag <id> ...] [--author <id>] [--featured-media <id>] [--live|--staging] [--format json]'
+const createPostUsage = 'canonry wordpress create-post <project> (--reference <ref>|--no-reference) --title <title> --slug <slug> ' + postFieldsUsage
+const updatePostUsage = 'canonry wordpress update-post <project> <id> --expected-revision <digest> [--title <title>] [--slug <slug>] ' + postFieldsUsage
+const postsUsage = 'canonry wordpress posts <project> [--status draft|pending|future|publish] [--reference <ref>] [--cursor <cursor>] [--live|--staging] [--format json]'
+const postUsage = 'canonry wordpress post <project> <id> [--live|--staging] [--format json]'
+
+function postId(value: string | undefined): number {
+  return parseCliInput(wordpressPostSummaryDtoSchema.shape.id,
+    value && /^\d+$/u.test(value) ? Number(value) : undefined, 'WordPress ID')
+}
+
+function postFields(input: CliCommandInput, command: string, usage: string) {
+  const author = getString(input.values, 'author')
+  return {
+    title: getString(input.values, 'title'),
+    slug: getString(input.values, 'slug'),
+    content: resolveContent(input, command, usage),
+    excerpt: getString(input.values, 'excerpt'),
+    categories: getStringArray(input.values, 'category')?.map(postId),
+    tags: getStringArray(input.values, 'tag')?.map(postId),
+    author: author === undefined ? undefined : postId(author),
+    featuredMedia: resolveFeaturedMedia(input, command, usage),
+  }
+}
+
 export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
+  {
+    path: ['wordpress', 'posts'], usage: postsUsage,
+    options: { ...envOptions, status: stringOption(), reference: stringOption(), cursor: stringOption() },
+    run: async input => {
+      const { wordpressPosts } = await import('../commands/wordpress.js')
+      const project = requireProject(input, 'wordpress.posts', postsUsage)
+      const filters = parseCliInput(wordpressListPostsInputSchema, {
+        status: getString(input.values, 'status'), reference: getString(input.values, 'reference'),
+        cursor: getString(input.values, 'cursor'),
+      }, 'WordPress post filter')
+      await wordpressPosts(project, { ...filters, env: resolveEnv(input, 'wordpress.posts', postsUsage) }, input.format)
+    },
+  },
+  {
+    path: ['wordpress', 'post'], usage: postUsage, options: envOptions,
+    run: async input => {
+      const { wordpressPost } = await import('../commands/wordpress.js')
+      const project = requireProject(input, 'wordpress.post', postUsage)
+      await wordpressPost(project, postId(input.positionals[1]), resolveEnv(input, 'wordpress.post', postUsage), input.format)
+    },
+  },
+  {
+    path: ['wordpress', 'create-post'], usage: createPostUsage,
+    help: 'Creates a draft or adopts the post with this reference. With --no-reference, inspect WordPress before retrying an uncertain write.',
+    options: { ...postFieldOptions, reference: stringOption(), 'no-reference': { type: 'boolean' } },
+    run: async input => {
+      const { wordpressCreatePost } = await import('../commands/wordpress.js')
+      const command = 'wordpress.create-post'
+      const project = requireProject(input, command, createPostUsage)
+      const env = resolveEnv(input, command, createPostUsage)
+      const fields = parseCliInput(wordpressCreatePostInputSchema, {
+        ...postFields(input, command, createPostUsage),
+        reference: getString(input.values, 'reference'),
+        noReference: getBoolean(input.values, 'no-reference') || undefined,
+      }, 'WordPress draft')
+      await wordpressCreatePost(project, { ...fields, env }, input.format)
+    },
+  },
+  {
+    path: ['wordpress', 'update-post'], usage: updatePostUsage,
+    options: { ...postFieldOptions, 'expected-revision': stringOption() },
+    run: async input => {
+      const { wordpressUpdatePost } = await import('../commands/wordpress.js')
+      const command = 'wordpress.update-post'
+      const project = requireProject(input, command, updatePostUsage)
+      const env = resolveEnv(input, command, updatePostUsage)
+      const id = postId(input.positionals[1])
+      const fields = parseCliInput(wordpressUpdatePostInputSchema, {
+        ...postFields(input, command, updatePostUsage), expectedRevision: getString(input.values, 'expected-revision'),
+      }, 'WordPress draft update')
+      await wordpressUpdatePost(project, id, { ...fields, env }, input.format)
+    },
+  },
   {
     path: ['wordpress', 'connect'],
     usage: CONNECT_USAGE,
+    help: PASSWORD_DEPRECATION,
     options: {
       url: stringOption(),
       user: stringOption(),
-      'app-password': stringOption(),
+      ...passwordOptions,
       'staging-url': stringOption(),
       'default-env': stringOption(),
     },
@@ -136,7 +271,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await wordpressConnect(project, {
         url,
         user,
-        appPassword: getString(input.values, 'app-password'),
+        appPassword: await resolvePassword(input, project),
         stagingUrl: getString(input.values, 'staging-url'),
         defaultEnv: defaultEnvValue as WordpressEnv | undefined,
         format: input.format,
@@ -456,10 +591,11 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['wordpress', 'onboard'],
     usage: ONBOARD_USAGE,
+    help: PASSWORD_DEPRECATION,
     options: {
       url: stringOption(),
       user: stringOption(),
-      'app-password': stringOption(),
+      ...passwordOptions,
       'staging-url': stringOption(),
       profile: stringOption(),
       'skip-schema': { type: 'boolean', default: false },
@@ -483,7 +619,7 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
       await wordpressOnboard(project, {
         url,
         user,
-        appPassword: getString(input.values, 'app-password'),
+        appPassword: await resolvePassword(input, project),
         stagingUrl: getString(input.values, 'staging-url'),
         defaultEnv: resolveEnv(input, 'wordpress.onboard', usage),
         profile: getString(input.values, 'profile'),
@@ -553,12 +689,12 @@ export const WORDPRESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['wordpress'],
-    usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+    usage: 'canonry wordpress <connect|disconnect|status|posts|post|create-post|update-post|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
     run: async (input) => {
       unknownSubcommand(input.positionals[0], {
         command: 'wordpress',
-        usage: 'canonry wordpress <connect|disconnect|status|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
-        available: ['connect', 'disconnect', 'status', 'pages', 'page', 'create-page', 'update-page', 'upload-media', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
+        usage: 'canonry wordpress <connect|disconnect|status|posts|post|create-post|update-post|pages|page|create-page|update-page|upload-media|set-meta|schema|set-schema|llms-txt|set-llms-txt|audit|diff|staging> <project> [args]',
+        available: ['connect', 'disconnect', 'status', 'posts', 'post', 'create-post', 'update-post', 'pages', 'page', 'create-page', 'update-page', 'upload-media', 'set-meta', 'schema', 'set-schema', 'llms-txt', 'set-llms-txt', 'audit', 'diff', 'staging'],
       })
     },
   },

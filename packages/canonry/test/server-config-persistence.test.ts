@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse, stringify } from 'yaml'
 import { apiKeys, createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
-import { getConfigPath, loadConfig, type CanonryConfig } from '../src/config.js'
+import { getConfigPath, loadConfig, saveConfig, type CanonryConfig } from '../src/config.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
 // A server given a config built in memory (a test or development dashboard)
@@ -69,7 +69,7 @@ describe('createServer config persistence', () => {
    * config is built in memory unless it is handed a `configPath` or read back
    * from a file with `loadConfig` (`loadFrom`).
    */
-  async function startDashboard(source: { configPath?: string, loadFrom?: string } = {}) {
+  async function startDashboard(source: { configPath?: string, loadFrom?: string, wordpress?: CanonryConfig['wordpress'] } = {}) {
     const database = path.join(root, 'scratch.db')
     db = createClient(database)
     migrate(db)
@@ -87,6 +87,7 @@ describe('createServer config persistence', () => {
       database,
       apiKey,
       dashboard: { showResourceLinks: true },
+      wordpress: source.wordpress,
     }
     if (source.loadFrom) {
       fs.mkdirSync(path.dirname(source.loadFrom), { recursive: true })
@@ -121,6 +122,119 @@ describe('createServer config persistence', () => {
     })
     expect(google.statusCode).toBe(200)
   }
+
+  it('disconnects only the reviewed WordPress connection and keeps memory intact on a failed save', async () => {
+    const file = path.join(root, 'wordpress', 'config.yaml')
+    const first = {
+      projectName: 'one', url: 'https://one.example', username: 'editor', appPassword: 'synthetic',
+      defaultEnv: 'live' as const, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+    }
+    const { authorization } = await startDashboard({ loadFrom: file, wordpress: { connections: [first] } })
+    const headers = { authorization }
+    const url = '/api/v1/projects/one'
+    const created = await app!.inject({ method: 'PUT', url, headers, payload: {
+      displayName: 'One', canonicalDomain: 'one.example', country: 'US', language: 'en',
+    } })
+    expect(created.statusCode).toBe(201)
+    const disconnect = () => app!.inject({ method: 'DELETE', url: url + '/wordpress/disconnect', headers })
+    const original = parse(fs.readFileSync(file, 'utf8')) as CanonryConfig
+    const second = { ...first, projectName: 'two', url: 'https://two.example/' }
+    for (const [content, reason] of [
+      ['wordpress: [', 'wordpress-config-invalid'],
+      [stringify({ ...original, wordpress: { connections: [{ ...first, username: 'replacement' }] } }), 'wordpress-connection-changed'],
+    ] as const) {
+      fs.writeFileSync(file, content)
+      expect((await disconnect()).json().error).toMatchObject({ code: 'CONFLICT', details: { reason } })
+      expect(fs.readFileSync(file, 'utf8')).toBe(content)
+    }
+    fs.writeFileSync(file, stringify({ ...original, apiUrl: 'https://updated.example', wordpress: { connections: [first, second] } }))
+    expect((await disconnect()).statusCode).toBe(204)
+    expect(parse(fs.readFileSync(file, 'utf8'))).toMatchObject({
+      apiUrl: 'https://updated.example', wordpress: { connections: [second] },
+    })
+  })
+
+  it('discards late WordPress verification after a disconnect, replacement or project recreation', async () => {
+    const file = path.join(root, 'wordpress', 'config.yaml')
+    const headers = await startDashboard({ loadFrom: file })
+    const project = '/api/v1/projects/one'
+    const create = () => app!.inject({ method: 'PUT', url: project, headers, payload: {
+      displayName: 'One', canonicalDomain: 'one.example', country: 'US', language: 'en',
+    } })
+    expect((await create()).statusCode).toBe(201)
+    const wp = await import('@canonry/canonry-integration-wordpress')
+    const site = { url: 'http://127.0.0.1', reachable: true, pageCount: 1, version: '6.8.1', plugins: [] }
+    const verify = vi.spyOn(wp, 'verifyWordpressConnection').mockResolvedValue(site)
+    const status = vi.spyOn(wp, 'getSiteStatus').mockResolvedValue(site)
+    const connect = async (username: string, route = 'connect') => app!.inject({
+      method: 'POST', url: project + '/wordpress/' + route, headers,
+      payload: { url: site.url, username, appPassword: 'synthetic' },
+    })
+    const disconnect = async () => {
+      const res = await app!.inject({ method: 'DELETE', url: project + '/wordpress/disconnect', headers })
+      expect(res.statusCode).toBe(204)
+    }
+    const delayed = async (during: () => Promise<void>, route = 'connect') => {
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      verify.mockImplementationOnce(async () => {
+        entered.resolve()
+        await release.promise
+        return site
+      })
+      const pending = connect('editor', route)
+      await entered.promise
+      try {
+        await during()
+      } finally {
+        release.resolve()
+      }
+      return pending
+    }
+    const changed = { code: 'CONFLICT', details: { reason: 'wordpress-connection-changed' } }
+    const saved = () => loadConfig(file).wordpress?.connections ?? []
+    try {
+      expect((await connect('editor')).statusCode).toBe(200)
+      // A dashboard password migration started before verification finished.
+      const beforeMigration = loadConfig(file)
+      expect((await delayed(disconnect)).json().error).toMatchObject(changed)
+      saveConfig({ ...beforeMigration, dashboardPasswordHash: 'migrated' }, file)
+      expect(saved()).toEqual([])
+
+      const absentAgain = await delayed(async () => {
+        expect((await connect('editor')).statusCode).toBe(200)
+        await disconnect()
+      })
+      expect(absentAgain.json().error).toMatchObject(changed)
+      expect(saved()).toEqual([])
+
+      const recreated = await delayed(async () => {
+        expect((await app!.inject({ method: 'DELETE', url: project, headers })).statusCode).toBe(204)
+        expect((await create()).statusCode).toBe(201)
+      })
+      expect(recreated.json().error).toMatchObject(changed)
+      expect(saved()).toEqual([])
+
+      const sibling = {
+        projectName: 'two', url: 'https://two.example', username: 'other', appPassword: 'synthetic',
+        defaultEnv: 'live', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+      }
+      const allowed = await delayed(async () => {
+        const config = parse(fs.readFileSync(file, 'utf8')) as CanonryConfig
+        fs.writeFileSync(file, stringify({ ...config, wordpress: { connections: [sibling] } }))
+      })
+      expect(allowed.statusCode).toBe(200)
+      expect(saved()).toMatchObject([sibling, { projectName: 'one', username: 'editor' }])
+      const onboard = await delayed(async () => {
+        expect((await connect('replacement')).statusCode).toBe(200)
+      }, 'onboard')
+      expect(onboard.json().steps).toMatchObject([{ name: 'connect', status: 'failed' }])
+      expect(saved()).toMatchObject([sibling, { projectName: 'one', username: 'replacement' }])
+    } finally {
+      verify.mockRestore()
+      status.mockRestore()
+    }
+  })
 
   it.each(['disconnect', 'project delete', 'startup'] as const)(
     'removes Webflow credentials durably during %s and preserves the other project',

@@ -50,3 +50,4 @@ export {
   uploadMedia,
   verifyWordpressConnection,
 } from './wordpress-client.js'
+export { createPost, getPost, listPosts, updatePost } from './wordpress-posts.js'

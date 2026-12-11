@@ -41,6 +41,7 @@ import {
   webflowChangesQuerySchema,
   webflowPageDetailQuerySchema,
   webflowPagesQuerySchema,
+  wordpressPostStatusFilterSchema,
 } from '@canonry/canonry-contracts'
 import {
   buildComponentSchemas,
@@ -743,6 +744,14 @@ const wordpressEnvQueryParameter: OpenApiParameter = {
   in: 'query',
   description: 'WordPress environment to target.',
   schema: { type: 'string', enum: ['live', 'staging'] },
+}
+
+const wordpressPostIdParameter: OpenApiParameter = {
+  name: 'id',
+  in: 'path',
+  required: true,
+  description: 'WordPress post ID.',
+  schema: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
 }
 
 const wordpressSlugQueryParameter: OpenApiParameter = {
@@ -5280,6 +5289,34 @@ const routeCatalog: OpenApiOperation[] = [
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Read one bounded page of Local Posts', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: 'pageToken', in: 'query', required: false, description: 'Opaque next-page token; omission starts the scan.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPostList'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-post', summary: 'Read one exact Local Post', tags: ['gbp'], parameters: [nameParameter, { name: 'postName', in: 'query', required: true, description: 'Exact existing Google post resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPost'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
+  {
+    method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/attempt',
+    summary: 'Read one saved Google review reply attempt without contacting Google',
+    tags: ['gbp'], parameters: [
+      nameParameter,
+      { name: 'attemptId', in: 'query', required: true, description: 'Exact attempt UUID.', schema: { type: 'string' } },
+      { name: 'reviewName', in: 'query', required: true, description: 'Exact Google review resource.', schema: { type: 'string' } },
+      { name: 'commentDigest', in: 'query', required: true, description: 'Lowercase SHA-256 hex digest of the exact UTF-8 reply.', schema: { type: 'string' } },
+    ],
+    responses: {
+      200: jsonResponse('Saved attempt status. Never resend an uncertain attempt.', 'GbpReviewReplyAttempt'),
+      400: errorResponse('No matching reply attempt.'),
+      403: errorResponse('GBP read not authorized.'),
+    },
+  },
+  {
+    method: 'post', path: '/api/v1/projects/{name}/gbp/reviews/reply',
+    summary: 'Reply once to an unchanged, unanswered Google review',
+    tags: ['gbp'], parameters: [nameParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/GbpReviewReplyRequest' } } } },
+    responses: {
+      200: jsonResponse('Google accepted the exact reply. Public visibility depends on moderation.', 'GbpReviewReplyReceipt'),
+      400: errorResponse('Invalid review, reply or attempt.'),
+      403: errorResponse('Review reply not authorized or target unavailable.'),
+      409: errorResponse('Review changed, already answered or already claimed.'),
+      502: errorResponse('Google preflight failed or reply could not be confirmed. Do not resubmit an uncertain reply.'),
+    },
+  },
   {method:'get',path:'/api/v1/projects/{name}/gbp/local-post-attempt',summary:'Read the saved attempt without another Google POST',tags:['gbp'],parameters:[nameParameter,{name:'attemptId',in:'query',required:true,description:'Exact saved UUID.',schema:{type:'string'}},{name:'packageId',in:'query',required:true,description:'Exact approved package digest.',schema:{type:'string'}}],responses:{200:jsonResponse('Saved accepted, rejected or uncertain result.','GbpLocalPostAttempt'),400:errorResponse('No matching saved attempt.'),403:errorResponse('Not authorized.')}},
   { method: 'post', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Create one already-approved STANDARD article post; replay never sends again', tags: ['gbp'], parameters: [nameParameter], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/GbpLocalPostCreate' } } } }, responses: { 200: jsonResponse('Durable attempt state; accepted is not independent verification.', 'GbpLocalPostAttempt'), 400: errorResponse('Invalid or conflicting attempt.'), 403: errorResponse('GBP write not authorized or target unavailable.') } },
   {
@@ -7263,6 +7300,89 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('WordPress page returned.', 'WordpressPageDetailDto'),
       400: errorResponse('Invalid slug or environment.'),
       404: errorResponse('Project, connection, or page not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/wordpress/posts',
+    summary: 'List WordPress posts',
+    description: 'Pass the returned nextCursor with the same environment and filters to continue.',
+    tags: ['wordpress'],
+    parameters: [
+      nameParameter,
+      wordpressEnvQueryParameter,
+      {
+        name: 'status',
+        in: 'query',
+        description: 'Filter by post status.',
+        schema: { type: 'string', enum: wordpressPostStatusFilterSchema.options },
+      },
+      {
+        name: 'reference',
+        in: 'query',
+        description: 'Filter by the exact caller reference.',
+        schema: stringSchema,
+      },
+      {
+        name: 'cursor',
+        in: 'query',
+        description: 'Opaque cursor returned by the preceding result.',
+        schema: stringSchema,
+      },
+    ],
+    responses: {
+      200: jsonResponse('WordPress posts returned.', 'WordpressPostListDto'),
+      400: errorResponse('Invalid filters, cursor, environment, or missing connection.'),
+      404: errorResponse('Project not found.'),
+      502: errorResponse('WordPress read failed.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/wordpress/posts/{id}',
+    summary: 'Get a WordPress post by ID',
+    tags: ['wordpress'],
+    parameters: [nameParameter, wordpressPostIdParameter, wordpressEnvQueryParameter],
+    responses: {
+      200: jsonResponse('WordPress post returned.', 'WordpressPostDetailDto'),
+      400: errorResponse('Invalid post ID, environment, or missing connection.'),
+      404: errorResponse('Project or post not found.'),
+      502: errorResponse('WordPress read failed.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/wordpress/posts',
+    summary: 'Create a WordPress draft post',
+    description: 'The selected WordPress site and caller reference identify a draft creation. ' +
+      'If the reference already identifies a post, returns that post with adopted set to true and preserves its fields. ' +
+      'Otherwise creates and verifies a new draft. Provide either reference or noReference (true).',
+    tags: ['wordpress'],
+    parameters: [nameParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/WordpressCreatePostRequest' } } } },
+    responses: {
+      200: jsonResponse('WordPress draft created or existing post adopted.', 'WordpressPostCreateDto'),
+      400: errorResponse('Invalid draft request, missing connection, or caller reference meta unavailable.'),
+      404: errorResponse('Project not found.'),
+      409: errorResponse('The requested slug is already taken or the caller reference is ambiguous.'),
+      502: errorResponse('WordPress write or verification failed. For UNKNOWN_OUTCOME, inspect WordPress before attempting another write.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/wordpress/posts/{id}',
+    summary: 'Update a WordPress post',
+    description: 'The site must support guarded draft updates. Supply the expectedRevision from the reviewed post. Updates the supplied fields and verifies the result. ' +
+      'The post keeps its status and caller reference.',
+    tags: ['wordpress'],
+    parameters: [nameParameter, wordpressPostIdParameter],
+    requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/WordpressUpdatePostRequest' } } } },
+    responses: {
+      200: jsonResponse('WordPress post updated.', 'WordpressPostDetailDto'),
+      400: errorResponse('Invalid post update, environment, or missing connection.'),
+      404: errorResponse('Project or post not found.'),
+      409: errorResponse('The post changed since it was read or the requested slug is already taken.'),
+      502: errorResponse('WordPress write or verification failed. For UNKNOWN_OUTCOME, inspect WordPress before attempting another write.'),
     },
   },
   {

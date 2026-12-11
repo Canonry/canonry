@@ -1365,9 +1365,13 @@ Both require `webflow.publish` or unrestricted authority and operator approval. 
 ## WordPress Integration
 
 ```bash
-cnry wordpress connect <project> --url <url> --user <user> --app-password <password>   # connect
+cnry wordpress connect <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD   # connect
 cnry wordpress disconnect <project>                          # disconnect
 cnry wordpress status <project>                              # connection status
+cnry wordpress posts <project> [--status draft|pending|future|publish] [--reference <ref>] [--cursor <cursor>]  # canonry_wordpress_posts
+cnry wordpress post <project> <id>  # canonry_wordpress_post
+cnry wordpress create-post <project> (--reference <ref>|--no-reference) --title <t> --slug <s> [--content-file <path>]  # canonry_wordpress_create_post
+cnry wordpress update-post <project> <id> --expected-revision <digest> [--title <t>] [--slug <s>] [--content-file <path>]  # canonry_wordpress_update_post
 cnry wordpress pages <project> [--live|--staging]            # list pages
 cnry wordpress page <project> <slug>                         # show page detail
 cnry wordpress create-page <project> --title <t> --slug <s> --content <c> [--featured-media <id>]  # create page
@@ -1385,10 +1389,14 @@ cnry wordpress staging status <project>                      # staging config st
 cnry wordpress staging push <project>                        # manual staging push handoff
 cnry wordpress llms-txt <project>                            # read /llms.txt
 cnry wordpress set-llms-txt <project>                        # manual llms.txt handoff
-cnry wordpress onboard <project> --url <url> --user <user> --app-password <password>  # full onboarding workflow
+cnry wordpress onboard <project> --url <url> --user <user> --app-password-env WP_APP_PASSWORD  # full onboarding workflow
 ```
 
+For connect and onboard, export the named environment variable or use `--app-password-stdin` to read the first line of piped input. Choose one password source.
+
 **Onboard** runs: connect → audit → set-meta → schema deploy → Google submit → Bing submit. Use `--skip-schema` or `--skip-submit` to skip steps. `--profile <file>` provides business data and page-to-schema mapping for schema deployment.
+
+Post commands use `--live` or `--staging`. Both writes accept `--excerpt`, repeated `--category` and `--tag` IDs, `--author` and `--featured-media` (0 clears it). Supply the reviewed post’s `revision` for edits. A missing revision means guarded editing is unavailable. After an uncertain create, look up the same reference before another write. With `--no-reference`, inspect the site manually. `posts --format jsonl` includes the project, environment and next cursor on each row.
 
 `cnry wordpress schema deploy` prints every page's result, then exits `0` only when every page's schema is live. A page that is not carries a `code` (text prints it beside the status): `FORBIDDEN` when WordPress stripped the `<script>` tags (the connected user likely lacks `unfiltered_html`) or refused the user's credentials or permissions, `NOT_FOUND` when the page does not exist, `VALIDATION_ERROR` for a schema type Canonry does not support or a write WordPress rejected, and `PROVIDER_ERROR` when WordPress rate-limited the write, failed with a 5xx or did not answer. The command exits `2` when any page is `PROVIDER_ERROR`, otherwise `1`, and stderr carries `WORDPRESS_SCHEMA_DEPLOY_INCOMPLETE` with `details.failed` (`slug`, `status`, `code`, `exitCode`, `error`).
 
@@ -1735,6 +1743,13 @@ cnry gbp places <project> [--location locations/{n}]
                                                    # latest Places-API rendered-listing snapshot per location: the
                                                    # server-derived `amenities` the public listing advertises (#648 cross-reference).
                                                    # Needs a Places API key (places.apiKey / GOOGLE_PLACES_API_KEY)
+cnry gbp reviews live <project> --account accounts/{n} --location locations/{n}
+                                                   # live reviews and owner replies for one selected location
+cnry gbp reviews attempt <project> --attempt UUID --review <resource> --digest SHA256
+                                                   # check a saved attempt with gbp.read, without contacting Google
+cnry gbp reviews reply <project> --request <file> --format json
+                                                   # publish one approved reply with gbp.reviews.write
+                                                   # see google-business-profile.md for the request fields
 cnry gbp reviews <project> [--location locations/{n}] [--negative] [--limit N]
                                                    # stored reviews newest first, plus each location's Business Profile
                                                    # review access (ok / unavailable + reason / error) and latest rating.

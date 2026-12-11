@@ -10101,9 +10101,38 @@ export type GbpLiveReviews = {
         starRating: number | null;
         comment: string | null;
         reviewerName: string | null;
+        replyComment: string | null;
+        replyUpdateTime: string | null;
         createTime: string | null;
         updateTime: string;
     }>;
+};
+
+export type GbpReviewReplyRequest = {
+    accountName: string;
+    locationName: string;
+    reviewName: string;
+    expectedUpdateTime: string;
+    expectedStarRating: number;
+    expectedComment: string | null;
+    comment: string;
+    attemptId: string;
+};
+
+export type GbpReviewReplyReceipt = {
+    attemptId: string;
+    reviewName: string;
+    status: 'accepted';
+    comment: string;
+    updateTime: string;
+};
+
+export type GbpReviewReplyAttempt = {
+    attemptId: string;
+    reviewName: string;
+    commentDigest: string;
+    status: 'accepted' | 'rejected' | 'uncertain';
+    updateTime: string | null;
 };
 
 export type GbpLocalPostCreate = {
@@ -23929,6 +23958,20 @@ export type WordpressBulkMetaResultDto = {
     }>;
 };
 
+export type WordpressCreatePostRequest = {
+    title: string;
+    slug: string;
+    content?: string;
+    excerpt?: string;
+    categories?: Array<number>;
+    tags?: Array<number>;
+    author?: number;
+    featuredMedia?: number;
+    reference?: string;
+    noReference?: true;
+    env?: 'live' | 'staging';
+};
+
 export type WordpressDiffDto = {
     slug: string;
     live: {
@@ -24064,6 +24107,57 @@ export type WordpressPageListDto = {
         modifiedAt?: string | null;
         link?: string | null;
     }>;
+};
+
+export type WordpressPostCreateDto = {
+    id: number;
+    slug: string;
+    title: string;
+    status: string;
+    modifiedAt: string | null;
+    link: string | null;
+    reference: string | null;
+    env: 'live' | 'staging';
+    revision: string | null;
+    content: string;
+    excerpt: string;
+    categories: Array<number>;
+    tags: Array<number>;
+    author: number;
+    featuredMedia: number;
+    adopted: boolean;
+};
+
+export type WordpressPostDetailDto = {
+    id: number;
+    slug: string;
+    title: string;
+    status: string;
+    modifiedAt: string | null;
+    link: string | null;
+    reference: string | null;
+    env: 'live' | 'staging';
+    revision: string | null;
+    content: string;
+    excerpt: string;
+    categories: Array<number>;
+    tags: Array<number>;
+    author: number;
+    featuredMedia: number;
+};
+
+export type WordpressPostListDto = {
+    env: 'live' | 'staging';
+    posts: Array<{
+        id: number;
+        slug: string;
+        title: string;
+        status: string;
+        modifiedAt: string | null;
+        link: string | null;
+        reference: string | null;
+    }>;
+    nextCursor: string | null;
 };
 
 export type WordpressSchemaBlockDto = {
@@ -26578,6 +26672,19 @@ export type WordpressStatusDto = {
         } | null;
     } | null;
     adminUrl?: string | null;
+};
+
+export type WordpressUpdatePostRequest = {
+    title?: string;
+    slug?: string;
+    content?: string;
+    excerpt?: string;
+    categories?: Array<number>;
+    tags?: Array<number>;
+    author?: number;
+    featuredMedia?: number;
+    expectedRevision: string;
+    env?: 'live' | 'staging';
 };
 
 export type ErrorEnvelope = {
@@ -38458,6 +38565,95 @@ export type GetApiV1ProjectsByNameGbpReviewsLiveResponses = {
 
 export type GetApiV1ProjectsByNameGbpReviewsLiveResponse = GetApiV1ProjectsByNameGbpReviewsLiveResponses[keyof GetApiV1ProjectsByNameGbpReviewsLiveResponses];
 
+export type GetApiV1ProjectsByNameGbpReviewsAttemptData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query: {
+        /**
+         * Exact attempt UUID.
+         */
+        attemptId: string;
+        /**
+         * Exact Google review resource.
+         */
+        reviewName: string;
+        /**
+         * Lowercase SHA-256 hex digest of the exact UTF-8 reply.
+         */
+        commentDigest: string;
+    };
+    url: '/api/v1/projects/{name}/gbp/reviews/attempt';
+};
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptErrors = {
+    /**
+     * No matching reply attempt.
+     */
+    400: ErrorEnvelope;
+    /**
+     * GBP read not authorized.
+     */
+    403: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptError = GetApiV1ProjectsByNameGbpReviewsAttemptErrors[keyof GetApiV1ProjectsByNameGbpReviewsAttemptErrors];
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptResponses = {
+    /**
+     * Saved attempt status. Never resend an uncertain attempt.
+     */
+    200: GbpReviewReplyAttempt;
+};
+
+export type GetApiV1ProjectsByNameGbpReviewsAttemptResponse = GetApiV1ProjectsByNameGbpReviewsAttemptResponses[keyof GetApiV1ProjectsByNameGbpReviewsAttemptResponses];
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyData = {
+    body: GbpReviewReplyRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/gbp/reviews/reply';
+};
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyErrors = {
+    /**
+     * Invalid review, reply or attempt.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Review reply not authorized or target unavailable.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Review changed, already answered or already claimed.
+     */
+    409: ErrorEnvelope;
+    /**
+     * Google preflight failed or reply could not be confirmed. Do not resubmit an uncertain reply.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyError = PostApiV1ProjectsByNameGbpReviewsReplyErrors[keyof PostApiV1ProjectsByNameGbpReviewsReplyErrors];
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyResponses = {
+    /**
+     * Google accepted the exact reply. Public visibility depends on moderation.
+     */
+    200: GbpReviewReplyReceipt;
+};
+
+export type PostApiV1ProjectsByNameGbpReviewsReplyResponse = PostApiV1ProjectsByNameGbpReviewsReplyResponses[keyof PostApiV1ProjectsByNameGbpReviewsReplyResponses];
+
 export type GetApiV1ProjectsByNameGbpLocalPostAttemptData = {
     body?: never;
     path: {
@@ -43749,6 +43945,196 @@ export type PutApiV1ProjectsByNameWordpressPageResponses = {
 };
 
 export type PutApiV1ProjectsByNameWordpressPageResponse = PutApiV1ProjectsByNameWordpressPageResponses[keyof PutApiV1ProjectsByNameWordpressPageResponses];
+
+export type GetApiV1ProjectsByNameWordpressPostsData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: {
+        /**
+         * WordPress environment to target.
+         */
+        env?: 'live' | 'staging';
+        /**
+         * Filter by post status.
+         */
+        status?: 'draft' | 'pending' | 'future' | 'publish';
+        /**
+         * Filter by the exact caller reference.
+         */
+        reference?: string;
+        /**
+         * Opaque cursor returned by the preceding result.
+         */
+        cursor?: string;
+    };
+    url: '/api/v1/projects/{name}/wordpress/posts';
+};
+
+export type GetApiV1ProjectsByNameWordpressPostsErrors = {
+    /**
+     * Invalid filters, cursor, environment, or missing connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * WordPress read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWordpressPostsError = GetApiV1ProjectsByNameWordpressPostsErrors[keyof GetApiV1ProjectsByNameWordpressPostsErrors];
+
+export type GetApiV1ProjectsByNameWordpressPostsResponses = {
+    /**
+     * WordPress posts returned.
+     */
+    200: WordpressPostListDto;
+};
+
+export type GetApiV1ProjectsByNameWordpressPostsResponse = GetApiV1ProjectsByNameWordpressPostsResponses[keyof GetApiV1ProjectsByNameWordpressPostsResponses];
+
+export type PostApiV1ProjectsByNameWordpressPostsData = {
+    body: WordpressCreatePostRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/wordpress/posts';
+};
+
+export type PostApiV1ProjectsByNameWordpressPostsErrors = {
+    /**
+     * Invalid draft request, missing connection, or caller reference meta unavailable.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The requested slug is already taken or the caller reference is ambiguous.
+     */
+    409: ErrorEnvelope;
+    /**
+     * WordPress write or verification failed. For UNKNOWN_OUTCOME, inspect WordPress before attempting another write.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameWordpressPostsError = PostApiV1ProjectsByNameWordpressPostsErrors[keyof PostApiV1ProjectsByNameWordpressPostsErrors];
+
+export type PostApiV1ProjectsByNameWordpressPostsResponses = {
+    /**
+     * WordPress draft created or existing post adopted.
+     */
+    200: WordpressPostCreateDto;
+};
+
+export type PostApiV1ProjectsByNameWordpressPostsResponse = PostApiV1ProjectsByNameWordpressPostsResponses[keyof PostApiV1ProjectsByNameWordpressPostsResponses];
+
+export type GetApiV1ProjectsByNameWordpressPostsByIdData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * WordPress post ID.
+         */
+        id: number;
+    };
+    query?: {
+        /**
+         * WordPress environment to target.
+         */
+        env?: 'live' | 'staging';
+    };
+    url: '/api/v1/projects/{name}/wordpress/posts/{id}';
+};
+
+export type GetApiV1ProjectsByNameWordpressPostsByIdErrors = {
+    /**
+     * Invalid post ID, environment, or missing connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or post not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * WordPress read failed.
+     */
+    502: ErrorEnvelope;
+};
+
+export type GetApiV1ProjectsByNameWordpressPostsByIdError = GetApiV1ProjectsByNameWordpressPostsByIdErrors[keyof GetApiV1ProjectsByNameWordpressPostsByIdErrors];
+
+export type GetApiV1ProjectsByNameWordpressPostsByIdResponses = {
+    /**
+     * WordPress post returned.
+     */
+    200: WordpressPostDetailDto;
+};
+
+export type GetApiV1ProjectsByNameWordpressPostsByIdResponse = GetApiV1ProjectsByNameWordpressPostsByIdResponses[keyof GetApiV1ProjectsByNameWordpressPostsByIdResponses];
+
+export type PatchApiV1ProjectsByNameWordpressPostsByIdData = {
+    body: WordpressUpdatePostRequest;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+        /**
+         * WordPress post ID.
+         */
+        id: number;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/wordpress/posts/{id}';
+};
+
+export type PatchApiV1ProjectsByNameWordpressPostsByIdErrors = {
+    /**
+     * Invalid post update, environment, or missing connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Project or post not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The post changed since it was read or the requested slug is already taken.
+     */
+    409: ErrorEnvelope;
+    /**
+     * WordPress write or verification failed. For UNKNOWN_OUTCOME, inspect WordPress before attempting another write.
+     */
+    502: ErrorEnvelope;
+};
+
+export type PatchApiV1ProjectsByNameWordpressPostsByIdError = PatchApiV1ProjectsByNameWordpressPostsByIdErrors[keyof PatchApiV1ProjectsByNameWordpressPostsByIdErrors];
+
+export type PatchApiV1ProjectsByNameWordpressPostsByIdResponses = {
+    /**
+     * WordPress post updated.
+     */
+    200: WordpressPostDetailDto;
+};
+
+export type PatchApiV1ProjectsByNameWordpressPostsByIdResponse = PatchApiV1ProjectsByNameWordpressPostsByIdResponses[keyof PatchApiV1ProjectsByNameWordpressPostsByIdResponses];
 
 export type PostApiV1ProjectsByNameWordpressMediaData = {
     body: {

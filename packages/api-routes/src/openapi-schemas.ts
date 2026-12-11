@@ -1,6 +1,6 @@
 import { mcpProfileDtoSchema } from '@canonry/canonry-contracts'
 import { chatGptModelListDtoSchema, chatGptModelSelectionRequestSchema, chatGptStatusDtoSchema, createUserInvitationRequestSchema, userInvitationDtoSchema, userInvitationListDtoSchema } from '@canonry/canonry-contracts'
-import { gbpLocalPostDtoSchema, gbpLocalPostListSchema, gbpLocalPostAttemptSchema, gbpLiveReviewsSchema, gbpLocalPostCreateSchema } from '@canonry/canonry-contracts'
+import { gbpLocalPostDtoSchema, gbpLocalPostListSchema, gbpLocalPostAttemptSchema, gbpLiveReviewsSchema, gbpReviewReplyRequestSchema, gbpReviewReplyReceiptSchema, gbpReviewReplyAttemptSchema, gbpLocalPostCreateSchema } from '@canonry/canonry-contracts'
 /**
  * Centralized OpenAPI schema registry for canonry's API responses.
  *
@@ -384,6 +384,7 @@ import {
   visibilityStatsDtoSchema,
   wordpressAuditDtoSchema,
   wordpressBulkMetaResultDtoSchema,
+  wordpressCreatePostRequestSchema,
   wordpressDiffDtoSchema,
   wordpressLlmsTxtDtoSchema,
   wordpressManualAssistDtoSchema,
@@ -391,6 +392,9 @@ import {
   wordpressOnboardResultDtoSchema,
   wordpressPageDetailDtoSchema,
   wordpressPageListDtoSchema,
+  wordpressPostCreateDtoSchema,
+  wordpressPostDetailDtoSchema,
+  wordpressPostListDtoSchema,
   wordpressSchemaBlockDtoSchema,
   wordpressSchemaDeployResultDtoSchema,
   wordpressSchemaStatusResultDtoSchema,
@@ -425,6 +429,7 @@ import {
   webflowUploadAssetRequestSchema,
   webflowUploadedAssetSchema,
   wordpressStatusDtoSchema,
+  wordpressUpdatePostRequestSchema,
 } from '@canonry/canonry-contracts'
 
 /**
@@ -605,6 +610,9 @@ const SCHEMA_TABLE = {
   GbpLocalPostList: gbpLocalPostListSchema,
   GbpLocalPostAttempt: gbpLocalPostAttemptSchema,
   GbpLiveReviews: gbpLiveReviewsSchema,
+  GbpReviewReplyRequest: gbpReviewReplyRequestSchema,
+  GbpReviewReplyReceipt: gbpReviewReplyReceiptSchema,
+  GbpReviewReplyAttempt: gbpReviewReplyAttemptSchema,
   GbpLocalPostCreate: gbpLocalPostCreateSchema,
   GbpAccountListResponse: gbpAccountListResponseSchema,
   GbpDailyMetricListResponse: gbpDailyMetricListResponseSchema,
@@ -850,6 +858,7 @@ const SCHEMA_TABLE = {
   VisibilityStatsDto: visibilityStatsDtoSchema,
   WordpressAuditDto: wordpressAuditDtoSchema,
   WordpressBulkMetaResultDto: wordpressBulkMetaResultDtoSchema,
+  WordpressCreatePostRequest: wordpressCreatePostRequestSchema,
   WordpressDiffDto: wordpressDiffDtoSchema,
   WordpressLlmsTxtDto: wordpressLlmsTxtDtoSchema,
   WordpressManualAssistDto: wordpressManualAssistDtoSchema,
@@ -857,6 +866,9 @@ const SCHEMA_TABLE = {
   WordpressOnboardResultDto: wordpressOnboardResultDtoSchema,
   WordpressPageDetailDto: wordpressPageDetailDtoSchema,
   WordpressPageListDto: wordpressPageListDtoSchema,
+  WordpressPostCreateDto: wordpressPostCreateDtoSchema,
+  WordpressPostDetailDto: wordpressPostDetailDtoSchema,
+  WordpressPostListDto: wordpressPostListDtoSchema,
   WordpressSchemaBlockDto: wordpressSchemaBlockDtoSchema,
   WordpressSchemaDeployResultDto: wordpressSchemaDeployResultDtoSchema,
   WordpressSchemaStatusResultDto: wordpressSchemaStatusResultDtoSchema,
@@ -891,6 +903,7 @@ const SCHEMA_TABLE = {
   WebflowUploadAssetRequest: webflowUploadAssetRequestSchema,
   WebflowUploadedAsset: webflowUploadedAssetSchema,
   WordpressStatusDto: wordpressStatusDtoSchema,
+  WordpressUpdatePostRequest: wordpressUpdatePostRequestSchema,
 
   // Shared envelope used by every 4xx/5xx response. Defined locally because
   // the API never returns this from a typed handler — it's emitted by the
