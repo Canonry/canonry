@@ -2,144 +2,27 @@ import { createReadStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { createGunzip } from 'node:zlib'
 import {
-  TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT,
-  TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH,
+  AccessLogChunker,
+  addTrafficImportResponse,
+  emptyTrafficImportSummary,
+  readAccessLogLines,
   TrafficLogLineIssues,
+  type AccessLogChunk,
+  type TrafficImportSummary,
   describeError,
   shellQuote,
-  trafficLogLineIssueSchema,
   type TrafficLogFormat,
-  type TrafficLogImportResponse,
-  type TrafficLogLineIssue,
 } from '@canonry/canonry-contracts'
-import { AccessLogChunker, type AccessLogChunk } from '@canonry/canonry-integration-traffic'
 import { createApiClient } from '../client.js'
 import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
 
-/**
- * A whole file's import: the API response's fields summed over every part
- * (one request each) the file was split into, plus the file and the number
- * of parts. Bucket and sample row counts are rows written, so an hourly row
- * two parts both touched counts twice.
- */
-export interface TrafficImportSummary extends TrafficLogImportResponse {
-  file: string
-  /** Import requests sent; not the logged requests `firstRequestAt` and `lastRequestAt` bound. */
-  parts: number
-}
-
-export function emptyTrafficImportSummary(file: string, format: TrafficLogFormat): TrafficImportSummary {
-  return {
-    file,
-    parts: 0,
-    sourceId: null,
-    sourceCreated: false,
-    format,
-    linesRead: 0,
-    linesParsed: 0,
-    linesSkipped: 0,
-    selfTrafficExcluded: 0,
-    linesWithoutAiEvidence: 0,
-    linesImported: 0,
-    linesDuplicate: 0,
-    linesCoveredByOtherSource: 0,
-    crawlerHits: 0,
-    aiUserFetchHits: 0,
-    aiUserFetchLikelyFakeHits: 0,
-    aiUserFetchBrowserNonPageHits: 0,
-    aiReferralHits: 0,
-    unrecognizedAgentHits: 0,
-    crawlerBucketRows: 0,
-    aiUserFetchBucketRows: 0,
-    aiReferralBucketRows: 0,
-    sampleRows: 0,
-    firstRequestAt: null,
-    lastRequestAt: null,
-    recordedThrough: null,
-    issueCounts: [],
-    issues: [],
-  }
-}
-
-const SUMMED_FIELDS = [
-  'linesRead', 'linesParsed', 'linesSkipped', 'selfTrafficExcluded', 'linesWithoutAiEvidence', 'linesImported',
-  'linesDuplicate', 'linesCoveredByOtherSource', 'crawlerHits', 'aiUserFetchHits', 'aiUserFetchLikelyFakeHits', 'aiUserFetchBrowserNonPageHits',
-  'aiReferralHits', 'unrecognizedAgentHits', 'crawlerBucketRows', 'aiUserFetchBucketRows', 'aiReferralBucketRows', 'sampleRows',
-] as const satisfies ReadonlyArray<keyof TrafficLogImportResponse>
-
-function earlier(a: string | null, b: string | null): string | null {
-  if (a === null) return b
-  if (b === null) return a
-  return a <= b ? a : b
-}
-
-function later(a: string | null, b: string | null): string | null {
-  if (a === null) return b
-  if (b === null) return a
-  return a >= b ? a : b
-}
-
-/** Add one request's response to the file's summary. */
-export function addTrafficImportResponse(summary: TrafficImportSummary, response: TrafficLogImportResponse): TrafficImportSummary {
-  const counts = new Map<TrafficLogLineIssue, number>()
-  for (const entry of [...summary.issueCounts, ...response.issueCounts]) {
-    counts.set(entry.reason, (counts.get(entry.reason) ?? 0) + entry.lines)
-  }
-  const next: TrafficImportSummary = {
-    ...summary,
-    parts: summary.parts + 1,
-    // Null only while no request has parsed a line and the project has no log source.
-    sourceId: response.sourceId ?? summary.sourceId,
-    sourceCreated: summary.sourceCreated || response.sourceCreated,
-    format: response.format,
-    firstRequestAt: earlier(summary.firstRequestAt, response.firstRequestAt),
-    lastRequestAt: later(summary.lastRequestAt, response.lastRequestAt),
-    recordedThrough: later(summary.recordedThrough, response.recordedThrough),
-    issueCounts: trafficLogLineIssueSchema.options
-      .filter(reason => (counts.get(reason) ?? 0) > 0)
-      .map(reason => ({ reason, lines: counts.get(reason)! })),
-    issues: [...summary.issues, ...response.issues].slice(0, TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT),
-  }
-  for (const field of SUMMED_FIELDS) next[field] = summary[field] + response[field]
-  return next
-}
-
-/**
- * Keep at most the line limit plus one non-space unit to signal overflow.
- * Excess whitespace is harmless until a later read makes it interior.
- */
-function appendAccessLogFragment(pending: string | undefined, fragment: string): string {
-  const limit = TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH
-  const current = pending ?? ''
-  if (current.length > limit) return current
-  // An empty pending line already dropped oversized indentation. Keep
-  // dropping it across reads so request boundaries never depend on read size.
-  if (pending !== '' && current.length + fragment.length <= limit) return current + fragment
-
-  const prefix = current.trimStart()
-  const rest = prefix ? fragment : fragment.trimStart()
-  const room = limit - prefix.length
-  return prefix + rest.slice(0, room) + rest.slice(room).trimStart().charAt(0)
-}
-
-/** Read physical lines without LF, applying the server's limit after trimming. */
-export async function* readAccessLogLines(input: AsyncIterable<string>): AsyncGenerator<string> {
-  let pending: string | undefined
-  for await (const data of input) {
-    let start = 0
-    while (start < data.length) {
-      const newline = data.indexOf('\n', start)
-      const end = newline === -1 ? data.length : newline
-      pending = appendAccessLogFragment(pending, data.slice(start, end))
-      if (newline === -1) break
-      yield pending
-      pending = undefined
-      start = newline + 1
-    }
-  }
-  if (pending !== undefined) yield pending
-}
+export {
+  addTrafficImportResponse,
+  emptyTrafficImportSummary,
+  readAccessLogLines,
+  type TrafficImportSummary,
+} from '@canonry/canonry-contracts'
 
 function unreadableFile(project: string, file: string, error: unknown): CliError {
   return new CliError({

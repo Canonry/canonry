@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
 import {
   TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH,
@@ -6,6 +7,7 @@ import {
   TrafficLogFormats,
   TrafficLogLineIssues,
   TrafficSourceTypes,
+  readAccessLogLines,
 } from '@canonry/canonry-contracts'
 import {
   AccessLogChunker,
@@ -405,7 +407,7 @@ describe('AccessLogChunker', () => {
     expect(read(chunk!.text).issueCounts).toEqual([{ reason: TrafficLogLineIssues['line-too-long'], lines: 1 }])
   })
 
-  it('measures a line as the server does, after trimming it', () => {
+  it('measures direct and streamed lines after trimming, even when whitespace spans reads', async () => {
     const line = (path: string) => combinedLine({ client: GPTBOT_IP, at: BASE, request: `GET /${path} HTTP/1.1`, status: 200, bytes: 1, userAgent: GPTBOT_UA })
     const full = line('a'.repeat(TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH - line('').length))
     const padding = ' \t'.repeat(20_000)
@@ -418,6 +420,24 @@ describe('AccessLogChunker', () => {
     const [cut] = chunkAll([`   ${full}${padding}x`])
     expect(cut!.text).toHaveLength(TRAFFIC_LOG_IMPORT_MAX_LINE_LENGTH + 1)
     expect.soft(read(cut!.text).issueCounts).toEqual([{ reason: TrafficLogLineIssues['line-too-long'], lines: 1 }])
+
+    async function streamed(reads: string[], maxTextLength?: number) {
+      const lines: string[] = []
+      for await (const text of readAccessLogLines(Readable.from(reads))) lines.push(text)
+      return chunkAll(lines, { maxTextLength })
+    }
+    const [chunk] = await streamed(['   ', full.slice(0, -1), full.slice(-1), padding, '\r\n', full, padding, 'x'])
+    expect.soft(read(chunk!.text)).toMatchObject({
+      linesParsed: 1,
+      issues: [{ lineNumber: 2, reason: TrafficLogLineIssues['line-too-long'] }],
+    })
+
+    // Reintroducing padding after a read boundary would split the pair
+    // and reset the identical request's occurrence number in the next chunk.
+    const same = line('pricing')
+    const pair = await streamed([padding, '   ', same, '\n', same], 2 * same.length + 1)
+    const events = pair.flatMap(part => read(part.text).events)
+    expect(new Set(events.map(event => event.eventId)).size).toBe(2)
   })
 
   it('keeps every request of a large log inside the API bounds', () => {
