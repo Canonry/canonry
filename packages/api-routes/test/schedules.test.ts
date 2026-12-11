@@ -372,12 +372,34 @@ describe('schedule per-kind invariants', () => {
     expect(created.sourceId).toBe(harness.trafficSourceId)
     expect(created.providers).toEqual([])
 
+    const logSourceId = crypto.randomUUID()
+    const now = new Date().toISOString()
+    harness.db.insert(trafficSources).values({
+      id: logSourceId,
+      projectId: harness.projectId,
+      sourceType: TrafficSourceTypes['generic-log'],
+      displayName: 'Access log import',
+      status: TrafficSourceStatuses.paused,
+      createdAt: now,
+      updatedAt: now,
+    }).run()
+    const refused = await harness.app.inject({
+      method: 'PUT',
+      url: '/api/v1/projects/site-a/schedule',
+      payload: { kind: 'traffic-sync', preset: 'daily', sourceId: logSourceId },
+    })
+    expect(refused.statusCode, refused.payload).toBe(400)
+    expect(refused.json().error).toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { reason: 'traffic-log-source-not-pulled' },
+    })
+
     const getRes = await harness.app.inject({
       method: 'GET',
       url: '/api/v1/projects/site-a/schedule?kind=traffic-sync',
     })
     expect(getRes.statusCode).toBe(200)
-    expect(JSON.parse(getRes.payload).id).toBe(created.id)
+    expect(getRes.json()).toEqual(created)
 
     // The default GET (no kind) must NOT see the traffic-sync schedule.
     const defaultGetRes = await harness.app.inject({
