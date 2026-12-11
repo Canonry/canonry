@@ -868,6 +868,11 @@ notes. Native Aero can read history but cannot invoke conversation mutations.
 class, numerator, denominator, Wilson interval, and noise verdict. Missing
 classification returns `classification-unavailable`; it never pools the classes.
 `excludedUnknown` counts observations missing that metric's independent signal.
+Both share-of-voice metrics, `mention-share-of-voice` and `cited-share-of-voice`,
+read non-brand queries (`queryClass: non-brand`), or every query labelled
+`pooled` when the project has no brand name. `mention-rate` and `cited-rate`
+(`queryClass: all`) pool branded and non-brand queries, kept for compatibility;
+quote a class rate instead.
 
 Advanced portfolios accept `scope` (`project`, `group`, `market`, `property`),
 `scopeKey`, optional `marketKey`, `provider`, and `location`. Property keys are

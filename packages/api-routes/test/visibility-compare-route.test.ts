@@ -13,6 +13,7 @@ import {
   runs,
   querySnapshots,
 } from '@canonry/canonry-db'
+import { visibilityCompareDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -25,6 +26,8 @@ interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
   tmpDir: string
+  projectId: string
+  queryId: string
 }
 let ctx: Ctx
 
@@ -74,7 +77,7 @@ beforeEach(async () => {
   seedRun(db, projectId, queryId, { createdAt: '2026-06-10T12:00:00.000Z', trigger: 'manual', mentioned: true, cited: true })
   seedRun(db, projectId, queryId, { createdAt: '2026-06-11T12:00:00.000Z', trigger: 'probe', mentioned: false, cited: false })
 
-  ctx = { app, db, tmpDir }
+  ctx = { app, db, tmpDir, projectId, queryId }
 })
 
 afterEach(async () => {
@@ -106,6 +109,31 @@ describe('GET /visibility-compare', () => {
     expect(dto.from.lowRunCount).toBe(true) // 1 sweep < 5
     expect(dto.basket).toMatchObject({ queryCount: 1, providers: ['openai'] })
     expect(dto.continuity).toMatchObject({ status: 'comparable', comparedProviders: ['openai'] })
+  })
+
+  it('reads cited share of voice over the non-brand query only, through stored brand names', async () => {
+    // "Cmp pricing" names the project (display name "Cmp"); every answer to it
+    // cites the project's own site. The non-brand query is cited once a month
+    // against two Rival citations. Pooled, the project would lead 4 to 2.
+    const branded = crypto.randomUUID()
+    ctx.db.insert(queriesTable).values({ id: branded, projectId: ctx.projectId, query: 'Cmp pricing', createdAt: '2026-05-01T00:00:00.000Z' }).run()
+    for (const month of ['2026-05', '2026-06']) {
+      for (const day of [12, 13, 14]) seedRun(ctx.db, ctx.projectId, branded, { createdAt: `${month}-${day}T12:00:00.000Z`, trigger: 'manual', mentioned: true, cited: true })
+      for (const day of [15, 16]) seedRun(ctx.db, ctx.projectId, ctx.queryId, { createdAt: `${month}-${day}T12:00:00.000Z`, trigger: 'manual', mentioned: true, cited: false })
+    }
+    const res = await get('/api/v1/projects/cmp/visibility-compare?from=2026-05&to=2026-06')
+    expect(res.statusCode).toBe(200)
+    const dto = visibilityCompareDtoSchema.parse(JSON.parse(res.payload))
+    const metric = (key: string) => dto.metrics.find(m => m.key === key)!
+    expect(metric('cited-share-of-voice')).toMatchObject({
+      queryClass: 'non-brand',
+      from: { numerator: 1, denominator: 3, point: 0.3333 },
+      to: { numerator: 1, denominator: 3, point: 0.3333 },
+    })
+    // The class rates count the same project citations: 3 branded + 1 non-brand = the 4 pooled.
+    expect(metric('cited-rate-branded').from).toMatchObject({ numerator: 3, denominator: 3 })
+    expect(metric('cited-rate-non-brand').from).toMatchObject({ numerator: 1, denominator: 3 })
+    expect(metric('cited-rate')).toMatchObject({ queryClass: 'all', from: { numerator: 4, denominator: 6 } })
   })
 
   it('rejects missing or mis-ordered months', async () => {

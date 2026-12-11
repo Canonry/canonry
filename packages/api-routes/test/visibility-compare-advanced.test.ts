@@ -92,6 +92,12 @@ describe('Advanced monthly comparison', () => {
     const property = await compare('&scope=property&scopeKey=bayside')
     expect(property.metrics.find(metric => metric.key === 'mention-rate-branded')?.from).toMatchObject({ numerator: 0, denominator: 2 })
     expect(property.metrics.find(metric => metric.key === 'mention-rate-non-brand')?.from).toMatchObject({ denominator: 0, point: null })
+    // No non-brand row in this scope: cited share of voice has no observations,
+    // and the frame, which records source capture, still says it left none out.
+    const citedShare = property.metrics.find(metric => metric.key === 'cited-share-of-voice')
+    for (const side of [citedShare?.from, citedShare?.to]) {
+      expect(side).toEqual({ availability: 'no-observations', point: null, ciLow: null, ciHigh: null, numerator: 0, denominator: 0, excludedUnknown: 0 })
+    }
   })
   it('intersects exact market edges, Property and provider before counting either signal', async () => {
     const plan = frozenPlan(); const id = seedVersion(plan)
@@ -122,7 +128,7 @@ describe('Advanced monthly comparison', () => {
     expect(dto.classComparison?.continuity.status).toBe('insufficient-data')
     expect(dto.metrics.find(metric => metric.key === 'mention-rate-non-brand')?.to.denominator).toBe(0)
   })
-  it('leaves answers with incomplete source capture out of every pooled citation figure', async () => {
+  it('leaves answers with incomplete source capture out of every citation figure', async () => {
     const plan = frozenPlan(); const id = seedVersion(plan)
     for (let day = 10; day < 15; day++) seedRun(plan, id, `2026-08-${day}T12:00:00.000Z`)
     for (let day = 10; day < 15; day++) seedRun(plan, id, `2026-09-${day}T12:00:00.000Z`, true)
@@ -133,8 +139,11 @@ describe('Advanced monthly comparison', () => {
     expect(cited.from).toMatchObject({ numerator: 20, denominator: 20, point: 1, excludedUnknown: 0 })
     expect(cited.to).toMatchObject({ numerator: 0, denominator: 0, point: null, availability: 'no-observations', excludedUnknown: 20 })
     expect(cited.verdict).toBe('insufficient-data')
+    // Cited share of voice reads Harbor's non-brand answers only: the two
+    // exec-nearby answers of each of the five sweeps.
     const share = dto.metrics.find(metric => metric.key === 'cited-share-of-voice')!
-    expect(share.to).toMatchObject({ numerator: 0, denominator: 0, excludedUnknown: 20 })
+    expect(share.queryClass).toBe('non-brand')
+    expect(share.to).toMatchObject({ numerator: 0, denominator: 0, excludedUnknown: 10 })
     expect(share.verdict).toBe('insufficient-data')
   })
   it('counts a class cited rate\'s no-search answers apart from its incomplete captures', async () => {
@@ -257,11 +266,13 @@ describe('Advanced monthly comparison', () => {
       from: [{ domain: 'challenger.example', mentions: 2 }, { domain: 'other.example', mentions: 1 }],
       to: [{ domain: 'challenger.example', mentions: 2 }],
     })
-    // Cited share of voice pools the group's four answers. August: Harbor is
-    // cited in all 4, Challenger in the 2 OpenAI answers; September: 0 against 4.
+    // Cited share of voice reads the same two non-brand answers, not the
+    // group's four (pooled: 4 / 6, then 0 / 4). August: Harbor is cited in
+    // both, Challenger in the OpenAI answer; September: 0 against 2.
     expect(dto.metrics.find(metric => metric.key === 'cited-share-of-voice')).toMatchObject({
-      from: { numerator: 4, denominator: 6, excludedUnknown: 0 },
-      to: { numerator: 0, denominator: 4, excludedUnknown: 0 },
+      queryClass: 'non-brand',
+      from: { numerator: 2, denominator: 3, point: 0.6667, excludedUnknown: 0 },
+      to: { numerator: 0, denominator: 2, point: 0, excludedUnknown: 0 },
     })
   })
   it('leaves probe sweeps out of the frozen class frame', async () => {
