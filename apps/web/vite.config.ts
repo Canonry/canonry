@@ -37,6 +37,11 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
+      // The contracts barrel re-exports pure helpers and schemas. Skip modules
+      // whose exports the dashboard never uses, even if they construct schemas.
+      treeshake: {
+        moduleSideEffects: [{ test: /\/packages\/contracts\/src\/[^/]+\.ts$/, sideEffects: false }],
+      },
       output: {
         // Let the bundler split optional features by route. Manually grouping
         // charts or Markdown drags their shared React dependencies into startup.

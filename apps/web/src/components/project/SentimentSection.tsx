@@ -3,7 +3,7 @@ import { createContext, Suspense, useCallback, useContext, useEffect, useId, use
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { lazyRouteComponent } from '@tanstack/react-router'
 import { ChevronDown } from 'lucide-react'
-import type { SentimentEvidenceItem, SentimentJobSummary, SentimentOutcome, SentimentSettings, SentimentSummary, SentimentSelection, SentimentBackfillPreview, SentimentBackfillSelection, SentimentOverview, SentimentHeadline, SentimentAssessmentSummary, SentimentEvidenceSelection } from '@canonry/canonry-contracts'
+import type { SentimentEvidenceItem, SentimentJobSummary, SentimentOutcome, SentimentSettings, SentimentSummary, SentimentSelection, SentimentBackfillPreview, SentimentBackfillSelection, SentimentHeadline, SentimentAssessmentSummary, SentimentEvidenceSelection } from '@canonry/canonry-contracts'
 import { describeError, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
@@ -11,9 +11,12 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { WriteButton } from '../shared/AccessControls.js'
 import { formatTimestamp } from '../../lib/format-helpers.js'
-import { fetchSentimentEvidence, fetchSentimentJob, fetchSentimentSettings, isEmbed, previewSentimentBackfill, submitSentimentBackfill, updateSentimentSettings } from '../../api.js'
+import { fetchSentimentEvidence, fetchSentimentJob, fetchSentimentSettings, previewSentimentBackfill, submitSentimentBackfill, updateSentimentSettings } from '../../api.js'
 import { sentimentQueryKey, useSentiment } from '../../queries/sentiment.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { SENTIMENT_MIN_RATED, SENTIMENT_OVERVIEW_COPY, sentimentIntervalText, showsFavorableShare } from '../shared/SentimentOverviewMetric.js'
+
+export { SENTIMENT_MIN_RATED, showsFavorableShare, SentimentOverviewMetric, showsSentimentOverview } from '../shared/SentimentOverviewMetric.js'
 
 const AnswerMarkdown = lazyRouteComponent(() => import('../shared/AnswerMarkdown.js'), 'AnswerMarkdown')
 
@@ -21,19 +24,9 @@ type QueryClass = 'branded' | 'non-brand'
 type QueryClassView = QueryClass | 'all' | 'unclassified' | 'unknown'
 type RunOption = { id: string; label: string }
 const CLASS_LABEL: Record<QueryClass, string> = { branded: 'Branded', 'non-brand': 'Non-brand' }
-/**
- * Fewer ratings than this and a class line's Favorable column shows the empty
- * value instead of a favorable share, and the portfolio figure reads "too few":
- * one or two ratings swing the share from 0% to 100%. The Rated column still
- * shows its share of answers rated, and the rated outcome counts stay in
- * Details. Query rows keep their share beside its rating count.
- */
-export const SENTIMENT_MIN_RATED = 10
-export function showsFavorableShare(judged: number): boolean { return judged >= SENTIMENT_MIN_RATED }
 export const SENTIMENT_COPY = {
-  states: { disabled: 'Sentiment is off.', 'not-measured': 'No ratings yet.', processing: 'Analyzing sentiment…', canceled: 'Analysis canceled.', partial: 'Partial results.', failed: 'Analysis failed.', complete: 'Analysis complete.', unsupported: 'Sentiment unavailable.' },
+  ...SENTIMENT_OVERVIEW_COPY,
   noJudgments: 'No ratings available.',
-  tooFew: 'too few',
   /** Why a Favorable column is empty: its tooltip, its screen-reader text and the Details row. */
   minRated: `Shown from ${SENTIMENT_MIN_RATED} ratings`,
   partial: 'Partial results',
@@ -67,7 +60,6 @@ export const SENTIMENT_COPY = {
   },
   /** Branded Details: the server's most criticized Properties in this view. */
   properties: { title: 'Most criticized properties', evidence: 'unfavorable and mixed', viewAll: 'View all unfavorable and mixed answers', allEvidence: 'Branded queries, unfavorable and mixed' },
-  overall: 'Favorable share of ratings in answers to branded queries. Each saved answer-subject assessment counts once. Answers with no opinion, or where it is unclear who they name, are left out.',
   favorable: 'The favorable share of favorable, mixed and unfavorable ratings in answers to branded queries. Each rating covers one subject named in an answer; answers with no opinion are left out.',
 } as const
 /** The app's empty value for a metric with no figure, as the Property and query-group tables write it. */
@@ -95,10 +87,6 @@ function outcomeTone(outcome: string | null | undefined) { return outcome === 'f
 
 /** Branded is the only sentiment figure; non-brand shows only its unfavorable and mixed answers. */
 const CRITICISM_OUTCOMES: SentimentOutcome[] = ['mixed', 'unfavorable']
-/** The Wilson interval in the shared percent format, or null when nothing was judged. */
-function sentimentIntervalText(score: Pick<SentimentHeadline['score'], 'interval'>): string | null {
-  return score.interval ? `${formatPercent(score.interval.low, RatioUnits.fraction)} to ${formatPercent(score.interval.high, RatioUnits.fraction)}` : null
-}
 /** The fill each rated outcome draws with: blue favorable, amber mixed, red unfavorable (blue and red stay apart for red-green color blindness). */
 const OUTCOME_FILL: Record<typeof RATED_OUTCOMES[number], string> = { favorable: 'progress-fill-info', mixed: 'progress-fill-caution', unfavorable: 'progress-fill-negative' }
 function ratingCount(judged: number) { return `${judged} ${judged === 1 ? 'rating' : 'ratings'}` }
@@ -287,33 +275,6 @@ function SentimentHeadlineDetails({ value, queryClass, open, setOpenClass }: { v
       {value.reason && <p className="sentiment-class-details-reason">{value.reason}</p>}
     </div>
   </>
-}
-
-/** An overview shows the measured branded score, or no sentiment metric: non-brand answers name you only to recommend you. */
-export function showsSentimentOverview(value?: SentimentOverview): value is SentimentOverview {
-  return Boolean(value?.configured && value.branded.coverage.judged > 0 && value.branded.score.favorableRate !== null) && !isEmbed()
-}
-
-/**
- * Portfolio values come from the existing overview response, never separate
- * per-card requests. Below {@link SENTIMENT_MIN_RATED} ratings the figure
- * reads "too few", as the Tone card does; the counts stay in the ⓘ.
- */
-export function SentimentOverviewMetric({ value }: { value?: SentimentOverview }) {
-  if (!showsSentimentOverview(value)) return null
-  const headline = value.branded
-  const judged = headline.coverage.judged
-  const interval = sentimentIntervalText(headline.score)
-  const detail = `${SENTIMENT_COPY.overall} ${judged} of ${headline.coverage.selected} judged${interval ? `, 95% interval ${interval}` : ''}. ${headline.provisional ? 'Provisional. ' : ''}${SENTIMENT_COPY.states[headline.state]}${headline.reason ? ` ${headline.reason}` : ''}`
-  return <div className="project-row-stat" data-sentiment-score>
-    <div className="metric-inline-block">
-      <div className="flex items-center gap-1"><p className="metric-inline-label">Sentiment</p><span className="relative z-10"><InfoTooltip text={detail} placement="bottom" /></span></div>
-      {showsFavorableShare(judged)
-        ? <p className="metric-inline-value">{headline.score.favorableDisplay}<span className="sr-only"> favorable judgments, branded queries</span></p>
-        : <p className="metric-inline-value text-secondary">{SENTIMENT_COPY.tooFew}<span className="sr-only"> ratings for a favorable share, {judged} of {SENTIMENT_MIN_RATED} needed, branded queries</span></p>}
-      <p className="metric-inline-caption" aria-hidden="true"></p>
-    </div>
-  </div>
 }
 
 interface ScopeValue {

@@ -5,7 +5,7 @@ import { formatDate, formatPercent, RatioUnits } from '@canonry/canonry-contract
 
 import { Button } from '../components/ui/button.js'
 import { Card } from '../components/ui/card.js'
-import { SentimentOverviewMetric, showsSentimentOverview } from '../components/project/SentimentSection.js'
+import { SentimentOverviewMetric, showsSentimentOverview } from '../components/shared/SentimentOverviewMetric.js'
 import { StatusBadge } from '../components/shared/StatusBadge.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { CHECKING_HEALTH_SNAPSHOT, buildSystemHealthCards, serviceStatusTooltip, systemHealthNeedingAttention } from '../lib/health-helpers.js'
