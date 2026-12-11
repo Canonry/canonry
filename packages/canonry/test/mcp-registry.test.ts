@@ -25,10 +25,6 @@ function compactMeasurementCase(scenario: NativeDispatchCase): NativeDispatchCas
 }
 
 const expectedToolNames = [
-  'canonry_wordpress_posts',
-  'canonry_wordpress_post',
-  'canonry_wordpress_create_post',
-  'canonry_wordpress_update_post',
   'canonry_seo_operator_task',
   'canonry_seo_operator_reconcile',
   'canonry_seo_context',
@@ -458,6 +454,10 @@ const expectedToolNames = [
   'canonry_conversion_tracking_contract_create',
   'canonry_conversion_tracking_contract_update',
   'canonry_conversion_tracking_contract_delete',
+  'canonry_wordpress_posts',
+  'canonry_wordpress_post',
+  'canonry_wordpress_create_post',
+  'canonry_wordpress_update_post',
   'canonry_wordpress_status',
   'canonry_wordpress_pages',
   'canonry_wordpress_page',

@@ -6,6 +6,8 @@ import {
   wordpressBulkMetaResultDtoSchema,
   wordpressDiffDtoSchema,
   wordpressEnvSchema,
+  wordpressListPostsInputSchema, wordpressCreatePostRequestSchema, wordpressUpdatePostRequestSchema,
+  wordpressPostListDtoSchema, wordpressPostSummaryDtoSchema, wordpressPostDetailDtoSchema, wordpressPostCreateDtoSchema,
   wordpressLlmsTxtDtoSchema,
   wordpressManualAssistDtoSchema,
   wordpressMediaDtoSchema,
@@ -53,7 +55,44 @@ const profile = z.strictObject({
   ])).min(1)).describe('Map each approved page slug to schema types or FAQPage entries with faqs.'),
 })
 
+const wordpressPostKey = { project: projectNameSchema, id: wordpressPostSummaryDtoSchema.shape.id }
 export const wordpressTools = [
+  defineTool({
+    name: 'canonry_wordpress_posts', title: 'Find WordPress posts',
+    description: 'Read one page of posts from the connected site. Filter by status or exact caller reference. Continue with nextCursor and the same filters.',
+    ...read,
+    inputSchema: wordpressListPostsInputSchema.extend({ project: projectNameSchema, env: wordpressEnvSchema.optional() }),
+    outputSchema: wordpressPostListDtoSchema,
+    openApiOperations: ['GET /api/v1/projects/{name}/wordpress/posts'],
+    handler: (client, { project, ...filters }) => client.wordpressListPosts(project, filters),
+  }),
+  defineTool({
+    name: 'canonry_wordpress_post', title: 'Read a WordPress post',
+    description: 'Read the editable post fields and modifiedAt from the connected site. Use the same environment for subsequent edits.',
+    ...read,
+    inputSchema: z.strictObject({ ...wordpressPostKey, env: wordpressEnvSchema.optional() }),
+    outputSchema: wordpressPostDetailDtoSchema,
+    openApiOperations: ['GET /api/v1/projects/{name}/wordpress/posts/{id}'],
+    handler: (client, { project, id, env }) => client.wordpressGetPost(project, id, env),
+  }),
+  defineTool({
+    name: 'canonry_wordpress_create_post', title: 'Create a WordPress draft',
+    description: 'Create a draft or adopt an existing post by reference. Supply a unique reference or explicitly set noReference to true. After an uncertain write, inspect WordPress before retrying.',
+    ...write,
+    inputSchema: wordpressCreatePostRequestSchema.safeExtend(approved.shape),
+    outputSchema: wordpressPostCreateDtoSchema,
+    openApiOperations: ['POST /api/v1/projects/{name}/wordpress/posts'],
+    handler: (client, { project, confirm: _confirm, ...request }) => client.wordpressCreatePost(project, request),
+  }),
+  defineTool({
+    name: 'canonry_wordpress_update_post', title: 'Edit a WordPress draft',
+    description: 'Send only changed fields and the reviewed modifiedAt as expectedModified. Inspect conflicts and unknown outcomes before further edits. Never publishes.',
+    ...write,
+    inputSchema: wordpressUpdatePostRequestSchema.safeExtend({ ...wordpressPostKey, ...approved.shape }),
+    outputSchema: wordpressPostDetailDtoSchema,
+    openApiOperations: ['PATCH /api/v1/projects/{name}/wordpress/posts/{id}'],
+    handler: (client, { project, id, confirm: _confirm, ...request }) => client.wordpressUpdatePost(project, id, request),
+  }),
   defineTool({
     ...read, name: 'canonry_wordpress_status', title: 'Check WordPress connection',
     description: 'Check reachability, authentication and the default environment for the connected live and staging sites.',

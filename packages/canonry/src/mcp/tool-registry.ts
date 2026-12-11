@@ -112,8 +112,6 @@ import {
   snapshotRequestInputSchema,
   trafficConnectCloudRunRequestSchema,
   trafficConnectWordpressRequestSchema,
-  wordpressEnvSchema, wordpressListPostsInputSchema, wordpressCreatePostRequestSchema, wordpressUpdatePostRequestSchema,
-  wordpressPostListDtoSchema, wordpressPostSummaryDtoSchema, wordpressPostDetailDtoSchema, wordpressPostCreateDtoSchema,
   trafficConnectVercelRequestSchema,
   parseTrafficEventKindFilter,
   TRAFFIC_EVENT_KIND_FILTER_HINT,
@@ -1570,44 +1568,7 @@ const seoKeywordGapInputSchema = seoKeywordGapQuerySchema.extend({ project: proj
 const seoMarketRankingInputSchema = seoMarketRankingQuerySchema.extend({ project: projectNameSchema })
 const seoMarketRankingSummaryInputSchema = seoMarketRankingSummaryQuerySchema.extend({ project: projectNameSchema })
 
-const wordpressPostKey = { project: projectNameSchema, id: wordpressPostSummaryDtoSchema.shape.id }
 const rawCanonryMcpTools = [
-  defineTool({
-    name: 'canonry_wordpress_posts', title: 'Find WordPress posts',
-    description: 'Read one page of posts from the connected site. Filter by status or exact caller reference. Continue with nextCursor and the same filters.',
-    access: 'read', tier: 'wordpress', annotations: readAnnotations(true),
-    inputSchema: wordpressListPostsInputSchema.extend({ project: projectNameSchema, env: wordpressEnvSchema.optional() }),
-    outputSchema: wordpressPostListDtoSchema,
-    openApiOperations: ['GET /api/v1/projects/{name}/wordpress/posts'],
-    handler: (client, { project, ...filters }) => client.wordpressListPosts(project, filters),
-  }),
-  defineTool({
-    name: 'canonry_wordpress_post', title: 'Read a WordPress post',
-    description: 'Read the editable post fields and modifiedAt from the connected site. Use the same environment for subsequent edits.',
-    access: 'read', tier: 'wordpress', annotations: readAnnotations(true),
-    inputSchema: z.strictObject({ ...wordpressPostKey, env: wordpressEnvSchema.optional() }),
-    outputSchema: wordpressPostDetailDtoSchema,
-    openApiOperations: ['GET /api/v1/projects/{name}/wordpress/posts/{id}'],
-    handler: (client, { project, id, env }) => client.wordpressGetPost(project, id, env),
-  }),
-  defineTool({
-    name: 'canonry_wordpress_create_post', title: 'Create a WordPress draft',
-    description: 'Create a draft or adopt an existing post by reference. Supply a unique reference or explicitly set noReference to true. After an uncertain write, inspect WordPress before retrying.',
-    access: 'write', tier: 'wordpress', annotations: writeAnnotations({ idempotentHint: false }),
-    inputSchema: wordpressCreatePostRequestSchema.safeExtend({ project: projectNameSchema }),
-    outputSchema: wordpressPostCreateDtoSchema,
-    openApiOperations: ['POST /api/v1/projects/{name}/wordpress/posts'],
-    handler: (client, { project, ...request }) => client.wordpressCreatePost(project, request),
-  }),
-  defineTool({
-    name: 'canonry_wordpress_update_post', title: 'Edit a WordPress draft',
-    description: 'Send only changed fields and the reviewed modifiedAt as expectedModified. Inspect conflicts and unknown outcomes before further edits. Never publishes.',
-    access: 'write', tier: 'wordpress', annotations: writeAnnotations({ idempotentHint: false, destructiveHint: true }),
-    inputSchema: wordpressUpdatePostRequestSchema.safeExtend(wordpressPostKey),
-    outputSchema: wordpressPostDetailDtoSchema,
-    openApiOperations: ['PATCH /api/v1/projects/{name}/wordpress/posts/{id}'],
-    handler: (client, { project, id, ...request }) => client.wordpressUpdatePost(project, id, request),
-  }),
   defineTool({
     name: 'canonry_seo_operator_task', title: 'Inspect private SEO receipt',
     description: 'Host operator only. Inspect the reserved cost and upstream receipt of an exact task. Customer admin scope does not authorize this tool.',

@@ -51,3 +51,32 @@ it('keeps WordPress live data and approved edits behind their respective grants 
   expect((await writer.callTool({ name, arguments: approved })).structuredContent).toMatchObject({ env: 'live', slug: 'hours', content: edit.content })
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it('requires a target and approval for each draft write and sends only the selected site and edit', async () => {
+  const draft = {
+    id: 17, env: 'staging', slug: 'news', title: 'News', status: 'draft', modifiedAt: '2026-12-07T15:02:00Z',
+    link: null, reference: 'article-17', content: '', excerpt: '', categories: [1], tags: [], author: 1, featuredMedia: 0,
+  }
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    writes.push(await request.json())
+    return Response.json(request.method === 'POST' ? { ...draft, adopted: false } : draft)
+  })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const writer = await connect('all', ['*'])
+  for (const [name, target, fields] of [
+    ['canonry_wordpress_create_post', {}, { title: 'News', slug: 'news', reference: 'article-17' }],
+    ['canonry_wordpress_update_post', { id: 17 }, { title: 'News', expectedModified: draft.modifiedAt }],
+  ] as const) {
+    const args = { project: 'acme', ...target, ...fields }
+    for (const missing of [{ env: 'staging' }, { confirm: true }]) {
+      const refused = await writer.callTool({ name, arguments: { ...args, ...missing } })
+      expect(refused.structuredContent).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    }
+    expect(writes).toEqual([])
+    const saved = await writer.callTool({ name, arguments: { ...args, env: 'staging', confirm: true } })
+    expect(saved.structuredContent).toMatchObject(draft)
+    expect(writes.splice(0)).toEqual([{ ...fields, env: 'staging' }])
+  }
+})
