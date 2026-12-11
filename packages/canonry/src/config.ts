@@ -1114,7 +1114,7 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   for (const [key, value] of Object.entries(config)) {
     // A password migration can finish after a disconnect. Only the targeted
     // connection editor owns this section once the file exists.
-    if (onDisk && key === 'wordpress') continue
+    if (onDisk && (key === 'wordpress' || key === 'indexnow')) continue
     if (value !== undefined) {
       merged[key] = value
     }

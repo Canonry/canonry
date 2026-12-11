@@ -123,6 +123,24 @@ describe('createServer config persistence', () => {
     expect(google.statusCode).toBe(200)
   }
 
+  it('preserves current IndexNow keys across a delayed dashboard save', async () => {
+    const file = path.join(root, 'indexnow', 'config.yaml')
+    const { authorization } = await startDashboard({ loadFrom: file })
+    const headers = { authorization }
+    const project = '/api/v1/projects/one'
+    const url = project + '/indexnow'
+    const created = await app!.inject({ method: 'PUT', url: project, headers, payload: {
+      displayName: 'One', canonicalDomain: 'one.example', country: 'US', language: 'en',
+    } })
+    expect(created.statusCode).toBe(201)
+    const set = () => app!.inject({ method: 'PUT', url, headers, payload: { key: 'synthetic-one' } })
+    expect((await set()).statusCode).toBe(200)
+    const beforeMigration = loadConfig(file)
+    expect((await app!.inject({ method: 'DELETE', url, headers })).json()).toEqual({ removed: true })
+    saveConfig({ ...beforeMigration, dashboardPasswordHash: 'migrated' }, file)
+    expect(loadConfig(file).indexnow?.keys).toEqual([])
+  })
+
   it('disconnects only the reviewed WordPress connection and keeps memory intact on a failed save', async () => {
     const file = path.join(root, 'wordpress', 'config.yaml')
     const first = {
