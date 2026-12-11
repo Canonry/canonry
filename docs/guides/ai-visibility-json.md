@@ -77,6 +77,7 @@ The export does not carry the class, so this filter joins it from `cnry query li
     provider: .[0].provider,
     answers: length,
     mentioned: (map(select(.answerMentioned == true)) | length),
+    mentionMeasured: (map(select(.answerMentioned != null)) | length),
     cited: (map(select(.cited == true)) | length),
     citationMeasured: (map(select(.cited != null)) | length)
   })
@@ -88,24 +89,24 @@ Then run it:
 jq --slurpfile q "queries-$today.json" -f summary.jq "answers-$today.json"
 ```
 
-The citation denominator (`citationMeasured`) leaves out answers from engines with no source list. On frozen measurement-plan frames, `cnry visibility-compare` also leaves out answers where the engine did not search the web; its Simple project frame counts them as misses. The export does not mark those answers, so the two cited rates can use different denominators. `unclassified` collects answers whose query has no single class, for example when the project has no brand name to match, and answers to queries removed since (`queryId: null`). Never fold them into `non-brand`.
+Use `mentioned / mentionMeasured` for mention rate. If no answer was checked, report the rate as unavailable. The citation denominator (`citationMeasured`) leaves out answers from engines with no source list. On frozen measurement-plan frames, `cnry visibility-compare` also leaves out answers where the engine did not search the web; its Simple project frame counts them as misses. The export does not mark those answers, so the two cited rates can use different denominators. `unclassified` collects answers whose query has no single class, for example when the project has no brand name to match, and answers to queries removed since (`queryId: null`). Never fold them into `non-brand`.
 
-Sample output for one sweep of the [public demo](https://custom-demo.canonry.ai/projects/summit-roofing). This is fictional data, not a measurement:
+Sample output for week 6 of the [Summit Roofing demo](https://custom-demo.canonry.ai/projects/summit-roofing). The demo uses fictional data.
 
 ```json
 [
-  { "queryClass": "branded", "provider": "claude", "answers": 2, "mentioned": 2, "cited": 1, "citationMeasured": 2 },
-  { "queryClass": "branded", "provider": "gemini", "answers": 2, "mentioned": 2, "cited": 2, "citationMeasured": 2 },
-  { "queryClass": "branded", "provider": "openai", "answers": 2, "mentioned": 2, "cited": 2, "citationMeasured": 2 },
-  { "queryClass": "non-brand", "provider": "claude", "answers": 8, "mentioned": 3, "cited": 2, "citationMeasured": 8 },
-  { "queryClass": "non-brand", "provider": "gemini", "answers": 8, "mentioned": 5, "cited": 3, "citationMeasured": 8 },
-  { "queryClass": "non-brand", "provider": "openai", "answers": 8, "mentioned": 6, "cited": 5, "citationMeasured": 8 }
+  { "queryClass": "branded", "provider": "claude", "answers": 2, "mentioned": 2, "mentionMeasured": 2, "cited": 1, "citationMeasured": 2 },
+  { "queryClass": "branded", "provider": "gemini", "answers": 2, "mentioned": 2, "mentionMeasured": 2, "cited": 2, "citationMeasured": 2 },
+  { "queryClass": "branded", "provider": "openai", "answers": 2, "mentioned": 2, "mentionMeasured": 2, "cited": 2, "citationMeasured": 2 },
+  { "queryClass": "non-brand", "provider": "claude", "answers": 8, "mentioned": 3, "mentionMeasured": 8, "cited": 2, "citationMeasured": 8 },
+  { "queryClass": "non-brand", "provider": "gemini", "answers": 8, "mentioned": 5, "mentionMeasured": 8, "cited": 3, "citationMeasured": 8 },
+  { "queryClass": "non-brand", "provider": "openai", "answers": 8, "mentioned": 6, "mentionMeasured": 8, "cited": 5, "citationMeasured": 8 }
 ]
 ```
 
 In this sweep, every branded answer names the brand. The non-brand rows show whether engines name or cite you when the buyer did not ask for you.
 
-For a month-over-month verdict with confidence intervals, use `cnry visibility-compare`. Its lead metric, named share of voice, reads non-brand queries. Every row names the queries it counts in `queryClass`. A row marked `all`, such as `mention-rate` or `cited-rate`, pools branded and non-brand queries, so read `mention-rate-non-brand` and `cited-rate-non-brand` instead. With one sweep a week, a month holds 4 or 5 runs, and the command flags a month with fewer than 5 as `lowRunCount` because its interval is wide. `cnry visibility-stats` returns the counts behind each rate. See the [CLI handbook](../../skills/canonry/references/canonry-cli.md#aggregated-visibility-stats-cnry-visibility-stats).
+For a month-over-month verdict with confidence intervals, use `cnry visibility-compare`. Named and cited share of voice use non-brand queries by default. When Canonry cannot classify the queries, the shares pool all classes. Every row names the queries it counts in `queryClass`. A row marked `all`, such as `mention-rate` or `cited-rate`, pools branded and non-brand queries, so read `mention-rate-non-brand` and `cited-rate-non-brand` instead. With one sweep a week, a month holds 4 or 5 runs, and the command flags a month with fewer than 5 as `lowRunCount` because its interval is wide. `cnry visibility-stats` returns the counts behind each rate. See the [CLI handbook](../../skills/canonry/references/canonry-cli.md#aggregated-visibility-stats-cnry-visibility-stats).
 
 ## Fields in each record
 
@@ -116,7 +117,9 @@ For a month-over-month verdict with confidence intervals, use `cnry visibility-c
 | `queryId`, `query` | The tracked query, as it read when the engine answered. `queryId` is `null` if the query was removed later |
 | `provider`, `model` | The engine route and the model Canonry requested |
 | `location` | The location label of the sweep. `null` when the sweep had no location, or when the engine did not apply it |
-| `answerMentioned` | `true` when the answer text names your brand, `false` when it does not, `null` when it was not checked |
+| `answerMentioned` | Whether the answer counts as a mention of the project brand. `null` means unchecked |
+| `mentionIdentity` | `wrong-subject` for a namesake on a Simple project. Otherwise `null` |
+| `wrongSubjectTargetKeys` | Stable Property keys excluded by wrong-subject verdicts on an Advanced portfolio. Otherwise `[]` |
 | `mentionState` | `mentioned`, `not-mentioned` or `null` |
 | `cited` | `true` when a source links to your domain, `false` when none does, `null` when the engine has no source list |
 | `citationState` | `cited`, `not-cited` or `not-measured` |
@@ -125,31 +128,32 @@ For a month-over-month verdict with confidence intervals, use `cnry visibility-c
 | `answerText`, `groundingSources`, `searchQueries` | The answer, its sources and the searches the engine ran |
 | `runId`, `runCreatedAt`, `runStatus` | The sweep that produced the answer |
 
-One record from the demo, shortened to the fields above:
+In this answer from the same sweep, Claude named Summit Roofing but linked only to another site.
 
 ```json
 {
-  "runId": "demo-summit-week-1",
-  "queryId": "demo-summit-query-2",
-  "query": "roof repair contractor near me",
+  "runId": "demo-summit-week-6",
+  "queryId": "demo-summit-query-3",
+  "query": "emergency roof leak repair",
   "provider": "claude",
   "model": "claude-sonnet-demo",
   "location": null,
   "citationState": "not-cited",
   "cited": false,
-  "answerMentioned": false,
-  "mentionState": "not-mentioned",
-  "citedDomains": ["roofcraft.example", "local-contractor-directory.example"],
-  "citedUrls": [
-    "https://roofcraft.example/roof-replacement/",
-    "https://local-contractor-directory.example/roofing/"
-  ]
+  "answerMentioned": true,
+  "mentionState": "mentioned",
+  "mentionIdentity": null,
+  "wrongSubjectTargetKeys": [],
+  "citedDomains": ["homeowner-guides.example"],
+  "citedUrls": ["https://homeowner-guides.example/roof-leaks/"]
 }
 ```
 
 Never count `null` as a miss. `answerMentioned: null` means the mention was not checked. `cited: null` means the engine has no source list to check, as with local models. A web-search answer that returned no sources is `false`.
 
-`answerMentioned` is the brand-name match. The sentiment check, which is off by default, can judge that an answer is about a different company with the same name. Canonry then stores `false` for that answer, so the export and `cnry visibility-compare` agree on which answers mention you. The check runs in the background after Canonry stores each answer, so an export taken right after the sweep can still show `true` for an answer it has not judged yet. Runs under a measurement plan are the exception. Their answers keep `true`, so the export can show more mentions than the plan's reports.
+The optional sentiment check can identify a different business with the same name. On Simple projects, `mentionIdentity: "wrong-subject"` means Canonry already set `answerMentioned` to `false`. On Advanced portfolios, `wrongSubjectTargetKeys` lists the Properties for which the answer no longer counts. The portfolio brand's `answerMentioned` is independent of those verdicts.
+
+The check runs in the background. Export again after it finishes to pick up late verdicts. CSV exports append `mention_identity` and `wrong_subject_target_keys_json`. Older JSON exports may omit both fields.
 
 ## What it costs
 

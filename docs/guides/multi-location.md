@@ -34,6 +34,7 @@ Track queries a local buyer would ask, such as `emergency plumber open on sunday
 ## Sweep every location
 
 ```bash
+cnry query add acme "emergency plumber open on sunday"
 cnry run acme --all-locations --wait --format json
 ```
 
@@ -69,6 +70,7 @@ Save this filter as `by-location.jq`:
     answers: length,
     locationApplied: (map(select(.location != null)) | length),
     mentioned: (map(select(.answerMentioned == true)) | length),
+    mentionMeasured: (map(select(.answerMentioned != null)) | length),
     cited: (map(select(.cited == true)) | length),
     citationMeasured: (map(select(.cited != null)) | length)
   })
@@ -85,19 +87,20 @@ jq --slurpfile runs runs.json --slurpfile q queries.json -f by-location.jq answe
 ```
 
 - `location` is the run's location. A measurement-plan sweep has no single run location, so its answers use their own. Answers end up under `none` when their sweep had no location, or when a plan answer's engine did not apply it.
-- `locationApplied` counts the answers whose engine used the location. A city where it is far below `answers` is measured mostly without its location.
+- Divide `mentioned` by `mentionMeasured` and `cited` by `citationMeasured`. A zero denominator means that rate is unavailable. On a portfolio these mentions refer to the portfolio brand. See [Property verdicts](ai-visibility-json.md#fields-in-each-record).
+- `locationApplied` counts answers with a recorded location label. Check [how each engine receives the location](#how-each-engine-receives-the-location) before inferring that the engine used it.
 - `unclassified` collects answers whose query has no single class, and answers to queries removed since (`queryId: null`). Never fold them into `non-brand`.
 
 Sample output from the [Harbor Resorts demo](https://custom-demo.canonry.ai/projects/harbor-resorts), one domain with three locations, with `since=2026-12-01`, which covered two weekly sweeps when this guide was written. It is a measurement-plan project, and the data is fictional. The demo sets mentions and citations together, so those two columns match here. In real answers they differ.
 
 ```json
 [
-  { "location": "Coastal Maine", "queryClass": "branded", "answers": 24, "locationApplied": 24, "mentioned": 18, "cited": 18, "citationMeasured": 24 },
-  { "location": "Coastal Maine", "queryClass": "non-brand", "answers": 24, "locationApplied": 24, "mentioned": 16, "cited": 16, "citationMeasured": 24 },
-  { "location": "Key West", "queryClass": "branded", "answers": 24, "locationApplied": 24, "mentioned": 18, "cited": 18, "citationMeasured": 24 },
-  { "location": "Key West", "queryClass": "non-brand", "answers": 24, "locationApplied": 24, "mentioned": 16, "cited": 16, "citationMeasured": 24 },
-  { "location": "Pacific Northwest", "queryClass": "branded", "answers": 24, "locationApplied": 24, "mentioned": 18, "cited": 18, "citationMeasured": 24 },
-  { "location": "Pacific Northwest", "queryClass": "non-brand", "answers": 24, "locationApplied": 24, "mentioned": 16, "cited": 16, "citationMeasured": 24 }
+  { "location": "Coastal Maine", "queryClass": "branded", "answers": 24, "locationApplied": 24, "mentioned": 18, "mentionMeasured": 24, "cited": 18, "citationMeasured": 24 },
+  { "location": "Coastal Maine", "queryClass": "non-brand", "answers": 24, "locationApplied": 24, "mentioned": 16, "mentionMeasured": 24, "cited": 16, "citationMeasured": 24 },
+  { "location": "Key West", "queryClass": "branded", "answers": 24, "locationApplied": 24, "mentioned": 18, "mentionMeasured": 24, "cited": 18, "citationMeasured": 24 },
+  { "location": "Key West", "queryClass": "non-brand", "answers": 24, "locationApplied": 24, "mentioned": 16, "mentionMeasured": 24, "cited": 16, "citationMeasured": 24 },
+  { "location": "Pacific Northwest", "queryClass": "branded", "answers": 24, "locationApplied": 24, "mentioned": 18, "mentionMeasured": 24, "cited": 18, "citationMeasured": 24 },
+  { "location": "Pacific Northwest", "queryClass": "non-brand", "answers": 24, "locationApplied": 24, "mentioned": 16, "mentionMeasured": 24, "cited": 16, "citationMeasured": 24 }
 ]
 ```
 

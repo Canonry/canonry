@@ -1185,7 +1185,7 @@ out. `sourceId`, inclusive `since`/`until` (default the last 30 days) and `limit
 (1 to 500) filter. Stored rows only, no provider call. Viewers and embeds are denied.
 
 `canonry_traffic_import` is a write in the traffic toolkit. It imports up to 5,000
-raw access-log lines (1 MiB) per call, in nginx `combined` / Apache Combined Log
+raw access-log lines and 1,048,576 UTF-16 code units (1 MiB of ASCII) per call, in nginx `combined` / Apache Combined Log
 Format, into the project's `generic-log` source, which the first import that
 reads a line creates.
 `firstLineNumber` numbers the lines, so `issues` can name file lines. Every line
@@ -1199,7 +1199,7 @@ in `linesCoveredByOtherSource` and not stored. While
 another source records the project's
 traffic (connected, or in error after a failed sync), the import is refused with
 `details.reason: traffic-log-source-staged` until a person activates the log source. Project/source scope, for Simple and Advanced projects. No provider
-call. For a whole file, use `canonry traffic import`, which splits it.
+call. Use `cnry traffic import` for a whole file or [select multiple files in the dashboard](guides/crawlers-citations-referrals.md#import-several-log-files). Both split large files into requests.
 
 `canonry_journeys_summary`, `canonry_journeys_list` and `canonry_journey_get` read
 stored AI visitor journeys in the traffic toolkit: visitors with an AI-referred visit,

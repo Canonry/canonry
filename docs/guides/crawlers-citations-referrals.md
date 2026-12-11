@@ -1,6 +1,6 @@
 # Compare AI crawler visits with citations and referrals
 
-Canonry reads AI crawler visits (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot and others), AI user fetches and AI referrals from your server traffic. It also keeps the AI answers that cite your pages. This guide joins them by page path. For each page you see whether AI crawlers fetched it, whether AI answers cited it, and whether people arrived from an AI product.
+Canonry reads AI crawler visits (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot and others), AI user fetches and AI referrals from your server traffic. It also keeps the AI answers that cite your pages. `cnry traffic pages` joins these signals by page path in one read, over the same window.
 
 Everything on this page is in the open-source Canonry (MIT). Reading stored traffic and citations calls no provider.
 
@@ -16,118 +16,96 @@ A **citation** is a link to your page in an AI answer's sources. Canonry gets ci
 
 ## Connect a traffic source
 
-Canonry reads traffic from four hosts:
+Connect a live source or import access-log files:
 
 | Host | Connect with |
 | --- | --- |
 | Google Cloud Run | `cnry traffic connect cloud-run acme --gcp-project <id> --start-from-now` |
 | WordPress | The Canonry Traffic Logger plugin, then `cnry traffic connect wordpress acme --url https://acme.example --username <user> --app-password-file <path>` |
 | Vercel | `cnry traffic connect vercel acme --project-id <id> --team-id <id> --token-file <path>` |
-| Cloudflare | `cnry traffic connect cloudflare` writes a Worker, with direct push or Queue pull delivery. With `--deploy --zone-id <id> --confirm-route --confirm-fail-open` it also deploys it, and you then attach the route by hand |
+| Cloudflare | `cnry traffic connect cloudflare acme` writes a Worker, with direct push or Queue pull delivery. With `--deploy --zone-id <id> --confirm-route --confirm-fail-open` it also deploys it, and you then attach the route by hand |
+| nginx or Apache access logs | `cnry traffic import acme --file /var/log/nginx/access.log` reads Combined logs, plain text or gzip |
 
-Each source needs credentials and some setup on the host. Read [Server-side traffic](../../skills/canonry/references/server-side-traffic.md) for the steps. `cnry traffic sources acme --format json` lists the connected sources and their IDs.
+Live sources need credentials and some setup on the host. Read [Server-side traffic](../../skills/canonry/references/server-side-traffic.md) for the steps. `cnry traffic sources acme --format json` lists the sources and their IDs.
 
-## 1. Read the traffic and the cited pages
+### Import several log files
 
 ```bash
-since=$(date -u -v-30d +%F 2>/dev/null || date -u -d '30 days ago' +%F)
-cnry traffic events acme --kind crawler --group-by agent,path,status --since "$since" --limit 5000 --format json > crawler.json
-cnry traffic events acme --kind ai-user-fetch --group-by path,status --since "$since" --limit 5000 --format json > ai-user-fetch.json
-cnry traffic events acme --kind ai-referral --group-by path,status --since "$since" --limit 5000 --format json > ai-referral.json
-for class in non-brand branded; do
-  cnry citations urls acme --domain acme.example --window 30d --query-class "$class" --limit 1000 --format json > "cited-$class.json"
+# Import older rotated files first; stop if a file fails.
+for file in /var/log/nginx/access.log.2.gz /var/log/nginx/access.log.1 /var/log/nginx/access.log; do
+  cnry traffic import acme --file "$file" --format json || break
 done
 ```
 
-- `--group-by` returns totals for the whole window in `groups.entries`, one row for each combination of the fields you name. If `groups.truncated` is `true`, narrow the window.
-- `citations urls --domain acme.example` lists your own pages that answers cited, one row per URL with its `answers` count. If `truncated` is `true`, page through with `--cursor <nextCursor>`.
-- Branded and non-brand citations go in separate files. A branded query names your company, so a citation for it says little about how engines rank you for the category. `unclassifiedAnswers` counts answers to queries with no class, which neither file includes. `--query-class` needs a brand name or alias on the project, unless a measurement plan classifies the queries. See [Brand aliases](../../skills/canonry/references/canonry-cli.md#brand-aliases).
-- The traffic window starts at UTC midnight on `$since`; the citation window is the rolling 30 days before the read, so their start times can differ by less than a day. `--window` takes `7d`, `30d`, `90d` or `all`.
+In the dashboard, open **Traffic → Connect a source → Access-log files**. Select multiple plain or gzip files, older files first, then choose **Import files**. Files run one at a time in selection order. Use **Import logs** on an existing log source to add more files. The queue lasts until the window closes; imported traffic remains saved.
 
-## 2. Join them by path
+Retry a failed or stopped file to finish it. Canonry skips previously imported lines. The displayed counts belong to the current attempt. The CLI also supports rerunning the same file.
 
-Save this filter as `join.jq`:
+If another source records the project, Canonry stages the log source. **Switching pauses the current source and removes its sync schedule.** Save any custom cadence first. Reactivating a pull source creates the default schedule if none exists. Confirm the switch in the dashboard or run `cnry traffic activate acme --source <log-source-id>`, then retry the import.
 
-```jq
-def norm: sub("^https?://[^/]+"; "") | sub("[?#].*$"; "")
-  | gsub("/(\\d+|[0-9a-fA-F]{16,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?=/|$)"; "/:id")
-  | if . == "" then "/" elif . != "/" then sub("/$"; "") else . end;
-def search_engines: ["googlebot", "bingbot", "duckduckbot", "yandexbot", "baiduspider"];
-def counted: ((.status // 200) | . < 300 or . >= 400) and ((.agent // "") | IN(search_engines[]) | not);
-def hits($doc): reduce ($doc.groups.entries[] | select(counted)) as $e ({}; .[$e.path | norm] += $e.hits);
-def cites($doc): reduce ($doc.urls[]) as $u ({}; .[$u.url | norm] += $u.answers);
-hits($crawls[0]) as $crawl | hits($fetches[0]) as $fetch | hits($referrals[0]) as $ref
-| cites($nonbrand[0]) as $nb | cites($branded[0]) as $br
-| [$crawl, $fetch, $ref, $nb, $br] | map(keys) | add | unique
-| map({path: ., crawlerHits: ($crawl[.] // 0), userFetches: ($fetch[.] // 0), aiReferrals: ($ref[.] // 0),
-       citedNonBrand: ($nb[.] // 0), citedBranded: ($br[.] // 0)})
-| sort_by(-.citedNonBrand, -.aiReferrals, -.crawlerHits, -.citedBranded)
-| .[]
-```
+Import complete, unfiltered logs, including rotated files. A partial log still claims the span between the first and last request it reads in each hour, so live sources can leave requests missing from that file to the import. Identical lines in separately imported files can collapse as duplicates, including lines from different servers. These imports do not establish complete multi-server coverage. See the [access-log limits](../../skills/canonry/references/server-side-traffic.md#importing-an-access-log) before combining sources or servers.
 
-What the filter does:
-
-- It removes the host, the query string and a trailing slash, so `https://acme.example/pricing/` and `/pricing` become one row.
-- It writes number, long hex and UUID path segments as `:id`, as Canonry does when it stores traffic paths, so `/blog/2024/launch` matches the stored `/blog/:id/launch`.
-- It leaves out redirects (3xx), so a visit that redirects to another path counts once.
-- It leaves out classic search engines. Edit `search_engines` to keep them, or to drop other bot IDs from `--group-by agent` output.
-
-Then run it:
+## Read the page table
 
 ```bash
-jq -c -n --slurpfile crawls crawler.json --slurpfile fetches ai-user-fetch.json \
-  --slurpfile referrals ai-referral.json --slurpfile nonbrand cited-non-brand.json \
-  --slurpfile branded cited-branded.json -f join.jq
+# Last 30 days, with separate branded and non-brand citation columns.
+cnry traffic pages acme --format json
+
+# ChatGPT evidence for one page and the pages under it.
+cnry traffic pages acme --engine chatgpt --path /pricing --format json
+
+# Content pages, ordered by organic AI-referral arrivals.
+cnry traffic pages acme --path-class content --sort arrivals --format json
 ```
 
-Some of the rows from the [public demo](https://custom-demo.canonry.ai/projects/summit-roofing). The data is fictional, and the demo stores only one day of traffic:
+Each row shows AI crawler hits, verified AI crawler hits, classic search-engine crawler hits, AI user fetches and AI-referral arrivals. Arrivals split into organic, paid and unknown. Older arrivals recorded before the split stay in `aiReferralUnknownArrivals`. Redirect hops count separately.
 
-```json
-{"path":"/guides/how-much-does-a-roof-replacement-cost","crawlerHits":0,"userFetches":0,"aiReferrals":0,"citedNonBrand":7,"citedBranded":0}
-{"path":"/financing","crawlerHits":0,"userFetches":0,"aiReferrals":0,"citedNonBrand":6,"citedBranded":0}
-{"path":"/services","crawlerHits":0,"userFetches":36,"aiReferrals":48,"citedNonBrand":0,"citedBranded":0}
-{"path":"/","crawlerHits":108,"userFetches":0,"aiReferrals":0,"citedNonBrand":0,"citedBranded":0}
-{"path":"/about/warranty","crawlerHits":0,"userFetches":0,"aiReferrals":0,"citedNonBrand":0,"citedBranded":12}
-```
+An answer gives a page one citation credit even if it links to that page several times. The columns are `citedAnswers.nonBrand`, `.branded` and `.unclassified`. The report excludes mentions in the answer text.
 
-The demo's most cited page, `/about/warranty`, is cited only for the branded query `Summit Roofing warranty`. Pooled with the non-brand counts, it would rank first.
+- Both halves use whole UTC hours. `--until` includes the specified hour, or the whole day for a date alone. The response's `window.until` is the first hour **outside** the window.
+- The default order starts with non-brand cited answers. Check `scope.queryClassBasis`. An active v2 plan uses frozen assignments (`plan-assignments`). An answer can count in both classes, so avoid adding the columns. Otherwise Canonry uses [brand names and aliases](../../skills/canonry/references/canonry-cli.md#brand-aliases). When the basis is `unavailable`, classified counts are `null` and answers are unclassified.
+- `--engine chatgpt` narrows traffic to the engine operator's bots and referrals, and citations to its sweep providers' answers. It does not prove that a crawl caused a citation. A channel with no known representative is `null` (shown as `—` in text), not zero. Citations are also `null` when no in-scope sweep captured pages.
+- Paths lose their host, query string, fragment and trailing slash; number, long hex and UUID segments become `:id`. `/pricing/` and `https://acme.example/pricing?ref=x` therefore share a row. `citedHosts` lists the cited hosts joined there.
+- Follow `nextCursor` with `--cursor <value>` and the same filters until it is `null`. A changed evidence set refuses the cursor with reason `evidence-changed`; restart at the first page. The response's `pagingUntil` gives an older window for paging while sources sync. Keep the response's coverage and scope alongside exported rows.
 
-## Read the table
+The same read is available through `GET /api/v1/projects/acme/traffic/pages` and MCP `canonry_traffic_pages`.
 
-- **Crawled, not cited.** Engines can read the page, but answers to your tracked queries do not link to it. `cnry content gaps acme` names the competitors that answers cite instead, and `cnry citations urls acme --domain <competitor>` lists their cited pages.
+## Interpret the table
+
+- **Crawled, not cited.** When citation pages were measured, the crawls show access but the tracked answers did not link to the page. `cnry content gaps acme` names the competitors that answers cite instead, and `cnry citations urls acme --domain <competitor>` lists their cited pages.
 - **Cited, not crawled in the window.** An engine can cite a page from an older crawl or from a search index. A citation does not need a crawl in the same window. If a bot never fetches the page, check that `robots.txt` lets it in.
-- **Cited, no referrals.** People read the answer and did not click. This is common.
-- **Referrals or user fetches with no citations.** AI products send people to the page from answers to queries you do not track. Look at the landing page, then track the queries people probably ask.
+- **Cited, no referrals.** The tracked answers linked to the page, but the recorded traffic has no AI-referral arrival. That alone does not show how many people saw the answer or whether traffic recording was complete.
+- **Referrals or user fetches with no citations.** These can come from answers to queries you do not track. Look at the landing page, then track the queries people probably ask.
 
-Check which bot did the crawling before you compare. [OpenAI documents](https://developers.openai.com/api/docs/bots) GPTBot as a crawler for model training and OAI-SearchBot as the crawler that surfaces sites in ChatGPT search. Canonry records them as separate bots under `crawler`, and it counts ChatGPT-User under `ai-user-fetch`. To compare with ChatGPT citations, look at OAI-SearchBot and ChatGPT-User, not only at GPTBot.
+To see which bots read a page and the pages under it, run `cnry traffic events acme --kind crawler --path /pricing --group-by agent --format json`. To see which pages one bot read, use `--agent <bot-id> --group-by path`. The bot IDs are in `--group-by agent` output.
 
-To see which bots read a page and the pages under it, run `cnry traffic events acme --kind crawler --path /pricing --group-by agent --since "$since" --format json`. To see which pages one bot read, use `--agent <bot-id> --group-by path`. The bot IDs are in `--group-by agent` output.
+To match the page report, set `--since` to `window.since` and `--until` to one hour before `window.until`. For example, if the window ends at midnight on December 2, pass `--until 2026-12-01T23:00:00Z`. On `traffic events`, a date alone includes just that day's first hour.
 
 ## Count only verified crawlers
 
-The totals include `claimed_unverified` hits: requests with a known bot user agent that Canonry could not match to the operator's published IP ranges. That happens when the operator publishes no ranges, when the request has no client IP, or when the IP is outside the ranges. The bot can be real or an imitator. To count only verified hits, read the rows and filter them:
+`aiCrawlerHits` includes requests with a known bot user agent whose IP could not be verified. The bot can be real or an imitator. Use the already-computed `aiCrawlerVerifiedHits` column for only requests that matched the operator's published IP ranges:
 
 ```bash
-cnry traffic events acme --kind crawler --since "$since" --limit 5000 --format json |
-  jq -c '[.events[] | select(.verificationStatus == "verified")]
-      | group_by([.botId, .pathNormalized])
-      | map({bot: .[0].botId, path: .[0].pathNormalized, verifiedHits: (map(.hits) | add)})
-      | .[]'
+cnry traffic pages acme --format json |
+  jq -c '.pages[] | {path, aiCrawlerVerifiedHits, citedAnswers}'
 ```
 
-If `eventRows.nextCursor` is set, run the command again with `--cursor <value>` to get the next page. Vercel does not give Canonry the client IP, so every Vercel crawler hit is unverified.
+Follow `nextCursor` for every page as above. Vercel does not give Canonry the client IP, so every Vercel crawler hit is unverified.
 
 ## From Claude Code or Codex
 
 With the [Canonry plugin](../plugins.md) installed, ask:
 
-> Use Canonry for project acme. For the last 30 days, join crawler hits, AI user fetches and AI referrals by path with the acme.example pages that AI answers cited, with non-brand and branded citations in separate columns. Give one row per path and list the pages that are crawled but never cited.
+> Use Canonry for project acme. Read traffic pages for the last 30 days, scoped to ChatGPT. Keep branded and non-brand citations separate, preserve missing measurements and traffic coverage limits, and list pages that were crawled but have zero measured citations.
 
-The agent reads the same data with `canonry_traffic_events` and `canonry_citation_urls`.
+The agent uses `canonry_traffic_pages` with `engine: "chatgpt"`. It can use `canonry_traffic_events` for bot details. `canonry_traffic_import` accepts bounded log-text batches; use the CLI or dashboard to stream whole files.
 
 ## Limits
 
-- These examples use connected Cloud Run, WordPress, Vercel or Cloudflare sources. For access-log files, check the [server-side traffic reference](../../skills/canonry/references/server-side-traffic.md) and `cnry traffic --help` for the adapters supported by your installed version.
+- A zero traffic count does not establish a measured zero. Check `traffic.coverageStart`, `recordedThrough`, `allSourcesRecordedThrough`, `sourcesNeverSynced` and `partialFrom`; preserve warnings about older counting rules. Missing log hours also read as zero, and imports cannot prove complete coverage.
 - An AI referral is an arrival counted at the server, not a GA session. Follow-on requests from the same visitor remain part of the earlier arrival. See [Server-side traffic](../../skills/canonry/references/server-side-traffic.md) for the full rules.
-- Citations cover your tracked queries only. Traffic covers every visitor. A page with traffic and no citations can be cited for queries you do not track.
-- The join merges hosts. Traffic rows do not record the host, and `citations urls --domain` includes every subdomain. If a subdomain such as `blog.acme.example` has its own traffic source, read that source with `--source <id>` and keep only its URLs from the citation files.
+- Check `citations.answersPagesIncomplete` and `citations.answersPagesNotCaptured` before reporting zero citations. Partial records contribute the links Canonry captured. Answers without page capture are excluded. A zero can miss links in either group.
+- Citations cover your tracked queries only. Traffic is not limited to those queries. A page with traffic and no citations can be cited for queries you do not track.
+- The read is project-wide for Simple and Advanced portfolios. Advanced Property, Target and market splits are unavailable; `scope` reports that limit and the plan revision. An answer's locations are counted together.
+- The page report matches citations on your own domains. An [owned URL prefix](../owned-url-prefixes.md) on a shared site such as GitHub counts in citation reports. It does not give Canonry traffic for that site. Use `cnry citations urls acme --category own` to include those links.
+- Traffic rows do not record the host. `--source <id>` narrows traffic only; `--domain <own-host>` narrows citations only, including subdomains. Neither establishes that the two halves came from the same host.
