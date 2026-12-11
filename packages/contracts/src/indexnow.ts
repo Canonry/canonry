@@ -105,7 +105,7 @@ export const indexNowKeyFileCheckDtoSchema = z.object({
 })
 export type IndexNowKeyFileCheckDto = z.infer<typeof indexNowKeyFileCheckDtoSchema>
 
-export const indexNowKeySetRequestSchema = z.object({
+export const indexNowKeySetRequestSchema = z.strictObject({
   key: indexNowKeySchema,
   keyLocation: z.string().trim().min(1).nullable().optional()
     .describe('The key file\'s URL when it is not at the root of the host (https://<host>/<key>.txt). It must be on one of the project\'s domains. Null or omitted means the root.'),
@@ -160,7 +160,7 @@ export type IndexNowKeyRemoveResponseDto = z.infer<typeof indexNowKeyRemoveRespo
 /** A date (YYYY-MM-DD) or a date and time with a UTC offset. */
 export const indexNowSinceSchema = z.union([z.iso.date(), z.iso.datetime({ offset: true })])
 
-export const indexNowSubmitRequestSchema = z.object({
+export const indexNowSubmitRequestSchema = z.strictObject({
   urls: z.array(z.string()).max(INDEXNOW_MAX_URLS_PER_CALL).optional()
     .describe('Pages to submit. Use these, or a sitemap, not both.'),
   sitemap: z.boolean().optional()

@@ -240,6 +240,18 @@ describe('IndexNow submit', () => {
     expect(indexNowRequests).toEqual([])
   })
 
+  it('rejects misspelled dry-run and key location fields before any effect', async () => {
+    const urls = [page('new')]
+    const bad = await submit('local', { urls, dry_run: true })
+    expect(bad.json().error).toMatchObject({ code: 'VALIDATION_ERROR' })
+    const badKey = await setKey('local', { key: KEY, key_location: page('other.txt') })
+    expect(badKey.json().error).toMatchObject({ code: 'VALIDATION_ERROR', details: { reason: 'invalid-indexnow-key' } })
+    const preview = await submitted('local', { urls, dryRun: true })
+    expect(preview.hosts[0]!.keyFile.ok).toBe(true)
+    expect(indexNowRequests).toEqual([])
+    expect(storedSubmissions()).toEqual([])
+  })
+
   it('previews: checks the key file and refuses what it cannot send, then sends and records nothing', async () => {
     const result = await submitted('local', {
       dryRun: true,
