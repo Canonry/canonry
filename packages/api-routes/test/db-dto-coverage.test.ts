@@ -374,7 +374,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
       rawResponse: 'Raw provider payload; exposed via a separate endpoint, not the snapshot DTO.',
       providerBatchId: 'Links the answer to its provider_batches row; the run detail lists the batches.',
       answerEvidence: 'Serialized as the public `evidence` field, only for answers that recorded evidence.',
-      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`.',
+      wrongSubjectTargetKeys: 'Advanced per-Property sentiment verdicts; read through the measurement report, where each Property\'s answer evidence carries `mentionIdentity`, and listed as stored on each results export record.',
     },
   },
   schedules: {

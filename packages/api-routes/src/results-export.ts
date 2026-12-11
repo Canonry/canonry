@@ -55,6 +55,11 @@ const CSV_COLUMNS = [
   'search_queries_json',
   // Vendor-neutral evidence (search answer services); empty for engines.
   'answer_evidence_json',
+  // Sentiment's identity verdicts, appended so earlier columns keep their
+  // positions: `wrong-subject` or empty (Simple), and the Properties judged
+  // wrong-subject (Advanced).
+  'mention_identity',
+  'wrong_subject_target_keys_json',
 ] as const
 
 function parseFormat(value: string | undefined): ResultsExportFormat {
@@ -145,6 +150,8 @@ export function renderResultsExportCsv(report: ResultsExportDto): string {
     JSON.stringify(record.groundingSources),
     JSON.stringify(record.searchQueries),
     record.answerEvidence ? JSON.stringify(record.answerEvidence) : null,
+    record.mentionIdentity,
+    JSON.stringify(record.wrongSubjectTargetKeys),
   ].map(csvCell).join(','))
   return [CSV_COLUMNS.join(','), ...rows].join('\r\n') + '\r\n'
 }
@@ -195,6 +202,8 @@ export async function resultsExportRoutes(app: FastifyInstance) {
         citationState: querySnapshots.citationState,
         retrievalStatus: querySnapshots.retrievalStatus,
         answerMentioned: querySnapshots.answerMentioned,
+        mentionIdentity: querySnapshots.mentionIdentity,
+        wrongSubjectTargetKeys: querySnapshots.wrongSubjectTargetKeys,
         citedDomains: querySnapshots.citedDomains,
         citedUrls: querySnapshots.citedUrls,
         captureStatus: querySnapshots.captureStatus,
@@ -234,8 +243,13 @@ export async function resultsExportRoutes(app: FastifyInstance) {
         location: row.location,
         citationState,
         cited: citationStateToCited(citationState),
+        // The stored mention, which already leaves out a name match that
+        // sentiment judged wrong-subject (`refreshSnapshotMentionIdentity`);
+        // the two verdict fields say which answers that applied to.
         answerMentioned: row.answerMentioned,
         mentionState: recordMentionState(row.answerMentioned),
+        mentionIdentity: row.mentionIdentity ?? null,
+        wrongSubjectTargetKeys: row.wrongSubjectTargetKeys ?? [],
         citedDomains: row.citedDomains,
         citedUrls: row.citedUrls,
         captureStatus: row.captureStatus,
