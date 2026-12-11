@@ -18,6 +18,7 @@ if (!defined('ABSPATH')) {
 final class PostReferences
 {
     private const META = '_canonry_reference';
+    private const FIELDS = ['title', 'slug', 'content', 'excerpt', 'categories', 'tags', 'author', 'featured_media'];
 
     public static function registerMeta(): void
     {
@@ -231,8 +232,7 @@ final class PostReferences
         $id = (int) $request->get_url_params()['id'];
         $expected = $request->get_header('X-Canonry-Revision');
         $fields = $request->get_json_params();
-        $allowed = ['title', 'slug', 'content', 'excerpt', 'categories', 'tags', 'author', 'featured_media'];
-        if (!$expected || !$fields || !is_array($fields) || array_diff(array_keys($fields), $allowed)) {
+        if (!$expected || !$fields || !is_array($fields) || array_diff(array_keys($fields), self::FIELDS)) {
             return new \WP_Error('canonry_invalid_edit', 'Supply a reviewed revision and draft fields.', ['status' => 400]);
         }
 
@@ -295,14 +295,18 @@ final class PostReferences
             // Verify the saved draft before committing any part of the edit.
             clean_post_cache($id);
             $saved = rest_do_request($read)->get_data();
-            if (($saved['status'] ?? '') !== 'draft') {
-                return self::conflict('The saved post is no longer a draft.');
+            if (($saved['status'] ?? '') !== 'draft' ||
+                ($saved['meta'][self::META] ?? '') !== ($data['meta'][self::META] ?? '')) {
+                return self::conflict('The saved draft status or reference changed.');
             }
-            foreach ($fields as $field => $value) {
+            foreach (self::FIELDS as $field) {
                 $actual = $saved[$field] ?? null;
+                $previous = $data[$field] ?? null;
                 if (in_array($field, ['title', 'excerpt', 'content'], true)) {
                     $actual = $actual['raw'] ?? null;
+                    $previous = $previous['raw'] ?? null;
                 }
+                $value = $fields[$field] ?? $previous;
                 if (in_array($field, ['categories', 'tags'], true) && is_array($actual) && is_array($value)) {
                     $value = array_unique($value);
                     sort($actual);
