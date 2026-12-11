@@ -193,6 +193,11 @@ export async function buildCompetitorSuggestions(options: BuildCompetitorSuggest
     const anchoredDomains = new Map<string, Set<string>>()
     for (const anchor of anchors) {
       await yieldToEventLoop()
+      if (findOwnedUrlPrefix(anchor.source, prefixes)) {
+        // The label identifies our page, even when a sibling shares its host.
+        resolvedNameKeys.add(brandKeyFromText(anchor.text))
+        continue
+      }
       const domain = normalizeSource(anchor.source)
       const namesForDomain = anchoredDomains.get(domain) ?? new Set<string>()
       namesForDomain.add(anchor.text)

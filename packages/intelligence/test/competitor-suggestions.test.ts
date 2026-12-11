@@ -142,12 +142,17 @@ describe('buildCompetitorSuggestions', () => {
       project: { ...project, ownedUrlPrefixes: ['github.com/Subject/tools'] },
       minAnswers: 1, classifications: new Map(), tracked: [], claimedCompetitorAdds: new Set(),
       answers: [
-        { ...answer('a1', 'run-1', 'GitHub hosts the code.', ['github.com']), citedUrls: [repo] },
-        { ...answer('a2', 'run-1', 'GitHub hosts both projects.', ['github.com']), citedUrls: [repo, repo + '-fork'] },
+        { ...answer('a1', 'run-1', `GitHub hosts [Subject](${repo}).`, ['github.com']), citedUrls: [repo] },
+        { ...answer('a2', 'run-1', `Compare [Subject](${repo}/tree/main) with the fork.`, ['github.com']), citedUrls: [repo, repo + '-fork'] },
+        { ...answer('a3', 'run-1', `GitHub hosts [Blue Harbor](${repo}-fork).`, ['github.com']), citedUrls: [repo + '-fork'] },
       ],
     })
-    expect(result.sourceResults).toBe(2)
-    expect(result.candidates).toMatchObject([{ domain: 'github.com', pairedAnswers: 1 }])
+    expect(result.sourceResults).toBe(3)
+    expect(result.candidates).toMatchObject([{
+      domain: 'github.com', namingAnswers: 2, citingAnswers: 2, pairedAnswers: 1,
+      names: [{ name: 'GitHub', answerCount: 2, pairedAnswers: 1 }, { name: 'Blue Harbor', answerCount: 1, pairedAnswers: 1 }],
+    }])
+    expect(result.unresolvedNames).toEqual([])
   })
 
   it('does not treat a citation alone as a competitor and reports unresolved names', async () => {
