@@ -5655,18 +5655,16 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         for (const pt of points) {
           pt.measured = coverageKey === null ? false : seriesBucketOf(pt.bucket, granularity) >= coverageKey
         }
-        // The other end. A source whose syncs keep failing holds its watermark
-        // still, so every day after it read as a measured zero: an expired
-        // token looked like crawlers had stopped visiting. A bucket that begins
-        // after every selected source's watermark was not measured; one that
-        // ends after the oldest watermark holds only part of the traffic (a
-        // source stopped inside it, or stopped while another kept reporting).
+        // A stalled sync leaves empty buckets unmeasured. Hits at the
+        // watermark or retained from a previous source still count, but
+        // every measured bucket ending past the oldest watermark is partial.
         const recorded = trafficRecordedThrough(app.db, project.id, sourceIdParam)
         const stoppedBuckets = new Set<string>()
         for (const pt of points) {
           if (!pt.measured) continue
           const startMs = bucketStartMs(pt.bucket)
-          if (recorded.anyThroughMs !== null && startMs >= recorded.anyThroughMs) {
+          const hasHits = pt.crawlerHits > 0 || pt.aiUserFetchHits > 0 || pt.aiReferralHits > 0
+          if (!hasHits && recorded.anyThroughMs !== null && startMs >= recorded.anyThroughMs) {
             pt.measured = false
           } else if (recorded.allThroughMs !== null && nextSeriesBucketStartMs(startMs, granularity) > recorded.allThroughMs) {
             stoppedBuckets.add(pt.bucket)

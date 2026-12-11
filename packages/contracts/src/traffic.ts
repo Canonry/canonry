@@ -781,13 +781,9 @@ export const trafficSeriesPointSchema = z.object({
    */
   crawlerContentHits: z.number().int().nonnegative(),
   /**
-   * False for a bucket nothing was recording: one before `series.coverageStart`
-   * (no observation yet), or one that begins at or after
-   * `series.recordedThrough` (no selected source has synced that far, e.g. its
-   * syncs keep failing). Such a bucket reads 0 because nothing was being
-   * recorded, NOT because nothing happened, and a chart must not draw those as
-   * a measured zero. Derived here rather than in a component so the CLI draws
-   * the same distinction.
+   * False before `series.coverageStart` or for an empty bucket starting at or
+   * after `series.recordedThrough`. Charts should show those as gaps. A bucket
+   * with hits at or beyond the watermark stays measured and partial.
    */
   measured: z.boolean(),
 })
@@ -903,9 +899,8 @@ export const trafficEventsResponseSchema = z.object({
      */
     aiUserFetchCountingChangedAt: z.string().nullable().optional(),
     /**
-     * The newest sync watermark among the selected sources: every request
-     * before it has been pulled, and none after it has. Buckets that begin at
-     * or after it are `measured: false`. A source whose syncs keep failing
+     * The newest sync watermark among the selected sources. Empty buckets
+     * starting at or after it are `measured: false`. A source whose syncs keep failing
      * holds it still, which is how its silent days are told apart from a quiet
      * site. Null when unbounded or unknown: a direct-push Cloudflare source can
      * report at any moment, and a source that never synced has no watermark.
@@ -917,12 +912,10 @@ export const trafficEventsResponseSchema = z.object({
      */
     recordedThrough: z.string().nullable().optional(),
     /**
-     * Measured buckets holding only part of their period: the one recording
-     * began inside, the newest while it is still running, and any that ends
-     * after a selected source's watermark while another source still reports
-     * (or that holds `recordedThrough` itself). Trend fits leave them out; a
-     * chart should not draw them as full readings. In bucket order. Optional so
-     * a newer client reads an older API.
+     * Measured buckets with incomplete coverage, in bucket order. Includes
+     * partial range edges and any measured bucket ending after a selected
+     * source's watermark. Trend fits exclude these buckets. Charts should
+     * mark them as partial. Optional so a newer client reads an older API.
      */
     partialBuckets: z.array(z.string()).optional(),
     /**
