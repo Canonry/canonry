@@ -3644,7 +3644,7 @@ const rawCanonryMcpTools = [
     name: 'canonry_indexnow_submit',
     title: 'Submit URLs to IndexNow',
     description: 'Tell the search engines that use IndexNow, such as Bing, that pages are new or changed. Pass urls, or sitemap: true (or sitemapUrl) to send the sitemap\'s URLs, and since (YYYY-MM-DD) to send only sitemap URLs whose lastmod is on or after it. Run with dryRun: true first: it checks each host\'s key file and lists the URLs that would be sent, and sends and records nothing. URLs off the project\'s domains are refused before sending, and a host whose key file fails is not sent. Each sent request is recorded with its time, URL count and IndexNow\'s HTTP status. summary.accepted counts URLs IndexNow took (200, or 202 received pending its key check). Project-wide for Simple and Advanced portfolios. Requires a saved key (canonry_indexnow_set_key).',
-    access: 'write', tier: 'bing', inputSchema: indexNowSubmitRequestSchema.extend({ project: projectNameSchema }).strict(),
+    access: 'write', tier: 'bing', inputSchema: indexNowSubmitRequestSchema.safeExtend({ project: projectNameSchema }).strict(),
     outputSchema: indexNowSubmitResponseDtoSchema,
     annotations: writeAnnotations({ idempotentHint: true, openWorldHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/indexnow/submit'],

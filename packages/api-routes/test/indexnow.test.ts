@@ -328,15 +328,18 @@ describe('IndexNow submit', () => {
     expect(result.summary).toMatchObject({ sent: 1, accepted: 0 })
   })
 
-  it('splits a host\'s URLs into requests of 10,000', async () => {
-    const urls = Array.from({ length: 10_001 }, (_, index) => page(`p${index}`))
+  it('accepts 50,000 named pages in five batches within an 8 MiB JSON body', async () => {
+    const urls = Array.from({ length: 50_000 }, (_, index) => page(`p${index}`))
+    const tooLarge = await submit('local', { urls: [...urls.slice(1), page('x'.repeat(8 * 1024 * 1024))] })
+    expect(tooLarge.statusCode).toBe(413)
+    expect(tooLarge.json().error.code).toBe('VALIDATION_ERROR')
 
     const result = await submitted('local', { urls })
 
-    expect(indexNowRequests.map((request) => request.urlList.length)).toEqual([10_000, 1])
+    expect(indexNowRequests.map((request) => request.urlList.length)).toEqual(Array(5).fill(10_000))
     expect(indexNowRequests.flatMap((request) => request.urlList)).toEqual(urls)
-    expect(result.hosts[0]!.submissions.map((submission) => [submission.urlCount, submission.outcome])).toEqual([[10_000, 'accepted'], [1, 'accepted']])
-    expect(result.summary).toMatchObject({ selected: 10_001, sent: 10_001, accepted: 10_001, notSent: 0 })
+    expect(result.hosts[0]!.submissions.map((submission) => [submission.urlCount, submission.outcome])).toEqual(Array(5).fill([10_000, 'accepted']))
+    expect(result.summary).toMatchObject({ selected: 50_000, sent: 50_000, accepted: 50_000, notSent: 0 })
   })
 
   it('stops sending a host once IndexNow refuses a request', async () => {

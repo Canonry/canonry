@@ -11,6 +11,7 @@ export const INDEXNOW_MAX_URLS_PER_REQUEST = 10_000
 
 /** The most URLs one Canonry submission reads and sends, as up to five IndexNow requests. */
 export const INDEXNOW_MAX_URLS_PER_CALL = 50_000
+export const INDEXNOW_SUBMIT_BODY_LIMIT = 8 * 1024 * 1024
 
 export const indexNowKeySchema = z.string().trim().regex(
   INDEXNOW_KEY_PATTERN,
@@ -162,7 +163,7 @@ export const indexNowSinceSchema = z.union([z.iso.date(), z.iso.datetime({ offse
 
 export const indexNowSubmitRequestSchema = z.strictObject({
   urls: z.array(z.string()).max(INDEXNOW_MAX_URLS_PER_CALL).optional()
-    .describe('Pages to submit. Use these, or a sitemap, not both.'),
+    .describe('Up to 50,000 pages in an 8 MiB JSON request. Omit when using a sitemap.'),
   sitemap: z.boolean().optional()
     .describe('Submit the pages in the project\'s sitemap, https://<host>/sitemap.xml unless sitemapUrl names another.'),
   sitemapUrl: z.string().trim().min(1).optional().describe('The sitemap to read. Implies sitemap.'),
@@ -170,7 +171,8 @@ export const indexNowSubmitRequestSchema = z.strictObject({
     .describe('Only sitemap pages whose <lastmod> is on or after this date (YYYY-MM-DD, or a date and time with an offset). Implies sitemap.'),
   dryRun: z.boolean().optional()
     .describe('Check the key file and list the URLs that would be sent, without sending or recording anything.'),
-})
+}).refine(body => new TextEncoder().encode(JSON.stringify(body)).byteLength <= INDEXNOW_SUBMIT_BODY_LIMIT,
+  'IndexNow submission JSON cannot exceed 8 MiB. Split the URLs into smaller groups.')
 export type IndexNowSubmitRequest = z.infer<typeof indexNowSubmitRequestSchema>
 
 export const indexNowRejectedUrlReasonSchema = z.enum(['invalid-url', 'not-project-domain'])

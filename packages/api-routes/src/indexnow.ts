@@ -21,6 +21,7 @@ import {
   shellQuote,
   validationError,
   INDEXNOW_MAX_URLS_PER_CALL,
+  INDEXNOW_SUBMIT_BODY_LIMIT,
   INDEXNOW_MAX_URLS_PER_REQUEST,
   type IndexNowHostResultDto,
   type IndexNowKeyFileCheckDto,
@@ -336,7 +337,7 @@ export async function indexNowRoutes(app: FastifyInstance, opts: IndexNowRoutesO
   })
 
   // POST /projects/:name/indexnow/submit
-  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/indexnow/submit', async (request): Promise<IndexNowSubmitResponseDto> => {
+  app.post<{ Params: { name: string }; Body: unknown }>('/projects/:name/indexnow/submit', { bodyLimit: INDEXNOW_SUBMIT_BODY_LIMIT }, async (request): Promise<IndexNowSubmitResponseDto> => {
     const input = indexNowSubmitRequestSchema.safeParse(request.body ?? {})
     if (!input.success) {
       const issue = input.error.issues.at(0)
