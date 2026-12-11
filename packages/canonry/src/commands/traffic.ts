@@ -17,7 +17,7 @@ import type {
   TrafficStatusResponse,
   TrafficSyncResponse,
 } from '@canonry/canonry-contracts'
-import { AgentTrustLevels, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
+import { AgentTrustLevels, aiReferralEngineSchema, BrowserAgentRequestKinds, RunStatuses, TRAFFIC_EVENT_GROUP_BY_HINT, TRAFFIC_PAGES_PATH_CLASS_HINT, TrafficPagesQueryClassBases, TrafficPagesScopeModes, parseTrafficPagesPathClasses, trafficPagesSortSchema, TRAFFIC_EVENT_KIND_FILTER_HINT, TrafficEventKinds, trafficSeriesGranularitySchema, describeError, formatPercent, parseTrafficAnalyticsPeriod, parseTrafficEventGroupBy, parseTrafficEventKindFilter, shellQuote, WINDOW_SETS } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import { getCloudflareTrafficConnectionBySourceId } from '../cloudflare-traffic-config.js'
 import {
@@ -1331,6 +1331,7 @@ export async function trafficPages(project: string, opts: {
   path?: string
   pathClass?: string
   sort?: string
+  engine?: string
   limit?: number
   cursor?: string
   format?: string
@@ -1353,6 +1354,16 @@ export async function trafficPages(project: string, opts: {
       details: { project, pathClass: opts.pathClass },
     })
   }
+  const engine = opts.engine === undefined ? undefined : aiReferralEngineSchema.safeParse(opts.engine)
+  if (engine && !engine.success) {
+    const allowed = aiReferralEngineSchema.options.join(', ')
+    throw new CliError({
+      code: 'TRAFFIC_INVALID_ENGINE',
+      message: `--engine must be one of: ${allowed}`,
+      displayMessage: `Error: --engine must be one of: ${allowed}`,
+      details: { project, engine: opts.engine },
+    })
+  }
 
   const result: TrafficPagesResponse = await createApiClient().trafficPages(project, {
     since: opts.since,
@@ -1362,6 +1373,7 @@ export async function trafficPages(project: string, opts: {
     path: opts.path,
     pathClass: opts.pathClass,
     sort: sort?.data,
+    engine: engine?.data,
     limit: opts.limit,
     cursor: opts.cursor,
   })
@@ -1400,20 +1412,35 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
     result.filters.pathClasses.length > 0 ? `class ${result.filters.pathClasses.join(', ')}` : null,
   ].filter((note): note is string => note !== null)
   if (filterNotes.length > 0) console.log(`  Filtered to ${filterNotes.join(' · ')}`)
+  // One engine: what stands for it in each half. The cited line below says
+  // when no sweep provider answers as it.
+  const engine = scope.engine
+  if (engine !== null) {
+    const answers = engine.sweepProviders.length > 0 ? `; cited answers from ${engine.sweepProviders.join(', ')}` : ''
+    const unmeasured = [traffic.aiCrawlerHits, traffic.searchEngineCrawlerHits, traffic.aiUserFetchHits, traffic.aiReferralArrivals]
+      .some((value) => value === null)
+    const legend = unmeasured ? ` A — marks a figure ${engine.operator} has no bot or referrer for: not measured.` : ''
+    console.log(`  Engine ${engine.label}: traffic from ${engine.operator}'s bots and referrals${answers}.${legend}`)
+  }
   if (scope.mode === TrafficPagesScopeModes.advanced) {
     console.log(`  Advanced portfolio, plan revision ${scope.planRevision ?? '?'}: project-wide, because traffic rows keep no host (no Property, Target or market split)`)
   }
 
+  // A figure the engine's operator has no bot or referrer for is null, and so
+  // is a cited figure nothing measured: not measured, never 0.
+  const figure = (value: number | null) => (value === null ? '—' : String(value))
   const line = (label: string, value: string) => console.log(`  ${label.padEnd(30)}${value}`)
-  line('AI crawler hits:', `${traffic.aiCrawlerHits}  (${traffic.aiCrawlerVerifiedHits} verified)`)
-  line('Search-engine crawler hits:', `${traffic.searchEngineCrawlerHits}  (Googlebot, Bingbot, ...; not AI crawling)`)
-  line('AI user fetches:', String(traffic.aiUserFetchHits))
-  const unknownArrivals = traffic.aiReferralUnknownArrivals > 0
+  line('AI crawler hits:', traffic.aiCrawlerHits === null ? '—' : `${traffic.aiCrawlerHits}  (${figure(traffic.aiCrawlerVerifiedHits)} verified)`)
+  line('Search-engine crawler hits:', traffic.searchEngineCrawlerHits === null ? '—' : `${traffic.searchEngineCrawlerHits}  (Googlebot, Bingbot, ...; not AI crawling)`)
+  line('AI user fetches:', figure(traffic.aiUserFetchHits))
+  const unknownArrivals = (traffic.aiReferralUnknownArrivals ?? 0) > 0
     ? ` · unclassified ${traffic.aiReferralUnknownArrivals}, stored before the paid/organic split`
     : ''
-  line('AI referral arrivals:', `${traffic.aiReferralArrivals}  (organic ${traffic.aiReferralOrganicArrivals} · paid ${traffic.aiReferralPaidArrivals}${unknownArrivals})`)
+  line('AI referral arrivals:', traffic.aiReferralArrivals === null
+    ? '—'
+    : `${traffic.aiReferralArrivals}  (organic ${figure(traffic.aiReferralOrganicArrivals)} · paid ${figure(traffic.aiReferralPaidArrivals)}${unknownArrivals})`)
   const hops = traffic.redirectHops
-  line('Redirect hops, counted apart:', `AI crawler ${hops.aiCrawler} · search engines ${hops.searchEngineCrawler} · user fetches ${hops.aiUserFetch} · referrals ${hops.aiReferral}`)
+  line('Redirect hops, counted apart:', `AI crawler ${figure(hops.aiCrawler)} · search engines ${figure(hops.searchEngineCrawler)} · user fetches ${figure(hops.aiUserFetch)} · referrals ${figure(hops.aiReferral)}`)
   // A source connected but never synced needs a sync, not another source. The
   // API syncs only an active source, and --source can name a paused or
   // archived one. Activating a source pauses the others, so the advice points
@@ -1460,14 +1487,19 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
 
   const classified = scope.queryClassBasis !== TrafficPagesQueryClassBases.unavailable
   const answersWord = (count: number) => `${count} answer${count === 1 ? '' : 's'}`
-  if (citations.latestRun === null) {
+  if (engine !== null && engine.sweepProviders.length === 0) {
+    console.log(`  Cited answers: no sweep provider answers as ${engine.label}, so no page has a cited figure.`)
+  } else if (citations.latestRun === null && engine !== null) {
+    // No command: a plan's sweep refuses a provider list of its own, and the project may ask none of these.
+    console.log(`  Cited answers: no sweep in this window holds an answer from ${engine.label}'s sweep providers (${engine.sweepProviders.join(', ')}), so no page has a cited figure.`)
+  } else if (citations.latestRun === null) {
     console.log(`  Cited answers: no sweep in this window, so no page has a cited figure. Run one with \`canonry run ${shellQuote(project)}\`.`)
   } else {
     const answers = citations.answers
     const split = classified
       ? `non-brand ${answers.nonBrand ?? 0} · branded ${answers.branded ?? 0} · unclassified ${answers.unclassified}`
       : `${answers.unclassified} unclassified: the project has no brand name or alias to split queries by`
-    const sweeps = `${citations.runCount} sweep${citations.runCount === 1 ? '' : 's'}`
+    const sweeps = `${citations.runCount} sweep${citations.runCount === 1 ? '' : 's'}${engine === null ? '' : ` with a ${engine.label} answer`}`
     console.log(`  Cited answers: ${sweeps} in window, latest ${citations.latestRun.createdAt}; answers with captured pages: ${split}`)
     if (citations.answersInBothClasses > 0) {
       console.log(`    ${answersWord(citations.answersInBothClasses)} counted under both classes: the plan assigns the query with each`)
@@ -1483,19 +1515,18 @@ function printTrafficPages(project: string, result: TrafficPagesResponse): void 
     console.log('  No page has traffic or cited answers in this window.')
     return
   }
-  const cited = (value: number | null) => (value === null ? '—' : String(value))
   const columns: Array<{ header: string; cell: (page: TrafficPageEntry) => string }> = [
-    { header: 'AI CRAWL', cell: (page) => String(page.aiCrawlerHits) },
-    { header: 'SEARCH', cell: (page) => String(page.searchEngineCrawlerHits) },
-    { header: 'USER FETCH', cell: (page) => String(page.aiUserFetchHits) },
-    { header: 'ORGANIC ARRIVALS', cell: (page) => String(page.aiReferralOrganicArrivals) },
-    { header: 'PAID ARRIVALS', cell: (page) => String(page.aiReferralPaidArrivals) },
-    ...(traffic.aiReferralUnknownArrivals > 0
-      ? [{ header: 'UNCLASSIFIED ARRIVALS', cell: (page: TrafficPageEntry) => String(page.aiReferralUnknownArrivals) }]
+    { header: 'AI CRAWL', cell: (page) => figure(page.aiCrawlerHits) },
+    { header: 'SEARCH', cell: (page) => figure(page.searchEngineCrawlerHits) },
+    { header: 'USER FETCH', cell: (page) => figure(page.aiUserFetchHits) },
+    { header: 'ORGANIC ARRIVALS', cell: (page) => figure(page.aiReferralOrganicArrivals) },
+    { header: 'PAID ARRIVALS', cell: (page) => figure(page.aiReferralPaidArrivals) },
+    ...((traffic.aiReferralUnknownArrivals ?? 0) > 0
+      ? [{ header: 'UNCLASSIFIED ARRIVALS', cell: (page: TrafficPageEntry) => figure(page.aiReferralUnknownArrivals) }]
       : []),
-    { header: 'CITED NON-BRAND', cell: (page) => cited(page.citedAnswers?.nonBrand ?? null) },
-    { header: 'CITED BRANDED', cell: (page) => cited(page.citedAnswers?.branded ?? null) },
-    { header: 'CITED UNCLASSIFIED', cell: (page) => cited(page.citedAnswers?.unclassified ?? null) },
+    { header: 'CITED NON-BRAND', cell: (page) => figure(page.citedAnswers?.nonBrand ?? null) },
+    { header: 'CITED BRANDED', cell: (page) => figure(page.citedAnswers?.branded ?? null) },
+    { header: 'CITED UNCLASSIFIED', cell: (page) => figure(page.citedAnswers?.unclassified ?? null) },
   ]
   const pathWidth = Math.max(4, ...result.pages.map((page) => page.path.length))
   const classWidth = Math.max(5, ...result.pages.map((page) => page.pathClass.length))

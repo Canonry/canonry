@@ -4,6 +4,7 @@ import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
+  aiUserFetchLikelyFakeHourly,
   crawlerEventsHourly,
   measurementPlanVersions,
   runs,
@@ -12,6 +13,9 @@ import {
 } from '@canonry/canonry-db'
 import {
   aiReferralClassCounts,
+  aiReferralEngineLabel,
+  aiReferralEngineSchema,
+  ANSWER_ENGINE_IDENTITIES,
   citedUrlHost,
   CloudflareQueueDrainStopReasons,
   cloudflareQueueDrainSummarySchema,
@@ -52,7 +56,14 @@ import {
   type TrafficPagesResponse,
   type TrafficPagesSort,
 } from '@canonry/canonry-contracts'
-import { normalizeTrafficPathPattern, SEARCH_ENGINE_CRAWLER_BOT_IDS, trafficPagePath } from '@canonry/canonry-integration-traffic'
+import {
+  BROWSER_AGENT_BOT_IDS,
+  normalizeTrafficPathPattern,
+  operatorTrafficKinds,
+  SEARCH_ENGINE_CRAWLER_BOT_IDS,
+  trafficPagePath,
+  type OperatorTrafficKinds,
+} from '@canonry/canonry-integration-traffic'
 import { aiReferralOlderCountUntil } from './ai-referral-arrivals.js'
 import { countableReferralCondition, referralLandedCondition } from './ai-referral-status.js'
 import { aiUserFetchOlderCountUntil } from './ai-user-fetch-counting.js'
@@ -71,7 +82,7 @@ import { activeMeasurementPlan } from './measurement-overview.js'
 import { CLOUDFLARE_QUEUE_RESIDUAL_WARN_COUNT } from './traffic-limits.js'
 import { isCloudflareDirectPush, trafficRecordedThrough, trafficSourcePullWatermark } from './traffic-recording.js'
 
-const KNOWN_PARAMS = new Set(['since', 'until', 'sourceId', 'domain', 'path', 'pathClass', 'sort', 'limit', 'cursor'])
+const KNOWN_PARAMS = new Set(['since', 'until', 'sourceId', 'domain', 'path', 'pathClass', 'sort', 'engine', 'limit', 'cursor'])
 const HOUR_MS = 60 * 60_000
 const DAY_MS = 24 * HOUR_MS
 const REDIRECT_STATUSES = [...LOCATION_REDIRECT_STATUSES]
@@ -83,8 +94,8 @@ interface ClassTally {
   unclassified: number
 }
 
-interface PageAggregate {
-  path: string
+/** The traffic figures of a page or of the window, counted: 0 where nothing was read. */
+interface TrafficCounts {
   aiCrawlerHits: number
   aiCrawlerVerifiedHits: number
   searchEngineCrawlerHits: number
@@ -94,14 +105,46 @@ interface PageAggregate {
   aiReferralPaidArrivals: number
   aiReferralUnknownArrivals: number
   redirectHops: { aiCrawler: number; searchEngineCrawler: number; aiUserFetch: number; aiReferral: number }
+}
+
+interface PageAggregate extends TrafficCounts {
+  path: string
   cited: ClassTally
   citedHosts: Set<string>
 }
 
-/** The rows, sums and coverage of the traffic half, before any page is cited. */
-type TrafficTotals = Omit<TrafficPagesResponse['traffic'],
-  'coverageStart' | 'recordedThrough' | 'allSourcesRecordedThrough' | 'sourcesNeverSynced' | 'partialFrom'
-  | 'aiReferralCountingChangedAt' | 'aiUserFetchCountingChangedAt'>
+/** The traffic figures as published, each null when `engine` leaves it unmeasured. */
+type TrafficFigures = Pick<TrafficPageEntry,
+  'aiCrawlerHits' | 'aiCrawlerVerifiedHits' | 'searchEngineCrawlerHits' | 'aiUserFetchHits' | 'aiReferralArrivals'
+  | 'aiReferralOrganicArrivals' | 'aiReferralPaidArrivals' | 'aiReferralUnknownArrivals' | 'redirectHops'>
+
+/** Without `engine` every figure is measured. */
+const EVERY_KIND: OperatorTrafficKinds = { aiCrawler: true, searchEngineCrawler: true, aiUserFetch: true, aiReferral: true, browserAgent: true }
+
+/**
+ * The published figures: a count where `kinds` says rows of its kind can be
+ * read, and null where the engine's operator runs nothing of that kind, so
+ * an unmeasured figure never reads as 0.
+ */
+function publishedFigures(counts: TrafficCounts, kinds: OperatorTrafficKinds): TrafficFigures {
+  const measured = (kind: boolean, value: number) => (kind ? value : null)
+  return {
+    aiCrawlerHits: measured(kinds.aiCrawler, counts.aiCrawlerHits),
+    aiCrawlerVerifiedHits: measured(kinds.aiCrawler, counts.aiCrawlerVerifiedHits),
+    searchEngineCrawlerHits: measured(kinds.searchEngineCrawler, counts.searchEngineCrawlerHits),
+    aiUserFetchHits: measured(kinds.aiUserFetch, counts.aiUserFetchHits),
+    aiReferralArrivals: measured(kinds.aiReferral, counts.aiReferralArrivals),
+    aiReferralOrganicArrivals: measured(kinds.aiReferral, counts.aiReferralOrganicArrivals),
+    aiReferralPaidArrivals: measured(kinds.aiReferral, counts.aiReferralPaidArrivals),
+    aiReferralUnknownArrivals: measured(kinds.aiReferral, counts.aiReferralUnknownArrivals),
+    redirectHops: {
+      aiCrawler: measured(kinds.aiCrawler, counts.redirectHops.aiCrawler),
+      searchEngineCrawler: measured(kinds.searchEngineCrawler, counts.redirectHops.searchEngineCrawler),
+      aiUserFetch: measured(kinds.aiUserFetch, counts.redirectHops.aiUserFetch),
+      aiReferral: measured(kinds.aiReferral, counts.redirectHops.aiReferral),
+    },
+  }
+}
 
 /**
  * The page key of a stored traffic path. Stored paths are already patterns
@@ -201,6 +244,79 @@ function frozenOwnSitesByRun(db: DatabaseClient, projectId: string, scanRuns: Ci
     if (frozen) byRun.set(run.id, frozen)
   }
   return byRun
+}
+
+/**
+ * A traffic row of one operator. Stored operators keep the rules' spelling,
+ * but the demo seed writes them lower case; operator names are ASCII, which
+ * SQLite's lower() folds.
+ */
+const ofOperatorNamed = (column: SQLiteColumn, operator: string): SQL => sql`lower(${column}) = ${operator.toLowerCase()}`
+
+/**
+ * Under one engine, when its operator's referral and browser-agent hours began
+ * being counted the current way. A source's markers
+ * (`ai_referral_older_count_until`, `ai_user_fetch_older_count_until`) cover
+ * every operator's rows at once, so another operator's hours counted the older
+ * way say nothing of this one's figures. For each selected source with a
+ * marker, the end of the operator's last hour before it (its referrals; its
+ * hosted browser agents' fetches, counted or judged likely fake), never after
+ * the marker; the latest over the sources, or null when none holds such an
+ * hour. Archived sources count, as for the project-wide notes.
+ */
+function operatorCountingChangedAt(
+  db: DatabaseClient,
+  scope: { projectId: string; sourceId: string | null; operator: string },
+): { aiReferral: string | null; aiUserFetch: string | null } {
+  const sources = db.select({
+    id: trafficSources.id,
+    referralUntil: trafficSources.aiReferralOlderCountUntil,
+    userFetchUntil: trafficSources.aiUserFetchOlderCountUntil,
+  }).from(trafficSources).where(scope.sourceId !== null
+    ? and(eq(trafficSources.projectId, scope.projectId), eq(trafficSources.id, scope.sourceId))
+    : eq(trafficSources.projectId, scope.projectId)).all()
+  const lastReferralHour = (sourceId: string, until: string) => db.select({ tsHour: aiReferralEventsHourly.tsHour })
+    .from(aiReferralEventsHourly)
+    .where(and(
+      eq(aiReferralEventsHourly.projectId, scope.projectId), eq(aiReferralEventsHourly.sourceId, sourceId),
+      lt(aiReferralEventsHourly.tsHour, until), ofOperatorNamed(aiReferralEventsHourly.operator, scope.operator),
+    ))
+    .orderBy(desc(aiReferralEventsHourly.tsHour)).limit(1).get()?.tsHour ?? null
+  const browserAgents = [...BROWSER_AGENT_BOT_IDS]
+  const lastBrowserAgentHour = (sourceId: string, until: string) => {
+    const counted = db.select({ tsHour: aiUserFetchEventsHourly.tsHour })
+      .from(aiUserFetchEventsHourly)
+      .where(and(
+        eq(aiUserFetchEventsHourly.projectId, scope.projectId), eq(aiUserFetchEventsHourly.sourceId, sourceId),
+        lt(aiUserFetchEventsHourly.tsHour, until), inArray(aiUserFetchEventsHourly.botId, browserAgents),
+        ofOperatorNamed(aiUserFetchEventsHourly.operator, scope.operator),
+      ))
+      .orderBy(desc(aiUserFetchEventsHourly.tsHour)).limit(1).get()?.tsHour ?? null
+    const likelyFake = db.select({ tsHour: aiUserFetchLikelyFakeHourly.tsHour })
+      .from(aiUserFetchLikelyFakeHourly)
+      .where(and(
+        eq(aiUserFetchLikelyFakeHourly.projectId, scope.projectId), eq(aiUserFetchLikelyFakeHourly.sourceId, sourceId),
+        lt(aiUserFetchLikelyFakeHourly.tsHour, until), inArray(aiUserFetchLikelyFakeHourly.botId, browserAgents),
+        ofOperatorNamed(aiUserFetchLikelyFakeHourly.operator, scope.operator),
+      ))
+      .orderBy(desc(aiUserFetchLikelyFakeHourly.tsHour)).limit(1).get()?.tsHour ?? null
+    return counted === null || (likelyFake !== null && Date.parse(likelyFake) > Date.parse(counted)) ? likelyFake : counted
+  }
+  const latestEnd = (markerOf: (source: (typeof sources)[number]) => string | null, lastHour: (sourceId: string, until: string) => string | null) => {
+    let latestMs: number | null = null
+    for (const source of sources) {
+      const until = markerOf(source)
+      const tsHour = until === null ? null : lastHour(source.id, until)
+      if (until === null || tsHour === null) continue
+      const endMs = Math.min(Date.parse(tsHour) + HOUR_MS, Date.parse(until))
+      if (latestMs === null || endMs > latestMs) latestMs = endMs
+    }
+    return latestMs === null ? null : new Date(latestMs).toISOString()
+  }
+  return {
+    aiReferral: latestEnd((source) => source.referralUntil, lastReferralHour),
+    aiUserFetch: latestEnd((source) => source.userFetchUntil, lastBrowserAgentHour),
+  }
 }
 
 /**
@@ -435,7 +551,9 @@ const served = (status: SQLiteColumn) => notInArray(status, REDIRECT_STATUSES)
  * created in them, selected as the cited-page reads select them
  * (`scanCitedPages`: completed or partial, never probes or spot checks).
  * Only the project's own pages join: a cited link to another site has no
- * first-party traffic.
+ * first-party traffic. `engine` narrows both halves to one answer engine
+ * (`ANSWER_ENGINE_IDENTITIES`): traffic to its operator's rows, cited answers
+ * to its sweep providers.
  */
 export async function trafficPagesRoutes(app: FastifyInstance) {
   app.get<{ Params: { name: string }; Querystring: Record<string, unknown> }>('/projects/:name/traffic/pages', async (request) => {
@@ -491,14 +609,25 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       if (!source) throw notFound('Traffic source', sourceId)
     }
 
+    const engineParam = optionalQueryString(query, 'engine')
+    const engineParsed = engineParam === null ? null : aiReferralEngineSchema.safeParse(engineParam)
+    if (engineParsed && !engineParsed.success) throw validationError(`"engine" must be one of: ${aiReferralEngineSchema.options.join(', ')}`)
+    const engine = engineParsed?.data ?? null
+    const identity = engine === null ? null : ANSWER_ENGINE_IDENTITIES[engine]
+    const kinds = identity === null ? EVERY_KIND : operatorTrafficKinds(identity.operator)
+    const ofOperator = (column: SQLiteColumn): SQL[] => identity === null ? [] : [ofOperatorNamed(column, identity.operator)]
+
     // Cited answers: the same window, every query class at once. Read before
     // the traffic, because the sites its runs counted as the project's own
     // decide which "domain" is the project's.
     const scan = scanCitedPages(app, project, {
       window: 'all', range: { since: sinceIso, until: untilIso }, provider: null, queryClass: 'all', classify: true,
+      providers: identity?.sweepProviders ?? null,
     })
     const currentSites = effectiveDomains(project)
-    const frozenSites = frozenOwnSitesByRun(app.db, project.id, scan.runs)
+    // Every sweep in the window, not only the engine's: whether a site is the
+    // project's own does not turn on which engine's answers are read.
+    const frozenSites = frozenOwnSitesByRun(app.db, project.id, scan.windowRuns)
     const ownSitesOf = (runId: string): readonly string[] => frozenSites.get(runId) ?? currentSites
     const ownHosts = [...new Set([
       ...currentSites.map((site) => hostOf(site) ?? site),
@@ -532,7 +661,9 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     // `limit` is tuning: pages of any size read the same rows, so it stays out
     // of the cursor. Everything else decides which rows exist or their order.
     const limit = parsePageLimit(query, TRAFFIC_PAGES_DEFAULT_LIMIT, TRAFFIC_PAGES_MAX_LIMIT)
-    const cursorBasis = { since: sinceIso, until: untilIso, sourceId, domain, path, pathClasses: [...pathClasses].sort(compareText), sort }
+    // A read without `engine` binds to the filters it always did.
+    const filterBasis = { since: sinceIso, until: untilIso, sourceId, domain, path, pathClasses: [...pathClasses].sort(compareText), sort }
+    const cursorBasis = engine === null ? filterBasis : { ...filterBasis, engine }
     const offset = cursor ? decodePageCursor(cursor.inner, cursorBasis) : 0
 
     const pages = new Map<string, PageAggregate>()
@@ -554,14 +685,19 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
 
     // Traffic: one grouped read per hourly table, summed per stored path,
     // then merged per page key (stored paths may differ only by a slash).
+    // An engine reads only its operator's rows, and none of a kind the
+    // operator runs nothing of: such a figure is published as null.
+    const aiCrawler = notInArray(crawlerEventsHourly.botId, [...SEARCH_ENGINE_CRAWLER_BOT_IDS])
     const crawlerScope = [
       eq(crawlerEventsHourly.projectId, project.id),
       gte(crawlerEventsHourly.tsHour, sinceIso),
       lt(crawlerEventsHourly.tsHour, untilIso),
+      ...ofOperator(crawlerEventsHourly.operator),
     ]
     if (sourceId !== null) crawlerScope.push(eq(crawlerEventsHourly.sourceId, sourceId))
-    const aiCrawler = notInArray(crawlerEventsHourly.botId, [...SEARCH_ENGINE_CRAWLER_BOT_IDS])
-    const crawlerRows = app.db
+    if (!kinds.aiCrawler) crawlerScope.push(inArray(crawlerEventsHourly.botId, [...SEARCH_ENGINE_CRAWLER_BOT_IDS]))
+    if (!kinds.searchEngineCrawler) crawlerScope.push(aiCrawler)
+    const crawlerRows = !kinds.aiCrawler && !kinds.searchEngineCrawler ? [] : app.db
       .select({
         path: crawlerEventsHourly.pathNormalized,
         hits: sumAll(crawlerEventsHourly.hits),
@@ -594,9 +730,10 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       eq(aiUserFetchEventsHourly.projectId, project.id),
       gte(aiUserFetchEventsHourly.tsHour, sinceIso),
       lt(aiUserFetchEventsHourly.tsHour, untilIso),
+      ...ofOperator(aiUserFetchEventsHourly.operator),
     ]
     if (sourceId !== null) userFetchScope.push(eq(aiUserFetchEventsHourly.sourceId, sourceId))
-    const userFetchRows = app.db
+    const userFetchRows = !kinds.aiUserFetch ? [] : app.db
       .select({
         path: aiUserFetchEventsHourly.pathNormalized,
         hits: sumAll(aiUserFetchEventsHourly.hits),
@@ -617,13 +754,14 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       eq(aiReferralEventsHourly.projectId, project.id),
       gte(aiReferralEventsHourly.tsHour, sinceIso),
       lt(aiReferralEventsHourly.tsHour, untilIso),
+      ...ofOperator(aiReferralEventsHourly.operator),
     ]
     if (sourceId !== null) referralScope.push(eq(aiReferralEventsHourly.sourceId, sourceId))
     // Arrivals use the one countable condition (no hop, no file request on a
     // page's referrer). Hops are every row minus the landed ones, so a hop to
     // a file is still a hop. Paid and organic are split over arrivals only,
     // as the events read splits them: a hop's paid tags are no paid visit.
-    const referralRows = app.db
+    const referralRows = !kinds.aiReferral ? [] : app.db
       .select({
         path: aiReferralEventsHourly.landingPathNormalized,
         hits: sumAll(aiReferralEventsHourly.sessionsOrHits),
@@ -720,7 +858,7 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
       ? { nonBrand: tally.nonBrand, branded: tally.branded, unclassified: tally.unclassified }
       : { nonBrand: null, branded: null, unclassified: tally.unclassified }
 
-    const totals: TrafficTotals = {
+    const totals: TrafficCounts = {
       aiCrawlerHits: 0, aiCrawlerVerifiedHits: 0, searchEngineCrawlerHits: 0, aiUserFetchHits: 0,
       aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
       redirectHops: { aiCrawler: 0, searchEngineCrawler: 0, aiUserFetch: 0, aiReferral: 0 },
@@ -759,25 +897,24 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
     const entries: TrafficPageEntry[] = matching.slice(offset, offset + limit).map((page) => ({
       path: page.path,
       pathClass: classifyTrafficPath(page.path),
-      aiCrawlerHits: page.aiCrawlerHits,
-      aiCrawlerVerifiedHits: page.aiCrawlerVerifiedHits,
-      searchEngineCrawlerHits: page.searchEngineCrawlerHits,
-      aiUserFetchHits: page.aiUserFetchHits,
-      aiReferralArrivals: page.aiReferralArrivals,
-      aiReferralOrganicArrivals: page.aiReferralOrganicArrivals,
-      aiReferralPaidArrivals: page.aiReferralPaidArrivals,
-      aiReferralUnknownArrivals: page.aiReferralUnknownArrivals,
-      redirectHops: { ...page.redirectHops },
+      ...publishedFigures(page, kinds),
       citedAnswers: citationsMeasured ? classCounts(page.cited) : null,
       citedHosts: [...page.citedHosts].sort(compareText),
     }))
     const nextOffset = offset + entries.length
     const active = activeMeasurementPlan(app.db, project.id)
     const answerTotals = scan.classTotals ?? { nonBrand: 0, branded: 0, unclassified: 0, both: 0 }
+    // The project-wide notes read each source's marker; an engine's read its operator's own hours.
+    const countingChangedAt = identity === null
+      ? {
+          aiReferral: aiReferralOlderCountUntil(app.db, { projectId: project.id, sourceId }),
+          aiUserFetch: aiUserFetchOlderCountUntil(app.db, { projectId: project.id, sourceId }),
+        }
+      : operatorCountingChangedAt(app.db, { projectId: project.id, sourceId, operator: identity.operator })
 
     return {
       window: { since: sinceIso, until: untilIso },
-      filters: { sourceId, domain, path, pathClasses, sort },
+      filters: { sourceId, domain, path, pathClasses, sort, engine },
       scope: {
         mode: active ? TrafficPagesScopeModes.advanced : TrafficPagesScopeModes.simple,
         planRevision: active?.version.revision ?? null,
@@ -785,16 +922,21 @@ export async function trafficPagesRoutes(app: FastifyInstance) {
         // Traffic rows keep no host, so a Property, Target or market of an Advanced
         // portfolio cannot be told apart in them: this read is project-wide.
         unavailableDimensions: active ? [TrafficPagesDimensions.property, TrafficPagesDimensions.target, TrafficPagesDimensions.market] : [],
+        engine: identity === null
+          ? null
+          : { label: aiReferralEngineLabel(identity.engine), operator: identity.operator, sweepProviders: [...identity.sweepProviders] },
       },
       traffic: {
-        ...totals,
+        ...publishedFigures(totals, kinds),
         coverageStart: firstHours[0] ?? null,
         recordedThrough: recorded.anyThroughMs === null ? null : new Date(recorded.anyThroughMs).toISOString(),
         allSourcesRecordedThrough: recorded.allThroughMs === null ? null : new Date(recorded.allThroughMs).toISOString(),
         sourcesNeverSynced: neverSynced.length,
         partialFrom: partialFromMs !== null && partialFromMs < windowEnd ? new Date(partialFromMs).toISOString() : null,
-        aiReferralCountingChangedAt: aiReferralOlderCountUntil(app.db, { projectId: project.id, sourceId }),
-        aiUserFetchCountingChangedAt: aiUserFetchOlderCountUntil(app.db, { projectId: project.id, sourceId }),
+        // Only referrals and hosted browser agents' fetches were counted another
+        // way, so the notes fall away with the figures they qualify.
+        aiReferralCountingChangedAt: !kinds.aiReferral ? null : countingChangedAt.aiReferral,
+        aiUserFetchCountingChangedAt: !(kinds.aiUserFetch && kinds.browserAgent) ? null : countingChangedAt.aiUserFetch,
       },
       citations: {
         latestRun: scan.latestRun,

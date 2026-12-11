@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
+  aiUserFetchLikelyFakeHourly,
   crawlerEventsHourly,
   createClient,
   measurementPlans,
@@ -17,6 +18,8 @@ import {
   trafficSources,
 } from '@canonry/canonry-db'
 import {
+  AgentTrustReasons,
+  aiReferralEngineSchema,
   canonicalMeasurementPlanJson,
   CitationStates,
   CloudflareQueueDrainStopReasons,
@@ -53,23 +56,26 @@ describe('GET /projects/:name/traffic/pages', () => {
   let projectId: string
   let queryIds: Record<string, string>
 
-  function crawler(path: string, botId: string, hits: number, opts: { status?: number; verified?: boolean; tsHour?: string; sourceId?: string } = {}) {
+  function crawler(path: string, botId: string, hits: number, opts: { status?: number; verified?: boolean; tsHour?: string; sourceId?: string; operator?: string } = {}) {
     db.insert(crawlerEventsHourly).values({
-      projectId, sourceId: opts.sourceId ?? 'edge', tsHour: opts.tsHour ?? hour(2), botId, operator: 'Op',
+      projectId, sourceId: opts.sourceId ?? 'edge', tsHour: opts.tsHour ?? hour(2), botId, operator: opts.operator ?? 'Op',
       verificationStatus: opts.verified === false ? 'claimed_unverified' : 'verified',
       pathNormalized: path, status: opts.status ?? 200, hits, createdAt: WRITTEN, updatedAt: WRITTEN,
     }).run()
   }
-  function userFetch(path: string, hits: number, status = 200, tsHour = hour(3), sourceId = 'edge') {
+  function userFetch(path: string, hits: number, status = 200, tsHour = hour(3), sourceId = 'edge', bot = { botId: 'openai-chatgpt-user', operator: 'OpenAI' }) {
     db.insert(aiUserFetchEventsHourly).values({
-      projectId, sourceId, tsHour, botId: 'openai-chatgpt-user', operator: 'OpenAI', verificationStatus: 'verified',
+      projectId, sourceId, tsHour, botId: bot.botId, operator: bot.operator, verificationStatus: 'verified',
       pathNormalized: path, status, hits, createdAt: WRITTEN, updatedAt: WRITTEN,
     }).run()
   }
   // Organic unless told otherwise; `{ paid: 0, organic: 0 }` is a row stored before the paid/organic split.
-  function referral(path: string, hits: number, status = 200, tsHour = hour(4), sourceId = 'edge', split = { paid: 0, organic: hits }) {
+  function referral(
+    path: string, hits: number, status = 200, tsHour = hour(4), sourceId = 'edge', split = { paid: 0, organic: hits },
+    from = { product: 'ChatGPT', operator: 'OpenAI', sourceDomain: 'chatgpt.com' },
+  ) {
     db.insert(aiReferralEventsHourly).values({
-      projectId, sourceId, tsHour, product: 'ChatGPT', operator: 'OpenAI', sourceDomain: 'chatgpt.com', evidenceType: 'referer',
+      projectId, sourceId, tsHour, product: from.product, operator: from.operator, sourceDomain: from.sourceDomain, evidenceType: 'referer',
       landingPathNormalized: path, status, sessionsOrHits: hits, paidSessionsOrHits: split.paid, organicSessionsOrHits: split.organic,
       createdAt: WRITTEN, updatedAt: WRITTEN,
     }).run()
@@ -222,7 +228,7 @@ describe('GET /projects/:name/traffic/pages', () => {
       answersInBothClasses: 0,
       citedHosts: ['acme.dev', 'acme.example'],
     })
-    expect(body.scope).toEqual({ mode: 'simple', planRevision: null, queryClassBasis: 'brand-names', unavailableDimensions: [] })
+    expect(body.scope).toEqual({ mode: 'simple', planRevision: null, queryClassBasis: 'brand-names', unavailableDimensions: [], engine: null })
     // Through the end of the hour that holds until.
     expect(body.window).toEqual({ since: SINCE, until: '2026-10-08T01:00:00.000Z' })
     expect(body).toMatchObject({ total: 4, returned: 4, truncated: false, nextCursor: null })
@@ -394,6 +400,188 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(unknown.json()).toMatchObject({ error: { code: 'NOT_FOUND' } })
   })
 
+  // Each bot and referrer under the operator its rule names, as the classifier stores them.
+  function seedEngines() {
+    crawler('/pricing', 'openai-gptbot', 10, { operator: 'OpenAI' })
+    crawler('/pricing', 'openai-gptbot', 3, { operator: 'OpenAI', verified: false })
+    crawler('/pricing', 'openai-gptbot', 2, { operator: 'OpenAI', status: 301 })
+    // The demo seed writes operators in lower case: still OpenAI's rows.
+    crawler('/blog/:id/launch', 'openai-gptbot', 2, { operator: 'openai' })
+    crawler('/pricing', 'googlebot', 7, { operator: 'Google' })
+    crawler('/pricing', 'googlebot', 1, { operator: 'Google', status: 308 })
+    crawler('/pricing', 'google-cloudvertexbot', 4, { operator: 'Google' })
+    crawler('/pricing', 'bingbot', 5, { operator: 'Microsoft' })
+    crawler('/pricing/', 'anthropic-claudebot', 6, { operator: 'Anthropic' })
+    userFetch('/pricing', 4)
+    userFetch('/pricing', 1, 302)
+    userFetch('/pricing', 3, 200, hour(3), 'edge', { botId: 'google-agent', operator: 'Google' })
+    referral('/pricing', 6)
+    referral('/pricing', 2, 301)
+    referral('/pricing', 3, 200, hour(4), 'edge', { paid: 0, organic: 3 }, { product: 'Gemini', operator: 'Google', sourceDomain: 'gemini.google.com' })
+    referral('/pricing', 2, 200, hour(4), 'edge', { paid: 0, organic: 2 }, { product: 'Copilot', operator: 'Microsoft', sourceDomain: 'copilot.microsoft.com' })
+    // Edge counted arrivals and browser-agent fetches another way before these dates.
+    db.update(trafficSources).set({ aiReferralOlderCountUntil: '2026-10-03T00:00:00.000Z', aiUserFetchOlderCountUntil: '2026-10-02T00:00:00.000Z' })
+      .where(eq(trafficSources.id, 'edge')).run()
+
+    // ChatGPT answers through the API and through a browser session of its app.
+    const first = sweep('2026-10-02T12:00:00.000Z')
+    answer(first, NON_BRAND, 'openai', ['https://acme.example/pricing'])
+    answer(first, BRANDED, 'cdp:chatgpt', ['https://acme.example/pricing', 'https://acme.dev/blog/2024/launch/'])
+    answer(first, NON_BRAND, 'gemini', ['https://acme.example/pricing'])
+    answer(first, NON_BRAND_2, 'perplexity', ['https://acme.dev/blog/2024/launch/'])
+    // A later sweep holds no ChatGPT answer.
+    const second = sweep('2026-10-03T12:00:00.000Z')
+    answer(second, NON_BRAND, 'gemini', ['https://acme.example/pricing'])
+    answer(second, NON_BRAND_2, 'claude', ['https://acme.example/pricing'])
+    // A hosted answer service returns the answer ChatGPT's app shows a visitor
+    // (cloro:chatgpt): ChatGPT's too. Its Google AI Mode route answers as no engine.
+    const third = sweep('2026-10-04T12:00:00.000Z')
+    answer(third, NON_BRAND_2, 'cloro:chatgpt', ['https://acme.example/pricing'])
+    answer(third, NON_BRAND, 'cloro:aimode', ['https://acme.example/pricing'])
+    return { first, second, third }
+  }
+
+  it('narrows both halves to one answer engine: its operator\'s rows and its sweep providers\' answers', async () => {
+    const { second, third } = seedEngines()
+
+    // Every engine: GPTBot 15 (one row stored as `openai`), Vertex 4 and ClaudeBot 6 are AI crawling; Googlebot 7 and Bingbot 5 are search engines.
+    const all = await readBody(WINDOW)
+    expect(all.filters.engine).toBeNull()
+    expect(all.scope.engine).toBeNull()
+    expect(all.traffic).toMatchObject({ aiCrawlerHits: 25, searchEngineCrawlerHits: 12, aiUserFetchHits: 7, aiReferralArrivals: 11 })
+    expect(all.citations).toMatchObject({ runCount: 3, answers: { nonBrand: 7, branded: 1, unclassified: 0 } })
+
+    // ChatGPT: OpenAI's bots and referrals, and the answers of openai, cdp:chatgpt and cloro:chatgpt.
+    // OpenAI runs no search-engine crawler, so that figure is not measured.
+    const chatgpt = await readBody(`${WINDOW}&engine=chatgpt`)
+    expect(chatgpt.filters.engine).toBe('chatgpt')
+    expect(chatgpt.scope.engine).toEqual({ label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] })
+    expect(chatgpt.pages).toEqual([
+      {
+        path: '/pricing', pathClass: 'content',
+        aiCrawlerHits: 13, aiCrawlerVerifiedHits: 10, searchEngineCrawlerHits: null, aiUserFetchHits: 4,
+        aiReferralArrivals: 6, aiReferralOrganicArrivals: 6, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+        redirectHops: { aiCrawler: 2, searchEngineCrawler: null, aiUserFetch: 1, aiReferral: 2 },
+        citedAnswers: { nonBrand: 2, branded: 1, unclassified: 0 }, citedHosts: ['acme.example'],
+      },
+      {
+        path: '/blog/:id/launch', pathClass: 'content',
+        aiCrawlerHits: 2, aiCrawlerVerifiedHits: 2, searchEngineCrawlerHits: null, aiUserFetchHits: 0, ...noArrivals,
+        redirectHops: { aiCrawler: 0, searchEngineCrawler: null, aiUserFetch: 0, aiReferral: 0 },
+        citedAnswers: { nonBrand: 0, branded: 1, unclassified: 0 }, citedHosts: ['acme.dev'],
+      },
+    ])
+    expect(chatgpt.traffic).toMatchObject({
+      aiCrawlerHits: 15, aiCrawlerVerifiedHits: 12, searchEngineCrawlerHits: null, aiUserFetchHits: 4,
+      aiReferralArrivals: 6, aiReferralOrganicArrivals: 6, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+      redirectHops: { aiCrawler: 2, searchEngineCrawler: null, aiUserFetch: 1, aiReferral: 2 },
+      // The source counted referrals the older way before 10-03, but OpenAI's all came later;
+      // only browser agents' fetches were counted another way, and OpenAI runs none.
+      aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: null,
+    })
+    // Only the sweeps that hold a ChatGPT answer: the second holds none.
+    expect(chatgpt.citations).toMatchObject({
+      latestRun: { id: third, createdAt: '2026-10-04T12:00:00.000Z' }, runCount: 2, sweepsWithPages: 2,
+      answers: { nonBrand: 2, branded: 1, unclassified: 0 },
+    })
+
+    // Gemini: Google's rows, Googlebot still a search engine, and gemini's answers in both sweeps.
+    const gemini = await readBody(`${WINDOW}&engine=gemini`)
+    expect(gemini.scope.engine).toEqual({ label: 'Gemini', operator: 'Google', sweepProviders: ['gemini', 'cloro:gemini'] })
+    expect(gemini.pages).toEqual([
+      {
+        path: '/pricing', pathClass: 'content',
+        aiCrawlerHits: 4, aiCrawlerVerifiedHits: 4, searchEngineCrawlerHits: 7, aiUserFetchHits: 3,
+        aiReferralArrivals: 3, aiReferralOrganicArrivals: 3, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+        redirectHops: { aiCrawler: 0, searchEngineCrawler: 1, aiUserFetch: 0, aiReferral: 0 },
+        citedAnswers: { nonBrand: 2, branded: 0, unclassified: 0 }, citedHosts: ['acme.example'],
+      },
+    ])
+    // Google's referral and Google-Agent hours all came after the source's markers, so neither note applies.
+    expect(gemini.traffic).toMatchObject({ aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: null })
+    expect(gemini.citations).toMatchObject({ latestRun: { id: second }, runCount: 2, sweepsWithPages: 2, answers: { nonBrand: 2, branded: 0, unclassified: 0 } })
+
+    // Every referrer rule names one engine's operator, and every provider here but cloro:aimode
+    // answers as one engine: the engines' arrivals add up to the unfiltered read's, and so do
+    // their cited answers, less the AI Mode answer.
+    const engines = await Promise.all(aiReferralEngineSchema.options.map((engine) => readBody(`${WINDOW}&engine=${engine}`)))
+    const sum = (figure: (body: TrafficPagesResponse) => number | null) => engines.reduce((total, body) => total + (figure(body) ?? 0), 0)
+    expect([sum((body) => body.traffic.aiReferralArrivals), sum((body) => body.traffic.redirectHops.aiReferral)]).toEqual([11, 2])
+    expect([sum((body) => body.citations.answers.nonBrand), sum((body) => body.citations.answers.branded)]).toEqual([6, 1])
+  })
+
+  it('leaves a half null, never 0, where nothing stands for the engine', async () => {
+    seedEngines()
+    // A Microsoft row of a kind no rule gives Microsoft now (an AI crawler an older rule knew):
+    // AI crawling is not measured for Copilot, so it adds no row and no figure.
+    crawler('/legacy', 'microsoft-retired-bot', 4, { operator: 'Microsoft' })
+    crawler('/legacy-search', 'googlebot', 4, { operator: 'OpenAI' })
+    userFetch('/legacy-fetch', 5, 200, hour(3), 'edge', { botId: 'microsoft-retired-fetch', operator: 'Microsoft' })
+    referral('/legacy-referral', 7, 200, hour(4), 'edge', { paid: 0, organic: 7 }, { product: 'DeepSeek', operator: 'DeepSeek', sourceDomain: 'chat.deepseek.com' })
+    const chatgpt = await readBody(`${WINDOW}&engine=chatgpt`)
+    expect(chatgpt.traffic).toMatchObject({ aiCrawlerHits: 15, searchEngineCrawlerHits: null })
+    expect(chatgpt.pages.map(row => row.path)).toEqual(['/pricing', '/blog/:id/launch'])
+    // Copilot: Bingbot and Copilot's referrals are Microsoft's, but no sweep provider answers as Copilot.
+    const copilot = await readBody(`${WINDOW}&engine=copilot`)
+    expect(copilot.scope.engine).toEqual({ label: 'Copilot', operator: 'Microsoft', sweepProviders: [] })
+    expect(copilot.pages).toEqual([{
+      path: '/pricing', pathClass: 'content',
+      aiCrawlerHits: null, aiCrawlerVerifiedHits: null, searchEngineCrawlerHits: 5, aiUserFetchHits: null,
+      aiReferralArrivals: 2, aiReferralOrganicArrivals: 2, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0,
+      redirectHops: { aiCrawler: null, searchEngineCrawler: 0, aiUserFetch: null, aiReferral: 0 },
+      citedAnswers: null, citedHosts: [],
+    }])
+    expect(copilot.citations).toMatchObject({ latestRun: null, runCount: 0, sweepsWithPages: 0, answers: { nonBrand: 0, branded: 0, unclassified: 0 } })
+
+    // DeepSeek runs one crawler and sends no referral the rules know: its crawling is a measured 0
+    // here, every other figure is not measured, and with no cited answer there is no row.
+    const deepseek = await readBody(`${WINDOW}&engine=deepseek`)
+    expect(deepseek.scope.engine).toEqual({ label: 'DeepSeek', operator: 'DeepSeek', sweepProviders: [] })
+    // Neither counting note applies: DeepSeek has no figure an older rule counted.
+    expect(deepseek.traffic).toMatchObject({
+      aiCrawlerHits: 0, aiCrawlerVerifiedHits: 0, searchEngineCrawlerHits: null, aiUserFetchHits: null,
+      aiReferralArrivals: null, aiReferralOrganicArrivals: null, aiReferralPaidArrivals: null, aiReferralUnknownArrivals: null,
+      redirectHops: { aiCrawler: 0, searchEngineCrawler: null, aiUserFetch: null, aiReferral: null },
+      aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: null,
+    })
+    expect([deepseek.total, deepseek.pages]).toEqual([0, []])
+  })
+
+  it('binds the engine into the cursor, and refuses an engine it does not know', async () => {
+    seedEngines()
+    const first = await readBody(`${WINDOW}&engine=chatgpt&limit=1`)
+    expect(first.pages.map((row) => row.path)).toEqual(['/pricing'])
+    const cursor = encodeURIComponent(first.nextCursor!)
+    expect((await readBody(`engine=chatgpt&limit=1&cursor=${cursor}`)).pages.map((row) => row.path)).toEqual(['/blog/:id/launch'])
+    // Another engine, or none, is another read.
+    const unfiltered = encodeURIComponent((await readBody(`${WINDOW}&limit=1`)).nextCursor!)
+    for (const query of [`limit=1&cursor=${cursor}`, `engine=gemini&limit=1&cursor=${cursor}`, `engine=chatgpt&limit=1&cursor=${unfiltered}`]) {
+      const response = await read(query)
+      expect(response.statusCode, query).toBe(400)
+      expect(response.json(), query).toMatchObject({
+        error: { code: 'VALIDATION_ERROR', message: '"cursor" belongs to a read with different filters. Pass the nextCursor of the previous page with the same filters.' },
+      })
+    }
+
+    for (const engine of ['bing', 'ChatGPT', 'openai']) {
+      const response = await read(`${WINDOW}&engine=${engine}`)
+      expect(response.statusCode, engine).toBe(400)
+      expect(response.json(), engine).toMatchObject({
+        error: { code: 'VALIDATION_ERROR', message: '"engine" must be one of: chatgpt, perplexity, gemini, claude, copilot, grok, deepseek, meta-ai, phind, you-com' },
+      })
+    }
+  })
+
+  it('continues a cursor issued before the engine filter existed', async () => {
+    crawler('/a', 'openai-gptbot', 3)
+    crawler('/b', 'openai-gptbot', 2)
+    // Captured from #1702 at 8b94bd888 with these two rows and no sweeps.
+    const released = 'eyJ2IjoxLCJ3IjpbIjIwMjYtMTAtMDFUMDA6MDA6MDAuMDAwWiIsIjIwMjYtMTAtMDhUMDE6MDA6MDAuMDAwWiJdLCJlIjoiNDhjY2M1Y2U2NGI0NThmYSIsImMiOiJleUoySWpveExDSnZabVp6WlhRaU9qRXNJbU5vWldOcklqb2lOakEwT0RVNU16ZG1ZMll4TldFMlpDSjkifQ'
+    const second = await readBody(`limit=1&cursor=${released}`)
+    expect(second.pages.map(row => row.path)).toEqual(['/b'])
+    expect(second.nextCursor).toBeNull()
+  })
+
   it('says from which hour a source that stopped syncing leaves the figures partial', async () => {
     // edge was read through Oct 7; vercel stopped syncing on Oct 2 at 13:20.
     db.insert(trafficSources).values({
@@ -493,6 +681,34 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(await changedAt(WINDOW)).toEqual({ aiReferralCountingChangedAt: '2026-10-03T00:00:00.000Z', aiUserFetchCountingChangedAt: '2026-10-04T06:00:00.000Z' })
     expect(await changedAt(`${WINDOW}&sourceId=edge`)).toEqual({ aiReferralCountingChangedAt: '2026-10-03T00:00:00.000Z', aiUserFetchCountingChangedAt: '2026-10-02T00:00:00.000Z' })
     expect(await changedAt(`${WINDOW}&sourceId=vercel`)).toEqual({ aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: '2026-10-04T06:00:00.000Z' })
+
+    // Under an engine, each source's marker covers every operator at once, so a note reads the
+    // end of the operator's own last hour before the source's marker: its referrals, and its
+    // browser agents' fetches, counted or judged likely fake.
+    const googleAgent = { botId: 'google-agent', operator: 'Google' }
+    const gemini = { product: 'Gemini', operator: 'Google', sourceDomain: 'gemini.google.com' }
+    userFetch('/pricing', 2, 200, hour(1), 'edge', googleAgent)
+    db.insert(aiUserFetchLikelyFakeHourly).values({
+      projectId, sourceId: 'vercel', tsHour: hour(4, 3), botId: 'google-agent', operator: 'Google',
+      reason: AgentTrustReasons['scanner-burst'], hits: 9, createdAt: WRITTEN, updatedAt: WRITTEN,
+    }).run()
+    // Not old counts: a fetcher that is no browser agent, and the hour that starts at the marker.
+    userFetch('/pricing', 1, 200, hour(4, 5), 'vercel', { botId: 'google-gemini-notebook', operator: 'Google' })
+    userFetch('/pricing', 1, 200, hour(4, 6), 'vercel', googleAgent)
+    userFetch('/pricing', 1, 200, hour(4, 5), 'vercel', { botId: 'claude-agent', operator: 'Anthropic' })
+    // Before vercel's marker, after edge's own: counted the current way.
+    userFetch('/pricing', 1, 200, hour(3), 'edge', { botId: 'claude-agent', operator: 'Anthropic' })
+    referral('/pricing', 3, 200, hour(2), 'edge', { paid: 0, organic: 3 }, gemini)
+    referral('/pricing', 4, 200, hour(4), 'edge')
+    // vercel has no referral marker, so its referrals were all counted the current way.
+    referral('/pricing', 5, 200, hour(2), 'vercel')
+    expect(await changedAt(WINDOW)).toEqual({ aiReferralCountingChangedAt: '2026-10-03T00:00:00.000Z', aiUserFetchCountingChangedAt: '2026-10-04T06:00:00.000Z' })
+    expect(await changedAt(`${WINDOW}&engine=gemini`)).toEqual({ aiReferralCountingChangedAt: '2026-10-02T06:00:00.000Z', aiUserFetchCountingChangedAt: '2026-10-04T04:00:00.000Z' })
+    expect(await changedAt(`${WINDOW}&engine=gemini&sourceId=edge`)).toEqual({ aiReferralCountingChangedAt: '2026-10-02T06:00:00.000Z', aiUserFetchCountingChangedAt: '2026-10-01T06:00:00.000Z' })
+    expect(await changedAt(`${WINDOW}&engine=gemini&sourceId=vercel`)).toEqual({ aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: '2026-10-04T04:00:00.000Z' })
+    expect(await changedAt(`${WINDOW}&engine=claude`)).toEqual({ aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: '2026-10-04T06:00:00.000Z' })
+    expect(await changedAt(`${WINDOW}&engine=claude&sourceId=edge`)).toEqual({ aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: null })
+    expect(await changedAt(`${WINDOW}&engine=chatgpt`)).toEqual({ aiReferralCountingChangedAt: null, aiUserFetchCountingChangedAt: null })
   })
 
   it('counts every classic search-engine crawler apart from AI crawling', async () => {
@@ -1166,7 +1382,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     crawler('/locations/harbor', 'openai-gptbot', 3)
 
     const body = await readBody(WINDOW)
-    expect(body.scope).toEqual({ mode: 'advanced', planRevision: 1, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'] })
+    expect(body.scope).toEqual({ mode: 'advanced', planRevision: 1, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'], engine: null })
     expect(body.pages.map((row) => [row.path, row.aiCrawlerHits, row.citedAnswers, row.citedHosts])).toEqual([
       // Both engines answered the branded basket: each answer counts under both classes.
       ['/locations/harbor', 3, { nonBrand: 2, branded: 2, unclassified: 0 }, ['northstar.example']],
@@ -1187,5 +1403,78 @@ describe('GET /projects/:name/traffic/pages', () => {
     expect(refused.json()).toMatchObject({
       error: { code: 'VALIDATION_ERROR', details: { reason: 'not-own-domain', ownDomains: ['northstar.com', 'northstar.example'] } },
     })
+  })
+
+  it('narrows an Advanced portfolio to one engine, keeping the plan\'s frozen classes and own sites', async () => {
+    db.update(projects).set({ canonicalDomain: 'https://www.northstar.com', ownedDomains: [], displayName: 'Northstar' }).run()
+    // The branded basket is also assigned non-brand to the second Property.
+    const base = measurementPlanV2Fixture()
+    const plan = measurementPlanV2Fixture({
+      assignments: [...base.assignments, { targetKey: 'bayside', queryId: 'q-brand', queryClass: 'non-brand', executionNodeKey: 'exec-brand' }],
+      usageEdges: [...base.usageEdges, { executionNodeKey: 'exec-brand', targetKey: 'bayside', queryId: 'q-brand' }],
+    })
+    const versionId = publishPlanV2(db, projectId, plan, WRITTEN)
+    // openai and gemini answer each execution; only openai cites a page for the nearby query.
+    seedPlanV2Sweep(db, {
+      projectId, runId: 'advanced-run', versionId, plan, createdAt: '2026-10-03T00:00:00.000Z',
+      answer: ({ executionId, provider }) => ({
+        answerText: 'Harbor Homes and Bayside Homes are both well reviewed.',
+        citedUrls: executionId === 'exec-brand'
+          ? ['https://northstar.example/locations/harbor/']
+          : provider === 'openai' ? ['https://northstar.example/locations/bayside'] : [],
+      }),
+    })
+    // A sweep run before any plan holds gemini and claude answers only, on the project's site as it is now.
+    const prePlan = sweep('2026-10-02T00:00:00.000Z')
+    answer(prePlan, NON_BRAND, 'gemini', ['https://northstar.com/about'])
+    answer(prePlan, NON_BRAND, 'claude', ['https://northstar.com/about'])
+    crawler('/locations/harbor', 'openai-gptbot', 3, { operator: 'OpenAI' })
+    crawler('/locations/harbor', 'googlebot', 2, { operator: 'Google' })
+    crawler('/locations/harbor', 'anthropic-claudebot', 6, { operator: 'Anthropic' })
+    crawler('/locations/harbor', 'bingbot', 4, { operator: 'Microsoft' })
+    const rows = (body: TrafficPagesResponse) => body.pages.map((row) => [row.path, row.aiCrawlerHits, row.searchEngineCrawlerHits, row.citedAnswers, row.citedHosts])
+
+    const chatgpt = await readBody(`${WINDOW}&engine=chatgpt`)
+    expect(chatgpt.scope).toEqual({
+      mode: 'advanced', planRevision: 1, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'],
+      engine: { label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] },
+    })
+    expect(rows(chatgpt)).toEqual([
+      // openai's branded answer counts under both classes the plan assigns its query.
+      ['/locations/harbor', 3, null, { nonBrand: 1, branded: 1, unclassified: 0 }, ['northstar.example']],
+      ['/locations/bayside', 0, null, { nonBrand: 1, branded: 0, unclassified: 0 }, ['northstar.example']],
+    ])
+    // The pre-plan sweep holds no ChatGPT answer.
+    expect(chatgpt.citations).toMatchObject({
+      runCount: 1, answers: { nonBrand: 2, branded: 1, unclassified: 0 }, answersInBothClasses: 1, citedHosts: ['northstar.example'],
+    })
+
+    const gemini = await readBody(`${WINDOW}&engine=gemini`)
+    expect(rows(gemini)).toEqual([
+      ['/locations/harbor', 0, 2, { nonBrand: 1, branded: 1, unclassified: 0 }, ['northstar.example']],
+      // The pre-plan sweep has no frozen assignment, so its answer has no class.
+      ['/about', 0, 0, { nonBrand: 0, branded: 0, unclassified: 1 }, ['northstar.com']],
+    ])
+    // gemini's nearby answer cites nothing but is in the population.
+    expect(gemini.citations).toMatchObject({
+      runCount: 2, answers: { nonBrand: 2, branded: 1, unclassified: 1 }, answersInBothClasses: 1, citedHosts: ['northstar.com', 'northstar.example'],
+    })
+
+    // The plan froze northstar.example as the project's own in the window, whichever engine is
+    // read: Claude's only sweep is the pre-plan one, and no sweep answers as Copilot.
+    const claudeSite = await readBody(`${WINDOW}&engine=claude&domain=northstar.example`)
+    expect(claudeSite.filters.domain).toBe('northstar.example')
+    expect(rows(claudeSite)).toEqual([['/locations/harbor', 6, null, { nonBrand: 0, branded: 0, unclassified: 0 }, []]])
+    expect(claudeSite.citations).toMatchObject({ runCount: 1, citedHosts: [] })
+    const copilotSite = await readBody(`${WINDOW}&engine=copilot&domain=northstar.example`)
+    expect(rows(copilotSite)).toEqual([['/locations/harbor', null, 4, null, []]])
+    // A site neither the plan nor the project owns is still refused under an engine.
+    for (const engine of ['claude', 'copilot']) {
+      const refused = await read(`${WINDOW}&engine=${engine}&domain=competitor.example`)
+      expect(refused.statusCode).toBe(400)
+      expect(refused.json()).toMatchObject({
+        error: { code: 'VALIDATION_ERROR', details: { reason: 'not-own-domain', ownDomains: ['northstar.com', 'northstar.example'] } },
+      })
+    }
   })
 })

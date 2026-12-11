@@ -1049,8 +1049,18 @@ query, no trailing slash, escaped one way: `/%7Eteam` is `/~team`, `/café` is
 the project's own as the answering sweep saw it: the sites a published plan
 froze for its sweeps, the project's domains now for any other sweep. Traffic rows keep no host, so an Advanced project
 reads project-wide (`scope.unavailableDimensions`). Cited answers count every
-engine's and every location's answers together; for one engine's cited pages,
-use `canonry_citation_urls` with `provider`. Before reading a zero,
+location's answers together. `engine` (`chatgpt`, `gemini`, `claude`,
+`perplexity`, `copilot`, `grok`, ...) narrows both halves to one answer engine,
+so "the pages ChatGPT cites, and the ChatGPT traffic they get" is one call:
+traffic counts the rows of the engine's operator (OpenAI for `chatgpt`, Google
+for `gemini`, Microsoft for `copilot`), each kind in its usual figure
+(Googlebot stays a search-engine crawler under `gemini`), and cited answers
+count the answers of its sweep providers (`chatgpt`: `openai`, `cdp:chatgpt`
+and `cloro:chatgpt`; `gemini`: `gemini` and `cloro:gemini`; `meta-ai`: `muse`). A figure the operator has no bot or
+referrer for is null, and so is every `citedAnswers` for an engine no sweep
+provider answers as (`copilot`, `grok`, `deepseek`, `phind`, `you-com`): not
+measured, never 0. `scope.engine` names the operator and providers, and the
+cursor binds the engine. Before reading a zero,
 check `traffic.coverageStart`, `traffic.recordedThrough`, `traffic.partialFrom`
 (from that hour at least one selected source has not reported: one whose
 syncs keep failing, one that has never synced, which

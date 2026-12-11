@@ -415,6 +415,7 @@ import type {
   TrafficEventsResponse,
   TrafficPagesResponse,
   TrafficPagesSort,
+  AiReferralEngine,
   TrafficSeriesGranularity,
   TrafficConnectCloudRunRequest,
   TrafficConnectWordpressRequest,
@@ -4779,7 +4780,7 @@ export class ApiClient {
     project: string,
     params: {
       since?: string; until?: string; sourceId?: string; domain?: string; path?: string; pathClass?: string
-      sort?: TrafficPagesSort; limit?: number; cursor?: string
+      sort?: TrafficPagesSort; engine?: AiReferralEngine; limit?: number; cursor?: string
     } = {},
   ): Promise<TrafficPagesResponse> {
     return this.invoke<TrafficPagesResponse>(() =>
@@ -4794,6 +4795,7 @@ export class ApiClient {
           path: params.path,
           pathClass: params.pathClass,
           sort: params.sort,
+          engine: params.engine,
           limit: params.limit,
           cursor: params.cursor,
         },

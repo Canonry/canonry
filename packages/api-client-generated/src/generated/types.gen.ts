@@ -22540,27 +22540,33 @@ export type TrafficPagesResponse = {
         path: string | null;
         pathClasses: Array<'content' | 'sitemap' | 'robots' | 'asset' | 'other'>;
         sort: 'cited' | 'arrivals' | 'user-fetches' | 'crawls';
+        engine: 'chatgpt' | 'perplexity' | 'gemini' | 'claude' | 'copilot' | 'grok' | 'deepseek' | 'meta-ai' | 'phind' | 'you-com' | null;
     };
     scope: {
         mode: 'simple' | 'advanced';
         planRevision: number | null;
         queryClassBasis: 'plan-assignments' | 'brand-names' | 'unavailable';
         unavailableDimensions: Array<'property' | 'target' | 'market'>;
+        engine: {
+            label: string;
+            operator: string;
+            sweepProviders: Array<string>;
+        } | null;
     };
     traffic: {
-        aiCrawlerHits: number;
-        aiCrawlerVerifiedHits: number;
-        searchEngineCrawlerHits: number;
-        aiUserFetchHits: number;
-        aiReferralArrivals: number;
-        aiReferralOrganicArrivals: number;
-        aiReferralPaidArrivals: number;
-        aiReferralUnknownArrivals: number;
+        aiCrawlerHits: number | null;
+        aiCrawlerVerifiedHits: number | null;
+        searchEngineCrawlerHits: number | null;
+        aiUserFetchHits: number | null;
+        aiReferralArrivals: number | null;
+        aiReferralOrganicArrivals: number | null;
+        aiReferralPaidArrivals: number | null;
+        aiReferralUnknownArrivals: number | null;
         redirectHops: {
-            aiCrawler: number;
-            searchEngineCrawler: number;
-            aiUserFetch: number;
-            aiReferral: number;
+            aiCrawler: number | null;
+            searchEngineCrawler: number | null;
+            aiUserFetch: number | null;
+            aiReferral: number | null;
         };
         coverageStart: string | null;
         recordedThrough: string | null;
@@ -22595,19 +22601,19 @@ export type TrafficPagesResponse = {
     pages: Array<{
         path: string;
         pathClass: 'content' | 'sitemap' | 'robots' | 'asset' | 'other';
-        aiCrawlerHits: number;
-        aiCrawlerVerifiedHits: number;
-        searchEngineCrawlerHits: number;
-        aiUserFetchHits: number;
-        aiReferralArrivals: number;
-        aiReferralOrganicArrivals: number;
-        aiReferralPaidArrivals: number;
-        aiReferralUnknownArrivals: number;
+        aiCrawlerHits: number | null;
+        aiCrawlerVerifiedHits: number | null;
+        searchEngineCrawlerHits: number | null;
+        aiUserFetchHits: number | null;
+        aiReferralArrivals: number | null;
+        aiReferralOrganicArrivals: number | null;
+        aiReferralPaidArrivals: number | null;
+        aiReferralUnknownArrivals: number | null;
         redirectHops: {
-            aiCrawler: number;
-            searchEngineCrawler: number;
-            aiUserFetch: number;
-            aiReferral: number;
+            aiCrawler: number | null;
+            searchEngineCrawler: number | null;
+            aiUserFetch: number | null;
+            aiReferral: number | null;
         };
         citedAnswers: {
             nonBrand: number | null;
@@ -47511,6 +47517,10 @@ export type GetApiV1ProjectsByNameTrafficPagesData = {
          * Row order, largest first: cited (default; non-brand cited answers first), arrivals (organic arrivals; paid clicks never move a page up), user-fetches or crawls. Ties by path.
          */
         sort?: 'cited' | 'arrivals' | 'user-fetches' | 'crawls';
+        /**
+         * Both halves narrowed to one answer engine. Traffic counts the rows of its operator, the company the traffic rules name for each bot and referrer (OpenAI for chatgpt), each in the figure it is in without `engine` (Googlebot stays a search-engine crawler under gemini); a figure the operator runs nothing of is null, never 0. Cited answers count the answers of its sweep providers (chatgpt: openai, cdp:chatgpt and cloro:chatgpt; gemini: gemini and cloro:gemini; perplexity and claude: the provider of that name; meta-ai: muse), in the sweeps that hold one. An engine no sweep provider answers as (copilot, grok, deepseek, phind, you-com) has no sweep in scope, and every `citedAnswers` is null. `scope.engine` names the operator and providers. Part of the cursor: a cursor pages only reads with the same engine.
+         */
+        engine?: 'chatgpt' | 'perplexity' | 'gemini' | 'claude' | 'copilot' | 'grok' | 'deepseek' | 'meta-ai' | 'phind' | 'you-com';
         /**
          * Rows per page (default 100, max 1000). Tuning only: the cursor does not depend on it.
          */

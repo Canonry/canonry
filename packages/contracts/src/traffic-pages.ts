@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { aiReferralEngineSchema } from './ai-referral-engine.js'
 import { trafficPathClassSchema } from './traffic.js'
 import type { TrafficPathClass } from './traffic-path.js'
 
@@ -21,7 +22,8 @@ export const TRAFFIC_PAGES_DEFAULT_WINDOW_DAYS = 30
  * unclassified cited answers. `arrivals` leads with organic arrivals
  * (`aiReferralOrganicArrivals`), so paid clicks never move a page up;
  * `user-fetches` and `crawls` lead with their own figure. Each then follows
- * the `cited` order. Ties by path.
+ * the `cited` order. Ties by path. A figure that `engine` leaves null on
+ * every row orders none of them, so the next key decides.
  */
 export const trafficPagesSortSchema = z.enum(['cited', 'arrivals', 'user-fetches', 'crawls'])
 export type TrafficPagesSort = z.infer<typeof trafficPagesSortSchema>
@@ -74,6 +76,12 @@ export function parseTrafficPagesPathClasses(value: string): TrafficPathClass[] 
 }
 
 const count = () => z.number().int().nonnegative()
+/**
+ * A traffic figure: never null without `engine`. With it, null when the
+ * engine's operator runs no bot, or sends no referral, of the figure's kind
+ * that the traffic rules know: not measured, which is not 0.
+ */
+const figure = () => count().nullable()
 
 /**
  * Answers per query class. Branded and non-brand are separate figures and
@@ -97,35 +105,40 @@ export type TrafficPagesClassCounts = z.infer<typeof trafficPagesClassCountsSche
  * neither is here.
  */
 export const trafficPagesRedirectHopsSchema = z.object({
-  aiCrawler: count(),
-  searchEngineCrawler: count(),
-  aiUserFetch: count(),
-  aiReferral: count(),
+  aiCrawler: figure(),
+  searchEngineCrawler: figure(),
+  aiUserFetch: figure(),
+  aiReferral: figure(),
 })
 export type TrafficPagesRedirectHops = z.infer<typeof trafficPagesRedirectHopsSchema>
 
-/** The traffic figures of one page, or of every page in scope. */
+/**
+ * The traffic figures of one page, or of every page in scope. With `engine`,
+ * only the rows of its operator (`scope.engine.operator`), each in the figure
+ * it is in without `engine`: Googlebot stays a search-engine crawler under
+ * `gemini`. A figure the operator fills no row of is null (`figure`).
+ */
 const trafficFigures = {
   /** Requests from AI crawlers (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot, ...), every verification status, no redirect hops. */
-  aiCrawlerHits: count(),
+  aiCrawlerHits: figure(),
   /** The part of `aiCrawlerHits` whose IP matched the operator's published ranges. */
-  aiCrawlerVerifiedHits: count(),
+  aiCrawlerVerifiedHits: figure(),
   /** Requests from classic search-engine crawlers (Googlebot, Bingbot, DuckDuckBot, YandexBot, Baiduspider), no redirect hops. Never in `aiCrawlerHits`. */
-  searchEngineCrawlerHits: count(),
+  searchEngineCrawlerHits: figure(),
   /** Pages AI products fetched while answering a person (ChatGPT-User, Perplexity-User, ...), no redirect hops. */
-  aiUserFetchHits: count(),
+  aiUserFetchHits: figure(),
   /**
    * Visitors who arrived from an AI product: no redirect hops, and no file
    * requests (scripts, styles, images) riding a page's referrer. The sum of
    * the organic, paid and unknown arrivals below.
    */
-  aiReferralArrivals: count(),
+  aiReferralArrivals: figure(),
   /** Arrivals with no paid-attribution evidence: visitors an AI answer sent. `sort=arrivals` ranks by these. */
-  aiReferralOrganicArrivals: count(),
+  aiReferralOrganicArrivals: figure(),
   /** Arrivals carrying paid-attribution evidence, such as an ad click's UTM tags. They never move a page up the order. */
-  aiReferralPaidArrivals: count(),
+  aiReferralPaidArrivals: figure(),
   /** Arrivals stored before arrivals were split into paid and organic: unknown, never counted as organic. */
-  aiReferralUnknownArrivals: count(),
+  aiReferralUnknownArrivals: figure(),
   redirectHops: trafficPagesRedirectHopsSchema,
 }
 
@@ -144,12 +157,13 @@ export const trafficPageEntrySchema = z.object({
   ...trafficFigures,
   /**
    * Answers in scope that cite this page, by query class: one credit per
-   * answer, however many links to the page it has. Mentions are a separate
-   * signal and are not in this read. Null when no answer in the window had
-   * its pages captured (`citations.sweepsWithPages` is 0: no sweep, or only
-   * answers stored before page capture or from engines that return no
-   * sources): the page's citations were not measured, which is not "cited by
-   * no answer".
+   * answer, however many links to the page it has. With `engine`, only the
+   * answers of its sweep providers. Mentions are a separate signal and are
+   * not in this read. Null when no answer in the window had its pages
+   * captured (`citations.sweepsWithPages` is 0: no sweep, only answers stored
+   * before page capture or from engines that return no sources, or an
+   * `engine` no sweep provider answers as): the page's citations were not
+   * measured, which is not "cited by no answer".
    */
   citedAnswers: trafficPagesClassCountsSchema.nullable(),
   /**
@@ -189,6 +203,11 @@ export const trafficPagesResponseSchema = z.object({
     /** The path classes kept; empty for every class. */
     pathClasses: z.array(trafficPathClassSchema),
     sort: trafficPagesSortSchema,
+    /**
+     * Both halves narrowed to one answer engine (`scope.engine` says what
+     * stands for it in each); null when the read covers every engine.
+     */
+    engine: aiReferralEngineSchema.nullable(),
   }),
   scope: z.object({
     mode: trafficPagesScopeModeSchema,
@@ -197,15 +216,33 @@ export const trafficPagesResponseSchema = z.object({
     /**
      * Dimensions this read cannot split by. Traffic rows keep no host or
      * Property, so an Advanced portfolio's Property, Target and market are
-     * here: the read is project-wide for Simple and Advanced alike. Engines
-     * and locations are not listed because no portfolio splits a page by
-     * them here either: cited answers always count every engine's and every
-     * location's answers together (one engine's cited pages: the cited URLs
-     * read with `provider`).
+     * here: the read is project-wide for Simple and Advanced alike. Locations
+     * are not listed because no portfolio splits a page by them here either:
+     * cited answers count every location's answers together. Engines are not
+     * listed because `engine` narrows both halves to one.
      */
     unavailableDimensions: z.array(trafficPagesDimensionSchema),
+    /**
+     * What stands for `filters.engine` in each half; null without it. The
+     * traffic figures count the rows of `operator`, the company the traffic
+     * rules name for each bot and referrer (OpenAI for `chatgpt`), and a
+     * figure none of its rows fill is null. Cited answers count the answers
+     * of `sweepProviders`, in the sweeps that hold one. Empty when no sweep
+     * provider answers as the engine: then no sweep is in scope and every
+     * row's `citedAnswers` is null.
+     */
+    engine: z.object({
+      /** The engine's display name (`ChatGPT`). */
+      label: z.string(),
+      operator: z.string(),
+      sweepProviders: z.array(z.string()),
+    }).nullable(),
   }),
-  /** Totals over every page in scope, all filters applied, not only this page of rows. */
+  /**
+   * Totals over every page in scope, all filters applied, not only this page
+   * of rows. `engine` narrows the figures, never the coverage below: that
+   * describes the selected sources.
+   */
   traffic: z.object({
     ...trafficFigures,
     /** The earliest stored traffic hour of the selected sources, in any window; null when none was ever stored. Hours before it read 0 because nothing was recording. */
@@ -255,13 +292,29 @@ export const trafficPagesResponseSchema = z.object({
      * end of the window, or pushes its events as they happen.
      */
     partialFrom: z.string().nullable(),
-    /** Referral hours before this instant were counted by an older rule and can read high; null when none were. */
+    /**
+     * Referral hours before this instant were counted by an older rule and
+     * can read high; null when none were, or when `engine` leaves the
+     * referral figures null. With `engine`, the end of the last hour of its
+     * operator's referrals counted that way: a source's change covers every
+     * engine at once.
+     */
     aiReferralCountingChangedAt: z.string().nullable(),
-    /** User-fetch hours before this instant counted browser agents under older rules and can read high or low; null when none did. */
+    /**
+     * User-fetch hours before this instant counted browser agents under older
+     * rules and can read high or low; null when none did, or with an `engine`
+     * whose operator runs no hosted browser agent (only their fetches were
+     * counted another way). With `engine`, the end of the last hour of its
+     * operator's browser agents counted that way, likely-fake visits included.
+     */
     aiUserFetchCountingChangedAt: z.string().nullable(),
   }),
   citations: z.object({
-    /** The latest sweep in the window, or null when none is. A multi-location sweep is one sweep. */
+    /**
+     * The latest sweep in the window, or null when none is. A multi-location
+     * sweep is one sweep. With `engine`, sweeps count only when they hold an
+     * answer from one of its sweep providers, here and in `runCount`.
+     */
     latestRun: z.object({ id: z.string(), createdAt: z.string() }).nullable(),
     /** Sweeps in the window: completed or partial, never probes or spot checks. */
     runCount: count(),
@@ -270,8 +323,8 @@ export const trafficPagesResponseSchema = z.object({
     /**
      * Answers in scope whose engine returns sources and whose pages were
      * captured, by query class: the population the rows' `citedAnswers`
-     * are counted from. The `domain`, `path` and `pathClass` filters do not
-     * narrow it.
+     * are counted from. `engine` narrows it to its sweep providers' answers;
+     * the `domain`, `path` and `pathClass` filters do not narrow it.
      */
     answers: trafficPagesClassCountsSchema,
     /** Answers stored before page capture existed. Their pages are unknown, never "cited nothing"; left out of every count. */

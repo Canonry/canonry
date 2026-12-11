@@ -28,8 +28,8 @@ function page(path: string, figures: Partial<TrafficPageEntry>): TrafficPageEntr
 
 const response: TrafficPagesResponse = {
   window: { since: '2026-10-01T00:00:00.000Z', until: '2026-10-08T00:00:00.000Z' },
-  filters: { sourceId: null, domain: null, path: null, pathClasses: [], sort: 'cited' },
-  scope: { mode: 'simple', planRevision: null, queryClassBasis: 'brand-names', unavailableDimensions: [] },
+  filters: { sourceId: null, domain: null, path: null, pathClasses: [], sort: 'cited', engine: null },
+  scope: { mode: 'simple', planRevision: null, queryClassBasis: 'brand-names', unavailableDimensions: [], engine: null },
   traffic: {
     aiCrawlerHits: 20, aiCrawlerVerifiedHits: 17, searchEngineCrawlerHits: 8, aiUserFetchHits: 4,
     aiReferralArrivals: 9, aiReferralOrganicArrivals: 6, aiReferralPaidArrivals: 3, aiReferralUnknownArrivals: 0,
@@ -97,11 +97,11 @@ describe('canonry traffic pages', () => {
     mockTrafficPages.mockResolvedValue(response)
     await captureConsole(() => trafficPages('demo', {
       since: '2026-10-01', until: '2026-10-08', source: 'src_1', domain: 'acme.dev', path: '/blog', pathClass: 'content,asset',
-      sort: 'arrivals', limit: 50, cursor: 'next', format: 'json',
+      sort: 'arrivals', engine: 'perplexity', limit: 50, cursor: 'next', format: 'json',
     }))
     expect(mockTrafficPages).toHaveBeenCalledWith('demo', {
       since: '2026-10-01', until: '2026-10-08', sourceId: 'src_1', domain: 'acme.dev', path: '/blog', pathClass: 'content,asset',
-      sort: 'arrivals', limit: 50, cursor: 'next',
+      sort: 'arrivals', engine: 'perplexity', limit: 50, cursor: 'next',
     })
   })
 
@@ -300,7 +300,7 @@ describe('canonry traffic pages', () => {
   it('format=text shows class columns as — when the project cannot classify, and notes Advanced scope and both-class answers', async () => {
     mockTrafficPages.mockResolvedValueOnce({
       ...response,
-      scope: { mode: 'simple', planRevision: null, queryClassBasis: 'unavailable', unavailableDimensions: [] },
+      scope: { mode: 'simple', planRevision: null, queryClassBasis: 'unavailable', unavailableDimensions: [], engine: null },
       citations: { ...response.citations, answers: { nonBrand: null, branded: null, unclassified: 6 } },
       pages: [page('/pricing', { aiCrawlerHits: 3, citedAnswers: { nonBrand: null, branded: null, unclassified: 4 } })],
     } satisfies TrafficPagesResponse)
@@ -310,13 +310,113 @@ describe('canonry traffic pages', () => {
 
     mockTrafficPages.mockResolvedValueOnce({
       ...response,
-      scope: { mode: 'advanced', planRevision: 4, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'] },
+      scope: { mode: 'advanced', planRevision: 4, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'], engine: null },
       citations: { ...response.citations, runCount: 1, answersInBothClasses: 2 },
     } satisfies TrafficPagesResponse)
     const advanced = (await captureConsole(() => trafficPages('demo', {}))).out
     expect(advanced).toContain('  Advanced portfolio, plan revision 4: project-wide, because traffic rows keep no host (no Property, Target or market split)')
     expect(advanced).toContain('  Cited answers: 1 sweep in window, latest 2026-10-06T12:00:00.000Z; answers with captured pages: non-brand 3 · branded 2 · unclassified 1')
     expect(advanced).toContain('    2 answers counted under both classes: the plan assigns the query with each')
+  })
+
+  // What ChatGPT reads: OpenAI runs no search-engine crawler, so that figure is not measured.
+  const chatgpt = {
+    ...response,
+    filters: { ...response.filters, engine: 'chatgpt' },
+    scope: { ...response.scope, engine: { label: 'ChatGPT', operator: 'OpenAI', sweepProviders: ['openai', 'cdp:chatgpt', 'cloro:chatgpt'] } },
+    traffic: { ...response.traffic, searchEngineCrawlerHits: null, redirectHops: { ...response.traffic.redirectHops, searchEngineCrawler: null } },
+    pages: response.pages.map((entry) => ({ ...entry, searchEngineCrawlerHits: null, redirectHops: { ...entry.redirectHops, searchEngineCrawler: null } })),
+  } satisfies TrafficPagesResponse
+
+  it('format=text names what stands for the engine in each half, and shows — for a figure its operator has no bot or referrer for', async () => {
+    mockTrafficPages.mockResolvedValueOnce(chatgpt)
+    const { out } = await captureConsole(() => trafficPages('demo', { engine: 'chatgpt' }))
+    expect(out).toContain("  Engine ChatGPT: traffic from OpenAI's bots and referrals; cited answers from openai, cdp:chatgpt, cloro:chatgpt. A — marks a figure OpenAI has no bot or referrer for: not measured.")
+    expect(out).toContain('  AI crawler hits:              20  (17 verified)')
+    expect(out).toContain('  Search-engine crawler hits:   —')
+    expect(out).toContain('  Redirect hops, counted apart: AI crawler 2 · search engines — · user fetches 1 · referrals 2')
+    expect(out).toContain('  Cited answers: 2 sweeps with a ChatGPT answer in window, latest 2026-10-06T12:00:00.000Z; answers with captured pages: non-brand 3 · branded 2 · unclassified 1')
+    expect(row(out, '/pricing')).toEqual(['/pricing', 'content', '18', '—', '4', '6', '3', '1', '2', '1'])
+
+    // Google runs a bot or sends a referral of every kind: no figure is unmeasured, so no legend.
+    mockTrafficPages.mockResolvedValueOnce({
+      ...response,
+      filters: { ...response.filters, engine: 'gemini' },
+      scope: { ...response.scope, engine: { label: 'Gemini', operator: 'Google', sweepProviders: ['gemini'] } },
+    } satisfies TrafficPagesResponse)
+    const gemini = (await captureConsole(() => trafficPages('demo', { engine: 'gemini' }))).out
+    expect(gemini).toContain("  Engine Gemini: traffic from Google's bots and referrals; cited answers from gemini.")
+    expect(gemini).toContain('  Cited answers: 2 sweeps with a Gemini answer in window, latest 2026-10-06T12:00:00.000Z; answers with captured pages: non-brand 3 · branded 2 · unclassified 1')
+  })
+
+  it('format=text says when no sweep provider answers as the engine, or no sweep holds its answer, instead of reading zeros', async () => {
+    const noSweep = { ...response.citations, latestRun: null, runCount: 0, sweepsWithPages: 0, answers: { nonBrand: 0, branded: 0, unclassified: 0 }, answersPagesNotCaptured: 0, citedHosts: [] }
+    // Copilot: Bingbot and Copilot's referrals are Microsoft's, but Microsoft runs no AI crawler
+    // or user fetcher, and no sweep provider answers as Copilot.
+    const copilotHops = { aiCrawler: null, searchEngineCrawler: 0, aiUserFetch: null, aiReferral: 0 }
+    mockTrafficPages.mockResolvedValueOnce({
+      ...response,
+      filters: { ...response.filters, engine: 'copilot' },
+      scope: { ...response.scope, engine: { label: 'Copilot', operator: 'Microsoft', sweepProviders: [] } },
+      traffic: {
+        ...response.traffic, aiCrawlerHits: null, aiCrawlerVerifiedHits: null, searchEngineCrawlerHits: 5, aiUserFetchHits: null,
+        aiReferralArrivals: 2, aiReferralOrganicArrivals: 2, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0, redirectHops: copilotHops,
+      },
+      citations: noSweep,
+      total: 1, returned: 1, truncated: false, nextCursor: null,
+      pages: [page('/pricing', {
+        aiCrawlerHits: null, aiCrawlerVerifiedHits: null, searchEngineCrawlerHits: 5, aiUserFetchHits: null,
+        aiReferralArrivals: 2, aiReferralOrganicArrivals: 2, redirectHops: copilotHops, citedAnswers: null,
+      })],
+    } satisfies TrafficPagesResponse)
+    const copilot = (await captureConsole(() => trafficPages('demo', { engine: 'copilot' }))).out
+    expect(copilot).toContain("  Engine Copilot: traffic from Microsoft's bots and referrals. A — marks a figure Microsoft has no bot or referrer for: not measured.")
+    expect(copilot).toContain('  AI crawler hits:              —')
+    expect(copilot).toContain('  AI user fetches:              —')
+    expect(copilot).toContain('  AI referral arrivals:         2  (organic 2 · paid 0)')
+    expect(copilot).toContain('  Cited answers: no sweep provider answers as Copilot, so no page has a cited figure.')
+    expect(row(copilot, '/pricing')).toEqual(['/pricing', 'content', '—', '5', '—', '2', '0', '—', '—', '—'])
+
+    // DeepSeek sends no referral the rules know: arrivals are not measured, not 0.
+    const arrivalsUnmeasured = { aiReferralArrivals: null, aiReferralOrganicArrivals: null, aiReferralPaidArrivals: null, aiReferralUnknownArrivals: null }
+    mockTrafficPages.mockResolvedValueOnce({
+      ...response,
+      filters: { ...response.filters, engine: 'deepseek' },
+      scope: { ...response.scope, engine: { label: 'DeepSeek', operator: 'DeepSeek', sweepProviders: [] } },
+      traffic: {
+        ...response.traffic, ...arrivalsUnmeasured, aiCrawlerHits: 3, aiCrawlerVerifiedHits: 3, searchEngineCrawlerHits: null, aiUserFetchHits: null,
+        redirectHops: { aiCrawler: 0, searchEngineCrawler: null, aiUserFetch: null, aiReferral: null },
+      },
+      citations: noSweep,
+      total: 1, returned: 1, truncated: false, nextCursor: null,
+      pages: [page('/pricing', {
+        ...arrivalsUnmeasured, aiCrawlerHits: 3, aiCrawlerVerifiedHits: 3, searchEngineCrawlerHits: null, aiUserFetchHits: null,
+        redirectHops: { aiCrawler: 0, searchEngineCrawler: null, aiUserFetch: null, aiReferral: null }, citedAnswers: null,
+      })],
+    } satisfies TrafficPagesResponse)
+    const deepseek = (await captureConsole(() => trafficPages('demo', { engine: 'deepseek' }))).out
+    expect(deepseek).toContain('  AI referral arrivals:         —')
+    expect(deepseek).toContain('  Redirect hops, counted apart: AI crawler 0 · search engines — · user fetches — · referrals —')
+    expect(row(deepseek, '/pricing')).toEqual(['/pricing', 'content', '3', '—', '—', '—', '—', '—', '—', '—'])
+
+    // ChatGPT has sweep providers, but no sweep in the window holds an answer from one.
+    mockTrafficPages.mockResolvedValueOnce({ ...chatgpt, citations: noSweep } satisfies TrafficPagesResponse)
+    const unswept = (await captureConsole(() => trafficPages('demo', { engine: 'chatgpt' }))).out
+    expect(unswept).toContain("  Cited answers: no sweep in this window holds an answer from ChatGPT's sweep providers (openai, cdp:chatgpt, cloro:chatgpt), so no page has a cited figure.")
+    expect(unswept.some((line) => line.includes('--provider'))).toBe(false)
+  })
+
+  it('refuses an --engine it does not know before calling the API, and names the ones it takes', async () => {
+    mockTrafficPages.mockResolvedValue(response)
+    for (const engine of ['bing', 'ChatGPT', 'openai']) {
+      await expect(trafficPages('demo', { engine, format: 'json' })).rejects.toSatisfy((error: unknown) => error instanceof CliError
+        && error.code === 'TRAFFIC_INVALID_ENGINE'
+        && error.message === '--engine must be one of: chatgpt, perplexity, gemini, claude, copilot, grok, deepseek, meta-ai, phind, you-com')
+    }
+    expect(mockTrafficPages).not.toHaveBeenCalled()
+    // The same call with an engine it knows reaches the API.
+    await captureConsole(() => trafficPages('demo', { engine: 'copilot', format: 'json' }))
+    expect(mockTrafficPages).toHaveBeenCalledWith('demo', expect.objectContaining({ engine: 'copilot' }))
   })
 
   it.each([
@@ -356,13 +456,13 @@ describe('canonry traffic pages on the command line', () => {
     const result = await invokeCli([
       'traffic', 'pages', 'demo', '--since', '2026-10-01', '--until', '2026-10-07', '--source', 'src_edge',
       '--domain', 'acme.dev', '--path', '/pricing', '--path-class', 'content,robots', '--sort', 'user-fetches',
-      '--limit', '25', '--cursor', 'next', '--format', 'json',
+      '--engine', 'gemini', '--limit', '25', '--cursor', 'next', '--format', 'json',
     ])
     expect(result.exitCode).toBeUndefined()
     expect(mockTrafficPages).toHaveBeenCalledTimes(1)
     expect(mockTrafficPages).toHaveBeenCalledWith('demo', {
       since: '2026-10-01', until: '2026-10-07', sourceId: 'src_edge', domain: 'acme.dev', path: '/pricing',
-      pathClass: 'content,robots', sort: 'user-fetches', limit: 25, cursor: 'next',
+      pathClass: 'content,robots', sort: 'user-fetches', engine: 'gemini', limit: 25, cursor: 'next',
     })
     expect(JSON.parse(result.stdout)).toEqual(response)
   })
