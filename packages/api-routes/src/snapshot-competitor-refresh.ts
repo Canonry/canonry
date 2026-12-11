@@ -290,9 +290,9 @@ function* projectAnswerMentionsSteps(
   }
 }
 
-function readStoredGroundingSources(rawResponse: string | null): GroundingSource[] {
-  const envelope = parseJsonColumn<Record<string, unknown>>(rawResponse, {})
-  const sources = envelope.groundingSources
+export function readStoredGroundingSources(rawResponse: string | null): GroundingSource[] {
+  const envelope = parseJsonColumn<Record<string, unknown> | null>(rawResponse, null)
+  const sources = envelope?.groundingSources
   if (!Array.isArray(sources)) return []
   const result: GroundingSource[] = []
   for (const source of sources) {

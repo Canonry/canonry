@@ -580,6 +580,10 @@ export const sourceRankEntrySchema = z.object({
   category: sourceCategorySchema,
   label: z.string(),
   surfaceClass: surfaceClassSchema,
+  /** Answers citing a configured URL prefix on this host. Absent when none matched.
+   * Shared hosts keep their domain class. Each matching answer-domain slot
+   * contributes to the own surface roll-up once. */
+  ownedUrlAnswers: z.number().int().nonnegative().optional(),
 })
 export type SourceRankEntry = z.infer<typeof sourceRankEntrySchema>
 
@@ -590,6 +594,7 @@ export const surfaceClassCountSchema = z.object({
   count: z.number().int(),
   /** Share of the list's `totalCitedSlots`, 0..1 (at wire precision). */
   percentage: fraction(),
+  /** Distinct hosts contributing to this class. A shared host may occur in multiple classes. */
   domainCount: z.number().int(),
 })
 export type SurfaceClassCount = z.infer<typeof surfaceClassCountSchema>
@@ -689,7 +694,7 @@ export type SourceBreakdownCountUnits = z.infer<typeof sourceBreakdownCountUnits
  */
 export const SOURCE_BREAKDOWN_COUNT_UNITS: SourceBreakdownCountUnits = {
   answers: [
-    'answerTotal', 'unclassifiedAnswers', 'citationNotMeasuredAnswers', 'answersWithSources', 'entries[].count',
+    'answerTotal', 'unclassifiedAnswers', 'citationNotMeasuredAnswers', 'answersWithSources', 'entries[].count', 'entries[].ownedUrlAnswers',
     'byCategory[].answers', 'byCategory[].topDomains[].answers', 'overall[].topDomains[].count',
   ],
   distinctDomains: ['domainTotal', 'truncatedDomainCount', 'bySurfaceClass[].domainCount', 'byCategory[].domainCount'],

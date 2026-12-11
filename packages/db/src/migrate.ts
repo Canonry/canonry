@@ -5973,6 +5973,16 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE INDEX IF NOT EXISTS idx_query_topic_members_topic ON query_topic_members(topic_id)`,
     ],
   },
+  {
+    version: 231,
+    name: 'project-owned-url-prefixes',
+    statements: [
+      `ALTER TABLE projects ADD COLUMN owned_url_prefixes TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE runs ADD COLUMN citation_ownership TEXT`,
+      `ALTER TABLE query_snapshots ADD COLUMN rescored_ownership TEXT`,
+      `ALTER TABLE discovery_probes ADD COLUMN competitor_candidates TEXT`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

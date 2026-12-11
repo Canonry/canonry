@@ -240,6 +240,52 @@ describe('What changed: Simple projects', () => {
       .toEqual({ state: 'unavailable', reason: 'no-previous-check' })
   })
 
+  it('excludes owned-only links from competitor pressure and detail while keeping co-cited siblings', async () => {
+    seedProject()
+    const prefix = 'github.com/acme/tools'
+    const ownership = { domains: ['acme.example'], ownedUrlPrefixes: [prefix] }
+    const repo = 'https://' + prefix
+    db.insert(competitors).values({ id: 'host', projectId: PROJECT_ID, domain: 'github.com', createdAt: FIRST }).run()
+    addRun('sweep', FIRST, { citationOwnership: ownership })
+    for (const id of ['direct', 'resolved', 'both']) {
+      addQuery(id, 'open source ' + id)
+      addAnswer('sweep', id, { mentioned: false, cited: true, answerText: 'GitHub hosts the source.' })
+      db.update(querySnapshots).set({
+        citedDomains: ['github.com'],
+        citedUrls: id === 'direct' ? null : [repo],
+        rawResponse: JSON.stringify({ groundingSources: [{ uri: id === 'both' ? repo + '-fork' : id === 'direct' ? repo : 'https://redirect.example/123' }] }),
+      }).where(eq(querySnapshots.queryId, id)).run()
+    }
+    // A separate run had no prefix at dispatch. Its backfilled attribution wins.
+    addRun('rescored', FIRST, { citationOwnership: { ...ownership, ownedUrlPrefixes: [] } })
+    addQuery('backfill', 'open source packages')
+    addAnswer('rescored', 'backfill', { mentioned: false, cited: true })
+    db.update(querySnapshots).set({ citedDomains: ['github.com'], citedUrls: [repo], rescoredOwnership: ownership })
+      .where(eq(querySnapshots.queryId, 'backfill')).run()
+
+    const pressure = { value: 'Moderate', delta: '1 overlapping citations' }
+    expect((await readSummary('acme')).competitorPressure).toMatchObject(pressure)
+    const full = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/overview' })
+    const overview = projectOverviewDtoSchema.parse(full.json())
+    expect(overview.scores.competitorPressure).toMatchObject(pressure)
+    expect(overview.competitors).toMatchObject([{ citationCount: 1, totalQueries: 4, citedQueries: ['open source both'] }])
+    const gaps = await app.inject({ method: 'GET', url: '/api/v1/projects/acme/analytics/gaps?window=all' })
+    expect(gaps.json().cited).toEqual(expect.arrayContaining([
+      expect.objectContaining({ queryId: 'direct', competitorsCiting: [] }),
+      expect.objectContaining({ queryId: 'backfill', competitorsCiting: [] }),
+      expect.objectContaining({ queryId: 'both', competitorsCiting: ['github.com'] }),
+    ]))
+    for (const url of ['/api/v1/runs/sweep', '/api/v1/projects/acme/snapshots']) {
+      const response = await app.inject({ method: 'GET', url })
+      const rows = response.json().snapshots
+      expect(rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ queryId: 'direct', citedDomains: ['github.com'], citedCompetitorDomains: [], mentionedCompetitorDomains: ['github.com'] }),
+        expect.objectContaining({ queryId: 'resolved', citedCompetitorDomains: [] }),
+        expect.objectContaining({ queryId: 'both', citedCompetitorDomains: ['github.com'] }),
+      ]))
+    }
+  })
+
   it('counts gains like losses, each query once per direction, so a query can lose on one engine and gain on another', async () => {
     seedProject()
     addQuery('q_found', 'best polyurea roof coating')

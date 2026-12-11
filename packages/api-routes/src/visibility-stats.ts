@@ -1,8 +1,9 @@
+import { competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
 import { readCompetitorIdentityChangedAt, readCompetitorLandscape, readCompetitorSetChangedAt, readCompetitorShareSlices } from './competitor-landscape.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { competitors, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { competitors, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import {
   calendarMonthBounds,
   CitationStates,
@@ -661,9 +662,12 @@ export function readVisibilityCompare(db: DatabaseClient, projectName: string, q
               mentionIdentity: querySnapshots.mentionIdentity,
               answerText: querySnapshots.answerText,
               citedDomains: querySnapshots.citedDomains,
+              ...competitorLinkColumns,
               location: querySnapshots.location,
             })
             .from(querySnapshots)
+            .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+            .innerJoin(projects, eq(runs.projectId, projects.id))
             .where(inArray(querySnapshots.runId, runIds))
             .all()
         : []
@@ -676,7 +680,11 @@ export function readVisibilityCompare(db: DatabaseClient, projectName: string, q
           : snapshot.location !== null && normalizeText(snapshot.location) === locationKey)))
         // Retrieval status is read only to tell an engine without sources
         // apart; this frame has never applied the no-search exclusion.
-        .map(({ retrievalStatus, ...snapshot }) => ({ ...snapshot, citationState: readCitationState({ provider: snapshot.provider, citationState: snapshot.citationState, retrievalStatus }) })),
+        .map(({ retrievalStatus, citationPrefixes, citationGrounding, citedUrls, ...snapshot }) => ({
+          ...snapshot,
+          citedDomains: competitorCitationDomains({ citedDomains: snapshot.citedDomains, citationPrefixes, citationGrounding, citedUrls }),
+          citationState: readCitationState({ provider: snapshot.provider, citationState: snapshot.citationState, retrievalStatus }),
+        })),
     }
   }
 

@@ -1181,6 +1181,32 @@ describe('measurement portfolio reads', () => {
     expect(everyClass.tiedAtWeakest?.namedInstead?.map(row => row.name)).not.toContain('Rival Three')
   })
 
+  it('counts an owned URL once across shared Properties without giving either Property page credit', async () => {
+    const versionId = seedVersion(1)
+    activate(versionId)
+    const runId = seedFullRun(versionId)
+    db.update(projects).set({ ownedUrlPrefixes: ['github.com/Northstar/homes'] }).where(eq(projects.id, projectId)).run()
+    for (const [provider, citedUrls] of [
+      ['gemini', ['https://github.com/Northstar/homes', 'https://github.com/Northstar/homes/issues']],
+      ['openai', ['https://github.com/Northstar/homes-fork']],
+    ] as const) {
+      db.update(querySnapshots).set({ citedUrls: [...citedUrls] }).where(and(
+        eq(querySnapshots.runId, runId), eq(querySnapshots.measurementExecutionId, 'exec-nearby'), eq(querySnapshots.provider, provider),
+      )).run()
+    }
+    const { body } = await portfolio('limit=2')
+    expect(body.weakestAnswerSources).toEqual({
+      properties: 2, answers: 2, domains: [{ domain: 'github.com', answers: 2 }], domainTotal: 1, ownDomainAnswers: 1,
+    })
+    expect(body.weakestProperties.map(row => row.citationCoverage)).toMatchObject([{ numerator: 0 }, { numerator: 0 }])
+    expect((await portfolio('provider=openai')).body.weakestAnswerSources?.ownDomainAnswers).toBe(0)
+    db.update(querySnapshots).set({
+      captureStatus: 'failed', citedUrls: [],
+      rawResponse: JSON.stringify({ groundingSources: [{ uri: 'https://github.com/Northstar/homes/releases', title: 'Releases' }] }),
+    }).where(and(eq(querySnapshots.runId, runId), eq(querySnapshots.measurementExecutionId, 'exec-nearby'), eq(querySnapshots.provider, 'openai'))).run()
+    expect((await portfolio('provider=openai')).body.weakestAnswerSources?.ownDomainAnswers).toBe(1)
+  })
+
   it('counts the hosts of captured citation URLs when the stored domain list is empty', async () => {
     const versionId = seedVersion(1)
     activate(versionId)

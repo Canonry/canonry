@@ -14,6 +14,7 @@ import {
 import {
   brandKeyFromText,
   brandLabelFromDomain,
+  CitedUrlCaptureStatuses,
   compareText as compareStoredIds,
   competitorIdentityAliases,
   competitorLandscapeQuerySchema,
@@ -57,6 +58,7 @@ import { createTargetMentionReader } from './measurement-report.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
 import { marketPinsFromGroups, storedPlanPinGroups } from './plan-competitors.js'
+import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
 type RawQuery = {
   window?: string
@@ -210,6 +212,24 @@ export function selectLandscapePopulation(
         ? { ...snapshot, answerText: answerTextById.get(snapshot.id) ?? null }
         : snapshot)
     })()
+  // Recover direct pages only after scope and row admission. Keep siblings on
+  // the same shared host, and leave Advanced mention evidence untouched.
+  const sharedHosts = new Set(project.ownedUrlPrefixes.map(prefix => hostOf(prefix)))
+  const directPages = new Map<string, string[]>()
+  if (sharedHosts.size) {
+    const incomplete = eligibleSnapshots
+      .filter(snapshot => snapshot.captureStatus !== CitedUrlCaptureStatuses.complete)
+      .map(snapshot => snapshot.id)
+    for (let offset = 0; offset < incomplete.length; offset += 100) {
+      const rows = app.db.select({ id: querySnapshots.id, raw: querySnapshots.rawResponse })
+        .from(querySnapshots).where(inArray(querySnapshots.id, incomplete.slice(offset, offset + 100))).all()
+      for (const row of rows) {
+        const pages = readStoredGroundingSources(row.raw).map(source => source.uri)
+          .filter(uri => sharedHosts.has(hostOf(uri)))
+        if (pages.length) directPages.set(row.id, pages)
+      }
+    }
+  }
   return {
     project,
     filters,
@@ -227,7 +247,11 @@ export function selectLandscapePopulation(
       return run !== undefined && run.trigger !== RunTriggers.probe
         && run.status !== RunStatuses.completed && run.status !== RunStatuses.partial
     }).length,
-    eligibleSnapshots: hydratedInScope.filter(snapshot => eligibleRuns.has(snapshot.runId)),
+    eligibleSnapshots: hydratedInScope.filter(snapshot => eligibleRuns.has(snapshot.runId)).map(snapshot => {
+      const pages = directPages.get(snapshot.id)
+      const sourceUrls = pages ? [...new Set([...(snapshot.citedUrls ?? []), ...pages])] : snapshot.citedUrls
+      return { ...snapshot, sourceUrls }
+    }),
   }
 }
 
@@ -546,6 +570,7 @@ function landscapeContext(
             domain: project.canonicalDomain,
             label: project.displayName,
             domains: [project.canonicalDomain, ...(project.ownedDomains ?? [])],
+            ownedUrlPrefixes: project.ownedUrlPrefixes,
           },
           pinned,
           classifications,
@@ -560,7 +585,7 @@ function landscapeContext(
             answerText: snapshot.answerText,
             projectMentioned: inputs.snapshots[i]!.projectMentioned,
             citedDomains: snapshot.citedDomains,
-            citedUrls: snapshot.citedUrls,
+            citedUrls: snapshot.sourceUrls,
             ...(advanced ? { frozenCompetitors: advanced.runScopes.get(snapshot.runId)?.competitors ?? [] } : {}),
           })),
         }),
@@ -602,8 +627,8 @@ export function readCompetitorLandscape(
     const countedRuns = candidateRuns.filter(run => countedRunIds.has(run.id))
     const history = buildHistory(snapshots)
     const countIncompleteSources = (selectedSnapshots: typeof snapshots) => selectedSnapshots.filter(snapshot => (
-      (snapshot.citedDomains.length > 0 || (snapshot.citedUrls?.length ?? 0) > 0)
-      && snapshot.captureStatus !== 'complete'
+      (snapshot.citedDomains.length > 0 || (snapshot.sourceUrls?.length ?? 0) > 0)
+      && snapshot.captureStatus !== CitedUrlCaptureStatuses.complete
     )).length
     const incompleteSourceResults = countIncompleteSources(snapshots)
     const observed = history.observed.slice(0, COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT)

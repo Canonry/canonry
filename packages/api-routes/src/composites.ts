@@ -1,3 +1,4 @@
+import { citationPrefixes, competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
 import { eq, and, desc, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
@@ -32,6 +33,7 @@ import {
   CitationStates,
   DEFAULT_SEARCH_HIT_KINDS,
   isCitationStateMeasured,
+  externalCitationEvidence,
   ProjectSearchTargetCitationStates,
   queryClassSchema,
   readCitationState,
@@ -207,8 +209,8 @@ export async function compositeRoutes(app: FastifyInstance, options: {
     const trackedQueries = app.db.select({ id: queries.id, query: queries.query }).from(queries)
       .where(eq(queries.projectId, project.id)).all()
     const queryIdByText = new Map(trackedQueries.map(query => [normalizeQueryText(query.query), query.id]))
-    // Citation pressure and sidebar status read only the latest sweep's stored
-    // signals. No answer bodies, provider payloads or historical snapshots.
+    // Only answers with owned paths need URL evidence. Keep answer bodies and
+    // provider payloads out of the compact read, even on those projects.
     const latestSnapshots = latestSweep.length === 0 ? [] : app.db.select({
       queryId: querySnapshots.queryId,
       queryText: querySnapshots.queryText,
@@ -217,12 +219,17 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       citationState: querySnapshots.citationState,
       retrievalStatus: querySnapshots.retrievalStatus,
       citedDomains: querySnapshots.citedDomains,
+      ...competitorLinkColumns,
     }).from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+      .innerJoin(projects, eq(runs.projectId, projects.id))
       .where(inArray(querySnapshots.runId, latestSweep.map(run => run.id))).all()
       .flatMap(row => {
         const queryId = row.queryId || (row.queryText?.trim()
           ? queryIdByText.get(normalizeQueryText(row.queryText)) : undefined)
-        return queryId ? [{ ...row, queryId, citationState: readCitationState(row) }] : []
+        if (!queryId) return []
+        const citedDomains = competitorCitationDomains(row)
+        return [{ ...row, queryId, citedDomains, citationState: readCitationState(row) }]
       })
     const competitorRows = app.db.select({ domain: competitors.domain }).from(competitors)
       .where(eq(competitors.projectId, project.id)).all()
@@ -1181,8 +1188,12 @@ function loadSnapshotsByRunIds(
       rawResponse: querySnapshots.rawResponse,
       competitorOverlap: querySnapshots.competitorOverlap,
       citedDomains: querySnapshots.citedDomains,
+      citedUrls: querySnapshots.citedUrls,
+      citationPrefixes,
     })
     .from(querySnapshots)
+    .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+    .innerJoin(projects, eq(runs.projectId, projects.id))
     .where(inArray(querySnapshots.runId, [...runIds]))
     .all()
   for (const row of rows) {
@@ -1221,9 +1232,8 @@ function loadSnapshotsByRunIds(
       answerMentioned: row.answerMentioned,
       mentionIdentity: row.mentionIdentity,
       answerText: row.answerText,
-      groundingSources: parseOverviewGroundingSources(row.rawResponse),
+      ...externalCitationEvidence(row, parseOverviewGroundingSources(row.rawResponse), parseJsonColumn<string[]>(row.citationPrefixes, [])),
       competitorOverlap: row.competitorOverlap,
-      citedDomains: row.citedDomains,
     })
     result.set(row.runId, list)
   }
@@ -1646,6 +1656,7 @@ function formatProject(row: typeof projects.$inferSelect, negativeReviewMaxStars
     displayName: row.displayName,
     canonicalDomain: row.canonicalDomain,
     ownedDomains: row.ownedDomains,
+    ownedUrlPrefixes: row.ownedUrlPrefixes,
     aliases: row.aliases,
     qualifiedAliases: row.qualifiedAliases,
     country: row.country,

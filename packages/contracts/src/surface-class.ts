@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { categorizeSource, type SourceCategory } from './source-categories.js'
+import { categorizeSource, SourceCategories, type SourceCategory } from './source-categories.js'
 import { DiscoveryCompetitorTypes, type DiscoveryCompetitorType } from './discovery.js'
 import { hostMatchesAnyDomain, normalizeProjectDomain } from './url-normalize.js'
 
@@ -105,7 +105,7 @@ export function classifySurfaceFromCategory(
 ): SurfaceClass {
   const candidate = normalizeProjectDomain(domain)
 
-  if (hostMatchesAnyDomain(candidate, context.projectDomains)) return SurfaceClasses.own
+  if (category === SourceCategories.own || hostMatchesAnyDomain(candidate, context.projectDomains)) return SurfaceClasses.own
   if (hostMatchesAnyDomain(candidate, context.competitorDomains)) return SurfaceClasses['direct-competitor']
   if (storedClass) return storedClass
 

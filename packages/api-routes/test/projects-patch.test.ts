@@ -4,7 +4,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, projects } from '@canonry/canonry-db'
+import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, parseJsonColumn, projects } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
@@ -12,6 +12,7 @@ const initialProject = {
   displayName: 'Patch Project',
   canonicalDomain: 'patch.example',
   ownedDomains: ['www.patch.example'],
+  ownedUrlPrefixes: ['github.com/Canonry/canonry'],
   aliases: ['Patch Project', 'Patch Brand'],
   qualifiedAliases: ['Patch Brand'],
   country: 'US',
@@ -126,7 +127,55 @@ describe('PATCH project', () => {
       payload: { aliases: ['Other Brand'] },
     })
     expect(response.statusCode).toBe(200)
-    expect(response.json()).toMatchObject({ aliases: ['Other Brand'], qualifiedAliases: [] })
+    expect(response.json()).toMatchObject({ aliases: ['Other Brand'], qualifiedAliases: [], ownedUrlPrefixes: initialProject.ownedUrlPrefixes })
+  })
+
+  it('keeps an owned path through older PUTs, then audits only a real prefix change', async () => {
+    const url = '/api/v1/projects/owned-paths'
+    const base = { displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en' }
+    const repo = 'github.com/Canonry/canonry'
+    const npm = 'npmjs.com/package/@canonry/canonry'
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/projects',
+      payload: { ...base, name: 'owned-paths', ownedUrlPrefixes: ['https://www.GitHub.com/Canonry/canonry/', repo.toLowerCase()] },
+    })
+    expect(created.statusCode).toBe(201)
+    expect(created.json().ownedUrlPrefixes).toEqual([repo])
+    const echoed = await app.inject({ method: 'PUT', url, payload: base })
+    expect(echoed.json()).toMatchObject({ ownedUrlPrefixes: [repo], configRevision: 2 })
+    const patch = (ownedUrlPrefixes: string[], expectedConfigRevision: number) =>
+      app.inject({ method: 'PATCH', url, payload: { ownedUrlPrefixes, expectedConfigRevision } })
+    const added = await patch([repo, 'https://www.npmjs.com/package/@canonry/canonry/'], 2)
+    expect(added.json()).toMatchObject({ ownedUrlPrefixes: [repo, npm], configRevision: 3 })
+    expect((await patch([repo, npm, repo.toLowerCase()], 3)).json()).toEqual(added.json())
+    expect((await patch([repo, npm], 2)).json().error.code).toBe('PROJECT_REVISION_CONFLICT')
+    for (const path of ['/overview', '/overview-summary']) {
+      const overview = await app.inject({ method: 'GET', url: url + path })
+      expect(overview.json().project.ownedUrlPrefixes).toEqual([repo, npm])
+    }
+    const changes = db.select().from(auditLog).where(eq(auditLog.action, 'project.updated')).all()
+    expect(changes).toHaveLength(2)
+    expect(changes.map(row => parseJsonColumn<unknown>(row.diff, null))).toContainEqual({
+      patchedFields: ['ownedUrlPrefixes'], ownedUrlPrefixes: { before: [repo], after: [repo, npm] },
+    })
+    expect(aliasCallbacks).toEqual([])
+  })
+
+  it('refuses invalid owned paths without updating, including a 21st entry, and accepts 20', async () => {
+    await seed()
+    const url = '/api/v1/projects/patch-project'
+    const valid = Array.from({ length: 20 }, (_, i) => `github.com/Canonry/repo-${i}`)
+    const patch = (ownedUrlPrefixes: string[]) => app.inject({ method: 'PATCH', url, payload: { ownedUrlPrefixes } })
+    for (const invalid of [
+      ['github.com'], ['www.www.github.com/Canonry/canonry'], ['localhost/Canonry'], ['github.com/Canonry/*'], ['ftp://github.com/Canonry'],
+      ['github.com/Canonry?utm_source=openai'], ['github.com/Canonry#about'], [...valid, 'github.com/Canonry/canonry'],
+    ]) {
+      const refused = await patch(invalid)
+      expect(refused.statusCode, JSON.stringify(invalid)).toBe(400)
+      expect(refused.json().error.code).toBe('VALIDATION_ERROR')
+    }
+    expect((await patch(valid)).json()).toMatchObject({ ownedUrlPrefixes: valid, configRevision: 2 })
+    expect((await patch([])).json()).toMatchObject({ ownedUrlPrefixes: [], configRevision: 3 })
   })
 
   it('rejects an empty or unknown patch and never creates an unknown project', async () => {

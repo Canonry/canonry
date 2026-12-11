@@ -1,7 +1,7 @@
 import type { CompetitorAutoAliasMode, MeasurementConfig, ProjectDto, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap } from '@canonry/canonry-contracts'
-import { DEFAULT_MEASUREMENT_CONFIG, countsKeyEvents, formatPercent, RatioUnits, effectiveDomains, hostOf, measurementConfigSchema, normalizeProjectAliases, normalizeProjectDomain, resolveNegativeReviewMaxStars, formatSiteAuditPageBudget, resolveProjectQualifiedAliases, resolveSiteAuditDomains } from '@canonry/canonry-contracts'
+import { DEFAULT_MEASUREMENT_CONFIG, countsKeyEvents, dedupeStable, ownedUrlPrefixesSchema, formatPercent, RatioUnits, effectiveDomains, hostOf, measurementConfigSchema, normalizeProjectAliases, normalizeProjectDomain, resolveNegativeReviewMaxStars, formatSiteAuditPageBudget, resolveProjectQualifiedAliases, resolveSiteAuditDomains } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
-import { CliError, isEndpointMissing, isMachineFormat, usageError } from '../cli-error.js'
+import { CliError, isEndpointMissing, isMachineFormat, parseCliInput, usageError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
 
 function getClient() {
@@ -24,13 +24,14 @@ export interface MeasurementUpdateFlags {
 
 export async function createProject(
   name: string,
-  opts: { createOnly?: boolean; domain: string; ownedDomains?: string[]; aliases?: string[]; qualifiedAliases?: string[]; country: string; language: string; displayName: string; providers?: string[]; providerModels?: Record<string, string>; providerDispatchModes?: ProviderDispatchModesMap; siteAuditMaxPages?: number | null; siteAuditDomains?: string[]; format?: string },
+  opts: { createOnly?: boolean; domain: string; ownedDomains?: string[]; ownedUrlPrefixes?: string[]; aliases?: string[]; qualifiedAliases?: string[]; country: string; language: string; displayName: string; providers?: string[]; providerModels?: Record<string, string>; providerDispatchModes?: ProviderDispatchModesMap; siteAuditMaxPages?: number | null; siteAuditDomains?: string[]; format?: string },
 ): Promise<void> {
   const client = getClient()
   const body = {
     displayName: opts.displayName,
     canonicalDomain: opts.domain,
     ownedDomains: opts.ownedDomains ?? [],
+    ...(opts.ownedUrlPrefixes !== undefined ? { ownedUrlPrefixes: opts.ownedUrlPrefixes } : {}),
     aliases: normalizeProjectAliases(opts.displayName, opts.aliases ?? []),
     ...(opts.qualifiedAliases?.length ? { qualifiedAliases: opts.qualifiedAliases } : {}),
     country: opts.country,
@@ -137,6 +138,9 @@ export async function showProject(name: string, format?: string): Promise<void> 
   if (secondaryDomains.length > 0) {
     console.log(`  Owned domains:    ${secondaryDomains.join(', ')}`)
   }
+  if (project.ownedUrlPrefixes?.length) {
+    console.log(`  Owned URL prefixes: ${project.ownedUrlPrefixes.join(', ')}`)
+  }
   if (project.aliases && project.aliases.length > 0) {
     console.log(`  Aliases:          ${project.aliases.join(', ')}`)
   }
@@ -241,6 +245,9 @@ export async function updateProjectSettings(
     ownedDomains?: string[]
     addOwnedDomain?: string[]
     removeOwnedDomain?: string[]
+    ownedUrlPrefixes?: string[]
+    addOwnedUrl?: string[]
+    removeOwnedUrl?: string[]
     aliases?: string[]
     addAlias?: string[]
     removeAlias?: string[]
@@ -323,6 +330,19 @@ export async function updateProjectSettings(
   if (opts.removeOwnedDomain) {
     const toRemove = new Set(opts.removeOwnedDomain)
     ownedDomains = ownedDomains.filter(d => !toRemove.has(d))
+  }
+
+  let ownedUrlPrefixes: string[] | undefined
+  if (opts.ownedUrlPrefixes || opts.addOwnedUrl || opts.removeOwnedUrl) {
+    // Compare canonical identities before applying the limit, so an existing
+    // prefix can be added again even when the project already has 20.
+    const base = opts.ownedUrlPrefixes
+      ? parseCliInput(ownedUrlPrefixesSchema, opts.ownedUrlPrefixes, '--owned-url')
+      : project.ownedUrlPrefixes ?? []
+    const added = parseCliInput(ownedUrlPrefixesSchema, opts.addOwnedUrl ?? [], '--add-owned-url')
+    const removed = parseCliInput(ownedUrlPrefixesSchema, opts.removeOwnedUrl ?? [], '--remove-owned-url')
+    const removeKeys = new Set(removed.map(prefix => prefix.toLowerCase()))
+    ownedUrlPrefixes = dedupeStable([...base, ...added], true).filter(prefix => !removeKeys.has(prefix.toLowerCase()))
   }
 
   const nextDisplayName = opts.displayName ?? project.displayName ?? project.name
@@ -416,6 +436,7 @@ export async function updateProjectSettings(
     ...(opts.displayName !== undefined ? { displayName: nextDisplayName } : {}),
     ...(opts.domain !== undefined ? { canonicalDomain: opts.domain } : {}),
     ...((opts.ownedDomains !== undefined || opts.addOwnedDomain !== undefined || opts.removeOwnedDomain !== undefined) ? { ownedDomains } : {}),
+    ...(ownedUrlPrefixes !== undefined ? { ownedUrlPrefixes } : {}),
     ...((opts.aliases !== undefined || opts.addAlias !== undefined || opts.removeAlias !== undefined) ? { aliases: nextAliases } : {}),
     ...(opts.country !== undefined ? { country: opts.country } : {}),
     ...(opts.language !== undefined ? { language: opts.language } : {}),
@@ -454,6 +475,7 @@ export async function updateProjectSettings(
       displayName: nextDisplayName,
       canonicalDomain: opts.domain ?? project.canonicalDomain,
       ownedDomains,
+      ...(ownedUrlPrefixes !== undefined ? { ownedUrlPrefixes } : {}),
       aliases: nextAliases,
       ...(touchesQualified ? { qualifiedAliases } : {}),
       country: opts.country ?? project.country,

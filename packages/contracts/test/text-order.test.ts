@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareText, sortedUnique } from '../src/text-order.js'
+import { compareText, dedupeStable, equalIgnoringCase, sortedUnique } from '../src/text-order.js'
 
 describe('compareText', () => {
   it('returns -1, 0 or 1', () => {
@@ -44,4 +44,17 @@ describe('sortedUnique', () => {
     expect(input).toEqual(['c', 'a', 'c'])
     expect(result).not.toBe(input)
   })
+})
+
+it('keeps the first spelling and order when deduplicating a case-insensitive list', () => {
+  const values = ['West Lake', 'Acme', 'WEST LAKE', 'Acme']
+  expect(dedupeStable(values)).toEqual(['West Lake', 'Acme', 'WEST LAKE'])
+  expect(dedupeStable(values, true)).toEqual(['West Lake', 'Acme'])
+})
+
+it('ignores changes of case but detects reordered and shorter lists', () => {
+  const before = ['West Lake', 'Acme']
+  expect(equalIgnoringCase(before, ['west lake', 'ACME'])).toBe(true)
+  expect(equalIgnoringCase(before, ['Acme', 'West Lake'])).toBe(false)
+  expect(equalIgnoringCase(before, ['West Lake'])).toBe(false)
 })

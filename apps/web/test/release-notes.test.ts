@@ -254,3 +254,12 @@ it('announces project search to every reader and the settings move to writers', 
   const writer = availableReleaseNotes('7.145.0', operator)[0]
   expect(writer?.highlights[0]?.bullets).toContainEqual(expect.stringContaining('More, then Project settings'))
 })
+
+it('limits the owned URL settings note to writers and hides the CLI example on hosted dashboards', () => {
+  const build = '7.151.0'
+  expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)
+  const hosted = availableReleaseNotes(build, { ...operator, whatsNewOnly: true })[0]
+  expect(hosted?.version).toBe(build)
+  expect(hosted?.highlights[0]?.command).toBeUndefined()
+  expect(availableReleaseNotes(build, operator)[0]?.highlights[0]?.command).toContain('--add-owned-url')
+})

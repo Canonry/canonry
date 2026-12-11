@@ -10,6 +10,7 @@ export const projects = sqliteTable('projects', {
   displayName: text('display_name').notNull(),
   canonicalDomain: text('canonical_domain').notNull(),
   ownedDomains: text('owned_domains', { mode: 'json' }).$type<string[]>().notNull().default([]),
+  ownedUrlPrefixes: text('owned_url_prefixes', { mode: 'json' }).$type<string[]>().notNull().default([]),
   aliases: text('aliases', { mode: 'json' }).$type<string[]>().notNull().default([]),
   /**
    * Operator-chosen subset of `aliases` that Simple sentiment tells the
@@ -374,6 +375,8 @@ export const measurementPlans = sqliteTable('measurement_plans', {
   }).onDelete('restrict'),
 ])
 
+type CitationOwnership = { domains: string[]; ownedUrlPrefixes: string[] }
+
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -426,6 +429,8 @@ export const runs = sqliteTable('runs', {
    * an answer was obtained, not what was asked.
    */
   providerDispatchModes: text('provider_dispatch_modes', { mode: 'json' }).$type<Record<string, 'batch'>>(),
+  /** Citation rules captured at dispatch for resumed sweeps and batch results. */
+  citationOwnership: text('citation_ownership', { mode: 'json' }).$type<CitationOwnership>(),
   /**
    * Errors of this run's SYNC providers while its finalization waits on a
    * provider batch. Persisted before the executor returns so a restart cannot
@@ -539,6 +544,8 @@ export const querySnapshots = sqliteTable('query_snapshots', {
   // Rows written before `not-measured` existed hold `not-cited` for those
   // answers; read every row through `readCitationState` (contracts).
   citationState: text('citation_state').$type<import('@canonry/canonry-contracts').CitationState>().notNull(),
+  /** Only a backfill changing the state overrides the run's original scoring rules. */
+  rescoredOwnership: text('rescored_ownership', { mode: 'json' }).$type<CitationOwnership>(),
   answerMentioned: integer('answer_mentioned', { mode: 'boolean' }),
   // Sentiment's identity verdict on a Simple answer, kept by
   // `refreshSnapshotMentionIdentity` (api-routes) when a verdict is stored:
@@ -3635,6 +3642,8 @@ export const researchRunQueries = sqliteTable('research_run_queries', {
 ])
 
 export const discoveryProbes = sqliteTable('discovery_probes', {
+  /** Cited hosts after excluding owned pages. Null when identical to citedDomains, including legacy rows. */
+  competitorCandidates: text('competitor_candidates', { mode: 'json' }).$type<string[]>(),
   id: text('id').primaryKey(),
   sessionId: text('session_id').notNull().references(() => discoverySessions.id, { onDelete: 'cascade' }),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),

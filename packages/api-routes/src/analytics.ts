@@ -1,10 +1,11 @@
-import { and, desc, eq, gte, inArray, lt } from 'drizzle-orm'
+import { competitorCitationDomains, competitorLinkColumns } from './competitor-citations.js'
+import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
+import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, projects, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
 import {
-  AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, combineCitationStates,
+  AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, CitedUrlCaptureStatuses, combineCitationStates, findOwnedUrlPrefix,
   isCitationStateMeasured, readCitationState,
-  classifySurfaceFromCategory, surfaceClassFromCompetitorType, surfaceClassLabel,
+  classifySurfaceFromCategory, ownedUrlEvidenceByHost, SurfaceClasses, surfaceClassFromCompetitorType, surfaceClassLabel,
   effectiveDomains, emptyGapAnalysis, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
@@ -30,6 +31,7 @@ import {
 } from './model-evidence.js'
 import { measurementRunCompleteness } from './measurement-run-completeness.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
 // A plan run that did not fill every slot its manifest promised has not
 // measured the plan. Folding its rows into a rate or a "latest sweep"
@@ -688,8 +690,11 @@ export async function analyticsRoutes(app: FastifyInstance) {
         mentionIdentity: querySnapshots.mentionIdentity,
         answerText: querySnapshots.answerText,
         citedDomains: querySnapshots.citedDomains,
+        ...competitorLinkColumns,
       })
       .from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
+      .innerJoin(projects, eq(runs.projectId, projects.id))
       .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
       .where(inArray(querySnapshots.runId, latestGroupRunIds))
       .all())
@@ -697,6 +702,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // Resolve answer mentions, and read each citation through the shared rule
     const snapshots = rawSnapshots.map(s => ({
       ...s,
+      citedDomains: competitorCitationDomains(s),
       citationState: readCitationState(s),
       resolvedMentioned: mentionResolver.mentioned(s),
     }))
@@ -999,6 +1005,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
         retrievalStatus: querySnapshots.retrievalStatus,
         citedDomains: querySnapshots.citedDomains,
         citedUrls: querySnapshots.citedUrls,
+        // Only incomplete and legacy captures can need a raw source fallback.
+        rawResponse: project.ownedUrlPrefixes.length
+          ? sql<string | null>`case when ${querySnapshots.captureStatus} is not ${CitedUrlCaptureStatuses.complete} then ${querySnapshots.rawResponse} end`
+          : sql<string | null>`null`,
         measurementExecutionId: querySnapshots.measurementExecutionId,
       })
       .from(querySnapshots)
@@ -1058,7 +1068,12 @@ export async function analyticsRoutes(app: FastifyInstance) {
         citationNotMeasuredAnswers += 1
         continue
       }
-      const domains = sourceDomainsOf(snap)
+      const extraUrls = snap.rawResponse
+        ? readStoredGroundingSources(snap.rawResponse).map(g => g.uri).filter(uri => findOwnedUrlPrefix(uri, project.ownedUrlPrefixes))
+        : []
+      const citedUrls = extraUrls.length ? [...(snap.citedUrls ?? []), ...extraUrls] : snap.citedUrls ?? []
+      const domains = sourceDomainsOf({ citedDomains: snap.citedDomains, citedUrls })
+      const pageOwnership = ownedUrlEvidenceByHost(citedUrls, project.ownedUrlPrefixes)
       const providerAnswers = answersByProvider.get(snap.provider) ?? { total: 0, withSources: 0 }
       providerAnswers.total += 1
       if (domains.length > 0) {
@@ -1077,6 +1092,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       const answerCategories = new Set<SourceCategory>()
       for (const host of domains) {
         const { category, label, domain } = categorizeSource(host)
+        const ownedUrl = pageOwnership.get(host)?.owned === true
         answerCategories.add(category)
         const surfaceClass = classifySurfaceFromCategory(
           domain, category, classifyCtx, storedSurfaceClasses.get(normalizeProjectDomain(domain)),
@@ -1089,10 +1105,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
         if (qCounts) bumpCategory(qCounts, category, domain)
 
         // Flat ranked + classified — overall and per provider
-        bumpDomain(overallDomains, domain, category, label, surfaceClass)
+        bumpDomain(overallDomains, domain, category, label, surfaceClass, ownedUrl)
         let pm = providerDomains.get(snap.provider)
         if (!pm) { pm = new Map(); providerDomains.set(snap.provider, pm) }
-        bumpDomain(pm, domain, category, label, surfaceClass)
+        bumpDomain(pm, domain, category, label, surfaceClass, ownedUrl)
       }
       if (answerCategories.size > 0) {
         let providerCategories = providerCategoryAnswers.get(snap.provider)
@@ -1165,6 +1181,7 @@ interface DomainAgg {
   category: SourceCategory
   label: string
   surfaceClass: SurfaceClass
+  ownedUrlAnswers: number
 }
 
 // --- Helpers ---
@@ -1531,10 +1548,12 @@ function bumpDomain(
   category: SourceCategory,
   label: string,
   surfaceClass: SurfaceClass,
+  ownedUrl: boolean,
 ): void {
-  const existing = map.get(domain)
-  if (existing) existing.count += 1
-  else map.set(domain, { domain, count: 1, category, label, surfaceClass })
+  const row = map.get(domain) ?? { domain, count: 0, category, label, surfaceClass, ownedUrlAnswers: 0 }
+  row.count += 1
+  if (ownedUrl) row.ownedUrlAnswers += 1
+  map.set(domain, row)
 }
 
 /**
@@ -1580,17 +1599,26 @@ function buildRankedList(
     category: d.category,
     label: d.label,
     surfaceClass: d.surfaceClass,
+    ...(d.ownedUrlAnswers ? { ownedUrlAnswers: d.ownedUrlAnswers } : {}),
   }))
 
   const shownSlots = shownEntries.reduce((sum, d) => sum + d.count, 0)
 
   // Surface-class roll-up over the FULL scope (every domain, not just shown).
   const classAgg = new Map<SurfaceClass, { count: number; domainCount: number }>()
-  for (const d of all) {
-    const entry = classAgg.get(d.surfaceClass) ?? { count: 0, domainCount: 0 }
-    entry.count += d.count
+  function addClass(surface: SurfaceClass, count: number) {
+    if (count === 0) return
+    const entry = classAgg.get(surface) ?? { count: 0, domainCount: 0 }
+    entry.count += count
     entry.domainCount += 1
-    classAgg.set(d.surfaceClass, entry)
+    classAgg.set(surface, entry)
+  }
+  for (const d of all) {
+    // One slot per answer and host, including when the same answer cites
+    // both an owned repository and an unrelated repository on the host.
+    const owned = d.surfaceClass === SurfaceClasses.own ? 0 : d.ownedUrlAnswers
+    addClass(SurfaceClasses.own, owned)
+    addClass(d.surfaceClass, d.count - owned)
   }
   const bySurfaceClass: SurfaceClassCount[] = [...classAgg.entries()]
     .map(([surfaceClass, v]) => ({

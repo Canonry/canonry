@@ -76,7 +76,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
     for (const answer of answers) {
       const answerCharacters = answer.answerText?.length ?? 0
       evidenceCharacters += answerCharacters
-      const sources = [...answer.citedDomains, ...(answer.citedUrls ?? [])]
+      const sources = [...answer.citedDomains, ...(answer.sourceUrls ?? [])]
       sourceReferences += sources.length
       for (const source of sources) evidenceCharacters += source.length
       if (answerCharacters > maxAnswerCharacters || evidenceCharacters > maxEvidenceCharacters || sourceReferences > maxSourceReferences) {
@@ -135,7 +135,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
         identities = [...byDomain.values()]
         identitiesByRun.set(answer.runId, identities)
       }
-      return { ...answer, competitors: identities }
+      return { ...answer, citedUrls: answer.sourceUrls, competitors: identities }
     })
     const claimed = claimedCompetitorAdds(
       stored,
@@ -152,7 +152,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
       classifications.set(domain, surfaceClass === 'own' ? 'unknown' : surfaceClass ?? 'unknown')
     }
     const built = await buildCompetitorSuggestions({
-      project: { domain: project.canonicalDomain, label: project.displayName ?? project.name, domains: project.ownedDomains },
+      project: { domain: project.canonicalDomain, label: project.displayName ?? project.name, domains: project.ownedDomains, ownedUrlPrefixes: project.ownedUrlPrefixes },
       answers: scopedAnswers,
       minAnswers,
       classifications,

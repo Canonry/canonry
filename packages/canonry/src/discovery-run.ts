@@ -13,7 +13,7 @@ import {
   DiscoveryCompetitorTypes,
   effectiveBrandNames,
   effectiveDomains,
-  hostMatchesAnyDomain,
+  externalCitedDomains,
   normalizeProjectDomain,
   isRetryableHttpError,
   OutcomeReasonCodes,
@@ -39,6 +39,8 @@ import {
   type ExecuteDiscoveryResult,
 } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry } from './provider-registry.js'
+import { captureCitedUrls } from './cited-url-capture.js'
+import { determineCitationState } from './citation-utils.js'
 import { createLogger } from './logger.js'
 import { startRunOutcome } from './sync-outcome.js'
 import type { CanonryConfig } from './config.js'
@@ -193,6 +195,7 @@ export async function executeDiscoveryRun(opts: ExecuteDiscoveryRunOptions): Pro
       name: projectRow.name,
       brandNames,
       canonicalDomains,
+      ownedUrlPrefixes: projectRow.ownedUrlPrefixes,
       competitorDomains: projectCompetitors,
     }
 
@@ -378,9 +381,16 @@ function buildDefaultDeps(registry: ProviderRegistry, classifierConfig?: Pick<Ca
         cfg,
       )
       const normalized = adapter.normalizeResult(raw)
-      // A subdomain of a project domain is the project, as the bucket
-      // classifier (`classifyProbeBucket`) reads it.
-      const isCited = normalized.citedDomains.some(d => hostMatchesAnyDomain(d, input.project.canonicalDomains))
+      // Only resolve redirects for projects that need path evidence.
+      // Domain-only sessions retain their existing provider call budget.
+      const prefixes = input.project.ownedUrlPrefixes ?? []
+      const citedUrls = prefixes.length
+        ? (await captureCitedUrls('gemini', normalized.groundingSources)).citedUrls ?? []
+        : []
+      const citationState = determineCitationState(normalized, input.project.canonicalDomains, prefixes, citedUrls)
+      const competitorCandidates = externalCitedDomains(
+        normalized.citedDomains, [...citedUrls, ...normalized.groundingSources.map(source => source.uri)], prefixes,
+      )
       // Mention is the answer-TEXT signal, independent of the citation/source
       // signal above. Same deterministic helper the answer-visibility snapshot
       // writer uses, so discovery and sweeps agree on what "mentioned" means.
@@ -390,8 +400,9 @@ function buildDefaultDeps(registry: ProviderRegistry, classifierConfig?: Pick<Ca
         input.project.canonicalDomains,
       )
       return {
-        citationState: isCited ? 'cited' : 'not-cited',
+        citationState,
         citedDomains: normalized.citedDomains,
+        competitorCandidates,
         answerMentioned,
         rawResponse: raw.rawResponse as Record<string, unknown>,
       }

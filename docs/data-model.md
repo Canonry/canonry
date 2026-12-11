@@ -45,7 +45,7 @@ The manifest lists the expected answers by execution and provider. The published
 
 | Table | Purpose | Key Constraints |
 |-------|---------|----------------|
-| **projects** | Domains, brand aliases, locations, providers and project settings. `qualified_aliases` identifies the brand for Simple sentiment only. `answer_fields_recompute` records unfinished work after an identity change so the server can resume it on startup. | Unique `name` |
+| **projects** | Domains, [owned URL prefixes](owned-url-prefixes.md), brand aliases, locations, providers and project settings. `qualified_aliases` identifies the brand for Simple sentiment only. `answer_fields_recompute` records unfinished work after an identity change so the server can resume it on startup. | Unique `name` |
 | **queries** | Tracked text and its origin in `provenance`. Canonry uses `normalizeQueryText` to match case and spacing variants. | Unique `(projectId, query)` on exact text |
 | **query_topics** | Manual groups of Simple queries. Topic names ignore case and spacing. The display reserves “Unassigned” for queries without a topic. | Unique `(projectId, nameKey)` and `(projectId, id)` |
 | **query_topic_members** | One topic per normalized query key. Removing a query leaves its assignment dormant. Adding it again restores the assignment. Deleting the topic removes its assignments. | PK `(projectId, queryKey)`. The topic must belong to the same project. |
@@ -343,7 +343,9 @@ The table uses Drizzle field names.
 | `projects.tags` | `string[]` |
 | `projects.labels` | `Record<string, string>` |
 | `projects.ownedDomains` | `string[]` |
+| `projects.ownedUrlPrefixes` | `string[]` of normalized host/path entries, default `[]` |
 | `measurement_plan_versions.canonicalJson` | Serialized plan document. Use `schemaVersion` to select the decoder. |
+| `runs.citationOwnership` | Project domains and owned URL prefixes at dispatch, retained for delayed results. Null on older runs. |
 | `runs.measurementManifest` | `MeasurementRunManifestV1` (native `mode: 'json'`) |
 | `runs.providerDispatchModes` | `Record<provider, 'batch'>` (native `mode: 'json'`; null = every provider sync) |
 | `runs.pendingProviderErrors` | `Record<provider, message>` (native `mode: 'json'`) |
@@ -356,6 +358,7 @@ The table uses Drizzle field names.
 | `market_competitor_names.blockedAliases` | `string[]` (native `mode: 'json'`; compared by brand key) |
 | `query_snapshots.usage` | `SnapshotUsage` (native `mode: 'json'`) |
 | `provider_batch_requests.requestedContext` | `LocationContext` (native `mode: 'json'`) |
+| `query_snapshots.rescoredOwnership` | Domains and URL prefixes used when a backfill changed this answer's citation state. Null keeps the run's original rules. |
 | `query_snapshots.citedDomains` | `string[]` |
 | `research_run_queries.groundingSources` | `GroundingSource[]` |
 | `query_snapshots.competitorOverlap` | `string[]` (legacy mixed mention/citation evidence; never a metric source by itself) |
@@ -365,6 +368,7 @@ The table uses Drizzle field names.
 | `health_snapshots.providerBreakdown` | `Record<string, { citedRate: number \| null; mentionRate: number; cited: number; mentioned: number; total: number; citationNotMeasured?: number }>`. `citedRate` is `cited / (total - citationNotMeasured)`, null when none of the engine's pairs carried sources. Older snapshots lack the mention fields and `citationNotMeasured`; Canonry reads them as 0. |
 | `discovery_sessions.competitorMap` | `Array<{ domain: string; hits: number; competitorType: DiscoveryCompetitorType }>` |
 | `discovery_probes.citedDomains` | `string[]` |
+| `discovery_probes.competitorCandidates` | Cited hosts eligible for competitor promotion after excluding owned pages. Null uses the complete cited host list. |
 | `research_run_queries.namedCompetitors` | `string[]` |
 | `research_run_queries.citedCompetitorDomains` | `string[]` |
 | `projects.socialPlatforms` | `SocialMonitorPlatform[]` (native `mode: 'json'`) |

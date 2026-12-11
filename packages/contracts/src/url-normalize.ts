@@ -8,7 +8,8 @@
 import { z } from 'zod'
 import { LinkifyIt } from 'linkify-it'
 import tlds from 'tlds'
-import { getDomain, getDomainWithoutSuffix, getHostname } from 'tldts'
+import { getDomain, getDomainWithoutSuffix, getHostname, parse as parseDomain } from 'tldts'
+import { VERTEX_AI_SEARCH_PROXY_DOMAIN } from './ai-engines.js'
 import { compareText } from './text-order.js'
 
 const DOMAIN_PARSE_OPTIONS = { allowPrivateDomains: true } as const
@@ -207,6 +208,63 @@ export function hostMatchesDomain(
   const domainHost = hostOf(domain)
   if (!candidateHost || !domainHost) return false
   return candidateHost === domainHost || candidateHost.endsWith(`.${domainHost}`)
+}
+
+/** Gemini's trusted redirect proxy is an exact host + route, never a suffix match. */
+export function isVertexGroundingRedirect(url: URL): boolean {
+  return url.protocol === 'https:'
+    && url.hostname === VERTEX_AI_SEARCH_PROXY_DOMAIN
+    && url.pathname.startsWith('/grounding-api-redirect/')
+}
+
+/** Accept a host/path or a full web URL, without URL's permissive scheme repair. */
+function ownedUrl(input: string): URL | null {
+  const value = input.trim().split(/[?#]/, 1)[0]!
+  const bare = value.replace(/^https?:\/\//i, '')
+  if (!bare || bare.startsWith('/') || /[\s\\]/.test(bare)) return null
+  const authority = bare.split('/', 1)[0]!
+  const defaultPort = /^http:\/\//i.test(value) ? ':80' : ':443'
+  const host = authority.endsWith(defaultPort) ? authority.slice(0, -defaultPort.length) : authority
+  if (!host || /[:@%]/.test(host)) return null
+  return URL.parse(bare === value ? `https://${bare}` : value)
+}
+
+// Decode letters for case folding while preserving escaped delimiters such as %2F.
+function ownedPath(url: URL): string {
+  return url.pathname.replace(/(?:%[89a-f][a-f0-9])+|%[a-f0-9]{2}/gi, escape => {
+    try {
+      const decoded = decodeURIComponent(escape)
+      return /^[\p{L}\p{N}\p{M}._~-]+$/u.test(decoded) ? decoded : escape
+    } catch {
+      return escape
+    }
+  })
+}
+
+/** Store a path on one public host. Preserve spelling for display, fold case for comparison. */
+export function normalizeOwnedUrlPrefix(input: string): string | null {
+  // Refuse dot segments instead of silently widening a configured path.
+  if (/[?#*]/.test(input) || /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(input.trim())) return null
+  const url = ownedUrl(input)
+  if (!url) return null
+  const host = normalizeHostname(url.hostname.replace(/^www\./, ''))
+  if (!host || host.startsWith('www.')) return null
+  const { domain, isIcann } = parseDomain(host)
+  const path = dropTrailingSlash(ownedPath(url))
+  if (!isIcann || !domain || path.length < 2) return null
+  return host + path
+}
+
+/** Match stored prefixes at a path boundary. Neither a host alone nor a redirect is page evidence. */
+export function findOwnedUrlPrefix(input: string, prefixes: readonly string[]): string | undefined {
+  if (!prefixes.length) return undefined
+  const url = ownedUrl(input)
+  if (!url || isVertexGroundingRedirect(url)) return undefined
+  const key = url.hostname.replace(/^www\./, '') + ownedPath(url).toLowerCase()
+  return prefixes.find(prefix => {
+    const normalized = prefix.toLowerCase()
+    return normalized.includes('/') && (key === normalized || key.startsWith(normalized + '/'))
+  })
 }
 
 /** True when a host/URL belongs to any domain in `domains`. */
