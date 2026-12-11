@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -113,6 +113,42 @@ async function connectAndSync(h: Awaited<ReturnType<typeof harness>>) {
 }
 
 describe('Cloudflare Queue pull lifecycle', () => {
+  it('keeps recording at the last actual pull across reset and reconnect until another pull commits', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-10-05T09:30:00.000Z'))
+    const h = await harness({
+      queuePull: async () => ({ messages: queueMessages(1, crypto.randomUUID()), messageBacklogCount: 0, skippedUnleasedMessageCount: 0 }),
+      queueAck: async (_client, options) => ({ acknowledgedLeaseIds: options.acks, retriedLeaseIds: [], warningCount: 0 }),
+    })
+    try {
+      const { sourceId, synced } = await connectAndSync(h)
+      expect(synced.statusCode, synced.body).toBe(200)
+      const recordedThrough = async () => {
+        const response = await h.app.inject(`/api/v1/projects/test-project/traffic/events?since=2026-08-11T00:00:00Z&until=2026-10-06T00:00:00Z&granularity=day`)
+        expect(response.statusCode, response.body).toBe(200)
+        return response.json().series.recordedThrough
+      }
+      expect(await recordedThrough()).toBe('2026-10-05T09:30:00.000Z')
+      vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'))
+      const reset = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/reset`, payload: { advanceToNow: true } })
+      expect(reset.statusCode, reset.body).toBe(200)
+      expect(reset.json().lastSyncedAt).toBe('2026-10-05T12:00:00.000Z')
+      expect(await recordedThrough()).toBe('2026-10-05T09:30:00.000Z')
+      const reconnect = await h.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: { ...queuePayload, queueId: 'queue-2' } })
+      expect(reconnect.statusCode, reconnect.body).toBe(200)
+      expect(reconnect.json().sourceId).toBe(sourceId)
+      expect(await recordedThrough()).toBeNull()
+      vi.setSystemTime(new Date('2026-10-05T12:10:00.000Z'))
+      const pulled = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/sync`, payload: {} })
+      expect(pulled.statusCode, pulled.body).toBe(200)
+      expect(await recordedThrough()).toBe('2026-10-05T12:10:00.000Z')
+    } finally {
+      await h.app.close()
+      h.db.$client.close()
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps each drain tied to its queue when reconnect reuses the source', async () => {
     const h = await harness({ queuePull: async () => ({ messages: [], messageBacklogCount: 0, skippedUnleasedMessageCount: 0 }) })
     try {
