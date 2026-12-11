@@ -1,6 +1,7 @@
 import { answerabilityDtoSchema, answerabilityQuerySchema } from '@canonry/canonry-contracts'
 import { queryTopicDescriptionSchema, queryTopicNameSchema, queryTopicSortOrderSchema } from '@canonry/canonry-contracts'
 import { schedulePreviewDtoSchema, schedulePreviewRequestSchema } from '@canonry/canonry-contracts'
+import { TRAFFIC_LOG_IMPORT_MAX_LINES, TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH, trafficLogFormatSchema } from '@canonry/canonry-contracts'
 import { agentJourneysQuerySchema, mcpProfileDtoSchema, journeyDetailQuerySchema, journeySummaryQuerySchema, journeysQuerySchema, trafficSamplesQuerySchema, trafficUnrecognizedAgentsQuerySchema, gaAcquisitionQuerySchema, auditHistoryQuerySchema, visibilityCompareSelectionSchema, reportMonthSchema, referralAssessmentQuerySchema, instanceStatusDtoSchema, maxOperationAccess, operationAccess, OperationAccesses, type OperationAccess } from '@canonry/canonry-contracts'
 
 import {
@@ -1201,6 +1202,15 @@ const trafficBackfillInputSchema = z.object({
     .max(90)
     .optional()
     .describe('Lookback window in days. Default 30, capped by the adapter at 90d. Generic WordPress replace backfill is unavailable because retained coverage is unproven.'),
+})
+
+const trafficImportInputSchema = z.object({
+  project: projectNameSchema,
+  text: z.string()
+    .max(TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH)
+    .describe(`Raw web server access-log lines, one request per line, in nginx \`combined\` / Apache Combined Log Format. At most ${TRAFFIC_LOG_IMPORT_MAX_LINES} lines and ${TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH} characters per call; for a whole file use \`canonry traffic import <project> --file <path>\`, which splits it. Keep lines with the same timestamp in one call: identical lines in one call count as separate requests.`),
+  format: trafficLogFormatSchema.optional().describe('Log format. Only "combined" (the default) is read.'),
+  firstLineNumber: z.number().int().positive().optional().describe('The file line number of the first line in text, so skipped-line samples name file lines. Default 1.'),
 })
 
 const trafficDeclareGapInputSchema = z.object({
@@ -4424,6 +4434,21 @@ const rawCanonryMcpTools = [
     annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true }),
     openApiOperations: ['POST /api/v1/projects/{name}/traffic/sources/{id}/reset'],
     handler: (client, input) => client.trafficReset(input.project, input.sourceId),
+  }),
+  defineTool({
+    name: 'canonry_traffic_import',
+    title: 'Import traffic from access-log lines',
+    description: 'Import AI crawler, AI user-fetch and AI-referral requests from raw web server access-log lines (nginx `combined`, Apache Combined Log Format) into the project\'s access-log traffic source, created by the first import that reads a line. Every line goes through the same classifier and IP verification as live sources; lines with AI evidence are stored in the same hourly rollups, Canonry\'s own traffic is counted but not stored, and other lines are counted and join their visitors\' AI journeys. Lines already imported (the same file again, or an overlapping rotated file) are counted in linesDuplicate and never counted twice. Lines another traffic source already counted (in an hour it stored traffic for, up to its last sync) are counted in linesCoveredByOtherSource and not stored. Lines that cannot be read are counted in issueCounts and skipped. When another traffic source records the project\'s traffic (connected, or in error after a failed sync), the import is refused until a person activates the access-log source with `canonry traffic activate <project> --source <id>`. No provider calls.',
+    access: 'write',
+    tier: 'traffic',
+    inputSchema: trafficImportInputSchema,
+    annotations: writeAnnotations({ idempotentHint: true, openWorldHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/traffic/import'],
+    handler: (client, input) => client.trafficImport(input.project, {
+      text: input.text,
+      ...(input.format !== undefined && { format: input.format }),
+      ...(input.firstLineNumber !== undefined && { firstLineNumber: input.firstLineNumber }),
+    }),
   }),
   defineTool({
     name: 'canonry_traffic_declare_gap',

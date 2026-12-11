@@ -253,9 +253,9 @@ function trafficSourceArchived(sourceId: string, sourceType: string, projectName
   return validationError(`Traffic source "${sourceId}" is archived and no longer syncs. ${remediation}`, { reason: 'traffic-source-archived', sourceType, remediation })
 }
 
-/** A log source's traffic arrives through access-log imports; there is no provider to pull from or cursor to move. */
+/** A log source's traffic arrives through `traffic import`; there is no provider to pull from or cursor to move. */
 function trafficLogSourceNotPulled(sourceId: string, projectName: string, operation: 'sync' | 'backfill' | 'reset') {
-  const remediation = `Import the access log with \`POST /projects/${encodeURIComponent(projectName)}/traffic/import\`; lines already imported are skipped.`
+  const remediation = `Import the access log with \`canonry traffic import ${shellQuote(projectName)} --file <path>\`; lines already imported are skipped.`
   return validationError(
     `Traffic source "${sourceId}" holds imported access logs, so there is nothing to ${operation}. ${remediation}`,
     { reason: 'traffic-log-source-not-pulled', sourceType: TrafficSourceTypes['generic-log'], remediation },
@@ -3324,7 +3324,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     const format = parsed.data.format ?? TrafficLogFormats.combined
     if (!accessLogTextWithinLimits(text)) {
       throw validationError(
-        `One import request carries at most ${TRAFFIC_LOG_IMPORT_MAX_LINES} lines and ${TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH} characters. Send a longer file in parts, keeping lines that share a timestamp in one part.`,
+        `One import request carries at most ${TRAFFIC_LOG_IMPORT_MAX_LINES} lines and ${TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH} characters. \`canonry traffic import ${shellQuote(project.name)} --file <path>\` splits a file into requests that fit.`,
         { reason: 'traffic-log-import-too-large', maxLines: TRAFFIC_LOG_IMPORT_MAX_LINES, maxTextLength: TRAFFIC_LOG_IMPORT_MAX_TEXT_LENGTH },
       )
     }

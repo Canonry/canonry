@@ -449,9 +449,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/traffic/sources/{id}/backfill': 'included',
   'POST /api/v1/projects/{name}/traffic/sources/{id}/reset': 'included',
   'POST /api/v1/projects/{name}/traffic/sources/{id}/declare-gap': 'included',
-  // Deferred until the `canonry traffic import` CLI command lands, so the MCP
-  // tool and the command ship together with the same inputs and errors.
-  'POST /api/v1/projects/{name}/traffic/import': 'deferred',
+  'POST /api/v1/projects/{name}/traffic/import': 'included',
   'GET /api/v1/projects/{name}/traffic/sources': 'included',
   'GET /api/v1/projects/{name}/traffic/status': 'included',
   'GET /api/v1/projects/{name}/traffic/analytics': 'included',

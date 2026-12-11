@@ -791,6 +791,9 @@ export async function trafficSync(project: string, opts: {
   if (result.selfTrafficExcluded > 0) {
     console.log(`  Self-traffic excl: ${result.selfTrafficExcluded}  (Canonry's own tooling, dropped before rollup)`)
   }
+  if (result.logImportCoveredEvents) {
+    console.log(`  Left to log import: ${result.logImportCoveredEvents}  (an access-log import already read these requests; not counted again)`)
+  }
   console.log(`  Crawler hits:     ${result.crawlerHits}  (${result.crawlerBucketRows} hourly bucket${result.crawlerBucketRows === 1 ? '' : 's'})`)
   console.log(`  AI user fetches:  ${result.aiUserFetchHits}  (${result.aiUserFetchBucketRows} hourly bucket${result.aiUserFetchBucketRows === 1 ? '' : 's'})`)
   console.log(`  Likely fake agents: ${result.aiUserFetchLikelyFakeHits}  (claimed an AI agent; not counted as AI user fetches)`)

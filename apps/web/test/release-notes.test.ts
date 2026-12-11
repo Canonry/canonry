@@ -164,6 +164,32 @@ it('shows both dashboard updates to hosted readers and keeps the mentions comman
   expect(availableReleaseNotes('7.148.0', reader)[0]?.highlights[0]?.command).toContain('canonry answer-mentions')
 })
 
+it('offers access-log imports to readers who can write, with the CLI command only on self-hosted dashboards', () => {
+  const [note] = availableReleaseNotes('7.158.0', operator)
+  expect(note?.version).toBe('7.158.0')
+  expect(note?.highlights).toEqual([expect.objectContaining({
+    title: 'Import AI traffic from server logs',
+    bullets: [
+      'Plain or gzip files. Importing a file again, or an overlapping rotated file, never counts a request twice.',
+      'Ask your agent to import log lines, or run the command below.',
+    ],
+    command: 'canonry traffic import <project> --file /var/log/nginx/access.log',
+  })])
+  // A hosted dashboard's readers import through their agent: same note, no command.
+  const [hosted] = availableReleaseNotes('7.158.0', { ...operator, whatsNewOnly: true })
+  expect(hosted?.version).toBe('7.158.0')
+  expect(hosted?.highlights).toEqual([{
+    title: 'Import AI traffic from server logs',
+    text: 'If your site runs on your own server, import its nginx or Apache access log to see AI crawler visits, AI user fetches and AI referrals.',
+    bullets: [
+      'Importing the same lines again, or an overlapping rotated file, never counts a request twice.',
+      'Ask your agent to import the log lines.',
+    ],
+  }])
+  expect(availableReleaseNotes('7.158.0', { ...operator, canWrite: false }).some(release => release.version === '7.158.0')).toBe(false)
+  expect(availableReleaseNotes('7.148.0', operator).some(release => release.version === '7.158.0')).toBe(false)
+})
+
 it('offers live Google reports to administrators and keeps the CLI example on self-hosted dashboards', () => {
   const build = '7.147.0'
   expect(availableReleaseNotes(build, { ...operator, canWrite: false }).some(note => note.version === build)).toBe(false)

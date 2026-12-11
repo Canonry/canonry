@@ -1449,6 +1449,7 @@ cnry traffic pages <project> --path /pricing --sort arrivals --format json   # a
 cnry traffic pages <project> --since 2026-10-01 --limit 100 --cursor <nextCursor> --format json   # next page of rows; the cursor keeps the first page's window and filters, and is refused (evidence-changed) once that window's traffic or sweeps change, its answers would be classed another way, or a change to the project's own sites moves a cited page: read the first page again, or read it with --since <window.since> --until <pagingUntil> to keep routine syncs out of the window
 cnry traffic referral-assessment <project> --start-date 2026-08-01 --end-date 2026-08-31 --burst-threshold 100 --ratio-threshold 3 --limit 100 --format json
 cnry traffic declare-gap <project> --source <source-id>   # record an unrecovered skip as lost (WordPress, or past provider retention); clears the doctor check
+cnry traffic import <project> --file /var/log/nginx/access.log.2.gz --format json   # nginx combined / Apache Combined Log Format, plain or gzip; lines already imported are skipped (linesDuplicate), unreadable lines counted in issueCounts
 
 cnry doctor --project <project> --check 'traffic.source.*' --format json
 cnry schedule show <project> --kind traffic-sync --format json
@@ -1470,6 +1471,22 @@ manual drain, run a manual sync, and if the backlog recurs, get approval to
 shorten the schedule interval or raise the time limit. After `empty-pulls`
 Cloudflare still counted messages it would not return, even after waiting
 between pulls; later syncs pull them.
+
+`traffic import` reads a site's access log into its `generic-log` source, made
+by the first import that reads a line. Import rotated files oldest first. The JSON output is the import response summed over the
+parts (one request each) the file was split into, plus `file` and `parts`. Bucket and sample
+row counts are rows written, so one hourly row can count more than once. Lines
+another traffic source already counted (in an hour it stored traffic for, at or
+before its last sync, or the end of a WordPress window stopped at its page cap)
+are counted in `linesCoveredByOtherSource` and not
+stored. Any other source that later delivers requests over imported hours (a
+sync, a backfill, a Cloudflare Queue drain or Worker push) leaves the log's
+requests to it, and `traffic sync` reports them as `logImportCoveredEvents`. If another source records the project's traffic (connected, or in error after a
+failed sync), the import is refused with reason `traffic-log-source-staged`;
+activate the log source first. To finish an import a
+failed request stopped, run it again. A file that stops reading partway (a
+gzip cut short) has the lines it gave imported, then fails with
+`TRAFFIC_IMPORT_FILE_UNREADABLE`: replace it with a complete copy first.
 
 Read the [server-side traffic guide](server-side-traffic.md) for token safety,
 route checks, activation order, smoke tests, rollback, and troubleshooting.

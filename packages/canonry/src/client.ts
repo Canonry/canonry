@@ -424,6 +424,8 @@ import type {
   TrafficConnectCloudflareResponse,
   TrafficSyncResponse,
   TrafficBackfillResponse,
+  TrafficLogImportRequest,
+  TrafficLogImportResponse,
   DiscoverySessionDto,
   DiscoverySessionDetailDto,
   DiscoveryHarvestDto,
@@ -716,6 +718,7 @@ import {
   postApiV1ProjectsByNameTrafficSourcesByIdBackfill,
   postApiV1ProjectsByNameTrafficSourcesByIdReset,
   postApiV1ProjectsByNameTrafficSourcesByIdDeclareGap,
+  postApiV1ProjectsByNameTrafficImport,
   getApiV1ProjectsByNameTrafficSources,
   getApiV1ProjectsByNameTrafficStatus,
   getApiV1ProjectsByNameTrafficSourcesById,
@@ -4685,6 +4688,16 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project, id: sourceId },
         body: { skippedThroughAt },
+      }),
+    )
+  }
+
+  async trafficImport(project: string, body: TrafficLogImportRequest): Promise<TrafficLogImportResponse> {
+    return this.invoke<TrafficLogImportResponse>(() =>
+      postApiV1ProjectsByNameTrafficImport({
+        client: this.heyClient,
+        path: { name: project },
+        body,
       }),
     )
   }

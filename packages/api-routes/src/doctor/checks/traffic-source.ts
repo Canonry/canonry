@@ -60,12 +60,12 @@ function isActiveSource(source: TrafficSourceProbe): boolean {
   return source.status !== TrafficSourceStatuses.paused
 }
 
-/** A source fed by access-log imports: nothing is pulled, so it has no sync to lag. */
+/** A source fed by `canonry traffic import`: nothing is pulled, so it has no sync to lag. */
 function isLogImportSource(source: TrafficSourceProbe): boolean {
   return source.sourceType === TrafficSourceTypes['generic-log']
 }
 
-const LOG_IMPORT_STEP = 'Import a newer access log with `POST /projects/<project>/traffic/import`.'
+const LOG_IMPORT_STEP = 'Import a newer access log with `canonry traffic import <project> --file <path>`.'
 
 function recentDataRemediation(sources: TrafficSourceProbe[], lastSyncedAt: string | null): string {
   const hasCloudflare = sources.some(isCloudflareDirectPush)
