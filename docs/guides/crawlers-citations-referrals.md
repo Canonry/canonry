@@ -128,6 +128,6 @@ The agent reads the same data with `canonry_traffic_events` and `canonry_citatio
 ## Limits
 
 - These examples use connected Cloud Run, WordPress, Vercel or Cloudflare sources. For access-log files, check the [server-side traffic reference](../../skills/canonry/references/server-side-traffic.md) and `cnry traffic --help` for the adapters supported by your installed version.
-- An AI referral is an arrival counted at the server, not a GA session. Requests from one visitor to the same landing page within a minute count once. See [Server-side traffic](../../skills/canonry/references/server-side-traffic.md) for the full rules.
+- An AI referral is an arrival counted at the server, not a GA session. Follow-on requests from the same visitor remain part of the earlier arrival. See [Server-side traffic](../../skills/canonry/references/server-side-traffic.md) for the full rules.
 - Citations cover your tracked queries only. Traffic covers every visitor. A page with traffic and no citations can be cited for queries you do not track.
 - The join merges hosts. Traffic rows do not record the host, and `citations urls --domain` includes every subdomain. If a subdomain such as `blog.acme.example` has its own traffic source, read that source with `--source <id>` and keep only its URLs from the citation files.
