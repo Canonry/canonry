@@ -113,7 +113,6 @@ import {
 import type {
   CanonryConfig,
   CloudRunConnectionConfigEntry,
-  ProviderConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
 } from "./config.js";
 import { createProviderSettingsController } from "./provider-settings.js";
@@ -1136,7 +1135,7 @@ export async function createServer(opts: {
   const persistedConfigPath = configSourcePath === undefined ? undefined : runtimeConfigPath;
   const persistConfigPatch = (
     patch: Partial<CanonryConfig>,
-    options: { setDashboardPasswordHash?: string; providerReplacement?: { name: string; entry: ProviderConfigEntry | null } } = {},
+    options: Omit<NonNullable<Parameters<typeof saveConfigPatch>[1]>, "configPath"> = {},
   ): void => {
     if (persistedConfigPath !== undefined) saveConfigPatch(patch, { ...options, configPath: persistedConfigPath });
   };
@@ -1477,14 +1476,15 @@ export async function createServer(opts: {
     const removedIndexNow = removeIndexNowKey(opts.config, projectId);
     if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return undefined;
 
-    const persistCredentials = () => persistConfigPatch({
+    const afterRemoval = opts.config.indexnow;
+    const persistCredentials = (expected: CanonryConfig["indexnow"]) => persistConfigPatch({
       ...(removedGoogleAds ? { googleAds: opts.config.googleAds } : {}),
       ...(removedGtm ? { gtm: opts.config.gtm } : {}),
       ...(removedWebflow ? { webflow: opts.config.webflow } : {}),
       ...(removedIndexNow ? { indexnow: opts.config.indexnow } : {}),
-    });
+    }, removedIndexNow ? { expectedIndexNow: { indexnow: expected } } : {});
     try {
-      persistCredentials();
+      persistCredentials(previousIndexNow);
     } catch (error) {
       restore();
       throw error;
@@ -1493,7 +1493,7 @@ export async function createServer(opts: {
     return () => {
       restore();
       try {
-        persistCredentials();
+        persistCredentials(afterRemoval);
       } catch (error) {
         removeGoogleAdsConnection(opts.config, projectId);
         removeGtmConnection(opts.config, projectId);
@@ -2243,7 +2243,8 @@ export async function createServer(opts: {
   }
 
   // IndexNow keys, one per project, in ~/.canonry/config.yaml.
-  const indexNowKeyStore = createIndexNowKeyStore(opts.config, persistedConfigPath, (patch) => persistConfigPatch(patch));
+  const indexNowKeyStore = createIndexNowKeyStore(opts.config, persistedConfigPath, (patch) =>
+    persistConfigPatch(patch, { expectedIndexNow: { indexnow: opts.config.indexnow } }));
 
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {

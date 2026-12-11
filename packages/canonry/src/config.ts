@@ -1154,6 +1154,8 @@ export function saveConfigPatch(
   options: {
     setDashboardPasswordHash?: string
     configPath?: string
+    /** Only the key editor and project removal supply their just-read section. */
+    expectedIndexNow?: Pick<CanonryConfig, 'indexnow'>
     /** Exact replacement for one connection; null removes it, including legacy Gemini credentials. */
     providerReplacement?: { name: string; entry: ProviderConfigEntry | null }
   } = {},
@@ -1180,12 +1182,23 @@ export function saveConfigPatch(
     }
   }
 
-  if (patch.indexnow && !baseRead) {
+  const merged = { ...base, ...patch }
+  if (!baseRead && (patch.indexnow || options.expectedIndexNow)) {
     throw conflict('Cannot read IndexNow settings. Check the server configuration before retrying.', {
       reason: 'indexnow-config-invalid',
     })
   }
-  const merged = { ...base, ...patch }
+  if (options.expectedIndexNow) {
+    if (!isDeepStrictEqual(base.indexnow, options.expectedIndexNow.indexnow)) {
+      throw conflict('Cannot update IndexNow settings. Reload the server configuration and retry.', {
+        reason: 'indexnow-config-changed',
+      })
+    }
+  } else if (baseRead) {
+    // Unrelated server patches can contain a startup snapshot of all keys.
+    if (base.indexnow) merged.indexnow = base.indexnow
+    else delete merged.indexnow
+  }
 
   // Always preserve these critical production settings if they exist on disk.
   // This prevents a server started with a temporary CANONRY_CONFIG_DIR from

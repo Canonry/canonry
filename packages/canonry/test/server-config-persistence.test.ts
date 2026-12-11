@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse, stringify } from 'yaml'
 import { apiKeys, createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
-import { getConfigPath, loadConfig, saveConfig, type CanonryConfig } from '../src/config.js'
+import { getConfigPath, loadConfig, saveConfig, saveConfigPatch, type CanonryConfig } from '../src/config.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
 // A server given a config built in memory (a test or development dashboard)
@@ -140,17 +140,30 @@ describe('createServer config persistence', () => {
     saveConfig({ ...beforeMigration, dashboardPasswordHash: 'migrated' }, file)
     expect(loadConfig(file).indexnow?.keys).toEqual([])
 
+    saveConfigPatch(beforeMigration, { configPath: file })
+    expect(loadConfig(file).indexnow?.keys).toEqual([])
+    const clear = (expected: CanonryConfig) => saveConfigPatch(
+      { indexnow: { keys: [] } }, { configPath: file, expectedIndexNow: expected },
+    )
     const sibling = { ...beforeMigration.indexnow!.keys![0]!, projectId: 'other', key: 'synthetic-two' }
     const edited = { ...beforeMigration, indexnow: { keys: [sibling] } }
     fs.writeFileSync(file, 'indexnow: [')
+    expect(() => saveConfigPatch(beforeMigration, { configPath: file })).toThrow(expect.objectContaining({
+      code: 'CONFLICT', details: expect.objectContaining({ reason: 'indexnow-config-invalid' }),
+    }))
     expect((await set()).json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'indexnow-config-invalid' } })
     expect(fs.readFileSync(file, 'utf8')).toBe('indexnow: [')
     fs.writeFileSync(file, stringify(edited))
+    expect(() => clear(beforeMigration)).toThrow(expect.objectContaining({
+      code: 'CONFLICT', details: expect.objectContaining({ reason: 'indexnow-config-changed' }),
+    }))
     expect((await set()).statusCode).toBe(200)
     expect(loadConfig(file).indexnow?.keys).toContainEqual(sibling)
     // Another writer removes this project's key while the server is running.
     fs.writeFileSync(file, stringify(edited))
     expect((await app!.inject({ method: 'GET', url, headers })).json().configured).toBe(false)
+    clear(edited)
+    expect(loadConfig(file).indexnow?.keys).toEqual([])
   })
 
   it('disconnects only the reviewed WordPress connection and keeps memory intact on a failed save', async () => {
