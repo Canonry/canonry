@@ -44,7 +44,7 @@ export const WORDPRESS_PUBLISH_CHECKS: readonly CheckDefinition[] = [
           status: CheckStatuses.skipped,
           code: 'wordpress.publish.not-configured',
           summary: `No WordPress publishing connection configured for ${ctx.project.name}.`,
-          remediation: `If this project publishes to WordPress, run \`canonry wordpress connect ${shellQuote(ctx.project.name)} --url <url> --user <user> --app-password <password>\`.`,
+          remediation: `If this project publishes to WordPress, run \`canonry wordpress connect ${shellQuote(ctx.project.name)} --url <url> --user <user> --app-password-env WP_APP_PASSWORD\`.`,
         }
       }
 
@@ -72,7 +72,7 @@ export const WORDPRESS_PUBLISH_CHECKS: readonly CheckDefinition[] = [
             status: CheckStatuses.fail,
             code: 'wordpress.publish.unauthorized',
             summary: 'WordPress rejected the stored application password.',
-            remediation: `Regenerate the Application Password in wp-admin (Users → Profile → Application Passwords), then reconnect with \`canonry wordpress connect ${shellQuote(ctx.project.name)} --url <url> --user <user> --app-password <password>\`.`,
+            remediation: `Regenerate the Application Password in wp-admin (Users → Profile → Application Passwords), then reconnect with \`canonry wordpress connect ${shellQuote(ctx.project.name)} --url <url> --user <user> --app-password-env WP_APP_PASSWORD\`.`,
             details: { error: err.message },
           }
         }
