@@ -4,22 +4,9 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-/**
- * Guard: every component reachable as the `/setup` route must emit onboarding
- * telemetry.
- *
- * This is the check that was missing. A redesign repointed `/setup` from the
- * instrumented `SetupPage` to a new `OnboardingSetupPage` with zero emit call
- * sites, and because the new surface took every install with NO projects, the
- * flow went blind for exactly the first-run user onboarding exists to measure. Every suite stayed green: nothing asserted
- * that the route's component was instrumented, and the only coverage naming a
- * run-step event was a schema-shape check in the contracts package.
- *
- * Source-level rather than behavioural on purpose. The failure mode is "a page
- * emits nothing", which a render test can only catch for the surfaces someone
- * remembered to render.
- */
-
+// onboarding-launchpad-ui.test.tsx opens the real /setup route and verifies
+// the first-run events received by the telemetry collector. Also cover the
+// other surfaces that can take over during setup.
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 
 function read(relativePath: string): string {
@@ -29,24 +16,6 @@ function read(relativePath: string): string {
 const TELEMETRY_MODULE = 'onboarding-telemetry'
 
 describe('onboarding surfaces are instrumented', () => {
-  it('routes /setup to a component that emits onboarding telemetry', () => {
-    const routes = read('router/routes.tsx')
-    const setupRoute = /path:\s*'\/setup',\s*component:\s*(\w+)/.exec(routes)
-
-    expect(setupRoute, 'the /setup route should declare a component').not.toBeNull()
-    const componentName = setupRoute![1]!
-
-    const importLine = new RegExp(
-      `import\\s*\\{[^}]*\\b${componentName}\\b[^}]*\\}\\s*from\\s*'([^']+)'`,
-    ).exec(routes)
-    expect(importLine, `${componentName} should be imported in routes.tsx`).not.toBeNull()
-
-    const modulePath = importLine![1]!
-      .replace(/^\.\.\//, '')
-      .replace(/\.js$/, '.tsx')
-    expect(read(modulePath)).toContain(TELEMETRY_MODULE)
-  })
-
   it('instruments every onboarding surface the setup page can render', () => {
     // A surface that renders no telemetry is invisible in the funnel, and the
     // funnel then describes only the surfaces that do — which reads as data
