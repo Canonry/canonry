@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse, stringify } from 'yaml'
 import { apiKeys, createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
-import { getConfigPath, loadConfig, type CanonryConfig } from '../src/config.js'
+import { getConfigPath, loadConfig, saveConfig, type CanonryConfig } from '../src/config.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
 // A server given a config built in memory (a test or development dashboard)
@@ -195,7 +195,10 @@ describe('createServer config persistence', () => {
     const saved = () => loadConfig(file).wordpress?.connections ?? []
     try {
       expect((await connect('editor')).statusCode).toBe(200)
+      // A dashboard password migration started before verification finished.
+      const beforeMigration = loadConfig(file)
       expect((await delayed(disconnect)).json().error).toMatchObject(changed)
+      saveConfig({ ...beforeMigration, dashboardPasswordHash: 'migrated' }, file)
       expect(saved()).toEqual([])
 
       const absentAgain = await delayed(async () => {
