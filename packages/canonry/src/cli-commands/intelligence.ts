@@ -91,25 +91,31 @@ export const INTELLIGENCE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['overview'],
-    usage: 'canonry overview <project>|--all [--location <label>] [--since <iso>] [--format json]',
+    usage: 'canonry overview <project>|--all [--summary] [--location <label>] [--since <iso>] [--format json]',
+    help: '--summary reads the compact dashboard fields for one project; it cannot be combined with --all.',
     options: {
       location: { type: 'string' },
       since: { type: 'string' },
       all: { type: 'boolean' },
+      summary: { type: 'boolean' },
     },
     allowPositionals: true,
     run: async (input) => {
       const { showAllOverviews, showOverview } = await import('../commands/overview.js')
-      const usage = 'canonry overview <project>|--all [--location <label>] [--since <iso>] [--format json]'
+      const usage = 'canonry overview <project>|--all [--summary] [--location <label>] [--since <iso>] [--format json]'
       const all = getBoolean(input.values, 'all')
+      const summary = getBoolean(input.values, 'summary')
       const location = getString(input.values, 'location')
       const since = getString(input.values, 'since')
+      if (all && summary) throw usageError('Error: --summary requires a single project and cannot be combined with --all', {
+        details: { command: 'overview', usage },
+      })
       if (all) {
         await showAllOverviews({ format: input.format, location, since })
         return
       }
       const project = requireProject(input, 'overview', usage)
-      await showOverview(project, { format: input.format, location, since })
+      await showOverview(project, { format: input.format, location, since, summary })
     },
   },
   {

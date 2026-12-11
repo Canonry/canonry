@@ -8366,6 +8366,24 @@ const routeCatalog: OpenApiOperation[] = [
   },
   {
     method: 'get',
+    path: '/api/v1/projects/{name}/overview-summary',
+    summary: 'Get stored portfolio metrics and changes for one project',
+    description:
+      'Returns the same class-separated mention and citation coverage, competitor pressure, provider coverage, sentiment and What changed as the full overview. Includes the citation status used in the project list. Omits project-detail evidence, history, integration scores and suggestions. Reads stored data only for Simple and Advanced projects.',
+    tags: ['intelligence'],
+    parameters: [
+      nameParameter,
+      { name: 'location', in: 'query', description: 'Location label to include.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Include runs at or after this ISO timestamp.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Overview summary returned.', 'ProjectOverviewSummaryDto'),
+      400: errorResponse('Invalid time filter.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
     path: '/api/v1/projects/{name}/overview',
     summary: 'Get a composite overview of project health',
     description:

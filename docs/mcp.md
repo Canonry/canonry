@@ -702,7 +702,7 @@ Core tier (always loaded):
 - `canonry_help` — compact intent route, approval boundaries, and analyst playbooks to read; use `includeCatalog: true` for toolkit details and `playbook` for a playbook's full text
 - `canonry_load_toolkit` — register a toolkit's tools for the rest of the session
 - `canonry_projects_list`, `canonry_project_get`
-- `canonry_project_overview` — composite read for "how is project X doing?"; its `whatChanged` is the dashboard's "What changed" (lost and gained mentions and citations in the latest check, one per query and direction, and runs in progress)
+- `canonry_project_overview` — composite read for "how is project X doing?"; its `whatChanged` is the dashboard's "What changed" (lost and gained mentions and citations in the latest check, one per query and direction, and runs in progress). Use `summary: true` for the compact dashboard fields, also available through `canonry overview <project> --summary --format json`; `--all` keeps the full overviews.
 - `canonry_search` returns ranked snippets from stored evidence.
 - `canonry_answer_mentions` counts answers that name each brand or competitor by query and provider.
 - `canonry_run_get` returns one run's snapshots, including stored answer text when available.

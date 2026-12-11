@@ -332,7 +332,7 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.latestRun?.run?.id).toBe(ctx.realRunId)
   })
 
-  it('overview whatChanged reads the real run as the latest check, and no probe is lost or in progress', async () => {
+  it.each(['overview', 'overview-summary'])('%s whatChanged reads the real run as the latest check, and no probe is lost or in progress', async endpoint => {
     // A probe still running must not show as a run in progress either.
     const runningProbeId = crypto.randomUUID()
     ctx.db.insert(runs).values({
@@ -343,7 +343,7 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
       trigger: 'probe',
       createdAt: new Date().toISOString(),
     }).run()
-    const { body } = await get<ProjectOverviewDto>(`/api/v1/projects/probe-excl/overview`)
+    const { body } = await get<ProjectOverviewDto>(`/api/v1/projects/probe-excl/${endpoint}`)
     // If the newer probe leaked in as the latest check, the real run would be
     // its previous check, and the probe's uncited, unmentioned answer would
     // count as both a lost mention and a lost citation.

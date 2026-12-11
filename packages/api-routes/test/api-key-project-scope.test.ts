@@ -126,6 +126,25 @@ describe('project-scoped API keys', () => {
     expect((await authed('GET', '/api/v1/projects/project-a', SCOPED_KEY)).statusCode).toBe(200)
   })
 
+  it('an overview embed reads its own summary while project and tab boundaries still refuse other reads', async () => {
+    const read = (project: string, token: string, tabs = 'overview') => app.inject({
+      method: 'GET', url: `/api/v1/projects/${project}/overview-summary`,
+      headers: { authorization: `Bearer ${token}`, 'x-canonry-embed-tabs': tabs },
+    })
+    const own = await read('project-a', SCOPED_KEY)
+    expect(own.statusCode, own.body).toBe(200)
+    expect(own.json()).toMatchObject({ project: { id: projectAId } })
+    const sibling = await read('project-b', SCOPED_KEY)
+    expect(sibling.statusCode).toBe(403)
+    expect(sibling.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
+    const allowedSibling = await read('project-b', SCOPED_B_KEY)
+    expect(allowedSibling.statusCode, allowedSibling.body).toBe(200)
+    expect(allowedSibling.json()).toMatchObject({ project: { id: projectBId } })
+    const restrictedTab = await read('project-a', SCOPED_KEY, 'agent-readiness')
+    expect(restrictedTab.statusCode).toBe(403)
+    expect(restrictedTab.json()).toMatchObject({ error: { code: 'FORBIDDEN' } })
+  })
+
   it('a scoped read-only key can download its own project results', async () => {
     expect((await authed('GET', '/api/v1/projects/project-a/results/export', SCOPED_KEY)).statusCode).toBe(200)
   })

@@ -62,6 +62,7 @@ import {
   type ProjectDto,
   type ProjectOverviewCompetitorDto,
   type ProjectOverviewDto,
+  type ProjectOverviewSummaryDto,
   type ProjectOverviewProviderScoreDto,
   type ProjectOverviewQueryCountsDto,
   type ProjectOverviewProviderEntryDto,
@@ -158,6 +159,12 @@ export async function compositeRoutes(app: FastifyInstance, options: {
   }>('/projects/:name/overview', async request =>
     overview(resolveProject(app.db, request.params.name), request.query.location, parseSinceFilter(request.query.since)))
 
+  app.get<{
+    Params: { name: string }
+    Querystring: { location?: string; since?: string }
+  }>('/projects/:name/overview-summary', async request =>
+    overviewSummary(resolveProject(app.db, request.params.name), request.query.location, parseSinceFilter(request.query.since)))
+
   // No /projects/:name path here. Restrict the source rows to the verified
   // credential before reading any sibling state, exactly like GET /projects.
   app.get<{ Querystring: { location?: string; since?: string } }>('/project-overviews', async request => {
@@ -178,6 +185,91 @@ export async function compositeRoutes(app: FastifyInstance, options: {
       }
     })
   })
+
+  function overviewSummary(
+    project: typeof projects.$inferSelect,
+    location: string | undefined,
+    sinceIso: string | null,
+  ): ProjectOverviewSummaryDto {
+    const filterLocation = (location ?? '').trim() || null
+    // Portfolio rows need visibility sweeps and active checks, never the much
+    // larger integration-sync history the project detail also summarizes.
+    const visibilityRuns = app.db.select({
+      id: runs.id, createdAt: runs.createdAt, kind: runs.kind, status: runs.status,
+      trigger: runs.trigger, location: runs.location, queries: runs.queries, measurementScope: runs.measurementScope,
+    }).from(runs)
+      .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
+      .orderBy(desc(runs.createdAt), desc(runs.id)).all()
+      .filter(run => runMatchesFilters(run, filterLocation, sinceIso))
+    const completedSweeps = visibilityRuns.filter(run => !isScopedRun(run)
+      && (run.status === RunStatuses.completed || run.status === RunStatuses.partial))
+    const latestSweep = groupRunsByCreatedAt(completedSweeps)[0] ?? []
+    const trackedQueries = app.db.select({ id: queries.id, query: queries.query }).from(queries)
+      .where(eq(queries.projectId, project.id)).all()
+    const queryIdByText = new Map(trackedQueries.map(query => [normalizeQueryText(query.query), query.id]))
+    // Citation pressure and sidebar status read only the latest sweep's stored
+    // signals. No answer bodies, provider payloads or historical snapshots.
+    const latestSnapshots = latestSweep.length === 0 ? [] : app.db.select({
+      queryId: querySnapshots.queryId,
+      queryText: querySnapshots.queryText,
+      provider: querySnapshots.provider,
+      answerMentioned: querySnapshots.answerMentioned,
+      citationState: querySnapshots.citationState,
+      retrievalStatus: querySnapshots.retrievalStatus,
+      citedDomains: querySnapshots.citedDomains,
+    }).from(querySnapshots)
+      .where(inArray(querySnapshots.runId, latestSweep.map(run => run.id))).all()
+      .flatMap(row => {
+        const queryId = row.queryId || (row.queryText?.trim()
+          ? queryIdByText.get(normalizeQueryText(row.queryText)) : undefined)
+        return queryId ? [{ ...row, queryId, citationState: readCitationState(row) }] : []
+      })
+    const competitorRows = app.db.select({ domain: competitors.domain }).from(competitors)
+      .where(eq(competitors.projectId, project.id)).all()
+    const { report: coverage, advanced } = readOverviewVisibility(app.db, project, {
+      queryClass: 'all',
+      limit: 1,
+      ...(filterLocation ? { location: filterLocation } : {}),
+      ...(sinceIso ? { from: sinceIso } : {}),
+    })
+    const configuredApiProviders = project.providers.filter(provider => !provider.startsWith('cdp:'))
+    const visibility = buildVisibilityScore(latestSnapshots, { configuredApiProviders })
+    const { totalQueries, citedQueries, citationNotMeasuredQueries = 0 } = summarizeObservedQueryCounts(latestSnapshots)
+    return {
+      project: formatProject(project, readNegativeReviewMaxStars(app.db, project.id)),
+      mentionCoverage: {
+        selection: coverage.selection,
+        populations: coverage.populations.map(({ queryClass, summary }) => ({
+          queryClass,
+          queryCount: summary.queryCount,
+          answerCount: summary.answerCount,
+          mentionCoverage: summary.mentionCoverage,
+          citationCoverage: summary.citationCoverage,
+        })),
+      },
+      queryClassScope: {
+        queryClass: 'all',
+        figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'],
+        note: 'These figures pool branded and non-brand queries. The mentionCoverage populations keep each query class separate.',
+      },
+      competitorPressure: buildCompetitorPressureScore(
+        latestSnapshots, competitorRows.map(row => row.domain), competitorRows.length,
+      ),
+      competitorCount: competitorRows.length,
+      providerCoverage: buildMentionCoverage(latestSnapshots, { configuredApiProviders }).providerCoverage,
+      visibilitySummary: { label: visibility.label, value: visibility.value, tone: visibility.tone },
+      queryCounts: { totalQueries, citedQueries, citationNotMeasuredQueries },
+      whatChanged: buildOverviewWhatChanged(app.db, {
+        project,
+        runs: visibilityRuns,
+        latestSweep,
+        advanced,
+        location: coverage.selection.location,
+        since: sinceIso,
+      }),
+      ...(sentiment ? { sentiment: sentiment.overview(project.id, latestSweep.map(run => run.id), filterLocation ?? undefined) } : {}),
+    }
+  }
 
   function overview(project: typeof projects.$inferSelect, location: string | undefined, sinceIso: string | null) {
     const filterLocation = (location ?? '').trim() || null
@@ -916,7 +1008,7 @@ function parseSinceFilter(raw: string | undefined): string | null {
 }
 
 function runMatchesFilters(
-  run: typeof runs.$inferSelect,
+  run: Pick<typeof runs.$inferSelect, 'location' | 'createdAt'>,
   location: string | null,
   sinceIso: string | null,
 ): boolean {

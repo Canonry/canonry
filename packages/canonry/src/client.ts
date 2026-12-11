@@ -398,6 +398,7 @@ import type {
   SiteCrawlGraphResponseDto,
   SiteHealthLinkKind,
   ProjectOverviewDto,
+  ProjectOverviewSummaryDto,
   ProjectSearchResponseDto,
   QueryClass,
   SearchHitKind,
@@ -479,6 +480,7 @@ import {
   getApiV1ProjectsByNameAnalyticsReport,
   getApiV1ProjectsByNameAgentReadinessGraph,
   getApiV1ProjectsByNameOverview,
+  getApiV1ProjectsByNameOverviewSummary,
   getApiV1ProjectsByNameSearch,
   getApiV1ProjectsByNameTrafficAnalytics,
   getApiV1ProjectsByNameOrganicEvidence,
@@ -1630,6 +1632,19 @@ export class ApiClient {
   ): Promise<ProjectOverviewDto> {
     return this.invoke<ProjectOverviewDto>(() =>
       getApiV1ProjectsByNameOverview({
+        client: this.heyClient,
+        path: { name: project },
+        query: { location: opts?.location, since: opts?.since },
+      }),
+    )
+  }
+
+  async getProjectOverviewSummary(
+    project: string,
+    opts?: { location?: string; since?: string },
+  ): Promise<ProjectOverviewSummaryDto> {
+    return this.invoke<ProjectOverviewSummaryDto>(() =>
+      getApiV1ProjectsByNameOverviewSummary({
         client: this.heyClient,
         path: { name: project },
         query: { location: opts?.location, since: opts?.since },

@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ProjectOverviewDto, ProjectOverviewWhatChangedDto, RunDto, RunsAttentionDto } from '@canonry/canonry-contracts'
+import type { ProjectOverviewDto, ProjectOverviewSummaryDto, ProjectOverviewWhatChangedDto, RunDto, RunsAttentionDto } from '@canonry/canonry-contracts'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { sentimentFixtureSummary } from '../../contracts/test/fixtures/sentiment.js'
-import { showOverview } from '../src/commands/overview.js'
 import * as clientModule from '../src/client.js'
 import { createCanonryMcpServerWithCatalog } from '../src/mcp/server.js'
 import { invokeCliRead, prepareCliReadFixture } from './cli-read-fixture.js'
@@ -200,7 +199,11 @@ describe('canonry overview — human output', () => {
     expect(output).not.toContain('favorable / ')
   })
 
-  it.each(['simple', 'advanced'] as const)('preserves %s overall and class headlines and What changed through generated HTTP, CLI JSON and MCP transport', async mode => {
+  it.each([
+    { mode: 'simple', summary: false },
+    { mode: 'advanced', summary: false },
+    { mode: 'advanced', summary: true },
+  ] as const)('preserves $mode coverage and What changed through generated HTTP, CLI JSON and MCP transport (summary=$summary)', async ({ mode, summary }) => {
     const sentiment = makeSentiment()
     sentiment.branded.selection = { ...sentiment.branded.selection, mode, revision: mode === 'advanced' ? 4 : null }
     sentiment.nonBrand.selection = { ...sentiment.nonBrand.selection, mode, revision: mode === 'advanced' ? 4 : null }
@@ -211,18 +214,42 @@ describe('canonry overview — human output', () => {
       revision: mode === 'advanced' ? 4 : null,
       provenance: mode === 'advanced' ? { kind: 'frozen-advanced', definitionRevision: 4 } : { kind: 'frozen-simple', definitionRevision: null },
     }
+    const wireOverview: ProjectOverviewDto | ProjectOverviewSummaryDto = summary ? {
+      project: overview.project,
+      mentionCoverage: overview.mentionCoverage!,
+      sentiment,
+      whatChanged: overview.whatChanged!,
+      competitorPressure: overview.scores.competitorPressure,
+      queryClassScope: { queryClass: 'all', figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'], note: 'All queries' },
+      competitorCount: overview.competitors.length,
+      providerCoverage: '2/3 providers',
+      visibilitySummary: {
+        label: overview.scores.visibility.label,
+        value: overview.scores.visibility.value,
+        tone: overview.scores.visibility.tone,
+      },
+      queryCounts: {
+        totalQueries: overview.queryCounts.totalQueries,
+        citedQueries: overview.queryCounts.citedQueries,
+        citationNotMeasuredQueries: overview.queryCounts.citationNotMeasuredQueries,
+      },
+    } : overview
     const requests: Request[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       requests.push(input instanceof Request ? input : new Request(input, init))
-      return Response.json(overview)
+      return Response.json(wireOverview)
     }))
     const api = new clientModule.ApiClient('https://canonry.test/prefix', 'cnry_overview-read', { skipProbe: true })
     const selection = { location: 'Harbor', since: '2026-09-01T00:00:00Z' }
-    expect(await api.getProjectOverview('demo', selection)).toEqual(overview)
+    expect(await (summary ? api.getProjectOverviewSummary('demo', selection) : api.getProjectOverview('demo', selection))).toEqual(wireOverview)
     vi.spyOn(clientModule, 'createApiClient').mockReturnValue(api)
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    await showOverview('demo', { format: 'json', ...selection })
-    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual(overview)
+    const cli = await invokeCli([
+      'overview', 'demo', ...(summary ? ['--summary'] : []), '--format', 'json',
+      '--location', selection.location, '--since', selection.since,
+    ])
+    expect(cli.exitCode).toBeUndefined()
+    expect(cli.stderr).toBe('')
+    expect(JSON.parse(cli.stdout)).toEqual(wireOverview)
 
     const { server } = createCanonryMcpServerWithCatalog({ clientFactory: () => api, scope: 'read-only' })
     const mcp = new Client({ name: 'overview-sentiment-test', version: '1' }, { capabilities: {} })
@@ -230,9 +257,9 @@ describe('canonry overview — human output', () => {
     try {
       await server.connect(serverTransport)
       await mcp.connect(clientTransport)
-      const response = await mcp.callTool({ name: 'canonry_project_overview', arguments: { project: 'demo', ...selection } })
+      const response = await mcp.callTool({ name: 'canonry_project_overview', arguments: { project: 'demo', ...selection, ...(summary ? { summary: true } : {}) } })
       expect(response.isError).not.toBe(true)
-      expect(response.structuredContent).toEqual(overview)
+      expect(response.structuredContent).toEqual(wireOverview)
     } finally {
       await mcp.close()
       await server.close()
@@ -240,9 +267,15 @@ describe('canonry overview — human output', () => {
     expect(requests).toHaveLength(3)
     for (const request of requests) {
       const url = new URL(request.url)
-      expect(url.pathname).toBe('/prefix/api/v1/projects/demo/overview')
+      expect(url.pathname).toBe(`/prefix/api/v1/projects/demo/${summary ? 'overview-summary' : 'overview'}`)
       expect(Object.fromEntries(url.searchParams)).toEqual(selection)
       expect(request.headers.get('authorization')).toBe('Bearer cnry_overview-read')
+    }
+    if (summary) {
+      const invalid = await invokeCli(['overview', '--all', '--summary', '--format', 'json'])
+      expect(invalid.exitCode).toBe(1)
+      expect(JSON.parse(invalid.stderr).error.code).toBe('CLI_USAGE_ERROR')
+      expect(requests).toHaveLength(3)
     }
   })
 

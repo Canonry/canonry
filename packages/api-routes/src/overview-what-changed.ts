@@ -51,7 +51,7 @@ import { readQueryClasses } from './query-class-read.js'
 import { locationMatches } from './visibility-report-reader.js'
 import type { OverviewAdvancedSweeps } from './visibility-report.js'
 
-type RunRow = typeof runs.$inferSelect
+type RunRow = Pick<typeof runs.$inferSelect, 'id' | 'createdAt' | 'kind' | 'trigger' | 'status'>
 type ProjectRow = typeof projects.$inferSelect
 type UnavailableReason = Extract<OverviewWhatChangedComparisonDto, { state: 'unavailable' }>['reason']
 

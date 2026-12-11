@@ -715,6 +715,23 @@ export const projectOverviewDtoSchema = z.object({
   contextLabel: z.string(),
 }) satisfies z.ZodType<ProjectOverviewDto>
 
+/** Stored portfolio rows and changes, without project-detail evidence and history. */
+export const projectOverviewSummaryDtoSchema = z.object({
+  project: projectDtoSchema,
+  mentionCoverage: projectOverviewMentionCoverageSchema,
+  queryClassScope: projectOverviewDtoSchema.shape.queryClassScope.unwrap(),
+  sentiment: sentimentOverviewSchema.optional(),
+  whatChanged: projectOverviewWhatChangedSchema,
+  competitorPressure: scoreSummarySchema,
+  competitorCount: z.number().int().nonnegative(),
+  providerCoverage: z.string().optional(),
+  visibilitySummary: scoreSummarySchema.pick({ label: true, value: true, tone: true }),
+  queryCounts: projectOverviewDtoSchema.shape.queryCounts.pick({
+    totalQueries: true, citedQueries: true, citationNotMeasuredQueries: true,
+  }),
+})
+export type ProjectOverviewSummaryDto = z.output<typeof projectOverviewSummaryDtoSchema>
+
 // Keep the project in position when only its overview failed.
 export const projectOverviewsSchema = z.array(z.union([
   projectOverviewDtoSchema,
