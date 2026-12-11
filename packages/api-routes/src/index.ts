@@ -19,6 +19,8 @@ export { sentimentClassifierInput, sentimentHash } from './sentiment-input.js'
 export {
   refreshSnapshotMentionIdentity,
   snapshotsWithSentimentResults,
+  writeRescoredSnapshots,
+  type RescoredSnapshot,
   type SnapshotMentionIdentityRefresh,
 } from './sentiment-mention-identity.js'
 import { AppError, routeFamiliesOf, runtimeStateMissing, describeError, operationAccess, OperationAccesses, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, matchOperationTemplate, storedOnlyRefused } from '@canonry/canonry-contracts'
