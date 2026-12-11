@@ -154,11 +154,11 @@ it('excludes future, malformed or inapplicable release highlights', () => {
   expect(availableReleaseNotes('7.118.0', { ...operator, showResourceLinks: false })).toEqual([])
 })
 
-it('shows stored mention counts to readers and keeps the example command on self-hosted dashboards', () => {
+it('shows both dashboard updates to hosted readers and keeps the mentions command on self-hosted dashboards', () => {
   const reader = { ...operator, canWrite: false }
-  const hosted = availableReleaseNotes('8.0.0-rc.1', { ...reader, whatsNewOnly: true })[0]
-  expect(hosted?.version).toBe('7.148.0')
-  expect(hosted?.highlights[0]?.command).toBeUndefined()
+  const hosted = availableReleaseNotes('7.149.0', { ...reader, whatsNewOnly: true }).slice(0, 2)
+  expect(hosted.map(note => note.version)).toEqual(['7.149.0', '7.148.0'])
+  for (const note of hosted) expect(note.highlights[0]?.command).toBeUndefined()
   expect(availableReleaseNotes('7.148.0', reader)[0]?.highlights[0]?.command).toContain('canonry answer-mentions')
 })
 
