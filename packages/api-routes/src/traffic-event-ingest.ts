@@ -38,7 +38,7 @@ export function rawEventSampleEventType(sample: { crawler: unknown; aiUserFetch:
   return RawEventSampleEventTypes.unknown
 }
 
-type TrafficWriteTransaction = Parameters<Parameters<DatabaseClient['transaction']>[0]>[0]
+export type TrafficWriteTransaction = Parameters<Parameters<DatabaseClient['transaction']>[0]>[0]
 
 /** Add a report's unrecognized-agent buckets to the hourly table; an hour already stored sums. */
 export function writeUnrecognizedAgentBuckets(
@@ -100,10 +100,30 @@ export interface WriteTrafficEventBatchOptions {
   sampleLimit: number
   /** Re-evaluated inside the write transaction so archive/revoke races fail closed. */
   validateSource: (source: TrafficSourceRow | undefined) => void
-  /** Adapter-owned progress fields committed atomically with receipts and rollups. */
-  sourceUpdate: TrafficSourceIngestUpdate
+  /**
+   * Adapter-owned progress fields committed atomically with receipts and
+   * rollups. A function gets the source row as read at the start of the
+   * transaction (the row `validateSource` saw), for a field that depends on
+   * its stored value.
+   */
+  sourceUpdate: TrafficSourceIngestUpdate | ((source: TrafficSourceRow | undefined) => TrafficSourceIngestUpdate)
   /** Install secret for AI visitor journey keys; absent writes no journey rows. */
   journeyKeySecret?: string
+  /**
+   * Claims the events this batch counts, inside the write transaction; the
+   * rest count as duplicates. Only input events the hook returns are counted,
+   * each event id once, in input order. Default: one `traffic_event_receipts`
+   * row per event id, expiring after `receiptTtlMs`. Log imports claim in
+   * their own permanent ledger instead.
+   */
+  claimEvents?: (tx: TrafficWriteTransaction, events: readonly NormalizedTrafficRequest[]) => NormalizedTrafficRequest[]
+  /**
+   * The instant stored visitor state (scanner probe windows, AI-referral
+   * arrivals) is kept relative to: default `receivedAt`, and never later. A
+   * log import passes its newest request time, so the parts of an old log
+   * still see each other.
+   */
+  visitorStateAt?: string
   /** A journey write failed and was rolled back; the traffic batch still commits. */
   onJourneyError?: (error: unknown) => void
 }
@@ -139,7 +159,8 @@ function observedUtcHourBounds(observedAt: string): { start: string; end: string
  *
  * Direct push and the Queue pull consumer use the same boundary: the
  * adapter supplies normalized events, its receipt horizon, source validation,
- * and progress fields. A receipt exists iff every rollup write committed, so an
+ * and progress fields. A claim (a receipt, or the caller's own ledger entry
+ * through `claimEvents`) exists iff every rollup write committed, so an
  * upstream redelivery is safe after a process crash or acknowledgement loss.
  */
 export function writeTrafficEventBatch(
@@ -197,21 +218,38 @@ export function writeTrafficEventBatch(
       .run()
 
     const claimedEvents: NormalizedTrafficRequest[] = []
-    for (const event of opts.events) {
-      const claim = tx
-        .insert(trafficEventReceipts)
-        .values({
-          sourceId: opts.sourceId,
-          eventId: event.eventId,
-          receivedAt: opts.receivedAt,
-          expiresAt,
-        })
-        .onConflictDoNothing()
-        .run()
-      if (claim.changes === 1) claimedEvents.push(event)
-      else duplicateEvents += 1
+    if (opts.claimEvents) {
+      // As receipts would: only this batch's events, each event id once.
+      const claimed = new Set(opts.claimEvents(tx, opts.events))
+      const claimedIds = new Set<string>()
+      for (const event of opts.events) {
+        if (!claimed.has(event) || claimedIds.has(event.eventId)) continue
+        claimedIds.add(event.eventId)
+        claimedEvents.push(event)
+      }
+      duplicateEvents = opts.events.length - claimedEvents.length
+    } else {
+      for (const event of opts.events) {
+        const claim = tx
+          .insert(trafficEventReceipts)
+          .values({
+            sourceId: opts.sourceId,
+            eventId: event.eventId,
+            receivedAt: opts.receivedAt,
+            expiresAt,
+          })
+          .onConflictDoNothing()
+          .run()
+        if (claim.changes === 1) claimedEvents.push(event)
+        else duplicateEvents += 1
+      }
     }
     acceptedEvents = claimedEvents.length
+    // Never after the receipt: a later instant would prune the source's
+    // scanner windows and arrivals, this batch's included.
+    const visitorStateAt = opts.visitorStateAt !== undefined && Date.parse(opts.visitorStateAt) < Date.parse(opts.receivedAt)
+      ? opts.visitorStateAt
+      : opts.receivedAt
 
     if (claimedEvents.length > 0) {
       // Build every eligible sample from this bounded batch. The durable
@@ -221,10 +259,10 @@ export function writeTrafficEventBatch(
       // Agent requests from a client that probed for secrets, here or in a
       // stored earlier batch, so one-event pushes read the same as batches.
       const bursts = planScannerBursts(tx, { projectId: opts.projectId, sourceId: opts.sourceId, events: claimedEvents, secret: opts.journeyKeySecret })
-      saveScannerBursts(tx, { projectId: opts.projectId, sourceId: opts.sourceId, windows: bursts.windows, now: opts.receivedAt })
+      saveScannerBursts(tx, { projectId: opts.projectId, sourceId: opts.sourceId, windows: bursts.windows, now: visitorStateAt })
       // Later requests of a visitor who arrived in this batch or a stored earlier one are not arrivals.
       const referralArrivals = planAiReferralArrivals(tx, { projectId: opts.projectId, sourceId: opts.sourceId, events: claimedEvents, secret: opts.journeyKeySecret })
-      saveAiReferralArrivals(tx, { projectId: opts.projectId, sourceId: opts.sourceId, arrivals: referralArrivals.arrivals, now: opts.receivedAt })
+      saveAiReferralArrivals(tx, { projectId: opts.projectId, sourceId: opts.sourceId, arrivals: referralArrivals.arrivals, now: visitorStateAt })
       const report = buildTrafficProbeReport(claimedEvents, {
         sampleLimit: claimedEvents.length,
         scannerBurstEventIds: bursts.eventIds,
@@ -516,7 +554,7 @@ export function writeTrafficEventBatch(
 
     tx
       .update(trafficSources)
-      .set(opts.sourceUpdate)
+      .set(typeof opts.sourceUpdate === 'function' ? opts.sourceUpdate(source) : opts.sourceUpdate)
       .where(eq(trafficSources.id, opts.sourceId))
       .run()
   })
