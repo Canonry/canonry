@@ -304,10 +304,13 @@ export async function gbpLocalPostsRoutes(
         token = await options.token(project.canonicalDomain)
         review = await getReview(token, reviewName)
       } catch {
+        if (saved(key)) return replay()
         throw providerError('Could not verify this Google review. Refresh live reviews before replying.', {
           reason: 'gbp-reply-preflight',
         })
       }
+      // A concurrent caller can finish this same attempt during our live read.
+      if (saved(key)) return replay()
       if (review.replyComment !== null || review.replyUpdateTime !== null ||
           review.updateTime !== body.expectedUpdateTime || review.starRating !== body.expectedStarRating ||
           review.comment !== body.expectedComment)

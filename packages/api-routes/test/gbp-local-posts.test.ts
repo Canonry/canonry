@@ -713,6 +713,31 @@ describe('Google review replies', () => {
     expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
   })
 
+  it('replays the winning receipt when identical callers finish preflight late', async () => {
+    const f = await fixture()
+    const pending = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    let reads = 0
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      if (init.method === 'PUT') return Response.json(ack)
+      const order = ++reads
+      if (order === 3) return Response.json(review)
+      if (order === 2) pending.resolve()
+      await finish.promise
+      if (order === 1) throw new Error('Google read timed out')
+      return Response.json({ ...review, reviewReply: ack })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const delayed = Promise.all([f.request('POST', path, input), f.request('POST', path, input)])
+    await pending.promise
+    const winner = await f.request('POST', path, input)
+    finish.resolve()
+    const outcomes = await delayed
+    expect(winner.json().status).toBe('accepted')
+    expect(outcomes.map(r => r.json())).toEqual([winner.json(), winner.json()])
+    expect(fetch.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1)
+  })
+
   it('fences competing UUIDs and never retries an ambiguous PUT even when the next live GET is stale', async () => {
     const f = await fixture()
     const both = Promise.withResolvers<void>()
