@@ -19444,6 +19444,8 @@ export type ResultsExportDto = {
         cited: boolean | null;
         answerMentioned: boolean | null;
         mentionState: 'mentioned' | 'not-mentioned' | null;
+        mentionIdentity: 'wrong-subject' | null;
+        wrongSubjectTargetKeys: Array<string>;
         citedDomains: Array<string>;
         citedUrls: Array<string> | null;
         captureStatus: 'complete' | 'partial' | 'failed' | 'unsupported' | null;

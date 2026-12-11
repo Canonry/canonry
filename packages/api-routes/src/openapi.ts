@@ -2340,7 +2340,7 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Download historical answer-engine results',
     tags: ['exports'],
     description:
-      'Downloads one record per persisted answer-visibility query × provider observation. Citation and mention stay independent: `citationState` describes source-list attribution, while nullable `answerMentioned` describes answer-text presence. `citationState: not-measured` (with `cited` null, an empty CSV cell) marks an answer whose engine returns no sources, never a miss. Excludes probe runs by default. JSON is a versioned portable artifact; CSV is its flat spreadsheet representation. Raw provider payloads, credentials, and local paths are never included.',
+      'Downloads one record per persisted answer-visibility query × provider observation. Citation and mention stay independent: `citationState` describes source-list attribution, while nullable `answerMentioned` describes answer-text presence. On a Simple project, `answerMentioned` already leaves out an answer that sentiment judged `wrong-subject` (about another subject with the same name), and `mentionIdentity` marks it. On an Advanced portfolio answer, `answerMentioned` is the portfolio brand, which no Property verdict changes, and `wrongSubjectTargetKeys` lists the Properties judged `wrong-subject`. `citationState: not-measured` (with `cited` null, an empty CSV cell) marks an answer whose engine returns no sources, never a miss. Excludes probe runs by default. JSON is a versioned portable artifact; CSV is its flat spreadsheet representation. Raw provider payloads, credentials, and local paths are never included.',
     parameters: [
       nameParameter,
       {

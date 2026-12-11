@@ -176,7 +176,7 @@ it('offers live Google reports to administrators and keeps the CLI example on se
 it('tells every reader that cited share of voice counts non-brand queries, with the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
   for (const build of ['7.150.0', '8.0.0-rc.1']) {
-    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false }).find(note => note.version === '7.150.0')
     expect(reader?.version).toBe('7.150.0')
     expect(reader?.highlights).toEqual([{
       title: 'Cited share of voice counts non-brand queries',

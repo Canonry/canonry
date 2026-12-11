@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.152.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Mention verdicts in exported answers',
+      text: 'JSON and CSV exports now include wrong-subject verdicts and affected Properties, so exported mention counts can follow the same rules as your reports.',
+      ...(!whatsNewOnly ? { command: 'canonry results export <project> --format json' } : {}),
+    }],
+  },
+  {
     version: '7.151.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [{
       title: 'Count citations to your GitHub repository or npm package',
