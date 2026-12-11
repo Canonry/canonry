@@ -172,6 +172,8 @@ export interface CitedPagesScan {
   runCount: number
   /** The runs in scope, newest first, each with the plan revision it measured (null for a run of no plan). */
   runs: ReadonlyArray<{ id: string; measurementPlanVersionId: string | null }>
+  /** Every run in the window, as `runs` lists them, before `providers` narrows them to one engine's. */
+  windowRuns: ReadonlyArray<{ id: string; measurementPlanVersionId: string | null }>
   /** Answers whose engine returns sources and whose pages were captured, with or without a page. */
   answerTotal: number
   sweepsWithPages: number
@@ -214,9 +216,17 @@ export function scanCitedPages(
      * cannot classify is not refused: its answers have no class.
      */
     classify?: boolean
+    /**
+     * One engine's providers: only their answers, and only the sweeps that
+     * hold one, so `latestRun`, `runCount` and `runs` are the engine's own.
+     * An empty list reads no sweep. `provider` instead keeps every sweep and
+     * narrows the answers only.
+     */
+    providers?: readonly string[] | null
   },
 ): CitedPagesScan {
   const { provider, queryClass } = scope
+  const providers = scope.providers ? new Set(scope.providers) : null
   const classify = scope.classify === true
   if (classify && queryClass !== queryClassFilterSchema.enum.all) throw new Error('A classifying scan reads every class; leave queryClass at all.')
   const queryFilter = scope.query ?? null
@@ -239,7 +249,7 @@ export function scanCitedPages(
   const inScope = (createdAt: string) => range
     ? createdAt >= range.since && createdAt < range.until
     : !cutoff || createdAt >= cutoff
-  const scopeRuns = app.db
+  const windowRuns = app.db
     .select()
     .from(runs)
     .where(and(eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), notProbeRun()))
@@ -250,12 +260,24 @@ export function scanCitedPages(
     // which would otherwise happen for every sweep the project ever ran.
     .filter((run) => inScope(run.createdAt))
     .filter((run) => measuredWhole(app.db, run))
+  const answeredByProviders = providers === null || providers.size === 0 || windowRuns.length === 0
+    ? null
+    : new Set(app.db
+      .selectDistinct({ runId: querySnapshots.runId })
+      .from(querySnapshots)
+      .where(and(inArray(querySnapshots.runId, windowRuns.map((run) => run.id)), inArray(querySnapshots.provider, [...providers])))
+      .all()
+      .map((row) => row.runId))
+  const scopeRuns = providers === null
+    ? windowRuns
+    : windowRuns.filter((run) => answeredByProviders?.has(run.id) === true)
+  const runRef = (run: (typeof windowRuns)[number]) => ({ id: run.id, measurementPlanVersionId: run.measurementPlanVersionId ?? null })
 
   if (scopeRuns.length === 0) {
     if (queryKey !== null && matchedQuery === null) throw refuseUnknownQuery()
     return {
       query: matchedQuery,
-      latestRun: null, runCount: 0, runs: [], answerTotal: 0, sweepsWithPages: 0, answersPagesNotCaptured: 0,
+      latestRun: null, runCount: 0, runs: [], windowRuns: windowRuns.map(runRef), answerTotal: 0, sweepsWithPages: 0, answersPagesNotCaptured: 0,
       answersPagesIncomplete: 0, unclassifiedAnswers: 0, answers: [],
       // No sweep, so no answer to classify: the basis is the project's, so a
       // reader still learns whether it can split by class at all.
@@ -329,6 +351,7 @@ export function scanCitedPages(
       matchedQuery ??= queryText.trim()
     }
     if (provider !== null && snap.provider !== provider) continue
+    if (providers !== null && !providers.has(snap.provider)) continue
     const classes = needClasses ? classesOf(snap.runId, snap.measurementExecutionId, queryText) : undefined
     if (splitByClass) {
       if (!classes || classes.size === 0) {
@@ -389,7 +412,8 @@ export function scanCitedPages(
     query: matchedQuery,
     latestRun: { id: latestRepresentative.id, createdAt: latestRepresentative.createdAt },
     runCount: sweepGroups.length,
-    runs: scopeRuns.map((run) => ({ id: run.id, measurementPlanVersionId: run.measurementPlanVersionId ?? null })),
+    runs: scopeRuns.map(runRef),
+    windowRuns: windowRuns.map(runRef),
     answerTotal,
     sweepsWithPages: sweepsWithPages.size,
     answersPagesNotCaptured,

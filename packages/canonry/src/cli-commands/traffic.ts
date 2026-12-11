@@ -465,8 +465,8 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['traffic', 'pages'],
-    usage: 'canonry traffic pages <project> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class all|content|sitemap|robots|asset|other[,...]] [--sort cited|arrivals|user-fetches|crawls] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]',
-    help: 'Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers (non-brand, branded, unclassified), over one window of whole UTC hours: from the first hour at or after --since (default: 30 days back) through the hour that holds --until (default: now; a date reads through that day). Both take a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z). Redirect hops and search-engine crawlers are counted apart. Stored rows only, no provider calls.',
+    usage: 'canonry traffic pages <project> [--since <iso>] [--until <iso>] [--source <id>] [--domain <host>] [--path <page>] [--path-class all|content|sitemap|robots|asset|other[,...]] [--sort cited|arrivals|user-fetches|crawls] [--engine chatgpt|perplexity|gemini|claude|copilot|grok|deepseek|meta-ai|phind|you-com] [--limit 100] [--cursor <next-cursor>] [--format json|jsonl]',
+    help: 'Per page: AI crawler hits, AI user fetches, AI referral arrivals and cited answers (non-brand, branded, unclassified), over one window of whole UTC hours: from the first hour at or after --since (default: 30 days back) through the hour that holds --until (default: now; a date reads through that day). Both take a date (2026-10-01) or a timestamp with seconds and a zone (2026-10-01T05:00:00Z). Redirect hops and search-engine crawlers are counted apart. --engine narrows both halves to one answer engine: its operator\'s bots and referrals, and its sweep providers\' answers; a figure nothing stands for reads — (not measured). Stored rows only, no provider calls.',
     options: {
       since: stringOption(),
       until: stringOption(),
@@ -475,6 +475,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
       path: stringOption(),
       'path-class': stringOption(),
       sort: stringOption(),
+      engine: stringOption(),
       limit: stringOption(),
       cursor: stringOption(),
     },
@@ -494,6 +495,7 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
         path: getString(input.values, 'path'),
         pathClass: getString(input.values, 'path-class'),
         sort: getString(input.values, 'sort'),
+        engine: getString(input.values, 'engine'),
         limit,
         cursor: getString(input.values, 'cursor'),
         format: input.format,

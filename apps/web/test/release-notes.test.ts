@@ -206,7 +206,7 @@ it('tells every reader about the source mix and shows the command only on a self
 
 it('tells every reader about per-page AI traffic and citations and shows the command only on a self-hosted dashboard', () => {
   const hosted = { ...operator, whatsNewOnly: true }
-  for (const build of ['7.154.0', '8.0.0-rc.1']) {
+  for (const build of ['7.154.0', '7.155.0-rc.1']) {
     const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
     expect(reader?.version).toBe('7.154.0')
     expect(reader?.highlights).toHaveLength(1)
@@ -214,6 +214,18 @@ it('tells every reader about per-page AI traffic and citations and shows the com
     expect(reader?.highlights[0]?.command).toBeUndefined()
   }
   expect(availableReleaseNotes('7.154.0', operator)[0]?.highlights[0]?.command).toBe('canonry traffic pages <project> --since <YYYY-MM-DD>')
+})
+
+it('tells every reader about per-page traffic and citations for one engine and shows the command only on a self-hosted dashboard', () => {
+  const hosted = { ...operator, whatsNewOnly: true }
+  for (const build of ['7.155.0', '7.155.1']) {
+    const reader = availableReleaseNotes(build, { ...hosted, canWrite: false })[0]
+    expect(reader?.version).toBe('7.155.0')
+    expect(reader?.highlights).toHaveLength(1)
+    expect(reader?.highlights[0]?.title).toBe('Per-page AI traffic and citations for one engine')
+    expect(reader?.highlights[0]?.command).toBeUndefined()
+  }
+  expect(availableReleaseNotes('7.155.0', operator)[0]?.highlights[0]?.command).toBe('canonry traffic pages <project> --engine chatgpt')
 })
 
 it('shows saved Webflow evidence to readers and limits publishing and CLI guidance to the right audiences', () => {

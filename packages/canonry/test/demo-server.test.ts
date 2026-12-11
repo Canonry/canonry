@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createDemoServer } from '../src/demo-server.js'
-import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema } from '@canonry/canonry-contracts'
+import { gscReportDtoSchema, gscSiteListResponseDtoSchema, runsAttentionDtoSchema, seoContextSchema, seoProfileListSchema, seoOverviewSchema, seoRunDetailSchema, seoKeywordMetricsListSchema, seoMarketRankingListSchema, seoRankedKeywordListSchema, seoCompetitorListSchema, seoKeywordGapListSchema, trafficPagesResponseSchema, aiReferralEngineSchema, AiReferralEngines } from '@canonry/canonry-contracts'
 
 const dir = mkdtempSync(join(tmpdir(), 'canonry-demo-integration-'))
 // The sample is seeded relative to this instant, so its dates stay fixed.
@@ -198,14 +198,26 @@ describe('populated demo integration', () => {
     const pages = trafficPagesResponseSchema.parse(await read(`traffic/pages?${window}`))
     const { totals } = await read(`traffic/events?${window}`)
     expect(pages.scope).toEqual(name === 'harbor-resorts'
-      ? { mode: 'advanced', planRevision: 2, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'] }
-      : { mode: 'simple', planRevision: null, queryClassBasis: 'brand-names', unavailableDimensions: [] })
+      ? { mode: 'advanced', planRevision: 2, queryClassBasis: 'plan-assignments', unavailableDimensions: ['property', 'target', 'market'], engine: null }
+      : { mode: 'simple', planRevision: null, queryClassBasis: 'brand-names', unavailableDimensions: [], engine: null })
     expect(totals.crawlerHits).toBeGreaterThan(0)
     expect(totals.aiReferralLandedHits).toBeGreaterThan(0)
     const { traffic } = pages
     expect(traffic.aiCrawlerHits + traffic.searchEngineCrawlerHits + traffic.redirectHops.aiCrawler + traffic.redirectHops.searchEngineCrawler).toBe(totals.crawlerHits)
     expect(traffic.aiReferralArrivals).toBe(totals.aiReferralLandedHits)
     expect(pages.pages.some(row => (row.citedAnswers?.nonBrand ?? 0) > 0) && pages.pages.some(row => (row.citedAnswers?.branded ?? 0) > 0)).toBe(true)
+    // One engine at a time. The demo seeds OpenAI's rows only, with the operator in lower case, so
+    // ChatGPT holds all of the traffic; its sweeps ask openai, gemini, claude and perplexity, one
+    // engine each, so the engines' cited answers add up to the unfiltered read's.
+    expect(traffic.aiCrawlerHits).toBeGreaterThan(0)
+    const engines = await Promise.all(aiReferralEngineSchema.options.map(async engine =>
+      trafficPagesResponseSchema.parse(await read(`traffic/pages?${window}&engine=${engine}`))))
+    expect(engines.find(body => body.filters.engine === AiReferralEngines.chatgpt)?.traffic).toMatchObject({
+      aiCrawlerHits: traffic.aiCrawlerHits, searchEngineCrawlerHits: null, aiUserFetchHits: traffic.aiUserFetchHits, aiReferralArrivals: traffic.aiReferralArrivals,
+    })
+    for (const cls of ['nonBrand', 'branded', 'unclassified'] as const) {
+      expect(engines.reduce((sum, body) => sum + (body.citations.answers[cls] ?? 0), 0), cls).toBe(pages.citations.answers[cls] ?? 0)
+    }
     expect(JSON.stringify(await read('technical-aeo/pages'))).toContain('overallScore')
     expect(JSON.stringify(await read('research/runs'))).toContain('completed')
     const discoveries = await read('discover/sessions')

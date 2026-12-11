@@ -36,6 +36,18 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.155.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Per-page AI traffic and citations for one engine',
+      text: 'Ask your agent which pages ChatGPT cites and how much ChatGPT traffic they get, or pick Gemini, Claude, Perplexity or another engine.',
+      bullets: [
+        'Traffic counts the crawlers, assistant fetches and visitors of the company behind the engine; cited answers count only that engine’s answers.',
+        'A figure the engine has nothing for shows as not measured, never as zero.',
+      ],
+      ...(!whatsNewOnly ? { command: 'canonry traffic pages <project> --engine chatgpt' } : {}),
+    }],
+  },
+  {
     version: '7.154.0',
     highlights: ({ whatsNewOnly }) => [{
       title: 'AI traffic beside citations, per page',
