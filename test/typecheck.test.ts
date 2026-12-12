@@ -12,7 +12,7 @@ function typecheck(cwd: string, ...args: string[]) {
   return spawnSync(process.execPath, [dispatcher, ...args], { cwd, encoding: 'utf8' })
 }
 
-test('package checks use the root compiler even where the legacy API is installed', () => {
+test('focused package checks use the workspace compiler', () => {
   const web = path.join(repoRoot, 'apps/web')
   const { version } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'node_modules/typescript/package.json'), 'utf8'))
   expect(typecheck(web, '--version').stdout.trim()).toBe(`Version ${version}`)

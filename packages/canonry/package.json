@@ -67,7 +67,7 @@
   },
   "scripts": {
     "build": "pnpm run build:cli && pnpm run build:web",
-    "build:cli": "node --import tsx scripts/copy-agent-assets.ts && tsup",
+    "build:cli": "node --import tsx scripts/copy-agent-assets.ts && tsup && rolldown -c rolldown.config.mjs",
     "build:web": "node --import tsx build-web.ts",
     "prepublishOnly": "cp ../../README.md ./README.md && pnpm run build",
     "typecheck": "node ../../scripts/typecheck.mjs --noEmit -p tsconfig.json",
@@ -137,8 +137,9 @@
     "@canonry/canonry-web": "workspace:*",
     "@modelcontextprotocol/core": "^2.4.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "rolldown": "1.2.14",
+    "rolldown-plugin-dts": "0.30.5",
     "tsup": "^9.0.0",
-    "tsx": "^4.23.15",
-    "typescript": "6.0.3"
+    "tsx": "^4.23.15"
   }
 }

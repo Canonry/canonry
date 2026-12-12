@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { describe, expect, it } from 'vitest'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 import { REGISTERED_CLI_COMMANDS } from '../src/cli-commands.js'
 import { commandUsage } from '../src/cli-dispatch.js'
 import { usageForms, usageShape } from './helpers/cli-usage-shape.js'
@@ -68,7 +69,7 @@ interface Found {
 const parsed = new Map<string, ts.SourceFile | undefined>()
 function sourceFile(file: string): ts.SourceFile | undefined {
   if (!parsed.has(file)) {
-    parsed.set(file, fs.existsSync(file) ? ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true) : undefined)
+    parsed.set(file, fs.existsSync(file) ? parseSourceFile(file, fs.readFileSync(file, 'utf8')) : undefined)
   }
   return parsed.get(file)
 }
@@ -130,13 +131,13 @@ function resolveFunction(sf: ts.SourceFile, within: ts.Node, name: string): { fn
       const specifier = ts.isCallExpression(init) && init.expression.kind === ts.SyntaxKind.ImportKeyword ? init.arguments[0] : undefined
       if (specifier && ts.isStringLiteral(specifier) && specifier.text.startsWith('.')) {
         for (const element of node.name.elements) {
-          if (!ts.isIdentifier(element.name) || element.name.text !== name) continue
+          if (!element.name || !ts.isIdentifier(element.name) || element.name.text !== name) continue
           const exported = element.propertyName && ts.isIdentifier(element.propertyName) ? element.propertyName.text : name
           imported = { file: relativeModule(sf, specifier.text), name: exported }
         }
       }
     }
-    ts.forEachChild(node, findDynamic)
+    node.forEachChild(findDynamic)
   }
   findDynamic(within)
   if (!imported) return undefined
@@ -249,7 +250,7 @@ function objectOptions(expr: ts.Expression, scope: Scope): ObjectOptions {
     let options: Options | undefined
     if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
       options = optionsOf(property.initializer, scope)
-    } else if (ts.isShorthandPropertyAssignment(property)) {
+    } else if (ts.isShorthandPropertyAssignment(property) && ts.isIdentifier(property.name)) {
       options = scope.values.get(property.name.text)
     }
     if (options && property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) result.properties.set(property.name.text, options)
@@ -261,7 +262,7 @@ function objectOptions(expr: ts.Expression, scope: Scope): ObjectOptions {
 /** Bind destructured names, `{ a, b: c }`, to the options the object's properties hold. Defaulted names hold no requirement. */
 function bindPattern(pattern: ts.ObjectBindingPattern, properties: ReadonlyMap<string, Options>, scope: Scope): void {
   for (const element of pattern.elements) {
-    if (element.initializer || !ts.isIdentifier(element.name)) continue
+    if (element.initializer || !element.name || !ts.isIdentifier(element.name)) continue
     const key = element.propertyName && ts.isIdentifier(element.propertyName) ? element.propertyName.text : element.name.text
     const options = properties.get(key)
     if (options) scope.values.set(element.name.text, options)
@@ -369,7 +370,7 @@ function throwsAtOnce(statement: ts.Statement): boolean {
 function containsReturn(node: ts.Node): boolean {
   if (ts.isReturnStatement(node)) return true
   if (ts.isFunctionLike(node)) return false
-  return ts.forEachChild(node, containsReturn) ?? false
+  return node.forEachChild(containsReturn) ?? false
 }
 
 /** Record what `fn` refuses to run without, on every path, into `found`. */
@@ -388,7 +389,7 @@ function analyze(fn: Fn, scope: Scope, found: Found[], depth: number): void {
 
   const visit = (node: ts.Node, branch: boolean): void => {
     // A callback runs later, or not at all.
-    if (ts.isFunctionLike(node)) return ts.forEachChild(node, child => visit(child, true))
+    if (ts.isFunctionLike(node)) return node.forEachChild(child => visit(child, true))
     if (ts.isIfStatement(node)) {
       visit(node.expression, branch)
       const known = constantCondition(node.expression, scope.bindings)
@@ -428,7 +429,7 @@ function analyze(fn: Fn, scope: Scope, found: Found[], depth: number): void {
       return
     }
     if (ts.isSwitchStatement(node) || ts.isIterationStatement(node, false) || ts.isCatchClause(node)) {
-      return ts.forEachChild(node, child => visit(child, true))
+      return node.forEachChild(child => visit(child, true))
     }
     if (ts.isVariableDeclaration(node) && node.initializer) {
       visit(node.initializer, branch)
@@ -443,7 +444,7 @@ function analyze(fn: Fn, scope: Scope, found: Found[], depth: number): void {
       return
     }
     if (ts.isCallExpression(node)) {
-      ts.forEachChild(node, child => visit(child, branch))
+      node.forEachChild(child => visit(child, branch))
       const callee = unwrap(node.expression)
       if (!ts.isIdentifier(callee)) return
       const [first, second] = node.arguments
@@ -459,7 +460,7 @@ function analyze(fn: Fn, scope: Scope, found: Found[], depth: number): void {
       }
       return
     }
-    ts.forEachChild(node, child => visit(child, branch))
+    node.forEachChild(child => visit(child, branch))
   }
 
   if (ts.isBlock(fn.body)) for (const statement of fn.body.statements) visit(statement, false)
@@ -524,9 +525,10 @@ function specSources(): SpecSource[] {
   for (const entry of fs.readdirSync(SPEC_DIRECTORY).filter(name => name.endsWith('.ts')).sort()) {
     const sf = sourceFile(path.join(SPEC_DIRECTORY, entry))!
     const visit = (node: ts.Node): void => {
-      ts.forEachChild(node, visit)
+      node.forEachChild(visit)
       if (!ts.isObjectLiteralExpression(node)) return
-      const property = (key: string) => node.properties.find(candidate => candidate.name && ts.isIdentifier(candidate.name) && candidate.name.text === key)
+      const property = (key: string) => node.properties.find(candidate =>
+        'name' in candidate && ts.isIdentifier(candidate.name) && candidate.name.text === key)
       const pathProperty = property('path')
       const runProperty = property('run')
       if (!pathProperty || !runProperty || !ts.isPropertyAssignment(pathProperty)) return

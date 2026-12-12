@@ -21,7 +21,8 @@
 import React from 'react'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
@@ -133,7 +134,7 @@ function classNameText(initializer: ts.Node | undefined): string {
       }
       return
     }
-    ts.forEachChild(node, collect)
+    node.forEachChild(collect)
   }
   collect(initializer)
   return fragments.join(' ')
@@ -146,7 +147,7 @@ function classNameText(initializer: ts.Node | undefined): string {
  * opening tag cannot hide one. `md:sr-only` counts, since it breaks at that width.
  */
 function srOnlyTableLines(source: string): number[] {
-  const file = ts.createSourceFile('scan.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const file = parseSourceFile('scan.tsx', source)
   const lines: number[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -158,7 +159,7 @@ function srOnlyTableLines(source: string): number[] {
         lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1)
       }
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
   visit(file)
   return lines

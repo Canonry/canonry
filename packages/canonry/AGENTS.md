@@ -65,6 +65,8 @@ Canonry then reuses the checked web output. Keep this dependency when changing b
 The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output; the static handler negotiates these encodings, while HTML keeps its runtime config injection.
 `build:cli` skips the SPA. `build` runs both `build:cli` and `build:web`.
 
+Run tsup first because it cleans `dist/`. Rolldown then bundles the public declarations from `src/index.ts` with the native TypeScript API. Map private packages that appear in exported types in `scripts/tsconfig.dts.json`. Check the installed tarball with `test/fixtures/packaged-types.mts` from the repository root.
+
 ### How to add a CLI command
 
 1. Create or extend a file in `src/commands/` for the domain.

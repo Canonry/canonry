@@ -352,6 +352,13 @@ jobs:
           npm install "${tarballs[0]}"
           ./node_modules/.bin/canonry --version
           echo "package_root=$SCRATCH/node_modules/@canonry/canonry" >> "$GITHUB_OUTPUT"
+      - name: Compile a consumer of the installed package
+        env:
+          PACKAGE_ROOT: ${{ steps.install.outputs.package_root }}
+        run: |
+          consumer="${PACKAGE_ROOT%/node_modules/@canonry/canonry}/packaged-types.mts"
+          cp test/fixtures/packaged-types.mts "$consumer"
+          pnpm exec tsc --ignoreConfig --noEmit --strict --skipLibCheck --target es2022 --module nodenext "$consumer"
       - name: Run synthetic packaged sentiment scenario
         env:
           CANONRY_SMOKE_PACKAGE_ROOT: ${{ steps.install.outputs.package_root }}

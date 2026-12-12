@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { describe, expect, it } from 'vitest'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 
 /**
  * `requireAdminSession` reads the role of a signed-in account and nothing else,
@@ -80,7 +81,7 @@ function declaresProjectBoundRefusal(options: ts.Expression): boolean {
   return options.properties.some(property => ts.isPropertyAssignment(property)
     && property.name.getText() === 'config'
     && ts.isObjectLiteralExpression(property.initializer)
-    && property.initializer.properties.some(inner => inner.name?.getText() === 'projectBoundRefusal'))
+    && property.initializer.properties.some(inner => 'name' in inner && inner.name.getText() === 'projectBoundRefusal'))
 }
 
 /** Functions a name can reach in one module: declarations, and functions assigned to a variable, at any depth. */
@@ -93,7 +94,7 @@ function moduleFunctions(source: ts.SourceFile): Map<string, ts.Node[]> {
       && (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer))) {
       functions.set(node.name.text, [...(functions.get(node.name.text) ?? []), node.initializer])
     }
-    ts.forEachChild(node, collect)
+    node.forEachChild(collect)
   }
   collect(source)
   return functions
@@ -101,7 +102,7 @@ function moduleFunctions(source: ts.SourceFile): Map<string, ts.Node[]> {
 
 /** The gate helpers' module. A route that calls one of its functions is followed into it. */
 const GATE_MODULE = path.join(repoRoot, 'packages/api-routes/src/auth.ts')
-const gateFunctions = moduleFunctions(ts.createSourceFile(GATE_MODULE, fs.readFileSync(GATE_MODULE, 'utf8'), ts.ScriptTarget.Latest, true))
+const gateFunctions = moduleFunctions(parseSourceFile(GATE_MODULE, fs.readFileSync(GATE_MODULE, 'utf8')))
 
 /** Names that reach `requireAdminSession`: the function itself and every gate helper whose body calls it. */
 const ADMIN_SESSION_CALLERS = new Set(['requireAdminSession', ...[...gateFunctions]
@@ -112,7 +113,7 @@ const ADMIN_SESSION_CALLERS = new Set(['requireAdminSession', ...[...gateFunctio
 function routesReachingAdminSession(file: string): RouteFinding[] {
   const text = fs.readFileSync(file, 'utf8')
   if (![...ADMIN_SESSION_CALLERS].some(name => text.includes(`${name}(`))) return []
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+  const source = parseSourceFile(file, text)
 
   // Functions a name can reach: this module's own, then the gate helpers.
   const functions = moduleFunctions(source)
@@ -131,7 +132,7 @@ function routesReachingAdminSession(file: string): RouteFinding[] {
           visit(fn)
         }
       }
-      ts.forEachChild(node, visit)
+      node.forEachChild(visit)
     }
     for (const root of roots) visit(root)
     return names
@@ -155,7 +156,7 @@ function routesReachingAdminSession(file: string): RouteFinding[] {
         }
       }
     }
-    ts.forEachChild(node, visitRoutes)
+    node.forEachChild(visitRoutes)
   }
   visitRoutes(source)
   return findings

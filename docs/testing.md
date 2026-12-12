@@ -200,10 +200,15 @@ Use `pnpm typecheck --force` for a fresh check.
 
 For a focused check, use the package's `typecheck` script. It calls
 `node ../../scripts/typecheck.mjs --noEmit -p tsconfig.json` so it always uses
-the workspace compiler. The SDK generator, CLI declaration build and CLI/web
-syntax guards still use the legacy JavaScript compiler API. Only
-`packages/api-client-generated`, `packages/canonry` and `apps/web` pin
-TypeScript 6.0.3 for these tools.
+the workspace compiler. The CLI and dashboard source scans use the same
+compiler through `test-setup/typescript.ts`. The SDK generator uses its own
+printer. Run `pnpm gen:check --force` after changing it.
+
+The CLI build uses tsup for JavaScript and Rolldown for declarations. The
+build-only config under `packages/canonry/scripts/` limits declaration emit to
+the public entry and its dependencies. The packaged smoke job compiles
+`test/fixtures/packaged-types.mts` next to the scratch installation so local
+workspace types cannot mask missing declarations.
 
 ### CI caches
 

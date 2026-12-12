@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
 import type { UsageShape } from './helpers/cli-usage-shape.js'
 
@@ -245,7 +246,7 @@ function findCommands(): FoundCommand[] {
     for (const file of sourceFiles(path.join(repoRoot, root))) {
       const relative = path.relative(repoRoot, file)
       if (UNSCANNED_FILES.has(relative)) continue
-      const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+      const source = parseSourceFile(file, fs.readFileSync(file, 'utf8'))
       const constants = stringConstants(source)
       const visit = (node: ts.Node): void => {
         const text = literalText(node, constants) ?? concatenatedText(node, constants)
@@ -256,7 +257,7 @@ function findCommands(): FoundCommand[] {
           if (ts.isTemplateExpression(node)) node.templateSpans.forEach(span => visit(span.expression))
           return
         }
-        ts.forEachChild(node, visit)
+        node.forEachChild(visit)
       }
       visit(source)
     }

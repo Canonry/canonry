@@ -15,5 +15,4 @@ if (process.argv[2] === '--workspace') {
     ...projects, 'scripts', 'test', 'test-setup')
 }
 
-// Resolve here so a package's private TypeScript 6 dependency cannot shadow tsc.
 await import(new URL(typescript.bin.tsc, import.meta.resolve('typescript/package.json')).href)
