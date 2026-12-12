@@ -706,17 +706,17 @@ export const trafficLogImportResponseSchema = z.object({
   /** Requests from Canonry's own tooling; never stored. */
   selfTrafficExcluded: z.number().int().nonnegative(),
   /**
-   * Requests with no AI evidence (people's browsers, uptime checks, plain HTTP
+   * Requests with neither AI nor social evidence (people's browsers, uptime checks, plain HTTP
    * clients); counted in no rollup. The pages a visitor went on to see after
    * arriving from an AI engine are kept in that visitor's journey.
    */
   linesWithoutAiEvidence: z.number().int().nonnegative(),
-  /** Requests with AI evidence stored by this request. */
+  /** Requests with AI or social evidence stored by this request. */
   linesImported: z.number().int().nonnegative(),
-  /** Requests with AI evidence that an earlier import already stored; not counted again. */
+  /** Requests with AI or social evidence that an earlier import already stored; not counted again. */
   linesDuplicate: z.number().int().nonnegative(),
   /**
-   * Requests with AI evidence another of the project's traffic sources (not a
+   * Requests with AI or social evidence another of the project's traffic sources (not a
    * log import) already counted: in a UTC hour it stored requests in
    * (rollups, journeys, agent journeys or samples), at or before where its
    * counting ends (its `lastSyncedAt`, or the end of a capped WordPress
@@ -734,6 +734,8 @@ export const trafficLogImportResponseSchema = z.object({
   /** Browser agents' (Google-Agent, Claude-Agent) requests other than page loads; never in `aiUserFetchHits`. */
   aiUserFetchBrowserNonPageHits: z.number().int().nonnegative(),
   aiReferralHits: z.number().int().nonnegative(),
+  /** Social requests, including redirects and later steps. Omitted when none matched or on older APIs. */
+  socialReferralHits: z.number().int().nonnegative().optional(),
   /** Self-identified agents no rule names yet (`canonry traffic unrecognized`). */
   unrecognizedAgentHits: z.number().int().nonnegative(),
   crawlerBucketRows: z.number().int().nonnegative(),
@@ -851,7 +853,7 @@ export const trafficStatusResponseSchema = z.object({
 })
 export type TrafficStatusResponse = z.infer<typeof trafficStatusResponseSchema>
 
-export const trafficEventKindSchema = z.enum(['crawler', 'ai-user-fetch', 'ai-referral'])
+export const trafficEventKindSchema = z.enum(['crawler', 'ai-user-fetch', 'ai-referral', 'social-referral'])
 export type TrafficEventKind = z.infer<typeof trafficEventKindSchema>
 export const TrafficEventKinds = trafficEventKindSchema.enum
 
@@ -942,6 +944,10 @@ export const trafficSeriesPointSchema = z.object({
    * series to chart under any label that says sessions or visits.
    */
   aiReferralLandedHits: z.number().int().nonnegative(),
+  /** All server-observed social referral requests in this bucket (landed + hops + subresources). Optional so newer clients read older APIs. */
+  socialReferralHits: z.number().int().nonnegative().optional(),
+  /** Countable server-observed social referral landings (excluding redirect hops and static subresources). */
+  socialReferralLandedHits: z.number().int().nonnegative().optional(),
   /**
    * The part of `crawlerHits` that is a real content page, excluding robots,
    * sitemaps and assets. `crawlerHits` keeps its full-count contract; this is
@@ -1019,10 +1025,34 @@ export const trafficAiReferralEventEntrySchema = z.object({
 })
 export type TrafficAiReferralEventEntry = z.infer<typeof trafficAiReferralEventEntrySchema>
 
+export const trafficSocialReferralEventEntrySchema = z.object({
+  kind: z.literal(TrafficEventKinds['social-referral']),
+  sourceId: z.string(),
+  tsHour: z.string(),
+  platform: z.string(),
+  operator: z.string(),
+  sourceDomain: z.string(),
+  evidenceType: z.string(),
+  landingPathNormalized: z.string(),
+  status: z.number().int(),
+  /** All requests with this status, including redirects and later steps. */
+  hits: z.number().int().nonnegative(),
+  /** Deduplicated arrivals. paidHits + organicHits + unknownHits equals landedHits. */
+  landedHits: z.number().int().nonnegative(),
+  /** Sessions carrying paid-attribution evidence (paid UTM tags or ad click IDs such as `li_fat_id` / `ttclid`). */
+  paidHits: z.number().int().nonnegative(),
+  /** Sessions with no paid-attribution evidence (`fbclid`/`twclid` alone stay organic, not paid). */
+  organicHits: z.number().int().nonnegative(),
+  /** Sessions with unclassified traffic class; never folded into `organicHits`. */
+  unknownHits: z.number().int().nonnegative(),
+})
+export type TrafficSocialReferralEventEntry = z.infer<typeof trafficSocialReferralEventEntrySchema>
+
 export const trafficEventEntrySchema = z.discriminatedUnion('kind', [
   trafficCrawlerEventEntrySchema,
   trafficAiUserFetchEventEntrySchema,
   trafficAiReferralEventEntrySchema,
+  trafficSocialReferralEventEntrySchema,
 ])
 export type TrafficEventEntry = z.infer<typeof trafficEventEntrySchema>
 
@@ -1045,6 +1075,8 @@ export const trafficEventsResponseSchema = z.object({
      * early gap, which is the better error than marking real data unmeasured.
      */
     coverageStart: z.string().nullable(),
+    /** Earliest selected hour classified for social referrals. Earlier points omit social counts, even in mixed series. */
+    socialReferralCoverageStart: z.string().nullable().optional(),
     /**
      * When the selected sources began counting AI-referral arrivals once per
      * visit, or null when none holds hours counted by the older rule. Hours
@@ -1132,6 +1164,18 @@ export const trafficEventsResponseSchema = z.object({
     aiReferralOrganicHits: z.number().int().nonnegative(),
     /** LANDED sessions ingested before the classifier shipped; unresolvable, never organic. */
     aiReferralUnknownHits: z.number().int().nonnegative(),
+    /** Every server-observed social-referral request in the window (landed + redirect hops + subresources). */
+    socialReferralHits: z.number().int().nonnegative().optional(),
+    /** Countable social-referral landings (excludes Location redirect hops and static subresources). */
+    socialReferralLandedHits: z.number().int().nonnegative().optional(),
+    /** Social-referral hits answered with a Location redirect — hops, not arrivals. */
+    socialReferralRedirectedHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions carrying paid-attribution evidence (paid UTM tags or ad click IDs). */
+    socialReferralPaidHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions with no paid-attribution evidence (not proof the click was unpaid). */
+    socialReferralOrganicHits: z.number().int().nonnegative().optional(),
+    /** LANDED social sessions with unresolvable traffic class; never folded into organic. */
+    socialReferralUnknownHits: z.number().int().nonnegative().optional(),
   }),
   /**
    * The filters every part of this response honors: totals, series, detail

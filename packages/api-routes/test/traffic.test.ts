@@ -16,6 +16,8 @@ import {
   aiUserFetchLikelyFakeHourly,
   aiUserFetchVerificationManifestsHourly,
   aiReferralEventsHourly,
+  socialReferralVisitors,
+  socialReferralEventsHourly,
   rawEventSamples,
   runs,
   auditLog,
@@ -4514,7 +4516,7 @@ describe('POST /traffic/sources/:id/backfill', () => {
       expect(read.statusCode).toBe(200)
       const readBody = trafficEventsResponseSchema.parse(JSON.parse(read.payload))
       expect(readBody.totals).toMatchObject({ crawlerHits: 2, aiUserFetchHits: 1, aiReferralHits: 1, aiReferralPaidHits: 0, aiReferralOrganicHits: 1, aiReferralUnknownHits: 0 })
-      expect(readBody.events.map(event => event.kind === TrafficEventKinds['ai-referral']
+      expect(readBody.events.map(event => (event.kind === TrafficEventKinds['ai-referral'] || event.kind === TrafficEventKinds['social-referral'])
         ? { kind: event.kind, landingPathNormalized: event.landingPathNormalized, hits: event.hits }
         : { kind: event.kind, pathNormalized: event.pathNormalized, hits: event.hits },
       ).sort((left, right) => left.kind.localeCompare(right.kind))).toEqual([
@@ -7554,6 +7556,37 @@ describe('AI visitor journeys from pulled traffic', () => {
     expect(res.statusCode, res.payload).toBe(200)
     return JSON.parse(res.payload).id as string
   }
+
+  it('rebuilds cached referral arrivals and drops obsolete visitor state on a repeated backfill', async () => {
+    const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
+    const script = buildEvent({
+      userAgent: BROWSER, observedAt: at(2), path: '/assets/app.js', referer: 'https://example.com/guide?fbclid=ig1',
+    })
+    const events = [
+      script,
+      { ...script, eventId: 'ai', referer: 'https://example.com/book?utm_source=chatgpt.com' },
+      { ...script, eventId: 'older', observedAt: at(30), referer: 'https://example.com/news?fbclid=older' },
+    ]
+    const h = await buildHarness(events, { journeyKeySecret: SECRET })
+    try {
+      const sourceId = await connect(h)
+      const replace = async (days: number) => {
+        const submitted = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${sourceId}/backfill`, payload: { days } })
+        expect((await waitForRun(h.db, submitted.json().runId)).status).toBe(RunStatuses.completed)
+      }
+      await replace(2)
+      await replace(1)
+      const paths = () => h.db.select().from(socialReferralEventsHourly).all().filter(row => row.sessionsOrHits).map(row => row.landingPathNormalized).sort()
+      expect(paths()).toEqual(['/guide', '/news'])
+      expect(h.db.select().from(aiReferralEventsHourly).all()).toMatchObject([{ landingPathNormalized: '/book', sessionsOrHits: 1 }])
+      events.shift()
+      await replace(1)
+      expect(paths()).toEqual(['/news'])
+      expect(h.db.select().from(socialReferralVisitors).all()).toMatchObject([{ lastArrivalAt: events[1]!.observedAt }])
+    } finally {
+      await h.close()
+    }
+  })
 
   it('stores the AI visitor once across an overlapping sync and a re-run backfill', async () => {
     const h = await buildHarness(visitorTraffic(), { bypassTimeFilter: true, journeyKeySecret: SECRET })

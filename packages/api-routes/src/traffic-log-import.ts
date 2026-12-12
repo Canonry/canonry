@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, lt, ne, sql } from 'drizzle-orm'
 import {
   agentJourneyEvents,
   aiReferralEventsHourly,
+  socialReferralEventsHourly,
   aiUserFetchEventsHourly,
   aiUserFetchLikelyFakeHourly,
   crawlerEventsHourly,
@@ -96,6 +97,7 @@ const HOURLY_ROLLUPS = [
   aiUserFetchEventsHourly,
   aiUserFetchLikelyFakeHourly,
   aiReferralEventsHourly,
+  socialReferralEventsHourly,
   unrecognizedAgentEventsHourly,
 ] as const
 

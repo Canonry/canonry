@@ -18,6 +18,7 @@ import {
   projects,
   rawEventSamples,
   runs,
+  socialReferralEventsHourly,
   trafficLogImportHours,
   trafficSources,
   unrecognizedAgentEventsHourly,
@@ -353,6 +354,27 @@ const FIXTURE_LINES_READ = {
 }
 
 describe('POST /projects/:name/traffic/import', () => {
+  it('claims social-only log lines once across split historical imports, replay and a source change', async () => {
+    const h = await harness({ journeyKeySecret: SECRET, sampleLimit: 0 })
+    const line = (at: number, request: string, referer: string) => combinedLine({
+      client: '198.51.100.44', at, request, status: 200, bytes: 14523, referer, userAgent: CHROME_UA,
+    })
+    const visit = line(BASE - 60 * DAY_MS, 'GET /guide?fbclid=click HTTP/1.1', 'https://l.instagram.com/')
+    const js = line(BASE - 60 * DAY_MS + 1000, 'GET /ui.js HTTP/1.1', 'https://www.example.com/guide?fbclid=click')
+    expect(await h.imported({ text: visit })).toMatchObject({ linesImported: 1, socialReferralHits: 1, aiReferralHits: 0 })
+    expect(await h.imported({ text: [visit, js].join('\n') })).toMatchObject({ linesImported: 1, linesDuplicate: 1, socialReferralHits: 1 })
+    const cloudRun = await h.connectCloudRun()
+    const current = line(BASE + 60_000, 'GET /service HTTP/1.1', 'https://linkedin.com/')
+    h.cloudRun.events = asCloudRun(readAccessLogText(current, { format: 'combined', host: ACCESS_LOG_SITE_HOST }).events, 'live')
+    await h.activate(cloudRun)
+    expect((await h.sync(cloudRun)).statusCode).toBe(200)
+    await h.activate(h.logSource()!.id)
+    expect(await h.imported({ text: current })).toMatchObject({ linesImported: 0, linesCoveredByOtherSource: 1 })
+    const rows = h.db.select().from(socialReferralEventsHourly).all()
+    expect(rows.map(row => row.platform).sort()).toEqual(['instagram', 'instagram', 'linkedin'])
+    expect(rows.reduce((sum, row) => sum + row.sessionsOrHits, 0)).toBe(2)
+  })
+
   it('stores a mixed access log by kind, bot and path, and counts every other line by what became of it', async () => {
     const h = await harness()
     const response = await h.imported({ text: fixture.text })

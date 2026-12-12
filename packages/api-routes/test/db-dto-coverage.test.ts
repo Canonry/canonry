@@ -1091,6 +1091,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
       lastWorkerVersion: 'Semver reported by the most recently ingested Cloudflare Worker batch, whether direct or Queue. Surfaced through the doctor check, not the source DTO.',
       syncLeaseOwner: 'Ephemeral owner of a pull-source sync lease; internal concurrency state.',
       syncLeaseExpiresAt: 'Expiry for stale pull-source lease recovery; internal concurrency state.',
+      socialReferralCoverageStart: 'Earliest classified hour exposed on the traffic events series.',
       aiReferralOlderCountUntil: 'End of the older AI-referral arrival count; surfaced as `aiReferralCountingChangedAt` on traffic events and analytics, not on the source DTO.',
       aiUserFetchOlderCountUntil: 'End of the older browser-agent AI user fetch count; surfaced as `aiUserFetchCountingChangedAt` on traffic events and analytics, not on the source DTO.',
     },
@@ -1312,6 +1313,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Hourly rollup consumed via /traffic/events composite, not directly mapped to a DTO.',
   },
+  socialReferralEventsHourly: {
+    kind: 'internal-only',
+    reason: 'Hourly rollup consumed via /traffic/events composite, not directly mapped to a DTO.',
+  },
   trafficEventReceipts: {
     kind: 'internal-only',
     reason: 'Transport-neutral transactional idempotency claims; never returned to an API caller.',
@@ -1362,6 +1367,10 @@ const COVERAGE: Record<string, CoverageEntry> = {
   aiReferralVisitors: {
     kind: 'internal-only',
     reason: 'Ingest state: each visitor\'s latest AI-referral arrival, keyed by a hash of IP and user agent, so later requests of that visit in a later batch are not counted as arrivals; never exposed.',
+  },
+  socialReferralVisitors: {
+    kind: 'internal-only',
+    reason: 'Ingest state: each visitor\'s latest social-referral arrival, keyed by a hash of IP and user agent, so later requests of that visit in a later batch are not counted as arrivals; never exposed.',
   },
   migrationsTable: {
     kind: 'internal-only',

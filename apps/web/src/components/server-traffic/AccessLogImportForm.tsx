@@ -114,7 +114,7 @@ export function AccessLogImportForm({ projectName, onBack, onClose, onDone }: {
           <ArrowLeft className="size-3" /> Choose a different source
         </button>}
         <SheetTitle>Import access logs</SheetTitle>
-        <SheetDescription>Read AI traffic from nginx or Apache Combined logs. Select plain text or gzip files.</SheetDescription>
+        <SheetDescription>Read AI traffic and social referrals from nginx or Apache Combined logs. Select plain text or gzip files.</SheetDescription>
       </SheetHeader>
 
       <div className="mt-5 min-h-0 flex-1 overflow-y-auto">
@@ -202,7 +202,8 @@ export function AccessLogImportForm({ projectName, onBack, onClose, onDone }: {
                           <summary className="cursor-pointer text-label-13">{summary.linesRead.toLocaleString('en-US')} lines checked</summary>
                           <div className="mt-2 space-y-1 text-copy-13">
                             <p>{summary.linesSkipped.toLocaleString('en-US')} skipped · {summary.linesCoveredByOtherSource.toLocaleString('en-US')} covered by another source</p>
-                            <p>{summary.linesWithoutAiEvidence.toLocaleString('en-US')} without AI evidence · {summary.selfTrafficExcluded.toLocaleString('en-US')} own traffic excluded</p>
+                            {summary.socialReferralHits !== undefined && <p>{summary.socialReferralHits.toLocaleString('en-US')} social referral requests</p>}
+                            <p>{summary.linesWithoutAiEvidence.toLocaleString('en-US')} without AI or social evidence · {summary.selfTrafficExcluded.toLocaleString('en-US')} own traffic excluded</p>
                           </div>
                         </details>
                       </> : <p>No confirmed results yet.</p>}
