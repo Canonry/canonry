@@ -295,7 +295,11 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     // reconnect before importing or claiming any stored counts.
     if (!writing && !stored.revision?.includes('.') && !app.db.select({ id: webAnalyticsDailyTotals.id })
       .from(webAnalyticsDailyTotals).where(connectionScope(webAnalyticsDailyTotals, stored.projectId, stored.provider, stored.targetKey)).limit(1).get()) return
-    throw conflict('The web analytics source changed. Reconnect it before reading or syncing its counts.', {
+    throw sourceConflict()
+  }
+
+  function sourceConflict() {
+    return conflict('The web analytics source changed. Reconnect it before reading or syncing its counts.', {
       reason: 'web-analytics-connection-changed',
     })
   }
@@ -759,8 +763,11 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
 
     const stored = store?.get(project.id, provider.descriptor.id, readKey || undefined)
     if (stored) checkSource(provider, stored)
+    // Removing or moving YAML entries can orphan days from several accounts.
+    // A normal disconnect removes the days too and still reads as empty.
+    else if (storedKeys.some(row => row.provider === provider.descriptor.id && row.targetKey === readKey)) throw sourceConflict()
     const readScope = (table: typeof webAnalyticsAiReferrals | typeof webAnalyticsDailyTotals) =>
-      stored ? revisionScope(table, stored) : connectionScope(table, project.id, provider.descriptor.id, readKey || undefined)
+      stored ? revisionScope(table, stored) : sql`0`
     // A rolling window of N days is the N days ending on the last day, today
     // included; `all` starts at the first stored day. The span is checked
     // before any row is read.
