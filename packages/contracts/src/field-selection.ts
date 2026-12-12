@@ -35,6 +35,7 @@ export const LIST_COMPLETENESS_KEYS: readonly string[] = [
   // Whether a list was cut, or how much of it was left out.
   'truncated',
   'rowsCapped',
+  'breakdownCapped',
   'sampled',
   'detailsOmitted',
   'omittedNodes',
@@ -61,6 +62,7 @@ export const LIST_COMPLETENESS_KEYS: readonly string[] = [
   'eventTotal',
   'excludedTotal',
   'groupTotal',
+  'landingPagesTotal',
   'matchingMonthDayTotal',
   'namedInsteadInAnswerTextTotal',
   'namedInsteadTotal',

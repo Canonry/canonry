@@ -117,6 +117,8 @@ import type { GA4RoutesOptions, Ga4CredentialStore } from './ga.js'
 import { gaMeasurementAnalysisRoutes } from './ga-measurement-analysis.js'
 import { gaAcquisitionRoutes } from './ga-acquisition.js'
 import { gaSearchLandingPagesRoutes } from './ga-search-landing-pages.js'
+import { webAnalyticsRoutes } from './web-analytics.js'
+import type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions } from './web-analytics.js'
 import type { GaSearchLandingRoutesOptions } from './ga-search-landing-pages.js'
 import { wordpressRoutes } from './wordpress.js'
 import type { WordpressRoutesOptions } from './wordpress.js'
@@ -172,6 +174,7 @@ export { registerOAuthRoutes, registerOAuthAdminRoutes, resolveOAuthAccessToken 
 export { hashApiKey, MCP_DELEGATED_KEY_MAX_AGE_MS } from './auth.js'
 export { syncRunClaimKey, syncRunTrigger } from './helpers.js'
 export type { ScheduledSyncClaim } from './helpers.js'
+export type { WebAnalyticsCredentialStore, WebAnalyticsRoutesOptions, WebAnalyticsStoredConnection } from './web-analytics.js'
 export {
   mergeGscQueryTotalsWithFallback,
   readGscQueryDailyRows,
@@ -438,6 +441,11 @@ export interface ApiRoutesOptions {
   onCdpConfigure?: CDPRoutesOptions['onCdpConfigure']
   /** GA4 credential store — stores service account keys in config, not DB */
   ga4CredentialStore?: Ga4CredentialStore
+  /** Web analytics credential store (Amplitude and later providers): secrets in config, not DB */
+  webAnalyticsCredentialStore?: WebAnalyticsCredentialStore
+  /** Override the web analytics providers or their HTTP (tests) — see `WebAnalyticsRoutesOptions` */
+  webAnalyticsProviders?: WebAnalyticsRoutesOptions['webAnalyticsProviders']
+  webAnalyticsTransport?: WebAnalyticsRoutesOptions['webAnalyticsTransport']
   /** Cloud Run credential store — stores SA keys / OAuth tokens in config, not DB */
   cloudRunCredentialStore?: CloudRunCredentialStore
   /** Override Cloud Run pull (tests) — see `TrafficRoutesOptions` */
@@ -944,6 +952,12 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       ga4CredentialStore: opts.ga4CredentialStore,
       googleConnectionStore: opts.googleConnectionStore,
     } satisfies GaSearchLandingRoutesOptions)
+    await api.register(webAnalyticsRoutes, {
+      webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
+      webAnalyticsProviders: opts.webAnalyticsProviders,
+      webAnalyticsTransport: opts.webAnalyticsTransport,
+      claimScheduledSync: opts.claimScheduledSync,
+    } satisfies WebAnalyticsRoutesOptions)
     await api.register(trafficRoutes, {
       dashboardPath: opts.dashboardPath,
       publicUrl: opts.publicUrl,

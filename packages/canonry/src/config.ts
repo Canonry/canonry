@@ -1,10 +1,10 @@
-import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { conflict, wordpressConnectionDtoSchema } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from 'yaml'
 import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agentProviderSchema, agentReasoningSchema, classificationConfigSchema, dashboardManagedRunKindsSchema, dashboardManagedSweepsSchema, mcpGatewayConfigSchema, researchAllowViewersSchema, researchViewerDailyRunLimitSchema } from '@canonry/canonry-config'
 import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/canonry-config'
@@ -124,6 +124,32 @@ export interface Ga4ConnectionConfigEntry {
 
 export interface Ga4ConfigEntry {
   connections?: Ga4ConnectionConfigEntry[]
+}
+
+/**
+ * One web analytics provider (Amplitude first) connection of a project. Bound
+ * to the immutable `projects.id`; `projectName` is descriptive only and never
+ * used for lookup. `targetKey` binds it to one Property of an Advanced
+ * portfolio (absent: the project-wide connection), so each Property keeps its
+ * own. `credentials` holds the provider's secret fields and never leaves
+ * config.yaml; `settings` holds its non-secret fields.
+ */
+export interface WebAnalyticsConnectionConfigEntry {
+  projectId: string
+  projectName: string
+  provider: string
+  targetKey?: string
+  credentials: Record<string, string>
+  settings: Record<string, string>
+  /** Opaque source revision, absent on connections saved before revision tracking. */
+  revision?: string
+  /** When the current data source was connected; reset when it changes. */
+  connectedAt: string
+  updatedAt: string
+}
+
+export interface WebAnalyticsConfigEntry {
+  connections?: WebAnalyticsConnectionConfigEntry[]
 }
 
 export type CloudRunAuthMode = 'oauth' | 'service-account'
@@ -573,6 +599,8 @@ export interface CanonryConfig {
   bing?: BingConfigEntry
   indexnow?: IndexNowConfigEntry
   ga4?: Ga4ConfigEntry
+  /** Web analytics providers (Amplitude first), per project. Secrets stay here, never in the database. */
+  webAnalytics?: WebAnalyticsConfigEntry
   cloudRun?: CloudRunConfigEntry
   wordpress?: WordpressConfigEntry
   webflow?: WebflowConfigEntry
@@ -1123,6 +1151,8 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
   // Restore on-disk values for fields that `loadConfig()` may have mutated
   // via env-var overrides — these are runtime-only and must not leak to disk.
   if (onDisk) {
+    if (onDisk.webAnalytics) merged.webAnalytics = onDisk.webAnalytics
+    else delete merged.webAnalytics
     if (process.env.CANONRY_PORT?.trim() || onDisk.basePath) {
       merged.apiUrl = onDisk.apiUrl
     }
@@ -1156,6 +1186,8 @@ export function saveConfigPatch(
     configPath?: string
     /** Only the key editor and project removal supply their just-read section. */
     expectedIndexNow?: Pick<CanonryConfig, 'indexnow'>
+    /** Only the scoped web analytics editor supplies its just-read disk section. */
+    expectedWebAnalytics?: Pick<CanonryConfig, 'webAnalytics'>
     /** Exact replacement for one connection; null removes it, including legacy Gemini credentials. */
     providerReplacement?: { name: string; entry: ProviderConfigEntry | null }
   } = {},
@@ -1198,6 +1230,17 @@ export function saveConfigPatch(
     // Unrelated server patches can contain a startup snapshot of all keys.
     if (base.indexnow) merged.indexnow = base.indexnow
     else delete merged.indexnow
+  }
+  if (options.expectedWebAnalytics) {
+    if (!baseRead || !isDeepStrictEqual(base.webAnalytics, options.expectedWebAnalytics.webAnalytics)) {
+      throw conflict('The web analytics settings changed before saving. Reload and retry.', {
+        reason: baseRead ? 'web-analytics-connection-changed' : 'web-analytics-config-invalid',
+      })
+    }
+  } else if (baseRead) {
+    // An unrelated server patch can carry a stale startup snapshot.
+    if (base.webAnalytics) merged.webAnalytics = base.webAnalytics
+    else delete merged.webAnalytics
   }
 
   // Always preserve these critical production settings if they exist on disk.

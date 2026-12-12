@@ -17,7 +17,7 @@ measures a different population. Report every step separately; never pool them.
 |---|---|---|---|
 | Crawled | AI and search bots fetch pages to index them | Server-side traffic, `crawler` | `cnry traffic events <p> --kind crawler` (`canonry_traffic_events`) |
 | Read for a user | An assistant fetches a page live while answering someone (ChatGPT-User, Claude-User, Perplexity-User) | Server-side traffic, `ai-user-fetch` | `cnry traffic events <p> --kind ai-user-fetch` |
-| Clicked | An arrival carries an AI referrer or campaign identifier | Server-side `ai-referral` hits and GA4 AI sessions | `cnry traffic events <p> --kind ai-referral`; `cnry ga ai-referral-daily <p>` (`canonry_ga_ai_referral_daily`) |
+| Clicked | An arrival carries an AI referrer or campaign identifier | Server-side `ai-referral` hits, GA4 AI sessions, and a connected web analytics provider's AI-referral counts (Amplitude: page views) | `cnry traffic events <p> --kind ai-referral`; `cnry ga ai-referral-daily <p>` (`canonry_ga_ai_referral_daily`); `cnry web-analytics ai-referrals <p>` (`canonry_web_analytics_ai_referrals`) |
 | Came back | Later visits linked by the configured journey identifier | AI visitor journeys (server logs) | `cnry journeys summary\|list\|show <p>` (`canonry_journeys_summary`, `canonry_journeys_list`, `canonry_journey_get`) |
 | Converted | Lead, booking or purchase | GA4 key events plus `measurement.leadEventNames` | `cnry ga measurement-analysis <p> --window 90d --host-scope all` (`canonry_ga_measurement_analysis`) |
 
@@ -28,8 +28,9 @@ its own column: AI crawler hits (search engines and redirect hops apart), AI
 user fetches, AI referral arrivals, and cited answers split non-brand, branded
 and unclassified.
 
-Server-side hits are requests and GA4 counts sessions, and each instrument
-misses some visits the other sees, so the two never match exactly. Compare
+Server-side hits are requests, GA4 counts sessions and a web analytics
+provider counts in its own `countUnit` (Amplitude: page views), and each
+instrument misses some visits the others see, so they never match exactly. Compare
 their trend, not their totals. Server-side arrivals stored before Canonry
 7.87.2 also counted a visitor's later pages, assets and API calls that carried
 the landing page's utm, about one per minute of the visit, so those hours can

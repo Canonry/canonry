@@ -19,6 +19,7 @@ export type ErrorCode =
   | 'OPERATION_IN_PROGRESS'
   | 'UNSUPPORTED_KIND'
   | 'RUN_NOT_CANCELLABLE'
+  | 'RUN_CANCELLED'
   | 'NOT_IMPLEMENTED'
   | 'INTERNAL_ERROR'
   | 'INTEGRATION_NOT_CONNECTED'
@@ -266,6 +267,14 @@ export function runInProgress(projectName: string, kind = 'answer-visibility', a
     409,
     { projectName, kind, ...(activeRunId ? { activeRunId } : {}), reason: 'run-in-progress', remediation },
   )
+}
+
+/**
+ * A run stopped before it stored anything: a caller cancelled it, or a newer
+ * run of the same work superseded it. `details.reason` says which.
+ */
+export function runCancelled(runId: string, message: string, details?: Record<string, unknown>): AppError {
+  return new AppError('RUN_CANCELLED', message, 409, { runId, ...details })
 }
 
 /**

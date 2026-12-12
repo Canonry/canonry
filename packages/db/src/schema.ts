@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import type { AgentProviderBackgroundPause, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
@@ -4753,6 +4753,70 @@ export const socialConnections = sqliteTable('social_connections', {
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
+])
+
+// Runs keep their public provider/Property source ID across reconnects.
+// This private identity binds each attempt to the source that initiated it.
+export const webAnalyticsSyncRevisions = sqliteTable('web_analytics_sync_revisions', {
+  runId: text('run_id').primaryKey().references(() => runs.id, { onDelete: 'cascade' }),
+  revision: text('revision').notNull(),
+}, (table) => [
+  index('idx_web_analytics_sync_revision').on(table.revision),
+])
+
+/**
+ * Web analytics providers (Amplitude first; `packages/integration-web-analytics`):
+ * aggregate AI-referral counts per connection, day, signal, source and page,
+ * in the provider's count unit. Rows record no user, device or event.
+ * Connection credentials live in config.yaml (`webAnalytics.connections`),
+ * never here. A sync replaces its window's rows; a reconnect to another data
+ * source, or a disconnect, deletes that connection's rows only.
+ */
+export const webAnalyticsAiReferrals = sqliteTable('web_analytics_ai_referrals', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(),
+  /** The Property (measurement-plan target stable key) the connection is bound to; '' for the project-wide connection. */
+  targetKey: text('target_key').notNull().default(''),
+  date: text('date').notNull(),
+  signal: text('signal').$type<WebAnalyticsSignal>().notNull(),
+  /** The referring host or `utm_source` the provider reported, never a full URL. */
+  source: text('source').notNull(),
+  engine: text('engine').$type<AiReferralEngine>().notNull(),
+  /** The page's bare host, part of the key so one path on two sites stays two pages; '' when the provider reported a path or a bucket. */
+  host: text('host').notNull().default(''),
+  /** A path without query string or fragment, `(other)` or `(not set)`. */
+  landingPage: text('landing_page').notNull(),
+  landingPageNormalized: text('landing_page_normalized'),
+  count: integer('count').notNull(),
+  syncedAt: text('synced_at').notNull(),
+  syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
+}, (table) => [
+  uniqueIndex('idx_web_analytics_ai_ref_unique').on(table.projectId, table.provider, table.targetKey, table.date, table.signal, table.source, table.host, table.landingPage),
+  index('idx_web_analytics_ai_ref_run').on(table.syncRunId),
+])
+
+/**
+ * Each synced day's site total from a web analytics provider, in the same
+ * unit as its AI-referral counts. A stored day is measured: a day with a
+ * complete total and no AI-referral row had none. A day without a total was
+ * never synced; a day with `ai_complete` false has only a lower bound.
+ */
+export const webAnalyticsDailyTotals = sqliteTable('web_analytics_daily_totals', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  provider: text('provider').notNull(),
+  /** The connection's Property stable key; '' for the project-wide connection. */
+  targetKey: text('target_key').notNull().default(''),
+  date: text('date').notNull(),
+  count: integer('count').notNull(),
+  /** False when a provider limit cut the day's AI source list short: its AI count is only a lower bound. */
+  aiComplete: integer('ai_complete', { mode: 'boolean' }).notNull().default(true),
+  syncedAt: text('synced_at').notNull(),
+  syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'cascade' }),
+}, (table) => [
+  uniqueIndex('idx_web_analytics_daily_totals_unique').on(table.projectId, table.provider, table.targetKey, table.date),
+  index('idx_web_analytics_daily_totals_run').on(table.syncRunId),
 ])
 
 /**

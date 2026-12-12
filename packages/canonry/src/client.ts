@@ -21,6 +21,8 @@ import type { CdpScreenshotResultDto, CdpStatusDto, CitationState, ComputedTrans
 import { getApiV1McpProfile } from '@canonry/canonry-api-client'
 import type { IndexNowKeyRemoveResponseDto, IndexNowKeySetRequest, IndexNowStatusDto, IndexNowSubmissionsResponseDto, IndexNowSubmitRequest, IndexNowSubmitResponseDto } from '@canonry/canonry-contracts'
 import { deleteApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnow, getApiV1ProjectsByNameIndexnowSubmissions, postApiV1ProjectsByNameIndexnowSubmit, putApiV1ProjectsByNameIndexnow } from '@canonry/canonry-api-client'
+import type { WebAnalyticsAiReferralsResponse, WebAnalyticsConnectRequest, WebAnalyticsConnectResponse, WebAnalyticsDisconnectResponse, WebAnalyticsProvidersResponse, WebAnalyticsStatusResponse, WebAnalyticsSyncRequest, WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
+import { deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider, getApiV1ProjectsByNameWebAnalyticsAiReferrals, getApiV1ProjectsByNameWebAnalyticsStatus, getApiV1WebAnalyticsProviders, postApiV1ProjectsByNameWebAnalyticsConnect, postApiV1ProjectsByNameWebAnalyticsSync } from '@canonry/canonry-api-client'
 import type { MetricsWindow, TrendSurface, TrendsResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameTrends } from '@canonry/canonry-api-client'
 import type { AgentJourneyDetailResponse, AgentJourneysQuery, AgentJourneysResponse, JourneyDetailQuery, JourneyDetailResponse, JourneySummaryQuery, JourneySummaryResponse, JourneysQuery, JourneysResponse } from '@canonry/canonry-contracts'
@@ -4592,6 +4594,51 @@ export class ApiClient {
         // `--only` is forwarded verbatim: the server validates it against
         // `gaSyncOnlySchema` and names the accepted values in its 400.
         body: (body ?? {}) as never,
+      }),
+    )
+  }
+
+  async webAnalyticsProviders(): Promise<WebAnalyticsProvidersResponse> {
+    return this.invoke<WebAnalyticsProvidersResponse>(() =>
+      getApiV1WebAnalyticsProviders({ client: this.heyClient }),
+    )
+  }
+
+  async webAnalyticsConnect(project: string, body: WebAnalyticsConnectRequest): Promise<WebAnalyticsConnectResponse> {
+    return this.invoke<WebAnalyticsConnectResponse>(() =>
+      postApiV1ProjectsByNameWebAnalyticsConnect({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async webAnalyticsDisconnect(project: string, provider: string, targetKey?: string): Promise<WebAnalyticsDisconnectResponse> {
+    return this.invoke<WebAnalyticsDisconnectResponse>(() =>
+      deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider({
+        client: this.heyClient,
+        path: { name: project, provider },
+        ...(targetKey ? { query: { targetKey } } : {}),
+      }),
+    )
+  }
+
+  async webAnalyticsStatus(project: string): Promise<WebAnalyticsStatusResponse> {
+    return this.invoke<WebAnalyticsStatusResponse>(() =>
+      getApiV1ProjectsByNameWebAnalyticsStatus({ client: this.heyClient, path: { name: project } }),
+    )
+  }
+
+  async webAnalyticsSync(project: string, body: WebAnalyticsSyncRequest = {}): Promise<WebAnalyticsSyncResponse> {
+    return this.invoke<WebAnalyticsSyncResponse>(() =>
+      postApiV1ProjectsByNameWebAnalyticsSync({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async webAnalyticsAiReferrals(project: string, params?: Record<string, string>): Promise<WebAnalyticsAiReferralsResponse> {
+    return this.invoke<WebAnalyticsAiReferralsResponse>(() =>
+      getApiV1ProjectsByNameWebAnalyticsAiReferrals({
+        client: this.heyClient,
+        path: { name: project },
+        // Forwarded verbatim: the server validates the window, dates, limit and provider.
+        query: params as never,
       }),
     )
   }

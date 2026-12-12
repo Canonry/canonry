@@ -141,6 +141,7 @@ const INTEGRATION_SYNC_KINDS: ReadonlySet<string> = new Set<RunKind>([
   RunKinds['traffic-sync'],
   RunKinds['google-ads-sync'],
   RunKinds['gtm-sync'],
+  RunKinds['web-analytics-sync'],
 ])
 
 export async function compositeRoutes(app: FastifyInstance, options: {
