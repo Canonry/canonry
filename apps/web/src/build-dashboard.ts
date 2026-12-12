@@ -244,7 +244,7 @@ export function buildEvidenceFromTimeline(
           const snap = snapshotsByKey.get(`${entry.query}::${provider}::${locKey}`)
 
           // Prefer provider-level history for continuity across model changes;
-          // fall back to model-scoped then query-level. Filter to this loop's
+          // fall back to model-scoped history. Filter to this loop's
           // location so transition/streak labels reflect the actual location
           // being rendered — otherwise the most recent cross-location snapshot
           // would leak into every per-location row.
@@ -318,9 +318,12 @@ export function buildEvidenceFromTimeline(
             : ownStateOnly ? 1 : computeVisibilityStreak(entry.runs)
 
           const runModels = buildRunModelMap(entry, provider)
-          const runHistory = (effectiveHistory ?? entry.runs)
+          // Query-wide runs can belong to another provider or location when
+          // the displayed snapshot has fallen outside the timeline window.
+          const runHistory = (effectiveHistory ?? [])
             .map(r => ({
               runId: r.runId,
+              location: r.location,
               citationState: r.citationState,
               createdAt: r.createdAt,
               model: runModels.get(r.runId) ?? null,
