@@ -11,6 +11,7 @@ export interface CloroResponse {
   /** `X-Credits-Charged`: the credits cloro billed for this request, or null when the header is missing. */
   creditsCharged: number | null
   requestId: string | null
+  /** The decoded JSON body, or null when it could not be read. The status, ID and charge are kept either way. */
   body: unknown
 }
 
@@ -67,7 +68,8 @@ async function fetchOnce(credentials: CloroCredentials, path: string, body: Reco
     status: response.status,
     creditsCharged: credits(response.headers.get('X-Credits-Charged')),
     requestId: response.headers.get('X-Request-ID'),
-    body: await response.json(),
+    // cloro already charged this 200, so a body that does not decode must not lose the headers.
+    body: await response.json().catch(() => null),
   }
 }
 

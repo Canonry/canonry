@@ -22,6 +22,8 @@ const redirect = 'https://www.google.com/goto?url=CAES&gsessionid=x'
 // Position 1 shows no address at all: only its redirect names the site.
 const forumRedirect = 'https://www.google.com/goto?url=CAEF&gsessionid=x'
 const forumPage = 'https://forum.dallas-renters.org/thread/1'
+/** A plain result that names its site directly. The fixture fills each position with one, so it has no gap. */
+const listing = (position: number) => ({ position, page: Math.ceil(position / 10), link: `https://www.listing-${position}.com/dallas`, displayedLink: `https://www.listing-${position}.com` })
 const organic = [
   { position: 1, page: 1, link: null, displayedLink: '', redirectLink: forumRedirect, title: 'Forum thread' },
   { position: 2, page: 1, link: null, displayedLink: 'https://www.rival.com', redirectLink: 'https://www.google.com/goto?url=CAER&gsessionid=x' },
@@ -29,7 +31,8 @@ const organic = [
   { position: 5, page: 1, link: redirect, displayedLink: 'https://www.example.com › dallas' },
   { position: 12, page: 2, link: 'https://blog.example.com/best-dallas', displayedLink: 'https://blog.example.com' },
   { position: 14, page: 2, link: 'https://rival.com/again', displayedLink: 'https://rival.com' },
-]
+  ...[4, 6, 7, 8, 9, 10, 11, 13].map(listing),
+].sort((a, b) => a.position - b.position)
 function answer(results: unknown[] | null, headers: Record<string, string> = { 'X-Credits-Charged': '7', 'X-Request-ID': 'request-1' }, status = 200): Response {
   return Response.json({ success: true, result: { organicResults: results } }, { status, headers })
 }
@@ -118,41 +121,41 @@ describe('cloro market rankings', () => {
   })
 
   it('keeps a direct link as the ranking page and reads an absent site as not ranked within the depth', async () => {
-    vi.stubGlobal('fetch', cloro(() => answer(organic.filter(item => item.position !== 5))))
+    vi.stubGlobal('fetch', cloro(() => answer(organic.map(item => item.position === 5 ? listing(5) : item))))
     const ranked = await createCloroSeoAdapter(credentials).execute(request)
     expect(ranked.results.marketRankings[0]).toMatchObject({ rankOrganic: 12, url: 'https://blog.example.com/best-dallas' })
-    vi.stubGlobal('fetch', cloro(() => answer(organic.filter(item => !item.displayedLink.includes('example.com')))))
+    vi.stubGlobal('fetch', cloro(() => answer(organic.map(item => item.displayedLink.includes('example.com') ? listing(item.position) : item))))
     const absent = await createCloroSeoAdapter(credentials).execute(request)
     expect(absent.outcome).toBe(SeoAdapterOutcomes.completed)
     expect(absent.results.marketRankings[0]).toMatchObject({ searchStatus: 'completed', rankOrganic: null, rankAbsolute: null, url: null, depth: 20 })
   })
 
   it('marks a search partial, with the depth it reached, when cloro returns fewer pages than asked', async () => {
-    // A depth-20 search that came back with page 1 only: results 1 to 5 were checked, 6 to 20 were not.
+    // A depth-20 search that came back with page 1 only: results 1 to 10 were checked, 11 to 20 were not.
     const firstPage = organic.filter(item => item.page === 1)
     vi.stubGlobal('fetch', cloro(() => answer(firstPage)))
     const found = await createCloroSeoAdapter(credentials).execute(request)
     expect(found).toMatchObject({ outcome: SeoAdapterOutcomes.partial, error: 'Some SEO provider results could not be collected.', tasks: [{ costMicros: 5_600 }, { costMicros: 0 }, { costMicros: 0 }] })
-    expect(found.results.marketRankings.map(row => [row.searchStatus, row.rankOrganic, row.depth])).toEqual([['partial', 5, 5], ['partial', 5, 5]])
-    // Without the site on page 1, the row is not a top-20 miss: it checked 3 results only.
-    vi.stubGlobal('fetch', cloro(() => answer(firstPage.filter(item => item.position !== 5))))
+    expect(found.results.marketRankings.map(row => [row.searchStatus, row.rankOrganic, row.depth])).toEqual([['partial', 5, 10], ['partial', 5, 10]])
+    // Without the site on page 1, the row is not a top-20 miss: it checked 10 results only.
+    vi.stubGlobal('fetch', cloro(() => answer(firstPage.map(item => item.position === 5 ? listing(5) : item))))
     const missing = await createCloroSeoAdapter(credentials).execute(request)
     expect(missing.outcome).toBe(SeoAdapterOutcomes.partial)
-    expect(missing.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 3 })
+    expect(missing.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 10 })
   })
 
   it('needs every requested page before it reports a miss, not only the last one', async () => {
     // A depth-30 search that came back with pages 1 and 3 but not page 2, and without the site.
     const depth30 = { ...request, search: { ...request.search!, depth: 30 } }
     const gapped = [
-      ...organic.filter(item => item.page === 1 && item.position !== 5),
+      ...organic.filter(item => item.page === 1).map(item => item.position === 5 ? listing(5) : item),
       { position: 24, page: 3, link: 'https://www.rival.com/third', displayedLink: 'https://www.rival.com' },
     ]
     vi.stubGlobal('fetch', cloro(() => answer(gapped)))
     const result = await createCloroSeoAdapter(credentials).execute(depth30)
-    // Results 4 to 30 are not all proven: page 2 is missing, so the row is partial at depth 3, and cloro's charge stays on the receipt.
+    // Results 11 to 30 are not all proven: page 2 is missing, so the row is partial at depth 10, and cloro's charge stays on the receipt.
     expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.partial, tasks: [{ remoteTaskId: 'request-1', costMicros: 5_600 }, { remoteTaskId: 'goto-1', costMicros: 0 }] })
-    expect(result.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 3 })
+    expect(result.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 10 })
   })
 
   it('keeps a rival past a missing page, but not as ahead of the site', async () => {
@@ -192,6 +195,45 @@ describe('cloro market rankings', () => {
     }
   })
 
+  it('stops the checked depth at a missing position, so no miss or rival lead is proven', async () => {
+    // Depth 10, one market: position 1 is absent or malformed, and rival.com is 2nd. The site can own position 1.
+    const depth10 = { ...request, search: { ...request.search!, depth: 10, markets: [request.search!.markets[0]!] } }
+    const rivalSecond = { position: 2, page: 1, link: 'https://www.rival.com/best', displayedLink: 'https://www.rival.com' }
+    for (const results of [[rivalSecond], [{ position: '1', page: 1, link: 'https://www.example.com/dallas' }, rivalSecond]]) {
+      vi.stubGlobal('fetch', cloro(() => answer(results)))
+      const result = await createCloroSeoAdapter(credentials).execute(depth10)
+      expect(result.outcome).toBe(SeoAdapterOutcomes.partial)
+      const rows = result.results.marketRankings.map(marketRankingRow)
+      expect(rows.map(row => [row.depth, row.outcome, row.rivalAhead])).toEqual([[0, 'partly-checked', false]])
+      expect(countMarketRankings(rows)).toMatchObject({ queries: 1, notRanked: 0, partlyChecked: 1, rivalAhead: 0 })
+    }
+  })
+
+  it('fails a search with a repeated position before any redirect lookup, and keeps the search charge', async () => {
+    // Depth 10: positions 1 to 10 and a second position 1, each behind its own redirect. 11 lookups would pass the 12,000 microUSD quote.
+    const depth10 = { ...request, search: { ...request.search!, depth: 10 } }
+    const hidden = (position: number, id: string) => ({ position, page: 1, link: null, displayedLink: '', redirectLink: `https://www.google.com/goto?url=${id}&gsessionid=x` })
+    const results = [...Array.from({ length: 10 }, (_, index) => hidden(index + 1, `CA${index}`)), hidden(1, 'CADUP')]
+    const fetchMock = cloro(() => answer(results, { 'X-Credits-Charged': '5', 'X-Request-ID': 'request-1' }), () => Response.json({ url: page }, { headers: { 'X-Credits-Charged': '1', 'X-Request-ID': 'goto-1' } }))
+    vi.stubGlobal('fetch', fetchMock)
+    const result = await createCloroSeoAdapter(credentials).execute(depth10)
+    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'request-1', statusCode: 200, costMicros: 4_000 }], results: { marketRankings: [] } })
+    expect(result.tasks).toHaveLength(1)
+    expect(lookups(fetchMock)).toEqual([])
+  })
+
+  it('keeps the request ID, status and charge of a paid answer whose body does not decode', async () => {
+    const truncated = (id: string, charged: string) => new Response('{"success":true,"result":{"organ', { status: 200, headers: { 'X-Credits-Charged': charged, 'X-Request-ID': id } })
+    vi.stubGlobal('fetch', cloro(() => truncated('paid-serp', '5')))
+    const search = await createCloroSeoAdapter(credentials).execute(request)
+    expect(search).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'paid-serp', statusCode: 200, costMicros: 4_000 }] })
+    // A redirect lookup with a truncated body keeps its receipt too, and the ranking stays without a page address.
+    vi.stubGlobal('fetch', cloro(() => answer(organic), lookUp(() => truncated('paid-goto', '1'))))
+    const looked = await createCloroSeoAdapter(credentials).execute(request)
+    expect(looked).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ costMicros: 5_600 }, { costMicros: 0 }, { remoteTaskId: 'paid-goto', statusCode: 200, costMicros: 800 }] })
+    expect(looked.results.marketRankings[0]).toMatchObject({ rankOrganic: 5, url: null })
+  })
+
   it('names a hidden result\'s site through its redirect, and reports a proven rival lead from a complete search', async () => {
     // The unreadable #1 resolves to the site itself: the site ranks first, with that page.
     const fetchMock = cloro(() => answer(organic), target => resolvedTo(target === forumRedirect ? 'https://www.example.com/dallas/top' : page))
@@ -210,7 +252,7 @@ describe('cloro market rankings', () => {
   it('keeps both ranks past a missing page, but no rival lead or gap', async () => {
     // Depth 30 with page 2 missing: rival.com 24th and the site 27th on page 3. The site can rank on page 2.
     const depth30 = { ...request, search: { ...request.search!, depth: 30 } }
-    const gapped = [organic[0], organic[2], { position: 24, page: 3, link: 'https://www.rival.com/third', displayedLink: 'https://www.rival.com' },
+    const gapped = [organic[0], listing(2), organic[2], { position: 24, page: 3, link: 'https://www.rival.com/third', displayedLink: 'https://www.rival.com' },
       { position: 27, page: 3, link: 'https://www.example.com/third', displayedLink: 'https://www.example.com' }]
     vi.stubGlobal('fetch', cloro(() => answer(gapped)))
     const rows = (await createCloroSeoAdapter(credentials).execute(depth30)).results.marketRankings.map(marketRankingRow)

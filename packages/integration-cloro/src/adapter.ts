@@ -131,6 +131,9 @@ function organicSites(body: unknown): OrganicSite[] {
     return parsed.success ? [parsed.data] : []
   })
   if (organic.length === 0) throw new Error('SEO provider returned no organic results.')
+  // Each position must appear once. Then at most `depth` results fall within the depth, so the
+  // redirect lookups never cost more than the estimate reserved. A repeated position fails the search.
+  if (new Set(organic.map(item => item.position)).size !== organic.length) throw new Error('SEO provider returned an organic position twice.')
   // A result without a page number is placed on the page its position falls on.
   return organic.map(item => ({ rank: item.position, page: item.page ?? Math.ceil(item.position / RESULTS_PER_PAGE), ...resultSite(item) }))
 }
@@ -171,12 +174,12 @@ function hostBelongsTo(host: string, target: SeoTarget): boolean {
 }
 
 /**
- * How deep the results reach. A search that returned results from every requested page, each
- * with a known site, checked the requested depth. When any requested page is missing, the search
- * is partial: it checked only as deep as its deepest organic result before the first missing
- * page, so a site that is not in them is not a top-N miss. A later page does not prove the
- * missing one was checked. A result that names no site is a gap too: the site can own it, so the
- * search checked only the results before it.
+ * How deep the results reach. A search that returned results from every requested page, with each
+ * position from 1 to its deepest result present and naming its site, checked the requested depth.
+ * When any requested page is missing, the search is partial: it checked only the results before
+ * the first missing page, so a site that is not in them is not a top-N miss. A later page does not
+ * prove the missing one was checked. A position that is missing, or whose result names no site, is
+ * a gap too: the site can own it, so the search checked only the positions before it.
  */
 function checkedDepth(sites: OrganicSite[], request: SeoAdapterRequest): { depth: number; partial: boolean } {
   const depth = request.search!.depth
@@ -184,11 +187,14 @@ function checkedDepth(sites: OrganicSite[], request: SeoAdapterRequest): { depth
   const requestedPages = Math.ceil(depth / RESULTS_PER_PAGE)
   let firstMissing = 1
   while (firstMissing <= requestedPages && pages.has(firstMissing)) firstMissing++
-  const covered = sites.filter(site => site.page < firstMissing && site.rank <= depth)
-  const firstUnknown = covered.filter(site => !site.host).reduce((first, site) => Math.min(first, site.rank), Number.POSITIVE_INFINITY)
-  if (firstMissing > requestedPages && firstUnknown === Number.POSITIVE_INFINITY) return { depth, partial: false }
-  const known = covered.filter(site => site.rank < firstUnknown).map(site => site.rank)
-  return { depth: Math.min(depth, Math.max(0, ...known)), partial: true }
+  const covered = sites.filter(site => site.page < firstMissing)
+  const named = new Set(covered.filter(site => site.host).map(site => site.rank))
+  // A result past the depth still shows that every position before it was returned.
+  const deepest = Math.min(depth, Math.max(0, ...covered.map(site => site.rank)))
+  let checked = 0
+  while (checked < deepest && named.has(checked + 1)) checked++
+  if (firstMissing > requestedPages && checked === deepest) return { depth, partial: false }
+  return { depth: checked, partial: true }
 }
 
 /**
