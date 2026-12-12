@@ -215,10 +215,10 @@ export async function gbpSync(
 
 export async function gbpMetrics(
   project: string,
-  opts: { location?: string; metric?: string; format?: string },
+  opts: { location?: string; metric?: string; days?: number; format?: string },
 ): Promise<void> {
   const client = getClient()
-  const response = await client.listGbpMetrics(project, { locationName: opts.location, metric: opts.metric })
+  const response = await client.listGbpMetrics(project, { locationName: opts.location, metric: opts.metric, days: opts.days })
   if (isMachineFormat(opts.format)) {
     printJson(response)
     return
@@ -230,7 +230,9 @@ export async function gbpMetrics(
   // Aggregate totals per metric for a quick scan.
   const totals = new Map<string, number>()
   for (const m of response.metrics) totals.set(m.metric, (totals.get(m.metric) ?? 0) + m.value)
-  console.log(`${response.total} metric row(s). Totals by metric:`)
+  // Rows arrive newest first.
+  const span = `${response.metrics[response.metrics.length - 1]!.date} to ${response.metrics[0]!.date}`
+  console.log(`${response.total} metric row(s), ${span}. Totals by metric:`)
   for (const [metric, total] of [...totals.entries()].sort((a, b) => b[1] - a[1])) {
     console.log(`  ${formatGbpMetricLabel(metric).padEnd(28)} ${total}`)
   }

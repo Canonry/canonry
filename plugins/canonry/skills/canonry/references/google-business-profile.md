@@ -185,7 +185,7 @@ For a shared connection, an instance administrator must confirm the affected pro
 
 - **`scope`** — `{ locationName, locationCount }`. `locationName` is null when summarizing across all selected locations.
 - **`performance`** — daily-metric roll-up:
-  - `totals` — sum per `DailyMetric` over everything synced.
+  - `totals` — sum per `DailyMetric` over the newest 30 stored days, the days `timeseries` covers.
   - `recent7d` / `prior7d` — per-metric sums for the last 7 days vs the 7 days before, anchored to the **last complete (non-zero) day** (`freshness.dataThroughDate`), not wall-clock and not the max stored date. GBP data lags ~2–3 days and the trailing days can arrive as not-yet-reported zeros; anchoring to the last complete day keeps those lag zeros out of the recent window so a reporting-lag artifact is never shown as a real decline (#658). Both maps are backfilled with the union of metrics as explicit `0`s.
   - `deltaPct` — percent change recent-vs-prior per metric, **over complete days only**; **`null` when the prior window is `0`** (no divide-by-zero, and "appeared from nothing" is not a percentage).
 - **`freshness`** — `{ dataThroughDate, latestStoredDate, pendingDays }` (#658). `dataThroughDate` is the last day with reported activity; `latestStoredDate` is the max stored date (≥ dataThroughDate when the lag tail was stored as zeros); `pendingDays` is how many trailing days are still pending vs today. Renderers show "data through &lt;date&gt; · Nd pending" and never treat the tail as a drop.
@@ -193,6 +193,12 @@ For a shared connection, an instance administrator must confirm the affected pro
 - **`keywords`** — `{ total, thresholdedCount, thresholdedPct }`. `thresholdedPct` (0–100) is the share of keywords whose exact count Google redacted — your headline data-fidelity number (expect ~89% for a busy hotel, 100% for an SMB).
 - **`placeActions`** — `{ total, hasReservationCta, hasBookingCta, hasDirectMerchantCta }`. `hasDirectMerchantCta` is false when the only booking links are OTA/aggregator (Expedia/Booking) — a recommendation to add a direct CTA.
 - **`lodging`** — `{ lodgingLocationCount, populatedLodgingCount, emptyLodgingCount }`. `emptyLodgingCount` counts lodging-capable locations whose Lodging API response contains zero readable structured groups. That is common even for complete hotels (the owner-set "Hotel details" amenity panel can be populated while this API response is still only `{name}`), so it is a verify signal, not a confirmed gap.
+
+### Daily history
+
+Each sync replaces the days it fetched and keeps the older stored days, so daily history builds up. To load more at once, run `canonry gbp sync <project> --days N` (at most 540). To read it, use `canonry gbp metrics <project> --days N` (API and MCP `days`). Without `--days`, that read covers the newest 30 stored days.
+
+Deselecting a location, switching accounts or disconnecting deletes the stored history.
 
 ## Scheduling
 

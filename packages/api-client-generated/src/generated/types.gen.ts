@@ -39232,11 +39232,19 @@ export type GetApiV1ProjectsByNameGbpMetricsData = {
          * Filter to one DailyMetric
          */
         metric?: string;
+        /**
+         * Span in days ending at the newest stored day. Default 30, maximum 3660.
+         */
+        days?: number;
     };
     url: '/api/v1/projects/{name}/gbp/metrics';
 };
 
 export type GetApiV1ProjectsByNameGbpMetricsErrors = {
+    /**
+     * Invalid days.
+     */
+    400: ErrorEnvelope;
     /**
      * Project not found.
      */

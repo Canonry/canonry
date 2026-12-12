@@ -213,17 +213,19 @@ export const GBP_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['gbp', 'metrics'],
-    usage: 'canonry gbp metrics <project> [--location <name>] [--metric <DailyMetric>] [--format json]',
+    usage: 'canonry gbp metrics <project> [--location <name>] [--metric <DailyMetric>] [--days N] [--format json]',
     options: {
       location: stringOption(),
       metric: stringOption(),
+      days: stringOption(),
     },
     run: async (input) => {
       const { gbpMetrics } = await import('../commands/gbp.js')
-      const project = requireProject(input, 'gbp.metrics', 'canonry gbp metrics <project> [--location <name>] [--metric <DailyMetric>] [--format json]')
+      const project = requireProject(input, 'gbp.metrics', 'canonry gbp metrics <project> [--location <name>] [--metric <DailyMetric>] [--days N] [--format json]')
       await gbpMetrics(project, {
         location: getString(input.values, 'location'),
         metric: getString(input.values, 'metric'),
+        days: parseIntegerOption(input, 'days', { message: '--days must be an integer', usage: 'canonry gbp metrics <project> --days N', command: 'gbp.metrics' }),
         format: input.format,
       })
     },

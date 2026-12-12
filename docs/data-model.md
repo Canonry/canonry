@@ -191,7 +191,7 @@ Local-AEO signals. The OAuth connection reuses `google_connections` with `connec
 | Table | Purpose |
 |-------|---------|
 | **gbp_locations** | Locations per project. `selected` controls sync and analytics. `place_id` and `maps_uri` link the location to Google Places. `reviews_access`, `reviews_access_reason` and `reviews_checked_at` describe the latest attempt to read reviews. |
-| **gbp_daily_metrics** | Daily performance metrics per (location, date, metric). Range-replaced each sync. |
+| **gbp_daily_metrics** | Daily performance metrics per (location, date, metric). Each sync replaces the days it fetched and keeps the other stored days. |
 | **gbp_keyword_impressions** | Search-keyword impressions over the trailing synced window (one aggregate per keyword; `period_start`/`period_end` are YYYY-MM). Range-replaced each sync. Unique: `(projectId, locationName, periodEnd, keyword)` |
 | **gbp_keyword_monthly** | Per-month keyword impressions series — **accumulates** across syncs (recent complete months upserted, older in-retention months preserved) so intelligence can detect month-over-month keyword drops. Unique: `(projectId, locationName, month, keyword)` |
 | **gbp_place_actions** | Booking / reservation / order CTAs per location (`provider_type` MERCHANT = direct, AGGREGATOR = OTA). Range-replaced each sync. |
