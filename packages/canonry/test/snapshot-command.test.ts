@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
+import { promisify } from 'node:util'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createClient, migrate } from '@canonry/canonry-db'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import type { SnapshotRequestDto } from '@canonry/canonry-contracts'
+import type { SnapshotReportDto, SnapshotRequestDto } from '@canonry/canonry-contracts'
 import { invokeCli } from './cli-test-utils.js'
 import { formatSnapshotText, formatSnapshotMarkdown, writeSnapshotMarkdown } from '../src/commands/snapshot.js'
 import { writeSnapshotPdf } from '../src/snapshot-pdf.js'
 
-const SNAPSHOT_FIXTURE = {
+const SNAPSHOT_FIXTURE: SnapshotReportDto = {
   companyName: 'Acme Corp',
   domain: 'acme.example.com',
   homepageUrl: 'https://acme.example.com',
@@ -36,8 +38,6 @@ const SNAPSHOT_FIXTURE = {
         name: 'Schema Completeness',
         weight: 8,
         score: 2,
-        grade: 'F',
-        status: 'fail',
         findings: [{ type: 'missing', message: 'No Organization schema detected.' }],
         recommendations: ['Add Organization and Service schema.'],
       },
@@ -131,7 +131,7 @@ describe('snapshot command', () => {
     app.register(apiRoutes, {
       db,
       skipAuth: true,
-      onSnapshotRequested: async (input) => {
+      onSnapshotRequested: async (input: SnapshotRequestDto) => {
         snapshotInputs.push(input)
         return SNAPSHOT_FIXTURE
       },
@@ -267,15 +267,15 @@ describe('snapshot command', () => {
     const originalCwd = process.cwd()
     process.chdir(tmpDir)
     try {
-      const result = await invokeCli([
-        'snapshot',
-        'Acme Corp',
-        '--domain',
-        'acme.example.com',
-        '--pdf',
-      ])
-
-      expect(result.exitCode).toBe(undefined)
+      const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com', '--pdf', '--format', 'text']
+      const packageRoot = process.env.CANONRY_SMOKE_PACKAGE_ROOT
+      // The packaging job exercises the installed lazy chunk against the same local fixture.
+      const result = packageRoot
+        ? await promisify(execFile)(process.execPath, [path.join(packageRoot, 'bin/canonry.mjs'), ...args], {
+            env: { HOME: tmpDir, CANONRY_CONFIG_DIR: tmpDir, CANONRY_TELEMETRY_DISABLED: '1', CANONRY_DISABLE_UPDATE_CHECK: '1' },
+          })
+        : await invokeCli(args)
+      if ('exitCode' in result) expect(result.exitCode).toBeUndefined()
       const pdfFiles = fs.readdirSync(tmpDir).filter(f => f.endsWith('.pdf'))
       expect(pdfFiles).toHaveLength(1)
       expect(pdfFiles[0]).toContain('acme-corp-snapshot')

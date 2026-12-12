@@ -208,7 +208,8 @@ The CLI build uses tsup for JavaScript and Rolldown for declarations. The
 build-only config under `packages/canonry/scripts/` limits declaration emit to
 the public entry and its dependencies. The packaged smoke job compiles
 `test/fixtures/packaged-types.mts` next to the scratch installation so local
-workspace types cannot mask missing declarations.
+workspace types cannot mask missing declarations. It also runs the snapshot
+PDF export against the installed CLI and a synthetic API response.
 
 ### CI caches
 
