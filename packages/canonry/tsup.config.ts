@@ -18,19 +18,10 @@ export default defineConfig({
   platform: 'node',
   splitting: true,
   clean: true,
-  dts: {
-    entry: { index: 'src/index.ts' },
-    // tsup's DTS step invokes tsc internally; `incremental` inherited from
-    // tsconfig.base.json triggers TS5074 here because there's no emit target
-    // and no tsBuildInfoFile in this path. Force it off — typecheck still
-    // benefits from incremental via the standalone `typecheck` script.
-    compilerOptions: {
-      incremental: false,
-      // Resolve private workspace types as source so declarations are bundled,
-      // rather than requiring unpublished packages in consumer installations.
-      rootDir: '../..',
-      paths: { '@canonry/canonry-*': ['../*/src/index.ts'] },
-    },
+  // Keep identifiers intact and avoid single-line megabyte chunks in stack traces.
+  minifyWhitespace: true,
+  esbuildOptions(options) {
+    options.lineLimit = 512
   },
   // Real npm deps — keep as external (installed by end user)
   external: [
@@ -66,8 +57,9 @@ export default defineConfig({
     // Opt-in plugin resolved at runtime via createRequire against ~/.canonry/plugins/
     '@duckdb/node-api',
   ],
-  // Workspace packages — bundle into dist/
   noExternal: [
+    // Keep the renderer and its fonts in the lazy snapshot PDF chunk.
+    'pdf-lib',
     '@canonry/canonry-api-client',
     '@canonry/canonry-contracts',
     '@canonry/canonry-config',

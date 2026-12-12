@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "../../..",
+    "paths": {
+      "@canonry/canonry-config": ["../../config/src/index.ts"],
+      "@canonry/canonry-contracts": ["../../contracts/src/index.ts"],
+      "@canonry/canonry-db": ["../../db/src/index.ts"],
+      "@canonry/canonry-integration-google": ["../../integration-google/src/index.ts"]
+    }
+  },
+  "include": ["../src/index.ts"]
+}

@@ -82,7 +82,7 @@ After another edit or rebase, defer affected checks until the changes are ready 
 Generated SDK type contracts live in `packages/api-client-generated/test/*.test-d.ts`.
 Run `pnpm --filter @canonry/canonry-api-client typecheck` to compile the SDK,
 its runtime test code, and these contracts through `tsconfig.test.json`.
-CI runs the same package script through the root typecheck.
+The root typecheck includes both SDK projects in CI.
 Vitest owns the SDK's runtime request-wiring tests; it does not execute the
 compiler-only contracts or validate their `expectTypeOf` assertions.
 
@@ -185,26 +185,36 @@ Separate jobs in `ci.yml` cover the checks in `pnpm verify`:
 
 - `pnpm gen:check`
 - `pnpm plugin:check` (CI also supplies `--base-ref`)
-- `pnpm run typecheck` and `pnpm run typecheck:tsc` (the two legs of the `typecheck` matrix job)
+- `pnpm run typecheck`
 - `pnpm run lint`
 - `pnpm run test`
 
 CI also runs build and release guards. `pnpm verify` does not replace those additional checks.
 
-### Typecheck compilers
+### TypeScript checks
 
-Every `typecheck` script runs `scripts/typecheck.mjs`, which takes tsc's arguments and picks the compiler:
+`pnpm typecheck` runs the native TypeScript 7.1 RC once in build mode with
+`--noEmit`. It checks every `tsconfig*.json` directly under each app and package,
+plus the root scripts, tests and test setup. Each project keeps its own options.
+Use `pnpm typecheck --force` for a fresh check.
 
-- By default, tsrs, the Rust port of TypeScript 7. Platforms without a native tsrs binary, such as Intel macOS, run its WebAssembly build, which reports the same diagnostics more slowly.
-- With `CANONRY_TYPECHECKER=tsc` (`pnpm typecheck:tsc` for the whole workspace), the `typescript` package's own `tsc`. This uses the upstream native TypeScript 7 compiler.
+For a focused check, use the package's `typecheck` script. It calls
+`node ../../scripts/typecheck.mjs --noEmit -p tsconfig.json` so it always uses
+the workspace compiler. The CLI and dashboard source scans use the same
+compiler through `test-setup/typescript.ts`. The SDK generator uses its own
+printer. Run `pnpm gen:check --force` after changing it.
 
-`pnpm verify` and CI run both, so code stays valid for each. A package's `typecheck` script calls `node ../../scripts/typecheck.mjs`, never bare `tsc`. After switching compilers, the next run rebuilds the incremental state once.
+The CLI build uses tsup for JavaScript and Rolldown for declarations. The
+build-only config under `packages/canonry/scripts/` limits declaration emit to
+the public entry and its dependencies. The packaged smoke job compiles
+`test/fixtures/packaged-types.mts` next to the scratch installation so local
+workspace types cannot mask missing declarations. It also runs the snapshot
+PDF export against the installed CLI and a synthetic API response.
 
 ### CI caches
 
-Lint and typechecks use four concurrent package processes without dependency ordering.
-They read workspace source directly and produce no artifacts needed by another package's check.
-Builds retain dependency ordering.
+Lint runs four package processes at a time. Lint and typechecks read workspace
+source directly. Builds retain dependency ordering.
 
 Typechecks reuse TypeScript incremental state, including the root `scripts/`, `test/` and `test-setup/` projects (`test-setup/tsconfig.json` also covers the root Vitest configs).
 CI collects the `.tsbuildinfo` files with shallow shell globs and caches a single archive.
@@ -357,8 +367,3 @@ Offline replay denies external DNS and socket access. The controlled check compa
 - When testing CLI commands, capture stdout/stderr and assert on output rather than only checking side effects.
 - Use temp directories (`os.tmpdir()`) for file-system tests; clean up in `afterEach`.
 - **Test default-value propagation end-to-end.** When a feature stores a default that another feature consumes, write a test that exercises the full path with no explicit override.
-
-The workspace uses TypeScript 7. SDK generation, tsup declaration builds, and
-the web's JSX guard tests still require the JavaScript compiler API, which
-TypeScript 7 removed. Their four owning packages pin TypeScript 6.0.3 as a private development dependency;
-all workspace typechecks continue through the root compiler launcher.

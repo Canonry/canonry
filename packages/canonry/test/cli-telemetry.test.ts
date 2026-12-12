@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { notFound, validationError } from '@canonry/canonry-contracts'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 import { CliError } from '../src/cli-error.js'
 
 const mocks = vi.hoisted(() => ({
@@ -79,7 +80,7 @@ const BATCH_COMMAND_FUNCTIONS: ReadonlyArray<readonly [file: string, functions: 
  * `batchIncompleteError({ code: '...' })` that hands its code to one.
  */
 function cliErrorCodesThrownBy(file: string, entryPoints: readonly string[]): string[] {
-  const source = ts.createSourceFile(file, fs.readFileSync(path.join(srcRoot, file), 'utf8'), ts.ScriptTarget.Latest, true)
+  const source = parseSourceFile(file, fs.readFileSync(path.join(srcRoot, file), 'utf8'))
   const functions = new Map<string, ts.FunctionDeclaration>()
   source.forEachChild((node) => {
     if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node)
@@ -92,7 +93,7 @@ function cliErrorCodesThrownBy(file: string, entryPoints: readonly string[]): st
       if (options && ts.isObjectLiteralExpression(options)) {
         for (const property of options.properties) {
           if (ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === 'code'
-            && ts.isStringLiteralLike(property.initializer)) {
+            && ts.isStringLiteralLikeNode(property.initializer)) {
             codes.add(property.initializer.text)
           }
         }

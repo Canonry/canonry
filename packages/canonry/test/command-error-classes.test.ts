@@ -1,8 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { describe, expect, it } from 'vitest'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 
 /**
  * EVERY ERROR A COMMAND THROWS SAYS WHOSE MISTAKE IT IS.
@@ -83,7 +84,7 @@ interface ModuleFindings {
 }
 
 function appErrorFactories(): string[] {
-  const source = ts.createSourceFile(errorsModule, fs.readFileSync(errorsModule, 'utf8'), ts.ScriptTarget.Latest, true)
+  const source = parseSourceFile(errorsModule, fs.readFileSync(errorsModule, 'utf8'))
   return source.statements.flatMap(statement =>
     ts.isFunctionDeclaration(statement)
       && statement.name
@@ -118,7 +119,7 @@ function isSchemaParse(node: ts.Node): boolean {
 /** Every `throw` in a node, leaving out nested functions, which throw to their own callers. */
 function throwsIn(node: ts.Node, found: ts.ThrowStatement[] = []): ts.ThrowStatement[] {
   if (ts.isThrowStatement(node)) found.push(node)
-  ts.forEachChild(node, (child) => {
+  node.forEachChild((child) => {
     if (!ts.isFunctionLike(child)) throwsIn(child, found)
   })
   return found
@@ -185,12 +186,12 @@ function isClientCall(node: ts.Node): boolean {
 
 /** Whether a node holds a call on the API client, callbacks included: an awaited one rejects into the same `try`. */
 function callsClient(node: ts.Node): boolean {
-  return isClientCall(node) || (ts.forEachChild(node, child => callsClient(child) || undefined) ?? false)
+  return isClientCall(node) || (node.forEachChild(child => callsClient(child) || undefined) ?? false)
 }
 
 /** Whether a node mentions any of the names. */
 function mentionsAny(node: ts.Node, names: ReadonlySet<string>): boolean {
-  return (ts.isIdentifier(node) && names.has(node.text)) || (ts.forEachChild(node, child => mentionsAny(child, names) || undefined) ?? false)
+  return (ts.isIdentifier(node) && names.has(node.text)) || (node.forEachChild(child => mentionsAny(child, names) || undefined) ?? false)
 }
 
 /** The caught error's name and every local in the catch computed from it, such as `const msg = describeError(err)`. */
@@ -200,7 +201,7 @@ function causeNames(clause: ts.CatchClause): Set<string> {
   if (declaration && ts.isIdentifier(declaration.name)) names.add(declaration.name.text)
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && mentionsAny(node.initializer, names)) names.add(node.name.text)
-    if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit)
+    if (!ts.isFunctionLike(node)) node.forEachChild(visit)
   }
   visit(clause.block)
   return names
@@ -242,7 +243,7 @@ function keepsCauseExitCode(statement: ts.ThrowStatement, names: ReadonlySet<str
 
 /** The plain `Error` throws and schema `.parse` calls in one module, each with whether a catch reclassifies it. */
 function findingsIn(fileName: string, text: string): ModuleFindings {
-  const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true)
+  const source = parseSourceFile(fileName, text)
   const found: ModuleFindings = { plainThrows: [], schemaParses: [], localPrints: [], localExitCodes: [], clientCatchWraps: [] }
   const at = (node: ts.Node): string => `${fileName}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`
   const finding = (node: ts.Node): Finding => ({ at: at(node), reclassified: reclassifiedByCatch(node) })
@@ -259,7 +260,7 @@ function findingsIn(fileName: string, text: string): ModuleFindings {
         found.clientCatchWraps.push({ at: at(statement), keepsCause: keepsCauseExitCode(statement, names) })
       }
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
   visit(source)
   return found

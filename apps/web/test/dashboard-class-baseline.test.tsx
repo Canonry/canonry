@@ -7,7 +7,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { compileAppStyles } from './compiled-app-css.js'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
+import { parseSourceFile } from '../../../test-setup/typescript.js'
 import { escapeRegExp, visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
@@ -283,7 +284,7 @@ function staticClassNames() {
         if (!ts.isSpreadElement(element)) collect(element)
       })
     } else if (ts.isParenthesizedExpression(expression) || ts.isAsExpression(expression)
-      || ts.isTypeAssertionExpression(expression) || ts.isNonNullExpression(expression)
+      || ts.isTypeAssertion(expression) || ts.isNonNullExpression(expression)
       || ts.isSatisfiesExpression(expression)) {
       collect(expression.expression)
     } else if (ts.isBinaryExpression(expression)
@@ -294,19 +295,18 @@ function staticClassNames() {
     }
   }
   const visit = (node: ts.Node): void => {
-    if (ts.isJsxAttribute(node) && node.name.text === 'className') {
+    if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && node.name.text === 'className') {
       if (node.initializer && ts.isStringLiteral(node.initializer)) add(node.initializer.text)
       if (node.initializer && ts.isJsxExpression(node.initializer) && node.initializer.expression) collect(node.initializer.expression)
     } else if (ts.isPropertyAssignment(node)) {
       const name = ts.isComputedPropertyName(node.name) ? node.name.expression : node.name
       if ((ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === 'className') collect(node.initializer)
     }
-    ts.forEachChild(node, visit)
+    node.forEachChild(visit)
   }
 
   for (const file of sourceFiles(sourceRoot)) {
-    const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : file.endsWith('.jsx') ? ts.ScriptKind.JSX : ts.ScriptKind.TS
-    visit(ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, kind))
+    visit(parseSourceFile(file, readFileSync(file, 'utf8')))
   }
   return [...classes]
 }
@@ -322,8 +322,9 @@ function isTailwindMarker(token: string) {
   return token === 'group' || token.startsWith('group/') || token === 'peer' || token.startsWith('peer/')
 }
 
+const classNames = staticClassNames().sort()
+
 test('every static className token has a stylesheet selector or Tailwind utility', async () => {
-  const classNames = staticClassNames().sort()
   const css = await compileAppStyles(classNames)
   const missing = classNames.filter((token) => !isTailwindMarker(token) && !cssClassSelector(token).test(css))
 
@@ -337,7 +338,7 @@ function avStylesheetClasses(styles: string) {
 }
 
 test('every av- stylesheet class is used by a source className', () => {
-  const used = new Set(staticClassNames())
+  const used = new Set(classNames)
   const unused = avStylesheetClasses(readFileSync(stylesPath, 'utf8')).filter((token) => !used.has(token))
 
   expect(unused).toEqual([])
