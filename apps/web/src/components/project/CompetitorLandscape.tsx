@@ -2,7 +2,8 @@ import { competitorLabelFromDomain, formatPercent, RatioUnits } from '@canonry/c
 import React, { useId, useState } from 'react'
 import type { CompetitorLandscapeResponse, CompetitorLandscapeRow as CompetitorLandscapeRowDto, ShareOfVoiceContext } from '@canonry/canonry-contracts'
 
-import { siteCitationLabel, splitPercentSign } from '../../lib/format-helpers.js'
+import { splitPercentSign } from '../../lib/format-helpers.js'
+import { siteCitationLabel } from '../../lib/project-evidence.js'
 import { mentionShareTone, METRIC_TONE_TEXT_CLASS } from '../../lib/tone-helpers.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'

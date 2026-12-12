@@ -190,16 +190,11 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     const projectsById = new Map(projects.map(project => [project.id, project]))
 
     // Always use current metadata for links and the polled run list for badges.
-    const projectDataList: ProjectData[] = projects.map((project, index) => {
+    const projectDataList = projects.map((project, index) => {
       const cached = projectOverviewQueries[index]?.data
       return {
         project,
         runs: runsByProject.get(project.id) ?? [],
-        queries: [],
-        competitors: [],
-        timeline: [],
-        latestRunDetails: [],
-        previousRunDetails: [],
         overview: cached?.overview,
         overviewSummary: cached?.overviewSummary,
       }

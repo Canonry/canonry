@@ -1,16 +1,20 @@
 import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Search, X } from 'lucide-react'
 import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
 
+import { findEvidenceForModal } from '../../lib/project-evidence.js'
+import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
+import { Button } from '../ui/button.js'
+import { Drawer } from './Drawer.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { DIFFERENT_SUBJECT_COPY } from '../../lib/mention-identity-copy.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { SourceLink } from '../shared/SourceLink.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
 import { fetchRunDetail, type GroundingSource } from '../../api.js'
-import type { CitationInsightVm, ProjectCommandCenterVm } from '../../view-models.js'
+import type { CitationInsightVm, DashboardVm, ProjectCommandCenterVm } from '../../view-models.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
@@ -120,6 +124,27 @@ function checkChipLabels(runs: readonly { createdAt: string }[]): string[] {
   return runs.map((run, index) => days.filter(day => day === days[index]).length > 1
     ? formatSweepInstant(run.createdAt)
     : days[index]!)
+}
+
+/** Subscribe to project history only while the shell is showing an answer. */
+export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, onClose, onClosed }: {
+  projectName: string | null
+  dashboard: DashboardVm | null
+  evidenceId: string
+  loading: ReactNode
+  onClose: () => void
+  onClosed: () => void
+}) {
+  const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName, { evidence: true })
+  const selected = findEvidenceForModal(commandCenter, dashboard, evidenceId)
+  if (selected) return <EvidenceDetailModal {...selected} onClose={onClose} onClosed={onClosed} />
+  if (evidenceLoading) return loading
+  return (
+    <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={onClose} onClosed={onClosed}>
+      <p role="alert" className="text-copy-14 text-secondary">{evidenceError || isError ? 'Could not load this answer.' : 'This answer is not in the available query evidence.'}</p>
+      <Button type="button" variant="outline" onClick={() => { void refetch() }}>Retry</Button>
+    </Drawer>
+  )
 }
 
 export function EvidenceDetailModal({

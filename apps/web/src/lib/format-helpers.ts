@@ -1,5 +1,4 @@
-import { citationNotMeasuredLabel, formatRunErrorOneLine, normalizeProjectDomain, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState, type RunErrorDto } from '@canonry/canonry-contracts'
-import type { CitationState } from '../view-models.js'
+import { citationNotMeasuredLabel, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState, type RunErrorDto } from '@canonry/canonry-contracts'
 import { CITATION_NOT_MEASURED } from './citation-not-measured-copy.js'
 
 /** Common search-analytics metrics shared across GSC, Bing, etc. */
@@ -79,24 +78,6 @@ export function excludedAnswersFlag(value: ExcludedAnswerCounts, signal: Coverag
   if (parts.length === 0) return null
   const label = parts.join(', ')
   return { label, text: `${label}. ${sentence}, so this rate leaves ${count === 1 ? 'it' : 'them'} out.` }
-}
-
-/**
- * The older site-wide cited flag (`citationState`: any page on the project's
- * domain in the sources), named for what it reads. Advanced views put it beside
- * per-property numbers, which credit only a property's own pages, so a bare
- * "Cited" there reads as a property result it never was.
- */
-export function siteCitationLabel(domain: string, state: CitationState): string {
-  const site = normalizeProjectDomain(domain)
-  switch (state) {
-    case 'cited': return `${site} cited (any page)`
-    case 'emerging': return `${site} newly cited (any page)`
-    case 'lost': return `${site} citation lost (any page)`
-    case 'not-cited': return `${site} not cited (any page)`
-    case 'not-measured': return `${site} citation not measured`
-    case 'pending': return 'Pending'
-  }
 }
 
 /** One stored answer's citation state as a plain label, such as a run's activity log. */

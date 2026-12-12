@@ -2,6 +2,16 @@ import { expect, it } from 'vitest'
 import { availableReleaseNotes, filterReleaseNotes, type ReleaseAudience } from '../src/lib/release-notes.js'
 
 const operator: ReleaseAudience = { showResourceLinks: true, whatsNewOnly: false, canWrite: true, showFeedback: true }
+
+it('shows dashboard startup improvements to viewers and CLI changes only on self-hosted dashboards', () => {
+  const version = '7.166.0'
+  const hosted = availableReleaseNotes(version, { ...operator, canWrite: false, whatsNewOnly: true })[0]
+  expect(hosted?.version).toBe(version)
+  expect(hosted?.highlights[0]?.text).toContain('project list')
+  expect(hosted?.highlights[0]?.text).not.toContain('CLI')
+  expect(availableReleaseNotes(version, operator)[0]?.highlights[0]?.text).toContain('CLI')
+})
+
 const discord = {
   version: '7.117.0',
   highlights: [expect.objectContaining({

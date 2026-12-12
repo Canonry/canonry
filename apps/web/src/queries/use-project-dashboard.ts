@@ -11,7 +11,7 @@ import {
   getApiV1ProjectsByNameOptions,
   getApiV1ProjectsByNameRunsOptions,
 } from '@canonry/canonry-api-client/react-query'
-import { buildProjectCommandCenter } from '../build-dashboard.js'
+import { buildProjectCommandCenter } from '../lib/project-evidence.js'
 import type { ProjectData } from '../build-dashboard.js'
 import type { ProjectCommandCenterVm } from '../view-models.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'

@@ -1,6 +1,7 @@
 import { test, expect } from 'vitest'
 
-import { buildDashboard, buildPortfolioProject, buildProjectCommandCenter, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
+import { buildDashboard, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
+import { buildProjectCommandCenter } from '../src/lib/project-evidence.js'
 import type { ApiRun, ApiSettings } from '../src/api.js'
 import { connectionFixture } from './provider-settings-fixtures.js'
 
@@ -1330,7 +1331,8 @@ test('buildPortfolioProject preserves separate server mention populations and ig
       { queryClass: 'branded', queryCount: 5, answerCount: 10, mentionCoverage: { numerator: 9, denominator: 10, rate: 0.9 }, citationCoverage: { numerator: 4, denominator: 10, rate: 0.4 } },
     ],
   }
-  const mapped = buildPortfolioProject(base)
+  const portfolioRow = (data: ProjectData) => buildDashboard([data]).portfolioOverview.projects[0]!
+  const mapped = portfolioRow(base)
   expect(mapped.mentionPopulations).toMatchObject([
     { queryClass: 'non-brand', queryCount: 4, answerCount: 8, mentionCoverage: { numerator: 1, denominator: 8, rate: 0.125 } },
     { queryClass: 'branded', queryCount: 5, answerCount: 10, mentionCoverage: { numerator: 9, denominator: 10, rate: 0.9 } },
@@ -1338,10 +1340,10 @@ test('buildPortfolioProject preserves separate server mention populations and ig
   expect(mapped.hasMeasurement).toBe(true)
 
   // An older server's pooled 60% cannot substitute for missing class populations.
-  const olderServer = buildPortfolioProject({ ...base, overview: { ...base.overview!, mentionCoverage: undefined } })
+  const olderServer = portfolioRow({ ...base, overview: { ...base.overview!, mentionCoverage: undefined } })
   expect(olderServer.mentionPopulations).toBeUndefined()
   expect(olderServer.hasMeasurement).toBeUndefined()
-  expect(buildPortfolioProject({ ...base, overview: null }).hasMeasurement).toBe(false)
+  expect(portfolioRow({ ...base, overview: null }).hasMeasurement).toBe(false)
 
   // Quiet-project fallback (#761 class): the capped, 30-day-windowed global runs
   // list yields NO runs for a project quiet for >30 days (`data.runs` empty), so
@@ -1354,7 +1356,7 @@ test('buildPortfolioProject preserves separate server mention populations and ig
     startedAt: '2026-04-01T00:00:00Z', finishedAt: '2026-04-01T00:00:10Z',
     error: null, createdAt: '2026-04-01T00:00:00Z',
   }
-  const quietWithOverviewRun = buildPortfolioProject({
+  const quietWithOverviewRun = portfolioRow({
     ...base,
     runs: [],
     overview: { ...base.overview!, latestRun: { totalRuns: 65, run: overviewRun } },
@@ -1364,7 +1366,7 @@ test('buildPortfolioProject preserves separate server mention populations and ig
 
   // Regression guard: with no runs anywhere (`data.runs` empty AND the overview
   // run null) it still degrades to the empty "No runs yet" item.
-  expect(buildPortfolioProject({ ...base, runs: [] }).lastRun.id).toBe('none')
+  expect(portfolioRow({ ...base, runs: [] }).lastRun.id).toBe('none')
 })
 
 test('buildProjectCommandCenter keeps the latest completed sweep when newer failed sweeps fill the timeline window', () => {
@@ -1631,7 +1633,7 @@ test.each([
   }
 
   expect(buildProjectCommandCenter(data).project.siteAuditMaxPages).toBe(expected)
-  expect(buildPortfolioProject(data).project.siteAuditMaxPages).toBe(expected)
+  expect(buildDashboard([data]).portfolioOverview.projects[0]!.project.siteAuditMaxPages).toBe(expected)
 })
 
 

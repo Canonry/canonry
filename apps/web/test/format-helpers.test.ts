@@ -8,9 +8,9 @@ import {
   scheduleLabel,
   formatTimeZoneLabel,
   localTimeZoneLabel,
-  siteCitationLabel,
   splitPercentSign,
 } from '../src/lib/format-helpers.js'
+import { siteCitationLabel } from '../src/lib/project-evidence.js'
 
 describe('siteCitationLabel', () => {
   it('names the domain and "any page" for every state of the site-wide flag', () => {
