@@ -13,7 +13,8 @@ import { VERTEX_AI_SEARCH_PROXY_DOMAIN } from './ai-engines.js'
 import { compareText } from './text-order.js'
 
 const DOMAIN_PARSE_OPTIONS = { allowPrivateDomains: true } as const
-const LINKIFY = new LinkifyIt({ fuzzyLink: true, fuzzyEmail: false }).tlds(tlds)
+// Hostname-only dashboard reads can drop the prose matcher and its TLD list.
+const LINKIFY = /* @__PURE__ */ (() => new LinkifyIt({ fuzzyLink: true, fuzzyEmail: false }).tlds(tlds))()
 
 const TRACKING_KEYS: ReadonlySet<string> = new Set([
   // Click identifiers
