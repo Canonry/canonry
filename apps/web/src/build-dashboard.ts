@@ -1,5 +1,5 @@
 import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, ProjectOverviewSummaryDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
-import { RunKinds, RunStatuses, RunTriggers, CitationStates, compileQueryClassifier, effectiveBrandNames, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, CitationStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
 import type {
   ApiCompetitor,
   ApiBingCoverageSummary,
@@ -173,8 +173,7 @@ function summaryFromRun(run: ApiRun): string {
   }
 }
 
-/** Count unique queries that are cited by at least one provider. */
-function buildEvidenceFromTimeline(
+export function buildEvidenceFromTimeline(
   projectName: string,
   timeline: ApiTimelineEntry[],
   latestRunDetails: ApiRunDetail[],
@@ -245,7 +244,7 @@ function buildEvidenceFromTimeline(
           const snap = snapshotsByKey.get(`${entry.query}::${provider}::${locKey}`)
 
           // Prefer provider-level history for continuity across model changes;
-          // fall back to model-scoped then query-level. Filter to this loop's
+          // fall back to model-scoped history. Filter to this loop's
           // location so transition/streak labels reflect the actual location
           // being rendered — otherwise the most recent cross-location snapshot
           // would leak into every per-location row.
@@ -319,9 +318,12 @@ function buildEvidenceFromTimeline(
             : ownStateOnly ? 1 : computeVisibilityStreak(entry.runs)
 
           const runModels = buildRunModelMap(entry, provider)
-          const runHistory = (effectiveHistory ?? entry.runs)
+          // Query-wide runs can belong to another provider or location when
+          // the displayed snapshot has fallen outside the timeline window.
+          const runHistory = (effectiveHistory ?? [])
             .map(r => ({
               runId: r.runId,
+              location: r.location,
               citationState: r.citationState,
               createdAt: r.createdAt,
               model: runModels.get(r.runId) ?? null,
@@ -587,19 +589,19 @@ export interface ProjectData {
   overviewSummary?: ProjectOverviewSummaryDto | null
 }
 
-export function buildProjectCommandCenter(data: ProjectData): ProjectCommandCenterVm {
+type PortfolioData = Pick<ProjectData, 'project' | 'runs' | 'overview' | 'overviewSummary'>
+
+export function projectRunItems({ runs, project }: PortfolioData): RunListItemVm[] {
+  return [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map(run => toRunListItem(run, project.displayName || project.name))
+}
+
+export function projectSummary(
+  data: PortfolioData,
+  runItems: RunListItemVm[],
+  evidence: CitationInsightVm[],
+): ProjectCommandCenterVm {
   const dto = toProjectDto(data.project)
-  // Evidence cards stay client-side for now: per Q8 of the deepening plan, the
-  // /timeline endpoint is the source for per-query history. Eventually a
-  // dedicated /evidence endpoint replaces this client-side derivation.
-  // This project-wide evidence has no Target assignments. Advanced Measurement
-  // uses its own frozen assignment classes in the scoped overview adapters.
-  const queryClassifier = compileQueryClassifier(effectiveBrandNames(data.project))
-  const evidence = buildEvidenceFromTimeline(dto.name, data.timeline, data.latestRunDetails, data.queries, queryClassifier)
-
-  const sortedRuns = [...data.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const runItems = sortedRuns.map(r => toRunListItem(r, data.project.displayName || data.project.name))
-
   if (data.overview) {
     return adaptOverviewToCommandCenter(dto, data.overview, evidence, runItems)
   }
@@ -767,9 +769,7 @@ function emptyCommandCenter(
   }
 }
 
-export function buildPortfolioProject(data: ProjectData): PortfolioProjectVm {
-  const dto = toProjectDto(data.project)
-  const sortedRuns = [...data.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+function buildPortfolioProject(data: PortfolioData, dto: ProjectDto, runs: RunListItemVm[]): PortfolioProjectVm {
   // `data.runs` is narrowed client-side from the global /runs list, which is
   // capped (LIMIT 500) and windowed to the last 30 days. A project quiet for
   // >30 days therefore has an empty `data.runs` even though it has plenty of
@@ -777,15 +777,10 @@ export function buildPortfolioProject(data: ProjectData): PortfolioProjectVm {
   // yet" beside a real mention score. Fall back to the authoritative latest run
   // from the per-project overview composite (uncapped) so the card stays
   // accurate. Same class of fix as the project page (#761).
-  const latestRun =
-    sortedRuns.find(r => r.kind === RunKinds['answer-visibility'])
-    ?? sortedRuns[0]
-    ?? data.overview?.latestRun?.run
-    ?? undefined
-  const projectLabel = data.project.displayName || data.project.name
-  const runItem = latestRun
-    ? toRunListItem(latestRun, projectLabel)
-    : emptyRunListItem(data.project.id, projectLabel)
+  const fallback = data.overview?.latestRun?.run
+  const projectLabel = dto.displayName || dto.name
+  const runItem = runs.find(run => run.kind === RunKinds['answer-visibility']) ?? runs[0]
+    ?? (fallback ? toRunListItem(fallback, projectLabel) : emptyRunListItem(dto.id, projectLabel))
 
   const overview = data.overviewSummary ?? data.overview
   if (!overview) {
@@ -828,18 +823,19 @@ function emptyRunListItem(projectId: string, projectName: string): RunListItemVm
   }
 }
 
-export function buildDashboard(projectDataList: ProjectData[], apiSettings?: ApiSettings | null): DashboardVm {
+export function buildDashboard(projectDataList: PortfolioData[], apiSettings?: ApiSettings | null): DashboardVm {
   const allRuns: RunListItemVm[] = []
   const projectCenters: ProjectCommandCenterVm[] = []
   const portfolioProjects: PortfolioProjectVm[] = []
 
   for (const data of projectDataList) {
-    projectCenters.push(buildProjectCommandCenter(data))
-    portfolioProjects.push(buildPortfolioProject(data))
-    const sortedRuns = [...data.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    for (const run of sortedRuns) {
-      allRuns.push(toRunListItem(run, data.project.displayName || data.project.name))
-    }
+    // The portfolio carries no query history. Share the ordered runs across
+    // the sidebar, project rows and activity without compiling brand aliases.
+    const runs = projectRunItems(data)
+    const summary = projectSummary(data, runs, [])
+    projectCenters.push(summary)
+    portfolioProjects.push(buildPortfolioProject(data, summary.project, runs))
+    allRuns.push(...runs)
   }
 
   // Sort all runs by createdAt desc

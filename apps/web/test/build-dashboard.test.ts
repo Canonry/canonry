@@ -1,6 +1,7 @@
 import { test, expect } from 'vitest'
 
-import { buildDashboard, buildPortfolioProject, buildProjectCommandCenter, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
+import { buildDashboard, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
+import { buildProjectCommandCenter } from '../src/lib/project-evidence.js'
 import type { ApiRun, ApiSettings } from '../src/api.js'
 import { connectionFixture } from './provider-settings-fixtures.js'
 
@@ -1235,6 +1236,7 @@ test('buildProjectCommandCenter emits a single history-only row when no location
   // History-only provider must not multiply across configured locations.
   expect(openaiRows).toHaveLength(1)
   expect(openaiRows[0]?.location).toBeNull()
+  expect(openaiRows[0]?.runHistory.map(check => check.location)).toEqual(['florida'])
   // Gemini has a snap per location and should still emit two rows.
   const geminiRows = evidence.filter(e => e.provider === 'gemini')
   expect(geminiRows).toHaveLength(2)
@@ -1330,7 +1332,8 @@ test('buildPortfolioProject preserves separate server mention populations and ig
       { queryClass: 'branded', queryCount: 5, answerCount: 10, mentionCoverage: { numerator: 9, denominator: 10, rate: 0.9 }, citationCoverage: { numerator: 4, denominator: 10, rate: 0.4 } },
     ],
   }
-  const mapped = buildPortfolioProject(base)
+  const portfolioRow = (data: ProjectData) => buildDashboard([data]).portfolioOverview.projects[0]!
+  const mapped = portfolioRow(base)
   expect(mapped.mentionPopulations).toMatchObject([
     { queryClass: 'non-brand', queryCount: 4, answerCount: 8, mentionCoverage: { numerator: 1, denominator: 8, rate: 0.125 } },
     { queryClass: 'branded', queryCount: 5, answerCount: 10, mentionCoverage: { numerator: 9, denominator: 10, rate: 0.9 } },
@@ -1338,10 +1341,10 @@ test('buildPortfolioProject preserves separate server mention populations and ig
   expect(mapped.hasMeasurement).toBe(true)
 
   // An older server's pooled 60% cannot substitute for missing class populations.
-  const olderServer = buildPortfolioProject({ ...base, overview: { ...base.overview!, mentionCoverage: undefined } })
+  const olderServer = portfolioRow({ ...base, overview: { ...base.overview!, mentionCoverage: undefined } })
   expect(olderServer.mentionPopulations).toBeUndefined()
   expect(olderServer.hasMeasurement).toBeUndefined()
-  expect(buildPortfolioProject({ ...base, overview: null }).hasMeasurement).toBe(false)
+  expect(portfolioRow({ ...base, overview: null }).hasMeasurement).toBe(false)
 
   // Quiet-project fallback (#761 class): the capped, 30-day-windowed global runs
   // list yields NO runs for a project quiet for >30 days (`data.runs` empty), so
@@ -1354,7 +1357,7 @@ test('buildPortfolioProject preserves separate server mention populations and ig
     startedAt: '2026-04-01T00:00:00Z', finishedAt: '2026-04-01T00:00:10Z',
     error: null, createdAt: '2026-04-01T00:00:00Z',
   }
-  const quietWithOverviewRun = buildPortfolioProject({
+  const quietWithOverviewRun = portfolioRow({
     ...base,
     runs: [],
     overview: { ...base.overview!, latestRun: { totalRuns: 65, run: overviewRun } },
@@ -1364,7 +1367,7 @@ test('buildPortfolioProject preserves separate server mention populations and ig
 
   // Regression guard: with no runs anywhere (`data.runs` empty AND the overview
   // run null) it still degrades to the empty "No runs yet" item.
-  expect(buildPortfolioProject({ ...base, runs: [] }).lastRun.id).toBe('none')
+  expect(portfolioRow({ ...base, runs: [] }).lastRun.id).toBe('none')
 })
 
 test('buildProjectCommandCenter keeps the latest completed sweep when newer failed sweeps fill the timeline window', () => {
@@ -1469,6 +1472,8 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
   const okRun = run('run_ok', 'completed', '2026-09-01T00:00:00Z')
   const failed = Array.from({ length: 18 }, (_, index) => run(`run_fail_${index}`, 'failed', `2026-09-${String(index + 2).padStart(2, '0')}T00:00:00Z`))
   const cancelled = [run('run_cancel_1', 'cancelled', '2026-09-21T00:00:00Z'), run('run_cancel_2', 'cancelled', '2026-09-22T00:00:00Z')]
+  // The second query only has a check from a different location in the window.
+  const offsite = { ...entry(1, [{ runId: 'run_cancel_2', cited: true, createdAt: cancelled[1]!.createdAt }]).runs[0]!, location: 'Florida' }
   const cc = buildProjectCommandCenter({
     project,
     runs: [okRun, ...failed, ...cancelled],
@@ -1476,12 +1481,15 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
     competitors: [],
     timeline: [
       entry(0, [{ runId: 'run_cancel_1', cited: true, createdAt: '2026-09-21T00:00:00Z' }, { runId: 'run_cancel_2', cited: false, createdAt: '2026-09-22T00:00:00Z' }]),
-      entry(1, []),
+      { query: queries[1]!, runs: [offsite], providerRuns: { openai: [offsite] }, modelRuns: {} },
     ],
     latestRunDetails: [{ ...okRun, snapshots: [snapshot('run_ok', 0, true, '2026-09-01T00:00:10Z'), snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z')] }],
     previousRunDetails: [],
   })
 
+  expect(cc.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([
+    ['run_cancel_1', 'run_cancel_2'], [],
+  ])
   expect(cc.visibilityEvidence.map(row => [row.query, row.sourceRunId, row.citationState, row.changeLabel, row.visibilityChangeLabel])).toEqual([
     ['best polyurea roof coating', 'run_ok', 'cited', 'Cited in the latest check', 'Mentioned in the latest check'],
     ['polyurea vs silicone roof coating', 'run_ok', 'not-cited', 'Not cited in the latest check', 'Not mentioned in the latest check'],
@@ -1631,7 +1639,7 @@ test.each([
   }
 
   expect(buildProjectCommandCenter(data).project.siteAuditMaxPages).toBe(expected)
-  expect(buildPortfolioProject(data).project.siteAuditMaxPages).toBe(expected)
+  expect(buildDashboard([data]).portfolioOverview.projects[0]!.project.siteAuditMaxPages).toBe(expected)
 })
 
 

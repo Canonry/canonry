@@ -11,7 +11,7 @@ import {
   detectAndTrackUpgrade,
 } from './telemetry.js'
 import { autoSyncSkills, formatAutoSyncNotice } from './skills-autosync.js'
-import { buildSetupState } from './setup-state.js'
+import { buildSetupState, type SetupState } from './setup-state.js'
 import { cliRuntimeContext } from './runtime-context.js'
 import type { CliFormat } from './cli-error.js'
 import { CliError, exitCodeFor, printCliError, usageError } from './cli-error.js'
@@ -25,13 +25,7 @@ import { AppError, OperationAccesses, type FieldPath } from '@canonry/canonry-co
 import { checkLatestVersionForCli, formatUpdateNotice, notePrintedUpdateAvailable, readCachedUpdateAvailable } from './update-check.js'
 import { buildSetupNudgeLine } from './setup-nudge.js'
 import { runPendingServeHandoff } from './serve-handoff.js'
-
-
-
-import { createRequire } from 'node:module'
-const _require = createRequire(import.meta.url)
-const { version: VERSION } = _require('../package.json') as { version: string }
-
+import { PACKAGE_VERSION } from './package-version.js'
 
 const LEADING_GLOBAL_FLAGS = ['--stored-only', '--dry-run', '--trace']
 const LEADING_GLOBAL_VALUE_OPTIONS = ['--format', '--fields', '--access']
@@ -284,7 +278,7 @@ async function runCommand(args: string[], format: CliFormat, helpFormat: () => C
       printCliError(error, format)
       return exitCodeFor(error)
     }
-    console.log(VERSION)
+    console.log(PACKAGE_VERSION)
     return 0
   }
 
@@ -387,13 +381,11 @@ async function runCommand(args: string[], format: CliFormat, helpFormat: () => C
 
   try {
     if (await dispatchRegisteredCommand(args, format, REGISTERED_CLI_COMMANDS)) {
+      let setupState: SetupState | undefined
       if (shouldTrackCommand) {
-        trackCliCommandFinished({
-          command: resolvedCommand,
-          success: true,
-          durationMs: Date.now() - commandStartedAt,
-          setupState: await buildSetupState(),
-        })
+        const durationMs = Date.now() - commandStartedAt
+        setupState = await buildSetupState()
+        trackCliCommandFinished({ command: resolvedCommand, success: true, durationMs, setupState })
       }
       // The stalled-setup line. Independent of telemetry consent (it is user
       // guidance, not measurement), but LAZY about reading state: control
@@ -404,7 +396,7 @@ async function runCommand(args: string[], format: CliFormat, helpFormat: () => C
           command: resolvedCommand,
           format,
           stderrIsTTY: Boolean(process.stderr.isTTY),
-          getSetupState: buildSetupState,
+          getSetupState: shouldTrackCommand ? () => setupState : buildSetupState,
         })
         if (nudge) process.stderr.write(nudge)
       }

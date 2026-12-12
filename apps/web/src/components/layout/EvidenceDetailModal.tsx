@@ -1,16 +1,20 @@
 import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Search, X } from 'lucide-react'
 import { brandKeyFromText, CitationStates, effectiveDomains, MentionStates, MentionTransitions, normalizeProjectDomain, VisibilityStates, type MentionIdentity, type MentionState } from '@canonry/canonry-contracts'
 
+import { findEvidenceForModal } from '../../lib/project-evidence.js'
+import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
+import { Button } from '../ui/button.js'
+import { Drawer } from './Drawer.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { DIFFERENT_SUBJECT_COPY } from '../../lib/mention-identity-copy.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { SourceLink } from '../shared/SourceLink.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
-import { fetchRunDetail, type GroundingSource } from '../../api.js'
-import type { CitationInsightVm, ProjectCommandCenterVm } from '../../view-models.js'
+import { fetchRunDetail, type ApiSnapshot, type GroundingSource } from '../../api.js'
+import type { CitationInsightVm, DashboardVm, ProjectCommandCenterVm, RunHistoryPoint } from '../../view-models.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
@@ -95,9 +99,9 @@ function describeMentionChange(transition?: string, mentionState?: string): stri
       // Accept both the canonical 'mentioned' / 'not-mentioned' values and
       // the legacy 'visible' / 'not-visible' aliases so consumers can pass
       // either while the API and DTO migration rolls out.
-      if (mentionState === MentionStates.mentioned || mentionState === VisibilityStates.visible) return 'Mentioned in the latest check'
+      if (mentionState === MentionStates.mentioned || mentionState === VisibilityStates.visible) return 'Mentioned in this check'
       if (mentionState === 'pending') return 'Awaiting first check'
-      if (mentionState === MentionStates['not-mentioned'] || mentionState === VisibilityStates['not-visible']) return 'Not mentioned in the latest check'
+      if (mentionState === MentionStates['not-mentioned'] || mentionState === VisibilityStates['not-visible']) return 'Not mentioned in this check'
       return 'Mention not measured'
   }
 }
@@ -122,6 +126,69 @@ function checkChipLabels(runs: readonly { createdAt: string }[]): string[] {
     : days[index]!)
 }
 
+// A single sweep can check the same query in several locations.
+function checkKey(run: RunHistoryPoint) {
+  return JSON.stringify([run.runId, run.location ?? null])
+}
+
+async function fetchAnswer(runId: string, query: string, provider: string, location: string | null) {
+  const { snapshots } = await fetchRunDetail(runId)
+  return snapshots?.find(s => s.query === query && s.provider === provider && (s.location ?? null) === location) ?? null
+}
+
+function historicalDisplay(run: RunHistoryPoint, provider: string, snap: ApiSnapshot | null | undefined, failed: boolean): EvidenceDisplayData {
+  const signal = snap ?? run
+  return {
+    citationState: signal.citationState,
+    answerMentioned: signal.answerMentioned,
+    mentionState: signal.mentionState,
+    visibilityState: signal.visibilityState,
+    visibilityTransition: run.visibilityTransition,
+    provider,
+    model: signal.model ?? null,
+    answerSnippet: snap?.answerText ?? '',
+    citedDomains: snap?.citedDomains ?? [],
+    ...evidenceCompetitorSignals(snap ?? {}),
+    recommendedCompetitors: snap?.recommendedCompetitors ?? [],
+    matchedTerms: snap?.matchedTerms ?? [],
+    mentionIdentity: snap?.mentionIdentity ?? null,
+    groundingSources: snap?.groundingSources ?? [],
+    searchQueries: snap?.searchQueries ?? [],
+    evidenceUrls: snap?.citedUrls ?? [],
+    changeLabel: describeMentionChange(run.mentionTransition ?? run.visibilityTransition, mentionDisplayStatus(signal)),
+    summary: failed ? 'Could not load this check.' : snap ? '' : 'This check saved no answer for this query.',
+  }
+}
+
+/** Subscribe to project history only while the shell is showing an answer. */
+export function EvidenceDrawer({ projectName, dashboard, evidenceId, loading, onClose, onClosed }: {
+  projectName: string | null
+  dashboard: DashboardVm | null
+  evidenceId: string
+  loading: ReactNode
+  onClose: () => void
+  onClosed: () => void
+}) {
+  const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName, { evidence: true })
+  const selected = findEvidenceForModal(commandCenter, dashboard, evidenceId)
+  if (selected) {
+    // A refresh can reuse a row index for a different answer. Keep the open
+    // check across unrelated updates, but never carry it over to a new answer.
+    const { project, evidence } = selected
+    const lastCheck = evidence.runHistory.at(-1)
+    const key = JSON.stringify([project.project.id, evidence.queryId, evidence.query, evidence.provider,
+      evidence.location, evidence.sourceSnapshotId ?? evidence.sourceRunId ?? (lastCheck && checkKey(lastCheck))])
+    return <EvidenceDetailModal key={key} {...selected} onClose={onClose} onClosed={onClosed} />
+  }
+  if (evidenceLoading) return loading
+  return (
+    <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={onClose} onClosed={onClosed}>
+      <p role="alert" className="text-copy-14 text-secondary">{evidenceError || isError ? 'Could not load this answer.' : 'This answer is not in the available query evidence.'}</p>
+      <Button type="button" variant="outline" onClick={() => { void refetch() }}>Retry</Button>
+    </Drawer>
+  )
+}
+
 export function EvidenceDetailModal({
   evidence,
   project,
@@ -135,17 +202,52 @@ export function EvidenceDetailModal({
 }) {
   const [showFullAnswer, setShowFullAnswer] = useState(false)
   const [sidebarTab, setSidebarTab] = useState<'mentions' | 'sources'>('mentions')
-  const [selectedRunIdx, setSelectedRunIdx] = useState(-1) // -1 = latest (current)
-  const [historicalSnapshot, setHistoricalSnapshot] = useState<EvidenceDisplayData | null>(null)
-  const [loadingHistory, setLoadingHistory] = useState(false)
-  // Cache fetched run details so re-clicking a dot is instant
-  const [runCache, setRunCache] = useState<Record<string, EvidenceDisplayData>>({})
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [runCache, setRunCache] = useState<Partial<Record<string, ApiSnapshot | null>>>({})
+  const [failedKey, setFailedKey] = useState<string | null>(null)
 
   const projectDomains = effectiveDomains(project.project)
   const myDomains = new Set(projectDomains.map(normalizeProjectDomain))
   const history = evidence.runHistory
-  const hasHistory = history.length > 1
+  // The timeline can include newer, unfinished sweeps after the displayed answer.
+  const latestRun = evidence.sourceRunId
+    ? history.find(run => run.runId === evidence.sourceRunId && (run.location ?? null) === evidence.location)
+    : history.at(-1)
+  const hasHistory = history.some(run => run !== latestRun)
   const chipLabels = checkChipLabels(history)
+  const selectedRun = selectedKey ? history.find(run => checkKey(run) === selectedKey) : undefined
+  const runId = selectedRun?.runId
+  const location = selectedRun?.location ?? null
+  // Rescoring changes the answer's assessment without moving the check.
+  // A window shift alone can change its transition and needs no new request.
+  const cacheKey = selectedRun ? JSON.stringify([selectedKey, mentionDisplayStatus(selectedRun), selectedRun.citationState]) : null
+  const snapshot = cacheKey ? runCache[cacheKey] : undefined
+  const failed = cacheKey !== null && failedKey === cacheKey
+  const loadingHistory = !!selectedRun && snapshot === undefined && !failed
+
+  function selectCheck(run?: RunHistoryPoint) {
+    setSelectedKey(run && run !== latestRun ? checkKey(run) : null)
+    setFailedKey(null)
+    setShowFullAnswer(false)
+  }
+
+  // A focus refresh can move the check or drop it while its answer is in flight.
+  useEffect(() => {
+    if (!selectedKey) return
+    if (!runId || !cacheKey) {
+      setSelectedKey(null)
+      setShowFullAnswer(false)
+      return
+    }
+    if (!loadingHistory) return
+    let cancelled = false
+    fetchAnswer(runId, evidence.query, evidence.provider, location).then(answer => {
+      if (!cancelled) setRunCache(cache => ({ ...cache, [cacheKey]: answer }))
+    }).catch(() => {
+      if (!cancelled) setFailedKey(cacheKey)
+    })
+    return () => { cancelled = true }
+  }, [selectedKey, cacheKey, runId, location, loadingHistory, evidence.query, evidence.provider])
 
   // Auto-fetch answer text when the initial evidence has none (e.g. latest run
   // was a single-provider run that didn't include this provider).
@@ -154,21 +256,17 @@ export function EvidenceDetailModal({
   useEffect(() => {
     if (autoFetchedRef.current) return
     if (evidence.answerSnippet && (evidence.visibilityState != null || evidence.answerMentioned != null)) return
-    // Find the most recent history entry for this provider that might have data
-    const latestHistoryRun = history.at(-1)
-    if (!latestHistoryRun) return
+    const latestRunId = evidence.sourceRunId ?? latestRun?.runId
+    if (!latestRunId) return
     autoFetchedRef.current = true
-    fetchRunDetail(latestHistoryRun.runId).then(runDetail => {
-      const snap = runDetail.snapshots?.find(
-        s => s.query === evidence.query && s.provider === evidence.provider,
-      )
+    fetchAnswer(latestRunId, evidence.query, evidence.provider, latestRun?.location ?? evidence.location).then(snap => {
       if (snap) {
         setAutoFetchedDisplay({
           citationState: snap.citationState,
           answerMentioned: snap.answerMentioned,
           mentionState: snap.mentionState,
           visibilityState: snap.visibilityState,
-          visibilityTransition: latestHistoryRun.visibilityTransition,
+          visibilityTransition: latestRun?.visibilityTransition,
           provider: snap.provider,
           model: snap.model ?? evidence.model,
           answerSnippet: snap.answerText ?? evidence.answerSnippet,
@@ -185,17 +283,17 @@ export function EvidenceDetailModal({
         })
       }
     }).catch(() => { /* ignore */ })
-  }, [evidence, history])
+  }, [evidence, latestRun])
 
   // Current display data — from historical snapshot when viewing past runs, otherwise from latest evidence
-  const isViewingHistory = selectedRunIdx >= 0 && historicalSnapshot !== null
-  const display: EvidenceDisplayData = isViewingHistory ? historicalSnapshot
-    : autoFetchedDisplay ? autoFetchedDisplay
-    : {
+  const isViewingHistory = !!selectedRun
+  const display: EvidenceDisplayData = selectedRun
+    ? historicalDisplay(selectedRun, evidence.provider, snapshot, failed)
+    : autoFetchedDisplay ?? {
       citationState: evidence.citationState,
       answerMentioned: evidence.answerMentioned,
       visibilityState: evidence.visibilityState,
-      visibilityTransition: history.at(-1)?.visibilityTransition,
+      visibilityTransition: latestRun?.visibilityTransition,
       provider: evidence.provider,
       model: evidence.model,
       answerSnippet: evidence.answerSnippet,
@@ -260,114 +358,6 @@ export function EvidenceDetailModal({
     isPending || isUnmeasured ? 'pending' :
     isNotMentioned && display.visibilityTransition === MentionTransitions.lost ? 'lost' :
     isMentioned ? 'mentioned' : 'not-mentioned'
-
-  // Guard against out-of-order async completions when clicking dots quickly
-  const activeRequestRef = useRef(0)
-
-  // Fetch historical run data when a dot is clicked
-  const selectHistoricalRun = useCallback(async (idx: number) => {
-    const requestId = ++activeRequestRef.current
-
-    if (idx === -1 || idx === history.length - 1) {
-      setSelectedRunIdx(-1)
-      setHistoricalSnapshot(null)
-      setShowFullAnswer(false)
-      return
-    }
-    setSelectedRunIdx(idx)
-    setShowFullAnswer(false)
-
-    const run = history[idx]
-    // Check cache first
-    const cacheKey = `${run.runId}::${evidence.query}::${evidence.provider}`
-    if (runCache[cacheKey]) {
-      setHistoricalSnapshot(runCache[cacheKey])
-      return
-    }
-
-    setLoadingHistory(true)
-    try {
-      const runDetail = await fetchRunDetail(run.runId)
-      // Discard result if a newer request was fired while we were fetching
-      if (requestId !== activeRequestRef.current) return
-
-      // Find the snapshot matching this query + provider
-      const snap = runDetail.snapshots?.find(
-        s => s.query === evidence.query && s.provider === evidence.provider,
-      ) ?? runDetail.snapshots?.find(
-        s => s.query === evidence.query,
-      )
-
-      const data: EvidenceDisplayData = snap ? {
-        citationState: snap.citationState,
-        answerMentioned: snap.answerMentioned,
-        mentionState: snap.mentionState,
-        visibilityState: snap.visibilityState,
-        visibilityTransition: run.visibilityTransition,
-        provider: snap.provider,
-        model: snap.model ?? null,
-        answerSnippet: snap.answerText ?? '',
-        citedDomains: snap.citedDomains,
-        ...evidenceCompetitorSignals(snap),
-        recommendedCompetitors: snap.recommendedCompetitors ?? [],
-        matchedTerms: snap.matchedTerms ?? [],
-        mentionIdentity: snap.mentionIdentity ?? null,
-        groundingSources: snap.groundingSources,
-        searchQueries: snap.searchQueries,
-        evidenceUrls: snap.citedUrls ?? [],
-        changeLabel: describeMentionChange(run.mentionTransition ?? run.visibilityTransition, mentionDisplayStatus(snap)),
-        summary: '',
-      } : {
-        citationState: run.citationState,
-        answerMentioned: run.answerMentioned,
-        mentionState: run.mentionState,
-        visibilityState: run.visibilityState,
-        visibilityTransition: run.visibilityTransition,
-        provider: evidence.provider,
-        model: run.model ?? null,
-        answerSnippet: '',
-        citedDomains: [],
-        citedCompetitorDomains: [],
-        mentionedCompetitorDomains: [],
-        recommendedCompetitors: [],
-        matchedTerms: [],
-        groundingSources: [],
-        searchQueries: [],
-        evidenceUrls: [],
-        changeLabel: describeMentionChange(run.mentionTransition ?? run.visibilityTransition, mentionDisplayStatus(run)),
-        summary: 'This check saved no answer for this query.',
-      }
-
-      setRunCache(prev => ({ ...prev, [cacheKey]: data }))
-      setHistoricalSnapshot(data)
-    } catch {
-      if (requestId !== activeRequestRef.current) return
-      setHistoricalSnapshot({
-        citationState: run.citationState,
-        answerMentioned: run.answerMentioned,
-        mentionState: run.mentionState,
-        visibilityState: run.visibilityState,
-        visibilityTransition: run.visibilityTransition,
-        provider: evidence.provider,
-        model: run.model ?? null,
-        answerSnippet: '',
-        citedDomains: [],
-        citedCompetitorDomains: [],
-        mentionedCompetitorDomains: [],
-        recommendedCompetitors: [],
-        matchedTerms: [],
-        groundingSources: [],
-        searchQueries: [],
-        evidenceUrls: [],
-        changeLabel: describeMentionChange(run.mentionTransition ?? run.visibilityTransition, mentionDisplayStatus(run)),
-        summary: 'Could not load this check.',
-      })
-    } finally {
-      if (requestId === activeRequestRef.current) {
-        setLoadingHistory(false)
-      }
-    }
-  }, [history, evidence.query, evidence.provider, runCache])
 
   // Hero copy
   const showModelInHeadline = isViewingHistory || evidence.historyScope !== 'provider'
@@ -449,20 +439,20 @@ export function EvidenceDetailModal({
               <p className="drawer-section-label mb-1.5">Check history</p>
               <div className="flex items-center gap-1 overflow-x-auto pb-1">
                 {history.map((run, i) => {
-                  const isSelected = (selectedRunIdx === -1 && i === history.length - 1) || selectedRunIdx === i
+                  const isSelected = run === (selectedRun ?? latestRun)
                   const status = mentionDisplayStatus(run)
                   const transition = run.mentionTransition ?? run.visibilityTransition
                   const dotColor = status === MentionStates.mentioned
                     ? 'bg-positive-400' : status === MentionStates['not-mentioned'] && transition === MentionTransitions.lost
                       ? 'bg-negative-400' : 'bg-mono-600'
-                  const label = chipLabels[i]!
+                  const label = !evidence.location && run.location ? `${chipLabels[i]} · ${run.location}` : chipLabels[i]!
                   const modelChanged = Boolean(run.model && i > 0 && history[i - 1]?.model && history[i - 1]!.model !== run.model)
                   return (
                     <button
-                      key={i}
+                      key={checkKey(run)}
                       type="button"
                       className={`evidence-run-dot ${isSelected ? 'evidence-run-dot--selected' : ''}`}
-                      onClick={() => { void selectHistoricalRun(i === history.length - 1 ? -1 : i) }}
+                      onClick={() => selectCheck(run)}
                       aria-label={[
                         `Check ${label}: ${mentionStatusLabel(status)}`,
                         run.model ? `model ${run.model.includes('/') ? formatModelName(run.model) : run.model}` : null,
@@ -479,10 +469,10 @@ export function EvidenceDetailModal({
                   )
                 })}
               </div>
-              {selectedRunIdx >= 0 && selectedRunIdx < history.length && (
+              {selectedRun && (
                 <p className="text-copy-13 text-secondary mt-1">
-                  Viewing the check from {formatSweepInstant(history[selectedRunIdx].createdAt)} · <span className="capitalize">{mentionStatusLabel(mentionDisplayStatus(history[selectedRunIdx]))}</span>
-                  <button type="button" className="text-secondary hover:text-strong ml-2" onClick={() => { void selectHistoricalRun(-1) }}>{'\u2190'} Back to latest</button>
+                  Viewing the check from {formatSweepInstant(selectedRun.createdAt)} · <span className="capitalize">{mentionStatusLabel(mentionDisplayStatus(selectedRun))}</span>
+                  <button type="button" className="text-secondary hover:text-strong ml-2" onClick={() => selectCheck()}>{'\u2190'} Back to latest</button>
                 </p>
               )}
               {!isViewingHistory && (evidence.modelTransitions?.length ?? 0) > 0 && (
@@ -548,7 +538,7 @@ export function EvidenceDetailModal({
                   {/* A past check without its answer says why: not saved, or not
                       loaded. The latest answer's summary is never shown: it
                       only restates the status above. */}
-                  {!display.answerSnippet && !loadingHistory && (
+                  {!display.answerSnippet && (
                     <div className="material-base px-4 py-8 text-center text-secondary text-label-14">
                       {isViewingHistory && display.summary ? display.summary : 'No answer text recorded for this check'}
                     </div>

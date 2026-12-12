@@ -111,6 +111,7 @@ export interface PortfolioOverviewVm {
 
 export interface RunHistoryPoint {
   runId: string
+  location?: string | null
   citationState: string
   createdAt: string
   model?: string | null

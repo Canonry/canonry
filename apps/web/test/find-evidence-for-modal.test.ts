@@ -1,6 +1,6 @@
 import { test, expect } from 'vitest'
 
-import { findEvidenceForModal } from '../src/mock-data.js'
+import { findEvidenceForModal } from '../src/lib/project-evidence.js'
 import type {
   CitationInsightVm,
   DashboardVm,

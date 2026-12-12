@@ -59,7 +59,8 @@ import {
   adaptV2MeasurementOverview,
   areV2OverviewPagesCompatible,
 } from '../components/project/advanced-measurement/v2-overview-adapter.js'
-import { formatTimestamp, siteCitationLabel, splitPercentSign } from '../lib/format-helpers.js'
+import { formatTimestamp, splitPercentSign } from '../lib/format-helpers.js'
+import { siteCitationLabel } from '../lib/project-evidence.js'
 import { METRIC_TONE_TEXT_CLASS } from '../lib/tone-helpers.js'
 import { CITATION_NOT_MEASURED } from '../lib/citation-not-measured-copy.js'
 import type { QueryClassLookup } from '../lib/answer-movement.js'
