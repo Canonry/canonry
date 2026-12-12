@@ -2,32 +2,31 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getSites, addSite, getUrlInfo, submitUrl, submitUrlBatch, getCrawlStats, getCrawlIssues, __resetBingThrottleCooldownForTest } from '../src/bing-client.js'
 import { BING_WMT_API_BASE } from '../src/constants.js'
 
-// The throttle cooldown is module-level state keyed by API key — global on
-// purpose, since the limit it models is on the Bing account rather than on any
-// one call site. That makes it shared across test files in a worker, so a
-// sibling suite that exhausts a retry budget would otherwise leave every test
-// here failing fast on a cooldown it never opened.
+// A throttled account can leave the next file in this worker on cooldown.
+let originalFetch: typeof globalThis.fetch
 beforeEach(() => {
+  originalFetch = globalThis.fetch
+  __resetBingThrottleCooldownForTest()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  globalThis.fetch = originalFetch
   __resetBingThrottleCooldownForTest()
 })
 
 describe('getSites', () => {
-  let originalFetch: typeof globalThis.fetch
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
   it('includes the provider host and dialed address for transport failures', async () => {
     const cause = Object.assign(new Error('connect failed'), {
       code: 'ECONNREFUSED', syscall: 'connect', address: '203.0.113.8', port: 443,
     })
-    globalThis.fetch = async () => { throw Object.assign(new TypeError('fetch failed'), { cause }) }
-    await expect(() => getSites('test-key')).rejects.toThrow(/ECONNREFUSED.*ssl\.bing\.com.*203\.0\.113\.8:443/)
+    vi.useFakeTimers()
+    globalThis.fetch = vi.fn(async () => { throw Object.assign(new TypeError('fetch failed'), { cause }) })
+    await Promise.all([
+      expect(getSites('test-key')).rejects.toThrow(/ECONNREFUSED.*ssl\.bing\.com.*203\.0\.113\.8:443/),
+      vi.runAllTimersAsync(),
+    ])
+    expect(globalThis.fetch).toHaveBeenCalledTimes(5)
   })
 
   it('returns parsed site entries (matches Bing\'s real GetUserSites response shape — IsVerified, not Verified)', async () => {
@@ -77,52 +76,27 @@ describe('getSites', () => {
   })
 
   it('throws BingApiError on 401', async () => {
-    globalThis.fetch = async () => new Response('Unauthorized', { status: 401 })
-
-    await expect(() => getSites('bad-key')).rejects.toThrow(/invalid or unauthorized/)
-    await expect(() => getSites('bad-key')).rejects.toMatchObject({ name: 'BingApiError' })
+    globalThis.fetch = vi.fn(async () => new Response('Unauthorized', { status: 401 }))
+    await expect(getSites('bad-key')).rejects.toMatchObject({
+      name: 'BingApiError', status: 401, message: expect.stringMatching(/invalid or unauthorized/),
+    })
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('throws BingApiError on 429 after exhausting retries', async () => {
-    // 429 is retryable now, so this asserts the error still surfaces once the
-    // budget is spent rather than on the first attempt. Fake timers keep the
-    // backoff sleeps from making the test wait for real.
     vi.useFakeTimers()
-    try {
-      let calls = 0
-      globalThis.fetch = async () => {
-        calls++
-        return new Response('Rate limited', { status: 429 })
-      }
-
-      const settled = getSites('key').then(
-        () => ({ ok: true as const }),
-        (err: unknown) => ({ ok: false as const, err }),
-      )
-      await vi.runAllTimersAsync()
-      const outcome = await settled
-
-      expect(outcome.ok).toBe(false)
-      expect(outcome.ok === false && outcome.err).toMatchObject({ name: 'BingApiError', isThrottle: true })
-      expect(String(outcome.ok === false ? outcome.err : '')).toMatch(/rate limit/)
-      expect(calls).toBe(5)
-    } finally {
-      vi.useRealTimers()
-    }
+    globalThis.fetch = vi.fn(async () => new Response('Rate limited', { status: 429 }))
+    await Promise.all([
+      expect(getSites('key')).rejects.toMatchObject({
+        name: 'BingApiError', status: 429, isThrottle: true, retryCount: 4, message: expect.stringMatching(/rate limit/),
+      }),
+      vi.runAllTimersAsync(),
+    ])
+    expect(globalThis.fetch).toHaveBeenCalledTimes(5)
   })
 })
 
 describe('addSite', () => {
-  let originalFetch: typeof globalThis.fetch
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
   it('sends POST with siteUrl in body', async () => {
     let capturedMethod = ''
     let capturedBody: unknown
@@ -147,16 +121,6 @@ describe('addSite', () => {
 })
 
 describe('getUrlInfo', () => {
-  let originalFetch: typeof globalThis.fetch
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
   it('sends correct request and returns URL info', async () => {
     const mockResult = {
       d: {
@@ -190,16 +154,6 @@ describe('getUrlInfo', () => {
 })
 
 describe('submitUrl', () => {
-  let originalFetch: typeof globalThis.fetch
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
   it('sends POST request with correct body', async () => {
     let capturedBody: unknown
     let capturedMethod = ''
@@ -219,16 +173,6 @@ describe('submitUrl', () => {
 })
 
 describe('submitUrlBatch', () => {
-  let originalFetch: typeof globalThis.fetch
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
   it('batches URLs in groups of 500', async () => {
     let callCount = 0
     const capturedBatches: string[][] = []
@@ -250,16 +194,6 @@ describe('submitUrlBatch', () => {
 })
 
 describe('getCrawlStats', () => {
-  let originalFetch: typeof globalThis.fetch
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
   it('returns crawl stats', async () => {
     const mockStats = {
       d: [
@@ -277,16 +211,6 @@ describe('getCrawlStats', () => {
 })
 
 describe('getCrawlIssues', () => {
-  let originalFetch: typeof globalThis.fetch
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch
-  })
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch
-  })
-
   it('returns crawl issues', async () => {
     const mockIssues = {
       d: [
