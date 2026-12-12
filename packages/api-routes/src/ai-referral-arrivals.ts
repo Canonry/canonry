@@ -1,7 +1,7 @@
 import { and, eq, inArray, lt, sql } from 'drizzle-orm'
-import type { NormalizedTrafficRequest } from '@canonry/canonry-contracts'
-import { aiReferralVisitors, projects, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
-import { AI_REFERRAL_LOOKBACK_MS, findAiReferralFollowOns, type AiReferralArrival } from '@canonry/canonry-integration-traffic'
+import type { NormalizedTrafficRequest, SocialPlatform } from '@canonry/canonry-contracts'
+import { aiReferralVisitors, projects, socialReferralVisitors, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { AI_REFERRAL_LOOKBACK_MS, findAiReferralFollowOns, findSocialReferralFollowOns, type AiReferralArrival, type SocialReferralArrival } from '@canonry/canonry-integration-traffic'
 import { chunks, keyedIdentityHash } from './keyed-visitor-state.js'
 
 type ArrivalDb = Pick<DatabaseClient, 'select' | 'insert' | 'delete'>
@@ -103,16 +103,16 @@ export function planAiReferralArrivals(db: ArrivalDb, input: AiReferralArrivalIn
  * dropped, one entry per instant (a landing seen from outside outranks a
  * stand-in), oldest first, at most `MAX_STORED_AI_REFERRAL_ARRIVALS`.
  */
-export function mergeAiReferralArrivals(
-  stored: readonly AiReferralArrival[],
-  added: readonly AiReferralArrival[],
+export function mergeAiReferralArrivals<T extends AiReferralArrival>(
+  stored: readonly T[],
+  added: readonly T[],
   cutoffMs: number,
-): AiReferralArrival[] {
-  const byInstant = new Map<number, AiReferralArrival>()
+): T[] {
+  const byInstant = new Map<number, T>()
   for (const arrival of [...stored, ...added]) {
     if (!Number.isFinite(arrival.at) || arrival.at < cutoffMs) continue
     const existing = byInstant.get(arrival.at)
-    byInstant.set(arrival.at, { at: arrival.at, standIn: existing ? existing.standIn && arrival.standIn : arrival.standIn })
+    if (!existing || existing.standIn) byInstant.set(arrival.at, arrival)
   }
   return [...byInstant.values()].sort((a, b) => a.at - b.at).slice(-MAX_STORED_AI_REFERRAL_ARRIVALS)
 }
@@ -148,4 +148,105 @@ export function saveAiReferralArrivals(db: ArrivalDb, input: {
   db.delete(aiReferralVisitors)
     .where(and(eq(aiReferralVisitors.sourceId, input.sourceId), lt(aiReferralVisitors.lastArrivalAt, new Date(cutoffMs).toISOString())))
     .run()
+}
+
+const SOCIAL_KEY_NAMESPACE = 'social-referral-visitor-v1'
+
+function loadSocialArrivals(db: ArrivalDb, scope: { projectId: string, sourceId: string }, visitors: readonly string[]): Map<string, SocialReferralArrival[]> {
+  const known = new Map<string, SocialReferralArrival[]>()
+  for (const part of chunks(visitors)) {
+    const rows = db.select({ visitorKey: socialReferralVisitors.visitorKey, arrivals: socialReferralVisitors.arrivals })
+      .from(socialReferralVisitors)
+      .where(and(
+        eq(socialReferralVisitors.projectId, scope.projectId),
+        eq(socialReferralVisitors.sourceId, scope.sourceId),
+        inArray(socialReferralVisitors.visitorKey, part),
+      ))
+      .all()
+    for (const row of rows) {
+      known.set(row.visitorKey, row.arrivals
+        .map(arrival => ({ ...arrival, at: Date.parse(arrival.at) }))
+        .filter(arrival => Number.isFinite(arrival.at)))
+    }
+  }
+  return known
+}
+
+/**
+ * Social-referral requests in this batch that are steps of an arrival already
+ * counted for the same visitor and click ID (or platform), in this batch or an earlier
+ * stored batch.
+ */
+export function planSocialReferralArrivals(db: ArrivalDb, input: AiReferralArrivalInput): {
+  platforms: ReadonlyMap<string, SocialPlatform>
+  arrivals: ReadonlyMap<string, readonly SocialReferralArrival[]>
+} {
+  const { secret } = input
+  const project = db.select({ canonicalDomain: projects.canonicalDomain, ownedDomains: projects.ownedDomains })
+    .from(projects).where(eq(projects.id, input.projectId)).get()
+  const visitorKey = (event: NormalizedTrafficRequest, identity: string): string | null => {
+    const remoteIp = event.remoteIp?.trim() ?? ''
+    const userAgent = event.userAgent?.trim() ?? ''
+    if (!remoteIp && !userAgent) return null
+    const parts = [input.projectId, input.sourceId, remoteIp, userAgent, identity]
+    return secret ? keyedIdentityHash(secret, SOCIAL_KEY_NAMESPACE, parts) : JSON.stringify([SOCIAL_KEY_NAMESPACE, ...parts])
+  }
+  const followOns = findSocialReferralFollowOns(input.events, {
+    actorKey: visitorKey,
+    siteDomains: project ? [project.canonicalDomain, ...project.ownedDomains] : [],
+    known: secret ? visitors => loadSocialArrivals(db, input, visitors) : undefined,
+  })
+  return { platforms: followOns.platforms, arrivals: secret ? followOns.arrivals : new Map() }
+}
+
+/** Add the batch's social-referral arrivals to each visitor's stored list and prune expired rows. */
+export function saveSocialReferralArrivals(db: ArrivalDb, input: {
+  projectId: string
+  sourceId: string
+  arrivals: ReadonlyMap<string, readonly SocialReferralArrival[]>
+  now: string
+}): void {
+  const cutoffMs = Date.parse(input.now) - RETENTION_MS
+  const stored = loadSocialArrivals(db, input, [...input.arrivals.keys()])
+  for (const [visitorKey, added] of input.arrivals) {
+    const merged = mergeAiReferralArrivals(stored.get(visitorKey) ?? [], added, cutoffMs)
+    const latest = merged.at(-1)
+    if (!latest) continue
+    const arrivals = merged.map(arrival => ({ ...arrival, at: new Date(arrival.at).toISOString() }))
+    const lastArrivalAt = new Date(latest.at).toISOString()
+    db.insert(socialReferralVisitors)
+      .values({ projectId: input.projectId, sourceId: input.sourceId, visitorKey, arrivals, lastArrivalAt, updatedAt: input.now })
+      .onConflictDoUpdate({
+        target: [socialReferralVisitors.projectId, socialReferralVisitors.sourceId, socialReferralVisitors.visitorKey],
+        set: { arrivals, lastArrivalAt, updatedAt: input.now },
+      })
+      .run()
+  }
+  db.delete(socialReferralVisitors)
+    .where(and(eq(socialReferralVisitors.sourceId, input.sourceId), lt(socialReferralVisitors.lastArrivalAt, new Date(cutoffMs).toISOString())))
+    .run()
+}
+
+/** Rewind only the hours whose counts are being replaced. A visitor may span
+ * both edges or disappear entirely from the fresh pull. Clear before planning
+ * so a replay cannot mistake its own cached landing for an earlier arrival. */
+export function clearReferralArrivals(
+  tx: Pick<DatabaseClient, 'run'>, sourceId: string, start: string, end: string, now: string,
+): void {
+  for (const table of [aiReferralVisitors, socialReferralVisitors]) {
+    tx.run(sql`
+      DELETE FROM ${table} WHERE source_id = ${sourceId}
+        AND last_arrival_at BETWEEN ${start} AND ${end}
+        AND json_extract(arrivals, '$[0].at') >= ${start}
+    `)
+    tx.run(sql`
+      UPDATE ${table} SET (arrivals, last_arrival_at) = (
+        SELECT json_group_array(json(value)), max(json_extract(value, '$.at'))
+        FROM json_each(arrivals)
+        WHERE json_extract(value, '$.at') NOT BETWEEN ${start} AND ${end}
+      ), updated_at = ${now}
+      WHERE source_id = ${sourceId} AND last_arrival_at >= ${start}
+        AND json_extract(arrivals, '$[0].at') <= ${end}
+    `)
+  }
 }

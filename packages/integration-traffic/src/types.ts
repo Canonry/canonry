@@ -4,11 +4,13 @@ import type {
   AiReferralTrafficClass,
   BrowserAgentRequestKind,
   NormalizedTrafficRequest,
+  SocialPlatform,
   TrafficVerificationManifest,
 } from '@canonry/canonry-contracts'
 
 export type CrawlerVerificationStatus = 'verified' | 'claimed_unverified' | 'unknown_ai_like'
 export type AiReferralEvidenceType = 'referer' | 'utm' | 'referer-utm'
+export type SocialReferralEvidenceType = 'referer' | 'utm' | 'click-id' | 'referer-utm'
 
 export interface AiCrawlerRule {
   id: string
@@ -90,6 +92,17 @@ export interface ClassifiedAiReferral {
   trafficClass: AiReferralTrafficClass
 }
 
+export interface ClassifiedSocialReferral {
+  platform: SocialPlatform
+  sourceDomain: string
+  evidenceType: SocialReferralEvidenceType
+  /**
+   * Paid vs organic, decided from UTM tags and ad click IDs (`li_fat_id`, `ttclid`, etc.).
+   * Network click IDs (`fbclid`, `twclid`) identify the platform without marking paid.
+   */
+  trafficClass: AiReferralTrafficClass
+}
+
 export interface CrawlerEventHourlyBucket {
   tsHour: string
   botId: string
@@ -141,6 +154,20 @@ export interface AiReferralEventHourlyBucket {
    * MEASURE rather than joining the key: `paidHits + organicHits === hits` for
    * every bucket this rollup emits.
    */
+  paidHits: number
+  organicHits: number
+}
+
+export interface SocialReferralEventHourlyBucket {
+  tsHour: string
+  platform: SocialPlatform
+  sourceDomain: string
+  evidenceType: SocialReferralEvidenceType
+  landingPathNormalized: string
+  status: number | null
+  rawHits: number
+  /** Deduplicated arrivals, split by paid and organic below. */
+  hits: number
   paidHits: number
   organicHits: number
 }
@@ -206,12 +233,17 @@ export interface TrafficProbeReport {
     /** Sessions with no paid-attribution evidence. */
     aiReferralOrganicSessions: number
     aiReferralHits: number
+    socialReferralSessions: number
+    socialReferralPaidSessions: number
+    socialReferralOrganicSessions: number
+    socialReferralHits: number
     unknownHits: number
   }
   crawlerEventsHourly: CrawlerEventHourlyBucket[]
   aiUserFetchEventsHourly: AiUserFetchEventHourlyBucket[]
   aiUserFetchLikelyFakeHourly: AiUserFetchLikelyFakeHourlyBucket[]
   aiReferralEventsHourly: AiReferralEventHourlyBucket[]
+  socialReferralEventsHourly: SocialReferralEventHourlyBucket[]
   /** Named bots and agents no rule recognizes, capped at the busiest 200 names per report. */
   unrecognizedAgentEventsHourly: UnrecognizedAgentEventHourlyBucket[]
   topBots: Array<{ botId: string; operator: string; hits: number }>
@@ -239,4 +271,10 @@ export interface BuildTrafficProbeReportOptions {
    * arrivals. Found within the batch when omitted.
    */
   aiReferralFollowOnEventIds?: ReadonlySet<string>
+  /**
+   * Social-referral requests that are later steps of a visitor who already
+   * arrived (`findSocialReferralFollowOns`), counted as hits but never as
+   * arrivals. Found within the batch when omitted.
+   */
+  socialReferralFollowOns?: ReadonlyMap<string, SocialPlatform>
 }

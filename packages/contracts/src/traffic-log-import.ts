@@ -236,6 +236,9 @@ export function addTrafficImportResponse(summary: TrafficImportSummary, response
       .map(reason => ({ reason, lines: counts.get(reason)! })),
     issues: [...summary.issues, ...response.issues].slice(0, TRAFFIC_LOG_IMPORT_ISSUE_SAMPLE_LIMIT),
   }
+  if (response.socialReferralHits !== undefined) {
+    next.socialReferralHits = (summary.socialReferralHits ?? 0) + response.socialReferralHits
+  }
   for (const field of SUMMED_FIELDS) next[field] = summary[field] + response[field]
   return next
 }

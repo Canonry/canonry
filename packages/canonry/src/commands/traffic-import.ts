@@ -202,7 +202,7 @@ function printTrafficImportSummary(project: string, summary: TrafficImportSummar
   if (summary.selfTrafficExcluded > 0) {
     console.log(`  Self-traffic excl: ${summary.selfTrafficExcluded}  (Canonry's own tooling, not stored)`)
   }
-  console.log(`  No AI evidence:   ${summary.linesWithoutAiEvidence}  (browsers and other agents; not counted as hits)`)
+  console.log(`  No AI or social evidence: ${summary.linesWithoutAiEvidence}  (browsers and other agents; not counted as hits)`)
   console.log(`  Imported:         ${summary.linesImported}`)
   console.log(`  Already imported: ${summary.linesDuplicate}  (skipped, never counted twice)`)
   if (summary.linesCoveredByOtherSource > 0) {
@@ -215,6 +215,7 @@ function printTrafficImportSummary(project: string, summary: TrafficImportSummar
     console.log(`  Browser agent non-page: ${summary.aiUserFetchBrowserNonPageHits}  (files, data calls and form posts; only page loads count as AI user fetches)`)
   }
   console.log(`  AI referral hits: ${summary.aiReferralHits}`)
+  if (summary.socialReferralHits !== undefined) console.log(`  Social requests:  ${summary.socialReferralHits}`)
   console.log(`  Unrecognized agents: ${summary.unrecognizedAgentHits}`)
   if (summary.firstRequestAt && summary.lastRequestAt) {
     console.log(`  Requests:         ${summary.firstRequestAt}  →  ${summary.lastRequestAt}`)

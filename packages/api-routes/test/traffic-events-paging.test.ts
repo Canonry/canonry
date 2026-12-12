@@ -140,7 +140,7 @@ describe('traffic events paging, filters and groups', () => {
 
     // /faq is the page and the pages under it; /faq-old is another page.
     const faq = (await read(`${window}&path=/faq`)).json()
-    expect(faq.filters).toEqual({ kinds: ['crawler', 'ai-user-fetch', 'ai-referral'], sourceId: null, path: '/faq', agent: null })
+    expect(faq.filters).toEqual({ kinds: ['crawler', 'ai-user-fetch', 'ai-referral', 'social-referral'], sourceId: null, path: '/faq', agent: null })
     expect(faq.totals.crawlerHits).toBe(10)
     expect(faq.totals.aiUserFetchHits).toBe(4)
     expect(faq.totals.aiReferralHits).toBe(6)

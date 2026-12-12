@@ -1,17 +1,26 @@
-import type { AiReferralTrafficClass, NormalizedTrafficRequest } from '@canonry/canonry-contracts'
+import type { AiReferralTrafficClass, NormalizedTrafficRequest, SocialPlatform } from '@canonry/canonry-contracts'
 import {
   AiReferralTrafficClasses,
   classifyAiReferralTrafficClass,
+  hasAdClickIdParameter,
+  hostMatchesAnyDomain,
   hostMatchesDomain,
   hostOf,
+  SOCIAL_AD_CLICK_ID_PLATFORMS,
+  SOCIAL_NETWORK_CLICK_ID_PLATFORMS,
+  SOCIAL_PLATFORM_DEFINITIONS,
+  socialPlatformForReferralSource,
 } from '@canonry/canonry-contracts'
 import { assessAgentTrust } from './agent-trust.js'
 import { hasVerificationDataFor, verifyIpForRuleDecision } from './ip-verify.js'
+import { isLikelyBrowser } from './journey.js'
 import { DEFAULT_AI_CRAWLER_RULES, DEFAULT_AI_REFERRER_RULES, SELF_TRAFFIC_USER_AGENT_PATTERNS } from './rules.js'
+import { BROWSER_SHAPED_AGENT_MARKERS } from './unlisted-agents.js'
 import type {
   ClassifiedAiReferral,
   ClassifiedAiUserFetch,
   ClassifiedCrawler,
+  ClassifiedSocialReferral,
 } from './types.js'
 
 // Rules with this `purpose` represent per-user, on-demand fetches from an AI
@@ -239,6 +248,216 @@ export function classifyAiReferral(event: NormalizedTrafficRequest): ClassifiedA
         operator: rule.operator,
         product: rule.product,
         sourceDomain: refererUtmSource,
+        evidenceType: 'referer-utm',
+        trafficClass,
+      }
+    }
+  }
+
+  return null
+}
+
+const SIGN_IN_SOCIAL_EXCLUDE_HOSTS = new Set(['accounts.youtube.com'])
+
+function socialPlatformFromClickIds(params: URLSearchParams | null): { platform: SocialPlatform; param: string; value: string } | null {
+  if (!params) return null
+  // Paid ad click IDs take deterministic precedence over network click IDs,
+  // regardless of query-parameter order. Maps prevent Object.prototype lookups.
+  let networkMatch: { platform: SocialPlatform; param: string; value: string } | null = null
+  for (const [key, value] of params.entries()) {
+    if (!value.trim()) continue
+    const lower = key.toLowerCase()
+    const paidPlatform = SOCIAL_AD_CLICK_ID_PLATFORMS.get(lower)
+    if (paidPlatform) return { platform: paidPlatform, param: lower, value }
+    if (networkMatch === null) {
+      const networkPlatform = SOCIAL_NETWORK_CLICK_ID_PLATFORMS.get(lower)
+      if (networkPlatform) networkMatch = { platform: networkPlatform, param: lower, value }
+    }
+  }
+  return networkMatch
+}
+
+/** Transient visit identity only. Persist a keyed hash, never the click ID. */
+export function socialVisitIdentity(event: NormalizedTrafficRequest, platform: SocialPlatform): string {
+  const click = socialPlatformFromClickIds(paramsFromQuery(event.queryString))
+    ?? (isSameSiteReferer(event.referer, event.host, event.requestUrl)
+      ? socialPlatformFromClickIds(paramsFromUrl(event.referer)) : null)
+  // Instagram and Facebook both append fbclid. A script seeing only its
+  // own page URL must find the landing even when its platform fallback differs.
+  return click ? JSON.stringify([click.param, click.value]) : platform
+}
+
+function allQueryValuesCaseInsensitive(params: URLSearchParams | null, targetKey: string): string[] {
+  if (!params) return []
+  const values: string[] = []
+  for (const [key, value] of params.entries()) {
+    if (key.toLowerCase() === targetKey && value.trim()) values.push(value)
+  }
+  return values
+}
+
+function isSameSiteReferer(referer: string | null, eventHost: string | null, requestUrl: string | null): boolean {
+  const refererHost = hostFromUrl(referer)
+  const targetHost = hostFromUrl(eventHost ? `https://${eventHost}` : requestUrl)
+  return Boolean(refererHost && targetHost && refererHost === targetHost)
+}
+
+function isHumanSocialBrowser(userAgent: string | null): boolean {
+  const ua = userAgent?.trim()
+  if (!ua) return true
+  if (!isLikelyBrowser(ua)) return false
+  const lower = ua.toLowerCase()
+  for (const marker of BROWSER_SHAPED_AGENT_MARKERS) {
+    if (marker === 'compatible;') {
+      if (lower.includes(marker) && !lower.includes('msie')) return false
+      continue
+    }
+    if (lower.includes(marker)) return false
+  }
+  return true
+}
+
+/**
+ * Paid vs organic for a server-side social referral.
+ *
+ * Paid when ANY query string (request or same-site referer) carries either paid
+ * UTM attribution (`utm_medium=cpc`, `paidsocial`, `paid-social`, etc.,
+ * matched case-insensitively across repeated parameters) or an ad-only click ID
+ * (`li_fat_id`, `ttclid`, `gclid`, ...). Network click IDs (`fbclid`, `twclid`)
+ * are NOT paid evidence because Meta and X append them to unpaid shares too.
+ */
+export function classifySocialReferralTrafficClassFromEvent(
+  event: NormalizedTrafficRequest,
+): AiReferralTrafficClass {
+  const paramSets: Array<URLSearchParams | null> = [paramsFromQuery(event.queryString)]
+  if (isSameSiteReferer(event.referer, event.host, event.requestUrl)) {
+    paramSets.push(paramsFromUrl(event.referer))
+  }
+  for (const params of paramSets) {
+    if (!params) continue
+    if (hasAdClickIdParameter(params)) return AiReferralTrafficClasses.paid
+    for (const source of allQueryValuesCaseInsensitive(params, 'utm_source')) {
+      if (classifyAiReferralTrafficClass({ source, channelGroup: null }) === AiReferralTrafficClasses.paid) {
+        return AiReferralTrafficClasses.paid
+      }
+    }
+    for (const medium of allQueryValuesCaseInsensitive(params, 'utm_medium')) {
+      if (classifyAiReferralTrafficClass({ medium, channelGroup: null }) === AiReferralTrafficClasses.paid) {
+        return AiReferralTrafficClasses.paid
+      }
+    }
+    if (classifyAiReferralTrafficClass({ landingPage: `/?${params.toString()}`, channelGroup: null }) === AiReferralTrafficClasses.paid) {
+      return AiReferralTrafficClasses.paid
+    }
+  }
+  return AiReferralTrafficClasses.organic
+}
+
+/**
+ * Classify a human social-platform arrival from Referer, UTM source, or click ID.
+ *
+ * Strictly disjoint from self-traffic, crawlers, AI user fetches, and AI referrals.
+ * Excludes HEAD/OPTIONS probes, link-preview fetchers (`facebookexternalhit`,
+ * `LinkedInBot`, `Twitterbot`, `Slackbot`, `facebookcatalog`, `Pinterest/0.1`,
+ * `CFNetwork`, `Embedly`, etc.), and non-browser HTTP libraries.
+ */
+export function classifySocialReferral(event: NormalizedTrafficRequest): ClassifiedSocialReferral | null {
+  const method = event.method?.trim().toUpperCase()
+  if (method === 'HEAD' || method === 'OPTIONS') return null
+  if (!isHumanSocialBrowser(event.userAgent)) return null
+  if (isSelfTraffic(event) || classifyCrawler(event) || classifyAiUserFetch(event) || classifyAiReferral(event)) {
+    return null
+  }
+
+  const trafficClass = classifySocialReferralTrafficClassFromEvent(event)
+
+  // Tier 1: External HTTP(S) referer host matched strictly against social domains
+  // or mobile app scheme (`android-app://com.linkedin.android`, app ID only).
+  const rawReferer = event.referer?.trim()
+  if (rawReferer) {
+    const refererLower = rawReferer.toLowerCase()
+    const appSchemeMatch = /^(android-app|ios-app):\/\/([^/?#]+)/.exec(refererLower)
+    if (appSchemeMatch) {
+      const appOrigin = `${appSchemeMatch[1]}://${appSchemeMatch[2]}`
+      const platform = socialPlatformForReferralSource(appOrigin, { minLabelLength: 2 })
+      if (platform) {
+        return {
+          platform,
+          sourceDomain: appOrigin,
+          evidenceType: 'referer',
+          trafficClass,
+        }
+      }
+    } else if (/^https?:\/\//i.test(rawReferer)) {
+      const refererHost = hostFromUrl(rawReferer)
+      if (refererHost && !SIGN_IN_SOCIAL_EXCLUDE_HOSTS.has(refererHost)) {
+        const def = SOCIAL_PLATFORM_DEFINITIONS.find((d) => hostMatchesAnyDomain(refererHost, d.domains))
+        if (def) {
+          return {
+            platform: def.platform,
+            sourceDomain: refererHost,
+            evidenceType: 'referer',
+            trafficClass,
+          }
+        }
+      }
+    }
+  }
+
+  // Tier 2: Request `utm_source` (case-insensitive across repeated values;
+  // accept exact bare `x`, require 2+ chars for compound tokens).
+  const requestParams = paramsFromQuery(event.queryString)
+  for (const rawUtm of allQueryValuesCaseInsensitive(requestParams, 'utm_source')) {
+    const utmSource = normalizeHost(rawUtm)
+    const platform = socialPlatformForReferralSource(utmSource, {
+      minLabelLength: utmSource === 'x' ? 1 : 2,
+    })
+    if (platform) {
+      return {
+        platform,
+        sourceDomain: utmSource,
+        evidenceType: 'utm',
+        trafficClass,
+      }
+    }
+  }
+
+  // Tier 3: Request social click IDs (`li_fat_id`, `ttclid`, `fbclid`, `twclid`)
+  // when mobile/in-app browsers strip the Referer header.
+  const requestClickId = socialPlatformFromClickIds(requestParams)
+  if (requestClickId) {
+    return {
+      platform: requestClickId.platform,
+      sourceDomain: requestClickId.param,
+      evidenceType: 'click-id',
+      trafficClass,
+    }
+  }
+
+  // Tier 4: Edge-cached subresource carrying the landing URL's social UTM or
+  // click ID in its SAME-SITE Referer query string (never cross-origin links).
+  if (isSameSiteReferer(event.referer, event.host, event.requestUrl)) {
+    const refererParams = paramsFromUrl(event.referer)
+    for (const rawUtm of allQueryValuesCaseInsensitive(refererParams, 'utm_source')) {
+      const refererUtmSource = normalizeHost(rawUtm)
+      const platform = socialPlatformForReferralSource(refererUtmSource, {
+        minLabelLength: refererUtmSource === 'x' ? 1 : 2,
+      })
+      if (platform) {
+        return {
+          platform,
+          sourceDomain: refererUtmSource,
+          evidenceType: 'referer-utm',
+          trafficClass,
+        }
+      }
+    }
+
+    const refererClickId = socialPlatformFromClickIds(refererParams)
+    if (refererClickId) {
+      return {
+        platform: refererClickId.platform,
+        sourceDomain: refererClickId.param,
         evidenceType: 'referer-utm',
         trafficClass,
       }
