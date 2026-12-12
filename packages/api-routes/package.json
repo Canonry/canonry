@@ -39,6 +39,7 @@
     "@canonry/canonry-integration-indexnow": "workspace:*",
     "@canonry/canonry-integration-traffic": "workspace:*",
     "@canonry/canonry-integration-vercel": "workspace:*",
+    "@canonry/canonry-integration-web-analytics": "workspace:*",
     "@canonry/canonry-integration-webflow": "workspace:*",
     "@canonry/canonry-integration-wordpress": "workspace:*",
     "@canonry/canonry-integration-wordpress-traffic": "workspace:*",

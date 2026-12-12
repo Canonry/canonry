@@ -31,6 +31,7 @@ import { seoContextSchema, seoStatusSchema, seoProfileSchema, seoProfileListSche
 import { sentimentSummarySchema, sentimentSettingsSchema, sentimentSettingsUpdateSchema, sentimentEvidencePageSchema, sentimentComparisonSchema, sentimentBackfillPreviewSchema, sentimentBackfillRequestSchema, sentimentJobsSchema, sentimentJobSchema } from '@canonry/canonry-contracts'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import { indexNowKeyRemoveResponseDtoSchema, indexNowKeySetRequestSchema, indexNowStatusDtoSchema, indexNowSubmissionsResponseDtoSchema, indexNowSubmitRequestSchema, indexNowSubmitResponseDtoSchema } from '@canonry/canonry-contracts'
+import { webAnalyticsAiReferralsResponseSchema, webAnalyticsConnectResponseSchema, webAnalyticsDisconnectResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { queryTopicAssignmentsRequestSchema, queryTopicAssignmentsResultDtoSchema, queryTopicCreateRequestSchema, queryTopicDeleteResultDtoSchema, queryTopicDtoSchema, queryTopicListDtoSchema, queryTopicUpdateRequestSchema } from '@canonry/canonry-contracts'
 import { queryTrackingWorkspaceResponseSchema, queryTrackingPreviewRequestSchema, queryTrackingPreviewResponseSchema, queryTrackingCommitRequestSchema, queryTrackingCommitResponseSchema } from '@canonry/canonry-contracts'
 import {
@@ -856,6 +857,12 @@ const SCHEMA_TABLE = {
   LoginRequest: loginRequestSchema,
   VisibilityCompareDto: visibilityCompareDtoSchema,
   VisibilityStatsDto: visibilityStatsDtoSchema,
+  WebAnalyticsAiReferralsResponse: webAnalyticsAiReferralsResponseSchema,
+  WebAnalyticsConnectResponse: webAnalyticsConnectResponseSchema,
+  WebAnalyticsDisconnectResponse: webAnalyticsDisconnectResponseSchema,
+  WebAnalyticsProvidersResponse: webAnalyticsProvidersResponseSchema,
+  WebAnalyticsStatusResponse: webAnalyticsStatusResponseSchema,
+  WebAnalyticsSyncResponse: webAnalyticsSyncResponseSchema,
   WordpressAuditDto: wordpressAuditDtoSchema,
   WordpressBulkMetaResultDto: wordpressBulkMetaResultDtoSchema,
   WordpressCreatePostRequest: wordpressCreatePostRequestSchema,

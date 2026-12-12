@@ -776,7 +776,9 @@ export const OPERATIONS_GUIDE = {
         "ga4",
         "bing",
         "ads",
-        "gtm"
+        "gtm",
+        "amplitude",
+        "web-analytics"
       ],
       "next": [
         "canonry_status",
@@ -784,6 +786,7 @@ export const OPERATIONS_GUIDE = {
         "canonry_project_get",
         "canonry_webflow_seo_context",
         "canonry_ga_status",
+        "canonry_web_analytics_status",
         "canonry_google_ads_status"
       ],
       "actions": [

@@ -279,6 +279,166 @@ describe('createServer config persistence', () => {
     }
   })
 
+  it('rejects another Amplitude account after a YAML edit and restart until a verified reconnect', async () => {
+    const file = path.join(root, 'analytics', 'config.yaml')
+    const headers = await startDashboard({ loadFrom: file })
+    const project = '/api/v1/projects/site'
+    const url = project + '/web-analytics'
+    const created = await app!.inject({ method: 'PUT', url: project, headers, payload: {
+      displayName: 'Site', canonicalDomain: 'site.example', country: 'US', language: 'en',
+    } })
+    expect(created.statusCode).toBe(201)
+    const fetch = vi.fn(async (input: string) => {
+      const request = new URL(input)
+      if (request.pathname.endsWith('/events/list')) return Response.json({ data: [{ value: '[Amplitude] Page Viewed' }] })
+      const date = (key: string) => Date.parse(request.searchParams.get(key)!.replace(/^(....)(..)(..)$/, '$1-$2-$3'))
+      const xValues = []
+      for (let day = date('start'); day <= date('end'); day += 86_400_000) xValues.push(new Date(day).toISOString().slice(0, 10))
+      const grouped = request.searchParams.get('e')!.includes('group_by')
+      return Response.json({ data: { xValues, seriesLabels: grouped ? [] : [0], series: grouped ? [] : [xValues.map(() => 123)] } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const connect = (apiKey: string) => app!.inject({ method: 'POST', url: url + '/connect', headers,
+      payload: { provider: 'amplitude', credentials: { apiKey, secretKey: 'synthetic-secret' } },
+    })
+    const sync = (days = 1) => app!.inject({ method: 'POST', url: url + '/sync', headers, payload: { days } })
+    const restart = async (yaml: string) => {
+      await app!.close()
+      fs.writeFileSync(file, yaml)
+      app = await createServer({ config: loadConfig(file), db: db!, logger: false })
+    }
+    const disconnected = fs.readFileSync(file, 'utf8')
+    const report = () => app!.inject({ method: 'GET', url: url + '/ai-referrals?window=all', headers })
+    const status = () => app!.inject({ method: 'GET', url: url + '/status', headers })
+    expect((await connect('account-a')).statusCode).toBe(200)
+    expect((await sync()).statusCode).toBe(200)
+    expect((await report()).json()).toMatchObject({ totals: { siteTotal: 123 }, lastSyncedAt: expect.any(String) })
+    const accountA = fs.readFileSync(file, 'utf8')
+    await restart(accountA.replace('account-a', 'account-b'))
+    fetch.mockClear()
+    const refused = { error: { code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } } }
+    expect((await report()).json()).toMatchObject(refused)
+    expect((await status()).json()).toMatchObject(refused)
+    expect((await sync()).json()).toMatchObject(refused)
+    expect(fetch).not.toHaveBeenCalled()
+    expect((await connect('account-b')).json()).toMatchObject({ clearedStoredData: true, connection: { lastSync: null } })
+    expect((await report()).json()).toMatchObject({ measuredDays: 0, lastSyncedAt: null })
+    expect((await sync(3)).statusCode).toBe(200)
+    expect((await status()).json()).toMatchObject({ connections: [{ lastSync: { status: 'completed' } }] })
+    await restart(disconnected)
+    expect.soft((await report()).json()).toMatchObject(refused)
+
+    // A complete backup has a valid binding, but it cannot claim B's days.
+    await restart(accountA)
+    expect((await report()).json()).toMatchObject({ measuredDays: 0 })
+    expect((await sync()).statusCode).toBe(200)
+    expect((await report()).json()).toMatchObject({ measuredDays: 1, totals: { siteTotal: 123 } })
+    await restart(disconnected)
+    expect((await report()).json()).toMatchObject(refused)
+  })
+
+  it('edits only the current web analytics connection and preserves on-disk siblings', async () => {
+    const file = path.join(root, 'analytics', 'config.yaml')
+    const { authorization } = await startDashboard({ loadFrom: file })
+    const headers = { authorization }
+    const url = '/api/v1/projects/site'
+    const created = await app!.inject({ method: 'PUT', url, headers, payload: {
+      displayName: 'Site', canonicalDomain: 'site.example', country: 'US', language: 'en',
+    } })
+    expect(created.statusCode).toBe(201)
+    const other = await app!.inject({ method: 'PUT', url: '/api/v1/projects/other', headers, payload: {
+      displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en',
+    } })
+    expect(other.statusCode).toBe(201)
+    const original = parse(fs.readFileSync(file, 'utf8')) as CanonryConfig
+    const first = {
+      revision: crypto.randomUUID(),
+      projectId: created.json<{ id: string }>().id, projectName: 'site', provider: 'amplitude', targetKey: 'harbor',
+      credentials: { apiKey: 'synthetic-key', secretKey: 'synthetic-secret' }, settings: { region: 'us' },
+      connectedAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+    }
+    const sibling = { ...first, revision: crypto.randomUUID(), targetKey: 'bay', credentials: { ...first.credentials, apiKey: 'other-key' } }
+    const otherAccount = { ...sibling, revision: crypto.randomUUID(), projectId: other.json<{ id: string }>().id, projectName: 'other' }
+    const saved = (connections: typeof first[]) => stringify({ ...original, webAnalytics: { connections } })
+    fs.writeFileSync(file, saved([first, otherAccount]))
+    await app!.close()
+    app = await createServer({ config: loadConfig(file), db: db!, logger: false })
+    const disconnect = () => app!.inject({ method: 'DELETE', url: url + '/web-analytics/connections/amplitude?targetKey=harbor', headers })
+    const snapshot = { ...original, webAnalytics: { connections: [first] } }
+    const saveSnapshot = () => saveConfigPatch(snapshot, { configPath: file })
+    for (const [content, reason] of [
+      ['webAnalytics: [', 'web-analytics-config-invalid'],
+      [saved([{ ...first, credentials: sibling.credentials }]), 'web-analytics-connection-changed'],
+    ] as const) {
+      fs.writeFileSync(file, content)
+      expect.soft((await disconnect()).json()).toMatchObject({ error: { code: 'CONFLICT', details: { reason } } })
+      if (reason === 'web-analytics-config-invalid') {
+        const invalid = expect.objectContaining({ code: 'CONFLICT', details: expect.objectContaining({ reason }) })
+        expect(saveSnapshot).toThrow(invalid)
+        expect(() => saveConfig(snapshot, file)).toThrow(invalid)
+      }
+      expect.soft(fs.readFileSync(file, 'utf8')).toBe(content)
+    }
+    // A manual key edit retained the old revision. Saving another project
+    // must not authorize the replacement to inherit that revision's runs.
+    const changed = { ...first, credentials: { ...first.credentials, apiKey: 'manual-replacement' } }
+    fs.writeFileSync(file, saved([changed, sibling, otherAccount]))
+    const status = () => app!.inject({ method: 'GET', url: url + '/web-analytics/status', headers })
+    const refused = { error: { code: 'CONFLICT', details: { reason: 'web-analytics-connection-changed' } } }
+    expect.soft((await status()).json()).toMatchObject(refused)
+    const removeOther = await app!.inject({
+      method: 'DELETE', url: '/api/v1/projects/other/web-analytics/connections/amplitude?targetKey=bay', headers,
+    })
+    expect(removeOther.json()).toMatchObject({ disconnected: true })
+    expect.soft((await status()).json()).toMatchObject(refused)
+    expect.soft((await disconnect()).json()).toMatchObject(refused)
+    expect(loadConfig(file).webAnalytics?.connections).toEqual([changed, sibling])
+    // A stale Property cannot make a healthy sibling lose its own report.
+    const report = (target: string) => app!.inject({
+      method: 'GET', url: url + '/web-analytics/ai-referrals?provider=amplitude&targetKey=' + target, headers,
+    })
+    expect((await report('harbor')).json()).toMatchObject(refused)
+    expect((await report('bay')).statusCode).toBe(200)
+    // Both possible identities must block duplicate connections until reconciled.
+    const fetch = vi.fn(async () => new Response(null, { status: 400 }))
+    vi.stubGlobal('fetch', fetch)
+    for (const source of [first, changed]) {
+      const duplicate = await app!.inject({
+        method: 'POST', url: url + '/web-analytics/connect', headers,
+        payload: { provider: 'amplitude', credentials: source.credentials, settings: source.settings },
+      })
+      expect(duplicate.json()).toMatchObject({
+        error: { code: 'VALIDATION_ERROR', details: { reason: 'web-analytics-source-already-connected' } },
+      })
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    fs.writeFileSync(file, saved([first, sibling]))
+    // An unrelated server operation can save a snapshot from before the sibling was added.
+    saveSnapshot()
+    saveConfig(snapshot, file)
+    expect((await disconnect()).json()).toMatchObject({ disconnected: true })
+    expect(loadConfig(file).webAnalytics?.connections).toEqual([sibling])
+    expect((await status()).json<{ connections: unknown[] }>().connections).toMatchObject([{ targetKey: 'bay' }])
+    const removeProject = () => app!.inject({ method: 'DELETE', url, headers })
+    const valid = loadConfig(file)
+    fs.writeFileSync(file, stringify({ ...valid, indexnow: { keys: 'invalid' } }))
+    expect((await removeProject()).json().error).toMatchObject({
+      code: 'CONFLICT', details: { reason: 'indexnow-config-invalid' },
+    })
+    expect(loadConfig(file).webAnalytics?.connections).toEqual([sibling])
+    fs.writeFileSync(file, stringify(valid))
+    expect((await app!.inject({ method: 'PUT', url: url + '/indexnow', headers, payload: { key: 'synthetic-one' } })).statusCode).toBe(200)
+    db!.$client.exec(`CREATE TRIGGER reject_analytics_delete BEFORE DELETE ON projects
+      BEGIN SELECT RAISE(ABORT, 'failed delete'); END;`)
+    expect((await removeProject()).statusCode).toBe(500)
+    expect(loadConfig(file).webAnalytics?.connections).toEqual([sibling])
+    expect(loadConfig(file).indexnow?.keys).toMatchObject([{ projectId: first.projectId, key: 'synthetic-one' }])
+    db!.$client.exec('DROP TRIGGER reject_analytics_delete')
+    expect((await removeProject()).statusCode).toBe(204)
+    expect(loadConfig(file).webAnalytics).toBeUndefined()
+    expect(loadConfig(file).indexnow?.keys).toEqual([])
+  })
+
   it.each(['disconnect', 'project delete', 'startup'] as const)(
     'removes Webflow credentials durably during %s and preserves the other project',
     async operation => {

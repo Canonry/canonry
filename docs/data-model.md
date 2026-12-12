@@ -174,6 +174,16 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 | **ga_search_landing_windows** | GA4's "Google organic search traffic: Landing page + query string" report (Search Console link). Each window (`7d` / `28d` / `90d` / `180d`) ends yesterday in the property's reporting time zone. The row records the property ID, date range, time zone, GA4's TOTAL row, row count, and cap and data-quality flags. CTR and position are null when GA4 reports zero impressions. The sync can reuse fresh windows with identical request definitions. A failed sync keeps the last successful snapshot for the same property. Unique key `(project_id, window_key)`. |
 | **ga_search_landing_pages** | One landing page of one window of that report: GA4's raw `landingPagePlusQueryString` in `landing_page` (never normalized), `clicks`, `impressions`, `ctr` (0..1) and `average_position` (both null with no impressions), `active_users` (GA4's plain `activeUsers`). At most 10,000 rows per window, the most clicks, then impressions, first. Unique: `(project_id, window_key, landing_page)` |
 
+### Integrations — Web analytics providers
+
+[Web analytics](web-analytics.md) stores aggregate counts per connection (project, provider and optional Property). Credentials stay in `~/.canonry/config.yaml`. Migration 235 adds the tables below. Each sync replaces its own window in one transaction. Changing sources or disconnecting removes only that connection's counts.
+
+| Table | Purpose |
+|-------|---------|
+| **web_analytics_sync_revisions** | Links each run to the current source revision in config. Replacing a source or disconnecting resets sync history. Rotating a secret keeps it. |
+| **web_analytics_ai_referrals** | AI-referral counts per `(project, provider, target_key, date, signal, source, host, landing page)`, in the provider's count unit (Amplitude: page views). `signal` is `referrer`, `utm` (a `utm_source` on a page view with no referrer) or `source` (a provider's merged source dimension). `source` is the reported host or tag, never a full URL; `engine` comes from the shared AI-referrer classification. `landing_page` is a path without query string or fragment, or `(other)` (counts the provider could not break down by page) or `(not set)`. Unique on that grain. |
+| **web_analytics_daily_totals** | Each synced day's site total in the same unit. A day with no AI rows counts as zero only when `ai_complete` is true. Unique `(project, provider, target_key, date)`. |
+
 ### Integrations — Google Business Profile
 
 Local-AEO signals. The OAuth connection reuses `google_connections` with `connectionType = 'gbp'`. All surface tables are scoped to the project's selected locations.

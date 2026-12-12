@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.165.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'AI referrals from Amplitude',
+      text: 'Connect an Amplitude project to see which AI services referred page views and when the source data was incomplete.',
+      command: 'canonry web-analytics providers',
+    }] : [],
+  },
+  {
     version: '7.164.0',
     highlights: ({ canWrite }) => canWrite ? [{
       title: 'Social referrals in access logs',

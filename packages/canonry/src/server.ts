@@ -153,6 +153,7 @@ import {
   upsertGa4Connection,
   removeGa4Connection,
 } from "./ga4-config.js";
+import { createWebAnalyticsCredentialStore } from "./web-analytics-config.js";
 import {
   getCloudRunConnection,
   upsertCloudRunConnection,
@@ -1453,6 +1454,11 @@ export async function createServer(opts: {
     saveConfigPatch: persistConfigPatch,
   });
 
+  const webAnalyticsCredentialStore = createWebAnalyticsCredentialStore(
+    opts.config,
+    (patch, expectedWebAnalytics) => persistConfigPatch(patch, { expectedWebAnalytics }),
+    persistedConfigPath,
+  );
   const prepareProjectCredentialDelete = (projectId: string): (() => void) | undefined => {
     // Persist removal before deleting the SQLite project. If the transaction
     // fails, restore the credentials; if restoration cannot be saved, keep
@@ -1464,6 +1470,7 @@ export async function createServer(opts: {
       refreshIndexNowKeys(opts.config, persistedConfigPath);
     }
     const previousIndexNow = opts.config.indexnow;
+    const restoreWebAnalytics = webAnalyticsCredentialStore.prepareProjectDelete(projectId);
     const restore = () => {
       if (opts.config.googleAds) opts.config.googleAds.connections = previousGoogleAdsConnections;
       if (opts.config.gtm) opts.config.gtm.connections = previousGtmConnections;
@@ -1474,7 +1481,7 @@ export async function createServer(opts: {
     const removedGtm = removeGtmConnection(opts.config, projectId);
     const removedWebflow = removeWebflowProjectConnections(opts.config, id => id === projectId);
     const removedIndexNow = removeIndexNowKey(opts.config, projectId);
-    if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return undefined;
+    if (!removedGoogleAds && !removedGtm && !removedWebflow && !removedIndexNow) return restoreWebAnalytics;
 
     const afterRemoval = opts.config.indexnow;
     const persistCredentials = (expected: CanonryConfig["indexnow"]) => persistConfigPatch({
@@ -1487,6 +1494,7 @@ export async function createServer(opts: {
       persistCredentials(previousIndexNow);
     } catch (error) {
       restore();
+      restoreWebAnalytics?.();
       throw error;
     }
 
@@ -1500,6 +1508,8 @@ export async function createServer(opts: {
         removeWebflowProjectConnections(opts.config, id => id === projectId);
         removeIndexNowKey(opts.config, projectId);
         throw error;
+      } finally {
+        restoreWebAnalytics?.();
       }
     };
   };
@@ -3903,6 +3913,7 @@ export async function createServer(opts: {
     wordpressConnectionStore,
     webflowConnectionStore,
     ga4CredentialStore,
+    webAnalyticsCredentialStore,
     cloudRunCredentialStore,
     wordpressTrafficCredentialStore,
     vercelTrafficCredentialStore,

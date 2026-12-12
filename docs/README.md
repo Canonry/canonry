@@ -53,6 +53,8 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`google-search-console-setup.md`](google-search-console-setup.md) | current | operators | Google Search Console OAuth setup and usage |
 | [`bing-webmaster-setup.md`](bing-webmaster-setup.md) | current | operators | Bing Webmaster Tools credentials and usage |
 | [`google-analytics-setup.md`](google-analytics-setup.md) | current | operators | Google Analytics 4 service account setup and usage |
+| [`web-analytics.md`](web-analytics.md) | current | operators, engineers | Web analytics layer: AI-referral counts from a site's own analytics tool, privacy rules, adding a provider |
+| [`web-analytics/amplitude.md`](web-analytics/amplitude.md) | current | operators | Amplitude setup: keys, region, tracked events, query plan and limits |
 | [`webflow-setup.md`](webflow-setup.md) | current | operators | Connect Webflow, collect SEO evidence, and release staged CMS items |
 | [`webflow-onboarding.md`](webflow-onboarding.md) | current | operators | Preview a Webflow collection schema and apply a blog mapping |
 | [`wordpress-setup.md`](wordpress-setup.md) | current | operators | WordPress REST + Application Password setup, staging diffs, and manual handoff workflows |

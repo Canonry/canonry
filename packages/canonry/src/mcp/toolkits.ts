@@ -10,6 +10,7 @@ export const CANONRY_MCP_TIERS = [
   'gsc',
   'bing',
   'ga',
+  'web-analytics',
   'gbp',
   // `ads` is deliberately OpenAI / ChatGPT Ads. Google Ads has its own
   // toolkit so an agent never mistakes the two provider surfaces.
@@ -43,6 +44,7 @@ export const CANONRY_MCP_TOOLKIT_NAMES = [
   'gsc',
   'bing',
   'ga',
+  'web-analytics',
   'gbp',
   'ads',
   'google-ads',
@@ -109,6 +111,12 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
     title: 'Google Analytics 4',
     description: 'Read GA traffic (with social and creator platforms ranked by conversions per 1,000 sessions), AI/social referral history, attribution trend, session history, and GA4\'s Search Console landing-page report (Google organic clicks, impressions, CTR, position and active users per landing page), and run a GA4 sync when stored data is stale.',
     whenToLoad: 'Load to connect Google Analytics 4, select a property, read traffic, referral and attribution data, or refresh it with a GA4 sync.',
+  },
+  {
+    name: 'web-analytics',
+    title: 'Web analytics providers (Amplitude)',
+    description: 'Read AI-referral counts a site\'s own analytics tool recorded (Amplitude first): by engine, day, source and landing page, with the AI share of all counted traffic, and run a sync when stored data is stale. For sites that do not run GA4. Connecting carries secrets and stays on the CLI and API.',
+    whenToLoad: 'Load when a project uses Amplitude (or another connected web analytics provider) instead of GA4, to read or refresh its AI-referral visits and landing pages.',
   },
   {
     name: 'gbp',

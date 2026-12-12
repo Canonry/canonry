@@ -90,8 +90,41 @@ export const gscSyncSummarySchema = z.object({
 export type GscSyncSummary = z.infer<typeof gscSyncSummarySchema>
 
 /**
+ * What one web analytics sync stored for one connection, recorded when it
+ * completes. Dates are the provider's reporting days.
+ */
+export const webAnalyticsSyncSummarySchema = z.object({
+  type: z.literal('web-analytics'),
+  /** Provider id (`amplitude`). */
+  provider: z.string(),
+  /** The connection's Property stable key; null for the project-wide connection. */
+  targetKey: z.string().nullable(),
+  /** Days refreshed, after clamping to the provider's limit. */
+  days: count,
+  /** First day asked of the provider. */
+  startDate: z.string(),
+  /** Last day asked of the provider: today. */
+  endDate: z.string(),
+  /** Days stored with a site total, replacing the window's earlier rows. */
+  totalDays: count,
+  /** Stored days with missing or truncated source coverage. */
+  incompleteDays: count,
+  /** Days left unmeasured because the provider reported more AI referrals than total traffic. */
+  droppedDays: count,
+  /** AI-referral rows stored (one per day, signal, source and landing page). */
+  aiReferralRows: count,
+  /** Sum of the stored AI-referral counts, in the provider's unit. */
+  aiReferralCount: count,
+  /** Requests made to the provider. */
+  requests: count,
+  /** A provider limit cut a source or page breakdown short (see `breakdownCapped` on the sync result). */
+  breakdownCapped: z.boolean(),
+})
+export type WebAnalyticsSyncSummary = z.infer<typeof webAnalyticsSyncSummarySchema>
+
+/**
  * What a sync run did, by source kind. Recorded only by syncs that report
  * one; other runs omit it.
  */
-export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema, gscSyncSummarySchema])
+export const runSyncSummarySchema = z.discriminatedUnion('type', [cloudflareQueueDrainSummarySchema, gscSyncSummarySchema, webAnalyticsSyncSummarySchema])
 export type RunSyncSummary = z.infer<typeof runSyncSummarySchema>
