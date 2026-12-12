@@ -416,6 +416,23 @@ describe('CLI command lifecycle telemetry', () => {
     expect(mocks.trackFinished).not.toHaveBeenCalled()
   })
 
+  it('uses the same post-command state for telemetry and the Agent Readiness notice, fresh on each invocation', async () => {
+    const unconfigured = { ...beforeState, project_count: 1 }
+    mocks.dispatch.mockResolvedValue(true)
+    mocks.buildSetupState.mockResolvedValueOnce(afterState).mockResolvedValueOnce(unconfigured).mockResolvedValue(afterState)
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const args = ['agent-readiness', 'score', 'demo', '--format', 'json']
+
+    await expect(runCli(args)).resolves.toBe(0)
+    expect(mocks.trackFinished).toHaveBeenLastCalledWith(expect.objectContaining({ setupState: unconfigured }))
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('"code":"NO_PROVIDER"'))
+
+    stderr.mockClear()
+    await expect(runCli(args)).resolves.toBe(0)
+    expect(mocks.trackFinished).toHaveBeenLastCalledWith(expect.objectContaining({ setupState: afterState }))
+    expect(stderr).not.toHaveBeenCalled()
+  })
+
   it('reads no setup state for a non-handoff command in a machine format with telemetry off', async () => {
     mocks.isTelemetryEnabled.mockReturnValue(false)
     mocks.dispatch.mockResolvedValueOnce(true)

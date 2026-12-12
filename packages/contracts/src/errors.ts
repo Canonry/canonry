@@ -409,6 +409,18 @@ export function notConnectedRefusal(
   return factory(`${cause} ${remediation}`, { reason: 'integration-not-connected', integration, remediation })
 }
 
+export function webAnalyticsNotConnected(project: string, provider?: string, targetKey?: string): AppError {
+  const scope = targetKey === undefined ? '' : ` --target-key ${shellQuote(targetKey)}`
+  const source = provider === undefined ? '<id>' : shellQuote(provider)
+  const remediation = `Run \`canonry web-analytics connect ${shellQuote(project)} --provider ${source}${scope} --credentials-file <path>\`.`
+  const cause = targetKey !== undefined
+    ? `No ${provider ?? 'web analytics'} connection is bound to Property "${targetKey}" in project "${project}".`
+    : provider === undefined
+      ? `No web analytics provider is connected to project "${project}".`
+      : `${provider} is not connected to project "${project}".`
+  return integrationNotConnected(`${cause} ${remediation}`, { reason: 'integration-not-connected', integration: 'web-analytics', remediation })
+}
+
 export function operationInProgress(
   message: string,
   details?: Record<string, unknown>,

@@ -105,7 +105,7 @@ describe('buildSetupState', () => {
     expect((await buildSetupState())?.provider_count).toBe(expected)
   })
 
-  it('reports project_count and has_keywords from the live DB', async () => {
+  it('reports project_count and has_keywords without changing the database journal mode', async () => {
     const dbPath = path.join(tmpDir, `${crypto.randomUUID()}.db`)
     fs.mkdirSync(path.dirname(dbPath), { recursive: true })
 
@@ -151,7 +151,18 @@ describe('buildSetupState', () => {
       apiKey: 'cnry_test',
     })
 
+    db.$client.exec('BEGIN IMMEDIATE')
+    try {
+      db.delete(queriesTable).run()
+      expect(await buildSetupState()).toMatchObject({ project_count: 2, has_keywords: true })
+    } finally {
+      db.$client.exec('ROLLBACK')
+    }
+    db.$client.pragma('journal_mode = DELETE')
+    db.$client.close()
+    const before = fs.readFileSync(dbPath)
     const state = await buildSetupState()
+    expect(fs.readFileSync(dbPath).equals(before)).toBe(true)
     expect(state?.project_count).toBe(2)
     expect(state?.has_keywords).toBe(true)
   })

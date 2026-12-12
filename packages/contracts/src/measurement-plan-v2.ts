@@ -1,9 +1,18 @@
 import { z } from 'zod'
 import { fraction } from './ratio-unit.js'
-import { locationContextSchema, providerNameSchema } from './provider.js'
+import { providerNameSchema } from './provider.js'
 import { queryClassFilterSchema, queryClassSchema } from './query-class.js'
+import {
+  measurementV2ExecutionContextSchema, measurementV2QueryIdSchema, measurementV2StableKeySchema,
+  measurementV2UsageEdgeSchema, type MeasurementV2UsageEdge,
+} from './measurement-run.js'
 import { hostOf } from './url-normalize.js'
 import { compareText } from './text-order.js'
+
+export {
+  measurementV2ExecutionContextSchema, measurementV2StableKeySchema, measurementV2UsageEdgeSchema,
+  type MeasurementV2ExecutionContext, type MeasurementV2UsageEdge,
+} from './measurement-run.js'
 
 /**
  * Schema v2 adds Branded/Non-brand assignments, frozen group competitors and a
@@ -13,21 +22,7 @@ import { compareText } from './text-order.js'
 export const MEASUREMENT_PLAN_V2_SCHEMA_VERSION = 2 as const
 
 const sha256HexSchema = z.string().regex(/^[a-f0-9]{64}$/)
-const measurementV2QueryIdSchema = z.string().trim().min(1).max(256)
 const pathCaseSchema = z.enum(['sensitive', 'insensitive'])
-
-/**
- * Structurally identical to `measurementStableKeySchema`, declared here rather
- * than imported: `measurement-plan.ts` imports this module for its stored-plan
- * dispatch, and importing back would close a module cycle that evaluates zod
- * schemas before they exist. The v2 contract test pins the two to the same
- * accept/reject set so they cannot drift apart.
- */
-export const measurementV2StableKeySchema = z.string()
-  .trim()
-  .min(1)
-  .max(128)
-  .regex(/^[a-z0-9][\w.~-]*$/i, 'Must be a URL-safe stable key')
 
 const competitorDomainSchema = z.string().trim().min(1)
   .refine(value => hostOf(value) !== null, 'A competitor domain must be a valid hostname')
@@ -132,14 +127,6 @@ export const measurementV2QuerySnapshotSchema = z.object({
 }).strict()
 export type MeasurementV2QuerySnapshot = z.output<typeof measurementV2QuerySnapshotSchema>
 
-/** The dedup identity: one provider request per unique query + context + provider slot. */
-export const measurementV2ExecutionContextSchema = z.object({
-  providers: z.array(providerNameSchema).min(1),
-  models: z.record(providerNameSchema, z.string().min(1)),
-  location: locationContextSchema.nullable(),
-}).strict()
-export type MeasurementV2ExecutionContext = z.output<typeof measurementV2ExecutionContextSchema>
-
 export const measurementV2ExecutionNodeSchema = z.object({
   stableKey: z.string().min(1),
   queryId: measurementV2QueryIdSchema,
@@ -166,14 +153,6 @@ export const measurementV2AssignmentSchema = z.object({
   executionNodeKey: z.string().min(1),
 }).strict()
 export type MeasurementV2Assignment = z.output<typeof measurementV2AssignmentSchema>
-
-/** Target reuse of one execution node adds an edge, never a second provider call. */
-export const measurementV2UsageEdgeSchema = z.object({
-  executionNodeKey: z.string().min(1),
-  targetKey: measurementV2StableKeySchema,
-  queryId: measurementV2QueryIdSchema,
-}).strict()
-export type MeasurementV2UsageEdge = z.output<typeof measurementV2UsageEdgeSchema>
 
 /**
  * A market is a reporting-only frozen selection. It owns exact usage-edge

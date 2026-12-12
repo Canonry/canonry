@@ -79,9 +79,7 @@ import { TrackedProjects, type ProjectScroll, type ProjectSearch } from './compo
 import { FooterLinks } from './components/layout/FooterLinks.js'
 import { SourceLink } from './components/shared/SourceLink.js'
 import { resolveProjectNameFromPathname } from './lib/project-route.js'
-import { findEvidenceForModal, findRunById } from './mock-data.js'
 import { useDashboardOverview as useDashboard } from './queries/use-dashboard-overview.js'
-import { useProjectDashboard } from './queries/use-project-dashboard.js'
 import { useHealth } from './queries/use-health.js'
 import { useRunDetail } from './queries/use-run-detail.js'
 import { useDrawer } from './hooks/use-drawer.js'
@@ -98,12 +96,12 @@ import { toRunListItem } from './build-dashboard.js'
 import { Outlet, Link, lazyRouteComponent, useLocation, useNavigate } from '@tanstack/react-router'
 
 const AeroBarHost = lazyRouteComponent(() => import('./components/shared/AeroBar.js'), 'AeroBarHost')
-const EvidenceDetailModal = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDetailModal')
+const EvidenceDrawer = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDrawer')
 const AnswerMarkdown = lazyRouteComponent(() => import('./components/shared/AnswerMarkdown.js'), 'AnswerMarkdown')
 
 /** The server-rendered fixtures cannot wait for a suspended drawer or agent bar. */
 export function preloadShellDetails() {
-  return Promise.all([AeroBarHost.preload?.(), EvidenceDetailModal.preload?.(), AnswerMarkdown.preload?.()])
+  return Promise.all([AeroBarHost.preload?.(), EvidenceDrawer.preload?.(), AnswerMarkdown.preload?.()])
 }
 
 function terminalToneForRun(status: string): ToastTone {
@@ -594,11 +592,9 @@ export function RootLayout() {
               ?? safeDashboard?.projects.find((project) => project.project.id === runDetail.projectId)?.project.name
               ?? 'Unknown project',
           )
-        : undefined) ?? (safeDashboard ? findRunById(safeDashboard, runId) : undefined)
+        : undefined) ?? safeDashboard?.runs.find(run => run.id === runId)
     : undefined
 
-  // The slim portfolio model has no answer evidence. Load it only while a
-  // drawer is requested; an idle shell must not start the full history read.
   const currentProjectName = useMemo(
     () => resolveProjectNameFromPathname(location.pathname, safeDashboard),
     [location.pathname, safeDashboard],
@@ -615,12 +611,6 @@ export function RootLayout() {
   useEffect(() => {
     if (routeProject) setLastProjectId(routeProject.id)
   }, [routeProject?.id])
-  const { commandCenter: currentProjectCommandCenter, evidenceLoading, evidenceError, isError: evidenceProjectError, refetch: refetchEvidence } = useProjectDashboard(evidenceId ? currentProjectName : null, { evidence: true })
-
-  const selectedEvidenceContext = useMemo(() => {
-    if (!evidenceId) return undefined
-    return findEvidenceForModal(currentProjectCommandCenter, safeDashboard, evidenceId)
-  }, [evidenceId, currentProjectCommandCenter, safeDashboard])
 
   // Derive breadcrumb label from current location
   const breadcrumbLabel = (() => {
@@ -1122,14 +1112,16 @@ export function RootLayout() {
 
       {evidenceId ? (
         <Suspense fallback={loadingAnswer}>
-          {selectedEvidenceContext ? (
-            <EvidenceDetailModal key={JSON.stringify([evidenceId, evidenceTab])} initialTab={evidenceTab} evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
-          ) : evidenceLoading ? loadingAnswer : (
-            <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
-              <p role="alert" className="text-copy-14 text-secondary">{evidenceError || evidenceProjectError ? 'Could not load this answer.' : 'This answer is not in the available query evidence.'}</p>
-              <Button type="button" variant="outline" onClick={() => { void refetchEvidence() }}>Retry</Button>
-            </Drawer>
-          )}
+          <EvidenceDrawer
+            key={JSON.stringify([evidenceId, evidenceTab])}
+            initialTab={evidenceTab}
+            evidenceId={evidenceId}
+            projectName={currentProjectName}
+            dashboard={safeDashboard}
+            loading={loadingAnswer}
+            onClose={closeDrawer}
+            onClosed={restoreDetailFocus}
+          />
         </Suspense>
       ) : null}
 

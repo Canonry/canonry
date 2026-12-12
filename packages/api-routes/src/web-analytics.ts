@@ -28,7 +28,6 @@ import {
   roundRatio,
   runCancelled,
   shareOf,
-  shellQuote,
   shiftIsoCalendarDate,
   inclusiveDayCount,
   windowDays,
@@ -36,6 +35,7 @@ import {
   measurementStableKeySchema,
   resolveMeasurementTarget,
   webAnalyticsConnectRequestSchema,
+  webAnalyticsNotConnected,
   webAnalyticsSyncRequestSchema,
   WebAnalyticsAttributions,
   type AiReferralEngine,
@@ -235,28 +235,21 @@ function propertyRevision(db: DatabaseClient, projectId: string, targetKey: stri
   return active.version.id
 }
 
-function connectHint(projectName: string, providerId?: string, targetKey?: string): string {
-  const project = shellQuote(projectName)
-  const provider = providerId === undefined ? '<id>' : shellQuote(providerId)
-  return targetKey === undefined
-    ? `From the CLI: \`canonry web-analytics connect ${project} --provider ${provider} --credentials-file <path>\`.`
-    : `From the CLI: \`canonry web-analytics connect ${project} --provider ${provider} --target-key ${shellQuote(targetKey)} --credentials-file <path>\`.`
-}
-
 /**
  * The Canonry error for a provider failure. A refused key is the operator's
  * provider credential failing, never the caller's Canonry session, so it is
  * never a 401.
  */
-function providerFailure(provider: WebAnalyticsProviderDefinition, err: unknown, context: string, projectName: string, targetKey?: string): AppError {
+function providerFailure(provider: WebAnalyticsProviderDefinition, err: unknown, context: string): AppError {
   if (err instanceof AppError) return err
   const name = provider.descriptor.displayName
   if (err instanceof WebAnalyticsHttpError) {
     if (err.status === 429) return quotaExceeded(`${name} (rate limited; retries exhausted)`, { provider: provider.descriptor.id })
     if (err.isAuthFailure) {
+      const remediation = 'Check the key pair and data region before reconnecting. For connection options, run `canonry web-analytics connect --help`.'
       return validationError(
-        `${context}: ${name} refused the credentials (HTTP ${err.status}). Check the key pair and the data region, then reconnect. ${connectHint(projectName, provider.descriptor.id, targetKey)}`,
-        { reason: 'web-analytics-credentials-refused', provider: provider.descriptor.id, upstreamStatus: err.status },
+        `${context}: ${name} refused the credentials (HTTP ${err.status}). ${remediation}`,
+        { reason: 'web-analytics-credentials-refused', provider: provider.descriptor.id, upstreamStatus: err.status, remediation },
       )
     }
   }
@@ -293,8 +286,24 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     return provider
   }
 
+  const storeUnavailable = 'Web analytics credential storage is not configured for this deployment'
+
+  function missingConnection(project: { id: string; name: string }, provider?: string, targetKey?: string, targets?: PlanTarget[]) {
+    if (targetKey !== undefined && !(targets ?? planTargets(app.db, project.id)).some(target => target.stableKey === targetKey)) {
+      const { message, details } = unknownProperty(targetKey)
+      return integrationNotConnected(message, { ...details, remediation: message })
+    }
+    if (!opts.webAnalyticsCredentialStore) {
+      const remediation = 'Ask the operator to enable web analytics credential storage.'
+      return integrationNotConnected(`${storeUnavailable}. ${remediation}`, {
+        reason: 'credential-storage-unavailable', integration: 'web-analytics', remediation,
+      })
+    }
+    return webAnalyticsNotConnected(project.name, provider, targetKey)
+  }
+
   function requireStore(): WebAnalyticsCredentialStore {
-    if (!opts.webAnalyticsCredentialStore) throw validationError('Web analytics credential storage is not configured for this deployment')
+    if (!opts.webAnalyticsCredentialStore) throw validationError(storeUnavailable)
     return opts.webAnalyticsCredentialStore
   }
 
@@ -428,7 +437,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
       verification = await verifyWebAnalyticsConnection(provider, connection, transport())
     } catch (err) {
       attempt.failed(err)
-      throw providerFailure(provider, err, `Could not verify the ${provider.descriptor.displayName} connection`, project.name, targetKey)
+      throw providerFailure(provider, err, `Could not verify the ${provider.descriptor.displayName} connection`)
     }
 
     // Verification yields to other connects. Check again before clearing rows
@@ -674,7 +683,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
           ? `A newer ${provider.descriptor.displayName} sync of this connection started, so this one stored nothing.`
           : `The ${provider.descriptor.displayName} sync was cancelled, so it stored nothing.`, { reason: err.reason, ...(superseded ? { supersededBy: err.supersededBy } : {}) })
       }
-      const error = providerFailure(provider, err, `${provider.descriptor.displayName} sync failed`, project.name, targetKey)
+      const error = providerFailure(provider, err, `${provider.descriptor.displayName} sync failed`)
       app.log.warn({ projectId: project.id, runId, provider: provider.descriptor.id, targetKey: targetKey ?? null, error: error.message }, 'web-analytics.sync.failed')
       app.db.update(runs).set({ status: RunStatuses.failed, error: error.message, finishedAt: now().toISOString() }).where(stillRunning).run()
       outcome.report({ status: OutcomeStatuses.failed, ...classifyOutcomeError(err) })
@@ -693,13 +702,9 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     if (providerId) {
       requireProvider(providerId)
       selected = selected.filter(connection => connection.provider === providerId)
-      if (selected.length === 0) throw integrationNotConnected(`${providerId} is not connected to project "${project.name}". ${connectHint(project.name, providerId, targetKey)}`)
     }
-    if (targetKey !== undefined) {
-      selected = selected.filter(connection => connection.targetKey === targetKey)
-      if (selected.length === 0) throw integrationNotConnected(`No web analytics connection is bound to Property "${targetKey}" in project "${project.name}". ${connectHint(project.name, providerId, targetKey)}`)
-    }
-    if (selected.length === 0) throw integrationNotConnected(`No web analytics provider is connected to project "${project.name}". ${connectHint(project.name)}`)
+    if (targetKey !== undefined) selected = selected.filter(connection => connection.targetKey === targetKey)
+    if (selected.length === 0) throw missingConnection(project, providerId, targetKey)
 
     // One scheduled claim covers the whole request, so every connection's run records the same trigger.
     const trigger = syncRunTrigger(opts.claimScheduledSync, project.name, RunKinds['web-analytics-sync'])
@@ -747,9 +752,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     let providerId = query.provider
     if (!providerId) {
       const candidates = [...known.keys()].sort()
-      if (candidates.length === 0) {
-        throw integrationNotConnected(`No web analytics provider is connected to project "${project.name}". ${connectHint(project.name, undefined, targetKey)}`)
-      }
+      if (candidates.length === 0) throw missingConnection(project, undefined, targetKey)
       if (candidates.length > 1) {
         throw validationError(`Project "${project.name}" has more than one web analytics provider (${candidates.join(', ')}). Pass provider.`, { providers: candidates })
       }
@@ -771,9 +774,7 @@ export async function webAnalyticsRoutes(app: FastifyInstance, opts: WebAnalytic
     } else if (targetKey !== undefined) {
       targets = planTargets(app.db, project.id)
       if (!targets.some(target => target.stableKey === targetKey)) throw unknownProperty(targetKey)
-      if (!keys.has('')) {
-        throw integrationNotConnected(`No ${displayName} connection covers Property "${targetKey}" in project "${project.name}". Connect one with --target-key ${targetKey}, or a project-wide one.`)
-      }
+      if (!keys.has('')) throw missingConnection(project, provider.descriptor.id, targetKey, targets)
       readKey = ''
       attribution = WebAnalyticsAttributions['url-matchers']
     } else if (keys.has('') || keys.size === 0) {

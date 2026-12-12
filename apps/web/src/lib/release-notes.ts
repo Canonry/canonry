@@ -46,11 +46,19 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'In Activity → Social, switch between GA4 sessions and server landings when server data is connected.',
         'In Search engines, choose a Google or Bing report and filter its results.',
         'In AI Visibility, follow share of voice over time in Competitors. Compare the period totals with your latest results by brand and engine.',
-        'Compare mention share in Competitors over time. Advanced reports also show separate bars for how often each competitor was mentioned and cited.',
         'In SEO, compare searches with their ranking pages and filter search gaps. In Agent Readiness, open the score to find fixes and inspect affected pages.',
         'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
         ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'In Activity, open Manage analytics to connect Google Analytics 4 and choose a sync period.'] : []),
       ],
+    }],
+  },
+  {
+    version: '7.166.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Faster startup',
+      text: whatsNewOnly
+        ? 'The dashboard loads less code when you open your project list.'
+        : 'The dashboard loads less code when you open your project list, and CLI commands start faster.',
     }],
   },
   {

@@ -2,7 +2,6 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
-import * as schema from './schema.js'
 
 export type DatabaseClient = ReturnType<typeof createClient>
 
@@ -34,5 +33,7 @@ export function createClient(databasePath: string) {
   if (!isMemory) {
     sqlite.pragma('mmap_size = 268435456')
   }
-  return drizzle(sqlite, { schema })
+  // SQL builders infer rows from their table arguments. Keep createServer's
+  // client compatible with callers that also register a relational schema.
+  return drizzle<Record<string, unknown>>(sqlite)
 }

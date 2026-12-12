@@ -33,7 +33,6 @@
     "tsup": "^8.5.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@types/escape-html": "^1.0.4",
-    "@types/better-sqlite3": "^9.6.0",
-    "drizzle-orm": "^0.45.4"
+    "@types/better-sqlite3": "^9.6.0"
   }
 }
