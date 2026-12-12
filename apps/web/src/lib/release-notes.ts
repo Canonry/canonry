@@ -36,6 +36,14 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.166.0',
+    // Adding an SEO connection needs write authority and a self-hosted config.
+    highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
+      title: 'Check market rankings with cloro',
+      text: 'Add a cloro connection to get market rankings from cloro, by country or city, on desktop or mobile. When some results were not checked, the row says so, and a rival counts as ahead only when the checked results prove it.',
+    }],
+  },
+  {
     version: '7.165.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'AI referrals from Amplitude',
