@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, expect, onTestFinished, test } from 'vitest'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 
@@ -57,58 +57,51 @@ async function renderOverview({ competitors, role }: { competitors: 'none' | 'fi
   )
 }
 
-function gapLabels(details: HTMLElement): Array<string | null | undefined> {
-  return [...details.querySelectorAll('.aeo-hero-row-label')].map(label => label.firstChild?.textContent)
+function gapLabels(section: HTMLElement): Array<string | null | undefined> {
+  return [...section.querySelectorAll('.aeo-hero-row-label')].map(label => label.firstChild?.textContent)
 }
 
-test('with no tracked competitors the comparison says so instead of showing zero gaps, and opens where competitors are added', async () => {
+test('with no tracked competitors the comparison explains the empty state and takes writers to the history section', async () => {
   const page = await renderOverview({ competitors: 'none' })
-  const heading = await page.findByRole('heading', { name: 'Compare competitors' })
-  const summary = heading.closest('summary')!
-  const details = summary.closest('details')!
-  expect(details.open).toBe(false)
-  // The toggle is named by its heading alone; the check it reads describes it.
-  expect(summary.getAttribute('aria-labelledby')).toBe(heading.id)
-  expect(document.getElementById(summary.getAttribute('aria-describedby')!)?.textContent).toBe('Latest check')
-
-  fireEvent.click(summary)
-  expect(details.open).toBe(true)
-  const comparison = within(details)
+  const section = await page.findByRole('region', { name: 'Compare competitors', description: 'Latest check' })
+  expect(section.closest('details')).toBeNull()
+  const comparison = within(section)
+  expect(comparison.getByRole('heading', { name: COMPETITOR_COMPARISON_COPY.emptyTitle })).toBeTruthy()
   expect(comparison.getByText(COMPETITOR_COMPARISON_COPY.emptyTitle)).toBeTruthy()
   expect(comparison.getByText(COMPETITOR_COMPARISON_COPY.emptyDetail)).toBeTruthy()
   // Neither zero-gap figure nor its bar: with no competitor tracked, both can only read 0.
-  expect(gapLabels(details)).toEqual([])
-  expect(details.querySelector('.aeo-hero-row-bar')).toBeNull()
-  expect(details.querySelector('.competitive-gaps-scope')).toBeNull()
-  // Mention share keeps its own reading above the empty state.
+  expect(gapLabels(section)).toEqual([])
+  expect(section.querySelector('.aeo-hero-row-bar')).toBeNull()
+  expect(section.querySelector('.competitive-gaps-scope')).toBeNull()
   expect(comparison.getByRole('heading', { name: 'Mention share' })).toBeTruthy()
 
-  const history = page.getByText('Competitor history', { selector: 'summary > span' }).closest('details')!
-  expect(history.open).toBe(false)
+  const history = page.getByRole('region', { name: 'Competitor history' })
+  expect(history.closest('details')).toBeNull()
+  expect(within(history).getByRole('heading', { name: 'Competitors' })).toBeTruthy()
+  const scrollIntoView = vi.fn()
+  history.scrollIntoView = scrollIntoView
   fireEvent.click(comparison.getByRole('button', { name: COMPETITOR_COMPARISON_COPY.add }))
-  await waitFor(() => expect(history.open).toBe(true))
-  await waitFor(() => expect(document.activeElement).toBe(history.querySelector('summary')))
+  expect(document.activeElement).toBe(history)
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
 })
 
 test('a view-only account sees the same empty comparison without an action it cannot take', async () => {
   const page = await renderOverview({ competitors: 'none', role: 'viewer' })
-  const details = (await page.findByRole('heading', { name: 'Compare competitors' })).closest('details')!
-  const comparison = within(details)
+  const section = await page.findByRole('region', { name: 'Compare competitors', description: 'Latest check' })
+  const comparison = within(section)
   expect(comparison.getByText(COMPETITOR_COMPARISON_COPY.emptyTitle)).toBeTruthy()
   expect(comparison.getByText(COMPETITOR_COMPARISON_COPY.emptyDetail)).toBeTruthy()
   expect(comparison.queryByRole('button', { name: COMPETITOR_COMPARISON_COPY.add })).toBeNull()
-  expect(gapLabels(details)).toEqual([])
+  expect(gapLabels(section)).toEqual([])
 })
 
-test('with tracked competitors the comparison opens on both gap rows and no empty state', async () => {
+test('tracked competitors show both gap rows without a disclosure or an empty state', async () => {
   const page = await renderOverview({ competitors: 'fixture' })
-  const heading = await page.findByRole('heading', { name: 'Where competitors are winning' })
-  const summary = heading.closest('summary')!
-  const details = summary.closest('details')!
-  expect(details.open).toBe(true)
-  expect(summary.getAttribute('aria-labelledby')).toBe(heading.id)
-  expect(gapLabels(details)).toEqual(['Mention gaps', 'Citation gaps'])
-  expect(details.querySelector('.competitive-gaps-scope')?.textContent).toBe('All queries')
-  expect(within(details).queryByText(COMPETITOR_COMPARISON_COPY.emptyTitle)).toBeNull()
-  expect(within(details).queryByRole('button', { name: COMPETITOR_COMPARISON_COPY.add })).toBeNull()
+  const section = await page.findByRole('region', { name: 'Latest competitor results', description: 'Latest check' })
+  expect(section.closest('details')).toBeNull()
+  expect(within(section).getByRole('heading', { name: 'Competitor gaps' })).toBeTruthy()
+  expect(gapLabels(section)).toEqual(['Mention gaps', 'Citation gaps'])
+  expect(section.querySelector('.competitive-gaps-scope')?.textContent).toBe('All queries')
+  expect(within(section).queryByText(COMPETITOR_COMPARISON_COPY.emptyTitle)).toBeNull()
+  expect(within(section).queryByRole('button', { name: COMPETITOR_COMPARISON_COPY.add })).toBeNull()
 })

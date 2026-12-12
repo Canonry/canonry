@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { Check, Circle, CircleAlert, Contrast } from 'lucide-react'
+import { Check, Circle, CircleAlert, CircleDot } from 'lucide-react'
 import { SetupTrackStates, type SetupTrackState } from '@canonry/canonry-contracts'
 
 import { ToneBadge } from '../shared/ToneBadge.js'
@@ -21,8 +21,9 @@ const TRACK_BADGES: Readonly<Record<SetupTrackState, { label: string; tone: Tone
   [SetupTrackStates.cancelled]: { label: 'Cancelled', tone: 'neutral' },
 }
 
-export function SetupTrackBadge({ state }: { state: SetupTrackState }) {
+export function SetupTrackBadge({ state, plain = false }: { state: SetupTrackState; plain?: boolean }) {
   const badge = TRACK_BADGES[state]
+  if (plain) return <span className="shrink-0 text-copy-13 text-secondary">{badge.label}</span>
   return <ToneBadge tone={badge.tone} className="shrink-0">{badge.label}</ToneBadge>
 }
 
@@ -54,7 +55,7 @@ function RowGlyph({ mark }: { mark: SetupRowMark }) {
     case 'done':
       return <Check className="size-[18px] text-positive" strokeWidth={2.5} />
     case 'active':
-      return <Contrast className="size-[18px] text-heading" />
+      return <CircleDot className="size-[18px] text-link" />
     case 'attention':
       return <CircleAlert className="size-[18px] text-negative" />
     case 'idle':

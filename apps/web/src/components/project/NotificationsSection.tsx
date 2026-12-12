@@ -137,7 +137,7 @@ export function NotificationsSection({ projectName }: { projectName: string }) {
   }
 
   return (
-    <section className="page-section-divider">
+    <section id="notifications" tabIndex={-1} className="page-section-divider scroll-mt-24">
       <div className="section-head section-head-inline">
         <div>
           <h2>Notifications</h2>

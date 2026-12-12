@@ -123,11 +123,13 @@ Projects with the same connection domain share their selected property. Selectin
 
 ### Web UI
 
-1. Navigate to your project → **Search Console** tab
+1. Open your project and choose **Search engines → Google**
 2. Click **Connect to Google Search Console**
 3. A popup opens with the Google OAuth consent screen
 4. Sign in and grant access
 5. The popup closes automatically and the page refreshes with your connection status
+
+In **Performance**, choose **Custom** to set a date range and select **Apply dates**. Clearing table filters keeps that range. Open **AI performance** beside Performance when available to compare AI clicks and impressions with total Web traffic.
 
 > If the popup is blocked by your browser, canonry falls back to a full-page redirect. Allow popups for your canonry server URL for the smoothest experience.
 

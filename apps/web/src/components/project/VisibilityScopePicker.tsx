@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Layers3 } from 'lucide-react'
 import type { VisibilityReportScopeOption } from '@canonry/canonry-contracts'
 
 const CONTROL = 'min-h-9 pointer-coarse:min-h-11 w-full rounded-md border border-default bg-surface px-3 py-1.5 text-label-14 text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
@@ -12,7 +12,7 @@ export const MARKET_SCOPE_COPY = {
   browseAll: 'Browse all properties',
 }
 const marketForGroup = (scope?: VisibilityReportScopeOption) => scope?.kind === 'group' && scope.marketKeys?.length === 1 ? scope.marketKeys[0] : undefined
-const countFor = (count: number) => `${count} ${count === 1 ? 'property' : 'properties'}`
+export const propertyCountLabel = (count: number) => `${count} ${count === 1 ? 'property' : 'properties'}`
 
 /** Navigation uses explicit frozen memberships, never labels or inferred containment. */
 export function VisibilityScopePicker({ options: suppliedOptions, selected, onSelect, marketKey, label = 'Measurement scope', labelVisibility = 'visible', allowGroupSelect = true }: {
@@ -128,7 +128,7 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
       onClick={() => scope.kind === 'group' && !allowGroupSelect ? browse(scope) : choose(scope)}
     >
       <span className="min-w-0 [overflow-wrap:anywhere]">{displayLabel}{query && parentLabels(scope) ? <span className="block text-label-13 text-secondary">{parentLabels(scope)}</span> : null}</span>
-      <span className="shrink-0 text-right text-label-13 text-secondary">{scope.kind === 'market' ? allowGroupSelect ? 'Query context' : 'Market' : scope.kind === 'property' ? 'Property' : countFor(scope.targetCount)}</span>
+      <span className="shrink-0 text-right text-label-13 text-secondary">{scope.kind === 'market' ? allowGroupSelect ? 'Query context' : 'Market' : scope.kind === 'property' ? 'Property' : propertyCountLabel(scope.targetCount)}</span>
     </button>
     {allowGroupSelect && scope.kind === 'group' && scope.id !== current?.id && options.some(option => option.parentGroupIds?.includes(scope.id)) ? <button type="button" aria-label={MARKET_SCOPE_COPY.browse(scope.label)} title={`Browse ${scope.label}`} className="flex min-h-11 min-w-11 items-center justify-center rounded text-secondary hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" onClick={() => browse(scope)}><ChevronRight size={18} aria-hidden="true" /></button> : null}
   </div>
@@ -148,7 +148,8 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
       if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() }
     }}>
       <summary id={`${id}-value`} aria-labelledby={`${id}-label ${id}-value`} className={`${CONTROL} visibility-scope-trigger [overflow-wrap:anywhere]`} onClick={() => { if (!picker.current?.open) restoreSelection() }}>
-        {`${labelFor(selected)}${selected.kind === 'group' ? ` · ${countFor(selected.targetCount)}` : selected.kind === 'property' ? ` · ${options.find(option => option.kind === 'market' && option.id === marketKey)?.label ?? (selected.marketKeys?.length ? MARKET_SCOPE_COPY.allMarkets : 'Property')}` : selected.kind === 'market' ? ' · Market' : ''}`}<ChevronDown size={16} aria-hidden="true" className="shrink-0 text-secondary" />
+        <Layers3 size={15} aria-hidden="true" className="shrink-0" />
+        {`${labelFor(selected)}${selected.kind === 'group' ? ` · ${propertyCountLabel(selected.targetCount)}` : selected.kind === 'property' ? ` · ${options.find(option => option.kind === 'market' && option.id === marketKey)?.label ?? (selected.marketKeys?.length ? MARKET_SCOPE_COPY.allMarkets : 'Property')}` : selected.kind === 'market' ? ' · Market' : ''}`}<ChevronDown size={16} aria-hidden="true" className="shrink-0 text-secondary" />
       </summary>
       <div className="visibility-scope-menu">
         {current || allProperties ? <div className="mb-2 border-b border-default pb-2">

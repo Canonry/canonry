@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import type { ComponentProps, ReactElement } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
@@ -14,7 +14,13 @@ import { getToasts } from '../src/lib/toast-store.js'
 
 afterEach(cleanup)
 
-function renderConnections(initial: ProviderConnectionSettingsDto[], options: { rejectDelete?: boolean; router?: boolean; test?: (name: string) => Response; afterSave?: () => Response | Promise<Response> } = {}) {
+function renderConnections(initial: ProviderConnectionSettingsDto[], options: {
+  rejectDelete?: boolean
+  router?: boolean
+  test?: (name: string) => Response
+  afterSave?: () => Response | Promise<Response>
+  projects?: ComponentProps<typeof ProviderConnectionsSection>['projects']
+} = {}) {
   let connections = initial
   const writes: { method: string; body: unknown; path: string }[] = []
   const restore = mockFetch((url, init) => {
@@ -37,13 +43,14 @@ function renderConnections(initial: ProviderConnectionSettingsDto[], options: { 
   onTestFinished(restore)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
+  const editor = <ProviderConnectionsSection projects={options.projects ?? []} />
   if (options.router) {
     const root = createRootRoute()
-    const settings = createRoute({ getParentRoute: () => root, path: '/settings', component: () => <><ProviderConnectionsSection projects={[]} /><Link to="/other">Leave settings</Link></> })
+    const settings = createRoute({ getParentRoute: () => root, path: '/settings', component: () => <>{editor}<Link to="/other">Leave settings</Link></> })
     const other = createRoute({ getParentRoute: () => root, path: '/other', component: () => <p>Other page</p> })
     const router = createRouter({ routeTree: root.addChildren([settings, other]), history: createMemoryHistory({ initialEntries: ['/settings'] }) })
     render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
-  } else render(<QueryClientProvider client={client}><ProviderConnectionsSection projects={[]} /></QueryClientProvider>)
+  } else render(<QueryClientProvider client={client}>{editor}</QueryClientProvider>)
   return writes
 }
 
@@ -54,12 +61,13 @@ async function manage() {
   return editor
 }
 
-test('prefills saved nonsecret fields and updates a model without resending credentials', async () => {
-  const writes = renderConnections([connectionFixture({ baseUrl: 'https://proxy.example/v1', model: 'old-model', effectiveModel: 'old-model' })])
+test.each(['old-model', null])('edits model %s directly without resending credentials or pinning a default', async model => {
+  const writes = renderConnections([connectionFixture({ baseUrl: 'https://proxy.example/v1', model, effectiveModel: model ?? 'gpt-default' })])
   const form = await manage()
   expect(within(form).getByLabelText('Replace API key')).toHaveProperty('value', '')
   expect(within(form).getByLabelText('Endpoint URL')).toHaveProperty('value', 'https://proxy.example/v1')
-  expect(within(form).getByLabelText('Model ID')).toHaveProperty('value', 'old-model')
+  expect(within(form).getByLabelText('Model ID')).toHaveProperty('value', model ?? '')
+  expect(within(form).getByLabelText('Use provider default: gpt-default')).toHaveProperty('checked', model === null)
   fireEvent.change(within(form).getByLabelText('Model ID'), { target: { value: 'custom-model' } })
   fireEvent.click(within(form).getByRole('button', { name: 'Save connection' }))
   await waitFor(() => expect(writes).toEqual([{ method: 'PUT', path: '/api/v1/settings/providers/openai', body: { expectedRevision: 'saved-revision', model: 'custom-model' } }]))
@@ -105,6 +113,15 @@ test('searching connections finds a saved provider and keeps the filter while ed
   expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveProperty('value', ' OpenAI ')
   expect(within(form).getByLabelText('Model ID')).toHaveProperty('value', 'saved-model')
   expect(within(form).getByLabelText('Replace API key')).toHaveProperty('value', '')
+  const help = within(form).getByRole('button', { name: /Projects inherit this model/ })
+  fireEvent.focus(help)
+  expect(help.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.keyDown(help, { key: 'Escape' })
+  expect(help.getAttribute('aria-expanded')).toBe('false')
+  expect(form.isConnected).toBe(true)
+  fireEvent.keyDown(help, { key: 'Escape' })
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage OpenAI' }))
+  expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveProperty('value', ' OpenAI ')
   expect(writes).toEqual([])
 })
 
@@ -191,9 +208,14 @@ test('disconnect previews project impact, including unreadable projects, and sen
     projects: [{ name: 'example', displayName: 'Example project', providers: ['openai'], sources: ['project', 'measurement-plan'] }],
     unknown: { projectCount: 1, projects: [{ name: 'drafted', displayName: 'Drafted project', sources: [ProviderConnectionUsageSources['measurement-draft']] }] },
   } })
-  const writes = renderConnections([connection])
+  const writes = renderConnections([connection], { projects: [
+    { name: 'other', displayName: 'Example project', canonicalDomain: 'other.example', providers: [], providerModels: {}, providerDispatchModes: {}, configRevision: 1 },
+    { name: 'example', displayName: 'Example project', canonicalDomain: 'shop.example', providers: ['openai'], providerModels: {}, providerDispatchModes: {}, configRevision: 2 },
+  ] })
   expect(await screen.findByText(`Used by 1 project · ${PROVIDER_CONNECTIONS_COPY.usageUnknown(1)}`)).toBeTruthy()
   await manage()
+  expect(screen.getByText('shop.example')).toBeTruthy()
+  expect(screen.queryByText('other.example')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Disconnect OpenAI' }))
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByText('Example project')).toBeTruthy()

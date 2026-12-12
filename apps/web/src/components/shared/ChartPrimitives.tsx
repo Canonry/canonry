@@ -5,8 +5,8 @@
  * Do not use custom SVG charts, Chart.js, Highcharts, D3, or any other
  * charting library. See apps/web/AGENTS.md "Charting and graph rendering".
  */
-import { formatPercent, RatioUnits } from '@canonry/canonry-contracts'
-import type { CSSProperties } from 'react'
+import { formatPercent, RatioUnits, type RatioUnit } from '@canonry/canonry-contracts'
+import { useId, type CSSProperties } from 'react'
 import {
   Area,
   Bar,
@@ -14,9 +14,13 @@ import {
   CartesianGrid,
   Cell,
   ComposedChart,
+  Dot,
+  type DotItemDotProps,
   LabelList,
   Legend,
   Line,
+  Pie,
+  PieChart,
   ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
@@ -37,6 +41,8 @@ export {
   LabelList,
   Legend,
   Line,
+  Pie,
+  PieChart,
   ReferenceArea,
   ReferenceLine,
   RechartsTooltip,
@@ -52,7 +58,7 @@ export const CHART_TOOLTIP_STYLE: {
   itemStyle: CSSProperties
 } = {
   contentStyle: {
-    backgroundColor: 'var(--chart-tooltip-bg, #0a0a0a)',
+    backgroundColor: 'var(--chart-tooltip-bg, #0b0e12)',
     border: 'none',
     borderRadius: 'var(--radius-material-tooltip)',
     boxShadow: 'var(--shadow-material-tooltip)',
@@ -439,9 +445,67 @@ export function MultiAxisTrendChart({
   )
 }
 
+export const VISIBILITY_MARGIN = { top: 10, right: 21, bottom: 0, left: 0 }
+
+/** Use actual observations for ticks, including the two endpoints. Bucket
+ * identifiers are only coordinates. Their caller provides the observed date. */
+export function VisibilityAxes({ axis, unit, halfScale }: {
+  halfScale?: boolean
+  unit?: RatioUnit
+  axis: { key: 'time' | 'createdAt'; values: number[] } | { key: 'date'; values: string[]; label: (key: string) => string }
+}) {
+  const instants = axis.key !== 'date'
+  const fraction = unit ? unit === RatioUnits.fraction : instants
+  const count = Math.min(8, axis.values.length)
+  const ticks = Array.from({ length: count }, (_, i) => axis.values[Math.round(i * (axis.values.length - 1) / Math.max(1, count - 1))]!)
+  return <>
+    <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
+    <XAxis dataKey={axis.key} {...(instants ? { type: 'number', scale: 'time', domain: ['dataMin', 'dataMax'] } as const : {})}
+      ticks={ticks} tick={CHART_AXIS_TICK} tickSize={0} tickMargin={17} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }}
+      interval="preserveStartEnd" minTickGap={36} tickFormatter={value => axis.key === 'date' ? axis.label(String(value))
+        : new Date(Number(value)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} />
+    <YAxis domain={fraction ? [0, 1] : [0, halfScale ? 50 : 100]} ticks={fraction ? [0, 0.25, 0.5, 0.75, 1] : halfScale ? [0, 10, 20, 30, 40, 50] : [0, 25, 50, 75, 100]}
+      tick={{ ...CHART_AXIS_TICK, textAnchor: 'start' }} tickSize={0} tickMargin={38} tickLine={false} axisLine={false} width={38}
+      tickFormatter={value => formatPercent(Number(value), fraction ? RatioUnits.fraction : RatioUnits.percent).replace(/\.0%$/, '%')} />
+  </>
+}
+
+/** Fill only the leading visible signal, with the same missing points as its line. */
+export function VisibilityArea({ dataKey, color, segmented = false }: { dataKey: string; color: string; segmented?: boolean }) {
+  const id = useId()
+  return <>
+    {!segmented && <defs>
+      <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0" stopColor={color} stopOpacity={0.18} />
+        <stop offset="1" stopColor={color} stopOpacity={0.008} />
+      </linearGradient>
+    </defs>}
+    <Area type="linear" dataKey={dataKey} stroke="none" baseValue={0} fill={segmented ? color : `url(#${id})`}
+      fillOpacity={segmented ? 0.075 : 1} dot={false} activeDot={false} tooltipType="none" legendType="none"
+      connectNulls={false} isAnimationActive={false} />
+  </>
+}
+
+/** Retain the last point, both sides of a break and isolated observations.
+ * A multi-project chart supplies its own markers before merging timelines. */
+export function visibilityDot(color: string | undefined, hollow = false, markers?: Map<number, 'last' | 'gap'>) {
+  return ({ index, points, cx, cy, payload }: Pick<DotItemDotProps, 'index' | 'points' | 'cx' | 'cy'> & { payload: { time?: number } }) => {
+    if (cx == null || cy == null) return null
+    const marker = markers ? markers.get(payload.time!)
+      : index === points.length - 1 ? 'last'
+        : points[index + 1]?.y == null || (index > 0 && points[index - 1]?.y == null) ? 'gap' : undefined
+    if (!marker) return null
+    const surface = 'var(--chart-tooltip-bg)'
+    return <Dot cx={cx} cy={cy} r={marker === 'last' ? 4 : 3.5} strokeDasharray="none" fill={hollow ? surface : color}
+      stroke={hollow || marker === 'gap' ? color : surface} strokeWidth={marker === 'last' ? 1.7 : 2} />
+  }
+}
+
 /** Each project runs at different instants. Connect across other projects'
  * timestamps only within one continuous, measured series. */
-export function ProjectTrendPlot({ label, series }: {
+export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, highlight }: {
+  unit?: RatioUnit
+  highlight?: number
   label: string
   series: {
     label: string
@@ -453,10 +517,15 @@ export function ProjectTrendPlot({ label, series }: {
   const instants = new Map<number, Record<string, number>>()
   const lines = series.flatMap(({ label: name, slot, points, color }) => {
     const keys = new Set<string>()
+    const markers = new Map<number, 'last' | 'gap'>()
     let segment = 0
-    for (const point of points) {
+    for (const [index, point] of points.entries()) {
       if (point.continuity !== 'comparable' || point.rate === null) segment++
       if (point.rate === null) continue
+      const next = points.at(index + 1)
+      if (!next) markers.set(point.time, 'last')
+      else if (unit === RatioUnits.percent && points.length <= 10) markers.set(point.time, 'gap')
+      else if (next.continuity !== 'comparable' || next.rate === null || (index > 0 && (point.continuity !== 'comparable' || points[index - 1]?.rate === null))) markers.set(point.time, 'gap')
       const key = `line-${slot}-${segment}`
       keys.add(key)
       const instant = instants.get(point.time) ?? { time: point.time }
@@ -464,21 +533,18 @@ export function ProjectTrendPlot({ label, series }: {
       instants.set(point.time, instant)
     }
     return [...keys].map(key => (
-      <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeWidth={2}
-        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={{ r: 3, strokeDasharray: 'none' }} isAnimationActive={false} />
+      <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeOpacity={highlight == null || highlight === slot ? 1 : 0.18} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round"
+        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={highlight != null && highlight !== slot ? false : visibilityDot(color, unit === RatioUnits.percent && slot !== 0, markers)} isAnimationActive={false} />
     ))
   })
   const data = [...instants.values()].sort((a, b) => a.time! - b.time!)
   return (
-    <div role="img" aria-label={label} className="h-48 w-full">
+    <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart accessibilityLayer data={data} margin={{ top: 8, right: 20, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
-          <XAxis type="number" dataKey="time" scale="time" domain={['dataMin', 'dataMax']} tick={CHART_AXIS_TICK} tickLine={false} minTickGap={28}
-            axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={value => new Date(Number(value)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} />
-          <YAxis domain={[0, 1]} tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} width={52} tickFormatter={value => formatPercent(Number(value), RatioUnits.fraction)} />
+        <ComposedChart accessibilityLayer data={data} margin={VISIBILITY_MARGIN}>
+          <VisibilityAxes unit={unit} halfScale={unit === RatioUnits.percent && series.every(line => line.points.every(point => point.rate === null || point.rate <= 50))} axis={{ key: 'time', values: data.map(point => point.time!) }} />
           <RechartsTooltip {...CHART_TOOLTIP_STYLE} labelFormatter={value => new Date(Number(value)).toLocaleString()}
-            formatter={value => typeof value === 'number' ? formatPercent(value, RatioUnits.fraction) : 'Not measured'} />
+            formatter={value => typeof value === 'number' ? formatPercent(value, unit) : 'Not measured'} />
           {lines}
         </ComposedChart>
       </ResponsiveContainer>

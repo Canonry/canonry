@@ -12,7 +12,7 @@ import { createAppRouter } from '../src/router/router.js'
 import { preloadAllLazyRoutes } from '../src/router/routes.js'
 
 // Regression coverage for the "Mentioned" / "Competitor pressure" stat-cell
-// alignment defect on the Overview rows: the two stat cells in a
+// alignment defect on the Overview rows: all stat cells in a
 // `.project-row` must expose the SAME label/value/caption structure so
 // `lg:items-center` can center them onto a shared baseline. Before the fix,
 // "Mentioned" carried an optional 4th providerCoverage line and the pressure
@@ -59,7 +59,7 @@ function activityOf(doc: Document): Element {
   return [...doc.querySelectorAll('h2')].find(node => node.textContent === 'Activity')!.closest('section')!
 }
 
-test('every project row has exactly two stat cells, each a three-slot label/value/caption block', async () => {
+test('every project row has separate mention, citation and pressure cells, each a three-slot label/value/caption block', async () => {
   const doc = await renderOverview()
 
   const rows = [...doc.querySelectorAll('.project-row')]
@@ -67,7 +67,7 @@ test('every project row has exactly two stat cells, each a three-slot label/valu
 
   for (const row of rows) {
     const blocks = statBlocks(row)
-    expect(blocks.length).toBe(2)
+    expect(blocks.length).toBe(3)
 
     for (const block of blocks) {
       const slots = slotClasses(block)
@@ -86,7 +86,7 @@ test('the competitor pressure label names its metric, the same for sight and scr
   expect(rows.length).toBe(3)
 
   for (const row of rows) {
-    const [, pressureBlock] = statBlocks(row)
+    const [, , pressureBlock] = statBlocks(row)
     const label = pressureBlock!.querySelector('.metric-inline-label')!
 
     // A bare "Pressure" left the figure undefined for sighted readers.
@@ -111,7 +111,7 @@ test('a project with no competitors reads "No competitors set", not the API\'s "
 
   const rows = [...doc.querySelectorAll('.project-row')]
   expect(rows.map(row => row.querySelector('.project-name')!.textContent)).toEqual(['Citypoint Dental NYC', 'Harbor Legal Group', 'Northstar Orthopedics'])
-  expect(rows.map(row => statBlocks(row)[1]!.querySelector('.metric-inline-value')!.textContent)).toEqual([
+  expect(rows.map(row => statBlocks(row)[2]!.querySelector('.metric-inline-value')!.textContent)).toEqual([
     'No competitors set', 'None', 'Not measured',
   ])
 })
@@ -204,14 +204,19 @@ test('shows non-brand server rates, names, and counts without mixing branded or 
   expect(rows.map(row => statBlocks(row)[0]!.querySelector('.metric-inline-value')?.textContent)).toEqual([
     '66.7% · non-brand queries', '0% · non-brand queries', 'Not measured · non-brand queries',
   ])
-  expect(rows.map(row => statBlocks(row)[0]!.querySelector('.metric-inline-caption')?.textContent)).toEqual(['2 of 3 answers', '0 of 2 answers', 'Not measured'])
+  expect(rows.map(row => statBlocks(row)[0]!.querySelector('.metric-inline-caption')?.textContent)).toEqual(['2 of 3 answers', '0 of 2 answers', ''])
+  expect(rows.map(row => statBlocks(row)[1]!.querySelector('.metric-inline-value')?.textContent)).toEqual([
+    '33.3% · non-brand queries', '50.0% · non-brand queries', 'Not measured · non-brand queries',
+  ])
+  expect(rows.map(row => statBlocks(row)[1]!.querySelector('.metric-inline-caption')?.textContent)).toEqual(['1 of 3 answers', '1 of 2 answers', ''])
   expect(rows[0]!.querySelector('.project-name')!.textContent).toBe('Human project name')
   expect(rows[0]!.querySelector('a')!.getAttribute('href')).not.toContain('Human')
   const branded = rows[0]!.querySelector('details')!
   expect(branded.hasAttribute('open')).toBe(false)
-  expect(branded.querySelector('summary')!.textContent).toBe('Branded queries')
+  expect(branded.querySelector('summary')!.textContent).toContain('Other query classes for Human project name')
+  expect(branded.textContent).toContain('Branded queries')
   expect(branded.textContent).toContain('90.0% · branded queries · 9 of 10 answers')
-  expect(rows[2]!.querySelector('summary')!.textContent).toBe('Unclassified queries')
+  expect(rows[2]!.querySelector('details')!.textContent).toContain('Unclassified queries')
   // The API exposes no class-specific trend to place beside these figures.
   expect(doc.querySelector('.project-row .sparkline')).toBeNull()
 })
@@ -222,7 +227,7 @@ test('shows an awaiting-baseline state rather than zero performance', async () =
   const doc = await renderOverview(fixture => {
     fixture.dashboard.portfolioOverview.projects.forEach(project => { project.hasMeasurement = false; project.mentionPopulations = undefined })
   }, true)
-  expect([...doc.querySelectorAll('.metric-inline-value')].map(node => node.textContent)).toEqual(Array.from({ length: 3 }, () => ['Not measured · non-brand queries', 'Not measured']).flat())
+  expect([...doc.querySelectorAll('.metric-inline-value')].map(node => node.textContent)).toEqual(Array.from({ length: 3 }, () => ['Not measured · non-brand queries', 'Not measured · non-brand queries', 'Not measured']).flat())
 })
 
 
@@ -259,7 +264,7 @@ function sentimentOverview(branded: Parameters<typeof aggregateSentiment>[0]) {
   }
 }
 
-test('one branded sentiment value aligns with the other stats and keeps help outside the project link', async () => {
+test('one branded sentiment value belongs to the project identity and keeps help outside the link', async () => {
   // Ten branded ratings, the fewest that show a favorable share: 5 favorable, 5 mixed.
   const sentiment = sentimentOverview(Array.from({ length: 10 }, (_, index) => ({
     assessmentId: `a${index}`, sourceSnapshotId: `s${index}`, outcome: index % 2 === 0 ? 'favorable' as const : 'mixed' as const,
@@ -279,16 +284,15 @@ test('one branded sentiment value aligns with the other stats and keeps help out
   // The branded counts, 10 of 10 judged, never overall's 30 of 30.
   expect(help.getAttribute('aria-label')).toContain('10 of 10 judged')
   expect(help.getAttribute('aria-label')).not.toContain('30 of 30')
-  expect(row.classList.contains('project-row-with-sentiment')).toBe(true)
+  expect(row.querySelector('.project-row-primary')!.contains(metric)).toBe(true)
   expect(statBlocks(row)).toHaveLength(3)
-  expect(metric.querySelector('.metric-inline-block')!.children).toHaveLength(3)
-  expect(metric.querySelector('.metric-inline-label')!.textContent).toBe('Sentiment')
-  expect(metric.querySelector('.metric-inline-value')!.textContent).toBe('50.0% favorable judgments, branded queries')
+  expect(metric.textContent).toContain('Branded sentiment')
+  expect(metric.textContent).toContain('50.0% favorable judgments, branded queries')
   expect(metric.textContent).not.toContain('80.0%')
   expect(metric.textContent).not.toContain('95.0%')
   expect(metric.textContent).not.toContain('Unavailable')
   expect(metric.textContent).not.toContain('judged')
-  expect(metric.querySelectorAll('.metric-inline-value')).toHaveLength(1)
+  expect(row.querySelectorAll('[data-sentiment-score]')).toHaveLength(1)
 })
 
 test('when any project shows sentiment, every row keeps the same columns so Mentioned lines up', async () => {
@@ -300,27 +304,20 @@ test('when any project shows sentiment, every row keeps the same columns so Ment
   const rows = [...doc.querySelectorAll('.project-row')]
   expect(rows.length).toBeGreaterThan(1)
   for (const row of rows) {
-    // Same grid template and the same number of stat cells in every row.
-    expect(row.classList.contains('project-row-with-sentiment')).toBe(true)
     expect(row.querySelectorAll(':scope > .project-row-stat')).toHaveLength(3)
     expect(row.querySelector(':scope > .project-row-stat .metric-inline-label')!.textContent).toBe('Mentioned · non-brand')
   }
-  const placeholders = doc.querySelectorAll('[data-sentiment-placeholder]')
-  expect(placeholders).toHaveLength(rows.length - 1)
-  for (const cell of placeholders) {
-    expect(cell.getAttribute('aria-hidden')).toBe('true')
-    expect(cell.textContent).toBe('')
-  }
+  expect(rows[0]!.querySelector('.project-row-primary')!.textContent).toContain('100% favorable')
+  for (const row of rows.slice(1)) expect(row.textContent).not.toContain('Branded sentiment')
 })
 
-test('with no project showing sentiment, rows keep two stat cells and no reserved column', async () => {
+test('with no project showing sentiment, rows keep three stat cells and no reserved column', async () => {
   const doc = await renderOverview()
   const rows = [...doc.querySelectorAll('.project-row')]
   for (const row of rows) {
-    expect(row.classList.contains('project-row-with-sentiment')).toBe(false)
-    expect(row.querySelectorAll(':scope > .project-row-stat')).toHaveLength(2)
+    expect(row.querySelectorAll(':scope > .project-row-stat')).toHaveLength(3)
+    expect(row.querySelector('[data-sentiment-score]')).toBeNull()
   }
-  expect(doc.querySelectorAll('[data-sentiment-placeholder]')).toHaveLength(0)
 })
 
 test('below 10 branded ratings the value reads "too few", as the Tone card does, whatever overall counts', async () => {
@@ -334,10 +331,9 @@ test('below 10 branded ratings the value reads "too few", as the Tone card does,
     fixture.dashboard.portfolioOverview.projects[0]!.sentiment = sentiment
   })
   const metric = doc.querySelector('[data-sentiment-score]')!
-  // The slot stays, so the row keeps its grid; the counts stay in the ⓘ.
-  expect(metric.closest('.project-row')!.classList.contains('project-row-with-sentiment')).toBe(true)
+  expect(statBlocks(metric.closest('.project-row')!)).toHaveLength(3)
   expect(metric.querySelector('button')!.getAttribute('aria-label')).toContain('2 of 2 judged')
-  expect(metric.querySelector('.metric-inline-value')!.textContent).toBe('too few ratings for a favorable share, 2 of 10 needed, branded queries')
+  expect(metric.textContent).toContain('too few ratings for a favorable share, 2 of 10 needed, branded queries')
   expect(metric.textContent).not.toContain('%')
 })
 
@@ -349,9 +345,7 @@ test('an unjudged branded score leaves no sentiment metric or grid slot, even wi
   })
   const row = doc.querySelector('.project-row')!
   expect(row.querySelector('[data-sentiment-score]')).toBeNull()
-  expect(row.classList.contains('project-row-with-sentiment')).toBe(false)
-  expect(statBlocks(row)).toHaveLength(2)
-  expect(doc.querySelectorAll('[data-sentiment-placeholder]')).toHaveLength(0)
+  expect(statBlocks(row)).toHaveLength(3)
 })
 
 test('Activity\'s empty state names the window it read, and leaves out the Runs link in an embed', async () => {
@@ -361,13 +355,13 @@ test('Activity\'s empty state names the window it read, and leaves out the Runs 
   }
 
   const operator = activityOf(await renderOverview(quiet))
-  expect(operator.textContent).toContain('No failed or running jobs since Oct 27, 2026.')
+  expect(operator.textContent).toContain('No jobs need attention since Oct 27, 2026')
   expect([...operator.querySelectorAll('a')].map(link => link.textContent)).toEqual(['All runs'])
 
   window.__CANONRY_CONFIG__ = { embed: { enabled: true } } as typeof window.__CANONRY_CONFIG__
   onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
   const embedded = activityOf(await renderOverview(quiet))
-  expect(embedded.textContent).toContain('No failed or running jobs since Oct 27, 2026.')
+  expect(embedded.textContent).toContain('No jobs need attention since Oct 27, 2026')
   expect(embedded.querySelectorAll('a')).toHaveLength(0)
 })
 

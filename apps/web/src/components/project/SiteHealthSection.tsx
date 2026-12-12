@@ -1,3 +1,4 @@
+import { ReportFrame } from '../shared/ReportFrame.js'
 import { DataTableSearch } from '../shared/DataTableControls.js'
 import { ReportHeading, ReportPager, ReportSort, useReportTable, type ReportColumn } from './GscReportTable.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
@@ -1083,7 +1084,7 @@ function InventoryTable({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="site-health-inventory-heading" tabIndex={-1} className="scroll-mt-20 text-heading-16 text-heading">Pages</h2>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-14 text-secondary">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-13 text-secondary">
             <p>
               {table.totalPages === 1 && !table.hasQuery
                 ? `Showing ${metricValue(pages.length)} of ${metricValue(total)} ${noun}.`
@@ -1139,7 +1140,7 @@ function InventoryTable({
         </dl>
       </details>
 
-      <div className="evidence-table-wrap">
+      <div className="evidence-table-wrap report-table-wrap">
         <table className="evidence-table site-health-table readiness-table">
           <thead>
             <tr>
@@ -1166,10 +1167,10 @@ function InventoryTable({
                       className="block max-w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
                       title={page.url}
                     >
-                      <span className="block whitespace-normal font-mono text-button-14 text-link [overflow-wrap:anywhere]">{address.path}</span>
-                      {siteLine && <span className="block truncate text-label-12-mono text-secondary">{siteLine}</span>}
+                      <span className="block whitespace-normal text-copy-14-strong text-link [overflow-wrap:anywhere]">{address.path}</span>
+                      {siteLine && <span className="block truncate text-label-13 text-secondary">{siteLine}</span>}
                       {address.query && (
-                        <span className="line-clamp-2 [overflow-wrap:anywhere] text-label-12-mono text-secondary">{address.query}</span>
+                        <span className="line-clamp-2 [overflow-wrap:anywhere] text-copy-13-mono text-secondary">{address.query}</span>
                       )}
                     </button>
                   </td>
@@ -1180,7 +1181,7 @@ function InventoryTable({
                   <td data-label="Links in" className="text-right tabular-nums">{metricValue(page.inboundUniqueEdges)}</td>
                   <td data-label="Links out" className="text-right tabular-nums">{metricValue(page.outboundUniqueEdges)}</td>
                   <td data-label="Link importance" className="text-right tabular-nums">{formatImportance(page.linkScoreNormalized)}</td>
-                  <td data-label="Score" className="text-right tabular-nums">{formatHealth(page)}</td>
+                  <td data-label="Score" className="text-right text-primary tabular-nums">{formatHealth(page)}</td>
                 </tr>
               )
             })}
@@ -1188,7 +1189,7 @@ function InventoryTable({
         </table>
       </div>
       {table.totalRows === 0 && (
-        <p className="border-x border-b border-default px-4 py-8 text-center text-copy-14 text-secondary">
+        <p className="report-empty">
           {!table.hasQuery
             ? filterUnavailable
               ? 'This scan cannot be filtered. Choose All pages to see the full list.'
@@ -2334,33 +2335,74 @@ export function SiteHealthSection({
     tabRefs.current[nextIndex]?.focus()
   }
 
-  return (
-    <div className="readiness-workspace space-y-5">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          {/* The selected tab already says "Agent Readiness", so this row is
-              named for what it reports: the shown scan's state, score and date. */}
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="text-heading-20 text-heading">{showingEarlier ? 'Earlier scan' : 'Audit scan'}</h2>
-            <InfoTooltip text={SITE_HEALTH_VIEW_DESCRIPTIONS[view]} />
-            <ToneBadge tone={scanTone(status)}>{exactProgressUnavailable ? 'Unavailable' : statusLabel}</ToneBadge>
-            {headerScore && (
-              <button type="button" className="rounded-sm text-button-14 tabular-nums text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-mono-400"
-                onClick={() => {
-                  selectView('technical')
-                  tabRefs.current[SITE_HEALTH_VIEWS.findIndex(item => item.id === 'technical')]?.focus()
-                }}>{headerScore}</button>
-            )}
-            {selectedRun && (
-              <span className="text-label-12 text-muted">{formatScanDate(selectedRun.finishedAt ?? selectedRun.startedAt)}</span>
+  const coverage = crawl?.hasCrawlData ? (
+    <div className="grid h-full grid-cols-2 items-start gap-x-5 gap-y-4">
+      <div className="min-w-0">
+        <div className="flex items-center gap-1 text-label-13 text-secondary">
+          Pages found
+          <InfoTooltip text={siteHealthMetricHelp('pagesFound', false)} />
+        </div>
+        <div className="mt-1 text-heading-20 tabular-nums text-heading">{metricValue(crawl.counts.pagesDiscovered)}</div>
+      </div>
+      <div className="min-w-0">
+        <div className="flex items-center gap-1 text-label-13 text-secondary">
+          Pages checked
+          <InfoTooltip text={siteHealthMetricHelp('pagesChecked', false)} />
+        </div>
+        <div className="mt-1 text-heading-20 tabular-nums text-heading">{metricValue(crawl.counts.pagesFetched)}</div>
+        {crawlErrors > 0 && (
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 text-copy-13">
+            <span className="text-caution">{metricValue(crawlErrors)} crawl {crawlErrors === 1 ? 'error' : 'errors'}</span>
+            {detailsEnabled && (view !== 'inventory' || inventoryFilter !== 'failed' || pageSiteFilter !== 'all') && (
+              <button type="button" onClick={openFailedPages} className="rounded-sm text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
+                View pages
+              </button>
             )}
           </div>
+        )}
+      </div>
+      <div className="min-w-0">
+        <div className="text-label-13 text-secondary" title={siteGraphStatusDescription('eligible')}>Indexable</div>
+        <div className="mt-1 text-heading-20 tabular-nums text-heading">{metricValue(crawl.counts.pagesEligible)}</div>
+      </div>
+      <div className="min-w-0">
+        <div className="flex items-center gap-1 text-label-13 text-secondary">
+          Internal links
+          <InfoTooltip text={siteHealthMetricHelp('internalLinks', false)} />
+        </div>
+        <div className="mt-1 text-heading-20 tabular-nums text-heading">{metricValue(crawl.counts.internalLinks ?? null)}</div>
+      </div>
+    </div>
+  ) : undefined
+
+  const scanSummary = (
+    <header>
+      <ReportFrame comparison={coverage}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+          <h2 className="text-heading-16 text-heading">{showingEarlier ? 'Earlier scan' : 'Audit scan'}</h2>
+          <InfoTooltip text={SITE_HEALTH_VIEW_DESCRIPTIONS[view]} />
+          <ToneBadge tone={scanTone(status)}>{exactProgressUnavailable ? 'Unavailable' : statusLabel}</ToneBadge>
+          {headerScore && (view === 'technical' && !finding ? (
+            <span className="order-last w-full text-heading-24 tabular-nums text-heading">{headerScore}</span>
+          ) : (
+            <button type="button" className="order-last flex w-full items-center gap-1 rounded-sm text-left text-heading-24 tabular-nums text-heading underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-mono-400"
+              onClick={() => {
+                selectView('technical')
+                tabRefs.current[SITE_HEALTH_VIEWS.findIndex(item => item.id === 'technical')]?.focus()
+              }}>
+              {headerScore}
+              <ChevronRight className="size-5 text-secondary" aria-hidden="true" />
+            </button>
+          ))}
+          {selectedRun && (
+            <span className="text-label-13 text-secondary">{formatScanDate(selectedRun.finishedAt ?? selectedRun.startedAt)}</span>
+          )}
         </div>
 
-        <div className="flex min-w-0 flex-wrap items-start gap-2">
+        <div className="mt-4 flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1.5 empty:hidden">
           {/* A picker with nothing to pick until a scan has finished. */}
           {hasScanHistory && (
-            <div className="grid min-w-0 gap-1 text-label-12 text-muted">
+            <div className="grid min-w-0 grow basis-40 gap-1 text-label-13 text-secondary sm:max-w-56">
               <div className="flex items-center gap-1.5">
                 <label htmlFor={scanHistoryId}>Scan history</label>
                 <InfoTooltip text={DEFAULT_SCAN_HELP} placement="bottom" />
@@ -2386,7 +2428,7 @@ export function SiteHealthSection({
           )}
 
           {scanSettingsShown && (
-            <div className="grid min-w-0 max-w-full gap-1.5 sm:justify-items-end">
+            <>
               <div className={cn('flex flex-wrap items-end gap-2', hasScanHistory && 'pt-5')}>
               <details ref={scanSettings} className="group relative" onKeyDown={(event) => {
                 if (event.key !== 'Escape' || !event.currentTarget.open) return
@@ -2513,7 +2555,7 @@ export function SiteHealthSection({
                 {activeAudit?.status === 'running' ? 'Scan running' : activeAudit?.status === 'queued' ? 'Scan queued' : 'Run scan'}
               </WriteButton>
               </div>
-              <p id="next-audit-scope" className="max-w-md text-copy-13 text-secondary [overflow-wrap:anywhere] sm:text-right">
+              <p id="next-audit-scope" className="min-w-0 basis-full text-copy-13 text-secondary [overflow-wrap:anywhere]">
                 {scanScope ?? (projectQuery.isError ? 'Scan settings unavailable.' : 'Loading scan settings…')}
                 {projectQuery.isError && <Button size="sm" variant="ghost" onClick={() => void projectQuery.refetch()}>Retry settings</Button>}
               </p>
@@ -2533,54 +2575,17 @@ export function SiteHealthSection({
                   </div>
                 </SheetContent>
               </Sheet>
-            </div>
+            </>
           )}
         </div>
-      </header>
-      {managedScanForViewer && <ManagedSweepStatus projectName={projectName} kind={RunKinds['site-audit']} loadSchedule={!publicDemo} />}
+        {managedScanForViewer && <div className="mt-3"><ManagedSweepStatus projectName={projectName} kind={RunKinds['site-audit']} loadSchedule={!publicDemo} /></div>}
+      </ReportFrame>
+    </header>
+  )
 
-      {/* The scan's counts stay put across Map, Pages and Score, so each view's
-          own counts ("72 pages", "70 pages scored") read against the same four
-          numbers. */}
-      {crawl?.hasCrawlData && (
-        <div className="grid grid-cols-2 divide-x divide-y divide-default material-base sm:grid-cols-4 sm:divide-y-0">
-          <div className="px-4 py-3">
-            <div className="flex items-center gap-1 text-label-12 text-muted">
-              Pages found
-              <InfoTooltip text={siteHealthMetricHelp('pagesFound', false)} />
-            </div>
-            <div className="mt-1 text-label-20-strong tabular-nums text-heading">{metricValue(crawl.counts.pagesDiscovered)}</div>
-          </div>
-          <div className="px-4 py-3">
-            <div className="flex items-center gap-1 text-label-12 text-muted">
-              Pages checked
-              <InfoTooltip text={siteHealthMetricHelp('pagesChecked', false)} />
-            </div>
-            <div className="mt-1 text-label-20-strong tabular-nums text-heading">{metricValue(crawl.counts.pagesFetched)}</div>
-            {crawlErrors > 0 && (
-              <div className="mt-1 flex flex-wrap items-center gap-x-2 text-label-14">
-                <span className="text-caution">{metricValue(crawlErrors)} crawl {crawlErrors === 1 ? 'error' : 'errors'}</span>
-                {detailsEnabled && (view !== 'inventory' || inventoryFilter !== 'failed' || pageSiteFilter !== 'all') && (
-                  <button type="button" onClick={openFailedPages} className="rounded-sm text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
-                    View pages
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-          <div className="px-4 py-3">
-            <div className="text-label-12 text-muted" title={siteGraphStatusDescription('eligible')}>Indexable</div>
-            <div className="mt-1 text-label-20-strong tabular-nums text-heading">{metricValue(crawl.counts.pagesEligible)}</div>
-          </div>
-          <div className="px-4 py-3">
-            <div className="flex items-center gap-1 text-label-12 text-muted">
-              Internal links
-              <InfoTooltip text={siteHealthMetricHelp('internalLinks', false)} />
-            </div>
-            <div className="mt-1 text-label-20-strong tabular-nums text-heading">{metricValue(crawl.counts.internalLinks ?? null)}</div>
-          </div>
-        </div>
-      )}
+  return (
+    <div className="readiness-workspace space-y-5">
+      {scanSummary}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-default">
         <div role="tablist" aria-label="Agent Readiness views" aria-orientation="horizontal" className="flex min-w-0 gap-5">
@@ -2731,6 +2736,7 @@ export function SiteHealthSection({
               projectId={projectId}
               key={resolvedRunId}
               runId={resolvedRunId}
+              scanSummary={headerScore && score?.runId ? { runId: score.runId, showsCoverage: Boolean(coverage) } : undefined}
               rootHost={rootHost}
               auditNodes={auditNodes}
               onInspect={(nodeKey, factorId, url, trigger) => {

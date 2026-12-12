@@ -92,7 +92,7 @@ function responses(read: (url: URL) => Response): URL[] {
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
     if (url.pathname.endsWith('/projects')) return json([{ id: 'example-id', name: 'example', canonicalDomain: 'example.com' }])
-    if (url.pathname.endsWith('/traffic/sources')) return json({ sources: [] })
+    if (url.pathname.endsWith('/traffic/status')) return json({ sources: [] })
     reads.push(url)
     return read(url)
   })
@@ -414,6 +414,16 @@ test.each(['viewer', 'embed'])('journeys make no private requests in %s mode', a
   await mount('/projects/example/journeys', mode === 'viewer' ? { name: 'Viewer', role: 'viewer' } : null)
   await screen.findByText('Journeys are unavailable for view-only accounts and embedded reports.')
   expect(screen.queryByRole('navigation', { name: 'Journey view' })).toBeNull()
+  expect(reads).toEqual([])
+})
+
+test.each(['visitors', 'agents'])('the demo links from %s to the same project’s server traffic without issuing unavailable reads', async view => {
+  window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
+  const reads = visitorResponses()
+  await mount(`/projects/example/journeys?journeyView=${view}`)
+  expect((await screen.findByRole('link', { name: 'View server traffic' })).getAttribute('href')).toBe('/projects/example/traffic')
+  expect(screen.getByText(/view-only demo/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   expect(reads).toEqual([])
 })
 

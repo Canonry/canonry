@@ -3,7 +3,8 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import { compileAppStyles } from './compiled-app-css.js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
-import { projectSectionTabs, ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
+import { projectSectionTabs } from '../src/components/layout/ProjectSidebarLinks.js'
+import { ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
 
 // Exercise the separate Settings tab used by embeds. Standalone dashboard
 // permissions and the Project settings menu item are covered in portfolio-route.

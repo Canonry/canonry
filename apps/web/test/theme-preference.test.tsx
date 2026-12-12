@@ -73,7 +73,7 @@ function changeSystem(dark: boolean) {
 function expectTheme(mode: 'light' | 'dark', target: Document = document) {
   expect(target.documentElement.dataset.theme).toBe(mode)
   expect(target.documentElement.style.colorScheme).toBe(mode)
-  expect(target.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(mode === 'light' ? '#ffffff' : '#0a0a0a')
+  expect(target.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(mode === 'light' ? '#ffffff' : '#0b0e12')
 }
 
 function chooseTheme(value: 'light' | 'dark' | 'system') {

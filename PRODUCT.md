@@ -5,6 +5,24 @@ register: product
 Use the [dashboard build guide](docs/dashboard-design.md) for screen patterns,
 the hotel portfolio walkthrough and the Activity example.
 
+## The first screen
+
+An operator should be able to pick a project, see what changed and reach the
+exact answer, source or affected page. Give each view one primary decision.
+Show enough context to judge the result without expanding a row. Save model
+details, configuration and diagnostics for the point where they help.
+
+Use AI Visibility as the reference for analytical work. Simple and Advanced
+follow the same reading order. A larger portfolio adds a way to narrow the
+scope while keeping the meaning of each figure. Overview compares projects.
+Activity explains acquisition. Search, SEO and Agent Readiness help someone
+find an affected page and decide what to investigate.
+
+Before adding a control, identify the decision it changes. Reuse the selection
+that already owns it. Remove duplicates and replace low-value defaults with
+the most useful evidence. Retain distinct tasks, permissions and access to
+the saved record. See the dashboard build guide for examples.
+
 ## Query control and visibility
 
 AI Visibility shows measured trends, query performance, answers, sources, and competitors.
@@ -12,8 +30,13 @@ Queries controls assignments and keeps ICP discovery and bounded tests in a sepa
 Research reports brand-name matches and project-domain citations separately from verified property measurement. Direct query entry is the default for every authorized role. Optional patterns repeat across explicit markets, properties, or configured locations. Groups never become research destinations. Each preview shows editable final query text and a separate provider location. A destination never silently sets provider geography. Users review every concrete query before a repeat request starts. Named saved patterns are optional authoring aids, not active measurement templates. Authorized writers can save patterns in the browser. Research stays available without a portfolio plan. Saved runs retain each destination, pattern provenance, and execution settings. Tracking review preselects only a saved run's own market or property and exposes its property assignments. A new tracked query never defaults to every location; Every location is an explicit writer choice. The server classifies final text against project and property identities, independent of the source pattern.
 Publication starts no provider work. New assignments await the project-wide sweep.
 Simple sites and portfolios use the same report contract with separate query-class populations.
-The Simple dashboard keeps its trend controls, coverage summary, competitive gaps,
-and query evidence. The Advanced report layout is reserved for published portfolios.
+The Simple dashboard leads from the trend and coverage summary into query evidence.
+Show Mentioned and Cited side by side. In both portfolio types, keep detailed
+competitor reports expanded below query evidence where the scope supports them.
+The Advanced report layout is reserved for published portfolios.
+Group Simple queries by saved topics. Keep Advanced queries flat until the
+plan stores topics. Selecting a query opens its saved history. Writers can
+use Edit beside the query to review changes before publishing.
 Groups collect properties and can declare a parent Group for navigation. Start with top-level Groups, then follow the declared hierarchy with subgroups expanded and the parent's full property list collapsed. Leaf Groups show their Properties in an expanded disclosure. Both lists can be collapsed, and reopening the picker restores the selected Group or a Property's declared group context. Parent membership contains every child Property; overlap between sibling Groups is allowed. Changing only group navigation parents preserves measurement comparability. Markets select explicit execution-context edges.
 
 ## Product purpose
@@ -50,7 +73,7 @@ Users usually arrive to answer four questions, in this order:
 - Keep mention and citation signals independent. A brand named in answer text
   is not the same as a domain cited in the source list.
 - In Simple projects, keep suggested queries and the Latest signals block out
-  of the overview. Show query-class labels and a filter in Query evidence.
+  of the overview. Use one query-class control for the report and label the resulting evidence.
 - Classify Simple queries from the current project brand names. Preserve
   Advanced Measurement classes from the published Target assignments.
 - Use direct provider adapters for API sweeps, with explicit model selection

@@ -416,12 +416,12 @@ test('embed shows the query evidence and By engine cards and omits past sweeps a
   const operatorDoc = parseHtml(await renderAt('/projects/project_citypoint'))
 
   expect(detailsForTitle(operatorDoc, 'Query evidence')?.hasAttribute('open')).toBe(true)
-  expect(cardForTitle(operatorDoc, 'By engine')).not.toBeNull()
+  expect(operatorDoc.querySelector('section[aria-label="By engine"], table[aria-label^="By engine,"]')).not.toBeNull()
   expect(cardForTitle(operatorDoc, 'By topic')).not.toBeNull()
   expect(cardForTitle(operatorDoc, 'Past checks')).not.toBeNull()
 
   expect(detailsForTitle(embedDoc, 'Query evidence')?.hasAttribute('open')).toBe(true)
-  expect(cardForTitle(embedDoc, 'By engine')).not.toBeNull()
+  expect(embedDoc.querySelector('section[aria-label="By engine"], table[aria-label^="By engine,"]')).not.toBeNull()
   // Topics are an operator surface: an embed shows no topic UI.
   expect(cardForTitle(embedDoc, 'By topic')).toBeNull()
   expect(cardForTitle(embedDoc, 'Past checks')).toBeNull()

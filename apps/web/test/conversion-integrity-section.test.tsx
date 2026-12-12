@@ -147,8 +147,8 @@ describe('ConversionIntegritySection', () => {
     expect(screen.getByText('Static mismatch')).toBeTruthy()
     expect(screen.getByText('Mismatch')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Checks to review' })).toBeTruthy()
-    expect(screen.getByText('Google Ads goal is available for bidding')).toBeTruthy()
-    expect(screen.getByText('Required Tag Manager tag exists')).toBeTruthy()
+    expect(screen.getByRole('row', { name: /^Google Ads goal eligibility for bidding Fail/ })).toBeTruthy()
+    expect(screen.getByRole('row', { name: /^Required Tag Manager tag Fail/ })).toBeTruthy()
     expect(screen.getByText('Diagnostic: ads-goal-not-biddable')).toBeTruthy()
     expect(screen.getAllByText('Evidence: snapshot_ads_mismatch')).toHaveLength(2)
     expect(screen.getByText('Evidence: snapshot_gtm_mismatch')).toBeTruthy()
@@ -170,7 +170,7 @@ describe('ConversionIntegritySection', () => {
     const onPrimaryAction = vi.fn()
     render(<ConversionIntegritySection workspace={workspace()} onPrimaryAction={onPrimaryAction} />)
 
-    expect(screen.getByText('Website event was observed')).toBeTruthy()
+    expect(screen.getByRole('row', { name: /^Website event Unknown/ })).toBeTruthy()
     const checklist = screen.getByText('Runtime verification checklist', { selector: 'summary' })
     const guidance = checklist.closest('details') as HTMLDetailsElement
     expect(guidance.id).toBe('conversion-integrity-runtime-guidance')

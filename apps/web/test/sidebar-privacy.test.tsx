@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -101,7 +101,7 @@ async function renderColdSetupRoute() {
   )
 }
 
-test('sidebar can be hidden and restored from the desktop topbar', async () => {
+test('the sidebar and topbar return keyboard focus to each other when toggled', async () => {
   const { container, getByRole } = await renderRoute('/projects/project_citypoint/report')
 
   expect(container.querySelector('#desktop-sidebar')).not.toBeNull()
@@ -114,12 +114,92 @@ test('sidebar can be hidden and restored from the desktop topbar', async () => {
   expect(window.localStorage.getItem('canonry:sidebarHidden')).toBe('true')
   expect(getByRole('button', { name: 'Show sidebar' }).getAttribute('aria-controls')).toBeNull()
 
+  expect(document.activeElement).toBe(getByRole('button', { name: 'Show sidebar' }))
   fireEvent.click(getByRole('button', { name: 'Show sidebar' }))
+  expect(document.activeElement).toBe(getByRole('button', { name: 'Hide sidebar' }))
 
   expect(container.querySelector('#desktop-sidebar')).not.toBeNull()
   expect(container.querySelector('.app-shell-sidebar-hidden')).toBeNull()
   expect(window.localStorage.getItem('canonry:sidebarHidden')).toBeNull()
   expect(getByRole('button', { name: 'Hide sidebar' }).getAttribute('aria-controls')).toBe('desktop-sidebar')
+})
+
+test('desktop shortcuts follow the chosen project back to the workspace and expose scoped secondary routes', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => vi.unstubAllGlobals())
+  const page = await renderRoute('/projects')
+  const sidebar = within(page.getByRole('complementary', { name: 'Primary navigation' }))
+  const search = page.getByRole('button', { name: 'Search projects' })
+  fireEvent.click(search)
+  const input = sidebar.getByRole('searchbox', { name: 'Search projects' })
+  expect(document.activeElement).toBe(input)
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(document.activeElement).toBe(search)
+  expect(sidebar.queryByRole('searchbox')).toBeNull()
+
+  fireEvent.click(sidebar.getByRole('button', { name: /Switch project, current project/ }))
+  fireEvent.click(sidebar.getByRole('link', { name: 'Harbor Legal Group' }))
+  await waitFor(() => expect(decodeURIComponent(page.router.state.location.pathname)).toBe('/projects/Harbor Legal Group'))
+  fireEvent.click(sidebar.getByRole('link', { name: 'Projects' }))
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/projects'))
+  const sections = within(sidebar.getByRole('navigation', { name: 'Project sections' }))
+  expect(sections.queryByRole('link', { current: 'page' })).toBeNull()
+  expect(sections.getByRole('link', { name: 'Queries' }).getAttribute('href')).toBe('/projects/Harbor%20Legal%20Group/queries')
+  expect(sections.getByRole('link', { name: 'Project settings' }).getAttribute('href')).toBe('/projects/Harbor%20Legal%20Group/settings')
+  const tools = within(sidebar.getByRole('navigation', { name: 'Workspace tools' }))
+  expect(tools.getByRole('link', { name: 'Add project' }).getAttribute('href')).toBe('/setup?experience=platform')
+  fireEvent.click(tools.getByText('Workspace tools'))
+  const globalHistory = tools.getByRole('link', { name: 'History' })
+  expect(globalHistory.getAttribute('href')).toBe('/history')
+  fireEvent.keyDown(globalHistory, { key: 'Escape' })
+  expect(document.activeElement).toBe(tools.getByText('Workspace tools'))
+  fireEvent.click(sections.getByText('More reports'))
+  const history = sections.getByRole('link', { name: 'Change history' })
+  expect(history.getAttribute('href')).toBe('/projects/Harbor%20Legal%20Group/history')
+  fireEvent.click(history)
+  await waitFor(() => expect(sidebar.getByRole('link', { name: 'Change history', current: 'page' })).toBeTruthy())
+  expect(page.getAllByRole('navigation', { name: 'Project sections' })).toHaveLength(1)
+})
+
+test('phone navigation keeps the scoped project sections and project picker available with the desktop sidebar hidden', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => vi.unstubAllGlobals())
+  window.localStorage.setItem('canonry:sidebarHidden', 'true')
+  const page = await renderRoute('/projects/project_citypoint/activity?measurementScope=property&measurementScopeKey=downtown', {}, fixture => {
+    fixture.dashboard.projects[0]!.project.displayName = 'Citypoint Dental'
+  })
+  expect(page.queryByRole('navigation', { name: 'Project sections' })).toBeNull()
+  const trigger = page.getByRole('button', { name: 'Open navigation' })
+  fireEvent.click(trigger)
+  const menu = within(await page.findByRole('dialog', { name: 'Navigation' }))
+  const sections = within(menu.getByRole('navigation', { name: 'Project sections' }))
+  expect(sections.getByRole('link', { current: 'page' }).textContent).toBe('Activity')
+  expect(menu.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings')
+  expect(sections.getByRole('link', { name: 'Project settings' }).getAttribute('href')).toContain('/settings')
+  const more = sections.getByText('More reports')
+  fireEvent.click(more)
+  fireEvent.keyDown(sections.getByRole('link', { name: 'Change history' }), { key: 'Escape' })
+  expect(document.activeElement).toBe(more)
+  const switchProject = menu.getByRole('button', { name: 'Switch project, current project Citypoint Dental' })
+  fireEvent.click(switchProject)
+  fireEvent.keyDown(menu.getByRole('searchbox', { name: 'Search projects' }), { key: 'Escape' })
+  expect(document.activeElement).toBe(switchProject)
+  expect(page.getByRole('dialog', { name: 'Navigation' })).toBeTruthy()
+  fireEvent.click(sections.getByRole('link', { name: 'Queries' }))
+  await waitFor(() => expect(page.router.state.location.pathname).toMatch(/\/queries$/))
+  expect(page.router.state.location.search.measurementScopeKey).toBe('downtown')
+  await waitFor(() => expect(page.queryByRole('dialog', { name: 'Navigation' })).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+  expect(page.queryByRole('navigation', { name: 'Project sections' })).toBeNull()
+
+  const picker = page.getByRole('button', { name: 'Switch project from Citypoint Dental' })
+  fireEvent.click(picker)
+  const search = await page.findByRole('searchbox', { name: 'Search projects' })
+  expect(document.activeElement).toBe(search)
+  fireEvent.click(page.getByRole('link', { name: 'Harbor Legal Group' }))
+  await waitFor(() => expect(decodeURIComponent(page.router.state.location.pathname)).toBe('/projects/Harbor Legal Group'))
+  expect(page.router.state.location.search.measurementScopeKey).toBeUndefined()
+  await waitFor(() => expect(document.activeElement).toBe(picker))
 })
 
 test('navigation contains keyboard focus and restores the trigger after Escape, Close, and navigation', async () => {
@@ -301,6 +381,8 @@ function expectSetupNavigation(navigation: HTMLElement) {
 
 function expectOperatorNavigation(navigation: HTMLElement) {
   const nav = within(navigation)
+  const tools = nav.getByText('Workspace tools')
+  if (!tools.closest('details')?.open) fireEvent.click(tools)
   for (const name of ['Runs', 'History', 'Traffic sources', 'Backlink data']) {
     expect(nav.getByRole('link', { name, exact: true })).toBeDefined()
   }

@@ -814,7 +814,7 @@ test.each([false, true])('a Simple project retains its overview with or without 
   expect(html).toContain('AI answers over time')
   expect(html).toContain('Time window')
   expectTrendChartFirst(html)
-  expect(html).toContain('Where competitors are winning')
+  expect(html).toContain('Competitor gaps')
   expect(html).toContain('Mention gaps')
   expect(html).toContain('Citation gaps')
   expect(html).toContain('Query evidence')
@@ -830,7 +830,7 @@ test.each([false, true])('a Simple project retains its overview with or without 
   expect(html).not.toContain('Latest signals')
 })
 
-test.each([false, true])('Simple query evidence stays open with its class and signal controls (embed: %s)', async embed => {
+test.each([false, true])('Simple query evidence stays open with signal controls and no duplicate class selector (embed: %s)', async embed => {
   const html = await renderAt(
     '/projects/project_citypoint',
     embed ? { enabled: true } : undefined,
@@ -843,7 +843,7 @@ test.each([false, true])('Simple query evidence stays open with its class and si
   expect(section!.querySelector('.evidence-table')).not.toBeNull()
   expect(section!.textContent).toContain('Mentions')
   expect(section!.textContent).toContain('Citations')
-  expect(section!.textContent).toContain('All queries')
+  expect(section!.querySelector('select[aria-label="Query class"]')).toBeNull()
   if (embed) expect(section!.textContent).not.toContain('Manage queries')
 })
 
@@ -894,7 +894,10 @@ test('an unpublished Advanced draft and stale report filters do not replace the 
   expect(html).toContain('Query evidence')
   expect(html).toContain('pinned.example')
   expectNoResultsToolbar(html)
-  expect(html).not.toContain('Unclassified queries')
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  // The explicit class selects Simple evidence. It must not open an Advanced report.
+  expect(doc.querySelector('section[aria-label="AI visibility results"]')).toBeNull()
+  expect(doc.querySelector('#evidence-section th[scope="col"]')?.textContent).toBe('Unclassified queries (3)')
 })
 
 test.each([false, true])('a clean Simple dashboard shows older saved results immediately (embed: %s)', async embed => {
@@ -919,11 +922,10 @@ test.each([false, true])('a clean Simple dashboard shows older saved results imm
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const evidence = doc.querySelector<HTMLDetailsElement>('#evidence-section')
   expect(evidence?.open).toBe(true)
-  expect((within(evidence!).getByLabelText('Query class') as HTMLSelectElement).value).toBe('all')
   expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Older saved query')
   expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
   expectTrendChartFirst(html)
-  expect(doc.querySelector('select[aria-label="Query type"]')).toBeNull()
+  expect(doc.querySelector('[role="radiogroup"][aria-label="Query type"]')).toBeNull()
   expect(html).not.toContain('frozen query classification')
 })
 
@@ -999,7 +1001,7 @@ test('an active setup uses the unified report without flashing legacy metrics', 
   // Competitor history remains available on the legacy Advanced Measurement
   // surface; group-only scope does not exist until a v2 plan is active.
   expect(html).toContain('Competitors over time')
-  expect(html).not.toContain('Where competitors are winning')
+  expect(html).not.toContain('Competitor gaps')
   expect(html).not.toContain('Republish setup')
 })
 
@@ -1019,7 +1021,7 @@ test('a version-two setup never renders version-one class metrics as if they wer
   expect(html).toContain('1 of 1')
   expect(html).not.toContain('Republish setup')
   expect(html).not.toContain('Republish setup to enable Non-brand and Branded reporting.')
-  expect(html).not.toContain('Where competitors are winning')
+  expect(html).not.toContain('Competitor gaps')
 })
 
 test('the unified visibility report owns scope, class, paging, search, and answer drill-in', async () => {
@@ -1118,11 +1120,13 @@ test('the unified visibility report owns scope, class, paging, search, and answe
   const firstReportUrl = observed.find(path => path.includes('/visibility-report?'))
   expect(firstReportUrl).toContain('scope=project')
   expect(firstReportUrl).toContain('queryClass=non-brand')
-  expect(firstReportUrl).toContain('limit=25')
+  expect(firstReportUrl).toContain('limit=12')
   expect(firstReportUrl).not.toContain('runId=drawer-run')
   expect(observed.some(path => path.includes('/measurement-overview?') || path.includes('/measurement-report?'))).toBe(false)
 
-  fireEvent.click(page.getByText('Query results', { selector: 'span' }).closest('summary')!)
+  const competitors = page.getByRole('region', { name: 'Non-brand queries competitors' })
+  expect(competitors.closest('details')).toBeNull()
+  expect(within(competitors).getByText('No measured competitors in this selection.')).toBeTruthy()
   fireEvent.click(page.getByRole('button', { name: 'Next queries' }))
   expect(await page.findByText('Harbor Annex')).toBeTruthy()
   expect(observed.some(path => path.includes('cursor=cursor-2'))).toBe(true)
@@ -1134,7 +1138,6 @@ test('the unified visibility report owns scope, class, paging, search, and answe
   expect(await page.findByText('North Property')).toBeTruthy()
   expect(observed.some(path => path.includes('scope=group') && path.includes('scopeKey=north'))).toBe(true)
 
-  fireEvent.click(page.getByText('Query results', { selector: 'span' }).closest('summary')!)
   fireEvent.change(page.getByLabelText('Search Non-brand queries'), { target: { value: 'harbor' } })
   await waitFor(() => expect(observed.some(path => path.includes('search=harbor'))).toBe(true))
   expect((page.getByLabelText('Search Non-brand queries') as HTMLInputElement).value).toBe('harbor')
@@ -1226,10 +1229,13 @@ test('pinning a market competitor writes only a draft action and refetches that 
     </QueryClientProvider>,
   )
 
-  expect(calls.some(call => call.path.includes('/analytics/competitors?'))).toBe(false)
-  fireEvent.click(await page.findByText('Competitor history', { selector: 'summary, summary > span' }))
-  expect(await page.findByRole('button', { name: 'Pin observed.example' })).toBeTruthy()
-  fireEvent.click(page.getByRole('button', { name: 'Pin observed.example' }))
+  const history = await page.findByRole('region', { name: 'Competitor history' })
+  const pin = await within(history).findByRole('button', { name: 'Pin observed.example' })
+  expect(within(history).getByRole('rowheader', { name: 'North pin north-pin.example' })).toBeTruthy()
+  const initial = calls.find(call => call.path.includes('/analytics/competitors?'))
+  expect(initial?.method).toBe('GET')
+  expect(initial?.path).toContain('groupKey=north')
+  fireEvent.click(pin)
 
   await waitFor(() => expect(calls.some(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor') && call.method === 'POST')).toBe(true))
   const mutation = calls.find(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor'))!
@@ -1717,6 +1723,9 @@ test('cached competitor history remains visible when its background refresh fail
     model: 'jev-1.13.0', enablementEpoch: 0, completionBoundary: 0,
     evaluationDefinitionId: null, actions: { configure: false, backfill: false }, experimental: false, disclosure: 'Sentiment quality has not completed independent evaluation.',
   })
+  let finishRefresh!: () => void
+  const refresh = new Promise<void>(resolve => { finishRefresh = resolve })
+  onTestFinished(() => finishRefresh())
   const realFetch = globalThis.fetch
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const raw = input instanceof Request ? input.url : String(input)
@@ -1733,6 +1742,7 @@ test('cached competitor history remains visible when its background refresh fail
     if (url.pathname.endsWith('/sentiment/jobs')) return jsonResponse({ jobs: [] })
     if (url.pathname.endsWith('/analytics/metrics')) return jsonResponse(ainycMetrics('all'))
     if (url.pathname.endsWith('/analytics/competitors')) {
+      await refresh
       return jsonResponse({ code: 'INTERNAL_ERROR', message: 'temporary failure' }, 500)
     }
     return jsonResponse({ code: 'NOT_FOUND', message: 'not found' }, 404)
@@ -1746,12 +1756,13 @@ test('cached competitor history remains visible when its background refresh fail
     getApiV1ProjectsByNameMeasurementPlanQueryKey({ client: heyClient, path: { name: projectName } }),
     { active: null },
   )
+  const historyKey = getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey({
+    client: heyClient,
+    path: { name: projectName },
+    query: { window: '30d', queryClass: 'non-brand' },
+  })
   queryClient.setQueryData(
-    getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey({
-      client: heyClient,
-      path: { name: projectName },
-      query: { window: '30d', queryClass: 'non-brand' },
-    }),
+    historyKey,
     competitorLandscapeResponse({ pinnedDomain: 'cached-pin.example', observedDomain: 'cached-observed.example' }),
   )
   const router = createAppRouter(queryClient, { initialEntries: ['/projects/project_citypoint'] })
@@ -1764,23 +1775,16 @@ test('cached competitor history remains visible when its background refresh fail
     </QueryClientProvider>,
   )
 
-  // Cached history stays dormant until the operator opens it.
-  expect(queryClient.getQueryState(getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey({
-    client: heyClient, path: { name: projectName }, query: { window: '30d', queryClass: 'non-brand' },
-  }))?.fetchStatus).toBe('idle')
-  expect(page.getByRole('rowheader', { name: 'Pinned operator cached-pin.example' }).closest<HTMLDetailsElement>('details.visibility-disclosure')?.open).toBe(false)
-  fireEvent.click(await page.findByText('Competitor history', { selector: 'summary, summary > span' }))
-  await waitFor(() => expect(queryClient.getQueryState(
-    getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey({
-      client: heyClient,
-      path: { name: projectName },
-      query: { window: '30d', queryClass: 'non-brand' },
-    }),
-  )?.status).toBe('error'))
-  expect(page.getByRole('rowheader', { name: 'Pinned operator cached-pin.example' })).toBeTruthy()
-  expect(page.getByRole('rowheader', { name: 'Observed rival cached-observed.example' })).toBeTruthy()
+  const history = within(await page.findByRole('region', { name: 'Competitor history' }))
+  await waitFor(() => expect(queryClient.getQueryState(historyKey)?.fetchStatus).toBe('fetching'))
+  expect(history.getByRole('rowheader', { name: 'Pinned operator cached-pin.example' })).toBeTruthy()
+  expect(history.queryByRole('alert')).toBeNull()
+  finishRefresh()
+  expect((await history.findByRole('alert')).textContent).toContain('Could not refresh competitors over time. Showing the last available data.')
+  expect(queryClient.getQueryState(historyKey)?.status).toBe('error')
+  expect(history.getByRole('rowheader', { name: 'Pinned operator cached-pin.example' })).toBeTruthy()
+  expect(history.getByRole('rowheader', { name: 'Observed rival cached-observed.example' })).toBeTruthy()
   expect(page.queryByLabelText('Favorable answer scores')).toBeNull()
-  expect(page.getByRole('alert').textContent).toContain('Could not refresh competitors over time. Showing the last available data.')
 })
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -1871,7 +1875,7 @@ test('a fresh project offers one AI Visibility setup action instead of an unread
   expect(html).toContain('>Check Agent Readiness<')
   expect(html).toContain('Set up AI Visibility')
   expectTrendChartFirst(html)
-  expect(html).not.toContain('Where competitors are winning')
+  expect(html).not.toContain('Competitor gaps')
   expect([...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('h2')].map(heading => heading.textContent)).not.toContain('By engine')
   expect(html).toContain('Competitors over time')
   expect(html).toContain('Add competitor')
@@ -2003,12 +2007,9 @@ function withAinycSweeps(dashboard: ReturnType<typeof createDashboardFixture>['d
 test.each([false, true])('ainyc\'s Simple overview opens on the trend chart, with no Visibility card above it (embed: %s)', async embed => {
   const html = await renderAt('/projects/project_citypoint', embed ? { enabled: true } : undefined, undefined, { configureFixture: withAinycSweeps })
   expectTrendChartFirst(html)
-  // The trend is the first evidence card, then the other cards in page order.
-  const at = (title: string) => html.indexOf(`class="av-card-title">${title}<`)
-  const competitive = at('Where competitors are winning')
-  expect(at('AI answers over time')).toBeGreaterThan(-1)
-  expect(at('AI answers over time')).toBeLessThan(competitive)
-  expect(competitive).toBeLessThan(html.indexOf('Query evidence'))
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const order = ['AI answers over time', 'Query evidence', 'Competitors', 'Competitor gaps']
+  expect([...doc.querySelectorAll('h2, h3')].map(heading => heading.textContent).filter(text => text && order.includes(text))).toEqual(order)
   expect(html).not.toMatch(/Coverage signals|No check yet|first AI Visibility check|Compared with the|Visibility by query type/)
 })
 
@@ -2038,8 +2039,8 @@ test('What changed names ainyc\'s added queries as written and dates the sweep b
   expect(html).not.toContain('Query set changed')
 })
 
-test('Where competitors are winning and the query table read ainyc\'s latest sweep', async () => {
-  const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
+test('Competitor gaps and the query table read ainyc\'s latest sweep', async () => {
+  const html = await renderAt('/projects/project_citypoint?queryClass=all', undefined, undefined, {
     configureFixture(dashboard) {
       const project = withAinycSweeps(dashboard)
       project.mentionShareSummary = ainycMentionShare()
@@ -2047,14 +2048,14 @@ test('Where competitors are winning and the query table read ainyc\'s latest swe
     },
   })
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const card = [...doc.querySelectorAll('section')]
-    .find(section => section.querySelector('h2')?.textContent === 'Where competitors are winning')!
-
-  expect(card.querySelector('.av-card-meta')?.textContent).toBe('Latest check')
-  // Non-brand mention share, its caption and the server's brand ranking.
+  const card = doc.querySelector('section[aria-label="Latest competitor results"]')!
+  expect(doc.getElementById(card.getAttribute('aria-describedby')!)?.textContent).toBe('Latest check')
+  // Both rankings stay distinct even when the evidence includes every class.
+  expect([...card.querySelectorAll('.mention-share-caption')].map(label => label.textContent)).toEqual([
+    'Non-brand · 7 of 21 brand mentions', 'Branded · 12 of 12 brand mentions',
+  ])
   expect(card.querySelector('.mention-share-value')?.textContent).toBe('33.3%')
-  expect(card.querySelector('.mention-share-caption')?.textContent).toBe('Non-brand · 7 of 21 brand mentions')
-  expect([...card.querySelectorAll('.mention-share-rows .mention-share-row')].map(row => [
+  expect([...card.querySelector('.mention-share-rows')!.querySelectorAll('.mention-share-row')].map(row => [
     row.querySelector('th')?.textContent,
     row.querySelector('.mention-share-count')?.textContent,
     row.querySelector('.mention-share-share')?.textContent,
@@ -2062,7 +2063,7 @@ test('Where competitors are winning and the query table read ainyc\'s latest swe
     ['pbjmarketing.com', '14', '66.7%'],
     ['Citypoint Dental NYC (you)', '7', '33.3%'],
   ])
-  // The gap scope remains explicit beside a separately scoped mention-share control.
+  // The gap scope remains explicit beside the separate rankings.
   expect(card.querySelector('.competitive-gaps-scope')?.textContent).toBe('All queries')
   // Each value also carries its scope for assistive technology; the denominator appears once.
   expect([...card.querySelectorAll('.competitive-gaps .aeo-hero-row')].map(row => [
@@ -2070,8 +2071,8 @@ test('Where competitors are winning and the query table read ainyc\'s latest swe
     row.querySelector('.aeo-hero-row-value')?.textContent,
     row.querySelector('.aeo-hero-row-detail')?.textContent,
   ])).toEqual([
-    ['Mention gaps', '1 / 14 queries, all queries', undefined],
-    ['Citation gaps', '1 / 14 queries, all queries', undefined],
+    ['Mention gaps', '1 of 14 queries, all queries', undefined],
+    ['Citation gaps', '1 of 14 queries, all queries', undefined],
   ])
 
   // The query table: Non-brand first, then Branded; "new query" only on the added three.
@@ -2082,12 +2083,13 @@ test('Where competitors are winning and the query table read ainyc\'s latest swe
   expect(table.textContent).not.toContain('First mention')
   expect([...table.querySelector('tbody .query-evidence-meta')!.children].map(item => item.textContent)).toEqual(['Non-brand'])
   expect(doc.querySelector('#evidence-section')!.textContent).toContain('1 to 14 of 14 queries')
-  expect(html.indexOf('Where competitors are winning')).toBeLessThan(html.indexOf('Query evidence'))
+  expect(table.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(card.closest('details')).toBeNull()
 })
 
 test.each([
   // Local answered 4 of 14 queries alone: citation gaps count out of the 10 whose sources were checked.
-  { citationNotMeasured: 4, citationGaps: '1 / 10 queries, all queries' },
+  { citationNotMeasured: 4, citationGaps: '1 of 10 queries, all queries' },
   // No answer carries sources: there is nothing to count citation gaps out of.
   { citationNotMeasured: 14, citationGaps: 'Not measured, all queries' },
 ])('Citation gaps count out of the queries whose sources were checked ($citationNotMeasured not measured)', async ({ citationNotMeasured, citationGaps }) => {
@@ -2100,17 +2102,22 @@ test.each([
     },
   })
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const card = [...doc.querySelectorAll('h2')]
-    .find(heading => heading.textContent === 'Where competitors are winning')!
-    .closest('section')!
+  const card = doc.querySelector('section[aria-label="Latest competitor results"]')!
 
   // Mention gaps keep every query as their base: mention is measured on every answer.
   expect([...card.querySelectorAll('.competitive-gaps .aeo-hero-row-value')].map(value => value.textContent))
-    .toEqual(['1 / 14 queries, all queries', citationGaps])
+    .toEqual(['1 of 14 queries, all queries', citationGaps])
 })
 
-test('switching mention share to branded leaves gaps explicitly scoped to all queries', async () => {
-  const { page } = await renderScopeRoute('/projects/project_citypoint', url => {
+test('one report control switches evidence, mention share and engine results while gaps retain their all-query basis', async () => {
+  const engineReport = visibilityReportResponse({ queryClass: 'all' })
+  for (const population of engineReport.populations) {
+    const count = population.queryClass === 'branded' ? 3 : 11
+    const rate = { numerator: 1, denominator: count, rate: 1 / count }
+    population.breakdown.providers = [{ provider: 'gemini', queryCount: count, answerCount: count, mentionCoverage: rate, citationCoverage: rate }]
+  }
+  const { page, router } = await renderScopeRoute('/projects/project_citypoint', url => {
+    if (url.pathname.endsWith('/visibility-report')) return jsonResponse(engineReport)
     if (url.pathname.endsWith('/measurement-plan')) return jsonResponse({ active: null })
     if (url.pathname.endsWith('/measurement-setup')) return jsonResponse(simpleMeasurementSetupResponse())
     return undefined
@@ -2121,17 +2128,31 @@ test('switching mention share to branded leaves gaps explicitly scoped to all qu
       project.competitors = [{ id: 'competitor_pbj', domain: 'pbjmarketing.com', citationCount: 5, totalQueries: 14, pressureLabel: '', citedQueries: [], movement: '', notes: '' }]
     },
   })
-  const heading = await page.findByRole('heading', { name: 'Where competitors are winning' })
-  const section = heading.closest('section')!
+  const section = await page.findByRole('region', { name: 'Latest competitor results' })
   const gaps = () => [...section.querySelectorAll('.aeo-hero-row-value')].map(value => value.textContent)
-  const expectedGaps = ['1 / 14 queries, all queries', '1 / 14 queries, all queries']
+  const expectedGaps = ['1 of 14 queries, all queries', '1 of 14 queries, all queries']
   expect(gaps()).toEqual(expectedGaps)
-  fireEvent.click(within(section).getByRole('radio', { name: 'Branded' }))
+  const classControl = page.getByRole('radiogroup', { name: 'Query type' })
+  const evidence = document.getElementById('evidence-section')!
+  expect(within(evidence).getByRole('columnheader', { name: 'Non-brand queries (11)' })).toBeTruthy()
+  expect(evidence.textContent).not.toContain('Canonry reviews')
+  expect(within(section).queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
+  await page.findByRole('table', { name: 'By engine, non-brand queries' })
+  fireEvent.keyDown(within(classControl).getByRole('radio', { name: 'Non-brand' }), { key: 'ArrowRight' })
+  await waitFor(() => expect(router.state.location.search.queryClass).toBe('branded'))
+  await page.findByRole('table', { name: 'By engine, branded queries' })
+  expect(page.queryByRole('table', { name: 'By engine, non-brand queries' })).toBeNull()
+  expect(within(evidence).getByRole('columnheader', { name: 'Branded queries (3)' })).toBeTruthy()
+  expect(evidence.textContent).toContain('Canonry reviews')
+  expect(evidence.textContent).not.toContain('AEO Agency NYC')
   expect(section.querySelector('.mention-share-caption')?.textContent).toBe('Branded · 12 of 12 brand mentions')
   expect(section.querySelector('.mention-share-value')?.textContent).toBe('100%')
   expect(section.querySelector('.competitive-gaps-scope')?.textContent).toBe('All queries')
   expect(gaps()).toEqual(expectedGaps)
-  expect(section.querySelector('.competitive-gaps')?.textContent).not.toContain('1 of 14 queries')
+  expect(section.querySelector('.competitive-gaps')?.textContent).not.toContain('1 of 3 queries')
+  fireEvent.keyDown(within(classControl).getByRole('radio', { name: 'Branded' }), { key: 'Home' })
+  await waitFor(() => expect(router.state.location.search.queryClass).toBe('non-brand'))
+  expect(section.querySelector('.mention-share-caption')?.textContent).toBe('Non-brand · 7 of 21 brand mentions')
 })
 
 test('By engine, Past sweeps and Competitors over time read ainyc as the approved cards', async () => {
@@ -2154,11 +2175,11 @@ test('By engine, Past sweeps and Competitors over time read ainyc as the approve
     engineReport,
   })
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const card = (title: string) => [...doc.querySelectorAll('section.overview-brief')]
-    .find(section => section.querySelector('.av-card-title')?.textContent === title)!
+  const card = (title: string) => [...doc.querySelectorAll('h2')]
+    .find(heading => heading.textContent === title)!.closest('section')!
   const cells = (row: Element) => [...row.children].map(cell => cell.textContent)
 
-  const byEngine = card('By engine')
+  const byEngine = doc.querySelector('table[aria-label="By engine, non-brand queries"]')!.closest('section')!
   const engineRows = [...byEngine.querySelectorAll('table[aria-label="By engine, non-brand queries"] tbody tr')]
   expect(engineRows.map(row => row.querySelector('th')?.textContent)).toEqual(['Claude', 'Gemini', 'OpenAI', 'Perplexity'])
   expect(engineRows[0]?.textContent).toContain('1 of 11 answers')
@@ -2176,25 +2197,27 @@ test('By engine, Past sweeps and Competitors over time read ainyc as the approve
     ['Spot check', '5 seconds'],
   ])
 
-  const competitors = card('Competitors over time')
+  const competitors = card('Competitors')
   // Simple names its scope again, as Advanced does.
-  expect(competitors.querySelector('.av-card-meta')?.textContent).toBe('Project-wide · Non-brand · last 30 days · tracked competitors only')
-  expect([...competitors.querySelectorAll('.av-grid[aria-label="Competitors over time"] tbody tr')].map(row => cells(row).slice(0, 5))).toEqual([
-    ['Canonry (you)', 'Your brand', '31.7%', '13 of 88', '17 of 88'],
-    ['pbjmarketing.com', 'Competitor', '68.3%', '28 of 88', '28 of 88'],
+  expect(competitors.querySelector('.av-card-meta')?.textContent).toBe('Project-wide · Non-brand · Tracked competitors · 88 answers')
+  expect([...competitors.querySelectorAll('.av-grid[aria-label="Competitors over time"] tbody tr')].map(cells)).toEqual([
+    ['Canonry (you)', '31.7%', '13 of 88', '17 of 88'],
+    ['pbjmarketing.com', '68.3%', '28 of 88', '28 of 88'],
   ])
   // Two incomplete source lists qualify the Cited figures without opening Details.
   expect([...competitors.querySelectorAll('.av-card-body p')].map(line => line.textContent)).toEqual(['Citation data incomplete'])
   expect(competitors.querySelector<HTMLDetailsElement>('details.av-details')!.open).toBe(false)
 
-  // Engine results precede the evidence table; both histories start collapsed below it.
-  const at = (title: string) => html.indexOf(`class="av-card-title">${title}<`)
-  expect(at('By engine')).toBeLessThan(html.indexOf('Query evidence'))
-  expect(html.indexOf('Query evidence')).toBeLessThan(at('Past checks'))
-  expect(at('Past checks')).toBeLessThan(at('Competitors over time'))
-  expect(card('Past checks').querySelector<HTMLDetailsElement>('details.av-history')?.open).toBe(false)
-  expect(competitors.closest<HTMLDetailsElement>('details.visibility-disclosure')?.open).toBe(false)
-  expect(html).not.toMatch(/All time|Citation and engine diagnostics|Recent execution history|Competitor landscape/)
+  const evidence = doc.querySelector<HTMLDetailsElement>('#evidence-section')!
+  expect(evidence.open).toBe(true)
+  for (const report of [byEngine, card('Past checks'), competitors]) {
+    expect(evidence.compareDocumentPosition(report) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+  expect(card('Past checks').querySelector('details')?.open).toBe(false)
+  expect(competitors.closest('details')).toBeNull()
+  // Only the chart's time control should say "All time" on a page of latest-check figures.
+  doc.querySelector('select[aria-label="Time window"]')!.remove()
+  expect(doc.body.textContent).not.toMatch(/All time|Citation and engine diagnostics|Recent execution history|Competitor landscape/)
 })
 
 test('a completed sweep discovered by the mounted Simple route refreshes By engine without a completion event', async () => {
@@ -2916,7 +2939,7 @@ test('an unresolved measurement plan shows a skeleton instead of flashing legacy
 
   expect(html).toContain('Loading project overview')
   // Neither the old overview nor a cached report can answer an unresolved plan.
-  expect(html).not.toContain('Where competitors are winning')
+  expect(html).not.toContain('Competitor gaps')
   expect(html).not.toContain('Non-brand queries')
 })
 
@@ -3021,7 +3044,7 @@ test('an all-properties v2 view requests and renders the explicit all-markets la
   // so it names the domain and "any page" under the figure.
   const doc = new DOMParser().parseFromString(html, 'text/html')
   const you = doc.querySelector('.av-grid[aria-label="Competitors over time"] tbody tr')!
-  expect(you.querySelectorAll('td')[3]!.textContent).toBe('2 of 8citypoint.example cited (any page)')
+  expect(you.querySelectorAll('td')[2]!.textContent).toBe('2 of 8citypoint.example cited (any page)')
 })
 
 test('a query class in the URL selects that class on first paint', async () => {
@@ -3042,13 +3065,12 @@ test('a query class in the URL selects that class on first paint', async () => {
   )
 
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const control = doc.querySelector('select[aria-label="Query type"]')
-  const checked = control?.querySelector('option[selected]')
+  const checked = doc.querySelector('[role="radiogroup"][aria-label="Query type"] [aria-checked="true"]')
   expect(checked?.textContent).toBe('Branded')
   expect(html).toContain('branded-market-rival.example')
 })
 
-test('collapsed competitor history starts on demand and follows query class', async () => {
+test('competitor history loads on mount and follows the normalized and selected query classes', async () => {
   const observed: string[] = []
   const realFetch = globalThis.fetch
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -3073,11 +3095,12 @@ test('collapsed competitor history starts on demand and follows query class', as
       }))
     }
     if (url.pathname.endsWith('/analytics/competitors')) {
-      const queryClass = url.searchParams.get('queryClass') === 'branded' ? 'branded' as const : 'all' as const
+      const requested = url.searchParams.get('queryClass')
+      const queryClass = requested === 'branded' || requested === 'non-brand' ? requested : 'all'
       const response = competitorLandscapeResponse({
         scope: { kind: 'all-markets' },
-        pinnedDomain: queryClass === 'branded' ? 'branded-pin.example' : 'all-query-pin.example',
-        observedDomain: queryClass === 'branded' ? 'branded-rival.example' : 'all-query-rival.example',
+        pinnedDomain: `${queryClass}-pin.example`,
+        observedDomain: `${queryClass}-rival.example`,
       })
       return jsonResponse({
         ...response,
@@ -3100,25 +3123,21 @@ test('collapsed competitor history starts on demand and follows query class', as
     </QueryClientProvider>,
   )
 
-  expect(observed.some(path => path.includes('/analytics/competitors?'))).toBe(false)
+  const history = () => page.getByRole('region', { name: 'Competitor history' })
+  await page.findByRole('region', { name: 'Competitor history' })
+  expect(history().closest('details')).toBeNull()
+  const requests = () => observed.filter(path => path.includes('/analytics/competitors?'))
+    .map(path => new URL(path, window.location.origin).searchParams)
+  expect(await waitFor(() => within(history()).getByText('non-brand-rival.example'))).toBeTruthy()
+  expect(requests().some(params => params.get('scope') === 'all-markets' && params.get('queryClass') === 'non-brand')).toBe(true)
+  expect(within(history()).queryByText('all-rival.example')).toBeNull()
 
-  fireEvent.click(await page.findByText('Competitor history', { selector: 'summary, summary > span' }))
-  expect(await page.findByText('all-query-rival.example')).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => (
-    path.includes('/analytics/competitors?')
-    && path.includes('scope=all-markets')
-    && path.includes('queryClass=non-brand')
-  ))).toBe(true))
+  fireEvent.click(within(page.getByLabelText('Query type')).getByRole('radio', { name: 'Branded' }))
 
-  fireEvent.change(page.getByLabelText('Query type'), { target: { value: 'branded' } })
-
-  expect(await page.findByRole('heading', { name: 'Branded queries' })).toBeTruthy()
-  expect(await page.findByText('branded-rival.example')).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => (
-    path.includes('/analytics/competitors?')
-    && path.includes('scope=all-markets')
-    && path.includes('queryClass=branded')
-  ))).toBe(true))
+  expect(await page.findByRole('heading', { name: /^Visibility trend\s*· Branded queries$/ })).toBeTruthy()
+  expect(await waitFor(() => within(history()).getByText('branded-rival.example'))).toBeTruthy()
+  expect(requests().some(params => params.get('scope') === 'all-markets' && params.get('queryClass') === 'branded')).toBe(true)
+  expect(within(history()).queryByText('non-brand-rival.example')).toBeNull()
   expect(router.state.location.search).toMatchObject({ queryClass: 'branded' })
 })
 
@@ -3532,7 +3551,7 @@ test('AI Visibility makes one first-page request, normalizes without a history e
   const trigger = await rowTrigger(page.container)
   expect(trigger.textContent).toBe('Whole site')
   const firstPages = observed.filter(url => url.pathname.endsWith('/visibility-report')
-    && url.searchParams.get('limit') === '25' && !url.searchParams.has('cursor') && !url.searchParams.has('search') && !url.searchParams.has('queryKey'))
+    && url.searchParams.get('limit') === '12' && !url.searchParams.has('cursor') && !url.searchParams.has('search') && !url.searchParams.has('queryKey'))
   expect(firstPages.map(url => url.searchParams.get('queryClass'))).toEqual(['all'])
 
   fireEvent.click(trigger)
@@ -3865,7 +3884,7 @@ test('an Advanced explicit historical range is a results filter token, not conte
   )
   const page = renderedPage(html)
   expect(page.querySelector('.project-context-meta')).toBeNull()
-  const toolbar = page.querySelector('.visibility-results-toolbar')!
+  const toolbar = page.querySelector('.visibility-filter-container')!
   expect([...toolbar.querySelectorAll('button[aria-label^="Remove filter "]')].map(token => [token.textContent, token.getAttribute('aria-label')])).toEqual([
     ['Sep 1 to Sep 8, 2026 (UTC)', 'Remove filter Sep 1 to Sep 8, 2026 (UTC)'],
   ])

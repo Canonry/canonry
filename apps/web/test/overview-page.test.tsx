@@ -67,15 +67,16 @@ const BETA = projectDtoSchema.parse({ id: 'proj_beta', name: 'beta', displayName
 
 /** A compact response, valid against the server's schema, with separate class populations. */
 function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChangedDto) {
+  const revision = whatChanged.mode === 'advanced' ? 3 : null
   return projectOverviewSummaryDtoSchema.parse({
     project, whatChanged,
     queryClassScope: { queryClass: 'all', figures: ['queryCounts', 'visibilitySummary', 'competitorPressure'], note: 'All queries' },
     mentionCoverage: {
       selection: {
-        mode: 'simple', queryClass: 'all', scope: { id: 'project', label: 'Project', kind: 'project', targetCount: 1 },
-        provider: null, model: null, location: { kind: 'all' }, time: { from: null, to: null }, revision: null,
-        run: { id: 'run_latest', explicit: false }, provenance: { kind: 'frozen-simple', definitionRevision: null },
-        measurement: { state: 'measured', activeRevision: null, measuredRevision: null, awaitingSweep: false, pendingAssignmentCount: 0, completedAt: '2026-09-08T00:00:00.000Z' },
+        mode: whatChanged.mode, queryClass: 'all', scope: { id: 'project', label: 'Project', kind: 'project', targetCount: 1 },
+        provider: null, model: null, location: { kind: 'all' }, time: { from: null, to: null }, revision,
+        run: { id: 'run_latest', explicit: false }, provenance: { kind: revision ? 'frozen-advanced' : 'frozen-simple', definitionRevision: revision },
+        measurement: { state: 'measured', activeRevision: revision, measuredRevision: revision, awaitingSweep: false, pendingAssignmentCount: 0, completedAt: '2026-09-08T00:00:00.000Z' },
         availability: { state: 'available' },
       },
       populations: [
@@ -92,7 +93,7 @@ function overviewWith(project: ProjectDto, whatChanged: ProjectOverviewWhatChang
 }
 
 /** The server's `whatChanged` for a checked project with these counts, its rows built as the server builds them. */
-function whatChanged(project: ProjectDto, counts: { mentions?: number; citations?: number; activeRunIds?: string[] } = {}): ProjectOverviewWhatChangedDto {
+function whatChanged(project: ProjectDto, counts: { mentions?: number; citations?: number; gainedMentions?: number; activeRunIds?: string[] } = {}): ProjectOverviewWhatChangedDto {
   const signal = (queryCount: number) => ({ queryCount, queries: [], truncated: false })
   const activeRunIds = counts.activeRunIds ?? []
   return {
@@ -101,10 +102,10 @@ function whatChanged(project: ProjectDto, counts: { mentions?: number; citations
     comparison: { state: 'available', previousRunIds: ['run_previous'] },
     lostMentions: signal(counts.mentions ?? 0),
     lostCitations: signal(counts.citations ?? 0),
-    gainedMentions: signal(0),
+    gainedMentions: signal(counts.gainedMentions ?? 0),
     gainedCitations: signal(0),
     activeRuns: { count: activeRunIds.length, runIds: activeRunIds },
-    items: whatChangedProjectItems(project, { lostMentionQueries: counts.mentions ?? 0, gainedMentionQueries: 0, lostCitationQueries: counts.citations ?? 0, gainedCitationQueries: 0, activeRuns: activeRunIds.length }),
+    items: whatChangedProjectItems(project, { lostMentionQueries: counts.mentions ?? 0, gainedMentionQueries: counts.gainedMentions ?? 0, lostCitationQueries: counts.citations ?? 0, gainedCitationQueries: 0, activeRuns: activeRunIds.length }),
   }
 }
 
@@ -114,6 +115,7 @@ function whatChanged(project: ProjectDto, counts: { mentions?: number; citations
  */
 async function renderOverviewOf(read: {
   projects?: ProjectDto[]
+  withTrends?: boolean
   holdProject?: string
   responseProject?: (project: ProjectDto) => ProjectDto
   runs: () => unknown[]
@@ -141,6 +143,17 @@ async function renderOverviewOf(read: {
       return holding && (!heldProject || heldProject === project.id)
         ? new Promise<Response>(resolve => { held.push(() => resolve(respond())) }) : respond()
     }
+    if (read.withTrends && path.endsWith('/visibility-report')) return jsonResponse({
+      selection: { queryClass: 'non-brand', scope: { kind: 'project' }, location: { kind: 'all' }, availability: { state: 'available' } },
+      populations: [{ queryClass: 'non-brand', trend: ['previous', 'latest'].map((runId, i) => ({
+        runId, createdAt: i ? '2026-12-11T12:00:00Z' : '2026-12-05T12:00:00Z',
+        continuity: { state: i ? 'comparable' : 'first' },
+        mentionCoverage: { rate: 0.75, numerator: 3, denominator: 4 },
+        citationCoverage: { rate: 0.5, numerator: 1, denominator: 2 },
+      })) }],
+    })
+    // An out-of-scope chart response cannot replace the project's latest check.
+    if (path.endsWith('/visibility-report')) return jsonResponse(overviewWith(ACME, whatChanged(ACME)).mentionCoverage)
     if (path === '/api/v1/settings') return jsonResponse({ providers: [] })
     return jsonResponse({})
   })
@@ -192,10 +205,54 @@ test('What changed lists the rows each project\'s overview reports, in order', a
   expect(projectLink.querySelector('.sidebar-dot-positive')).toBeTruthy()
   expect(screen.getByText('Low')).toBeTruthy()
   const excluded = '2 of 4 answers had sources that could not be checked'
-  expect(screen.queryByText(excluded)).toBeNull()
+  expect(screen.getByText(excluded)).toBeTruthy()
+  expect(await screen.findByRole('button', { name: 'Retry trend for Acme Coatings' })).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'Cited' }))
+  expect(screen.getByText('1 of 4 answers · 2 of 4 engines')).toBeTruthy()
   expect(screen.getByText('1 of 2 answers · 2 of 4 engines')).toBeTruthy()
   expect(screen.getByText(excluded)).toBeTruthy()
+})
+
+test('filtering a mixed portfolio preserves the chart selection and the separate changes for each query signal', async () => {
+  await renderOverviewOf({
+    projects: [BETA, ACME], runs: () => [], withTrends: true,
+    whatChanged: project => project.id === ACME.id
+      ? whatChanged(project, { mentions: 2, gainedMentions: 1, citations: 1 })
+      : { ...whatChanged(project), mode: 'advanced', comparison: { state: 'unavailable', reason: 'definition-changed' } },
+  })
+  const comparison = within(await screen.findByRole('region', { name: 'Compare projects' }))
+  expect(await comparison.findByText('No comparable check')).toBeTruthy()
+  const acme = comparison.getByRole('link', { name: 'Open Acme Coatings' })
+  expect(acme.closest('.project-row')!.textContent).toContain('2 queries lost a mention')
+  expect(acme.closest('.project-row')!.textContent).toContain('1 query lost a citation')
+  const acmeLine = comparison.getByRole<HTMLInputElement>('checkbox', { name: 'Show Acme Coatings on chart' })
+  const betaLine = comparison.getByRole<HTMLInputElement>('checkbox', { name: 'Show Beta Roofing on chart' })
+  fireEvent.click(betaLine)
+  fireEvent.click(acmeLine)
+  expect(acmeLine.checked).toBe(true)
+  fireEvent.click(comparison.getByRole('button', { name: 'Check dates and values' }))
+  const checks = within(await comparison.findByRole('table', { name: 'Check dates and values' }))
+  expect(checks.queryByText('Beta Roofing')).toBeNull()
+  expect(checks.getAllByText('Acme Coatings')).toHaveLength(2)
+  expect(checks.getAllByText(/3 of 4 answers/)).toHaveLength(2)
+  fireEvent.click(comparison.getByRole('radio', { name: 'Cited' }))
+  expect(checks.getAllByText(/1 of 2 answers/)).toHaveLength(2)
+  const trigger = comparison.getByRole('button', { name: 'All projects' })
+  fireEvent.click(trigger)
+  fireEvent.change(comparison.getByRole('combobox', { name: 'Sort projects' }), { target: { value: 'name' } })
+  expect(comparison.getAllByRole('link')[0]).toBe(acme)
+  fireEvent.change(comparison.getByRole('combobox', { name: 'Show projects' }), { target: { value: 'advanced' } })
+  expect(comparison.queryByRole('link', { name: 'Open Acme Coatings' })).toBeNull()
+  expect(comparison.getByRole('link', { name: 'Open Beta Roofing' })).toBeTruthy()
+  expect(comparison.getByRole('checkbox', { checked: true })).toBe(acmeLine)
+  const search = comparison.getByRole('searchbox', { name: 'Filter project list' })
+  fireEvent.change(search, { target: { value: 'acme' } })
+  expect(comparison.queryByRole('link')).toBeNull()
+  fireEvent.click(comparison.getByRole('button', { name: 'Clear filters' }))
+  expect(comparison.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/projects/beta', '/projects/acme'])
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(document.activeElement).toBe(trigger)
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
 })
 
 // Runs in progress come from the polled run list, so queuing or starting a

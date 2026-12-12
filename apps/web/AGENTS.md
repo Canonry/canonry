@@ -50,7 +50,10 @@ The project tab opens the selected source's traffic report in place. The
 `trafficSource` search parameter selects a source from this project. Without
 a valid selection, show the newest connected source, falling back to the
 newest configured source. A confirmed empty project opens the setup drawer
-for writers. The global Traffic sources page remains the source list.
+for writers. The global Traffic sources page and Activity share the
+`/traffic/status` read and responsive table. Traffic sources splits content
+and infrastructure crawls. Activity shows total crawler hits. In the report,
+the event time filter selects the same hour or UTC day as its chart bar.
 
 ### Journeys
 
@@ -60,6 +63,8 @@ is not in the embed tab allowlist. The URL carries the view, visitor period,
 selected visitor, list filters and page (`journeyView`, `journeyDays`,
 `journeyVisitor`, `journeyEngine`, `journeyReturned`, `journeyOffset`) and the
 agent period (`agentHours`); only the active view reads journey data.
+In the public demo neither view is available. Link to the project's Server
+traffic report without sending journey requests or offering a retry.
 `TrafficPage` remains source administration. Both views use generated SDK reads
 and render server values without calculating metrics in the browser.
 
@@ -96,8 +101,9 @@ Unknown, with reasons in the opened agent visit) is separate from request
 grouping, which only the `Agent visits` tooltip and `About this data` explain;
 likely fake requests are never listed and appear only as the API's
 `coverage.likelyFakeRequests` count ("Fake, not shown"), hidden when it is null
-(a Property filter). Activity's AI hits and the source
-page's AI user fetches show the API's count without likely fakes and name
+(a Property filter). Activity, Traffic sources and Server traffic label
+`aiReferralLandedHits` as AI referral sessions. AI user fetches show
+the API's `aiUserFetchHits` without likely fakes and name
 `aiUserFetchLikelyFakeHits` in a tooltip; trust wording lives in
 `lib/agent-trust-copy.ts`; paths and HTTP status never prove
 clicks or task completion. Current-plan URL attribution names its revision and
@@ -124,7 +130,7 @@ IDs. Refresh history sits beside the shared sync status and can open the saved
 report for a specific refresh. Only active refreshes can be cancelled.
 Overview uses `TrendCard` with `/seo/trends` observations and server changes at
 30, 90, or 180 days, driven by a segmented `30d | 90d | 180d` range control in
-the sticky report tab bar. Below the trend card, Overview surfaces the server's
+the sticky report tab bar. In a shared ReportFrame, pair the trend with the server's
 current rank distribution bar (monochrome intensity steps via `flex-grow` from
 raw API counts, clickable to drill into matching rows, with `Rival ahead`
 separated for Market rankings), a `Searches you rank for` preview toggling
@@ -355,12 +361,12 @@ or a count toward the minimum; the portfolio's branded figure reads "too few"
 instead of its score. The bar is then a plain track with no segments (they would
 draw the hidden share), and its Details list the rated outcomes and the
 "Favorable share: Shown from 10 ratings" row. No ratings draws an empty track
-over the line's short state. In Query evidence (`QueryEvidenceSummary`) the
-section's actions (Manage queries) sit in a row above the Sentiment block, and
-the block carries Manage sentiment in its title row (`manage={Boolean(actions)}`);
-an embed has neither. The Advanced report's block always passes `manage`, and
+over the line's short state. In Query evidence (`QueryEvidenceSummary`) keep the primary
+filters and Manage queries with the evidence. Place the Simple sentiment summary
+below the query table. On desktop the Sentiment control lives in the report header.
+A narrower layout keeps it in the section. An embed has neither control. The Advanced report's block always passes `manage`, and
 `VisibilityOverview` shows `SentimentControls` on its own only when the report
-view does not render. The query editor opens directly under the bars
+view does not render. The query editor opens directly under the controls
 (`actionPanel`). Branded query rows keep their score beside its rating count.
 Non-brand query rows (`SentimentQueryScore`) show only their unfavorable and
 mixed counts, which open that query's evidence filtered to them (marked
@@ -378,7 +384,7 @@ matches no stored assessment. Coverage and confidence belong in closed Details
 disclosures; data-processing disclosure belongs in Enable/Manage sentiment.
 
 Simple projects render `VisibilityTrendSection` ("AI answers over time"), the
-competitive summary, By engine, By topic, and `EvidenceTable` directly, in that order,
+`EvidenceTable`, Competitors, Latest check, all-query gaps and any configured topics in that order,
 including in embeds (which omit By topic) and when an unpublished Advanced draft exists. The trend chart is the
 first section after the tabs; do not put a summary card or table above it. Do
 not replace that layout with `VisibilityWorkspace` when a unified report
@@ -396,14 +402,23 @@ trend's sweep dates and the sentiment backfill's sweeps read `visibilitySweeps`
 `recentRuns`.
 By engine shows the server's rates as they come, untoned in every query class.
 
-`VisibilityTrendSection` ("AI answers over time") is an AI Visibility card: the
-latest point's date and sweep count, one headline figure, the chart, and a
-closed Details that opens on the latest point's base ("21 of 132 answers").
+`VisibilityTrendSection` ("AI answers over time") opens with both signals on
+one chart. Show Mentioned and Cited side by side for the same latest check,
+including their independent bases and missing observations. Put the latest
+tracked share beside the plot when its breakdown is available. In All,
+identify non-brand share explicitly. The latest branded ranking has its own
+base. Publish the effective class to Aero, including on a clean URL. Show a common
+change date once above the card and any different base beside its own delta.
+The chart names its class, latest point and sweep count. Selecting Mentioned
+or Cited enables the per-engine breakdown. Model substitutions name the
+engines even when the selected and served model names are collapsed.
 When the project tracks both branded and non-brand queries and has a brand
 name (`queryClassSplit`), a Non-brand | Branded | All toggle leads the controls,
 opens on Non-brand, and sends `queryClass` to the metrics route, so every rate,
-point and query-set change reads that class's answers only. Mention share is
-non-brand already: it reads the unsplit response and the toggle steps aside.
+point and query-set change reads that class's answers only. The historical
+mention share series reads the unsplit response and retains its own non-brand
+or pooled label. Keep the report class control visible. Choosing Branded
+returns to the two signals when a historical share series cannot follow.
 While the first and latest points measured different queries
 (`querySetShift`) the change figure turns muted and a "Queries changed" caution
 icon carries the reason in its tooltip, except mention share when every query
@@ -429,37 +444,41 @@ model rides on its row instead. Model notes name engines as the page does
 the adjacent one (`sweepBefore`); a pooled point hides the sweeps inside it. On
 a phone the table wraps to the card rather than scrolling.
 
-"Where competitors are winning" (`MentionShare` in
-`MentionShare.tsx` plus two `OverviewMetricRow` gap rows in `ProjectPage.tsx`)
-uses the same sentence-case heading and flat section layout as By engine.
-Its own Non-brand/Branded radiogroup switches the mention share figure, its "X of Y brand mentions" caption and the brand ranking
-table (Domain with "(you)", share bar, Mentions, Share) together; a pooled share
-shows "All queries" and the "Set a brand name" note instead of the control.
+Inside AI Visibility, keep Competitors expanded immediately below query evidence.
+The top share-of-voice link moves focus to the same section. Simple history
+stays non-brand, labelled beside its window. The check below follows the
+selected class. Label a different class beside its date. Advanced history
+requires a compatible project or group. For a property, market, pinned check,
+revision, restricted dates, provider, model or location, show the selected
+check's own evidence without substituting current project totals.
+
+Use `LatestCheckBreakdown` for the paired By engine and By brand tables.
+Bars and Counts change presentation only. Keep Mentioned and Cited independent
+and give each its eligible base, class and any exclusion. Keep the property
+name on a property result. If the Advanced header already shows engines, omit
+that duplicate table below. Simple keeps the full ranking in Latest mention
+breakdown (`MentionShare`). All separates branded and non-brand tables.
+A pooled share reads "All queries" with the "Set a brand name" note.
 Under a rule, "Mention gaps" and "Citation gaps" read GET /overview's
 `mentionGaps` and `gapQueries` over all queries. Show "All queries" above them
 and include that scope in each value's accessible text. Show the denominator
 once, beside the count, rather than repeating the server's caption. They have
 no class split, so the class control never touches them. The section needs no
 read beyond /overview. A gap counts only tracked competitors, so with none
-tracked the heading reads "Compare competitors", the section starts closed,
-and opening it shows an empty state instead of the rows
+tracked the region reads "Compare competitors" and the expanded section
+shows an empty state below query evidence
 (`COMPETITOR_COMPARISON_COPY`: "No competitors set", why, and an Add
 competitors action for writers outside embeds), while Mention share reads
-"No comparison" with its named-in count. The
-disclosure toggle takes its name from the heading alone (`aria-labelledby`),
-with its meta line as the description.
+"No comparison" with its named-in count. The Add action focuses competitor history.
+The Simple report reads GET /visibility-report once for all classes, including
+legacy unclassified answers. Keep a row per stored engine or selected OpenRouter
+route with its model name and secondary route label.
 
-Above the query table, "By engine" (`CitationVisibilitySection`,
-GET /visibility-report) shows one class at a time and one row per stored engine,
-including each selected OpenRouter route. Both signals use their own API rate
-and answer denominator. The compact `.engine-comparison` table is shared with
-Advanced Property engine breakdowns: a readable model name above the secondary
-"via OpenRouter" route, then right-aligned percentages and compact fractions.
-Keep full answer counts and query class accessible, and unavailable reasons visible.
 Below it, "By topic" (`TopicVisibilitySection`, GET /visibility-stats
 `groupBy=topic`, the read behind `canonry visibility-stats --by topic`) is an
 operator card: embeds and Advanced projects never render it. One row per topic
-in the server's order, then Unassigned. It opens on Non-brand and sends
+in the server's order, then Unassigned. Follow the report class, using
+explicitly labeled non-brand results in All. Send
 `queryClass` only as `branded` or `non-brand`, never `all`; the heading names
 `byTopic.queryClass`, so a pooled answer reads "All queries" and hides the
 class control. A closed topic shows only the server's two rates; each figure's
@@ -475,23 +494,24 @@ class, or "No queries yet"; an Unassigned row with no queries in either class is
 CLI. The window control (Latest check, 30 days, 90 days, All) changes the read.
 Membership is current, so every window wider than the latest check carries the
 labeled help "Grouped by today’s topics", whose text says earlier answers count
-under the topic each query is in today. With no topics, writers get Create
-topics (the Queries tab) and viewers are told someone with edit access can add
-them. On a phone each topic or engine takes its own line with its two figures
+under the topic each query is in today. Hide this optional section only after a successful read
+confirms no assigned topics exist. Writers reach topic setup from Manage queries
+or Queries. Keep empty periods, unavailable data and Retry distinct. On a phone each topic or engine takes its own line with its two figures
 under the headers, rate first, in CSS only.
 Below query evidence, "Past sweeps"
 (`PastSweeps`, operator only) starts collapsed and retains one line per sweep:
 time, trigger ("Spot check" for a probe) and duration in words, with a partial or failed sweep's error detail kept; the time
-opens the run, and RunsPage keeps `RunRow`. "Competitors over time" is the
-`CompetitorLandscape` section described under Competitor landscapes, inside
-closed "Competitor history" in both Simple and Advanced. Fetch historical
-competitors when that disclosure opens. Every class,
-metric and window control on these cards, the trend's included, uses
-`SegmentedRadioGroup`. On a phone the historical grids fit the card with no inner
+opens the run, and RunsPage keeps `RunRow`. "Competitors" is the
+`CompetitorLandscape` section described under Competitor landscapes.
+Keep it expanded after query evidence in both Simple and Advanced.
+Read saved competitors on arrival for eligible scopes. Reset editing state
+when changing the project or group, retaining it on a period change. The Simple trend uses
+`SegmentedRadioGroup` for class and series, a native time selector above
+the card, and a native metric selector beside the chart title. On a phone the historical grids fit the card with no inner
 scroller, in CSS only: Past sweeps puts the trigger and duration under
-the time (`.av-grid-sweeps`), and Competitors over time gives each brand's name
-and Pin/Unpin their own line above its three figures (`.av-grid-brands`). The
-desktop historical grids are unchanged. The Simple context
+the time (`.av-grid-sweeps`), and Competitors gives each brand's name
+its own line above its three figures (`.av-grid-brands`). Use the same
+Manage competitors disclosure at every size. The Simple context
 row and the embed header name no date range ("All time" read over latest-sweep
 figures); each card states its own sweep, point or window.
 
@@ -501,10 +521,14 @@ The underlying insights and suggestions remain available through the API.
 Use `compileQueryClassifier(effectiveBrandNames(project))` for Simple query labels.
 Apply the same classifier to measured and pending queries.
 If no usable brand identity exists, show `Unclassified`, never `Non-brand`.
-Keep the query-class filter separate from the Mentions/Citations control.
-Preserve provider and location grouping within each class. Rows sit in one
-labelled row group per class, Non-brand first, then Branded, then Unclassified,
-each heading counting that class's queries after the filters. Engines read by
+Keep Mentioned and Cited visible together. Exclude pending engines from both
+counts and engines without measured sources from the cited base. The
+Mentions/Citations tabs select expanded history, preview and drawer content.
+Keep the query-class filter separate from these tabs.
+Preserve provider and location grouping within each class. In All, group rows
+under Non-brand, Branded and Unclassified in that order. For one class, put
+its label and count in the query column heading, or above the rows when the
+header is hidden. Count distinct queries across pages after filtering. Engines read by
 their display names (`providerDisplayName`). "new query" marks only the latest
 sweep's `addedQueries`; "First mention" stays for an engine new to an old query.
 The Answer engine selector filters evidence before query grouping, so counts,
@@ -522,8 +546,11 @@ fallbacks labelled and domain-only evidence as text; missing answer text never
 hides captured sources.
 Render preview answers through `AnswerMarkdown`, preserving paragraphs, lists,
 safe links and prose highlights. Shorten the parsed text, never raw Markdown.
-Latest-run signals use two aligned rows, mention then citation, with no wrapping
-separators or duplicate observation summary.
+Collapsed desktop rows highlight changes in whether any answer mentioned or cited
+the project. Show “Unchanged” only when both signals have measured comparisons
+and neither changed presence. Keep first observations, pending and unmeasured
+results explicit. Expansion shows both signals, mention then citation, with
+the engine history. A change in engine count alone is not a change in presence.
 Advanced Measurement uses its own evidence components and frozen Target assignment classes.
 Do not replace those classes with the Simple project classifier.
 
@@ -554,9 +581,18 @@ still measured.
 
 ### Search engines
 
+Keep Google Performance and AI performance adjacent. Custom dates belong to
+the period picker. Commit a range on Apply dates. Clearing text or URL filters
+keeps the applied range. Empty results must leave period controls reachable.
+Keep AI shares beside the trend in `ReportFacts` with distinct bases.
+
 Use one active Google report at a time. Keep the range and totals independent from table filters. Use `GscReportTable` for column order, narrow sort controls, page size and direct navigation. Show loaded-subset limits for local sorts, distinguish referring URLs from an inspection method and require deliberate live reads. See the [report matrix](../../docs/dashboard-design.md#table-behavior-for-every-report).
 
 ### Activity tab
+
+Keep the provider and period attached to their dataset. Pair the daily Social
+chart with ReportFacts and keep the platform table underneath. Account
+administration and identity details belong in Settings.
 
 Use `activityReport` and `activityWindow` for Traffic and Social. Preserve the selected period across reports. Social labels actual GA4 coverage and separates per-platform attribution from channel totals. Only report landing pages when the project, window, channel, source, medium and session total agree.
 
@@ -598,10 +634,10 @@ the site-wide sessions chart disappeared once that way.
 
 ### Trend cards
 
-Every dashboard tab leads with `TrendCard`: its figures across the top, and the
-chosen figure charted over time below them, with the tab's lists and per-request
-detail unchanged underneath. Site traffic, Search Engines (Search Console
-performance plus indexed pages, and Bing's the same way), Agent Readiness and Backlinks use it.
+Use a trend when the operator needs to see change over time. Use `TrendCard`
+for a selectable series and `ReportFrame` for shared chart and comparison
+layout. A single surface owns padding and borders. A table or set of findings
+can lead when that better serves the decision.
 
 - Every value and change is the API's. Stored levels come from
   `GET /projects/:name/trends` (`canonry trends`, `canonry_trends`):
@@ -645,7 +681,12 @@ performance plus indexed pages, and Bing's the same way), Agent Readiness and Ba
 ### Bing workspace
 
 `components/project/BingSection.tsx` owns the Search Engines tab's Bing view.
-It reads stored data only on mount: `/bing/traffic` (clicks, impressions and CTR,
+After the first sync, use the report tabs to keep performance, index and crawl,
+sitemaps, search demand and settings separate. Keep drafts on a tab change.
+Before sync and in the public demo, keep stored coverage available directly.
+Gate URL inspection on write access, including keyboard submission.
+It reads only stored data on mount, with additional stored reads on report selection.
+These include `/bing/traffic` (clicks, impressions and CTR,
 with the API's `periodComparison` and `trends`), `/bing/queries?groupBy=week`
 (the position figure, its `comparison`, and its weekly line), the `index-coverage`
 trend for Bing indexed pages, keyword demand, coverage, inspections, crawl stats,
@@ -780,8 +821,9 @@ export function fetchMyNewThing(name: string): Promise<MyNewDto> {
 
 ### Query control and measured results
 
-The project context row owns the measurement scope control on AI Visibility and
-tracked Queries. Tracked Queries decide it from the query-tracking workspace for
+ProjectPage owns the measurement scope control. Place it beside the market
+and class in the desktop AI Visibility toolbar. Keep it in the project context
+row on narrow screens and in tracked Queries. Tracked Queries decide it from the query-tracking workspace for
 every role. Tabs own recovery. Scope-blind tabs show Project-wide only when
 scoped. Scope options come from the server on both surfaces. `projectScopeSlot`
 in `lib/project-scope.ts` decides the slot for each tab; embeds get none. The
@@ -821,21 +863,22 @@ In Advanced Query results, a Cited cell with `uncheckedSources` keeps its rate o
 
 `ProjectPage` owns the shared measurement URL selection and the `/queries` route.
 `QueriesSection` in `DiscoverySection.tsx` owns tracked assignments and the separate Research workspace.
-Simple tracked queries group by topic once the project has one (GET /topics): one `tbody` per topic in the API's order with a `th scope="rowgroup"` heading, then Unassigned, and no pagination; search also matches topic names and hides groups it empties. A heading spans the whole table, so its content is sticky inside the table's scroller and wraps within the visible width on a phone. Writers get New topic, Rename and Delete (an inline confirm that says how many queries move to Unassigned; answers stay) and Move on each row, a native select laid over its icon and named "Move {query} to a topic", which moves the query through PUT /topic-assignments, optimistically, reverting with a toast when refused; a native menu is never clipped by the table's scroller or its sticky actions column. Grouped rows set the query in regular weight under the strong headings, and their actions (Edit, Move, Remove; Rename and Delete on a heading) are icon buttons that a fine pointer reveals on hovering the row or heading and focus reveals for keyboards; touch screens always show them. When every query in view shares one measurement (one state, one day), the Measurement column is left out and that state shows once beside the count; otherwise the column shows a measured row's day alone and each exception's badge. The flat table (no topics) keeps labeled Edit and Remove and a badge per row. Topic writes skip the global error toast and update the topics cache from their responses. Viewers see the groups without controls. Advanced workspaces and embeds never read /topics.
+Simple tracked queries group by topic once the project has one (GET /topics): one `tbody` per topic in the API's order with a `th scope="rowgroup"` heading, then Unassigned, and no pagination; search also matches topic names and hides groups it empties. A heading spans the whole table, so its content is sticky inside the table's scroller and wraps within the visible width on a phone. Writers get New topic, Rename and Delete (an inline confirm that says how many queries move to Unassigned; answers stay) and Move on each row, a native select laid over its icon and named "Move {query} to a topic", which moves the query through PUT /topic-assignments, optimistically, reverting with a toast when refused; a native menu is never clipped by the table's scroller or its sticky actions column. Use strong query names in both flat and grouped rows. Put Advanced properties and markets in separate columns when a market applies. Open assignment details under the row from the market, or from the property when the Market column is absent. A scope or workspace revision closes those details while preserving focus on a surviving query action. When every query in view shares one measurement (one state, one day), the Measurement column is left out and that state shows once beside the count; otherwise the column shows a measured row's day alone and each exception's badge. Keep Advanced flat until it stores topics. A shared class or outcome belongs above the list only when every visible match agrees. Selecting a query opens history. Keep Edit visible for writers and expose secondary actions on touch, hover and keyboard focus. Topic writes skip the global error toast and update the topics cache from their responses. Viewers see the groups without controls. Advanced workspaces and embeds never read /topics.
 Research retains ICP discovery and bounded tests. Promotion must use query-tracking preview and commit.
-Advanced tracked query scope and class filters must both honor URL selection. Simple tracked rows have no assignment classes, so retain their complete list and omit the class control even when the shared report URL carries a class filter. Retired scope keys require explicit recovery before scoped edit actions are available; the body keeps that recovery while the context row names the saved scope as unavailable. The tracked body renders no scope picker. Expose assignment membership behind an accessible disclosure. Within a Group, expand Subgroups before a collapsed All properties shortcut; leaf Properties remain expanded and collapsible. Reopening restores the selected Group or an explicit parent of the selected Property. Search results remain visible across matching levels.
+Advanced tracked query scope and class filters must both honor URL selection, including the class labels for shared assignments. Show saved excerpts only for the matching run, revision, query execution, engine, model and context. Resolve at most one execution per loaded check. Wait for a narrower selection when several match. Simple tracked rows have no assignment classes, so retain their complete list and omit the class control even when the shared report URL carries a class filter. Retired scope keys require explicit recovery before scoped edit actions are available; the body keeps that recovery while the context row names the saved scope as unavailable. The tracked body renders no scope picker. Expose assignment membership behind an accessible disclosure. Within a Group, expand Subgroups before a collapsed All properties shortcut; leaf Properties remain expanded and collapsible. Reopening restores the selected Group or an explicit parent of the selected Property. Search results remain visible across matching levels.
 Research starts with direct query entry. Run once hides all pattern controls. Repeat modes offer saved patterns as an optional disclosure, not a required Template selector. Allow authorized writers to save named patterns in the browser. Repeat mode selects explicit markets, properties, or configured locations. Never expand groups implicitly. Use the shared research helper for declared variables and reject unresolved placeholders. Show every resolved query and its independent provider location before submission. Preserve editable previews and require a new review after setup changes. Submit exact reviewed queries with explicit provider, model, location, and applicable plan revision to the atomic research batch endpoint. Reuse the request key after an uncertain response. Keep direct and location-only research available without a plan or during hierarchy read failures. Save pattern provenance separately from final text. Show final-text classification and carry saved scope into tracking review. Research labels describe project brand-name/domain checks, not verified property identity. Keep saved answer engine, model, and location visible. Research and both Advanced answer views share `AnswerMarkdown` for contextual heading levels, lists, emphasis, safe external links, and no remote images. Saved answers use normal page scrolling and offer exact-text copying with inline feedback. Keep source details in a counted disclosure, preserve evidence classification, and reflow property answer rows within narrow containers. Closing scoped answers restores focus to their initiating engine button when available.
 Use the server-reported research `access.canRun` and `dailyRunLimit` for both direct and repeat research. Do not infer research permission from general `canWrite`; a research-only credential can run queries without broader write authority. Limited accounts use safe provider choices from stored history, never `/settings`, pattern saves, ICP discovery, or tracked-query promotion. Signed-in viewer authority still requires the deployment opt-in on the server. Each destination run counts toward the same project daily cap across browser, API, CLI, and MCP.
 Keep query editing beside the tracked list. Expanded Simple topics can collapse. Search reveals matches without changing saved disclosure state. Restore the initiating control on cancel. After query publication, invalidate the project's query and measurement reads together. A refused preview or commit refreshes the workspace version while preserving the editable draft. A successful commit closes and resets the composer and restores focus to Add query; a failed commit preserves the input. Simple workspaces have no published Advanced plan, so only Advanced shows publication guidance. Missing query provenance is unknown, not evidence of an old query.
 
 Advanced setup supports manual Properties through the same `upsert-target` action as CLI/API. New sitemap proposals start unselected; existing included Properties remain selected. Small groups use the inline editor, with CSV import disclosed separately. The final review shows saved mention names, qualified names, and citation URL matchers; changing a display label never substitutes matching names. Name edits preserve Target identity, URL coverage, and assignments and invalidate the reviewed publish state. Optional market authoring uses `upsert-market` with exact frozen usage-edge triples, preserving any existing group association; the UI never expands Property selection into unstated provider/location/query membership. Drafts without frozen assignments publish their initial setup before creating markets.
-For Advanced Measurement, `VisibilityWorkspace` in `VisibilityTrendSection.tsx` consumes the server's frozen report. On clean URLs, normalize to the selected class using that exact population from the first all-class response; retain its cache timestamp and generated query-key identity so invalidation and scoped pagination still fetch correctly. Normalization writes the URL with `replace: true`, so it adds no history entry. Load Advanced Project signals and competitor history when their disclosures open, while Simple primary metrics still load on arrival.
-`VisibilityOverview` renders the Advanced overview: `VisibilityResultsToolbar` above the `VisibilityWorkspace` it keys by the whole selection except the open answer. The toolbar reads `useVisibilityReportFirstPage`, which is not keyed, so it mounts with the first available report and stays mounted, with its focus and open Filters panel, while a filter change reloads the results below. It is absent before the first report, on error, and for the v1 and unmeasured fallbacks. The toolbar row holds Query type, the run state and date, the Filters button, one removable token per non-default URL filter, the Property details link, and Manage queries (never in embeds). Every control value and token reads the URL selection, never the server echo; choice lists come from the displayed report and always keep the URL value. The inline Filters panel (engine, location, model, UTC dates, Results from) starts closed, closes on Escape back to its button, and Clear filters removes only those filters, never scope, market, class or the `runId` drawer. Tokens and toolbar buttons use the shared rectangular `Button` sizes and `text-button-14`, never pills. An Advanced explicit date range is a token, not context-row meta.
+For Advanced Measurement, `VisibilityWorkspace` in `VisibilityTrendSection.tsx` consumes the server's frozen report. On clean URLs, normalize to the selected class using that exact population from the first all-class response; retain its cache timestamp and generated query-key identity so invalidation and scoped pagination still fetch correctly. Normalization writes the URL with `replace: true`, so it adds no history entry. Load Project signals when opened. Keep competitors expanded in both modes.
+`VisibilityOverview` renders the Advanced overview: `VisibilityResultsToolbar` above the `VisibilityWorkspace` it keys by the whole selection except the open answer. The toolbar reads `useVisibilityReportFirstPage`, which is not keyed, so it mounts with the first available report and stays mounted, with its focus and open Filters panel, while a filter change reloads the results below. It is absent before the first report, on error, and for the v1 and unmeasured fallbacks. The toolbar holds the desktop scope picker, Market where applicable, a single Query type segmented control with all three classes, the run state and date, Filters, the Property details link, and Manage queries (never in embeds). Put removable tokens for non-default URL filters on a separate line so the actions keep their positions. Every control value and token reads the URL selection, never the server echo; choice lists come from the displayed report and always keep the URL value. The inline Filters panel (engine, location, model, UTC dates, Results from) starts closed, closes on Escape back to its button, and Clear filters removes only those filters, never scope, market, class or the `runId` drawer. Tokens and toolbar buttons use the shared rectangular `Button` sizes and `text-button-14`, never pills. An Advanced explicit date range is a token, not context-row meta.
 Keep branded, non-brand, and unknown populations separate. Format server rates without deriving them from counts. Query results show each query once, with property and location details shared only when every engine row has identical context. Keep differing contexts beside their engine. A single-answer rate of 0 or 1 may read No or Yes, unless it carries `unattributed` or `unchecked`, which keeps its count; preserve multi-answer rates/counts and explicit unavailable evidence. Every Cited rate shows `uncheckedSourcesLabel` and every Mentioned rate `unattributedAnswersLabel`, through `excludedAnswersLabel` in `src/lib/format-helpers.ts`, never under the other signal; the Advanced trend adds `REPORT_TREND_UNCHECKED_NOTE` when a plotted Cited point left answers out. Engine rows reflow on narrow screens while retaining their mention/citation labels and answer action.
-Default the shared URL selection to all queries for Simple and Advanced, preserving explicit query-type links.
+Respect explicit query-type links. Resolve the displayed population once per report. Prefer non-brand for a split basket and preserve unclassified history.
 Simple history without query labels must show its saved unclassified results on arrival. In the all-query view, omit Simple classes with no current or historical queries when another class has results; keep Advanced unmeasured classes explicit.
-Each population opens with its headline strip: the class heading, a caption, and `dl.report-headline` — separate `.report-headline-tile` surfaces with a gap, never a shared border or dividers — for mention coverage, citation coverage, and Properties mentioned (omitted for a Property scope). One column on phones, then the `data-columns` count. Every tile label carries an `InfoTooltip` from `REPORT_HEADLINE_HELP` in Simple, Advanced aggregate and Property scopes alike. A tile prints the server rate with its metric's change inline beside it in `REPORT_CHANGE_COPY` words (`Up 4.2 pts` positive, `Down 4.2 pts` negative, `No change` and a metric's `No earlier value` secondary; an unavailable or inapplicable current value prints nothing), then one supporting line of `numerator of denominator answers|properties`, plus a second line from `unattributedAnswersLabel` when the server's mention rate carries `unattributed`, or from `uncheckedSourcesLabel` when its citation rate carries `unchecked`; `formatPointDelta` only formats the server delta, and a null rate prints its reason with no change. The class is visible only in the `h2`; each tile repeats it as `sr-only` text beside its value, so every figure still names its own instrument. The caption is the one place the comparison is named: `12 queries · 36 answers · vs Sep 8 sweep`, where the previous sweep is an observed instant that keeps its year unless it falls in the displayed sweep's year, the one population-level `REPORT_CHANGE_COPY` reason replaces the `vs` part, and `no-selected-run` or an absent `comparison` leaves the comparison unnamed; its explanation `InfoTooltip` stays beside it. The trend legend is a checkbox fieldset whose last visible series cannot be hidden; Cited draws dashed with hollow dots. Order: strip, trend, Scope breakdown (4px bars at the server rate, none for a null rate), Property outcomes, Query results, Competitors.
-Those collapsed rows are one list, not five components. `Property outcomes`, `Query results` and `Competitors` here, plus `Project signals` and `Competitor history` in `ProjectPage.tsx`, all use `.visibility-disclosure` / `-summary` / `-label` / `-meta` from `styles.css`, so one label weight, one row rhythm, one divider and one focus ring cover the whole stack; they came from two components and read as two designs (64px bold rows against 44px quiet ones, a section gap in the middle, a focus ring on only three). Keep the utilities in the stylesheet rather than at the call sites: `design-tokens.test.ts` compiles the rule, which is the only place drift is visible. The Simple overview is the exception: it shows the same `CompetitorLandscape` as the "Competitors over time" card among its page sections, loaded on arrival. `Project signals` and Advanced `Competitor history` carry no count: their data loads when the row opens, so any number before that would be invented.
+Group the trend heading, comparison caption and headline figures with the trend inside one ReportFrame. Include Properties mentioned only at aggregate scope. Every tile label carries an `InfoTooltip` from `REPORT_HEADLINE_HELP` in Simple, Advanced aggregate and Property scopes alike. A tile prints the server rate with its metric's change inline beside it in `REPORT_CHANGE_COPY` words (`Up 4.2 pts` positive, `Down 4.2 pts` negative, `No change` and a metric's `No earlier value` secondary; an unavailable or inapplicable current value prints nothing), then one supporting line of `numerator of denominator answers|properties`, plus a second line from `unattributedAnswersLabel` when the server's mention rate carries `unattributed`, or from `uncheckedSourcesLabel` when its citation rate carries `unchecked`; `formatPointDelta` only formats the server delta, and a null rate prints its reason with no change. Use “Visibility trend” when the adjacent query type selector identifies the plotted class. Keep the class in the accessible heading and beside each value. Show it visibly in the heading when there is no selector or the chart covers a different class. The caption is the one place the comparison is named: `12 queries · 36 answers · vs Sep 8 sweep`, where the previous sweep is an observed instant that keeps its year unless it falls in the displayed sweep's year, the one population-level `REPORT_CHANGE_COPY` reason replaces the `vs` part, and `no-selected-run` or an absent `comparison` leaves the comparison unnamed; its explanation `InfoTooltip` stays beside it. The trend legend is a checkbox fieldset whose last visible series cannot be hidden; Cited draws dashed with hollow dots. Order: strip, trend, Scope breakdown (4px bars at the server rate, none for a null rate), Sentiment when available, Property outcomes, Query results, Competitors.
+Keep section typography and dividers consistent via `.visibility-disclosure` and its label and meta styles. Start Property outcomes collapsed and Query results open. Show the server’s distinct query count on the closed row and keep the answer count and scope in its accessible name. Retain the toggle and open the matching result when following a deep link. Competitors follows the query results as an expanded section with a real heading. Only interactive disclosures have a toggle and a focus ring.
+In Simple query evidence, show Mentioned and Cited together. Count answers separately by engine and location. Keep earlier checks in history only. Source-free answers have no citation measurement. Changing the preview signal must leave the two counts intact. Limit change labels to the completed snapshot run and retain the full timeline for inspection. Key location history by project, sweep revision and selected location.
 
 The Advanced `Property outcomes` disclosure matches its Query results and Competitors siblings: a bold label and, beside it, the server's own `summary.outcomes.total` as `12 properties` (`1 property` singular). Never sum the buckets to get it; the response schema already requires the partition to sum to `total`, so a drift must stay visible rather than be papered over by a UI count. The buckets keep their labels and order (mentioned and cited, mentioned only, cited only, neither signal, not measured). `REPORT_OUTCOMES_HELP` explains all of it, and its `InfoTooltip` sits in the opened panel beside the bucket list, never inside the `<summary>` — a button there would toggle the disclosure on click and join the summary's accessible name. Its copy states what the server computes in `outcomeCounts` / `targetPresence` and nothing beyond it: the buckets count properties rather than answers, `citedOnly` is the engine using the page as a source without naming it in the answer, `notMeasured` covers both an unmeasured property and a half-measured one (calling that "mentioned but not cited" would assert an absence nothing measured), and one verified signal survives a later uncertain answer. The partition reads a property's own two signals and no competitor's, so neither this copy nor the same sentence on `measurementOutcomeCountsSchema` may say a rival was recommended instead — `citedOnly` never measured one. Give the five buckets five distinct counts in any test fixture, or a rotated tuple list renders one bucket's count under another label and still passes.
 Never draw an empty trend chart when every server rate is unavailable. Chart tooltip labels show the observation date without the time. When a chart has rates, retain its history table for screen readers without a duplicate visible disclosure; comparison guidance lives in the info tooltip beside the trend legend and the chart’s accessible description. If no rates can be plotted, show the history table for recorded sweeps, including dates and comparison markers for partial measurements.
@@ -1077,8 +1120,8 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - **Ask Aero.** Keep a single project-keyed `AeroBarHost` in the project top bar. Dock the 400px panel only with at least 760px of report space after gutters. Otherwise use a full-screen dialog. Retain the draft, transcript and active turn through layout changes. Do not reserve space at the bottom. Dashboard prompts are read-only. For an eligible operator, `/run-sweep` leads to the existing review surface. See [Aero interaction guidance](../../docs/aero-chat-design.md).
 - Pages use a `page-header` (title + subtitle + optional actions) followed by `page-section` sections. Use `page-section-divider` only when a rule adds separation that an adjacent card or table edge does not already provide. Project identity lives in the topbar breadcrumb and the project context row, with one `h1` visible below md. Simple and Advanced AI Visibility show the project-wide check and schedule in a shared row below the tab navigation and above measurement results. Embeds keep `page-header`.
 - **After a deploy.** Pages are lazy routes whose code files are named by content hash, and a deploy removes the old ones, so a tab opened before it fails when it opens a page it has not loaded. `ErrorBoundary` recognizes that error (`lib/stale-build.ts`), shows "Canonry was updated" with a Reload button instead of the raw message, and reloads by itself at most once per 30 s. TanStack Router's own once-per-message reload is not enough on its own: it never forgets, and Safari's message names no file. The server answers a missing file under `assets/` with a 404, never the app shell.
-- "/" is named Overview everywhere it appears (sidebar, mobile navigation, breadcrumb root, page title); "Projects" is the project list at `/projects`. The sidebar footer keeps product links, and the version shows once, in the lockup.
-- Compare trends is opt-in and uses at most three non-brand visibility reports. Keep line selections stable when sorting or filtering the latest checks. Preserve server exclusions and label the 100-run ceiling.
+- "/" is named Overview in the sidebar, mobile menu, breadcrumb root and page title. Its mobile context label is Portfolio. "Projects" is the project list at `/projects`. The sidebar footer keeps product links, and the version shows once, in the lockup.
+- Open Project trends above the latest checks outside embeds. Load at most three non-brand visibility reports. Show Mentioned and Cited side by side in the list. Competitor pressure covers all queries. Sentiment remains branded. Keep line selections stable when sorting or filtering the latest checks. Preserve server exclusions and label the 100-run ceiling.
 - Portfolio reads use `/projects/:name/overview-summary`; project-detail analytics keep `/overview`. The compact cache retains its `project-overview-slim` identity and supplies the sidebar's recorded citation status.
 - Overview's "What changed" is contracts `portfolioWhatChangedItems`, the roll-up `canonry overview --all` prints too:
   - each project's rows come from its overview summary's `whatChanged` counts, one row per signal (mentions apart from citations, each query counted once per direction): losses alone keep their red row, gains alone get a positive row, and both share one row toned by the larger count;
@@ -1090,9 +1133,10 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - Overview's Activity is the server's `GET /runs/attention` (contracts `overviewActivityRuns` over every run of its window): each job's latest run that failed, finished partly, was cancelled, or is queued or running, where a job is one project, kind, location and source with spot checks apart, so a row names its location. `canonry activity` and `canonry overview --all` print the same list; the empty state names the window (`activitySince`), and embeds, which read only sweeps, apply the same helper to their sweep list and show no Runs link. Infrastructure is `systemHealthNeedingAttention` (`lib/health-helpers.ts`): a service not `ok` (never while checking), MCP unavailable, or no sweep-ready provider once settings have loaded (`SettingsVm.providersKnown`); it is left out when nothing qualifies, and Settings shows every service. On a phone, What changed and Activity grow with their rows; only the side-by-side desktop columns scroll. Queuing, starting or failing a run never refetches an overview, whether the run list's poll sees it or the dashboard started it: run triggers refresh run state only, and `isRunStateRead` (`queries/query-invalidation.ts`) leaves `project-overview-slim` out. The key changes only when a sweep completes, and its `placeholderData` (the project's last loaded overview from the cache) keeps the page on screen until the new one lands (`useQueries` gives a changed key a new observer, so `keepPreviousData` would show nothing).
 - Overview's project rows label "Competitor pressure" visibly and say "No competitors set" for a project that tracks none.
 - Runs uses one compact filter bar and a table. "Run all projects" opens a review first (project count, what each runs, that provider charges apply); there is no all-projects preview API, so it shows no request totals. Status, project, type, date and search remain URL-backed. Send status, type and date to the server before the 1,000-run cap. A specific project uses its own run list, reversed for newest first with probes removed. Page the loaded results in groups of 25 and label the cap because free-text search only covers those results. Run links preserve the opener through loading and saved-detail drawers and restore it on dismissal. Unknown routes use the root router's `notFoundComponent`, with a working project recovery link.
-- On desktop with an open sidebar, `ProjectSubnav` renders once in the project navigation slot beside the route content. Use the current section as the visible title with project identity in the breadcrumb. Retain the project switcher and scope. The narrow, hidden-sidebar and embed fallbacks use the underline tab row in `projectSectionTabs()` order (AI Visibility, Queries, then the rest, in sentence case), with the remaining sections in More. On Agent Readiness the project row hides Run AI Visibility check, because that tab has its own Run scan. An open report moves out of More into a visible tab with `aria-current="page"`. Project settings stays last in More even when selected. Highlight More and mark its current item. Preserve dashboard URL state except `onboarding`. Writers and read-only demo visitors can open it. Embeds keep their own allowlisted Settings tab. Keep the menu above sticky report controls. Row links use `activeOptions={{ exact: true }}`: AI Visibility is the project root, so the router's default prefix match would also mark it current on every other section.
-- Sidebar main nav items use Lucide icons (`LayoutDashboard`, `Globe`, `Play`, `Settings`).
-- Desktop and mobile share the same global links. Projects links to the index. Tracked projects (`components/layout/TrackedProjects.tsx`) filters by display name, project name and domain, independently of the dashboard reads. Remember the disclosure separately from sidebar privacy. Only results scroll unless height is limited. Mark the selected project with a check and describe the cached citation status dot. A failed load offers Retry. Reserve Setup for a confirmed empty list.
+- On desktop the open sidebar keeps Overview, Projects and Runs above the project switcher. Put History, Traffic sources, Backlink data and Agent setup under Workspace tools. Keep Add project and Settings at the bottom for authorized users. Reserve Setup for a confirmed empty list. The mobile header shows the current context next to the menu button. Its menu exposes the same global destinations.
+- `components/layout/ProjectSidebarLinks.tsx` owns the shared project routes and permissions. Workspace pages use the most recently visited project still in the current list, falling back to the first project. The project page supplies its own links through `ProjectNavigationSlot` to preserve the active section and measurement scope. Keep AI Visibility, Search engines, Queries, Activity and authorized Project settings visible. More reports reveals secondary sections and opens on the active destination. Only one project navigation landmark renders.
+- On narrow screens route the same project sections into the mobile menu. Keep its slot mounted while the menu is closed. Embedded views and desktop views with the sidebar hidden use the measured tab row in `projectSectionTabs()` order. Keep the active report visible with `aria-current="page"` and use exact matches. Project settings stays last in the row's More menu even when selected. Embeds keep a separate allowlisted Settings tab. Keep the menu above sticky report controls. On Agent Readiness the project row hides Run AI Visibility check because the tab has its own scan.
+- Tracked projects (`components/layout/TrackedProjects.tsx`) filters by display name, project name and domain. The topbar search and project breadcrumb focus the sidebar picker. The project name on mobile opens the menu directly to project search. Escape restores its opener. Remember the mobile disclosure separately from sidebar privacy. Only results scroll unless height is limited. Mark the selected project with a check and describe the cached citation status dot. A failed load offers Retry.
 - The self-hosted sidebar and mobile footer link to GitHub, Discord, X, and YouTube.
 - **What’s new notes** live in `src/lib/release-notes.ts`, newest first, keyed by the stable `x.y.0` version that ships them. The root `AGENTS.md` → "Versioning" makes adding one every change's call.
   - **When.** Add a note when the change alters what a user sees or can do — a feature worth trying, significant new functionality (including Aero, agent/MCP, or CLI capabilities), a noticeable performance improvement, or a control that moved or was removed (say where it went). Skip routine bug fixes, internal refactors, and changes no user would notice. The badge features only `x.y.0` notes, so a note needs a minor or major release; patch installs carry earlier notes forward without a new unread dot. Update `test/release-notes.test.ts` when adding a viewer-visible release.
@@ -1100,7 +1144,7 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
   - **Audience.** Each release returns its highlights from a `ReleaseAudience`; show a note only to people who can act on it. `whatsNewOnly` dashboards (hosted engines) get customer highlights, never CLI or self-hosting steps. Gate community invitations on `showResourceLinks` (hosted dashboards keep them, though their footer hides community links), anything that needs write authority (sending feedback, changing settings) on `canWrite`, and any pointer to feedback on `showFeedback` (the operator's `dashboard.showFeedback`). A release with nothing for this audience returns no highlights and adds no unread dot.
   - **Wording & formatting.** A short title naming the change, then one plain sentence (`text`) on what changed and what to do now. For multi-part features, keep `text` to a one-line summary and put 2–3 short scannable items in `bullets` instead of a long paragraph. Put a terminal command in `command`, not in `text` or `bullets`. No version numbers, release jargon or marketing claims.
 - The Canonry mark beside the wordmark (sidebar, compact topbar, `AuthGate`) is `BrandMarkImage` in `components/shared/BrandLockup.tsx`: the mascot, or the plugin icon with `.brand-icon-tile` when the server injects `dashboard.brandMark: 'icon'`. The server swaps the document's tab icons itself.
-- `AgentSetupPage.tsx` owns `/agent-setup`, shared by desktop/mobile navigation and onboarding. When `mcp.hosted.plugin` is present (operator `mcpGateway` config), the page leads with the Canonry plugin steps for that instance's own workspace (marketplace install, the workspace to enter, sign-in) and moves direct connection into a closed "Connect directly" disclosure; never show plugin steps without it. Otherwise hosted setup leads with the canonical URL from `mcp.hosted` health, then client OAuth sign-in/consent and a stored-read verification prompt. Never infer hosted readiness or its URL from browser origin or transport availability. Readiness describes server prerequisites, not public reachability or a client connection; missing metadata stays unconfirmed. The explicit `dashboard.showLocalAgentSetup` setting (default true) controls local plugin, CLI, and stdio MCP instructions independently of readiness or account role. When false, omit the local disclosure, local-install CTA on `/setup`, and administrator CLI recovery instructions; use contact-administrator guidance. When true, a dashboard open on the computer running Canonry (a loopback host) without ready hosted setup leads with local setup, open: the README's first-time setup request (shared with `/setup` through `lib/agent-setup-request.ts`, plus a line naming this dashboard's address), then the README's Claude Code and Codex plugin commands (a test keeps them equal), other MCP clients, and a local verification prompt; hosted clients follow with their status badge. Every other dashboard leads with hosted setup, ready or needing attention, and keeps local setup collapsed with a connect prompt for this instance and the same commands. Local prompts target the browser instance and base path. `showResourceLinks` also hides optional GitHub guides from visible links and copied prompts; client help articles remain available. Preserve existing credentials and scopes, and do not offer connection controls in public demos or embeds.
+- `AgentSetupPage.tsx` owns `/agent-setup`, shared by desktop/mobile navigation and onboarding. Local setup shows the selected client’s instructions and preserves the verification prompt across switches. When `mcp.hosted.plugin` is present (operator `mcpGateway` config), the page leads with the Canonry plugin steps for that instance's own workspace (marketplace install, the workspace to enter, sign-in) and moves direct connection into a closed "Connect directly" disclosure; never show plugin steps without it. Otherwise hosted setup leads with the canonical URL from `mcp.hosted` health, then client OAuth sign-in/consent and a stored-read verification prompt. Never infer hosted readiness or its URL from browser origin or transport availability. Readiness describes server prerequisites, not public reachability or a client connection; missing metadata stays unconfirmed. The explicit `dashboard.showLocalAgentSetup` setting (default true) controls local plugin, CLI, and stdio MCP instructions independently of readiness or account role. When false, omit the local disclosure, local-install CTA on `/setup`, and administrator CLI recovery instructions; use contact-administrator guidance. When true, a dashboard open on the computer running Canonry (a loopback host) without ready hosted setup leads with local setup, open: the README's first-time setup request (shared with `/setup` through `lib/agent-setup-request.ts`, plus a line naming this dashboard's address), then the README's Claude Code and Codex plugin commands (a test keeps them equal), other MCP clients, and a local verification prompt; hosted clients follow with their status badge. Every other dashboard leads with hosted setup, ready or needing attention, and keeps local setup collapsed with a connect prompt for this instance and the same commands. Local prompts target the browser instance and base path. `showResourceLinks` also hides optional GitHub guides from visible links and copied prompts; client help articles remain available. Preserve existing credentials and scopes, and do not offer connection controls in public demos or embeds.
 
 ### Accessibility
 
@@ -1130,10 +1174,10 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - Pills are status/tag indicators only. Use tabs, selects, segmented controls,
   checkboxes, or shared rectangular buttons for interactive choices. Topbar
   health pills use `rounded-full` with tone-colored borders.
-- **AI Visibility cards:** the Simple overview is a stack of `.overview-brief` cards, each a short `av-card-title`, a compact `av-grid` of counts (`av-n-sm`) with at most one status word per row, and everything else in the shared closed `Disclosure` ("Details"). No hero, progress bars or metric tiles; a count reads "4 of 11" with its base. The one exception is the competitive card ("Where competitors are winning"), which keeps its original `.aeo-hero` / `.competitive-summary` layout: the `MentionShare` brand table with share bars, then the "Mention gaps" and "Citation gaps" rows with their linear bars. Keep a single `.metric-grid` / `.metric-card` definition for the pages that still use metric cards; a duplicate once overrode the column count.
+- **AI Visibility reports.** Use one primary trend and a complementary comparison inside a shared frame. Keep evidence, Competitors and the latest check expanded. Use horizontal bars for compatible rates, Counts for exact bases and Details for secondary evidence. Keep tables flat, paged and readable. Use one shared definition of `.metric-grid` and `.metric-card` on the pages that use metric cards.
 - **Insight cards** use soft background tints based on tone (`insight-card-positive`, `insight-card-caution`, `insight-card-negative`).
 - **Sparklines** show inline trends in overview project rows.
-- **Query class on grouped figures** (root `AGENTS.md` → "Branded vs non-brand" rule 3): a GROUP of figures sitting directly under a heading that names the class may rely on that heading for the visible label (the dashboard's AI Visibility headline strip names the class once in its `h2`), but each figure still carries the class in its own accessible text via an `sr-only` suffix beside the value.
+- **Query class on grouped figures** (root `AGENTS.md` → "Branded vs non-brand" rule 3): figures directly under a class heading or an active query type selector can share that visible class label when it matches the data, but each figure still carries the class in its own accessible text via an `sr-only` suffix beside the value.
 - Use `text-label-12` for nonessential section context; never use 10–11px text. Meaningful supporting copy is at least 13px and uses `text-secondary` or stronger.
 
 ### Text and tooltips
@@ -1146,17 +1190,41 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 
 ### Competitor landscapes
 
+`VisibilityComparison` uses the latest overview ranking for Simple and a
+single saved-run read for Advanced. Require a complete set of tracked domains,
+the selected run, class, answer count, group or all markets, and the same
+published revision. Pending pins, a restated list, incompatible filters or a
+property selection use the scoped engine breakdown. No portfolio-wide fallback.
+Use the API's fractions for Simple and percent values for Advanced. The ring
+uses the supplied mention counts for geometry. Never normalize the top rows
+of a longer list. Keep zero-count brands in the legend. Use bars for more
+than five brands and link to the full comparison below the evidence.
+
 - `CompetitorLandscape` reads the windowed stored-evidence endpoint. Never send
   a historical row into the latest-only `EvidenceTable`; use its returned
   `sampleUrls` when showing source evidence.
-- It is the "Competitors over time" card: you and the competitors behind
-  mention share (the pins, or with no pins the observed competitors the server
-  admitted), by domain, with Mention share, Named and Cited. Details holds the
+- The comparison pairs the server's dated `trend.points` with period totals.
+  Use `ProjectTrendPlot` in percent units, oldest first, with gaps for
+  `comparableToPrevious: false` and null values. Never interpolate an empty
+  period. Offer exact values by date. Without a comparable pair show totals
+  alone. The trend covers up to 50 full checks. Spot checks can still
+  contribute to the period table. Simple multi-location runs form one check.
+  Show the selected project and two rivals on the chart. Keep all tracked
+  or eligible observed brands accessible in the paged totals table. Show the
+  answer count once in the caption when both signals share it. Otherwise keep
+  each count with its own base. The selected period stays in the window control.
+  Put pin changes for these rows and custom entry in Manage competitors.
+  Details holds brand types and aliases, the
   base, the brand counts, which competitors count, data-quality notes, other
   competitors (with type and Pin), the company names and other cited sites.
   Never claim no competitors while names were observed.
 - Advanced Measurement reads must pass the selected `groupKey`, or explicit
   `scope=all-markets`.
+- Use `MentionShareBar` for the server’s latest ranked share (fraction) and
+  historical share (percent). Keep historical rows in server order with the
+  project first. A zero has an empty track. Unavailable shares have no track.
+  Advanced report competitor rates use separate `ReportRateBar` tracks with
+  each signal’s own answer base and exclusions, never a share of the rows.
 - Stored landscape GETs are embed-safe. Every competitor mutation requires
   `canWrite && !isEmbed()`; market pins create/update a draft and never publish.
 - History fallback pins show unavailable metrics, never latest-only counts under

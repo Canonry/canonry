@@ -3,11 +3,12 @@ process.env.TZ = 'America/New_York'
 
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { RunStatuses } from '@canonry/canonry-contracts'
 
 const openRun = vi.fn()
 vi.mock('../src/hooks/use-drawer.js', () => ({ useDrawer: () => ({ openRun }) }))
 
-import { formatDuration, toRunListItem } from '../src/build-dashboard.js'
+import { toRunListItem } from '../src/build-dashboard.js'
 import { PastSweeps } from '../src/components/project/PastSweeps.js'
 import { ainycRuns } from './ainyc-visibility-fixture.js'
 
@@ -44,8 +45,20 @@ describe('run list items', () => {
   })
 
   test.each([
-    [null, null, 'Waiting'],
-    ['2026-09-29T10:00:00.000Z', null, 'Running'],
+    [RunStatuses.queued, null, null, 'Waiting'],
+    [RunStatuses.running, '2026-09-29T10:00:00Z', null, 'Running'],
+    [RunStatuses.completed, null, '2026-09-29T10:02:00Z', 'Unavailable'],
+    [RunStatuses.failed, '2026-09-29T10:00:00Z', null, 'Unavailable'],
+    [RunStatuses.cancelled, null, null, 'Unavailable'],
+  ] as const)('a %s run with incomplete timing distinguishes creation from start', (status, startedAt, finishedAt, duration) => {
+    const [run] = ainycRuns()
+    const item = toRunListItem({ ...run!, status, startedAt, finishedAt }, 'ainyc')
+    expect(item.startedAt).toBe(startedAt ? 'Sep 29, 6:00 AM' : 'Created Sep 29, 5:59 AM')
+    expect(item.duration).toBe(duration)
+  })
+
+  test.each([
+    ['2026-09-29T10:00:00.000Z', '2026-09-29T09:59:59.000Z', 'Unavailable'],
     ['2026-09-29T10:00:00.000Z', '2026-09-29T10:00:00.400Z', 'under 1 second'],
     ['2026-09-29T10:00:00.000Z', '2026-09-29T10:00:01.000Z', '1 second'],
     ['2026-09-29T10:00:00.000Z', '2026-09-29T10:01:00.000Z', '1 minute'],
@@ -53,7 +66,8 @@ describe('run list items', () => {
     ['2026-09-29T10:00:00.000Z', '2026-09-29T11:05:30.000Z', '1 hour 5 minutes'],
     ['2026-09-29T10:00:00.000Z', '2026-09-29T12:00:59.000Z', '2 hours'],
   ])('a run from %s to %s lasts "%s"', (startedAt, finishedAt, words) => {
-    expect(formatDuration(startedAt, finishedAt)).toBe(words)
+    const [run] = ainycRuns()
+    expect(toRunListItem({ ...run!, startedAt, finishedAt }, 'ainyc').duration).toBe(words)
   })
 })
 

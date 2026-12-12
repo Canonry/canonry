@@ -427,12 +427,12 @@ export function TrendCard({
     return (
       <div
         key={figure.slot ?? figure.key}
-        className={`relative flex min-w-0 flex-col ${compact ? 'px-2 pb-2 pt-2 sm:px-4 sm:pb-4 sm:pt-3' : 'px-4 pb-4 pt-3'} transition-colors duration-150 ${active && mode === 'single' ? 'bg-surface-active' : interactive ? 'hover:bg-surface-hover' : ''}`}
+        className={`relative flex min-w-0 flex-col ${compact ? 'px-2 pb-2 pt-2 sm:px-4 sm:pb-4 sm:pt-3' : 'px-4 pb-4 pt-3'} transition-colors duration-150 ${active && mode === 'single' ? 'bg-link/5' : interactive ? 'hover:bg-surface-hover' : ''}`}
       >
         {mode === 'single' && (
           <span
             aria-hidden="true"
-            className={`absolute inset-x-0 top-0 h-[3px] bg-link transition-opacity duration-200 ${active ? 'opacity-100' : 'opacity-0'}`}
+            className={`absolute inset-x-0 top-0 h-0.5 bg-link transition-opacity duration-200 ${active ? 'opacity-100' : 'opacity-0'}`}
           />
         )}
         {label}
@@ -507,12 +507,12 @@ export function TrendCard({
       >
         {notice && <div className={`${compact ? 'mb-1.5 text-copy-13' : 'mb-3 text-copy-14'} text-secondary`}>{notice}</div>}
         {mode === 'compare' ? chart : !lead || !drawable || !enoughReadings ? (
-          <p className={`${compact ? 'flex min-h-20 items-center justify-center px-6 text-center text-copy-14' : 'px-4 py-4 text-copy-13'} text-secondary`}>{emptyChartMessage}</p>
+          <p className="flex min-h-20 items-center justify-center px-6 text-center text-copy-14 text-secondary">{emptyChartMessage}</p>
         ) : (
             <div role="img" aria-label={summary} style={{ height: chartHeight }}>
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={[...chartRows]} margin={{ top: 8, right: 0, bottom: 0, left: 4 }}>
-                  <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                  <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
                   {instants ? (
                     <XAxis dataKey="at" type="number" scale="time" domain={['dataMin', 'dataMax']} tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={timeTick} minTickGap={32} padding={{ left: 12, right: 12 }} />
                   ) : (

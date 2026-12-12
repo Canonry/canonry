@@ -14,7 +14,8 @@ import { ToneBadge } from '../shared/ToneBadge.js'
 import { ActionMenu } from '../shared/ActionMenu.js'
 import { SitemapsCard } from './SitemapsCard.js'
 import { GSC_CHART_METRICS, type GscChartMetric } from './gsc-chart-metrics.js'
-import { GscLiveReport } from './GscLiveReport.js'
+import { ReportFrame } from '../shared/ReportFrame.js'
+import { GscCustomPeriod, GscLiveReport } from './GscLiveReport.js'
 import { isGscPlatformProperty } from '@canonry/canonry-contracts'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import {
@@ -24,7 +25,7 @@ import {
   formatChartDateTick,
   type TrendChartSeries,
 } from '../shared/ChartPrimitives.js'
-import { TrendCard, levelTrendChange, sharedLevelBasis, type TrendCardChange, type TrendCardFigure, type TrendCardGroup, type TrendCardTone } from '../shared/TrendCard.js'
+import { TrendCard, levelTrendChange, sharedLevelBasis, trendSpanLabel, type TrendCardChange, type TrendCardFigure, type TrendCardGroup, type TrendCardTone } from '../shared/TrendCard.js'
 import { calendarDateRange, describeError, formatPercent, formatPointDelta, formatRunErrorOneLine, formatTenthsMagnitude, RunKinds, RunStatuses, type GscPeriodComparison } from '@canonry/canonry-contracts'
 import { formatTimestamp, formatBooleanState } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
@@ -73,11 +74,12 @@ import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 
 export const GSC_MANAGED_EMPTY_COPY = 'Search Console is not connected yet. Your Canonry team can set this up.'
 
-const GSC_WINDOWS: MetricsWindow[] = ['7d', '30d', '90d', 'all']
+const GSC_WINDOWS = ['7d', '30d', '90d', 'all', 'custom'] as const
 const EXPANDED_PERFORMANCE_LIMIT = 500
 
 const INSPECTION_LIMIT = 100
-const EMPTY_FILTERS = { startDate: '', endDate: '', query: '', page: '' }
+const EMPTY_RANGE = { startDate: '', endDate: '' }
+const EMPTY_FILTERS = { query: '', page: '' }
 const DEFAULT_ORDER: ReportOrder = { key: 'clicks', dir: 'desc' }
 
 const performanceColumns: ReportColumn<ApiGscPerformanceRow>[] = [
@@ -88,7 +90,8 @@ const performanceColumns: ReportColumn<ApiGscPerformanceRow>[] = [
       ...GSC_CHART_METRICS.map(metric => [metric.label, metric.format(row[metric.key])] as const),
     ]} />
   ) },
-  { key: 'date', label: 'Date', first: 'desc', value: row => row.date },
+  { key: 'date', label: 'Date', first: 'desc', value: row => row.date, render: row =>
+    <time dateTime={row.date} className="whitespace-nowrap">{formatChartDateLabel(row.date)}</time> },
   ...GSC_CHART_METRICS.map((metric): ReportColumn<ApiGscPerformanceRow> => ({
     key: metric.key, label: metric.label, right: true, value: row => row[metric.key], render: row => metric.format(row[metric.key]),
   })),
@@ -283,6 +286,10 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const [syncDays, setSyncDays] = useState('30')
   const [fullSync, setFullSync] = useState(false)
   const [gscWindow, setGscWindow] = useState<MetricsWindow>('30d')
+  const [range, setRange] = useState(EMPTY_RANGE)
+  const [editingRange, setEditingRange] = useState(false)
+  const hasRange = Boolean(range.startDate || range.endDate)
+  const performanceHeading = useRef<HTMLHeadingElement>(null)
   const [chartMetrics, setChartMetrics] = useState<GscChartKey[]>(['clicks', 'impressions'])
   const [showTrend, setShowTrend] = useState(true)
   const [performanceOpen, setPerformanceOpen] = useState(true)
@@ -303,16 +310,15 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const [selectedReason, setSelectedReason] = useState('')
   const coverageTabsId = useId()
   const path = { name: projectName }
-  const dates = {
-    ...(applied.startDate ? { startDate: applied.startDate } : gscWindow === 'all' ? {} : { window: gscWindow }),
-    ...(applied.endDate && { endDate: applied.endDate }),
-  }
+  // An open-ended custom range belongs to every panel. A previous preset
+  // would otherwise cut off the daily report but leave coverage unbounded.
+  const dates = hasRange
+    ? { startDate: range.startDate || undefined, endDate: range.endDate || undefined }
+    : gscWindow === 'all' ? {} : { window: gscWindow }
   const coverageTrend = useQuery({
     ...getApiV1ProjectsByNameTrendsOptions({
       client: heyClient, path,
-      query: applied.startDate || applied.endDate
-        ? { surface: 'index-coverage', startDate: applied.startDate || undefined, endDate: applied.endDate || undefined }
-        : { surface: 'index-coverage', window: gscWindow },
+      query: { surface: 'index-coverage', ...(hasRange ? dates : { window: gscWindow }) },
     }),
     staleTime: GSC_STALE_MS,
     placeholderData: keepPreviousData,
@@ -396,6 +402,8 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   })
   const coverage = coverageRead.data
   const snapshots = historyRead.data ?? []
+  const firstSnapshot = snapshots.at(0)
+  const lastSnapshot = snapshots.at(-1)
   const groups = coverage?.reasonGroups ?? []
   const group = groups.find(entry => entry.reason === selectedReason)
   const coverageRows = [
@@ -469,8 +477,12 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
     : preferredIndexCount > 1
       ? 'Resubmit sitemap indexes'
       : 'Resubmit all sitemaps'
-  const hasHistoricalData = performance.length > 0 || Boolean(performanceDaily?.daily.length) || inspections.length > 0
+  // Disconnected projects can still have saved results. An empty selection
+  // must keep the controls available to get back to those results.
+  const showStoredReports = performance.length > 0 || Boolean(performanceDaily?.daily.length) || inspections.length > 0
+    || Boolean(performanceRead.data?.latestAvailableDate || performanceDaily?.window?.latestDataDate)
     || Boolean(coverage?.summary.total || losses.data?.length || exactUrl || expanded || drillDay)
+    || hasRange || gscWindow !== '30d' || Boolean(applied.query || applied.page)
   const triggerGscSyncMutation = useTriggerGscSync()
   const triggerInspectSitemapMutation = useTriggerInspectSitemap()
 
@@ -968,7 +980,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
 
           {/* ── DATA SECTIONS (shown first for connected projects) ── */}
 
-          {(gscConn || hasHistoricalData) && (
+          {(gscConn || showStoredReports) && (
            <GscLiveReport
              key={JSON.stringify([projectName, canUseLiveReport, gscConn?.id, gscConn?.propertyId, gscConn?.grantId, gscConn?.createdAt])}
              enabled={canUseLiveReport}
@@ -977,10 +989,10 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
            >
             {tab => <div className="min-w-0 space-y-5">
               {tab === 'performance' && <div data-gsc-report>
-                <div className="section-head section-head-inline flex-wrap">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <div className="flex items-center gap-1.5">
-                      <h3>Search performance</h3>
+                      <h3 ref={performanceHeading} tabIndex={-1} className="text-heading-16 text-primary">Search performance</h3>
                       <InfoTooltip text={`${gscComparisonBasisText(performanceDaily?.periodComparison)} The optional trend line shows the fitted direction. Click any day to filter the table below to that date. Query and page filters match case-insensitive substrings and run on Apply filters. Local filters and sorting examine up to ${EXPANDED_PERFORMANCE_LIMIT.toLocaleString()} matching rows.`} />
                     </div>
                     {/* The window ends where Google's data ends, not today.
@@ -990,30 +1002,34 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     {/* Optional at RUNTIME even though the DTO requires it: a
                         cached response from a server older than this field
                         must degrade to no label, never take the section down. */}
-                    {performanceDaily?.window?.startDate && performanceDaily.window.endDate && (
-                      <p className="text-copy-13 text-muted">
-                        {performanceDaily.window.startDate} to {performanceDaily.window.endDate}
+                    {performanceDaily?.window?.startDate && performanceDaily.window.endDate ? (
+                      <p className="text-copy-13 text-secondary">
+                        {trendSpanLabel({ date: performanceDaily.window.startDate }, { date: performanceDaily.window.endDate })}
                         {/* "data through X", never "Google is N days behind":
                             a zero-traffic day returns no row, so a quiet tail
                             is indistinguishable from an unpublished one. */}
                         {(performanceDaily.window.daysSinceLatestData ?? 0) > 0
                           && ` · latest data ${performanceDaily.window.daysSinceLatestData} day${performanceDaily.window.daysSinceLatestData === 1 ? '' : 's'} ago`}
                       </p>
-                    )}
+                    ) : hasRange && !dailyRead.isPlaceholderData && <p className="text-copy-13 text-secondary">
+                      {range.startDate && range.endDate ? trendSpanLabel({ date: range.startDate }, { date: range.endDate })
+                        : range.startDate ? `From ${formatChartDateLabel(range.startDate)}` : `Through ${formatChartDateLabel(range.endDate)}`}
+                    </p>}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <MetricsWindowPicker
                       windows={GSC_WINDOWS}
-                      value={gscWindow}
-                      onChange={(next) => {
+                      value={hasRange || editingRange ? 'custom' : gscWindow}
+                      onChange={next => {
+                        if (next === 'custom') { setEditingRange(open => !open); return }
+                        setEditingRange(false)
                         setGscWindow(next)
+                        setRange(EMPTY_RANGE)
                         setDrillDay(null)
-                        setApplied(current => ({ ...current, startDate: '', endDate: '' }))
-                        setPerformanceFilters(current => ({ ...current, startDate: '', endDate: '' }))
                         resetPages()
                       }}
                       label="Search Console time period"
-                      formatOption={(w) => (w === 'all' ? 'All' : w)}
+                      formatOption={w => w === 'custom' ? 'Custom' : w === 'all' ? 'All' : w}
                     />
                     {performanceOpen && performanceDaily?.daily.length ? (
                       <label className="flex min-h-9 cursor-pointer items-center gap-2 text-label-13 text-secondary pointer-coarse:min-h-11">
@@ -1025,12 +1041,19 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     <TrendToggle expanded={performanceOpen} onChange={setPerformanceOpen} />
                   </div>
                 </div>
+                {editingRange && <GscCustomPeriod allowOpenRange range={range} apply={next => {
+                  setRange(next)
+                  setEditingRange(false)
+                  setDrillDay(null)
+                  resetPages()
+                  performanceHeading.current?.focus()
+                }} />}
                 {(dailyRead.isFetching || coverageTrend.isPlaceholderData) && <p role="status" className="text-copy-13 text-secondary">Updating trend…</p>}
                 {dailyRead.isError && <p role="alert" className="text-copy-14 text-negative">
                   Could not load the daily trend. <Button size="sm" variant="outline" onClick={() => void dailyRead.refetch()}>Retry</Button>
                 </p>}
                 {performanceOpen && dailyRead.isSuccess && !performanceDaily?.daily.length && (
-                  <p className="my-3 text-copy-14 text-secondary">No daily readings in this period. Try a longer period or refresh search data.</p>
+                  <p className="report-empty">No daily readings in this period. Try a longer period or refresh search data.</p>
                 )}
 
                 {/* Search performance: the figures are the trend card's toggles, as in
@@ -1134,8 +1157,9 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   }
 
                   return (
-                    <div className="mt-2 sm:[&_button[aria-pressed]]:mt-0">
+                    <ReportFrame className="mt-3 sm:[&_button[aria-pressed]]:mt-0 [&_button[aria-pressed]]:text-balance">
                       <TrendCard
+                        frame="none"
                         name="Search performance figures"
                         compact
                         mode="compare"
@@ -1149,7 +1173,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           : [...selected, key as GscChartKey])}
                         chart={(
                           <MultiAxisTrendChart
-                            height={150}
+                            height={180}
                             ariaLabel="Google search performance by day"
                             data={chartRows}
                             xKey="date"
@@ -1175,51 +1199,40 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           Average position needs a property-level sync. Run <code>canonry google sync</code> to record it.
                         </p>
                       )}
-                    </div>
+                    </ReportFrame>
                   )
                 })()}
 
-                <div className="mt-3 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <h3 className="text-heading-16 text-primary">Queries and pages</h3>
-                  <span className="text-copy-13 text-secondary">Start and end set the report period. Other filters only affect rows.</span>
-                  {performanceRead.isSuccess && <span className="ml-auto text-label-13 tabular-nums text-secondary">{resultCount.toLocaleString()} results</span>}
-                </div>
-                <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+                <form className="mt-6 space-y-3" onSubmit={event => {
                   event.preventDefault()
                   setApplied(performanceFilters)
-                  if (performanceFilters.startDate !== applied.startDate || performanceFilters.endDate !== applied.endDate) setDrillDay(null)
                   resetPages()
                 }}>
-                  <DataTableSearch value={performanceFilters.query} className="min-w-32 flex-[1_1_8rem] [&_input:placeholder-shown]:pr-2"
-                    onChange={query => setPerformanceFilters(current => ({ ...current, query }))} label="Filter search queries" placeholder="Query" />
-                  <DataTableSearch value={performanceFilters.page} className="min-w-32 flex-[1_1_8rem] [&_input:placeholder-shown]:pr-2"
-                    onChange={page => setPerformanceFilters(current => ({ ...current, page }))} label="Filter page URLs" placeholder="Page URL" />
-                  <select aria-label="Position" className={reportSelect} value={position} onChange={event => { setPosition(event.target.value); resetPages() }}>
-                    <option value="">All positions</option>
-                    <option value="3">Top 3</option>
-                    <option value="10">Top 10</option>
-                    <option value="beyond">Beyond 10</option>
-                  </select>
-                  <select aria-label="Filter the table to a single day" disabled={dailyRead.isPlaceholderData} className={`${reportSelect} w-32`} value={drillDay ?? ''} onChange={event => selectDay(event.target.value)}>
-                    <option value="">All dates</option>
-                    {drillDay && !performanceDaily?.daily.some(day => day.date === drillDay) && <option value={drillDay}>{drillDay}</option>}
-                    {performanceDaily?.daily.map(day => <option key={day.date} value={day.date}>{formatChartDateLabel(day.date)} · {day.clicks} clicks · {day.impressions} impressions</option>)}
-                  </select>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="flex min-w-0 items-center gap-1 text-label-13 text-secondary">
-                      Start
-                      <input className={reportSelect} type="date" aria-label="Start date" value={performanceFilters.startDate} max={performanceFilters.endDate}
-                        onChange={event => setPerformanceFilters(current => ({ ...current, startDate: event.target.value }))} />
-                    </label>
-                    <label className="flex min-w-0 items-center gap-1 text-label-13 text-secondary">
-                      End
-                      <input className={reportSelect} type="date" aria-label="End date" value={performanceFilters.endDate} min={performanceFilters.startDate}
-                        onChange={event => setPerformanceFilters(current => ({ ...current, endDate: event.target.value }))} />
-                    </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h3 className="text-heading-16 text-primary">Queries and pages</h3>
+                    <InfoTooltip placement="bottom" text="Filters here narrow the rows. The trend and totals cover the selected period." />
+                    {performanceRead.isSuccess && <span className="ml-auto text-label-13 tabular-nums text-secondary">{resultCount.toLocaleString()} {resultCount === 1 ? 'result' : 'results'}</span>}
                   </div>
-                  <Button type="submit" size="sm" variant="outline">Apply filters</Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={clearPerformance}>Clear filters</Button>
-                  <ReportSort {...performanceTable} />
+                  <div className="grid grid-cols-2 flex-wrap items-center gap-2 sm:flex">
+                    <DataTableSearch value={performanceFilters.query} className="min-w-32 flex-[1_1_9rem] sm:max-w-60 [&_input:placeholder-shown]:pr-2"
+                      onChange={query => setPerformanceFilters(current => ({ ...current, query }))} label="Filter search queries" placeholder="Search query" />
+                    <DataTableSearch value={performanceFilters.page} className="min-w-32 flex-[1_1_9rem] sm:max-w-60 [&_input:placeholder-shown]:pr-2"
+                      onChange={page => setPerformanceFilters(current => ({ ...current, page }))} label="Filter page URLs" placeholder="Page URL" />
+                    <select aria-label="Position" className={reportSelect} value={position} onChange={event => { setPosition(event.target.value); resetPages() }}>
+                      <option value="">All positions</option>
+                      <option value="3">Top 3</option>
+                      <option value="10">Top 10</option>
+                      <option value="beyond">Beyond 10</option>
+                    </select>
+                    <select aria-label="Filter the table to a single day" disabled={dailyRead.isPlaceholderData} className={`${reportSelect} sm:w-32`} value={drillDay ?? ''} onChange={event => selectDay(event.target.value)}>
+                      <option value="">All dates</option>
+                      {drillDay && !performanceDaily?.daily.some(day => day.date === drillDay) && <option value={drillDay}>{drillDay}</option>}
+                      {performanceDaily?.daily.map(day => <option key={day.date} value={day.date}>{formatChartDateLabel(day.date)} · {day.clicks} clicks · {day.impressions} impressions</option>)}
+                    </select>
+                    <Button type="submit" size="sm" variant="outline">Apply filters</Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={clearPerformance}>Clear filters</Button>
+                    <ReportSort {...performanceTable} className="col-span-2 sm:hidden" />
+                  </div>
                 </form>
                 {expanded && performanceRead.data && (
                   <p className="mt-2 text-copy-13 text-secondary">
@@ -1238,7 +1251,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                       page={expanded ? performanceTable.page : serverPage} setPage={expanded ? performanceTable.setPage : setServerPage} />
                   </>
                 ) : (
-                  <p className="mt-3 text-copy-14 text-secondary">No performance rows match the current filters yet.</p>
+                  <p className="report-empty">No performance rows match the current filters yet.</p>
                 )}
               </div>}
 
@@ -1267,17 +1280,17 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   <>
                     <div className="material-base my-4 p-4">
                       <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-copy-13 text-secondary">
-                        <span><strong className="text-heading-24 tabular-nums text-primary">{coverage.summary.indexed.toLocaleString()}</strong> of {coverage.summary.total.toLocaleString()} inspected pages indexed</span>
+                        <span><strong className="text-heading-24 tabular-nums text-primary">{coverage.summary.indexed.toLocaleString()}</strong> of {coverage.summary.total.toLocaleString()} inspected {coverage.summary.total === 1 ? 'page' : 'pages'} indexed</span>
                         <span>Indexed <strong className="text-primary">{formatPercent(coverage.summary.indexedShare, 'fraction')}</strong></span>
                         <span>Not indexed <strong className="text-primary">{formatPercent(coverage.summary.notIndexedShare, 'fraction')}</strong></span>
-                        {coverageOpen && snapshots.length > 0 && <span className="ml-auto">{snapshots[0]?.date} to {snapshots.at(-1)?.date}</span>}
+                        {coverageOpen && firstSnapshot && lastSnapshot && <span className="ml-auto">{firstSnapshot.date === lastSnapshot.date ? formatChartDateLabel(firstSnapshot.date) : trendSpanLabel(firstSnapshot, lastSnapshot)}</span>}
                       </div>
                       {coverageOpen && snapshots.length > 1 && <MultiAxisTrendChart data={snapshots} xKey="date" height={180}
                         ariaLabel="Indexed pages by snapshot" labelFormatter={formatChartDateLabel} xTickFormatter={formatChartDateTick}
                         series={[{ dataKey: 'indexed', label: 'Indexed pages', color: CHART_SERIES_COLORS[0], axisId: 'indexed', formatValue: value => value.toLocaleString() }]} />}
                       {historyRead.isError && <p role="alert" className="text-copy-13 text-secondary">Coverage history unavailable.</p>}
                       {coverageOpen && snapshots.length > 0 && <details className="mt-2 text-copy-13 text-secondary">
-                        <summary className="cursor-pointer">Coverage history · {snapshots.length} snapshots</summary>
+                        <summary className="cursor-pointer">Coverage history · {snapshots.length} {snapshots.length === 1 ? 'snapshot' : 'snapshots'}</summary>
                         <table className="data-table mt-3 tabular-nums">
                           <thead><tr><th>Date</th><th className="text-right">Indexed</th><th className="text-right">Not indexed</th></tr></thead>
                           <tbody>{snapshots.map(snapshot => <tr key={snapshot.date}><td>{snapshot.date}</td><td className="text-right">{snapshot.indexed.toLocaleString()}</td><td className="text-right">{snapshot.notIndexed.toLocaleString()}</td></tr>)}</tbody>
@@ -1291,7 +1304,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                         coverageTable.setQuery('')
                         lossTable.setQuery('')
                       }}
-                      className="mb-3 flex flex-wrap gap-2" tabClassName="rounded-md border px-3 py-2 text-label-13"
+                      className="mb-3 flex flex-wrap gap-2" tabClassName="min-h-8 rounded-md border px-3 text-label-13 pointer-coarse:min-h-11"
                       activeTabClassName="border-strong bg-surface-active text-primary"
                       inactiveTabClassName="border-default text-secondary hover:bg-surface-hover"
                       options={[
@@ -1302,7 +1315,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                       ]} />
                     <div id={`${coverageTabsId}-panel`} role="tabpanel" aria-labelledby={`${coverageTabsId}-${coverageTab}`}>
                       <div className="flex flex-wrap items-center gap-2">
-                        <DataTableSearch className="min-w-0 max-w-full" label="Search coverage URLs" placeholder="Search URL" value={activeCoverage.query} onChange={activeCoverage.setQuery} />
+                        <DataTableSearch className="min-w-0 grow sm:max-w-72" label="Search coverage URLs" placeholder="Search URL" value={activeCoverage.query} onChange={activeCoverage.setQuery} />
                         {coverageTab !== 'deindexed' && <select className={`${reportSelect} sm:max-w-80`} value={selectedReason} aria-label="Coverage reason"
                           onChange={event => { setSelectedReason(event.target.value); coverageTable.setPage(1) }}>
                           <option value="">All reasons</option>
@@ -1318,10 +1331,10 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                         )}
                         <ReportSort {...activeCoverage} />
                         <Button type="button" variant="ghost" size="sm" onClick={() => { activeCoverage.setQuery(''); setSelectedReason('') }}>Clear filters</Button>
-                        <span className="ml-auto text-label-13 tabular-nums text-secondary">{activeCoverage.totalRows.toLocaleString()} results</span>
+                        <span className="ml-auto text-label-13 tabular-nums text-secondary">{activeCoverage.totalRows.toLocaleString()} {activeCoverage.totalRows === 1 ? 'result' : 'results'}</span>
                       </div>
                       {coverageTab === 'deindexed' && <p className="mt-3 text-copy-13 text-secondary">Previously indexed pages that lost coverage in the latest inspection.</p>}
-                      {!activeCoverage.totalRows ? <p className="my-4 text-copy-14 text-secondary">No matching URLs in this category.</p>
+                      {!activeCoverage.totalRows ? <p className="report-empty">No matching URLs in this category.</p>
                         : coverageTab === 'deindexed' ? <ReportRows table={lossTable} label="Recent indexing losses" rowKey={row => row.url} />
                         : <ReportRows table={coverageTable} label="Index coverage" rowKey={row => row.id}
                             actions={canManage && coverageTab === 'notIndexed' ? row => (
@@ -1331,7 +1344,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     </div>
                   </>
                 ) : !coverageRead.isError && (
-                  <p className="mt-3 text-copy-14 text-secondary">{coverageRead.isPending ? 'Loading coverage data…' : 'No coverage data yet. Inspect your sitemap to populate this view.'}</p>
+                  <p className="report-empty">{coverageRead.isPending ? 'Loading coverage data…' : 'No coverage data yet. Inspect your sitemap to populate this view.'}</p>
                 )}
                 {(!coverage?.summary.total || coverageTab === 'deindexed') && exactLossTable.totalRows > 0 && (
                   <details className="my-3 text-copy-13 text-secondary">
@@ -1473,11 +1486,11 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                     setReferrer('')
                     inspectionTable.setQuery('')
                   }}>Clear filters</Button>
-                  {inspected.isSuccess && <span className="ml-auto text-label-13 text-secondary">{inspectionTable.totalRows} results</span>}
+                  {inspected.isSuccess && <span className="ml-auto text-label-13 text-secondary">{inspectionTable.totalRows} {inspectionTable.totalRows === 1 ? 'result' : 'results'}</span>}
                 </div>
                 {inspected.isError ? <p role="alert" className="mt-3 text-copy-14 text-negative">Could not read inspections. Refresh history to retry.</p>
                   : inspected.isPending ? <p role="status" className="mt-3 text-copy-14 text-secondary">Loading history…</p>
-                  : !inspectionTable.totalRows ? <p className="mt-3 text-copy-14 text-secondary">No matching inspections.</p>
+                  : !inspectionTable.totalRows ? <p className="report-empty">No matching inspections.</p>
                   : <>
                     <ReportRows table={inspectionTable} label="Inspection log" rowKey={row => row.id} />
                     <ReportPager {...inspectionTable} visibleRows={inspectionTable.rows.length} label="inspections" />

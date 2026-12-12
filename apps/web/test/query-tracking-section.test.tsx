@@ -190,7 +190,7 @@ test('gives an opted-in viewer the direct query test without exposing discovery 
 })
 
 function installWorkspaceApi(
-  onRequest?: (path: string, body: unknown, method: string) => Response | Promise<Response>,
+  onRequest?: (path: string, body: unknown, method: string, url: URL) => Response | Promise<Response>,
   templates: unknown[] = [],
   workspaceResponse = workspace(),
 ) {
@@ -201,11 +201,128 @@ function installWorkspaceApi(
     if (path === '/api/v1/projects/demo/measurement-query-templates' && method === 'GET') return jsonResponse({ templates })
     // A Simple workspace also reads its topics; these projects have none.
     if (path === '/api/v1/projects/demo/topics' && method === 'GET') return jsonResponse({ project: 'demo', topics: [], unassigned: [] })
-    if (onRequest) return onRequest(path, init?.body ? JSON.parse(String(init.body)) : undefined, method)
+    if (onRequest) return onRequest(path, init?.body ? JSON.parse(String(init.body)) : undefined, method, new URL(url))
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restore)
 }
+
+test.each(['simple', 'advanced'] as const)('pairs only matching saved %s observations and keeps the requested model and sources with their own answer', async mode => {
+  const advanced = mode === 'advanced'
+  const data = workspace()
+  data.mode = mode
+  if (!advanced) {
+    data.active = null
+    for (const row of data.tracked) row.assignments = []
+  }
+  const runs = ['first', 'other-context', 'older-plan', 'latest', 'probe'].map((id, index) => ({
+    id, projectId: 'project-demo', kind: 'answer-visibility', status: 'completed',
+    trigger: id === 'probe' ? 'probe' : 'manual', createdAt: `2026-09-0${index + 1}T14:00:00Z`,
+    ...(advanced ? { measurementPlanVersionId: id === 'older-plan' ? 'plan-3' : 'plan-4' } : {}),
+  }))
+  const olderPlanPreviewKeys: string[] = []
+  const requests: string[] = []
+  installWorkspaceApi((path, _body, method, url) => {
+    requests.push(`${method} ${path}`)
+    if (path.endsWith('/runs')) return jsonResponse(runs)
+    const run = runs.find(candidate => candidate.id === (url.searchParams.get('runId') ?? path.split('/').pop()))!
+    const latest = run.id === 'latest'
+    const other = run.id === 'other-context'
+    const answerId = `snapshot-${run.id}`
+    const queryKey = advanced ? other ? 'query-acme:alternate' : 'query-acme:ny' : 'query-acme'
+    const provider = 'openai'
+    if (path.endsWith('/visibility-report')) {
+      const previewKey = url.searchParams.get('queryKey')
+      const olderPlan = advanced && run.id === 'older-plan'
+      if (olderPlan && previewKey) olderPlanPreviewKeys.push(previewKey)
+      expect(Object.fromEntries(url.searchParams)).toMatchObject({
+        mode, scope: advanced ? 'property' : 'project', queryClass: advanced ? 'branded' : 'all',
+        ...(advanced && !previewKey ? { queryId: 'query-acme' } : { queryKey }),
+        ...(advanced ? { scopeKey: 'acme' } : {}),
+      })
+      // Two distinct failure cases. The older plan detail is stale, while
+      // the first run detail has the right revision but the wrong market.
+      const measuredRevision = !advanced ? null : olderPlan ? previewKey ? 2 : 3 : 4
+      const marketKeys = !advanced ? [] : run.id === 'first' && previewKey ? ['different-market'] : ['ny']
+      const query = { queryId: 'query-acme', queryKey, sourceSnapshotIds: [answerId], marketKeys }
+      const answer = {
+        answerId, queryKey, provider, query: 'Acme pricing', runId: run.id, createdAt: run.createdAt,
+        location: other && !advanced ? 'Boston' : 'New York', targetKeys: [advanced ? 'acme' : 'project'],
+        model: !advanced && run.id === 'older-plan' ? null : latest ? 'gpt-5-2026-09-03' : 'gpt-4.1', mentioned: latest,
+        ...(other ? { cited: null, citationUnavailableReason: 'citation-not-measured' } : { cited: !latest }),
+        answerText: previewKey ? `Recorded excerpt for ${run.id}` : null,
+        sources: other ? [] : [`https://example.org/${run.id}`],
+      }
+      const includeBoston = olderPlan && !previewKey
+      return jsonResponse({
+        selection: { mode, run: { id: run.id }, measurement: { state: 'measured', measuredRevision }, availability: { state: 'available' } },
+        scopeOptions: [{ kind: 'property', id: 'acme', label: 'Acme North' }, { kind: 'market', id: 'ny', label: 'US buyers' }],
+        populations: [{
+          queryClass: 'branded',
+          queries: { items: includeBoston ? [query, { ...query, queryKey: 'query-acme:bos', sourceSnapshotIds: ['snapshot-bos'] }] : [query] },
+          evidence: { items: includeBoston ? [answer, { ...answer, answerId: 'snapshot-bos', queryKey: 'query-acme:bos', location: 'Boston' }] : [answer] },
+        }],
+      })
+    }
+    return jsonResponse({ ...run, snapshots: [
+      { id: 'another-answer', runId: run.id, provider, answerText: 'Another query in this run' },
+      { id: answerId, runId: run.id, provider, model: latest ? 'gpt-5' : 'gpt-4.1', answerText: latest ? 'Acme has new pricing.' : 'See the earlier price list.' },
+    ] })
+  }, [], data)
+  renderViewerWorkspace({ selection: advanced
+    ? { measurementScope: 'property', measurementScopeKey: 'acme', queryClass: 'branded' }
+    : { measurementScope: 'project', queryClass: 'non-brand' } })
+  const opener = await screen.findByRole('button', { name: 'View history for Acme pricing' })
+  expect(opener.textContent).toBe('Acme pricing')
+  expect(requests).toEqual([])
+  fireEvent.click(opener)
+  const dialog = within(await screen.findByRole('dialog', { name: 'Query history' }))
+  const row = (await dialog.findByText('gpt-5-2026-09-03')).closest('tr')!
+  expect(await within(row).findByText('Recorded excerpt for latest')).toBeTruthy()
+  const table = within(dialog.getByRole('table', { name: 'Saved observations' }))
+  const columns = table.getAllByRole('columnheader')
+  const signal = (tr: Element, label: string) => tr.children[columns.indexOf(table.getByRole('columnheader', { name: label }))]!
+  expect(within(signal(row, 'Mentioned') as HTMLElement).getByText('Yes')).toBeTruthy()
+  expect(within(signal(row, 'Cited') as HTMLElement).getByText('No')).toBeTruthy()
+  const skipped = (await dialog.findByText('Recorded excerpt for other-context')).closest('tr')!
+  expect(signal(skipped, 'Cited').textContent).toContain('Not measured')
+  if (advanced) {
+    const locations = dialog.getByRole('combobox', { name: 'Filter by saved scope and location' })
+    const newYork = within(locations).getByRole('option', { name: /Acme North · Market · US buyers · Requested location · New York/ }) as HTMLOptionElement
+    expect(table.getByText(/Requested location · Boston/)).toBeTruthy()
+    expect(olderPlanPreviewKeys).toEqual([])
+    fireEvent.change(locations, { target: { value: newYork.value } })
+    await waitFor(() => expect(olderPlanPreviewKeys).toEqual(['query-acme:ny']))
+    expect(table.queryByText(/Requested location · Boston/)).toBeNull()
+    await waitFor(() => expect(table.getAllByText('Preview unavailable')).toHaveLength(2))
+    expect(table.queryByText('Recorded excerpt for older-plan')).toBeNull()
+    expect(table.queryByText('Recorded excerpt for first')).toBeNull()
+    expect(table.getByText('Recorded excerpt for latest')).toBeTruthy()
+  }
+  const models = dialog.getByRole('combobox', { name: 'Filter by engine and served model' }) as HTMLSelectElement
+  const latestModel = within(models).getByRole('option', { name: /gpt-5-2026-09-03/ }) as HTMLOptionElement
+  fireEvent.change(models, { target: { value: latestModel.value } })
+  expect(table.queryByText('Recorded excerpt for other-context')).toBeNull()
+  expect(table.getByText('Recorded excerpt for latest')).toBeTruthy()
+  expect(requests.some(path => path.startsWith('GET /api/v1/runs/'))).toBe(false)
+  fireEvent.click(within(row).getByRole('button', { name: 'View answer' }))
+  expect(await dialog.findByText('Acme has new pricing.')).toBeTruthy()
+  const select = await dialog.findByRole('combobox', { name: 'Compare models' }) as HTMLSelectElement
+  expect(select.options).toHaveLength(2)
+  fireEvent.change(select, { target: { value: select.options[1].value } })
+  const before = (await dialog.findByText('See the earlier price list.')).closest('article')!
+  const after = dialog.getByText('Acme has new pricing.').closest('article')!
+  expect(within(before).getByRole('link').getAttribute('href')).toBe('https://example.org/first')
+  expect(within(after).getByRole('link').getAttribute('href')).toBe('https://example.org/latest')
+  expect(before.textContent).toContain('Not mentioned')
+  expect(after.textContent).toContain('Requested model · gpt-5')
+  expect(after.textContent).toContain('Served model · gpt-5-2026-09-03')
+  expect(dialog.queryByText('Another query in this run')).toBeNull()
+  expect(requests.filter(path => path.endsWith('/visibility-report'))).toHaveLength(advanced ? 8 : 4)
+  expect(requests.filter(path => path.startsWith('GET /api/v1/runs/'))).toEqual(['GET /api/v1/runs/latest', 'GET /api/v1/runs/first'])
+  fireEvent.click(dialog.getByRole('button', { name: 'Close query history' }))
+  await waitFor(() => expect(document.activeElement).toBe(opener))
+})
 
 function chooseContext(location = 'New York') {
   const control = screen.getByLabelText('Location and engines') as HTMLSelectElement
@@ -414,13 +531,27 @@ test('distinguishes this property from shared assignments and deduplicates group
   data.targets.push({ stableKey: 'beta', label: 'Beta' })
   data.groups[0]!.label = 'Metro Alpha'
   data.markets[0]!.label = 'Metro Alpha'
-  data.tracked[0]!.assignments.push({ ...data.tracked[0]!.assignments[0]!, targetKey: 'beta' })
+  data.tracked[0]!.assignments.push({ ...data.tracked[0]!.assignments[0]!, targetKey: 'beta', queryClass: 'non-brand' })
   installWorkspaceApi(undefined, [], data)
   renderWorkspace({ selection: { measurementScope: 'property', measurementScopeKey: 'acme', queryClass: 'all' } })
   const shared = (await screen.findByText('Acme pricing')).closest('tr')!
-  expect(within(shared).getByText('This property · Shared with 1 other property · Metro Alpha (group and market)')).toBeTruthy()
+  expect(within(shared).getByText('This property · Shared with 1 other property')).toBeTruthy()
+  expect(within(shared).getAllByText('Metro Alpha')).toHaveLength(1)
+  fireEvent.click(within(shared).getByRole('button', { name: /Metro Alpha · Assigned relationships/ }))
+  expect(screen.getByText('Acme · Groups: Metro Alpha · Markets: Metro Alpha')).toBeTruthy()
+  expect(screen.queryByText(/Beta · Groups/)).toBeNull()
   const direct = screen.getByText('Best AEO platform').closest('tr')!
   expect(within(direct).getByText('This property only')).toBeTruthy()
+  const filter = screen.getByRole('searchbox', { name: 'Filter tracked queries' })
+  fireEvent.change(filter, { target: { value: 'Metro Alpha' } })
+  expect(screen.getByText('Acme pricing')).toBeTruthy()
+  expect(screen.queryByText('Best AEO platform')).toBeNull()
+  fireEvent.change(filter, { target: { value: 'non-brand' } })
+  expect(screen.getByText('Best AEO platform')).toBeTruthy()
+  expect(screen.queryByText('Acme pricing')).toBeNull()
+  // Beta shares this query, but is outside the current property selection.
+  fireEvent.change(filter, { target: { value: 'Beta' } })
+  expect(screen.queryByText('Acme pricing')).toBeNull()
 })
 
 test('shows only in-group properties and relationships for a shared query', async () => {
@@ -448,11 +579,12 @@ test('shows only in-group properties and relationships for a shared query', asyn
   const scope = within(row).getByText('3 properties in this group · Shared with 1 other property')
   expect(screen.getByText('Queries belong to properties, so a shared query can also cover other groups.')).toBeTruthy()
   fireEvent.click(scope)
-  expect(within(row).getByText('Acme · Groups: Uptown')).toBeTruthy()
-  expect(within(row).getByText('Beta · Groups: Uptown')).toBeTruthy()
-  expect(within(row).getByText('Gamma · Groups: Uptown')).toBeTruthy()
-  expect(within(row).queryByText(/Delta/)).toBeNull()
-  expect(within(row).queryByText(/Downtown/)).toBeNull()
+  const details = within(screen.getByText('Assigned relationships').closest('tr')!)
+  expect(details.getByText('Acme · Groups: Uptown')).toBeTruthy()
+  expect(details.getByText('Beta · Groups: Uptown')).toBeTruthy()
+  expect(details.getByText('Gamma · Groups: Uptown')).toBeTruthy()
+  expect(details.queryByText(/Delta/)).toBeNull()
+  expect(details.queryByText(/Downtown/)).toBeNull()
 })
 
 const advancedResetNotice = 'After you publish, AI Visibility keeps showing the last check until the next check. Property pages and competitor results show no numbers until then. Past answers are kept.'
@@ -463,8 +595,7 @@ const removalWorkload = { existingNodes: 2, existingProviderCalls: 2, nextSweepN
 const trackedAfterRemoval = workspace().tracked.filter(row => row.queryId !== 'query-acme')
 
 async function reviewRemoval() {
-  await screen.findByText('Acme pricing')
-  fireEvent.click(screen.getByRole('button', { name: 'Remove Acme pricing' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Acme pricing' }))
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
   return screen.findByRole('heading', { name: /^(Confirm tracked query changes|No tracking changes)$/ })
 }
@@ -672,10 +803,18 @@ test('filters tracked queries by the URL-owned query type and exposes each assig
   expect(props.onSelectionChange).toHaveBeenCalledWith({ queryClass: 'non-brand' })
 
   const row = screen.getByText('Acme pricing').closest('tr')!
-  const scope = within(row).getByText('Acme · Group: North East · Market: New York')
+  const table = within(row.closest('table')!)
+  const headers = table.getAllByRole('columnheader')
+  const cell = (name: string) => row.cells[headers.indexOf(table.getByRole('columnheader', { name }))]!
+  expect(cell('Property').textContent).toBe('Acme')
+  const scope = within(cell('Market')).getByRole('button', { name: /New York · Assigned relationships/, expanded: false })
+  expect(table.queryByText(/Groups: North East/)).toBeNull()
   fireEvent.click(scope)
-  expect(within(row).getByText('Assigned relationships')).toBeTruthy()
-  expect(within(row).getByText('Acme · Groups: North East · Markets: New York')).toBeTruthy()
+  const details = document.getElementById(scope.getAttribute('aria-controls')!)!
+  expect(within(details).getByText('Acme · Groups: North East · Markets: New York')).toBeTruthy()
+  expect(details.querySelector('td')?.colSpan).toBe(headers.length)
+  fireEvent.click(scope)
+  expect(table.queryByText(/Groups: North East/)).toBeNull()
 })
 
 test('lets measurement and action columns size to their contents inside the scrollable tracked table', async () => {
@@ -732,7 +871,7 @@ test.each(['simple', 'advanced'] as const)('leaves the Source column out in %s m
   expect(within(table).queryByText('Not recorded')).toBeNull()
   // Every row still has exactly the cells its header names.
   const columns = within(table).getAllByRole('columnheader').length
-  expect(columns).toBe(mode === 'advanced' ? 5 : 3)
+  expect(columns).toBe(mode === 'advanced' ? 6 : 3)
   for (const row of within(table).getAllByRole('row').slice(1)) expect(row.children).toHaveLength(columns)
 })
 
@@ -743,7 +882,7 @@ test.each(['simple', 'advanced'] as const)('shows the Source column in %s mode o
   renderWorkspace()
 
   const table = (await screen.findByText('Acme pricing')).closest('table')!
-  expect(within(table).getAllByRole('columnheader').length).toBe(mode === 'advanced' ? 6 : 4)
+  expect(within(table).getAllByRole('columnheader').length).toBe(mode === 'advanced' ? 7 : 4)
   expect(sourceCells(table)).toEqual([['Acme pricing', 'Manual'], ['Best AEO platform', 'Not recorded']])
 })
 
@@ -759,7 +898,10 @@ test('keeps multi-property assignments compact in a large tracked table without 
   renderWorkspace()
 
   await screen.findByText('Acme pricing')
-  expect(screen.getByText('15 properties · Group: Metro Alpha')).toBeTruthy()
+  const shared = screen.getByRole('button', { name: /15 properties · Assigned relationships/ })
+  expect(screen.queryByText(/Property 14 · Groups/)).toBeNull()
+  fireEvent.click(shared)
+  expect(screen.getByText('Property 14 · Groups: Metro Alpha')).toBeTruthy()
   expect(screen.queryByRole('combobox', { name: 'Measurement scope' })).toBeNull()
   expect(document.querySelector('.visibility-scope-trigger')).toBeNull()
 })
@@ -994,7 +1136,8 @@ test.each([
   }, [], shared)
   renderWorkspace({ selection: { measurementScope, measurementScopeKey, queryClass: 'all' } })
 
-  await screen.findByText('Acme pricing')
+  const query = await screen.findByText('Acme pricing')
+  expect(within(query.closest('tr')!).getByText('Branded')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Remove Acme pricing' }))
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
   await screen.findByText('Confirm tracked query changes')
@@ -1250,8 +1393,10 @@ test.each(['research', 'discovery'] as const)('tracks a selected saved %s result
     path: '/api/v1/projects/demo/query-tracking/commit',
     body: { ...(writes[0]!.body as Record<string, unknown>), previewToken, reviewedAt: reviewed.reviewedAt },
   })
-  const trackedRow = await screen.findByText(queryText, { selector: 'td' })
-  expect(trackedRow.closest('tr')?.textContent).toContain('Awaiting check')
+  const tracked = within(screen.getByRole('region', { name: 'Tracked queries' }))
+  const query = await tracked.findByRole('button', { name: `View history for ${queryText}` })
+  expect(query.textContent).toBe(queryText)
+  expect(within(query.closest('tr')!).getByText('Awaiting check')).toBeTruthy()
 }, 15_000)
 
 test.each([false, true])('keeps reused-query classifications collapsed until requested (no-op: %s)', async noOp => {
@@ -1494,6 +1639,8 @@ test.each(['preview', 'commit'] as const)('refreshes a stale workspace after %s 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 300_000 } } })
   render(<QueryClientProvider client={queryClient}><QueriesSection projectName="demo" /></QueryClientProvider>)
   await screen.findByText('Acme pricing')
+  fireEvent.click(screen.getByRole('button', { name: /Assigned relationships for Acme pricing/ }))
+  expect(screen.getByText('Assigned relationships')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Remove Acme pricing' }))
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
   if (failedOperation === 'commit') fireEvent.click(await screen.findByRole('button', { name: 'Confirm changes' }))
@@ -1502,6 +1649,9 @@ test.each(['preview', 'commit'] as const)('refreshes a stale workspace after %s 
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
   await screen.findByRole('button', { name: 'Confirm changes' })
   expect(reviewedVersions).toEqual([workspaceVersion, refreshedVersion])
+  expect(screen.queryByText('Assigned relationships')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Remove Acme pricing')
 })
 
 

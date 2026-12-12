@@ -65,10 +65,12 @@ function unit(count: number, word: string): string {
 }
 
 /** A run's length in words ("2 minutes 28 seconds"), whole seconds rounded down. */
-export function formatDuration(startedAt: string | null, finishedAt: string | null): string {
-  if (!startedAt) return 'Waiting'
-  if (!finishedAt) return 'Running'
+function formatDuration({ status, startedAt, finishedAt }: ApiRun): string {
+  if (status === RunStatuses.queued) return 'Waiting'
+  if (status === RunStatuses.running) return 'Running'
+  if (!startedAt || !finishedAt) return 'Unavailable'
   const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime()
+  if (!Number.isFinite(ms) || ms < 0) return 'Unavailable'
   if (ms < 1000) return 'under 1 second'
   const seconds = Math.floor(ms / 1000)
   const hours = Math.floor(seconds / 3600)
@@ -131,8 +133,8 @@ export function toRunListItem(run: ApiRun, projectName: string): RunListItemVm {
     trigger: (run.trigger ?? 'manual') as RunListItemVm['trigger'],
     location: run.location ?? null,
     createdAt: run.createdAt,
-    startedAt: formatSweepInstant(run.startedAt || run.createdAt),
-    duration: formatDuration(run.startedAt ?? null, run.finishedAt ?? null),
+    startedAt: run.startedAt ? formatSweepInstant(run.startedAt) : `Created ${formatSweepInstant(run.createdAt)}`,
+    duration: formatDuration(run),
     statusDetail: run.error ? formatRunError(run.error) : statusDetailFromRun(run),
     summary: summaryFromRun(run),
     triggerLabel: triggerLabel(run.trigger),
@@ -801,6 +803,7 @@ export function buildPortfolioProject(data: ProjectData): PortfolioProjectVm {
     project: dto,
     hasMeasurement: overview.mentionCoverage?.populations.some(population => population.answerCount > 0),
     mentionPopulations: overview.mentionCoverage?.populations,
+    whatChanged: overview.whatChanged,
     providerCoverage: data.overviewSummary?.providerCoverage ?? data.overview?.scores.mention.providerCoverage,
     lastRun: runItem,
     competitorPressureLabel: (data.overviewSummary?.competitorPressure ?? data.overview!.scores.competitorPressure).value,

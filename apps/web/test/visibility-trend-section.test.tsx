@@ -141,7 +141,7 @@ function renderSection(competitorDomains: readonly string[] = [], view: 'engines
       <VisibilityTrendSection projectName="test-project" competitorDomains={competitorDomains} />
     </QueryClientProvider>,
   )
-  if (view === 'engines') fireEvent.click(screen.getByRole('radio', { name: 'Mentioned' }))
+  if (view === 'engines') fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentioned' } })
   return page
 }
 
@@ -178,7 +178,7 @@ test('opens with both signals, protects the last line, then breaks one signal do
   renderSection(['competitor.com'], 'default')
   expect(screen.getByRole('heading', { name: /AI answers over time/ })).toBeTruthy()
   const signals = await screen.findByRole('group', { name: 'Trend legend' })
-  expect(screen.getByRole('radio', { name: 'Both signals' }).getAttribute('aria-checked')).toBe('true')
+  expect(screen.getByRole('combobox', { name: 'Metric' })).toHaveProperty('value', 'both')
   expect([...document.querySelectorAll('.visibility-trend-current-value')].map(value => value.textContent)).toEqual(['50.0%', '75.0%', '75.0%'])
   expect(within(signals).getByText('50.0%')).toBeTruthy()
   expect(within(signals).getByText('75.0%')).toBeTruthy()
@@ -186,12 +186,12 @@ test('opens with both signals, protects the last line, then breaks one signal do
   expect((within(signals).getByRole('checkbox', { name: 'Cited' }) as HTMLInputElement).disabled).toBe(true)
   expect(screen.getByRole('img', { name: /^Cited trend chart/ })).toBeTruthy()
 
-  fireEvent.click(screen.getByRole('radio', { name: 'Mentioned' }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentioned' } })
   const legend = screen.getByRole('list', { name: 'Engines' })
-  expect(screen.getByRole('radio', { name: 'Cited' })).toBeTruthy()
-  expect(screen.getByRole('radio', { name: 'Mention share' })).toBeTruthy()
-  const mentioned = screen.getByRole('radio', { name: 'Mentioned' })
-  expect(mentioned.getAttribute('aria-checked')).toBe('true')
+  expect(screen.getByRole('option', { name: 'Cited' })).toBeTruthy()
+  expect(screen.getByRole('option', { name: 'Mention share' })).toBeTruthy()
+  const mentioned = screen.getByRole('combobox', { name: 'Metric' })
+  expect(mentioned).toHaveProperty('value', 'mentioned')
   expect(mentioned.getAttribute('title')).toBeNull()
   const mentionedDescriptionId = mentioned.getAttribute('aria-describedby')
   expect(mentionedDescriptionId).toBeTruthy()
@@ -202,7 +202,7 @@ test('opens with both signals, protects the last line, then breaks one signal do
   const allEngines = screen.getByRole('radio', { name: 'All engines' })
   expect(byEngine.getAttribute('aria-checked')).toBe('true')
   expect(allEngines.getAttribute('aria-checked')).toBe('false')
-  expect(screen.getByRole('radio', { name: 'All' })).toBeTruthy()
+  expect(screen.getByRole('combobox', { name: 'Time window' })).toHaveProperty('value', 'all')
 
   // The headline pools every answer; Details opens on its base and says it is
   // not an engine average. Mentioned sits at 0.5 in both buckets and the query
@@ -343,7 +343,7 @@ test('carries pooled classification-unavailable scope through an empty response'
 
   renderSection(['competitor.com'])
   await screen.findByText('Run a check to start tracking citations and mentions over time.')
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
 
   expect(screen.getByText(/No answer-text brand mentions for you or tracked competitors in all answers/)).toBeTruthy()
 })
@@ -361,10 +361,10 @@ test('renders mention-share as a metric view and hides the engine split', async 
   renderSection(['competitor.com'])
 
   await screen.findByRole('list', { name: 'Engines' })
-  const mentionShare = screen.getByRole('radio', { name: 'Mention share' })
-  act(() => { fireEvent.click(mentionShare) })
+  const metric = screen.getByRole('combobox', { name: 'Metric' })
+  fireEvent.change(metric, { target: { value: 'mentionShare' } })
 
-  expect(mentionShare.getAttribute('aria-checked')).toBe('true')
+  expect(metric).toHaveProperty('value', 'mentionShare')
   expect(screen.queryByRole('radiogroup', { name: 'Series' })).toBeNull()
   expect(screen.queryByRole('list', { name: 'Engines' })).toBeNull()
   expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('75.0%')
@@ -440,7 +440,7 @@ test('reads Cited over the answers with sources and names an engine without sour
 
   renderSection()
   await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
 
   const legend = screen.getByRole('list', { name: 'Engines' })
   expect([...legend.querySelectorAll('li')].map(item => item.textContent)).toEqual([
@@ -477,7 +477,7 @@ test('draws no Cited chart when no engine returns sources, while Mentioned still
   await screen.findByRole('list', { name: 'Engines' })
   expect(screen.getByRole('img', { name: /^Mentioned trend chart/ })).toBeTruthy()
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
 
   expect(screen.getByText(CITATION_NOT_MEASURED_TREND_COPY.window)).toBeTruthy()
   expect(screen.queryByRole('img', { name: /^Cited trend chart/ })).toBeNull()
@@ -502,7 +502,7 @@ test('prints the server change across the window, never a subtraction of the plo
 
   renderSection()
   await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
 
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('up 12.3 points')
   expect(screen.queryByText('up 50.0 points')).toBeNull()
@@ -545,7 +545,7 @@ test('labels a pooled mention-share trend as classification unavailable', async 
 
   renderSection(['competitor.com'])
   await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
 
   // "All answers", as the title's ⓘ says, never "pooled".
   expect(screen.getByRole('img', { name: /^Mention share in all answers trend chart/ })).toBeTruthy()
@@ -566,7 +566,7 @@ test('prompts for competitors before rendering the mention-share metric view', a
   renderSection([])
 
   await screen.findByRole('list', { name: 'Engines' })
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
 
   await waitFor(() => {
     expect(screen.getByText(/Add tracked competitors/)).toBeTruthy()
@@ -632,7 +632,7 @@ test.each(MODEL_EVENT_TIMEZONES)('files a change inherited from before the windo
   expect(detailsText(whatChanged())).toContain(`Changed before this date range, after the ${anchorDay} check: Gemini`)
 })
 
-test('flags a real substitution as its own amber row', async () => {
+test('names substituted engines and discloses the selected and served models', async () => {
   const withServed = metricsDto(TWO_BUCKETS)
   Object.assign(withServed, {
     servedModelAttribution: {
@@ -666,6 +666,7 @@ test('flags a real substitution as its own amber row', async () => {
 
   renderSection()
 
+  fireEvent.click(await screen.findByText('Model substitutions · OpenAI', { selector: 'summary' }))
   const substitutions = await screen.findByRole('list', { name: 'Model substitutions' })
   expect(substitutions.textContent).toBe('OpenAIselected gpt-5.6 · answered gpt-5.6-solsubstituted')
 })
@@ -701,7 +702,7 @@ test('never flags a Perplexity preset, and says in What changed which model it a
   renderSection()
 
   await screen.findByRole('list', { name: 'Engines' })
-  expect(screen.queryByRole('list', { name: 'Model substitutions' })).toBeNull()
+  expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
   expect(changeRows(whatChanged())).toEqual([['Perplexity', expect.stringMatching(/^Apr 11/), 'Perplexity: Sonar', 'fast']])
   expect(within(whatChanged()).getByRole('button', { name: 'Preset picks its own model. Answered with GPT-6 Luna (was Perplexity: Sonar).' })).toBeTruthy()
 })
@@ -719,7 +720,7 @@ test('says nothing about served models when the API omits them', async () => {
   renderSection()
 
   await screen.findByText('What changed')
-  expect(screen.queryByRole('list', { name: 'Model substitutions' })).toBeNull()
+  expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
 })
 
 test('hides model details and sweep commentary when there are no model changes', async () => {
@@ -761,10 +762,10 @@ test('hides model details and sweep commentary when there are no model changes',
   await screen.findByRole('list', { name: 'Engines' })
   expect(screen.queryByText('What changed')).toBeNull()
   expect(screen.queryByText('Setup changed')).toBeNull()
-  expect(screen.queryByRole('list', { name: 'Model substitutions' })).toBeNull()
+  expect(screen.queryByText(/Model substitutions/, { selector: 'summary' })).toBeNull()
   expect(screen.queryByText('Only one check so far. The trend line fills in after the next run.')).toBeNull()
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
   expect(screen.queryByText(/Only one .* mention-share point so far/)).toBeNull()
 })
 
@@ -924,7 +925,7 @@ test('prints the change after a query is removed, since the server restates both
   ))
   await screen.findByRole('list', { name: 'Engines' })
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('up 100.0 points')
   expect(trendDetails().filter(item => item.startsWith('Not the same queries'))).toEqual([])
 
@@ -978,7 +979,7 @@ test('prints the change when a query was removed and added back before the lates
   renderMetrics(removedAndReAddedMetrics())
   await screen.findByRole('list', { name: 'Engines' })
 
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Cited' })) })
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
   expect(document.querySelector('.visibility-trend-current-delta')?.textContent).toBe('up 50.0 points')
   expect(trendDetails().filter(item => item.startsWith('Not the same queries'))).toEqual([])
 })
@@ -1046,8 +1047,9 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
     ['Non-brand', 'true'], ['Branded', 'false'], ['All', 'false'],
   ])
   expect(classes.closest('details')).toBeNull()
-  expect(within(card).getByRole('radiogroup', { name: 'Metric' }).closest('details')).toBeNull()
-  expect(within(card).getByRole('radiogroup', { name: 'Time window' }).closest('details')).toBeNull()
+  expect(within(card).getByRole('heading', { name: /^Visibility trend\s*· Non-brand queries$/ })).toBeTruthy()
+  expect(within(card).getByRole('combobox', { name: 'Metric' }).closest('details')).toBeNull()
+  expect(screen.getByRole('combobox', { name: 'Time window' }).closest('details')).toBeNull()
   const help = 'This view has one measurement point. A trend needs at least two comparable points.'
   expect(screen.queryByText(help)).toBeNull()
   expect(screen.getByRole('button', { name: help })).toBeTruthy()
@@ -1068,14 +1070,17 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   expect(trendDetails()[0]).toBe('Latest mentioned: 43 of 156 answers')
   expect(requested).toEqual(['non-brand', 'branded', 'all'])
 
-  // Mention share is non-brand already: it reads the unsplit response and the
-  // class toggle steps aside, as the series toggle does.
+  // The chart has its own non-brand instrument. Evidence still needs the report selector.
   await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'Non-brand' })) })
   await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')?.textContent).toBe('15.9% · non-brand queries'))
-  act(() => { fireEvent.click(screen.getByRole('radio', { name: 'Mention share' })) })
-  expect(screen.queryByRole('radiogroup', { name: 'Query type' })).toBeNull()
+  act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentionShare' } }) })
+  expect(within(classes).getByRole('radio', { name: 'Non-brand', checked: true })).toBeTruthy()
   await waitFor(() => expect(document.querySelector('.visibility-trend-current-label')?.textContent).toBe('Mention share in non-brand answers'))
   expect(requested.at(-1)).toBe('all')
+  expect(headlineText()).not.toContain('all queries')
+  await act(async () => { fireEvent.click(within(classes).getByRole('radio', { name: 'All' })) })
+  expect(within(classes).getByRole('radio', { name: 'All', checked: true })).toBeTruthy()
+  expect(within(card).getByRole('heading', { name: 'Non-brand queries' })).toBeTruthy()
 })
 
 test('keeps the pooled card, with no class toggle, when the project cannot split its queries', async () => {

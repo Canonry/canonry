@@ -386,7 +386,7 @@ function MarketLink({
             <InfoTooltip text="Competitors are attached to groups. Share of voice and competitor pressure use the group or market that includes this Property." />
           </div>
         </div>
-        <Button asChild type="button" size="sm" variant="outline">
+        <Button asChild type="button" size="sm" variant="outline" className="h-auto max-w-full whitespace-normal py-2 text-center">
           <Link to="/projects/$projectName" params={{ projectName: project }} search={previous => patchVisibilitySelection(carryVisibilitySearch(previous), { measurementScope: 'project' })}>Open measurement overview</Link>
         </Button>
       </div>
@@ -434,7 +434,7 @@ function BrandContrast({
         </div>
       </div>
       <div className="overflow-x-auto rounded-md border border-default">
-        <table className="evidence-table min-w-[560px]">
+        <table data-property-coverage className="evidence-table">
           <caption className="sr-only">Mention and citation coverage for this Property, split by query class</caption>
           <thead>
             <tr>
@@ -465,8 +465,8 @@ function BrandContrast({
                 </td>
                 {row ? (
                   <>
-                    <td><MetricCell metric={row.mentionCoverage} signal="mentioned" queryClass={queryClass} emphasis /></td>
-                    <td><MetricCell metric={row.citationCoverage} signal="cited" queryClass={queryClass} emphasis /></td>
+                    <td><span aria-hidden="true" className="mb-1 block text-label-13 text-secondary sm:hidden">Mentioned</span><MetricCell metric={row.mentionCoverage} signal="mentioned" queryClass={queryClass} emphasis /></td>
+                    <td><span aria-hidden="true" className="mb-1 block text-label-13 text-secondary sm:hidden">Cited</span><MetricCell metric={row.citationCoverage} signal="cited" queryClass={queryClass} emphasis /></td>
                   </>
                 ) : isError ? (
                   <td colSpan={2}>
@@ -519,8 +519,8 @@ function ProviderBreakdown({ row, queryClass, isError }: { row: PropertyRow | un
           {row.mentionCoverage.state === 'unavailable' ? ` ${reasonText(row.mentionCoverage)}.` : ''}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="engine-comparison">
+        <div className="relative overflow-x-auto">
+          <table data-property-engines className="engine-comparison">
             <caption className="sr-only">Per-engine mention and citation coverage</caption>
             <thead><tr><th scope="col">Engine</th><th scope="col">Mentioned</th><th scope="col">Cited</th></tr></thead>
             <tbody>

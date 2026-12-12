@@ -38,7 +38,7 @@ function AnalyticsEvidence<Row>({ rows, columns, label, rowKey, search }: {
   search?: (row: Row) => string
 }) {
   const table = useReportTable(rows, columns, { search })
-  if (!rows.length) return <p className="py-4 text-copy-14 text-secondary">No {label.toLowerCase()} in this period.</p>
+  if (!rows.length) return <p className="report-empty">No {label.toLowerCase()} in this period.</p>
   return <>
     <div className="mt-3 flex flex-wrap items-center gap-2">
       {search && <DataTableSearch label={`Search ${label.toLowerCase()}`} value={table.query} onChange={table.setQuery} className="min-w-0 grow sm:max-w-sm" />}
@@ -47,7 +47,7 @@ function AnalyticsEvidence<Row>({ rows, columns, label, rowKey, search }: {
     {table.rows.length ? <>
       <ReportRows table={table} rowKey={rowKey} label={label} />
       <ReportPager {...table} visibleRows={table.rows.length} label={label.toLowerCase()} />
-    </> : <p role="status" className="py-4 text-copy-14 text-secondary">No matches. Clear the search to see all rows.</p>}
+    </> : <p role="status" className="report-empty">No matches. Clear the search to see all rows.</p>}
   </>
 }
 

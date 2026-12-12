@@ -28,6 +28,10 @@ Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example 
 
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
+In **SEO → Overview**, compare the trend with the current distribution of Google positions. Select a position band to inspect its results. Saved evidence stays available if refresh is unavailable.
+
+In **SEO → Searches you rank for**, compare each search with its **Ranking page** and position. Open a row’s evidence to inspect the saved result. “Not supplied” means the source did not return a page URL.
+
 The SEO tab and Aero call the datasets Searches you rank for (`ranked-keywords`), Search demand (`keyword-metrics`), Domain comparison (`domain-intelligence`), Market rankings (`market-rankings`), Organic competitors (`competitor-discovery`) and Search gaps (`keyword-gaps`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
 
 ## Profile and refresh

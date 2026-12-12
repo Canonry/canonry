@@ -513,8 +513,10 @@ test.each([
 ])('unconfigured SEO preserves evidence and offers role-appropriate host setup outside demos ($hasSavedProfile, $demo, $role)', async ({ hasSavedProfile, demo, role }) => {
   if (demo) window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
   const reason = 'SEO execution is not configured on this host.'
+  const scheduleRequests: URL[] = []
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
+    if (url.pathname.endsWith('/schedule')) scheduleRequests.push(url)
     if (url.pathname.endsWith('/context')) return json({ ...context, available: false, reason, access: { canWrite: role === 'admin', canRun: role === 'admin' }, connections: [], scopes: [{ ...context.scopes[0], supported: false, capabilities: [], reason }] })
     if (url.pathname.endsWith('/profiles')) return json({ profiles: hasSavedProfile ? [simple] : [] })
     if (hasSavedProfile && url.pathname.endsWith('/overview')) {
@@ -530,6 +532,7 @@ test.each([
   if (hasSavedProfile) {
     await openEvidence('Searches you rank for')
     await screen.findByText('saved keyword')
+    expect(scheduleRequests).toEqual([])
     expect(screen.getByRole('region', { name: 'SEO', exact: true })).toBeTruthy()
     if (demo) {
       expect(screen.queryByRole('button', { name: 'Review refresh' })).toBeNull()
@@ -850,14 +853,21 @@ test('read-only access keeps source evidence available, exposes scope refusal, a
   await openEvidence('Searches you rank for')
   const table = await screen.findByRole('table', { name: 'Searches you rank for, from the selected refresh' })
   expect(within(table).getByText('saved keyword')).not.toBeNull()
+  expect(within(table).getByRole('columnheader', { name: 'Ranking page' })).toBeTruthy()
+  expect(within(table).getByRole('cell', { name: ranked.url! })).toBeTruthy()
   expect(screen.getByText('Exact host cannot be used for domain comparison.')).not.toBeNull()
   expect(screen.queryByRole('button', { name: 'Review refresh' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'New profile' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Manage profiles' })).toBeNull()
-  fireEvent.click(screen.getByText('Details', { selector: 'summary' }))
-  expect(screen.getByText('$2.31', { exact: false })).not.toBeNull()
+  const trigger = within(table).getByRole('button', { name: 'Details for saved keyword', expanded: false })
+  fireEvent.click(trigger)
+  const evidence = document.getElementById(trigger.getAttribute('aria-controls')!)!
+  expect(within(table).getByRole('row', { name: /\$2\.31/ })).toBe(evidence)
+  expect(evidence.querySelector('td')?.colSpan).toBe(within(table).getAllByRole('columnheader').length)
   // The dataset is named by its kind; the vendor behind the host's source never reaches the client.
-  expect(within(table).getByText('Dataset').nextElementSibling!.textContent).toBe('Searches you rank for')
+  expect(within(evidence).getByText('Dataset').nextElementSibling!.textContent).toBe('Searches you rank for')
+  fireEvent.click(trigger)
+  expect(within(table).queryByRole('row', { name: /\$2\.31/ })).toBeNull()
   expect(document.body.textContent).not.toMatch(/request cost|budget|billing|receipt|spend|dataforseo/i)
   expect(methods.every(method => method === 'GET')).toBe(true)
 })

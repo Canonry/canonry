@@ -2,8 +2,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowLeft, ArrowUpRight, Asterisk, Bot, Check, ChevronRight, Globe, Network, Orbit, Search, Server, Sparkle, Waypoints, type LucideIcon } from 'lucide-react'
-import { describeError, isOpenRouterRoute, ProviderConnectionsUnavailableReasons, ProviderKinds, ProviderNames, ProviderQuotaFields, type ProviderCatalogEntryDto, type ProviderConnectionSettingsDto, type ProviderConnectionsUnavailableReason, type ProviderQuotaField, type ProviderSettingsUpdateRequest, type SettingsDto } from '@canonry/canonry-contracts'
+import { ArrowLeft, ArrowUpRight, Bot, Check, ChevronDown, ChevronRight, Globe, Network, Search, Server, type LucideIcon } from 'lucide-react'
+import { describeError, isOpenRouterRoute, ProviderConnectionsUnavailableReasons, ProviderKinds, ProviderNames, ProviderQuotaFields, type ProjectDto, type ProviderCatalogEntryDto, type ProviderConnectionSettingsDto, type ProviderConnectionsUnavailableReason, type ProviderQuotaField, type ProviderSettingsUpdateRequest, type SettingsDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { disconnectProvider, fetchProviderConnection, fetchSettings, isEmbed, isPublicDemo, reloadProviderConnections, updateProviderConfig } from '../../api.js'
@@ -18,6 +18,7 @@ import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.j
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { forgetProviderConnectionTests, isConnectedRecord, useProviderConnectionTestRecords, useProviderConnectionTests, type ProviderConnectionTestRecord, type ProviderConnectionTestTarget } from '../../queries/provider-connection-tests.js'
+import { ConnectionMark } from './ConnectionMark.js'
 import { PROVIDER_CONNECTION_TEST_COPY, ProviderConnectionTestLine, connectionUsesProviderAccount, providerConnectionStatus } from './ProviderConnectionTest.js'
 
 /** Existing connections use the same revision, reset, and limit controls in setup and Settings. */
@@ -55,6 +56,13 @@ export function ProviderConfigForm(props: ComponentProps<typeof NewProviderConfi
     />
     {props.secondaryActions}
   </div>
+}
+
+function ConnectionSummary({ children }: { children: ReactNode }) {
+  return <summary className="flex min-h-6 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-label-14-strong text-heading focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+    {children}
+    <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-secondary group-open/connection:rotate-180" />
+  </summary>
 }
 
 function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, kind, compact = false, offerFreeTier = true, leadingField, secondaryActions, saveLabel, onSaved, onDirtyChange, onBusyChange }: {
@@ -153,15 +161,36 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
     }
   }
 
-  const labelClassName = compact ? 'block text-label-14-strong text-secondary' : 'text-label-14 text-secondary'
+  const labelClassName = compact ? 'block text-label-14-strong text-secondary' : 'block text-label-14-strong text-heading'
   // The shared field style, so focus reads stronger than rest here as in every other form.
-  const inputClassName = compact ? 'setup-input min-h-11 w-full' : 'setup-input mt-0.5 w-full'
+  const inputClassName = compact ? 'setup-input min-h-11 w-full' : 'setup-input mt-2 h-10 w-full'
   const quotaInputs = [
     { id: `quota-concurrency-${providerName}`, label: 'Max concurrent', placeholder: 'Concurrent', value: maxConcurrency, onChange: setMaxConcurrency },
     { id: `quota-per-minute-${providerName}`, label: 'Per minute', placeholder: '/min', value: maxPerMinute, onChange: setMaxPerMinute },
     { id: `quota-per-day-${providerName}`, label: 'Per day', placeholder: '/day', value: maxPerDay, onChange: setMaxPerDay },
   ]
 
+  const limits = (
+    <fieldset className="min-w-0">
+      <legend className={compact ? labelClassName : 'sr-only'}>Quota (optional)</legend>
+      <div className={compact ? 'mt-0.5 grid grid-cols-3 gap-1.5' : 'grid gap-3 sm:grid-cols-3'}>
+        {quotaInputs.map(field => (
+          <div key={field.id}>
+            <input
+              id={field.id}
+              type="number"
+              min="1"
+              className={compact ? inputClassName : 'setup-input w-full'}
+              placeholder={field.placeholder}
+              value={field.value}
+              onChange={(e) => field.onChange(e.target.value)}
+            />
+            <label htmlFor={field.id} className="mt-1 block text-copy-14 text-secondary">{field.label}</label>
+          </div>
+        ))}
+      </div>
+    </fieldset>
+  )
   const optionalFields = (
     <>
       {!routedConnection && <div className={compact ? 'space-y-1.5' : undefined}>
@@ -180,25 +209,10 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
           {defaultModel ? `Default model: ${defaultModel}` : 'Leave blank to use the provider’s default model.'}
         </p>
       </div>}
-      <fieldset className="min-w-0">
-        <legend className={labelClassName}>Quota (optional)</legend>
-        <div className="mt-0.5 grid grid-cols-3 gap-1.5">
-          {quotaInputs.map(field => (
-            <div key={field.id}>
-              <input
-                id={field.id}
-                type="number"
-                min="1"
-                className={compact ? inputClassName : 'setup-input w-full'}
-                placeholder={field.placeholder}
-                value={field.value}
-                onChange={(e) => field.onChange(e.target.value)}
-              />
-              <label htmlFor={field.id} className="mt-1 block text-copy-14 text-secondary">{field.label}</label>
-            </div>
-          ))}
-        </div>
-      </fieldset>
+      {compact ? limits : <details className="group/connection border-t border-default pt-4">
+        <ConnectionSummary>Request limits</ConnectionSummary>
+        <div className="mt-3">{limits}</div>
+      </details>}
     </>
   )
 
@@ -260,7 +274,7 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
   const secondField = isLocal ? apiKeyField : null
 
   return (
-    <div className={compact ? 'space-y-3' : 'mt-3 space-y-2'}>
+    <div className={compact ? 'space-y-3' : 'mt-6 space-y-5'}>
       {showGeminiFreeTier && (
         <div className="space-y-1 pb-2">
           <h3 className="text-heading-16 text-heading">Connect Gemini</h3>
@@ -293,7 +307,7 @@ function NewProviderConfigForm({ providerName, keyUrl, modelHint, defaultModel, 
       ) : optionalFields}
       {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
       {success && <p className="text-copy-14 text-positive-400">Provider updated.</p>}
-      {compact ? <div className="flex flex-wrap items-center gap-2">{saveButton}{secondaryActions}</div> : saveButton}
+      {compact ? <div className="flex flex-wrap items-center gap-2">{saveButton}{secondaryActions}</div> : <div className="flex justify-end border-t border-default pt-5">{saveButton}</div>}
     </div>
   )
 }
@@ -386,55 +400,91 @@ function ProviderConnectionEditor({ connection, catalog, heading, compact = fals
         <p className="text-copy-14 text-secondary">{connection.apiKeyConfigured ? 'Test the connection to verify the saved key.' : 'No API key is saved.'}{catalog?.keyUrl && <> <a className="text-link" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></>}</p>
         {capabilities.clearApiKey && connection.apiKeyConfigured && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={clearKey} disabled={batchPending} onChange={event => { setClearKey(event.target.checked); setApiKey('') }} />Remove the saved API key</label>}
       </div>
-  const testButton = connection.configured && <Button type="button" variant="outline" disabled={saving || dirty || connectionTest.testing} aria-describedby={testSendsRequest ? `${id}-test-notice ${id}-test-status` : `${id}-test-status`} onClick={connectionTest.test}>{connectionTest.testing ? PROVIDER_CONNECTION_TEST_COPY.testing : PROVIDER_CONNECTION_TEST_COPY.testOne}</Button>
+  const testButton = connection.configured && <Button type="button" size={heading ? 'sm' : 'default'} variant="outline" disabled={saving || dirty || connectionTest.testing} aria-describedby={testSendsRequest ? `${id}-test-notice ${id}-test-status` : `${id}-test-status`} onClick={connectionTest.test}>{connectionTest.testing ? PROVIDER_CONNECTION_TEST_COPY.testing : PROVIDER_CONNECTION_TEST_COPY.testOne}</Button>
   const testStatus = <>
       {testSendsRequest && <p id={`${id}-test-notice`} className="text-copy-13 text-secondary">{PROVIDER_CONNECTION_TEST_COPY.sends([{ label: connection.displayName, usesAccount: connectionUsesProviderAccount(connection.name) }])}
         {connection.kind === ProviderKinds['model-gateway'] && <InfoTooltip text="This checks the saved connection. Each route still depends on model availability and account credit." />}
       </p>}
-      {connection.configured && <div id={`${id}-test-status`} role="status">
+      {connection.configured && <div id={`${id}-test-status`} role="status" className="empty:hidden">
         {dirty
           ? <p className="text-copy-14 text-secondary">{PROVIDER_CONNECTION_TEST_COPY.saveFirst}</p>
           : testRecord && <ProviderConnectionTestLine record={testRecord} />}
       </div>}
   </>
 
+  const gateway = connection.kind === ProviderKinds['model-gateway']
+  const modelLabel = gateway ? 'Text generation model' : compact ? 'Instance model' : 'Default model'
+  const modelInput = <>
+    <label htmlFor={`${id}-model`} className="sr-only">Model ID</label>
+    <input id={`${id}-model`} className="setup-input h-10 w-full" list={`${id}-models`}
+      value={inheritModel ? '' : model} required={!inheritModel} disabled={batchPending}
+      onChange={event => { setModel(event.target.value); setInheritModel(false) }}
+      placeholder={connection.defaultModel ?? 'Model ID'} />
+    <datalist id={`${id}-models`}>{catalog?.knownModels.map(item => <option key={item.id} value={item.id}>{item.displayName}</option>)}</datalist>
+  </>
+  const inheritControl = <label className="flex min-w-0 items-center gap-2 text-copy-13 text-secondary [overflow-wrap:anywhere]">
+    <input type="checkbox" checked={inheritModel} disabled={batchPending} onChange={event => setInheritModel(event.target.checked)} />
+    Use provider default{connection.defaultModel ? `: ${connection.defaultModel}` : ''}
+  </label>
+  const modelHint = [
+    gateway ? 'Used by text generation features that inherit the connection model. Project routes keep their selected model.' : 'Projects inherit this model unless they choose an override.',
+    catalog?.modelValidationHint,
+  ].filter(Boolean).join(' ')
+  const modelField = capabilities.model && (heading ? <div className="space-y-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div className="flex items-center gap-1">
+        <h3 className="text-label-14-strong text-heading">{modelLabel}</h3>
+        <InfoTooltip text={modelHint} />
+      </div>
+      {inheritControl}
+    </div>
+    {modelInput}
+  </div> : <details open={!compact || undefined} className="group/connection space-y-2">
+    <ConnectionSummary>{modelLabel}{compact ? `: ${connection.model ?? connection.defaultModel ?? 'Provider default'}` : ''}</ConnectionSummary>
+    {inheritControl}
+    {!inheritModel && modelInput}
+    <p className="text-copy-14 text-secondary">{modelHint}</p>
+  </details>)
+  const savedKey = Boolean(heading && connection.apiKeyConfigured)
+  const endpointFirst = !heading || (!savedKey && connection.name === ProviderNames.local)
+  const section = heading ? 'group/connection min-w-0 border-t border-default pt-3' : 'group/connection min-w-0'
+
   return <form className="space-y-4" aria-label={`${connection.displayName} connection settings`} aria-busy={saving} onSubmit={event => { event.preventDefault(); void save() }}>
     {heading && <>
-      <div className="flex flex-wrap items-start justify-between gap-3">{heading}{testButton}</div>
-      {testStatus}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">{heading}{testButton}</div>
+        {testStatus}
+      </div>
     </>}
     {connection.blockers.map(blocker => <p key={blocker.code} role="status" className="text-copy-14 text-caution-400">{blocker.message}</p>)}
-    <fieldset disabled={saving} className="@container/editor min-w-0 space-y-4">
-      {heading && connection.apiKeyConfigured ? <details className="border-t border-default pt-4">
-        <summary className="cursor-pointer text-label-14 text-heading">API key · Saved</summary>
+    <fieldset disabled={saving} className={`@container/editor min-w-0 ${heading ? 'space-y-3' : 'space-y-4'}`}>
+      {savedKey && modelField}
+      {savedKey ? <details className={section}>
+        <ConnectionSummary>API key · Saved</ConnectionSummary>
         <div className="mt-3">{keyField}</div>
       </details> : keyField}
-      {(capabilities.baseUrl || connection.baseUrl) && <details open={connection.name === ProviderNames.local || connection.baseUrl !== null} className="min-w-0">
-        <summary className="cursor-pointer text-label-14 text-heading">Endpoint</summary>
+      {!savedKey && !endpointFirst && modelField}
+      {(capabilities.baseUrl || connection.baseUrl) && <details open={connection.name === ProviderNames.local || connection.baseUrl !== null} className={section}>
+        <ConnectionSummary>Endpoint</ConnectionSummary>
         <div className="mt-3 space-y-2">
           {capabilities.resetBaseUrl && <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={inheritEndpoint} disabled={batchPending} onChange={event => setInheritEndpoint(event.target.checked)} />Use provider default endpoint</label>}
           {!inheritEndpoint && <><label htmlFor={`${id}-endpoint`} className="block text-label-14 text-heading">Endpoint URL</label><input id={`${id}-endpoint`} className="setup-input w-full" type="url" value={baseUrl} required disabled={!capabilities.baseUrl || batchPending} onChange={event => setBaseUrl(event.target.value)} placeholder={connection.name === ProviderNames.local ? 'http://localhost:11434/v1' : 'https://api.example.com/v1'} /></>}
           <p className="text-copy-14 text-secondary">{connection.name === ProviderNames.local ? 'Use the OpenAI-compatible base URL, including its API path. A key is optional for a local endpoint.' : 'Override only when your provider uses a custom API endpoint.'}</p>
         </div>
       </details>}
-      {capabilities.model && <details open={!compact || undefined} className="space-y-2">
-        <summary className="cursor-pointer text-label-14 text-heading">{connection.kind === ProviderKinds['model-gateway'] ? 'Text generation model' : 'Instance model'}{compact ? `: ${connection.model ?? connection.defaultModel ?? 'Provider default'}` : ''}</summary>
-        <label className="flex items-center gap-2 text-label-14 text-secondary"><input type="checkbox" checked={inheritModel} disabled={batchPending} onChange={event => setInheritModel(event.target.checked)} />Use provider default{connection.defaultModel ? `: ${connection.defaultModel}` : ''}</label>
-        {!inheritModel && <><label htmlFor={`${id}-model`} className="sr-only">Model ID</label><input id={`${id}-model`} className="setup-input w-full" list={`${id}-models`} value={model} required disabled={batchPending} onChange={event => setModel(event.target.value)} placeholder={connection.defaultModel ?? 'Model ID'} /><datalist id={`${id}-models`}>{catalog?.knownModels.map(item => <option key={item.id} value={item.id}>{item.displayName}</option>)}</datalist></>}
-        <p className="text-copy-14 text-secondary">{connection.kind === ProviderKinds['model-gateway'] ? 'Used by text generation features that inherit the connection model. Project routes keep their selected model.' : 'Projects inherit this model unless they choose an override.'}{catalog?.modelValidationHint ? ` ${catalog.modelValidationHint}` : ''}</p>
-      </details>}
-      {capabilities.quota && <details>
-        <summary className="cursor-pointer text-label-14 text-heading">{connection.kind === ProviderKinds['model-gateway'] ? 'Shared request limits' : 'Request limits'}</summary>
+      {endpointFirst && modelField}
+      {capabilities.quota && <details className={section}>
+        <ConnectionSummary>{connection.kind === ProviderKinds['model-gateway'] ? 'Shared request limits' : 'Request limits'}</ConnectionSummary>
         <p className="mt-2 text-copy-14 text-secondary">Shared by projects using this connection. Provider defaults stay inherited when they change.</p>
         <div className="mt-3 grid gap-4 @[580px]/editor:grid-cols-3">{quotaFields.map(({ key, label }) => <div key={key} className="space-y-2">
           <label htmlFor={`${id}-${key}`} className="block text-label-14 text-heading">{label}</label>
           <input id={`${id}-${key}`} className="setup-input w-full" type="number" min="1" step="1" required disabled={inherited.has(key)} value={inherited.has(key) ? connection.quota.defaults[key] : quota[key]} onChange={event => setQuota(current => ({ ...current, [key]: event.target.value }))} />
-          <label className="flex items-center gap-2 text-label-12 text-secondary"><input type="checkbox" checked={inherited.has(key)} onChange={event => setInherited(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next })} />Use default ({connection.quota.defaults[key]})</label>
+          <label className="flex items-center gap-2 text-label-13 text-secondary"><input type="checkbox" checked={inherited.has(key)} onChange={event => setInherited(current => { const next = new Set(current); if (event.target.checked) next.add(key); else next.delete(key); return next })} />Use default ({connection.quota.defaults[key]})</label>
         </div>)}</div>
         <Button type="button" variant="ghost" size="sm" className="mt-2" onClick={() => setInherited(new Set(quotaFields.map(field => field.key)))}>Reset all limits to defaults</Button>
       </details>}
-      {(connection.hostManaged.vertex || connection.hostManaged.batch || connection.hostManaged.pricing || connection.hostUses.length > 0) && <details>
-        <summary className="cursor-pointer text-label-14 text-heading">Managed on the host</summary>
+      {(connection.hostManaged.vertex || connection.hostManaged.batch || connection.hostManaged.pricing || connection.hostUses.length > 0) && <details className={section}>
+        <ConnectionSummary>Managed on the host</ConnectionSummary>
         <p className="mt-2 text-copy-14 text-secondary">Update these settings in the host configuration, then reload connections.</p>
         <dl className="definition-list mt-3">
           {connection.hostManaged.vertex && <><div><dt>Vertex project</dt><dd>{connection.hostManaged.vertex.project}</dd></div><div><dt>Region</dt><dd>{connection.hostManaged.vertex.region ?? 'Provider default'}</dd></div><div><dt>Credentials</dt><dd>{connection.hostManaged.vertex.credentialsConfigured ? 'Configured' : 'Application default credentials'}</dd></div></>}
@@ -444,11 +494,11 @@ function ProviderConnectionEditor({ connection, catalog, heading, compact = fals
         {connection.hostManaged.pricing && <details className="mt-3"><summary className="cursor-pointer text-label-14 text-secondary">Model pricing overrides</summary><pre className="mt-2 overflow-auto text-label-12-mono text-secondary">{JSON.stringify(connection.hostManaged.pricing, null, 2)}</pre></details>}
       </details>}
       {error && <p role="alert" className="text-copy-14 text-negative-400">{error}</p>}
-      <div className="flex flex-wrap items-center gap-2 border-t border-default pt-4">
-        <Button type="submit" disabled={!dirty || connectionTest.testing}>{saving ? 'Saving…' : 'Save connection'}</Button>
-        <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-default pt-5">
+        {dirty && <span className="mr-auto text-label-12 text-secondary">Unsaved changes</span>}
         {!heading && testButton}
-        {dirty && <span className="text-label-12 text-secondary">Unsaved changes</span>}
+        <Button type="button" size={heading ? 'sm' : 'default'} variant="outline" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" size={heading ? 'sm' : 'default'} disabled={!dirty || connectionTest.testing}>{saving ? 'Saving…' : 'Save connection'}</Button>
       </div>
       {!heading && testStatus}
     </fieldset>
@@ -521,27 +571,28 @@ export interface SettingsDestination {
 function providerIcon(name: string, kind?: ProviderConnectionSettingsDto['kind']): LucideIcon {
   if (kind === ProviderKinds['model-gateway'] || name === ProviderNames.openrouter) return Network
   if (kind === ProviderKinds['answer-service']) return Globe
-  switch (name) {
-    case ProviderNames.gemini: return Sparkle
-    case ProviderNames.claude: return Asterisk
-    case ProviderNames.openai: return Orbit
-    case ProviderNames.perplexity: return Waypoints
-    case ProviderNames.local: return Server
-    default: return Bot
-  }
+  return name === ProviderNames.local ? Server : Bot
 }
 
-function usageDetails(connection: ProviderConnectionSettingsDto, catalog: ProviderCatalogEntryDto[]) {
+type ConnectionProject = EngineProjectChoice & Pick<ProjectDto, 'canonicalDomain'>
+
+function usageDetails(connection: ProviderConnectionSettingsDto, catalog: ProviderCatalogEntryDto[], projects: ConnectionProject[]) {
   const { usage } = connection
+  if (!usage.projects.length && !usage.unknown) return null
+  const domains = new Map(projects.map(project => [project.name, project.canonicalDomain]))
   return <div className="mt-4">
-    {(usage.projects.length > 0 || usage.unknown) && <h3 className="text-label-14-strong text-heading">Affected projects</h3>}
-    {(usage.projects.length > 0 || usage.unknown) && <ul className="mt-2 divide-y divide-default">
-      {usage.projects.map(project => <li key={project.name} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3 text-copy-14">
-        <span className="text-primary">{project.displayName}</span>
-        <span className="text-copy-13 text-secondary">{project.providers.map(route => providerDisplayName(route, catalog)).join(' · ')}</span>
-      </li>)}
+    <h3 className="text-label-14-strong text-heading">Affected projects</h3>
+    <ul className="mt-2 divide-y divide-default">
+      {usage.projects.map(project => {
+        const direct = project.providers.length === 1 && project.providers[0] === connection.name
+        const domain = direct ? domains.get(project.name) : undefined
+        return <li key={project.name} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3 text-copy-14">
+          <span className="text-primary">{project.displayName}</span>
+          <span className="text-copy-13 text-secondary">{domain || project.providers.map(route => providerDisplayName(route, catalog)).join(' · ')}</span>
+        </li>
+      })}
       {usage.unknown?.projects.map(project => <li key={project.name} className="flex flex-wrap justify-between gap-2 py-3 text-copy-14"><span>{project.displayName}</span><span className="text-caution">Usage unknown</span></li>)}
-    </ul>}
+    </ul>
   </div>
 }
 
@@ -566,7 +617,7 @@ function ProjectChoices({ projects, connection, catalog, providers, disabled, re
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="text-heading-16 text-heading">{service ? 'Project profiles' : 'Project models'}</h3>
       {project && <label className="flex min-w-0 items-center gap-2 text-label-14 text-secondary">
-        Project
+        <span className="sr-only">Project</span>
         <select className="setup-input min-w-0 max-w-64" value={project.name} onChange={event => setProjectName(event.target.value)}>
           {projects.map(item => <option key={item.name} value={item.name}>{item.displayName ?? item.name}</option>)}
         </select>
@@ -589,7 +640,7 @@ function ProjectChoices({ projects, connection, catalog, providers, disabled, re
 }
 
 export function ProviderConnectionsSection({ projects, destinations = [], hash, navigate }: {
-  projects: EngineProjectChoice[]
+  projects: ConnectionProject[]
   destinations?: SettingsDestination[]
   hash?: string
   navigate?: (id: string) => void
@@ -654,13 +705,23 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
     setError(null)
   }
 
+  function focusEditor() {
+    const panel = inspector.current
+    if (!panel) return
+    panel.focus({ preventScroll: true })
+    // Align only a hidden top edge. Scrolling the entire editor into view can
+    // hide the connection name behind the sticky top bar on long forms.
+    if (panel.getBoundingClientRect().top < parseFloat(getComputedStyle(panel).scrollMarginTop)) {
+      if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ block: 'start' })
+    }
+  }
+
   useLayoutEffect(() => {
     if (selected === previous.current) return
     previous.current = selected
     reset()
     if (selected) {
-      inspector.current?.focus({ preventScroll: true })
-      inspector.current?.scrollIntoView?.({ block: 'nearest' })
+      focusEditor()
     } else {
       if (index.current) index.current.scrollTop = scroll.current
       const target = opener.current?.isConnected ? opener.current : searchBox.current
@@ -677,7 +738,7 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
       scroll.current = index.current?.scrollTop ?? 0
     }
     if (id === selected) {
-      if (id) inspector.current?.focus()
+      if (id) focusEditor()
       else guard.request(() => { reset(); searchBox.current?.focus() })
     } else if (navigate) {
       // The same router blocker handles a new hash, Back, and leaving Settings.
@@ -737,7 +798,7 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
 
   const query = search.trim().toLowerCase()
   const matches = (text: string) => text.toLowerCase().includes(query)
-  const matching = providers.filter(item => matches([item.name, item.displayName, item.kind, item.defaultModel, item.model, item.kind === ProviderKinds['model-gateway'] ? 'Model gateways' : 'AI providers'].join(' ')))
+  const matching = providers.filter(item => matches([item.name, connectionTitle(item), item.kind, item.defaultModel, item.model, item.kind === ProviderKinds['model-gateway'] ? 'Model gateways' : 'AI providers'].join(' ')))
   const ai = matching.filter(item => item.kind !== ProviderKinds['model-gateway'] && (item.kind !== ProviderKinds['answer-service'] || item.configured))
   const gateways = matching.filter(item => item.kind === ProviderKinds['model-gateway'])
   const other = matching.filter(item => item.kind === ProviderKinds['answer-service'] && !item.configured)
@@ -745,12 +806,19 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
   const browser = connections?.find(item => item.mode === 'browser')
   const noneConfigured = connections !== undefined && !connections.some(item => item.configured)
 
+  function connectionTitle(item: (typeof providers)[number]) {
+    const title = item.displayName?.trim()
+    if (title && title !== item.name) return title
+    const listed = providerDisplayName(item.name, catalog)
+    return listed === item.name ? providerDisplayName(item.name) : listed
+  }
+
   function indexRow(id: string, title: string, Icon: LucideIcon, status?: string, label?: string) {
     const verified = status === PROVIDER_CONNECTION_TEST_COPY.connected || status === 'Configured'
     const className = 'flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-label-14 text-primary hover:bg-surface-inset-hover aria-pressed:bg-surface-active aria-[current=true]:bg-surface-active focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-mono-400 disabled:opacity-50 pointer-coarse:min-h-11'
     const content = <>
-      <Icon className="size-[18px] shrink-0 text-secondary" aria-hidden="true" />
-      <span className="min-w-0 flex-1 break-words">{title}</span>
+      <ConnectionMark id={id} fallback={Icon} />
+      <span className={`min-w-0 flex-1 break-words ${active === id ? 'text-label-14-strong text-heading' : ''}`}>{title}</span>
       {status && <span title={status} className="shrink-0">
         {verified && <Check aria-hidden="true" className="size-4 text-positive" />}
         <span className="sr-only" id={id + '-status'}>{status}</span>
@@ -764,7 +832,7 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
   }
 
   function providerRow(item: (typeof providers)[number]) {
-    const title = item.displayName ?? item.name
+    const title = connectionTitle(item)
     const status = item.configured ? providerConnectionStatus([testResult(item.name)]).label : 'Not configured'
     const record = testRecord(item.name)
     return <div key={item.name}>
@@ -788,17 +856,23 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
     const legacy = !('revision' in item)
     const activeRecord = testRecord(name)
     const heading = <div className="min-w-0 flex-1 basis-56">
-      <div className="flex flex-wrap items-center gap-3">
-        <Icon aria-hidden="true" className="size-8 text-secondary" />
+      <div className="flex items-center gap-4">
+        <ConnectionMark id={'provider-' + name} fallback={Icon} large />
         <div className="min-w-0 space-y-1">
-          <h2 className="text-heading-20 text-heading">{item.displayName ?? name}</h2>
-          <ToneBadge tone={status.tone}>{status.label}</ToneBadge>
-          {editing && !editing.capabilities.apiKey && !editing.capabilities.baseUrl && <span className="ml-2 text-label-13 text-secondary">Host managed</span>}
+          <h2 className="text-heading-20 text-heading">{connectionTitle(item)}</h2>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {status.tone === 'caution' ? <ToneBadge tone={status.tone}>{status.label}</ToneBadge> : (
+              <span className={`inline-flex items-center gap-2 text-copy-13 ${status.tone === 'positive' ? 'text-positive' : 'text-secondary'}`}>
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{status.label}
+              </span>
+            )}
+            {editing && !editing.capabilities.apiKey && !editing.capabilities.baseUrl && <span className="text-label-13 text-secondary">Host managed</span>}
+            {editing && <span className="text-copy-13 text-secondary">{usageSummary(editing.usage) || 'No projects yet'}</span>}
+          </div>
         </div>
       </div>
-      {editing && <p className="mt-3 text-copy-13 text-secondary">{usageSummary(editing.usage) || 'No projects yet'}</p>}
-      {gateway && <p className="mt-4 text-copy-14 text-secondary">One API key and shared request limits cover all routed models across projects.</p>}
-      {service && <p className="mt-4 text-copy-14 text-secondary">This account supplies search answers through the profiles you choose in each project.</p>}
+      {gateway && <p className="mt-3 text-copy-13 text-secondary">One API key and shared request limits cover all routed models across projects.</p>}
+      {service && <p className="mt-3 text-copy-13 text-secondary">This account supplies search answers through the profiles you choose in each project.</p>}
     </div>
     return <>
       {(readOnly || !editing || (detail.isError && !draft)) && heading}
@@ -820,15 +894,15 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
             addToast('Connection saved', 'positive')
           }} />}
       </> : legacy && <>
-        <p className="mt-4 text-copy-14 text-secondary">This host supports connection setup. Saved credential details, resets and disconnect are unavailable here.</p>
+        <p className="mt-4 text-copy-14 text-secondary">This host supports connection setup only. Use the host configuration to reset or disconnect a provider.</p>
         <ProviderConfigForm key={name + epoch} providerName={name} keyUrl={item.keyUrl} modelHint={item.modelHint} defaultModel={item.defaultModel} kind={kind} onDirtyChange={setDirty} onBusyChange={setBusy} onSaved={() => { reset(); void refresh() }} />
       </>}
       {item.configured && (gateway || service) && <ProjectChoices projects={projects} connection={item} catalog={catalog} providers={settings.data?.providers ?? []} disabled={busy || dirty} readOnly={readOnly} retry={settings.refetch} />}
-      {editing && (gateway || service) && (editing.usage.projects.length > 0 || editing.usage.unknown) && <details className="mt-5">
-        <summary className="cursor-pointer text-label-14 text-heading">Shared account usage</summary>
-        {usageDetails(editing, catalog)}
+      {editing && (gateway || service) && (editing.usage.projects.length > 0 || editing.usage.unknown) && <details className="group/connection mt-5">
+        <ConnectionSummary>Shared account usage</ConnectionSummary>
+        {usageDetails(editing, catalog, projects)}
       </details>}
-      {editing && !gateway && !service && usageDetails(editing, catalog)}
+      {editing && !gateway && !service && usageDetails(editing, catalog, projects)}
       {editing?.configured && !readOnly && <div className="mt-5 border-t border-default pt-3">
         <Button type="button" variant="ghost" size="sm" disabled={busy || !editing.capabilities.disconnect} onClick={() => guard.request(() => void previewDisconnect(name))}>Disconnect {editing.displayName}</Button>
         {!editing.capabilities.disconnect && <p className="mt-1 text-copy-14 text-secondary">This connection must be removed on the host.</p>}
@@ -848,14 +922,14 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
       {configuredOnServer.length > 0 && <div>
         <h3 className="text-label-13 text-secondary">{PROVIDER_CONNECTIONS_COPY.configuredOnServer}</h3>
         <div className="mt-1 divide-y divide-default">{configuredOnServer.map(item => <div key={item.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div className="min-w-0"><p className="text-copy-14-strong text-heading">{item.displayName ?? item.name}</p>{(item.model ?? item.defaultModel) && <p className="break-words text-copy-14 text-secondary">{item.model ?? item.defaultModel}</p>}</div>
+          <div className="min-w-0"><p className="text-copy-14-strong text-heading">{connectionTitle(item)}</p>{(item.model ?? item.defaultModel) && <p className="break-words text-copy-14 text-secondary">{item.model ?? item.defaultModel}</p>}</div>
           <ConnectionStatusBadge result={testResult(item.name)} />
         </div>)}</div>
       </div>}
     </div>}
     {noneConfigured && <p className="mb-4 text-copy-14 text-secondary">{PROVIDER_CONNECTIONS_COPY.noneConnected}</p>}
     <div className="material-base grid min-w-0 grid-cols-1 @[730px]/settings:grid-cols-[clamp(250px,25%,305px)_minmax(0,1fr)]">
-      <nav ref={index} aria-label="Settings index" className={`min-w-0 space-y-4 rounded-md bg-surface-inset px-3.5 py-4 @[730px]/settings:block @[730px]/settings:max-h-[max(36rem,calc(100dvh-12rem))] @[730px]/settings:overflow-y-auto @[730px]/settings:rounded-r-none @[730px]/settings:border-r @[730px]/settings:border-default ${chosen ? 'hidden' : ''}`}>
+      <nav ref={index} aria-label="Settings index" className={`min-w-0 space-y-4.5 rounded-md bg-[color-mix(in_srgb,var(--color-bg),var(--color-surface-inset))] px-3.5 py-4.5 @[730px]/settings:block @[730px]/settings:max-h-[max(36rem,calc(100dvh-6rem))] @[730px]/settings:overflow-y-auto @[730px]/settings:rounded-r-none @[730px]/settings:border-r @[730px]/settings:border-default ${chosen ? 'hidden' : ''}`}>
         <label className="relative block">
           <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-secondary" />
           <input ref={searchBox} type="search" aria-label="Search connections" placeholder="Search connections" className="setup-input w-full pl-9" value={search} onChange={event => setSearch(event.target.value)} />
@@ -883,11 +957,11 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
       <div ref={inspector} role="region" aria-label="Selected setting" tabIndex={-1}
         onKeyDown={event => {
           if (event.key !== 'Escape' || event.defaultPrevented || !(event.target instanceof Element)) return
-          if (event.target.closest('[role=dialog], [role=tooltip]') || document.querySelector('[role=tooltip]')) return
+          if (event.target.closest('[role=dialog], [role=tooltip]') || event.currentTarget.querySelector('.info-tooltip-trigger[aria-expanded=true]') || document.querySelector('[role=tooltip]')) return
           event.preventDefault()
           closeEditor()
         }}
-        className={`min-w-0 break-words p-5 focus:outline-none @[730px]/settings:block @[730px]/settings:px-[clamp(1.5rem,4.8cqw,3.5rem)] @[730px]/settings:py-9 ${chosen ? '' : 'hidden'}`}>
+        className={`min-w-0 scroll-mt-20 break-words p-5 focus:outline-none @[730px]/settings:block @[730px]/settings:px-[clamp(1.5rem,4.8cqw,3.5rem)] @[730px]/settings:py-10 ${chosen ? '' : 'hidden'}`}>
         <Button type="button" variant="ghost" size="sm" className="-ml-3 mb-4 @[730px]/settings:hidden" disabled={busy} onClick={closeEditor}><ArrowLeft className="size-4" />All settings</Button>
         <div key={active + ':' + epoch}>
           {current ? current.render(controls) : provider ? connectionPanel(provider)

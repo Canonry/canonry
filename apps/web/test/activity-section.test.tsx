@@ -603,6 +603,7 @@ test('social platforms across every GA4 channel rank by the API conversions per 
 
   expect(figures.getByText('2 sources')).toBeTruthy()
   const table = await within(section).findByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
+  expect(within(table).getByRole('columnheader', { name: /^Rank\b/ }).getAttribute('aria-sort')).toBe('ascending')
   const bodyRows = within(table).getAllByRole('row').slice(1)
   // The whole-site row is pinned first; platforms follow the server rank, and
   // the platform with too few sessions comes last whatever its rate.
@@ -679,23 +680,37 @@ test.each([
   expect(reads[0]!.searchParams.has('window')).toBe(false)
 })
 
-test('social platforms withhold ranks with the API reason, and keep sessions and conversions', async () => {
-  const withheld = socialPlatformPerformance({ conversionRateAvailable: false, conversionRateUnavailableReason: 'sessions-before-leads' })
-  withheld.platforms = withheld.platforms.map(row => ({ ...row, rank: null, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }))
-  withheld.site = { ...withheld.site, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }
+test.each(['too few sessions', 'sessions before leads'])('social platforms withhold ranks with the API reason, and keep sessions and conversions (%s)', async reason => {
+  const belowThreshold = reason === 'too few sessions'
+  const withheld = socialPlatformPerformance(belowThreshold
+    ? { minSessions: 2000 }
+    : { conversionRateAvailable: false, conversionRateUnavailableReason: 'sessions-before-leads' })
+  if (belowThreshold) {
+    withheld.platforms = withheld.platforms.map(row => ({ ...row, rank: null, enoughSessions: false }))
+  } else {
+    withheld.platforms = withheld.platforms.map(row => ({ ...row, rank: null, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }))
+    withheld.site = { ...withheld.site, conversionsPerThousandSessions: null, conversionsPerThousandSessionsDisplay: '\u2014' }
+  }
   onTestFinished(mockConnectedGa({
-    '/ga/traffic': () => jsonResponse(gaTrafficResponse({ socialPlatformPerformance: withheld })),
+    '/ga/traffic': url => jsonResponse(gaTrafficResponse({
+      socialPlatformPerformance: url.searchParams.get('window') === '180d' ? withheld : socialPlatformPerformance(),
+    })),
   }))
 
   renderActivitySection()
 
   fireEvent.click(await screen.findByRole('tab', { name: 'Social' }))
-  const section = await waitFor(() => sectionByHeading('Social traffic'))
+  fireEvent.click(await screen.findByRole('button', { name: belowThreshold ? 'Rank' : 'Per 1,000 sessions' }))
+  fireEvent.click(within(screen.getByRole('group', { name: 'Traffic time period' })).getByRole('button', { name: '180d' }))
+  await screen.findByText(belowThreshold ? /Ranking requires 2,000 sessions/ : ACTIVITY_COPY.rateReasons['sessions-before-leads'])
+  const section = sectionByHeading('Social traffic')
   const best = within(within(section).getByLabelText('Social sessions')).getByText('Best converting').closest('div') as HTMLElement
-  expect(within(best).getByText(ACTIVITY_COPY.notMeasured)).toBeTruthy()
-  expect(within(section).getByText(ACTIVITY_COPY.rateReasons['sessions-before-leads'])).toBeTruthy()
+  expect(within(best).getByText(belowThreshold ? ACTIVITY_COPY.noneRanked : ACTIVITY_COPY.notMeasured)).toBeTruthy()
   const table = within(section).getByRole('table', { name: 'Social and creator platforms by sessions and conversions' })
   // Sessions order when nothing is ranked, and conversions still shown.
+  expect(within(table).queryByRole('columnheader', { name: /^Rank\b/ })).toBeNull()
+  expect(within(table).queryByRole('button', { name: 'Per 1,000 sessions' })).toBeNull()
+  expect(within(table).getByRole('columnheader', { name: 'Sessions' }).getAttribute('aria-sort')).toBe('descending')
   const bodyRows = within(table).getAllByRole('row').slice(1)
   expect(bodyRows.slice(1).map(row => within(row).getAllByRole('cell')[0]!.textContent)).toEqual([
     'Facebook2 sources',
@@ -703,6 +718,7 @@ test('social platforms withhold ranks with the API reason, and keep sessions and
     'ShopMy0 sources',
   ])
   expect(within(bodyRows[2]!).getByText('12')).toBeTruthy()
+  if (belowThreshold) expect(within(bodyRows[2]!).getByText('9.9')).toBeTruthy()
   expect(within(table).queryByText(ACTIVITY_COPY.notRanked)).toBeNull()
 })
 
@@ -812,7 +828,9 @@ test('top time picker reloads every GA surface, social included, from the same w
   }
   expect(within(picker).getByRole('button', { name: '180d' }).getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(screen.getByRole('tab', { name: 'Traffic' }))
-  expect(within(sectionByHeading('Site traffic')).getAllByText('vs prior 180 days').length).toBeGreaterThan(0)
+  const site = within(sectionByHeading('Site traffic'))
+  expect(site.getByRole('checkbox', { name: 'Last 180 days' })).toBeTruthy()
+  expect(site.getByRole('tab', { name: /^Sessions .*vs prior 180 days/ })).toBeTruthy()
   await waitFor(() => expect(Math.round((Date.now() - Date.parse(serverStarts.at(-1)!)) / 86_400_000)).toBe(180))
   fireEvent.click(within(sectionByHeading('Site traffic')).getByRole('button', { name: 'Sync' }))
   await waitFor(() => expect(syncDays).toEqual([180]))
@@ -1982,6 +2000,8 @@ test('channel clicks drill into Landing pages, row expansion loads GA4 acquisiti
         topPages: [
           { landingPage: '/pricing', sessions: 80, organicSessions: 50, directSessions: 20, users: 60, organicShare: 0.625 },
           { landingPage: '/direct-only', sessions: 15, organicSessions: 0, directSessions: 15, users: 12, organicShare: 0 },
+          { landingPage: '/guide', sessions: 20, organicSessions: 20, directSessions: 0, users: 16, organicShare: 1 },
+          { landingPage: '/unavailable', sessions: 0, organicSessions: 0, directSessions: 0, users: 0, organicShare: null },
         ],
       }))
     }
@@ -2036,8 +2056,18 @@ test('channel clicks drill into Landing pages, row expansion loads GA4 acquisiti
   fireEvent.click(within(channels).getByRole('button', { name: /58%.*70 sessions/ }))
   expect(within(allTable).queryByText('/direct-only')).toBeNull()
   expect(within(allTable).getByText('/pricing')).toBeTruthy()
-  fireEvent.click(within(landing).getByRole('button', { name: 'Clear channel' }))
+  const channel = within(landing).getByRole('combobox', { name: 'Filter by channel' }) as HTMLSelectElement
+  expect(channel.value).toBe('organic')
+  fireEvent.change(channel, { target: { value: 'direct' } })
+  expect(within(allTable).queryByText('/guide')).toBeNull()
   expect(within(allTable).getByText('/direct-only')).toBeTruthy()
+  fireEvent.click(within(landing).getByRole('button', { name: 'Clear channel' }))
+  const share = within(allTable).getByRole('button', { name: 'Organic share' })
+  const paths = () => within(allTable).getAllByRole('button', { name: /^\// }).map(link => link.textContent)
+  fireEvent.click(share)
+  expect(paths()).toEqual(['/guide', '/pricing', '/direct-only', '/unavailable'])
+  fireEvent.click(share)
+  expect(paths()).toEqual(['/direct-only', '/pricing', '/guide', '/unavailable'])
 
   // Expanding a landing page queries /ga/acquisition on demand for that exact page and date span.
   fireEvent.click(within(allTable).getByRole('button', { name: '/pricing' }))

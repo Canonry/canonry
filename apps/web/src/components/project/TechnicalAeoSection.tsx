@@ -62,7 +62,7 @@ const PAGES_FETCH_LIMIT = 100
 const FACTOR_DRILLDOWN_PAGE_CAP = 12
 const EMPTY_SITE_AUDIT_PAGES: SiteAuditPageDto[] = []
 
-function siteAuditPageSearchText(page: SiteAuditPageDto): string {
+function siteAuditPageSearchText(page: Pick<SiteAuditPageDto, 'url'>): string {
   return urlSearchText(page.url)
 }
 
@@ -152,6 +152,7 @@ export function TechnicalAeoSection({
   projectId,
   runId,
   integrated = false,
+  scanSummary,
   auditNodes,
   rootHost,
   onInspect,
@@ -166,6 +167,8 @@ export function TechnicalAeoSection({
   runId?: string | null
   /** Hide duplicate history and run controls when rendered inside Agent Readiness. */
   integrated?: boolean
+  /** Omit the repeated numeric score only when this exact scan is already in the header. */
+  scanSummary?: { runId: string; showsCoverage: boolean }
 }) {
   const { isAdmin, canWrite } = useAccount()
   const managedScanForViewer = isPublicDemo() || (isDashboardManagedRunKind(RunKinds['site-audit']) && !isAdmin)
@@ -317,15 +320,24 @@ export function TechnicalAeoSection({
   const sameScan = integrated && effectiveRunId && score?.runId === effectiveRunId && firstBatch?.runId === effectiveRunId
   const allPages = useMemo(() => pagesQuery.data?.pages.flatMap(batch =>
     batch.runId === score?.runId ? batch.pages : []) ?? EMPTY_SITE_AUDIT_PAGES, [pagesQuery.data, score?.runId])
+  // The API pages by overall score. Within the loaded sample, lead with
+  // the lowest scores on the selected check, preserving scan order on ties.
+  const affected = useMemo(() => expandedFactor ? allPages.flatMap(page => {
+    const check = page.status === 'success' && page.factors.find(factor => factor.id === expandedFactor)
+    return check && check.score < 70 ? [{ url: page.url, score: check.score }] : []
+  }).sort((a, b) => a.score - b.score) : [], [expandedFactor, allPages])
   const examples = useClientTable({
-    rows: useMemo(() => expandedFactor ? allPages.flatMap(page => {
-      const check = page.status === 'success' && page.factors.find(factor => factor.id === expandedFactor)
-      return check && check.score < 70 ? [{ url: page.url, score: check.score }] : []
-    }) : [], [expandedFactor, allPages]),
+    rows: affected,
+    getSearchText: siteAuditPageSearchText,
     pageSize: FACTOR_DRILLDOWN_PAGE_CAP,
   })
+  // A later scan batch can insert a worse result ahead of the current page.
+  // Reset only when this check's matching pool changes, keeping its search.
+  const setExamplesPage = examples.setPage
+  useEffect(() => { setExamplesPage(1) }, [examples.totalRows, setExamplesPage])
   const findingsHeading = useRef<HTMLHeadingElement>(null)
   const examplesHeading = useRef<HTMLHeadingElement>(null)
+  const findingsFilter = useRef<HTMLSelectElement>(null)
   const hasErrors = (score?.pagesErrored ?? 0) > 0
   const showErrorsOnly = errorsOnly && hasErrors
   const tableSourcePages = useMemo(
@@ -454,6 +466,7 @@ export function TechnicalAeoSection({
         )
       : null
 
+  const scoreInHeader = scanSummary?.runId === score.runId
   const trendPoints = trendQuery.data?.points ?? []
   const trendRows = trendPoints.map((p) => ({ runId: p.runId, date: p.auditedAt, score: p.aggregateScore }))
   const viewingHistorical = runId === undefined && selectedRunId !== null
@@ -470,16 +483,16 @@ export function TechnicalAeoSection({
     <div className={integrated ? '' : 'mt-6'}>
       {/* Hero — aggregate score + sitemap provenance + action */}
       {integrated ? (
-        <section className="flex flex-col gap-3 border-b border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <section className="flex flex-wrap items-center justify-between gap-3">
           <div>
             {/* A crawl that stopped at a budget scored the pages it reached, not
                 the site. Labelling that "Agent Readiness score / Pass" is the same claim
                 the agent instructions forbid ("never present a bounded first
                 scan as a full-site result"), so the label carries the caveat
                 rather than leaving it to a separate banner. */}
-            <p className="text-copy-14-strong text-secondary">{partialScan ? 'Score so far' : 'Agent Readiness score'}</p>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <span
+            {!scoreInHeader && <p className="mb-1 text-copy-14-strong text-secondary">{partialScan ? 'Score so far' : 'Agent Readiness score'}</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              {scoreInHeader ? <span className="text-label-13 text-secondary">Average page score</span> : <span
                 aria-label={partialScan
                   ? `Score so far ${score.aggregateScore} out of 100, from a scan that did not cover the whole site`
                   : `Agent Readiness score ${score.aggregateScore} out of 100`}
@@ -487,7 +500,7 @@ export function TechnicalAeoSection({
               >
                 <span className="text-heading-32">{score.aggregateScore}</span>
                 <span className="text-label-14 text-muted">/100</span>
-              </span>
+              </span>}
               <ToneBadge tone={scoreTone(score.aggregateScore)}>{statusLabel(score.aggregateScore)}</ToneBadge>
               {partialScan ? <ToneBadge tone="caution">Part of the site</ToneBadge> : null}
               {deltaBadge}
@@ -523,7 +536,7 @@ export function TechnicalAeoSection({
               </details>
             )}
           </div>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-14 tabular-nums text-secondary">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-13 tabular-nums text-secondary">
             {/* "Scored", not "checked": the scan counts strip above already
                 says "Pages checked" for every page the scan loaded, which is a
                 different number. */}
@@ -534,9 +547,18 @@ export function TechnicalAeoSection({
                 check's Score column is its AVERAGE. Both are true, and "7 checks
                 need attention" beside a passing average reads as a
                 contradiction unless the unit is named. */}
-            <span>{attentionFactorCount} check{attentionFactorCount === 1 ? '' : 's'} with pages below pass</span>
+            {attentionFactorCount > 0 ? (
+              <button type="button" className="rounded-sm text-link underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-mono-400"
+                onClick={() => {
+                  filterFindings('attention')
+                  findings.setQuery('')
+                  findingsFilter.current?.focus()
+                }}>
+                {attentionFactorCount} check{attentionFactorCount === 1 ? '' : 's'} with pages below pass
+              </button>
+            ) : <span>0 checks with pages below pass</span>}
             <InfoTooltip text="The site score is an average. A check needs attention if even one page scores below 70. Worst page shows the lowest result for each check." />
-            {score.pagesErrored > 0 ? (
+            {score.pagesErrored > 0 && !(scoreInHeader && scanSummary?.showsCoverage) ? (
               <>
                 <span aria-hidden="true" className="text-faint">·</span>
                 <span className="text-negative">{score.pagesErrored} crawl error{score.pagesErrored === 1 ? '' : 's'}</span>
@@ -629,7 +651,7 @@ export function TechnicalAeoSection({
             <div className="h-full" aria-hidden="true">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={trendRows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-                <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+                <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
                 <XAxis
                   dataKey="date"
                   tick={CHART_AXIS_TICK}
@@ -671,16 +693,42 @@ export function TechnicalAeoSection({
       {/* Factor scorecard — expandable rows reveal which pages fail + how to fix */}
       <section className={integrated ? 'readiness-report pt-5' : 'page-section-divider'}>
         {integrated ? (
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h3 tabIndex={-1} ref={findingsHeading} className="scroll-mt-20 text-heading-16 text-heading">Findings</h3>
-              <InfoTooltip text={FACTOR_STATUS_HELP} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <h3 tabIndex={-1} ref={findingsHeading} className="scroll-mt-20 text-heading-16 text-heading">Findings</h3>
+                <InfoTooltip text={FACTOR_STATUS_HELP} />
+                <span className="text-label-13 text-secondary tabular-nums" role="status">
+                  {findings.hasQuery || band !== 'all'
+                    ? `${findings.totalRows} of ${score.factors.length}`
+                    : `${findings.totalRows} ${findings.totalRows === 1 ? 'check' : 'checks'}`}
+                </span>
+              </div>
+              <p className="mt-1 max-w-2xl text-copy-13 text-secondary">
+                {hasAnyRecommendations
+                  ? 'Select a check to see affected pages and recommended fixes.'
+                  : 'Select a check to see affected pages and score details.'}
+              </p>
             </div>
-            <p className="mt-1 max-w-2xl text-copy-14 text-secondary">
-              {hasAnyRecommendations
-                ? 'Select a check to see affected pages and recommended fixes.'
-                : 'Select a check to see affected pages and score details.'}
-            </p>
+            <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Filter findings">
+              <DataTableSearch className="w-full sm:w-60" value={findings.query} label="Search checks" placeholder="Search checks"
+                onChange={query => { findings.setQuery(query); setExpandedFactor(null) }} />
+              <select ref={findingsFilter} aria-label="Filter checks by worst page" className={reportSelect} value={band}
+                onChange={event => filterFindings(event.target.value)}>
+                <option value="all">All checks</option>
+                <option value="attention">Needs attention</option>
+                {Object.entries(FACTOR_STATUS_LABELS).map(([value, label]) =>
+                  <option key={value} value={value}>Worst page · {label}</option>)}
+              </select>
+              <ReportSort {...findings} className="readiness-sort" />
+              {(band !== 'all' || findings.hasQuery || findings.order) && (
+                <Button size="sm" variant="ghost" onClick={() => {
+                  filterFindings('all')
+                  findings.setQuery('')
+                  findings.sort(undefined)
+                }}>Reset</Button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="section-head">
@@ -691,28 +739,7 @@ export function TechnicalAeoSection({
             </div>
           </div>
         )}
-        {integrated && (
-          <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Filter findings">
-            <DataTableSearch className="w-full sm:w-60" value={findings.query} label="Search checks" placeholder="Search checks"
-              onChange={query => { findings.setQuery(query); setExpandedFactor(null) }} />
-            <select aria-label="Filter checks by worst page" className={reportSelect} value={band}
-              onChange={event => filterFindings(event.target.value)}>
-              <option value="all">All checks</option>
-              <option value="attention">Needs attention</option>
-              {Object.entries(FACTOR_STATUS_LABELS).map(([value, label]) =>
-                <option key={value} value={value}>Worst page · {label}</option>)}
-            </select>
-            <ReportSort {...findings} className="readiness-sort" />
-            {(band !== 'all' || findings.hasQuery || findings.order) && (
-              <Button size="sm" variant="ghost" onClick={() => {
-                filterFindings('all')
-                findings.setQuery('')
-                findings.sort(undefined)
-              }}>Reset</Button>
-            )}
-          </div>
-        )}
-        <div className="evidence-table-wrap mt-3">
+        <div className={`evidence-table-wrap mt-3 ${integrated ? 'report-table-wrap' : ''}`}>
           <table className={`evidence-table ${integrated ? 'site-health-table readiness-table' : ''}`}>
             <thead>
               <tr>
@@ -745,10 +772,10 @@ export function TechnicalAeoSection({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            className="flex min-h-11 w-full items-center gap-2 text-left text-button-14 text-strong outline-none hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400"
+                            className="flex min-h-8 w-full items-center gap-2 text-left text-copy-14-strong text-strong outline-none hover:text-primary focus-visible:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 pointer-coarse:min-h-11"
                             aria-expanded={expanded}
                             onClick={() => {
-                              examples.setPage(1)
+                              examples.setQuery('')
                               setExpandedFactor(expanded ? null : f.id)
                             }}
                           >
@@ -771,13 +798,13 @@ export function TechnicalAeoSection({
                           )}
                         </td>
                       ) : null}
-                      <td data-label="Score" className="text-right font-mono tabular-nums text-strong">
-                        <span>{f.avgScore}{integrated ? <span className="text-muted">/100</span> : null}</span>
+                      <td data-label="Score" className="text-right tabular-nums text-primary">
+                        <span>{f.avgScore}{integrated ? <span className="text-label-13 text-secondary">/100</span> : null}</span>
                       </td>
                       <td data-label="Worst page"><ToneBadge tone={factorTone(f.status)}>{FACTOR_STATUS_LABELS[f.status]}</ToneBadge></td>
                       {integrated ? (
                         <td data-label="Pages affected" className={`text-right tabular-nums ${belowPassTotal > 0 ? 'text-strong' : 'text-muted'}`}>
-                          {belowPassTotal} of {auditedFactorPages}
+                          <span>{belowPassTotal}<span className="text-label-13 text-secondary"> of {auditedFactorPages}</span></span>
                         </td>
                       ) : (
                         <td className="tabular-nums text-secondary">
@@ -792,7 +819,7 @@ export function TechnicalAeoSection({
                     {expanded ? (
                       <tr className="bg-surface-subtle">
                         <td colSpan={integrated ? 4 : 5} className="px-4 pb-5 pt-0">
-                          <div className={`grid gap-5 border-t border-subtle pt-4 ${hasTwoDetailColumns ? 'lg:grid-cols-2' : ''}`}>
+                          <div className={`grid gap-5 border-t border-subtle pt-4 ${hasTwoDetailColumns ? '@min-[52rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}`}>
                             {hasRecommendations && issue ? (
                               <section aria-labelledby={`technical-finding-${f.id}-fixes`}>
                                 <h4 id={`technical-finding-${f.id}-fixes`} className="text-heading-14 text-heading">
@@ -813,9 +840,15 @@ export function TechnicalAeoSection({
 
                             {belowPassTotal > 0 ? (
                               <section aria-labelledby={`technical-finding-${f.id}-pages`}>
-                                <h4 ref={examplesHeading} tabIndex={-1} id={`technical-finding-${f.id}-pages`} className="scroll-mt-20 text-heading-14 text-heading">
-                                  Affected pages ({belowPassTotal})
-                                </h4>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <h4 ref={examplesHeading} tabIndex={-1} id={`technical-finding-${f.id}-pages`} className="scroll-mt-20 text-heading-14 text-heading">
+                                    Affected pages ({belowPassTotal})
+                                  </h4>
+                                  {integrated && (affected.length > 1 || examples.hasQuery) && (
+                                    <DataTableSearch className="min-w-0 max-w-full sm:w-56" label="Search loaded affected pages"
+                                      placeholder="Find a loaded URL" value={examples.query} onChange={examples.setQuery} />
+                                  )}
+                                </div>
                                 {integrated && pagesQuery.isLoading ? (
                                   <div className="mt-3 flex items-center gap-2 text-label-14 text-secondary" role="status">
                                     <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -841,6 +874,8 @@ export function TechnicalAeoSection({
                                       {pagesQuery.isFetching ? 'Retrying affected pages…' : 'Retry affected pages'}
                                     </Button>
                                   </div>
+                                ) : examples.hasQuery && examples.totalRows === 0 ? (
+                                  <p role="status" className="mt-2 text-copy-14 text-secondary">No loaded pages match this search.</p>
                                 ) : belowPass.length > 0 ? (
                                   <ul className="mt-2 space-y-1.5">
                                     {belowPass.map(row => {
@@ -868,9 +903,9 @@ export function TechnicalAeoSection({
                                 ) : (
                                   <p className="mt-2 text-copy-14 text-secondary">Page details are not available in the loaded page sample.</p>
                                 )}
-                                {examples.totalRows > 0 && (examples.totalPages > 1 || examples.totalRows < belowPassTotal) && (
+                                {examples.totalRows > 0 && (examples.totalPages > 1 || examples.totalRows < belowPassTotal || examples.hasQuery) && (
                                   <DataTablePagination page={examples.page} pageSize={examples.pageSize} visibleRows={examples.rows.length}
-                                    totalRows={examples.totalRows} itemLabel="loaded examples" onPageChange={page => {
+                                    totalRows={examples.totalRows} itemLabel={examples.hasQuery ? 'matching pages' : 'loaded examples'} onPageChange={page => {
                                       examples.setPage(page)
                                       examplesHeading.current?.focus({ preventScroll: true })
                                       examplesHeading.current?.scrollIntoView?.({ block: 'start' })
@@ -878,10 +913,10 @@ export function TechnicalAeoSection({
                                 )}
                                 {pagesCapped && firstBatch && (
                                   <p className="mt-2 text-copy-13 text-secondary">
-                                    Examples from {allPages.length} of {firstBatch.total} scan records, lowest page scores first.
+                                    {allPages.length} of {firstBatch.total} scan records loaded. Lowest check scores first.
                                   </p>
                                 )}
-                                {sameScan && pagesQuery.hasNextPage && examples.totalRows < belowPassTotal && (
+                                {sameScan && pagesQuery.hasNextPage && affected.length < belowPassTotal && (
                                   <div className="mt-2">
                                     {pagesQuery.isFetchNextPageError && <p role="alert" className="mb-2 text-copy-14 text-negative">Could not load the next pages. The current examples are still available.</p>}
                                     <Button size="sm" variant="secondary" disabled={pagesQuery.isFetchingNextPage} onClick={() => void pagesQuery.fetchNextPage()}>
@@ -902,7 +937,7 @@ export function TechnicalAeoSection({
           </table>
         </div>
         {integrated && (findings.totalRows === 0 ? (
-          <p role="status" className="py-6 text-copy-14 text-secondary">No checks match these filters.</p>
+          <p role="status" className="report-empty">No checks match these filters.</p>
         ) : (
           <ReportPager {...findings} label="checks" visibleRows={findings.rows.length} setPage={page => {
             findings.setPage(page)
@@ -997,7 +1032,7 @@ export function TechnicalAeoSection({
           />
         ) : null}
         {pagesTable.totalRows === 0 ? (
-          <p className="supporting-copy mt-3">
+          <p className="report-empty">
             {pagesTable.hasQuery ? 'No pages match this filter.' : 'No pages recorded.'}
           </p>
         ) : (

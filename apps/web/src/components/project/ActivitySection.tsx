@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, RefreshCw, Unplug, Upload, X } from 'lucide-react'
+import { CalendarDays, ChevronDown, ChevronRight, RefreshCw, Unplug, Upload, X } from 'lucide-react'
 
 import { Link } from '@tanstack/react-router'
 import { Button } from '../ui/button.js'
@@ -12,10 +12,15 @@ import {
   urlSearchText,
   useClientTable,
 } from '../shared/DataTableControls.js'
+import { ReportFrame } from '../shared/ReportFrame.js'
+import { ReportFacts, type ReportFact } from '../shared/ReportFacts.js'
 import { ServerSocial } from './ServerSocial.js'
 import { AnalyticsSources, type SourceSelection } from './AnalyticsSources.js'
 import { AiTrafficHistoryPanel } from './AiTrafficHistoryPanel.js'
 import {
+  compareBy,
+  compareNullsLast,
+  nextSort,
   DisclosureRow,
   DisclosureRows,
   GroupedReferralTable,
@@ -32,7 +37,7 @@ import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { likelyFakeAgentHitsNote } from '../../lib/agent-trust-copy.js'
+import { TrafficSourceTable, trafficTimeAgo } from '../server-traffic/TrafficSourceTable.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import {
   describeError,
@@ -54,10 +59,7 @@ import {
   type GaOverviewWindow,
   isGaOverviewWindow,
 } from '@canonry/canonry-contracts'
-import {
-  toneFromTrafficSourceStatus,
-  useServerTrafficStatus,
-} from '../../queries/server-traffic.js'
+import { useServerTrafficStatus } from '../../queries/server-traffic.js'
 import {
   connectGa,
   fetchGaProperties,
@@ -104,7 +106,7 @@ const TRAFFIC_WINDOW_MINUTES: Record<GaOverviewWindow, number> = {
 }
 
 function aiLandingPageSearchText(row: ApiGaTrafficAiLandingPage): string {
-  return urlSearchText(row.landingPage)
+  return `${urlSearchText(row.landingPage)} ${row.source}`
 }
 const AI_LANDING_PAGE_SIZE = 25
 const TOP_PAGE_SIZE = 10
@@ -120,7 +122,7 @@ const EMPTY_AI_DAILY: GA4AiReferralDailyDto = {
 
 // No 'users': GA counts users DISTINCT at the grain requested, so an AI
 // landing-page user total cannot be summed and is no longer emitted.
-type PageSortKey = 'landingPage' | 'sessions' | 'organicSessions' | 'directSessions'
+type PageSortKey = 'landingPage' | 'sessions' | 'organicSessions' | 'directSessions' | 'organicShare'
 type AiLandingPageSortKey = 'landingPage' | 'source' | 'sessions'
 type LandingPagesTab = 'all' | 'ai' | 'search' | 'crawlers'
 type LandingChannelFilter = 'organic' | 'direct' | null
@@ -173,17 +175,6 @@ export const ACTIVITY_COPY = {
   aiHistoryTooltip: 'Daily AI crawls, page fetches and visits from connected traffic sources, with GA4 visits beside server visits.',
 } as const
 
-function relativeTime(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60_000)
-  if (mins < 1) return 'just now'
-  if (mins < 60) return `${mins}m ago`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  return `${days}d ago`
-}
-
 function formatCompact(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
@@ -209,7 +200,8 @@ function searchWindowForOverview(window: GaOverviewWindow): GaSearchLandingWindo
 }
 
 function ServerActivityPanel({ projectName }: { projectName: string }) {
-  const { data, isLoading, isError } = useServerTrafficStatus(projectName)
+  const { data, isLoading, isError, refetch } = useServerTrafficStatus(projectName)
+  const canManage = useAccount().canWrite && !isEmbed() && !isPublicDemo()
   const sources = data?.sources ?? []
 
   return (
@@ -217,66 +209,24 @@ function ServerActivityPanel({ projectName }: { projectName: string }) {
       <SectionHeading
         id="server-activity-heading"
         title="Server activity"
-        tooltip="Crawler, AI fetch and AI referral activity from connected traffic sources over the last 24 hours."
+        tooltip="Crawler hits, AI user fetches and AI referral sessions from connected traffic sources."
         meta="Last 24 hours"
-        actions={!isEmbed() && sources.length > 0 ? <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-label-14 text-link hover:underline">Manage sources</Link> : undefined}
+        actions={!isEmbed() && sources.length > 0 ? <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-label-14 text-link hover:underline">{canManage ? 'Manage sources' : 'Server traffic'}</Link> : undefined}
       />
       {isLoading ? (
         <p className="text-copy-14 text-secondary">Loading server activity…</p>
       ) : isError ? (
-        <p role="alert" className="text-copy-14 text-negative">Could not load server activity.</p>
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          <p className="text-copy-14 text-negative">Could not load server activity.</p>
+          <Button type="button" size="sm" variant="outline" onClick={() => { void refetch() }}>Retry</Button>
+        </div>
       ) : sources.length === 0 ? (
         <p className="text-copy-14 text-secondary">
           No traffic source connected.{' '}
-          {!isEmbed() && <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-link hover:underline">Connect a source</Link>}
+          {canManage && <Link to="/projects/$projectName/traffic" params={{ projectName }} className="text-link hover:underline">Connect a source</Link>}
         </p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[36rem] text-label-14">
-            <thead>
-              <tr className="border-b border-default">
-                <PlainHeader label="Source" align="left" />
-                <PlainHeader label="Status" align="left" />
-                <PlainHeader label="Crawler hits" align="right" />
-                <PlainHeader label="AI hits" align="right" />
-                <PlainHeader label="AI sessions" align="right" />
-                <PlainHeader label="Last sync" align="right" />
-                <th className="py-2" aria-label="Detail" />
-              </tr>
-            </thead>
-            <tbody>
-              {sources.map((s) => (
-                <tr key={s.id} className="border-t border-subtle">
-                  <td className="py-2 pr-3 text-strong">{s.displayName}</td>
-                  <td className="py-2 pr-3">
-                    <ToneBadge tone={toneFromTrafficSourceStatus(s.status)}>{s.status}</ToneBadge>
-                  </td>
-                  <td className="py-2 pl-4 text-right tabular-nums text-primary">{s.totals24h.crawlerHits.toLocaleString('en-US')}</td>
-                  <td className="py-2 pl-4 text-right tabular-nums text-primary">
-                    <span className="inline-flex items-center justify-end gap-1">
-                      {s.totals24h.aiUserFetchHits.toLocaleString('en-US')}
-                      {s.totals24h.aiUserFetchLikelyFakeHits > 0 && <InfoTooltip text={likelyFakeAgentHitsNote(s.totals24h.aiUserFetchLikelyFakeHits)} />}
-                    </span>
-                  </td>
-                  <td className="py-2 pl-4 text-right tabular-nums text-primary">{s.totals24h.aiReferralLandedHits.toLocaleString('en-US')}</td>
-                  <td className="py-2 pl-4 text-right text-secondary">{s.lastSyncedAt ? relativeTime(s.lastSyncedAt) : 'never'}</td>
-                  <td className="py-2 pl-3 text-right">
-                    {!isEmbed() && (
-                      <Link
-                        to="/traffic/$projectName/$sourceId"
-                        params={{ projectName, sourceId: s.id }}
-                        className="text-link hover:underline"
-                        aria-label={`${s.displayName} detail`}
-                      >
-                        Detail
-                      </Link>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <TrafficSourceTable projectName={projectName} sources={sources} view="activity" />
       )}
     </section>
   )
@@ -331,45 +281,44 @@ export function ActivitySection({ projectName, report, window, socialSource, onS
       }}
       periodControl={periodControl}
       between={(
-        <>
-          <div className="page-section-divider" />
-          <section aria-labelledby="ai-traffic-history-heading" className="scroll-mt-32 sm:scroll-mt-24">
-            <SectionHeading
-              id="ai-traffic-history-heading"
-              title="AI traffic history"
-              tooltip={ACTIVITY_COPY.aiHistoryTooltip}
-              meta={`Last ${GA_OVERVIEW_WINDOW_DAYS[trafficWindow]} days`}
-            />
-            <AiTrafficHistoryPanel projectName={projectName} sinceMinutes={TRAFFIC_WINDOW_MINUTES[trafficWindow]} />
-          </section>
-        </>
+        <section aria-labelledby="ai-traffic-history-heading" className="mt-6 scroll-mt-32 sm:scroll-mt-24">
+          <SectionHeading
+            id="ai-traffic-history-heading"
+            title="AI traffic history"
+            tooltip={ACTIVITY_COPY.aiHistoryTooltip}
+            meta={`Last ${GA_OVERVIEW_WINDOW_DAYS[trafficWindow]} days`}
+          />
+          <AiTrafficHistoryPanel projectName={projectName} sinceMinutes={TRAFFIC_WINDOW_MINUTES[trafficWindow]} />
+        </section>
       )}
     />
   )
   return (
     <div className="min-w-0">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 border-b border-default">
+      <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-default ${social ? 'mb-1' : 'mb-5'}`}>
         <WorkspaceTabs id={id} label="Activity reports" options={[['traffic', 'Traffic'], ['social', 'Social']]}
           value={active} onChange={activityReport => change({ activityReport })}
-          className="flex gap-3"
-          tabClassName="project-subnav-link" activeTabClassName="project-subnav-link-active" />
-        {managementLink}
+          className="flex gap-5"
+          tabClassName="project-subnav-link px-0" activeTabClassName="project-subnav-link-active" />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 max-sm:pb-2">
+          {social && (server || Boolean(serverStatus.data?.sources.length)) && (
+            <label className="flex min-w-0 flex-wrap items-center gap-2 text-label-13 text-secondary">
+              Social source
+              <select className="setup-input h-8 max-w-full py-1 text-label-13" value={server ? 'server' : 'ga4'}
+                onChange={event => change({ activitySocialSource: event.target.value === 'server' ? 'server' : 'ga4' })}>
+                <option value="ga4">Google Analytics 4 · Sessions</option>
+                <option value="server">Server logs · Landings</option>
+              </select>
+            </label>
+          )}
+          {managementLink}
+        </div>
       </div>
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${active}`}>
         {!social && <>
           <ServerActivityPanel projectName={projectName} />
-          <div className="mt-5" />
+          <div className="mt-3" />
         </>}
-        {social && (server || Boolean(serverStatus.data?.sources.length)) && (
-          <label className="mb-3 flex min-w-0 flex-wrap items-center gap-2 text-label-13 text-secondary">
-            Social source
-            <select className="setup-input max-w-full" value={server ? 'server' : 'ga4'}
-              onChange={event => change({ activitySocialSource: event.target.value === 'server' ? 'server' : 'ga4' })}>
-              <option value="ga4">Google Analytics 4 · Sessions</option>
-              <option value="server">Server logs · Landings</option>
-            </select>
-          </label>
-        )}
         {server ? <>
           <ActivityPeriodBar social periodControl={periodControl}
             periodLabel={`Last ${GA_OVERVIEW_WINDOW_DAYS[trafficWindow]} days`} refreshing={false} gaConnected={false} />
@@ -426,7 +375,7 @@ function isUnattributedAiGroup(group: { engine: string | null }): boolean {
 function AiSourceCells({ row }: { row: ApiGaTrafficReferral }) {
   return (
     <>
-      <td className="max-w-[220px] truncate py-1.5 pr-3 text-strong" title={row.source}>{row.source}</td>
+      <td className="max-w-[220px] truncate py-1.5 pr-3 text-copy-13-strong text-strong" title={row.source}>{row.source}</td>
       <td className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{row.medium}</td>
       <td
         className="py-1.5 pr-3 text-secondary"
@@ -436,7 +385,7 @@ function AiSourceCells({ row }: { row: ApiGaTrafficReferral }) {
       >
         {row.trafficClass === 'paid' ? 'Paid' : 'Organic'}
       </td>
-      <td className="py-1.5 pr-3 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
+      <td className="py-1.5 pr-3 text-label-13 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
         {DIMENSION_LABELS[row.sourceDimension] ?? row.sourceDimension}
       </td>
       <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>
@@ -448,7 +397,7 @@ function AiSourceCells({ row }: { row: ApiGaTrafficReferral }) {
 function SocialSourceCells({ row }: { row: ApiGaSocialReferral }) {
   return (
     <>
-      <td data-label="Source" className="max-w-[240px] truncate py-1.5 pr-3 text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}</td>
+      <td data-label="Source" className="max-w-[240px] truncate py-1.5 pr-3 text-copy-13-strong text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}</td>
       <td data-label="Medium" className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{decodeSocialSourceLabel(row.medium)}</td>
       <td data-label="Channel" className="py-1.5 pr-3 text-secondary" title={`GA4 channel group: ${row.channelGroup}`}>
         {row.channelGroup === 'Paid Social' ? 'Paid social' : 'Organic social'}
@@ -509,7 +458,7 @@ function SocialDestinations({ projectName, startDate, endDate, row }: SocialCont
     data.window.startDate === startDate && data.window.endDate === endDate
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <button type="button" ref={trigger} className="block text-label-13 text-link hover:underline" onClick={() => setOpen(true)}>Landing pages</button>
+      <button type="button" ref={trigger} className="min-h-7 text-label-13 text-link hover:underline pointer-coarse:min-h-11" onClick={() => setOpen(true)}>Landing pages</button>
       <SheetContent onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus() }}>
         <SheetHeader>
           <SheetTitle>Landing pages</SheetTitle>
@@ -541,8 +490,11 @@ function SocialDestinations({ projectName, startDate, endDate, row }: SocialCont
 function SocialPlatformSourceCells({ row, context }: { row: ApiGaSocialPlatformSource; context: SocialContext }) {
   return (
     <>
-      <td data-label="Source" className="max-w-[240px] truncate py-1.5 pr-3 text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}
-        {!isPublicDemo() && !isEmbed() && <SocialDestinations key={JSON.stringify([context.startDate, context.endDate])} {...context} row={row} />}
+      <td data-label="Source" className="max-w-[240px] py-1.5 pr-3">
+        <div className="flex flex-wrap items-center gap-x-3">
+          <span className="max-w-full truncate text-copy-13-strong text-strong" title={row.source}>{decodeSocialSourceLabel(row.source)}</span>
+          {!isPublicDemo() && !isEmbed() && <SocialDestinations key={JSON.stringify([context.startDate, context.endDate])} {...context} row={row} />}
+        </div>
       </td>
       <td data-label="Medium" className="max-w-[160px] truncate py-1.5 pr-3 text-secondary" title={row.medium}>{decodeSocialSourceLabel(row.medium)}</td>
       <td data-label="Class"
@@ -568,6 +520,7 @@ function SocialPlatformSourceCells({ row, context }: { row: ApiGaSocialPlatformS
  * out and reorders rows.
  */
 function SocialPlatformTable({ performance, context }: { performance: ApiGaSocialPlatformPerformance; context: SocialContext }) {
+  const hasRank = performance.platforms.some(row => row.rank !== null)
   const columns = useMemo((): ReadonlyArray<ReferralGroupColumn<ApiGaSocialPlatformRow>> => [
     {
       key: 'conversions',
@@ -585,7 +538,7 @@ function SocialPlatformTable({ performance, context }: { performance: ApiGaSocia
       label: 'Per 1,000 sessions',
       help: ACTIVITY_COPY.perThousandHelp(performance.minSessions),
       // A rate from too few sessions never sorts ahead of a ranked one.
-      sortValue: (group) => (group.enoughSessions ? group.conversionsPerThousandSessions : null),
+      sortValue: hasRank ? (group) => (group.enoughSessions ? group.conversionsPerThousandSessions : null) : undefined,
       render: (group) => (
         <td data-label="Per 1,000"
           className={`py-2 pl-4 text-right tabular-nums ${group.enoughSessions ? 'text-primary' : 'text-muted'}`}
@@ -611,32 +564,33 @@ function SocialPlatformTable({ performance, context }: { performance: ApiGaSocia
         </td>
       ),
     },
-  ], [performance])
+  ], [performance, hasRank])
   const site = performance.site
   const reason = performance.conversionRateUnavailableReason
 
   return (
     <>
-      <p className="mb-3 text-copy-13 text-secondary [overflow-wrap:anywhere]">
-        {performance.countedEventNames.length ? performance.countedEventNames.join(', ') : 'No conversion event selected'}
-        {performance.conversions != null && ` · ${countOf(performance.conversions, 'conversion')}`}
-        {` · Ranking requires ${performance.minSessions.toLocaleString()} sessions`}
-      </p>
       {performance.platforms.length === 0 && <p className="mb-3 text-copy-14 text-secondary">{ACTIVITY_COPY.noSocial}</p>}
       <GroupedReferralTable
         platforms
         groups={performance.platforms}
+        chartSeries={performance.daily?.series}
+        context={<>
+          {performance.countedEventNames.length ? performance.countedEventNames.join(', ') : 'No conversion event selected'}
+          {performance.conversions != null && ` · ${countOf(performance.conversions, 'conversion')}`}
+          {` · Ranking requires ${performance.minSessions.toLocaleString()} sessions`}
+        </>}
         groupLabel="Platform"
         caption="Social and creator platforms by sessions and conversions"
         childColumns={SOCIAL_PLATFORM_SOURCE_COLUMNS}
         childRowKey={(row) => `${row.source}:${row.medium}:${row.channelGroup}`}
         renderChildCells={(row) => <SocialPlatformSourceCells row={row} context={context} />}
-        extraColumns={columns}
-        defaultSort={performance.conversionRateAvailable ? { key: 'rank', dir: 'asc' } : undefined}
+        extraColumns={hasRank ? columns : columns.filter(column => column.key !== 'rank')}
+        defaultSort={hasRank ? { key: 'rank', dir: 'asc' } : undefined}
         referenceRow={(
           <tr className="border-t border-subtle text-label-14-strong" data-testid="social-site-average">
             <td className="py-2 pr-3 text-primary">
-              {ACTIVITY_COPY.siteLabel} <span className="text-label-14 text-secondary">{ACTIVITY_COPY.siteScope}</span>
+              {ACTIVITY_COPY.siteLabel} <span className="text-label-13 text-secondary">{ACTIVITY_COPY.siteScope}</span>
             </td>
             <td data-label="Sessions" className="py-2 pl-4 text-right text-primary tabular-nums">
               {site.sessions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : site.sessions.toLocaleString()}
@@ -648,7 +602,7 @@ function SocialPlatformTable({ performance, context }: { performance: ApiGaSocia
               {site.conversions === null ? <EmptyValue label={ACTIVITY_COPY.notMeasured} /> : site.conversions.toLocaleString()}
             </td>
             <td data-label="Per 1,000" className="py-2 pl-4 text-right text-primary tabular-nums">{site.conversionsPerThousandSessionsDisplay}</td>
-            <td />
+            {hasRank && <td />}
           </tr>
         )}
       />
@@ -665,8 +619,8 @@ function SocialPlatformSection({ performance, context }: { performance: ApiGaSoc
   const sourceCount = platforms.reduce((count, platform) => count + platform.sources.length, 0)
   return (
     <>
-      <KpiRow
-        label="Social sessions"
+      <SocialOverview
+        daily={performance.daily}
         items={[
           { label: 'Social sessions', value: performance.sessions.toLocaleString(), detail: `${performance.sharePctDisplay} of all sessions` },
           { label: 'Platforms', value: String(platforms.length), detail: countOf(sourceCount, 'source'), tooltip: ACTIVITY_COPY.platformsTooltip },
@@ -690,18 +644,21 @@ function SocialPlatformSection({ performance, context }: { performance: ApiGaSoc
         ]}
       />
 
-      <SocialChart daily={performance.daily} />
       <SocialPlatformTable performance={performance} context={context} />
     </>
   )
 }
 
-function SocialChart({ daily }: { daily: ApiGaTraffic['socialPlatformDaily'] }) {
-  return daily?.days.length ? (
-    <div className="material-base my-3 min-w-0 px-3 py-3 sm:px-5">
-      <StackedSeriesChart input={daily} label={ACTIVITY_COPY.socialChartLabel} height={175} dailyBars />
-    </div>
-  ) : <p className="my-4 text-copy-14 text-secondary">No daily platform readings for this period.</p>
+function SocialOverview({ daily, items }: { daily: ApiGaTraffic['socialPlatformDaily']; items: ReportFact[] }) {
+  if (!daily?.days.length) return <>
+    <KpiRow label="Social sessions" items={items} />
+    <p className="report-empty">No daily platform readings for this period.</p>
+  </>
+  return (
+    <ReportFrame className="mb-6" comparison={<ReportFacts label="Social sessions" items={items} />}>
+      <StackedSeriesChart input={daily} label={ACTIVITY_COPY.socialChartLabel} height={180} dailyBars />
+    </ReportFrame>
+  )
 }
 
 function SocialTraffic({ projectName, traffic, refreshing, error }: {
@@ -711,14 +668,17 @@ function SocialTraffic({ projectName, traffic, refreshing, error }: {
   error: string | null
 }) {
   const performance = traffic.socialPlatformPerformance?.status === 'ready' ? traffic.socialPlatformPerformance : null
-  const platforms = traffic.socialPlatforms ?? []
+  const platforms = (traffic.socialPlatforms ?? []).map(row => ({
+    ...row,
+    key: row.platform ?? `source:${row.label}`,
+  }))
   const top = platforms[0]
   const context = { projectName, startDate: traffic.windowStart, endDate: traffic.windowEnd }
   return (
     <section aria-labelledby="social-heading" aria-busy={refreshing}>
       <SectionHeading id="social-heading" title="Social traffic"
         tooltip={performance ? ACTIVITY_COPY.socialPlatformTooltip : ACTIVITY_COPY.socialTooltip2}
-        actions={<span className="text-label-13 text-secondary">GA4 · {traffic.lastSyncedAt ? `Last synced ${relativeTime(traffic.lastSyncedAt)}` : 'Never synced'}</span>} />
+        actions={<span className="text-label-13 text-secondary">GA4 · {traffic.lastSyncedAt ? `Last synced ${trafficTimeAgo(traffic.lastSyncedAt)}` : 'Never synced'}</span>} />
       {error && <p role="alert" className="mb-3 text-copy-14 text-negative">{error}</p>}
       {performance ? (
         <>
@@ -728,7 +688,7 @@ function SocialTraffic({ projectName, traffic, refreshing, error }: {
       ) : (
         <>
           <p className="mb-3 text-copy-13 text-secondary">Organic Social and Paid Social only. Cross-channel platform data and conversion rankings are unavailable.</p>
-          <KpiRow label="Social sessions" items={[
+          <SocialOverview daily={traffic.socialPlatformDaily} items={[
             { label: 'Social sessions', value: traffic.socialSessions.toLocaleString(), detail: `${traffic.socialSharePctDisplay} of all sessions` },
             { label: 'Platforms', value: String(platforms.length), detail: countOf(traffic.socialReferrals.length, 'source'), tooltip: ACTIVITY_COPY.platformsTooltip },
             { label: 'Paid social', value: traffic.paidSocialSessions?.toLocaleString() ?? ACTIVITY_COPY.notMeasured,
@@ -736,8 +696,7 @@ function SocialTraffic({ projectName, traffic, refreshing, error }: {
             { label: 'Top platform', value: top?.label ?? 'None', detail: top ? countOf(top.sessions, 'session') : undefined },
           ]} />
           {platforms.length > 0 ? <>
-            <SocialChart daily={traffic.socialPlatformDaily} />
-            <GroupedReferralTable platforms groups={platforms} groupLabel="Platform" caption="Social sessions by platform"
+            <GroupedReferralTable platforms groups={platforms} chartSeries={traffic.socialPlatformDaily?.series} groupLabel="Platform" caption="Social sessions by platform"
               childColumns={SOCIAL_SOURCE_COLUMNS} childRowKey={row => JSON.stringify([row.source, row.medium, row.channelGroup])}
               renderChildCells={row => <SocialSourceCells row={row} />} />
           </> : <p className="my-4 text-copy-14 text-secondary">{traffic.socialSessions > 0 ? 'Platform breakdown unavailable.' : ACTIVITY_COPY.noSocial}</p>}
@@ -1031,6 +990,7 @@ function jumpToSection(id: string) {
   if (!heading) return
   const toolbar = heading.closest('main')?.querySelector<HTMLElement>('.report-toolbar')
   if (toolbar) heading.style.scrollMarginTop = `calc(var(--topbar-height, 0px) + ${toolbar.offsetHeight}px + 1rem)`
+  heading.focus({ preventScroll: true })
   heading.scrollIntoView({ block: 'start' })
 }
 
@@ -1061,12 +1021,13 @@ function ActivityPeriodBar({
   return (
     <div
       data-testid="activity-period-bar"
-      className="report-toolbar -mx-1 mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-subtle bg-bg/95 px-1 py-2.5 backdrop-blur-sm"
+      className="report-toolbar mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-subtle bg-bg py-2"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         {periodControl}
-        <span className="text-label-13 tabular-nums text-secondary">
-          {periodLabel}
+        <span className="inline-flex items-center gap-2 text-label-13 tabular-nums text-secondary">
+          <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>{periodLabel}</span>
           {refreshing && <span className="ml-2 text-muted">Updating…</span>}
         </span>
       </div>
@@ -1117,7 +1078,7 @@ function GaOverview({ ga, projectName, settingsOnly = false }: {
     body = <p className="text-copy-14 text-secondary">Loading traffic data…</p>
   } else if (!connected) {
     body = !canManage
-      ? <p className="text-copy-14 text-secondary">No Google Analytics 4 property connected.</p>
+      ? <p className="report-empty">No Google Analytics 4 property connected.</p>
       : <Ga4ConnectForm key={projectName} projectName={projectName} days={ga.days} onConnected={ga.handleConnected} />
   } else if (traffic && ga.overview) {
     body = <SiteTrafficCard overview={ga.overview} refreshing={ga.loading} />
@@ -1141,7 +1102,7 @@ function GaOverview({ ga, projectName, settingsOnly = false }: {
   } else {
     body = ga.error
       ? <Button size="sm" variant="outline" onClick={ga.reloadReports}>Retry loading traffic</Button>
-      : <p className="text-copy-14 text-secondary">No traffic data yet.</p>
+      : <p className="report-empty">No traffic data yet.</p>
   }
 
   return (
@@ -1156,9 +1117,9 @@ function GaOverview({ ga, projectName, settingsOnly = false }: {
           <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span aria-hidden="true" className="inline-block size-2 rounded-full bg-positive-500" />
             GA4 property <span className="text-strong">{status.propertyId}</span>
-            {status.authMethod && <span>· {status.authMethod === 'oauth' ? 'Google OAuth' : 'Service account'}</span>}
-            {status.clientEmail && <span className="text-secondary">· {status.clientEmail}</span>}
-            <span className="text-muted">· {syncedAt ? `Last synced ${relativeTime(syncedAt)}` : 'Never synced'}</span>
+            {settingsOnly && status.authMethod && <span>· {status.authMethod === 'oauth' ? 'Google OAuth' : 'Service account'}</span>}
+            {settingsOnly && status.clientEmail && <span className="text-secondary">· {status.clientEmail}</span>}
+            <span className="text-muted">· {syncedAt ? `Last synced ${trafficTimeAgo(syncedAt)}` : 'Never synced'}</span>
           </span>
         ) : undefined}
         actions={connected && canManage ? (
@@ -1170,7 +1131,7 @@ function GaOverview({ ga, projectName, settingsOnly = false }: {
             <Button
               variant="ghost"
               size="sm"
-              className="text-negative-400 hover:text-negative"
+              className="text-secondary hover:text-negative"
               disabled={disconnecting || syncing || ga.loading}
               ref={disconnectButton}
               onClick={() => setReviewed(status)}
@@ -1224,6 +1185,7 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
   const { traffic, aiDaily, sessionHistory } = ga
   const [pageSort, setPageSort] = useState<{ key: PageSortKey; dir: SortDir }>({ key: 'sessions', dir: 'desc' })
   const [aiLandingSort, setAiLandingSort] = useState<{ key: AiLandingPageSortKey; dir: SortDir }>({ key: 'sessions', dir: 'desc' })
+  const landingId = useId()
   const [landingTab, setLandingTab] = useState<LandingPagesTab>('all')
   const [channelFilter, setChannelFilter] = useState<LandingChannelFilter>(null)
   const [expandedPage, setExpandedPage] = useState<string | null>(null)
@@ -1237,12 +1199,9 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
 
   const sortedPages = useMemo(() => {
     const { key, dir } = pageSort
-    return [...filteredPages].sort((a, b) => {
-      const av = a[key]
-      const bv = b[key]
-      const order = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : Number(av) - Number(bv)
-      return dir === 'asc' ? order : -order
-    })
+    return [...filteredPages].sort(key === 'organicShare'
+      ? compareNullsLast<ApiGaTrafficPage>(page => page.organicShare, dir)
+      : compareBy<ApiGaTrafficPage>(key, dir))
   }, [filteredPages, pageSort])
 
   const topPagesTable = useClientTable({
@@ -1254,12 +1213,7 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
   const sortedAiLandingPages = useMemo(() => {
     if (!traffic?.aiReferralLandingPages) return []
     const { key, dir } = aiLandingSort
-    return [...traffic.aiReferralLandingPages].sort((a, b) => {
-      const av = a[key]
-      const bv = b[key]
-      const order = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : Number(av) - Number(bv)
-      return dir === 'asc' ? order : -order
-    })
+    return [...traffic.aiReferralLandingPages].sort(compareBy<ApiGaTrafficAiLandingPage>(key, dir))
   }, [traffic?.aiReferralLandingPages, aiLandingSort])
 
   const aiLandingTable = useClientTable({
@@ -1277,12 +1231,19 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
 
   function sortPages(key: PageSortKey) {
     topPagesTable.setPage(1)
-    setPageSort((current) => (current.key === key ? { key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: 'desc' }))
+    setPageSort(current => nextSort(current, key, key === 'landingPage' ? 'asc' : 'desc'))
   }
 
   function sortAiLanding(key: AiLandingPageSortKey) {
     aiLandingTable.setPage(1)
-    setAiLandingSort((current) => (current.key === key ? { key, dir: current.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: 'desc' }))
+    setAiLandingSort(current => nextSort(current, key, key === 'sessions' ? 'desc' : 'asc'))
+  }
+
+  function filterChannel(channel: LandingChannelFilter) {
+    setChannelFilter(channel)
+    const key = channel === 'organic' ? 'organicSessions' : channel === 'direct' ? 'directSessions' : 'sessions'
+    setPageSort({ key, dir: 'desc' })
+    topPagesTable.setPage(1)
   }
 
   function openChannelPages(channel: 'organic' | 'direct' | 'ai' | 'social' | 'other') {
@@ -1296,25 +1257,7 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
       jumpToSection('landing-pages-heading')
       return
     }
-    if (channel === 'organic') {
-      setChannelFilter('organic')
-      setPageSort({ key: 'organicSessions', dir: 'desc' })
-      topPagesTable.setPage(1)
-      setLandingTab('all')
-      jumpToSection('landing-pages-heading')
-      return
-    }
-    if (channel === 'direct') {
-      setChannelFilter('direct')
-      setPageSort({ key: 'directSessions', dir: 'desc' })
-      topPagesTable.setPage(1)
-      setLandingTab('all')
-      jumpToSection('landing-pages-heading')
-      return
-    }
-    setChannelFilter(null)
-    setPageSort({ key: 'sessions', dir: 'desc' })
-    topPagesTable.setPage(1)
+    filterChannel(channel === 'other' ? null : channel)
     setLandingTab('all')
     jumpToSection('landing-pages-heading')
   }
@@ -1346,7 +1289,7 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
         value={aiLandingTable.query}
         onChange={aiLandingTable.setQuery}
         label="Filter landing page URLs or query parameters"
-        placeholder="Filter URL or query parameters"
+        placeholder="Filter by URL, query parameters or source"
         className="mb-4 max-w-md"
       />
       {aiLandingTable.totalRows > 0 ? (
@@ -1381,14 +1324,14 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
           />
         </>
       ) : (
-        <div className="flex flex-wrap items-center gap-3 py-4">
-          <p className="text-copy-14 text-secondary">No landing pages match this filter</p>
+        <div className="report-empty gap-3">
+          <p>No landing pages match this filter</p>
           <Button variant="outline" size="sm" onClick={() => aiLandingTable.setQuery('')}>Clear filter</Button>
         </div>
       )}
     </>
   ) : (
-    <p className="text-copy-14 text-secondary">{ACTIVITY_COPY.noAiLandingPages}</p>
+    <p className="report-empty">{ACTIVITY_COPY.noAiLandingPages}</p>
   )
 
   return (
@@ -1516,77 +1459,53 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
               meta={windowLabel}
             />
 
-            <div role="tablist" aria-label="Landing page views" className="mb-4 flex min-w-0 flex-wrap gap-x-5 border-b border-subtle">
-              {(
-                [
-                  { id: 'all', label: 'All traffic', count: traffic.topPages.length },
-                  { id: 'ai', label: 'AI visitors', count: traffic.aiReferralLandingPages.length },
-                  { id: 'search', label: 'Google organic search', count: null },
-                  { id: 'crawlers', label: 'AI crawlers', count: null },
-                ] as const
-              ).map((tab) => {
-                const selected = landingTab === tab.id
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    id={`landing-tab-${tab.id}`}
-                    aria-selected={selected}
-                    aria-controls={`landing-panel-${tab.id}`}
-                    onClick={() => setLandingTab(tab.id)}
-                    className={`min-h-11 shrink-0 cursor-pointer border-b-2 whitespace-nowrap text-button-14 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-mono-400 ${
-                      selected ? 'border-strong text-primary' : 'border-transparent text-secondary hover:text-primary'
-                    }`}
-                  >
-                    {tab.label}
-                    {tab.count !== null && (
-                      <span className="ml-1.5 text-label-12 tabular-nums text-muted">{tab.count.toLocaleString()}</span>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
+            <WorkspaceTabs<LandingPagesTab> id={landingId} label="Landing page views"
+              options={[
+                ['all', `All traffic · ${traffic.topPages.length.toLocaleString()}`],
+                ['ai', `AI visitors · ${traffic.aiReferralLandingPages.length.toLocaleString()}`],
+                ['search', 'Google organic search'],
+                ['crawlers', 'AI crawlers'],
+              ]}
+              value={landingTab} onChange={setLandingTab}
+              className="mb-4 flex min-w-0 flex-wrap gap-x-5 border-b border-subtle"
+              tabClassName="project-subnav-link px-0" activeTabClassName="project-subnav-link-active" />
 
-            {landingTab === 'all' && (
-              <div role="tabpanel" id="landing-panel-all" aria-labelledby="landing-tab-all">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div role="tabpanel" id={`${landingId}-panel`} aria-labelledby={`${landingId}-${landingTab}`}>
+              {landingTab === 'all' && <>
+                <div className="mb-3 flex flex-wrap items-center gap-2">
                   <DataTableSearch
                     value={topPagesTable.query}
                     onChange={topPagesTable.setQuery}
                     label="Filter landing page URLs"
                     placeholder="Filter landing pages"
-                    className="min-w-48 flex-1 max-w-md"
+                    className="w-full min-w-0 sm:w-72"
                   />
-                  {channelFilter && (
-                    <div className="flex items-center gap-2 text-label-13 text-secondary">
-                      <span>Filtered to <strong className="text-primary">{channelFilter === 'organic' ? 'Organic search' : 'Direct'}</strong></span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setChannelFilter(null)
-                          setPageSort({ key: 'sessions', dir: 'desc' })
-                          topPagesTable.setPage(1)
-                        }}
-                      >
-                        <X aria-hidden="true" className="mr-1 size-3.5" />
-                        Clear channel
-                      </Button>
-                    </div>
+                  <select aria-label="Filter by channel" className="setup-input h-9 max-w-full py-1 text-label-13"
+                    value={channelFilter ?? ''} onChange={event => {
+                      const channel = event.target.value
+                      filterChannel(channel === 'organic' || channel === 'direct' ? channel : null)
+                    }}>
+                    <option value="">All channels</option>
+                    <option value="organic">With organic sessions</option>
+                    <option value="direct">With direct sessions</option>
+                  </select>
+                  {channelFilter && <Button variant="ghost" size="sm" onClick={() => filterChannel(null)}>
+                    <X aria-hidden="true" className="size-3.5" /> Clear channel
+                  </Button>}
+                  {(topPagesTable.hasQuery || channelFilter) && (
+                    <span role="status" className="text-label-13 text-secondary tabular-nums sm:ml-auto">
+                      {topPagesTable.totalRows} of {countOf(traffic.topPages.length, 'loaded page')}
+                    </span>
                   )}
                 </div>
 
                 {traffic.topPages.length === 0 ? (
-                  <p className="py-4 text-copy-14 text-secondary">No landing pages recorded in this period.</p>
+                  <p className="report-empty">No landing pages recorded in this period.</p>
                 ) : topPagesTable.totalRows === 0 ? (
-                  <div className="flex flex-wrap items-center gap-3 py-4">
-                    <p className="text-copy-14 text-secondary">No landing pages match this filter</p>
+                  <div className="report-empty gap-3">
+                    <p>No landing pages match this filter</p>
                     {topPagesTable.hasQuery && (
                       <Button variant="outline" size="sm" onClick={() => topPagesTable.setQuery('')}>Clear filter</Button>
-                    )}
-                    {channelFilter && (
-                      <Button variant="outline" size="sm" onClick={() => setChannelFilter(null)}>Clear channel</Button>
                     )}
                   </div>
                 ) : (
@@ -1599,7 +1518,7 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
                             <SortHeader label="Sessions" sortKey="sessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
                             <SortHeader label="Organic" sortKey="organicSessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
                             <SortHeader label="Direct" sortKey="directSessions" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
-                            <PlainHeader label="Organic share" align="right" />
+                            <SortHeader label="Organic share" sortKey="organicShare" current={pageSort.key} dir={pageSort.dir} onSort={sortPages} align="right" />
                           </tr>
                         </thead>
                         <tbody>
@@ -1617,36 +1536,27 @@ function GaDetails({ ga, projectName, activeWindow, onOpenSocial }: { onOpenSoci
                         </tbody>
                       </table>
                     </div>
-                    <DataTablePagination
-                      page={topPagesTable.page}
-                      pageSize={topPagesTable.pageSize}
-                      visibleRows={topPagesTable.rows.length}
-                      totalRows={topPagesTable.totalRows}
-                      onPageChange={topPagesTable.setPage}
-                      itemLabel={topPagesTable.hasQuery ? 'matches' : 'pages'}
-                    />
+                    {topPagesTable.totalPages > 1 && (
+                      <DataTablePagination
+                        page={topPagesTable.page}
+                        pageSize={topPagesTable.pageSize}
+                        visibleRows={topPagesTable.rows.length}
+                        totalRows={topPagesTable.totalRows}
+                        onPageChange={topPagesTable.setPage}
+                        itemLabel={topPagesTable.hasQuery ? 'matches' : 'pages'}
+                      />
+                    )}
                   </>
                 )}
-              </div>
-            )}
-
-            {landingTab === 'ai' && (
-              <div role="tabpanel" id="landing-panel-ai" aria-labelledby="landing-tab-ai">
-                {aiLandingTableView}
-              </div>
-            )}
-
-            {landingTab === 'search' && (
-              <div role="tabpanel" id="landing-panel-search" aria-labelledby="landing-tab-search">
+              </>}
+              {landingTab === 'ai' && aiLandingTableView}
+              {landingTab === 'search' && (
                 <GoogleOrganicSearchPagesPanel projectName={projectName} syncedWindow={overviewWindow} embedded />
-              </div>
-            )}
-
-            {landingTab === 'crawlers' && (
-              <div role="tabpanel" id="landing-panel-crawlers" aria-labelledby="landing-tab-crawlers">
+              )}
+              {landingTab === 'crawlers' && (
                 <AiCrawlerLandingPagesPanel projectName={projectName} window={overviewWindow} />
-              </div>
-            )}
+              )}
+            </div>
           </section>
 
 
@@ -1877,7 +1787,7 @@ export function GoogleOrganicSearchPagesPanel({
                   say so, or the old numbers read as current. */}
               {data.status !== 'ready' && total && data.syncedAt && (
                 <span className="text-label-14 text-secondary">
-                  {SEARCH_LANDING_COPY.previousSnapshot} {relativeTime(data.syncedAt)}.
+                  {SEARCH_LANDING_COPY.previousSnapshot} {trafficTimeAgo(data.syncedAt)}.
                 </span>
               )}
               {/* Same fix as the no-snapshot card and the CLI give. */}
@@ -1941,7 +1851,7 @@ export function GoogleOrganicSearchPagesPanel({
                     </tr>
                     {table.rows.map((row) => (
                       <tr key={row.landingPage} className="border-t border-subtle">
-                        <td className="max-w-[400px] truncate py-1.5 text-neutral" title={gaSearchLandingPageLabel(row.landingPage)}>{gaSearchLandingPageLabel(row.landingPage)}</td>
+                        <td className="h-11 max-w-[400px] truncate py-1.5 text-copy-14-strong text-primary" title={gaSearchLandingPageLabel(row.landingPage)}>{gaSearchLandingPageLabel(row.landingPage)}</td>
                         <td className="py-1.5 pl-4 text-right text-strong tabular-nums">{row.organicGoogleSearchClicks.toLocaleString()}</td>
                         <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{row.organicGoogleSearchImpressions.toLocaleString()}</td>
                         <td className="py-1.5 pl-4 text-right text-secondary tabular-nums">{formatSearchLandingCtr(row.organicGoogleSearchClickThroughRate)}</td>
@@ -1967,8 +1877,8 @@ export function GoogleOrganicSearchPagesPanel({
                 </div>
               )}
               {table.totalRows === 0 && table.hasQuery && (
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  <p className="text-copy-14 text-secondary">
+                <div className="report-empty gap-3">
+                  <p>
                     {data.totalRows > data.rows.length
                       ? SEARCH_LANDING_COPY.noFilterMatchInLoaded(data.rows.length)
                       : SEARCH_LANDING_COPY.noFilterMatch}
@@ -1998,7 +1908,7 @@ export function GoogleOrganicSearchPagesPanel({
                 </p>
               )}
               {!embedded && data.syncedAt && (
-                <p className="mt-2 text-copy-13 text-muted">Synced {relativeTime(data.syncedAt)}</p>
+                <p className="mt-2 text-copy-13 text-muted">Synced {trafficTimeAgo(data.syncedAt)}</p>
               )}
             </>
           )}
@@ -2328,13 +2238,13 @@ function LandingPageRow({
   return (
     <Fragment>
       <tr className={`border-t border-subtle ${expanded ? 'bg-surface-subtle' : 'hover:bg-surface-hover/50'}`}>
-        <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+        <td className="h-11 max-w-[420px] py-1.5 pr-3 text-copy-14-strong text-primary">
           <button
             type="button"
             aria-expanded={expanded}
             aria-controls={detailsId}
             onClick={onToggle}
-            className="flex w-full cursor-pointer items-center gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+            className="flex min-h-8 w-full cursor-pointer items-center gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 pointer-coarse:min-h-11"
           >
             {expanded
               ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
@@ -2521,7 +2431,7 @@ function AiCrawlerLandingPagesPanel({
               <tbody>
                 {crawled.map((row) => (
                   <tr key={row.path} className="border-t border-subtle">
-                    <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+                    <td className="h-11 max-w-[420px] py-1.5 pr-3 text-copy-14-strong text-primary">
                       <MiddleTruncatedText value={row.path} className="whitespace-nowrap" />
                     </td>
                     <td className="py-1.5 pl-4 text-right tabular-nums text-primary">{row.verifiedHits.toLocaleString()}</td>
@@ -2553,7 +2463,7 @@ function AiCrawlerLandingPagesPanel({
               <tbody>
                 {referrals.map((row) => (
                   <tr key={row.path} className="border-t border-subtle">
-                    <td className="max-w-[420px] py-1.5 pr-3 text-strong">
+                    <td className="h-11 max-w-[420px] py-1.5 pr-3 text-copy-14-strong text-primary">
                       <MiddleTruncatedText value={row.path} className="whitespace-nowrap" />
                     </td>
                     <td className="py-1.5 pl-4 text-right tabular-nums text-primary">{row.arrivals.toLocaleString()}</td>
@@ -2572,11 +2482,11 @@ function AiCrawlerLandingPagesPanel({
 function AiReferralLandingPageRow({ row }: { row: ApiGaTrafficAiLandingPage }) {
   return (
     <tr className="border-t border-subtle">
-      <td className="max-w-[400px] py-1.5 pr-3 text-strong">
+      <td className="h-11 max-w-[400px] py-1.5 pr-3 text-copy-14-strong text-primary">
         <MiddleTruncatedText value={row.landingPage} className="whitespace-nowrap" />
       </td>
-      <td className="max-w-[220px] truncate py-1.5 pr-3 text-secondary" title={row.source}>{row.source}</td>
-      <td className="py-1.5 pr-3 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
+      <td className="max-w-[220px] truncate py-1.5 pr-3 text-label-13 text-secondary" title={row.source}>{row.source}</td>
+      <td className="py-1.5 pr-3 text-label-13 text-secondary" title={DIMENSION_TOOLTIPS[row.sourceDimension] ?? ''}>
         {DIMENSION_LABELS[row.sourceDimension] ?? row.sourceDimension}
       </td>
       <td className="py-1.5 pl-4 text-right text-primary tabular-nums">{row.sessions.toLocaleString()}</td>

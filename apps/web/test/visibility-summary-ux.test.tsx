@@ -44,8 +44,8 @@ test('labels aggregate answer coverage separately from property reach and explai
   const first = report.populations[0]!.trend[0]!
   report.populations[0]!.trend.push({ ...first, runId: 'run-3', createdAt: '2026-09-02T10:00:00Z', continuity: { state: 'comparable', comparedRunId: first.runId } })
   render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-  expect(screen.getByText('Answers mentioning a property')).toBeTruthy()
-  expect(screen.getByText('Answers citing a property')).toBeTruthy()
+  expect(screen.getByText('Mentioned answers')).toBeTruthy()
+  expect(screen.getByText('Cited answers')).toBeTruthy()
   expect(screen.getByText('Properties mentioned')).toBeTruthy()
   const legend = screen.getByRole('group', { name: 'Trend legend' })
   expect(within(legend).getAllByRole('checkbox')).toHaveLength(2)
@@ -113,16 +113,17 @@ test('the outcomes explanation claims no competitor finding the buckets never me
   expect(help.getAttribute('aria-label')).not.toMatch(/recommend|somebody else|competitor|rival/i)
 })
 
-/**
- * The collapsed rows at the foot of the tab came from two components and read
- * as two designs: bold labels with counts in 64px rows here, small quiet labels
- * in 44px rows on the project page, a gap in the middle of the stack, and a
- * focus ring on only some of them. One shared row keeps them one list.
- */
-test('the report detail rows share one disclosure row pattern', () => {
+test('property outcomes and query results share disclosure controls, followed by an open competitors section', () => {
   render(<VisibilityReportView report={fixture()} onSelectionChange={() => {}} />)
-  const rows = [...document.querySelectorAll('details.visibility-disclosure')]
-  expect(rows.map(row => row.querySelector('.visibility-disclosure-label')?.textContent)).toEqual(['Property outcomes', 'Query results', 'Competitors'])
+  const rows = [...document.querySelectorAll<HTMLDetailsElement>('details.visibility-disclosure')]
+  expect(rows.map(row => [row.querySelector('.visibility-disclosure-label')?.textContent, row.open])).toEqual([
+    ['Property outcomes', false],
+    ['Query results', true],
+  ])
+  const competitors = screen.getByRole('region', { name: 'Non-brand queries competitors' })
+  expect(rows[1]!.compareDocumentPosition(competitors) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(within(competitors).getByRole('heading', { name: 'Competitors' }).closest('details')).toBeNull()
+  expect(within(competitors).getByText('No measured competitors in this selection.').closest('details')).toBeNull()
   for (const row of rows) {
     // The row carries no utilities of its own: drift lands in the stylesheet,
     // where the compiled-rule test in design-tokens.test.ts can see it.
@@ -167,7 +168,7 @@ test('keeps the dated measured report unchanged when future assignments are pend
   const selection = parseVisibilitySelection({ queryClass: 'non-brand' })
   const toolbar = render(<VisibilityResultsToolbar report={current} selection={selection} {...props} />)
   const measuredToolbar = toolbar.container.innerHTML
-  expect(within(toolbar.container).getByText(formatObservedInstantLabel(observedInstant(current.selection.measurement.completedAt!)), { selector: 'span' })).toBeTruthy()
+  expect(within(toolbar.container).getByText(formatObservedInstantLabel(observedInstant(current.selection.measurement.completedAt!)), { selector: 'time' })).toBeTruthy()
   expect(within(toolbar.container).queryByRole('status')).toBeNull()
   toolbar.rerender(<VisibilityResultsToolbar report={report} selection={selection} {...props} />)
   const strip = within(toolbar.container).getByRole('status')

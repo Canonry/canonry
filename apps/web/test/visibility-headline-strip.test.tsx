@@ -6,23 +6,35 @@ import type { VisibilityReportComparison, VisibilityReportPopulationClass, Visib
 import { CHART_SERIES_COLORS, CHART_TONE } from '../src/components/shared/ChartPrimitives.js'
 import { REPORT_TREND_UNCHECKED_NOTE, REPORT_CHANGE_COPY, REPORT_CLASS_NOUN, REPORT_HEADLINE_HELP, VisibilityReportView } from '../src/components/project/VisibilityTrendSection.js'
 
-// jsdom lays out no SVG, so each Recharts Line renders as a span carrying the
-// props that decide what is drawn: its series key, stroke, dash, and dot.
+// jsdom has no chart layout. Supply the plotted rows to the real dot renderer
+// and expose line and fill identities so a hidden signal cannot leak through.
 vi.mock('recharts', async importOriginal => {
   const actual = await importOriginal<Record<string, unknown>>()
+  const { createContext, useContext } = await import('react')
+  type Row = Record<string, number | null>
+  const Rows = createContext<Row[]>([])
   const passthrough = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const nul = () => null
   return {
     ...actual,
     ResponsiveContainer: passthrough,
     // The plotted rows ride on an attribute, so a test reads which rates are drawn.
-    ComposedChart: ({ children, data }: { children?: ReactNode; data?: unknown[] }) => <div data-points={JSON.stringify(data ?? [])}>{children}</div>,
+    ComposedChart: ({ children, data = [] }: { children?: ReactNode; data?: Row[] }) => <Rows.Provider value={data}><svg data-points={JSON.stringify(data)}>{children}</svg></Rows.Provider>,
     CartesianGrid: nul,
     XAxis: nul,
     YAxis: nul,
     Tooltip: nul,
-    Line: ({ dataKey, stroke, strokeDasharray, dot }: { dataKey: string; stroke: string; strokeDasharray?: string; dot?: { fill?: string; strokeDasharray?: string } }) =>
-      <span data-line={dataKey} data-stroke={stroke} data-dasharray={strokeDasharray ?? ''} data-dot-fill={dot?.fill ?? ''} data-dot-dasharray={dot?.strokeDasharray ?? ''} />,
+    ReferenceLine: ({ x }: { x: number }) => <line data-break={x} />,
+    Area: ({ dataKey }: { dataKey: string }) => <path data-fill={dataKey} />,
+    Line: function Line({ dataKey, stroke, strokeDasharray, dot }: {
+      dataKey: string; stroke: string; strokeDasharray?: string
+      dot: (props: { cx: number; cy?: number; index: number; points: { y: number | null }[] }) => ReactNode
+    }) {
+      const points = useContext(Rows).map(row => ({ y: row[dataKey] ?? null }))
+      return <g data-line={dataKey} data-stroke={stroke} data-dasharray={strokeDasharray ?? ''}>
+        {points.map(({ y }, index) => <g key={index}>{dot({ index, cx: index, cy: y ?? undefined, points })}</g>)}
+      </g>
+    },
   }
 })
 
@@ -151,8 +163,8 @@ function caption(queryClass: VisibilityReportPopulationClass = 'non-brand'): str
   return section(queryClass).querySelector('.report-headline-caption')!.textContent ?? ''
 }
 
-const MENTION_LABEL = 'Answers mentioning a property'
-const CITATION_LABEL = 'Answers citing a property'
+const MENTION_LABEL = 'Mentioned answers'
+const CITATION_LABEL = 'Cited answers'
 const REACH_LABEL = 'Properties mentioned'
 const SR_CLASS_SUFFIX = ` · ${REPORT_CLASS_NOUN['non-brand']}`
 const FIGURES = {
@@ -195,13 +207,12 @@ describe('headline strip', () => {
     expect(REPORT_HEADLINE_HELP.propertyReach).toBe('Selected properties named in at least one measured answer, out of the selected properties that have a name to match on. It counts properties, not answers, and shows no rate while any of those properties is unmeasured.')
   })
 
-  it('renders separate tiles with the change inline beside each value', () => {
+  it('groups the headline with the plot and shows the change beside each value', () => {
     render(<VisibilityReportView report={headlineReport({ comparison: MOVED })} onSelectionChange={() => {}} />)
     expect(strip().tagName).toBe('DL')
     expect(strip().children).toHaveLength(3)
     expect(strip().dataset.columns).toBe('3')
-    // One quiet surface per tile: the strip itself carries no shared frame.
-    expect(strip().className).toBe('report-headline mt-3')
+    expect(strip().closest('.report-frame')?.querySelector('[role="img"]')).toBeTruthy()
     for (const label of [MENTION_LABEL, CITATION_LABEL, REACH_LABEL] as const) {
       expect(tile(label).className).toBe('report-headline-tile')
     }
@@ -442,10 +453,16 @@ describe('headline strip', () => {
     report.populations[0]!.trend[1]!.continuity = { state: 'model-changed', comparedRunId: 'run-1' }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const chart = screen.getByRole('img', { name: 'Non-brand queries mention and citation trend' })
-    const lines = () => [...chart.querySelectorAll<HTMLElement>('[data-line]')].map(line => ({ ...line.dataset }))
-    const mentioned = (segment: number) => ({ line: `mentioned-${segment}`, stroke: CHART_SERIES_COLORS[1], dasharray: '', dotFill: CHART_SERIES_COLORS[1], dotDasharray: '' })
+    const lines = () => [...chart.querySelectorAll<SVGGElement>('[data-line]')].map(line => {
+      const dot = line.querySelector('circle')!
+      return { ...line.dataset, dotFill: dot.getAttribute('fill'), dotDasharray: dot.getAttribute('stroke-dasharray') }
+    })
+    const fills = () => [...chart.querySelectorAll('[data-fill]')].map(area => area.getAttribute('data-fill'))
+    const mentioned = (segment: number) => ({ line: `mentioned-${segment}`, stroke: CHART_SERIES_COLORS[1], dasharray: '', dotFill: CHART_SERIES_COLORS[1], dotDasharray: 'none' })
     const cited = (segment: number) => ({ line: `cited-${segment}`, stroke: CHART_TONE.positive, dasharray: '6 4', dotFill: 'var(--chart-tooltip-bg)', dotDasharray: 'none' })
     expect(lines()).toEqual([mentioned(0), cited(0), mentioned(1), cited(1)])
+    expect(fills()).toEqual(['mentioned-0', 'mentioned-1'])
+    expect(chart.querySelector('[data-break]')?.getAttribute('data-break')).toBe(String(Date.parse('2026-09-10T00:00:00Z')))
 
     const legend = screen.getByRole('group', { name: 'Trend legend' })
     fireEvent.click(within(legend).getByRole('checkbox', { name: 'Cited' }))
@@ -454,6 +471,7 @@ describe('headline strip', () => {
     fireEvent.click(within(legend).getByRole('checkbox', { name: 'Cited' }))
     fireEvent.click(within(legend).getByRole('checkbox', { name: 'Mentioned' }))
     expect(lines()).toEqual([cited(0), cited(1)])
+    expect(fills()).toEqual(['cited-0', 'cited-1'])
   })
 
   it('draws breakdown bars at the server rate and omits them for a null rate', () => {
@@ -477,27 +495,27 @@ describe('headline strip', () => {
     expect(bar(propertyCited!)?.width).toBe('50%')
   })
 
-  it('states the answers a breakdown row left out beneath its rate', () => {
+  it('states the answers a breakdown row left out alongside its rate', () => {
     const report = headlineReport()
     report.populations[0]!.breakdown.properties[0]!.mentionCoverage = { numerator: 3, denominator: 4, rate: 0.75, unattributed: 1 }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
     fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
     const [, , mentioned, cited] = [...within(breakdown).getByRole('button', { name: 'Harbor House' }).closest('tr')!.querySelectorAll('td')]
-    expect(mentioned!.textContent).toBe('75.0%3 of 41 unattributed')
+    expect(mentioned!.textContent).toBe('75.0% 3 of 41 unattributed')
     expect(within(mentioned!).getByRole('button', { name: '1 unattributed. 1 of 5 answers could not be tied to one property, so this rate leaves it out.' })).toBeTruthy()
-    expect(cited!.textContent).toBe('50.0%2 of 4')
+    expect(cited!.textContent).toBe('50.0% 2 of 4')
   })
 
-  it('states the answers whose sources could not be checked beneath a breakdown row\'s citation rate', () => {
+  it('states the answers whose sources could not be checked alongside a breakdown row\'s citation rate', () => {
     const report = headlineReport()
     report.populations[0]!.breakdown.properties[0]!.citationCoverage = { numerator: 2, denominator: 3, rate: 2 / 3, unchecked: 1 }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
     fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
     const [, , mentioned, cited] = [...within(breakdown).getByRole('button', { name: 'Harbor House' }).closest('tr')!.querySelectorAll('td')]
-    expect(mentioned!.textContent).toBe('75.0%3 of 4')
-    expect(cited!.textContent).toBe('66.7%2 of 31 unchecked')
+    expect(mentioned!.textContent).toBe('75.0% 3 of 4')
+    expect(cited!.textContent).toBe('66.7% 2 of 31 unchecked')
     expect(within(cited!).getByRole('button', { name: '1 unchecked. 1 of 4 answers had sources that could not be checked, so this rate leaves it out.' })).toBeTruthy()
   })
 

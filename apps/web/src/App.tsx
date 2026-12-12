@@ -3,17 +3,21 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 
 import {
+  ChevronDown,
   ChevronRight,
-  Globe,
+  FolderOpen,
   History as HistoryIcon,
-  LayoutDashboard,
+  House,
+  ListChecks,
   Link2,
+  LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  Play,
+  Plus,
   Radar,
   Rocket,
+  Search,
   Settings,
   Terminal,
   X,
@@ -70,7 +74,8 @@ import { ProviderBadge } from './components/shared/ProviderBadge.js'
 import { ThemeSelector } from './components/shared/ThemeSelector.js'
 import { StatusBadge } from './components/shared/StatusBadge.js'
 import { Drawer } from './components/layout/Drawer.js'
-import { TrackedProjects, type ProjectScroll } from './components/layout/TrackedProjects.js'
+import { ProjectSidebarLinks, SidebarMore, projectNavigation } from './components/layout/ProjectSidebarLinks.js'
+import { TrackedProjects, type ProjectScroll, type ProjectSearch } from './components/layout/TrackedProjects.js'
 import { FooterLinks } from './components/layout/FooterLinks.js'
 import { SourceLink } from './components/shared/SourceLink.js'
 import { resolveProjectNameFromPathname } from './lib/project-route.js'
@@ -80,7 +85,7 @@ import { useProjectDashboard } from './queries/use-project-dashboard.js'
 import { useHealth } from './queries/use-health.js'
 import { useRunDetail } from './queries/use-run-detail.js'
 import { useDrawer } from './hooks/use-drawer.js'
-import { ProjectNavigationSlot, useInitialDashboard } from './contexts/dashboard-context.js'
+import { ProjectNavigationSlot, useInitialDashboard, WorkspaceProjectName } from './contexts/dashboard-context.js'
 import { Toaster } from './components/layout/Toaster.js'
 import { AvailableUpdateBadge, ReleaseNotesBadge } from './components/layout/ReleaseNotesBadge.js'
 import { DemoNotice } from './components/layout/DemoNotice.js'
@@ -409,16 +414,26 @@ export function RootLayout() {
   // ── UI state ──
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [projectSlot, setProjectSlot] = useState<HTMLDivElement | null>(null)
-  const [desktop, setDesktop] = useState(false)
+  const [closedMobileSlot, setClosedMobileSlot] = useState<HTMLDivElement | null>(null)
+  const [layout, setLayout] = useState<'desktop' | 'mobile' | null>(null)
+  const desktop = layout === 'desktop'
+  const mobileLayout = layout === 'mobile'
   useLayoutEffect(() => {
     if (typeof window.matchMedia !== 'function') return
     const media = window.matchMedia('(min-width: 64rem)')
-    const resize = () => setDesktop(media.matches)
+    const resize = () => {
+      setLayout(media.matches ? 'desktop' : 'mobile')
+      if (media.matches) setMobileNavOpen(false)
+    }
     resize()
     media.addEventListener('change', resize)
     return () => media.removeEventListener('change', resize)
   }, [])
   const projectScroll = useRef<ProjectScroll | null>(null)
+  const projectSearch = useRef<ProjectSearch>(null)
+  const mobilePickerOpener = useRef<HTMLButtonElement | null>(null)
+  const privacyButton = useRef<HTMLButtonElement>(null)
+  const restorePrivacyFocus = useRef(false)
   const [projectsCollapsed, setProjectsCollapsed] = useState(() => {
     try { return window.localStorage.getItem('canonry:projectsCollapsed') === 'true' } catch { return false }
   })
@@ -479,7 +494,14 @@ export function RootLayout() {
   const availableUpdateBadge = showUpdatePill && updateAvailable
     ? <AvailableUpdateBadge update={updateAvailable} onDismiss={dismissUpdatePill} />
     : null
+  useLayoutEffect(() => {
+    if (restorePrivacyFocus.current) {
+      privacyButton.current?.focus()
+      restorePrivacyFocus.current = false
+    }
+  }, [sidebarHidden])
   const toggleSidebar = () => {
+    restorePrivacyFocus.current = true
     const next = !sidebarHidden
     try {
       if (next) {
@@ -581,6 +603,18 @@ export function RootLayout() {
     () => resolveProjectNameFromPathname(location.pathname, safeDashboard),
     [location.pathname, safeDashboard],
   )
+  // Workspace pages keep the last project visited in this session. Never
+  // carry an old identity across a change to the authorized list.
+  const [lastProjectId, setLastProjectId] = useState<string | null>(null)
+  const projectIndex = safeDashboard?.projects.findIndex(({ project }) =>
+    currentProjectName ? project.name === currentProjectName : project.id === lastProjectId) ?? -1
+  const sidebarIndex = currentProjectName ? projectIndex : Math.max(0, projectIndex)
+  const routeProject = currentProjectName ? safeDashboard?.projects[projectIndex]?.project : undefined
+  const mobileProject = mobileLayout && !focusSetup ? routeProject : undefined
+  const sidebarProject = desktop && !sidebarHidden && !focusSetup ? safeDashboard?.projects[sidebarIndex]?.project : undefined
+  useEffect(() => {
+    if (routeProject) setLastProjectId(routeProject.id)
+  }, [routeProject?.id])
   const { commandCenter: currentProjectCommandCenter, evidenceLoading, evidenceError, isError: evidenceProjectError, refetch: refetchEvidence } = useProjectDashboard(evidenceId ? currentProjectName : null, { evidence: true })
 
   const selectedEvidenceContext = useMemo(() => {
@@ -602,10 +636,7 @@ export function RootLayout() {
     if (path === '/traffic') return 'Traffic sources'
     if (path.startsWith('/traffic/')) return 'Traffic sources'
     if (path.startsWith('/projects/')) {
-      // `currentProjectName` already decodes the segment and resolves a name or
-      // an id to the project name. Label the project the way the sidebar does.
-      const projectVm = safeDashboard?.projects.find(p => p.project.name === currentProjectName)
-      return projectVm?.project.displayName || projectVm?.project.name || currentProjectName || 'Projects'
+      return routeProject?.displayName || currentProjectName || 'Projects'
     }
     return 'Not found'
   })()
@@ -664,91 +695,126 @@ export function RootLayout() {
 
   const accountControls = (mobile: boolean) => account && (
     <div className="sidebar-account">
+      <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full border border-default bg-surface-inset text-label-12-strong uppercase">
+        {Array.from(account.name).slice(0, 2).join('')}
+      </span>
       <div className="sidebar-account-identity">
         <span className="sidebar-account-name">{account.name}</span>
-        {account.role === 'viewer' && <span className="sidebar-account-role">{viewerRoleLabel()}</span>}
+        <span className="sidebar-account-role">{isAdmin ? 'Workspace admin' : viewerRoleLabel()}</span>
       </div>
-      <Button type="button" variant="ghost" size="sm" data-testid={mobile ? 'mobile-sign-out' : undefined}
+      <Button type="button" variant="ghost" size={mobile ? 'sm' : 'icon'} className="shrink-0" title="Sign out"
+        data-testid={mobile ? 'mobile-sign-out' : undefined}
         onClick={asyncHandler(async () => {
           await signOutOfAccount()
           window.location.reload()
         })}>
-        Sign out
+        {mobile ? 'Sign out' : <><LogOut className="size-4" aria-hidden="true" /><span className="sr-only">Sign out</span></>}
       </Button>
     </div>
   )
 
-  const navigation = (mobile: boolean) => (
-    <div className="sidebar-nav">
-      <nav aria-label="Dashboard" className="sidebar-destinations">
-        <div className="sidebar-group">
-          {isFocusedSetup && <Link to="/setup" search={location.search} className="sidebar-link sidebar-link-active" aria-current="page"><Rocket className="sidebar-icon" />Setup</Link>}
-          <Link to="/" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
-            <LayoutDashboard className="sidebar-icon" />Overview
-          </Link>
-          <Link to="/projects" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
-            <Globe className="sidebar-icon" />Projects
-          </Link>
-          {!isFocusedSetup && <>
-            <Link to="/runs" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
-              <Play className="sidebar-icon" />Runs
-            </Link>
-            <Link to="/history" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
-              <HistoryIcon className="sidebar-icon" />History
-            </Link>
-          </>}
-        </div>
-        {!isFocusedSetup && (
-          <div className="sidebar-group">
-            <Link to="/traffic" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
-              <Radar className="sidebar-icon" />Traffic sources
-            </Link>
-            {!isPublicDemo() && <Link to="/backlinks" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
-              <Link2 className="sidebar-icon" />Backlink data
-            </Link>}
-          </div>
-        )}
-        {(!isPublicDemo() || isAdmin) && (
-          <div className="sidebar-group">
-            {!isPublicDemo() && <Link to="/agent-setup" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
-              <Terminal className="sidebar-icon" />Agent setup
-            </Link>}
-            {isAdmin && <Link to="/settings" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
-              <Settings className="sidebar-icon" />Settings
-            </Link>}
-          </div>
-        )}
-        {isAdmin && !isFocusedSetup && safeDashboard?.projects.length === 0 && (
-          <Link to="/setup" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
-            <Rocket className="sidebar-icon" />Setup
-          </Link>
-        )}
-      </nav>
-      {safeDashboard ? (
-        safeDashboard.projects.length > 0 && (
-          <TrackedProjects projects={safeDashboard.projects} currentProjectName={currentProjectName}
-            compact={!mobile && desktop && currentProjectName !== null}
-            collapsed={projectsCollapsed} onToggle={toggleProjects} scrollPosition={projectScroll} />
-        )
-      ) : isError || pageShown ? (
-        <div className="tracked-projects items-start gap-2 px-2">
-          <p role="status" className="text-copy-13 text-secondary">Could not load projects.</p>
-          <Button type="button" size="sm" variant="secondary" aria-disabled={isLoading}
-            onClick={() => { if (!isLoading) void refreshData() }}>
-            {isLoading ? 'Retrying…' : 'Retry'}
-          </Button>
-        </div>
-      ) : (
-        <div className="tracked-projects" aria-busy="true">
-          <p className="px-2 py-2 text-label-13-strong text-secondary">Tracked projects</p>
-          {[1, 2, 3].map(i => (
-            <div key={i} className="sidebar-skeleton-item"><span className="skeleton-text flex-1" /></div>
-          ))}
-        </div>
-      )}
-      {!mobile && desktop && currentProjectName && <div ref={setProjectSlot} className="empty:hidden" />}
-    </div>
+  const workspaceTools = (
+    <>
+      {!isFocusedSetup && <>
+        <Link to="/history" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+          <HistoryIcon className="sidebar-icon" />History
+        </Link>
+        <Link to="/traffic" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+          <Radar className="sidebar-icon" />Traffic sources
+        </Link>
+        {!isPublicDemo() && <Link to="/backlinks" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+          <Link2 className="sidebar-icon" />Backlink data
+        </Link>}
+      </>}
+      {!isPublicDemo() && <Link to="/agent-setup" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+        <Terminal className="sidebar-icon" />Agent setup
+      </Link>}
+    </>
   )
+  const workspaceToolActive = ['/history', '/traffic', '/backlinks', '/agent-setup'].some(path =>
+    location.pathname === path || location.pathname.startsWith(`${path}/`))
+  const privacyToggle = (
+    <Button ref={privacyButton} className="hidden size-8 lg:inline-flex" variant="ghost" size="icon" type="button"
+      aria-label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
+      aria-controls={sidebarHidden ? undefined : 'desktop-sidebar'}
+      aria-expanded={!sidebarHidden}
+      title={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
+      onClick={toggleSidebar}>
+      {sidebarHidden ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+    </Button>
+  )
+  const navigation = (mobile: boolean) => {
+    const compact = mobile ? mobileProject : sidebarProject
+    return (
+      <div className="sidebar-nav">
+        <nav aria-label="Dashboard" className="sidebar-destinations">
+          <div className="sidebar-group">
+            {isFocusedSetup && <Link to="/setup" search={location.search} className="sidebar-link sidebar-link-active" aria-current="page"><Rocket className="sidebar-icon" />Setup</Link>}
+            <Link to="/" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+              <House className="sidebar-icon" />Overview
+            </Link>
+            <Link to="/projects" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+              <FolderOpen className="sidebar-icon" />Projects
+            </Link>
+            {!isFocusedSetup && <Link to="/runs" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+              <ListChecks className="sidebar-icon" />Runs
+            </Link>}
+            {mobile && !compact && workspaceTools}
+          </div>
+        </nav>
+        {safeDashboard ? (
+          safeDashboard.projects.length > 0 && (
+            <TrackedProjects projects={safeDashboard.projects} currentProjectName={currentProjectName}
+              compactIndex={compact ? sidebarIndex : undefined}
+              searchRef={compact ? projectSearch : undefined}
+              collapsed={projectsCollapsed} onToggle={toggleProjects} scrollPosition={projectScroll} />
+          )
+        ) : isError || pageShown ? (
+          <div className="tracked-projects items-start gap-2 px-2">
+            <p role="status" className="text-copy-13 text-secondary">Could not load projects.</p>
+            <Button type="button" size="sm" variant="secondary" aria-disabled={isLoading}
+              onClick={() => { if (!isLoading) void refreshData() }}>
+              {isLoading ? 'Retrying…' : 'Retry'}
+            </Button>
+          </div>
+        ) : (
+          <div className="tracked-projects" aria-busy="true">
+            <p className="px-2 py-2 text-label-13-strong text-secondary">Tracked projects</p>
+            {[1, 2, 3].map(i => (
+              <div key={i} className="sidebar-skeleton-item"><span className="skeleton-text flex-1" /></div>
+            ))}
+          </div>
+        )}
+        {(mobile ? mobileLayout : desktop) && currentProjectName && <div ref={setProjectSlot} className="shrink-0 empty:hidden" />}
+        {!mobile && sidebarProject && !currentProjectName &&
+          <ProjectSidebarLinks {...projectNavigation(sidebarProject.name, { account, canWrite })} />}
+        {(!mobile || compact || isAdmin) && <nav aria-label="Workspace tools" className="sidebar-group mt-auto shrink-0 pt-5">
+          {(!mobile || compact) && <SidebarMore label="Workspace tools" active={workspaceToolActive}>{workspaceTools}</SidebarMore>}
+          {isAdmin && canWrite && !isPublicDemo() && !focusSetup && safeDashboard && (
+            safeDashboard.projects.length === 0
+              ? <Link to="/setup" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+                  <Rocket className="sidebar-icon" />Setup
+                </Link>
+              : <Link to="/setup" search={{ experience: 'platform' }} className="sidebar-link">
+                  <Plus className="sidebar-icon" />Add project
+                </Link>
+          )}
+          {isAdmin && <Link to="/settings" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
+            <Settings className="sidebar-icon" />Settings
+          </Link>}
+        </nav>}
+      </div>
+    )
+  }
+  const menuTrigger = (
+    <Dialog.Trigger asChild>
+      <Button className={focusSetup ? 'size-11' : 'size-11 shrink-0 lg:hidden'}
+        variant="ghost" size="icon" type="button" aria-label="Open navigation">
+        <Menu className="size-[19px]" aria-hidden="true" />
+      </Button>
+    </Dialog.Trigger>
+  )
+  const mobileContext = location.pathname === '/' ? 'Portfolio' : location.pathname === '/settings' ? 'Administration' : breadcrumbLabel
 
   return (
     <Dialog.Root open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
@@ -759,10 +825,11 @@ export function RootLayout() {
     <div className={`app-shell ${shellModifier}${isPublicDemo() ? ' app-shell-demo' : ''}`}>
 
       {/* ── Sidebar (desktop) ── */}
-      {!sidebarHidden && !focusSetup && (
+      {!mobileLayout && !sidebarHidden && !focusSetup && (
       <aside id="desktop-sidebar" className="sidebar" aria-label="Primary navigation">
         <div className="sidebar-brand">
           <BrandLockup version={navigationVersion} />
+          {privacyToggle}
         </div>
 
         {navigation(false)}
@@ -773,32 +840,31 @@ export function RootLayout() {
 
       {/* ── Main area ── */}
       <div className="main-area">
+        {/* Radix unmounts the closed dialog. Keep its project links out of
+            the tab order without switching the page back to inline tabs. */}
+        {mobileLayout && currentProjectName && <div hidden ref={setClosedMobileSlot} />}
         {/* Topbar */}
         <header className="topbar" ref={measureTopbar}>
-          <div className="topbar-left">
-            {!focusSetup && (<Button
-                className="sidebar-privacy-toggle hidden lg:inline-flex"
-                variant="ghost"
-                size="icon"
-                type="button"
-                aria-label={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
-                aria-controls={sidebarHidden ? undefined : 'desktop-sidebar'}
-                aria-expanded={!sidebarHidden}
-                title={sidebarHidden ? 'Show sidebar' : 'Hide sidebar'}
-                onClick={toggleSidebar}
-              >
-                {sidebarHidden ? (
-                  <PanelLeftOpen className="size-4" />
-                ) : (
-                  <PanelLeftClose className="size-4" />
-                )}
-              </Button>
+          <div className={focusSetup ? 'topbar-left' : 'topbar-left max-lg:min-w-28 max-lg:flex-1'}>
+            {!focusSetup && sidebarHidden && privacyToggle}
+            {focusSetup ? <BrandLockup compact /> : (
+              <div className="-ml-1.5 flex min-w-0 items-center gap-1 lg:hidden">
+                {menuTrigger}
+                {mobileProject ? (
+                  <Button variant="ghost" size="sm" className="min-w-0 gap-1 px-1 text-label-12-strong text-strong"
+                    aria-label={`Switch project from ${breadcrumbLabel}`} aria-haspopup="dialog" onClick={event => {
+                      mobilePickerOpener.current = event.currentTarget
+                      setMobileNavOpen(true)
+                    }}>
+                    <span className="truncate">{breadcrumbLabel}</span><ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+                  </Button>
+                ) : mobileLayout && <span className="truncate text-label-13-strong text-strong">{mobileContext}</span>}
+              </div>
             )}
-            <div className={focusSetup ? 'flex items-center gap-2' : 'topbar-brand-mobile'}>
-              <BrandLockup compact />
-            </div>
+            {location.pathname === '/' && <span className="hidden items-center gap-3 text-label-13 text-secondary lg:flex">
+              Workspace <ChevronRight className="breadcrumb-sep size-3.5" aria-hidden="true" />
+            </span>}
             <nav className="breadcrumb" aria-label="Breadcrumb">
-              {/* Overview is the root: on its own page the trail is that one crumb. */}
               {location.pathname === '/' ? null : (
                 <>
                   <Link to="/">
@@ -807,11 +873,20 @@ export function RootLayout() {
                   <ChevronRight className="breadcrumb-sep size-3" />
                 </>
               )}
-              <span className="breadcrumb-current">{breadcrumbLabel}</span>
+              {sidebarProject && currentProjectName ? (
+                <Button size="sm" variant="ghost" className="min-w-0 gap-1.5 px-1 text-label-13-strong"
+                  aria-label={`Switch project from ${breadcrumbLabel}`} onClick={event => projectSearch.current?.open(event.currentTarget)}>
+                  <span className="breadcrumb-current">{breadcrumbLabel}</span><ChevronDown className="size-3.5 shrink-0" />
+                </Button>
+              ) : <span className="breadcrumb-current">{breadcrumbLabel}</span>}
             </nav>
           </div>
 
           <div className="topbar-actions">
+            {sidebarProject && <Button variant="ghost" size="icon" type="button" className="size-8"
+              aria-label="Search projects" title="Search projects" onClick={event => projectSearch.current?.open(event.currentTarget)}>
+              <Search className="size-4" aria-hidden="true" />
+            </Button>}
             {agentBarVisible && currentProjectName ? <Suspense fallback={null}><AeroBarHost /></Suspense> : null}
             {updateNotificationVisible && documentBuild ? (
               <ReleaseNotesBadge
@@ -830,24 +905,33 @@ export function RootLayout() {
             {focusSetup && safeDashboard && safeDashboard.projects.length > 0 && (
               <Button asChild variant="ghost" size="sm"><Link to="/projects">Exit setup</Link></Button>
             )}
-            <Dialog.Trigger asChild>
-              <Button
-                className={focusSetup ? 'nav-toggle lg:inline-flex' : 'nav-toggle lg:hidden'}
-                variant="secondary"
-                size="icon"
-                type="button"
-              >
-                <Menu className="size-4" />
-                <span className="sr-only">Open navigation</span>
-              </Button>
-            </Dialog.Trigger>
+            {focusSetup && menuTrigger}
           </div>
         </header>
 
         {/* Mobile nav overlay */}
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-40" />
-          <Dialog.Content className="mobile-nav" aria-describedby={undefined}>
+          <Dialog.Content className="mobile-nav" aria-describedby={undefined}
+            onEscapeKeyDown={event => {
+              // Radix handles Escape during capture. Let an expanded picker
+              // or disclosure close and return focus before dismissing the menu.
+              if (event.target instanceof Element && event.target.closest('details[open], [data-project-picker-open]')) {
+                event.preventDefault()
+              }
+            }}
+            onOpenAutoFocus={event => {
+              if (!mobilePickerOpener.current || !projectSearch.current) return
+              event.preventDefault()
+              projectSearch.current.open()
+            }}
+            onCloseAutoFocus={event => {
+              const opener = mobilePickerOpener.current
+              mobilePickerOpener.current = null
+              if (!opener?.isConnected) return
+              event.preventDefault()
+              opener.focus()
+            }}>
           <Dialog.Title className="sr-only">Navigation</Dialog.Title>
           <Dialog.Close asChild>
           <Button
@@ -900,7 +984,9 @@ export function RootLayout() {
               </div>
             </div>
           ) : (
-            <ProjectNavigationSlot value={projectSlot}><Outlet /></ProjectNavigationSlot>
+            <WorkspaceProjectName value={safeDashboard?.projects[sidebarIndex]?.project.name}>
+              <ProjectNavigationSlot value={projectSlot ?? closedMobileSlot}><Outlet /></ProjectNavigationSlot>
+            </WorkspaceProjectName>
           )}
         </main>
       </div>

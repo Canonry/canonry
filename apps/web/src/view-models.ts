@@ -81,6 +81,8 @@ export interface RunListItemVm extends RunDto {
 }
 
 export interface PortfolioProjectVm {
+  /** The server's latest completed check and per-query changes, independent of live jobs. */
+  whatChanged?: ProjectOverviewDto['whatChanged']
   sentiment?: SentimentOverview
   project: ProjectDto
   /** False when saved mention evidence is unavailable; zero is a measured result. */

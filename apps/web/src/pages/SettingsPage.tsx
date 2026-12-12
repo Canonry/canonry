@@ -1,13 +1,14 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { ArrowRight, Check, CircleCheck, Database, Globe, Monitor, Search, Server } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, CircleCheck, Database, Globe, Monitor, Search, Server } from 'lucide-react'
 import { getApiV1ProjectsByNameSeoContextOptions, getApiV1ProjectsByNameSeoProfilesOptions } from '@canonry/canonry-api-client/react-query'
-import { describeError, SeoCapabilities, type SeoCapability } from '@canonry/canonry-contracts'
+import { describeError, ProviderKinds, ProviderNames, SeoCapabilities, type SeoCapability } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
+import { ConnectionMark } from '../components/settings/ConnectionMark.js'
 import { ProviderConnectionsSection, type SettingsDestination } from '../components/settings/ProviderConfigForm.js'
 import { GoogleOAuthConfigForm } from '../components/settings/GoogleOAuthConfigForm.js'
 import { heyClient, updateBingApiKey } from '../api.js'
@@ -18,7 +19,8 @@ import { toneFromService } from '../lib/tone-helpers.js'
 import { addToast } from '../lib/toast-store.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 import { useHealth } from '../queries/use-health.js'
-import { useInitialDashboard } from '../contexts/dashboard-context.js'
+import { useAccount } from '../contexts/account-context.js'
+import { useInitialDashboard, WorkspaceProjectName } from '../contexts/dashboard-context.js'
 
 export function SettingsPage() {
   return <AdminOnly title="Settings"><SettingsPageBody /></AdminOnly>
@@ -120,6 +122,8 @@ function SettingsPageBody() {
   const navigate = useNavigate()
   const healthQuery = useHealth(!contextDashboard && Boolean(settings), contextDashboard?.health, hash === 'service-health')
   const health = healthQuery.data ?? contextDashboard?.health ?? CHECKING_HEALTH_SNAPSHOT
+  const { canWrite } = useAccount()
+  const workspaceProject = useContext(WorkspaceProjectName)
   const [projectName, setProjectName] = useState('')
 
   if (!settings || settings.providersKnown === false) {
@@ -132,7 +136,12 @@ function SettingsPageBody() {
   }
 
   const projects = (dashboard?.projects ?? contextDashboard?.dashboard?.projects ?? []).map(item => item.project)
-  const project = projects.find(item => item.name === projectName) ?? projects.at(0)
+  const currentProject = projects.find(item => item.name === workspaceProject)
+  const project = projects.find(item => item.name === projectName) ?? currentProject ?? projects.at(0)
+  // Gateways and services have their own project picker and contextual link.
+  const selectedProvider = settings.providerStatuses.find(provider => hash === `provider-${provider.name}`)
+  const hasProjectPicker = selectedProvider?.kind === ProviderKinds['model-gateway']
+    || selectedProvider?.kind === ProviderKinds['answer-service'] || selectedProvider?.name === ProviderNames.openrouter
   const destinations: SettingsDestination[] = [
     {
       id: 'seo-sources', title: 'Search data', group: 'SEO sources', keywords: 'profiles rankings DataForSEO search demand market locations', icon: Database,
@@ -158,7 +167,13 @@ function SettingsPageBody() {
         id: name, title, group: 'Search and browser', icon: google ? Globe : Search, status,
         keywords: google ? 'Search Console Analytics GA4 Business Profile Ads Tag Manager' : 'search indexing',
         render: controls => <>
-          <div className="flex flex-wrap items-center gap-3"><h2 className="text-heading-20 text-heading">{title}</h2><ToneBadge tone="neutral">{status}</ToneBadge></div>
+          <div className="flex items-center gap-4">
+            <ConnectionMark id={name} fallback={google ? Globe : Search} large />
+            <div className="min-w-0 space-y-1">
+              <h2 className="text-heading-20 text-heading">{title}</h2>
+              <p className="text-copy-13 text-secondary">{status}</p>
+            </div>
+          </div>
           <p className="mt-3 text-copy-14 text-secondary">{google ? 'One app credential for Search Console, Google Analytics 4, Business Profile, Google Ads and Tag Manager. Select each project’s Analytics property in Project settings.' : 'One API key for project Bing connections.'}</p>
           {!controls.readOnly && (google
             ? <GoogleOAuthConfigForm onDirtyChange={controls.setDirty} onBusyChange={controls.setBusy} onSaved={() => controls.setDirty(false)} onCancel={controls.close} />
@@ -200,11 +215,19 @@ function SettingsPageBody() {
   ]
   return (
     <div className="page-container">
-      <div className="page-header">
-        <div className="page-header-left">
+      <div className="mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
           <h1 className="page-title">Settings</h1>
-          <p className="page-subtitle">Connections are shared across projects.</p>
+          {canWrite && currentProject && !hasProjectPicker && (
+            <Link to="/projects/$projectName/settings" params={{ projectName: currentProject.name }}
+              title={currentProject.displayName || currentProject.name}
+              aria-label={`Project settings for ${currentProject.displayName || currentProject.name}`}
+              className="inline-flex min-h-9 items-center gap-1 text-label-14 text-secondary hover:text-heading pointer-coarse:min-h-11">
+              Project settings <ArrowUpRight size={16} aria-hidden="true" />
+            </Link>
+          )}
         </div>
+        <p className="page-subtitle">Connections are shared across projects.</p>
       </div>
       {hash !== 'service-health' && [health.apiStatus, health.workerStatus].map(status =>
         status.state !== 'ok' && status.state !== 'checking' && status.state !== 'disabled' && (

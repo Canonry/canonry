@@ -460,13 +460,13 @@ test('distills the integrated view to a score and its actionable findings', asyn
         url: 'https://citypoint.example/',
         status: 'success',
         overallScore: 44,
-        factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 20, score: 30 }],
+        factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 20, score: 35 }],
       },
       {
         url: 'https://citypoint.example/services',
         status: 'success',
         overallScore: 60,
-        factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 20, score: 30 }],
+        factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 20, score: 25 }],
       },
     ],
   })
@@ -508,7 +508,14 @@ test('distills the integrated view to a score and its actionable findings', asyn
   fireEvent.click(failingFactor)
   expect(failingFactor.getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByText('Allow GPTBot in robots.txt')).not.toBeNull()
-  expect(screen.getByRole('link', { name: 'https://citypoint.example/services' })).not.toBeNull()
+  // The worst score for this check belongs to the better-scoring page overall.
+  const affected = within(screen.getByRole('region', { name: 'Affected pages (2)' }))
+  expect(affected.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([
+    'https://citypoint.example/services', 'https://citypoint.example/',
+  ])
+  fireEvent.change(affected.getByRole('searchbox', { name: 'Search loaded affected pages' }), { target: { value: 'services' } })
+  expect(affected.getByRole('link').getAttribute('href')).toBe('https://citypoint.example/services')
+  expect(screen.getByRole('heading', { name: 'Affected pages (2)' })).toBeTruthy()
 
   expect(screen.queryByRole('heading', { name: 'Agent Readiness score over time' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Prioritized fixes' })).toBeNull()
@@ -560,6 +567,15 @@ test('lists integrated findings worst first and names the worst page beside each
   expect(screen.getByRole('button', {
     name: 'Score is the check\'s average across scored pages. Worst page is the band of its lowest-scoring page: Fail below 40, Partial 40 to 69, Pass 70 or more. Pages affected counts pages below 70. Checks are listed worst first.',
   })).not.toBeNull()
+
+  // The shortcut covers the full scan, even after a search for a passing check.
+  const search = screen.getByRole('searchbox', { name: 'Search checks' })
+  fireEvent.change(search, { target: { value: 'Schema' } })
+  expect(within(table).queryByText('AI Crawler Access')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '5 checks with pages below pass' }))
+  expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Filter checks by worst page' }))
+  expect(within(table).getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]?.textContent))
+    .toEqual(['AI Crawler Access', 'Structured Data', 'Named Entities', 'FAQ Content', 'Content Depth'])
 })
 
 test('keeps the integrated findings table readable while affected pages load', async () => {

@@ -315,7 +315,7 @@ test('renders connected GBP data: scorecard, keywords, and public listing', asyn
   // Expanded public-listing details preserve the Places signals without making
   // them owner-controlled truth.
   expect(screen.getByText('Pool, Free Wi-Fi, Spa')).toBeTruthy()
-  expect(screen.getByText('Harborline Bayside')).toBeTruthy()
+  expect(screen.getAllByText('Harborline Bayside')).toHaveLength(2) // Tracked location and expanded public listing
   // Single tracked location → no scope selector.
   expect(screen.queryByText('All locations')).toBeNull()
 })
@@ -536,7 +536,7 @@ test("flags another business's website, and tracking it asks first; a location o
 
   fireEvent.click(within(ownRow).getByRole('button', { name: 'Track' }))
   await waitFor(() => expect(puts).toEqual([{ path: expect.stringMatching(/locations%2F123\/selection$/), body: { selected: true } }]))
-  expect(screen.queryByRole('group')).toBeNull()
+  expect(screen.queryByRole('group', { name: /Track .* in this project/ })).toBeNull()
 
   fireEvent.click(within(otherRow).getByRole('button', { name: 'Track' }))
   const confirm = screen.getByRole('group', { name: 'Track Blue Kettle Cafe in this project?' })

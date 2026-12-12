@@ -50,7 +50,8 @@ test('summarizeSignalHistory detects a new mention independently from citation s
   ]
 
   expect(summarizeSignalHistory(history, 'mentions')).toMatchObject({ label: 'New mention', tone: 'positive' })
-  expect(summarizeSignalHistory(history, 'citations')).toMatchObject({ label: 'No citation', tone: 'neutral' })
+  expect(summarizeSignalHistory(history.slice(0, 1), 'citations')).toEqual({ key: 'citations', label: 'No citation', tone: 'neutral' })
+  expect(summarizeSignalHistory(history, 'citations')).toMatchObject({ label: 'No citation', tone: 'neutral', unchanged: true })
 })
 
 test('summarizeSignalHistory detects a new citation without treating it as a mention', () => {
@@ -73,10 +74,13 @@ test('summarizeSignalsForItems aggregates provider rows into latest-run chips', 
     point({ runId: 'r2', createdAt: '2026-06-02T00:00:00Z', citationState: 'cited', answerMentioned: true }),
   ])
 
-  expect(summarizeSignalsForItems([stableProvider, gainingProvider])).toEqual([
+  const cancelled = point({ runId: 'r3', createdAt: '2026-06-03T00:00:00Z', citationState: 'not-cited', answerMentioned: false })
+  const completed = { ...gainingProvider, sourceRunId: 'r2', runHistory: [...gainingProvider.runHistory, cancelled] }
+  expect(summarizeSignalsForItems([stableProvider, completed])).toEqual([
     { key: 'mentions', label: 'New mention', tone: 'positive' },
     { key: 'citations', label: 'New citation', tone: 'positive' },
   ])
+  expect(summarizeSignalsForItems([{ ...completed, runHistory: [cancelled] }])).toEqual([])
 })
 
 test('answer highlighting consumes mentioned competitors only', () => {
@@ -143,13 +147,13 @@ test('a latest run without sources reads citation not measured, never a lost or 
 })
 
 test.each([
-  { name: 'a citation on both sides of a run without sources is still cited', states: ['cited', 'not-measured', 'cited'], label: 'Still cited', tone: 'neutral' },
+  { name: 'a citation on both sides of a run without sources is still cited', states: ['cited', 'not-measured', 'cited'], label: 'Still cited', tone: 'neutral', unchanged: true },
   { name: 'a miss before a run without sources makes a later citation new', states: ['not-cited', 'not-measured', 'cited'], label: 'New citation', tone: 'positive' },
   { name: 'a citation after runs without sources is the first one checked', states: ['not-measured', 'cited'], label: 'First citation', tone: 'positive' },
   { name: 'a miss after a citation is lost across a run without sources', states: ['cited', 'not-measured', 'not-cited'], label: 'Lost citation', tone: 'negative' },
-] as const)('$name', ({ states, label, tone }) => {
+] as const)('$name', ({ name: _name, states, ...expected }) => {
   const history = states.map((citationState, index) => point({ runId: `r${index}`, createdAt: `2026-06-0${index + 1}T00:00:00Z`, citationState }))
-  expect(summarizeSignalHistory(history, 'citations')).toEqual({ key: 'citations', label, tone })
+  expect(summarizeSignalHistory(history, 'citations')).toEqual({ key: 'citations', ...expected })
 })
 
 test('an engine without sources does not decide the query citation signal', () => {
@@ -163,11 +167,11 @@ test('an engine without sources does not decide the query citation signal', () =
   ])
 
   expect(summarizeSignalsForItems([local, gemini])).toEqual([
-    { key: 'mentions', label: 'Still mentioned', tone: 'neutral' },
+    { key: 'mentions', label: 'Still mentioned', tone: 'neutral', unchanged: true },
     { key: 'citations', label: 'New citation', tone: 'positive' },
   ])
   expect(summarizeSignalsForItems([local])).toEqual([
-    { key: 'mentions', label: 'Still mentioned', tone: 'neutral' },
+    { key: 'mentions', label: 'Still mentioned', tone: 'neutral', unchanged: true },
     { key: 'citations', label: 'Citation not measured', tone: 'neutral' },
   ])
 })

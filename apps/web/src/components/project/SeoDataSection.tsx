@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { ArrowRight, ChevronRight, History, Loader2, Plus, RefreshCw, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChevronRight, History, Loader2, Plus, RefreshCw, X } from 'lucide-react'
 import {
   RatioUnits, RunKinds, SchedulableRunKinds, SeoAvailability, SeoCapabilities, SeoCompetitorSorts, SeoKeywordGapKinds, SeoKeywordGapSorts, SeoMarketRankingFilters, SeoMarketRankingGroupKinds, SeoMarketRankingOutcomes,
   SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoTargetKinds, SeoTrendKinds, TrendUnits,
@@ -54,6 +54,7 @@ import { ToneBadge } from '../shared/ToneBadge.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
+import { ReportFrame } from '../shared/ReportFrame.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { SeoLocationField } from './SeoLocationField.js'
 import { ReportPager, reportSelect } from './GscReportTable.js'
@@ -89,9 +90,8 @@ const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD',
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 const LANGUAGE_NAMES = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' })
 const FIELD = 'setup-input min-w-0 w-full text-label-14 pointer-coarse:min-h-11'
-// Cells sit on the row's first line, so an opened Details panel never leaves the row label floating mid-row.
-const CELL = 'px-4 py-3 text-right align-top tabular-nums whitespace-nowrap'
-const ROW_HEADER = 'min-w-44 [overflow-wrap:anywhere] px-4 py-3 text-left align-top text-label-14'
+const CELL = 'px-4 py-3 text-right align-middle tabular-nums whitespace-nowrap'
+const ROW_HEADER = 'min-w-44 [overflow-wrap:anywhere] px-4 py-3 text-left align-middle text-copy-14-strong'
 /** The source's absolute rank, in plain words: it counts map packs and other result blocks, so it can differ from the organic rank. */
 const PAGE_POSITION = 'Position on the page, counting maps and other blocks'
 type SeoView = SeoCapability | 'overview' | 'latest-rankings'
@@ -198,7 +198,7 @@ function refreshCaveat(latest: SeoRun | null | undefined, evidence: SeoRun | nul
 
 function DataProvenance({ source }: { source: SeoProvenance }) {
   return (
-    <dl className="grid gap-x-8 gap-y-2 text-label-13 sm:grid-cols-2">
+    <dl className="grid gap-x-5 gap-y-2 text-copy-13 text-primary sm:grid-cols-2">
       <div><dt className="text-muted">Dataset</dt><dd>{datasetLabel(source.dataset)}</dd></div>
       <div><dt className="text-muted">Search engine</dt><dd>Google · {deviceLabel(source.device)}</dd></div>
       <div><dt className="text-muted">Provider geography</dt><dd>Location {source.locationCode} · {source.languageCode}</dd></div>
@@ -208,17 +208,36 @@ function DataProvenance({ source }: { source: SeoProvenance }) {
   )
 }
 
-/** A row's details. `source` is null for a search that returned nothing, which has no provenance to show. */
-function EvidenceDetails({ label, source, children }: { label: string; source: SeoProvenance | null; children?: ReactNode }) {
-  return (
-    <details className="group/seo-evidence text-left">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-13 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/seo-evidence:rotate-90" aria-hidden="true" />Details<span className="sr-only"> for {label}</span></summary>
-      <div className="min-w-0 space-y-4 pb-3 text-label-13 text-secondary [overflow-wrap:anywhere] sm:min-w-56">
-        {children}
-        {source && <DataProvenance source={source} />}
-      </div>
-    </details>
-  )
+/** Expanding evidence in the action cell would resize every column in the report. */
+function EvidenceRow({ label, columns, children, details, source }: {
+  label: string
+  columns: number
+  children: ReactNode
+  details: ReactNode
+  source?: SeoProvenance | null
+}) {
+  const [open, setOpen] = useState(false)
+  const detailsId = useId()
+  return <>
+    <tr className={open ? 'border-b-0 bg-surface-subtle' : undefined}>
+      {children}
+      <td className="w-px text-right align-middle">
+        <button type="button" aria-label={`Details for ${label}`} title={open ? 'Hide details' : 'Show details'} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}
+          className="group inline-flex min-h-8 min-w-8 items-center justify-center gap-1 rounded-md text-label-13 text-secondary hover:bg-surface-hover hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 aria-expanded:text-primary pointer-coarse:min-h-11 pointer-coarse:min-w-11">
+          <ChevronRight className="size-4 group-aria-expanded:rotate-90" aria-hidden="true" />
+          <span className="pointer-fine:sr-only">Details</span>
+        </button>
+      </td>
+    </tr>
+    <tr id={detailsId} hidden={!open}>
+      <td colSpan={columns} className="bg-surface-subtle px-4 pb-4 pt-2">
+        {source ? <div className="grid gap-4 text-copy-13 text-secondary [contain:inline-size] lg:grid-cols-2 lg:gap-8">
+          <div className="min-w-0 space-y-2">{details}</div>
+          <DataProvenance source={source} />
+        </div> : details}
+      </td>
+    </tr>
+  </>
 }
 
 function ReadError({ error, retry }: { error: unknown; retry: () => void }) {
@@ -226,7 +245,7 @@ function ReadError({ error, retry }: { error: unknown; retry: () => void }) {
 }
 
 function EmptyEvidence({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
-  return <div className="py-12 text-center"><h3 className="text-heading-14 text-heading">{title}</h3><p className="mx-auto mt-2 max-w-lg text-copy-14 text-secondary">{children}</p>{action && <div className="mt-4">{action}</div>}</div>
+  return <div className="report-empty py-10"><h3 className="text-heading-14 text-heading">{title}</h3><p className="mx-auto mt-2 max-w-lg text-copy-14 text-secondary">{children}</p>{action && <div className="mt-4">{action}</div>}</div>
 }
 
 function supportedReports(connection: SeoContext['connections'][number] | undefined, scope: SeoContext['scopes'][number] | undefined) {
@@ -437,10 +456,20 @@ function SeoProfileWorkspace({ projectName, profile, controls, context, selected
     && overview.data?.profiles.find(item => item.rankings && item.scope.expectedPlanRevision === displayedScope.expectedPlanRevision
       && (item.scope.kind === SeoScopeKinds.project || (item.scope.kind === SeoScopeKinds.market && item.scope.key === displayedScope.key)))
   const refreshLocation = connection?.locations?.find(item => item.code === profile.locationCode)
+  // A later profile revision can use a different provider and location catalogue.
+  const savedLocation = evidence?.profileId === profile.id && evidence.profileRevision === profile.revision
+    && !evidence.capabilities.includes(SeoCapabilities['market-rankings'])
+    ? connection?.locations?.find(item => item.code === evidence.locationCode)?.label : undefined
+  const locationLabel = evidence?.capabilities.includes(SeoCapabilities['market-rankings']) ? 'Market locations' : savedLocation
   const sourceIssue = isPublicDemo() ? null : profileRefreshIssue(profile, context, connection, scope)
-  // A project's SEO refresh schedule refreshes every saved profile; a missing schedule (404) means no date.
-  const schedule = useQuery({ ...getApiV1ProjectsByNameScheduleOptions({ client: heyClient, path, query: { kind: SchedulableRunKinds['seo-sync'] } }), retry: false })
-  const nextRunAt = !schedule.isError && schedule.data?.enabled && schedule.data.nextRunAt ? schedule.data.nextRunAt : null
+  // Saved data remains useful even when this profile cannot run the project's scheduled refresh.
+  const showSchedule = !isPublicDemo() && !sourceIssue
+  const schedule = useQuery({
+    ...getApiV1ProjectsByNameScheduleOptions({ client: heyClient, path, query: { kind: SchedulableRunKinds['seo-sync'] } }),
+    enabled: showSchedule,
+    retry: false,
+  })
+  const nextRunAt = showSchedule && !schedule.isError && schedule.data?.enabled ? schedule.data.nextRunAt : null
   const nextRefresh = nextRunAt ? calendarDay(nextRunAt, schedule.data?.timezone ?? 'UTC') : null
   const savedDay = evidence?.finishedAt && hasResults(evidence) ? calendarDay(evidence.finishedAt, TIME_ZONE) : null
   const refreshHelp = canRun && !sourceIssue && connection && (profile.capabilities.includes(SeoCapabilities['market-rankings'])
@@ -449,7 +478,7 @@ function SeoProfileWorkspace({ projectName, profile, controls, context, selected
   const refreshDetails = [
     savedDay && 'Last refresh shows when Canonry saved these results.',
     evidence && !evidence.capabilities.includes(SeoCapabilities['market-rankings']) && `Search location code ${evidence.locationCode}.`,
-    !sourceIssue && nextRefresh && `Next scheduled refresh ${nextRefresh}.`,
+    nextRefresh && `Next scheduled refresh ${nextRefresh}.`,
     refreshHelp,
   ].filter(Boolean).join(' ')
   const caveat = active ? null : refreshCaveat(latest, evidence)
@@ -522,7 +551,7 @@ function SeoProfileWorkspace({ projectName, profile, controls, context, selected
           {savedDay && evidence?.finishedAt ? <>{selectedRunId ? 'Viewing saved results from' : 'Last refresh'} <time dateTime={evidence.finishedAt} title={formatZonedTimestamp(evidence.finishedAt, TIME_ZONE) ?? undefined}>{savedDay}</time></> : 'No saved results'}
         </p>}
         {!selectedRunId && refreshDetails && <InfoTooltip placement="bottom" text={`About refreshes. ${refreshDetails}`} />}
-        {evidence && <span>{runLocation(evidence)} · {languageLabel(evidence.languageCode)}</span>}
+        {evidence && <span>{[locationLabel, languageLabel(evidence.languageCode)].filter(Boolean).join(' · ')}</span>}
         {displayedScope.kind !== SeoScopeKinds.project && <span className="text-primary">{scopeName}</span>}
         {relatedRankings && <Link to="/projects/$projectName/seo-data" params={{ projectName }} className="text-link hover:underline"
           search={{ seoProfileId: relatedRankings.id, seoMarket: displayedScope.key, seoView: SeoCapabilities['market-rankings'] }}>View market rankings</Link>}
@@ -579,8 +608,8 @@ function SeoProfileWorkspace({ projectName, profile, controls, context, selected
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${selectedTab}`}>
       {overview.isLoadingError ? <div className="pt-4"><ReadError error={overview.error} retry={() => { void overview.refetch() }} /></div>
         : overview.isPending ? <p role="status" className="py-8 text-copy-14 text-secondary">Loading saved data…</p>
-          : selectedView === 'overview' || selectedView === 'latest-rankings' ? <SeoOverviewPanel projectName={projectName} profileId={profile.id} data={overview.data} active={active} canRun={canRun && !sourceIssue} nextRefresh={sourceIssue ? null : nextRefresh} snapshot={Boolean(selectedRunId) || selectedView === 'latest-rankings'} historical={Boolean(selectedRunId)} onOpen={(view, extra) => openView(view, true, extra)} />
-            : <SeoEvidence key={`${profile.id}:${selectedView}:${overview.data.evidenceRunId ?? 'empty'}`} projectName={projectName} profileId={profile.id} runId={overview.data.evidenceRunId} view={selectedView} active={active} nextRefresh={sourceIssue ? null : nextRefresh} gapCounts={overview.data.keywordGapCounts} />}
+          : selectedView === 'overview' || selectedView === 'latest-rankings' ? <SeoOverviewPanel projectName={projectName} profileId={profile.id} data={overview.data} active={active} canRun={canRun && !sourceIssue} nextRefresh={nextRefresh} snapshot={Boolean(selectedRunId) || selectedView === 'latest-rankings'} historical={Boolean(selectedRunId)} onOpen={(view, extra) => openView(view, true, extra)} />
+            : <SeoEvidence key={`${profile.id}:${selectedView}:${overview.data.evidenceRunId ?? 'empty'}`} projectName={projectName} profileId={profile.id} runId={overview.data.evidenceRunId} view={selectedView} active={active} nextRefresh={nextRefresh} gapCounts={overview.data.keywordGapCounts} />}
       </div>
     </div>
     <Drawer title="Review refresh" subtitle={profile.name} open={Boolean(review)} onClose={() => setReview(null)} onClosed={() => refreshTrigger.current?.focus()}>
@@ -725,11 +754,11 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
     ? days < SEO_TREND_DEFAULT_DAYS ? 'One saved reading in this range. Choose a longer range to see a trend.' : 'One saved reading in this range. Trends appear after another comparable refresh.'
     : days < SEO_TREND_DEFAULT_DAYS ? 'No comparable readings in this range. Choose a longer range.' : 'No comparable readings for this selection.'
 
-  return <section aria-label={title} className="material-base min-w-0 px-4">
-    <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-1 py-2 sm:py-3">
+  return <section aria-label={title} className="min-w-0">
+    <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-1 pb-3">
       <div className="min-w-0 space-y-1">
         <div className="flex items-center gap-2">
-          <h3 className="text-heading-20 text-heading">{title}</h3>
+          <h3 className="text-heading-16 text-heading">{title}</h3>
           {chartDetails && <InfoTooltip placement="bottom" text={`About this chart. ${chartDetails}`} />}
         </div>
         <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{scope}{span && ` · ${span}`}</p>
@@ -743,9 +772,9 @@ function SeoTrendPanel({ projectName, data, days, metric, keyword, selectionPend
         </select>
       </label>}
     </div>
-    <div>
+    <div className={figures.length === 3 ? '@min-[58rem]:[&_[role=tablist]]:grid-cols-[3fr_3fr_4fr]' : undefined}>
       <TrendCard name={title} groups={[{ key: 'seo', figures, basis }]} selected={[selected]} onSelect={key => { const parsed = seoTrendMetricSchema.safeParse(key); if (parsed.success) onMetricChange(parsed.data) }}
-        frame="none" cadence="refresh" compact instants chartHeight={180} minimumReadings={2} showChartData span={span} currentLabel={isRanked && data.keyword ? `“${data.keyword}”` : undefined} hideSpan basisInNotice refreshing={refreshing}
+        frame="none" cadence="refresh" compact instants chartHeight={160} minimumReadings={2} showChartData span={span} currentLabel={isRanked && data.keyword ? `“${data.keyword}”` : undefined} hideSpan basisInNotice refreshing={refreshing}
         emptyChartMessage={noTrend} notice={trendNotice ?? (basis ? `Change ${basis}` : undefined)}
         controls={<Button variant="ghost" size="sm" onClick={onLatest}>Latest rankings<ArrowRight className="size-4" aria-hidden="true" /></Button>} />
     </div>
@@ -758,7 +787,7 @@ function RankDistributionBar({
   ariaLabel,
   onSelect,
 }: {
-  segments: ReadonlyArray<{ key: string; label: string; value: number; onClick?: () => void }>
+  segments: readonly RankSegment[]
   ariaLabel: string
   onSelect?: (key: string) => void
 }) {
@@ -799,148 +828,134 @@ function RankDistributionBar({
   )
 }
 
-/** Flat, vertical current-rank distribution section for Overview (Domain SEO or Market rankings). */
-function SeoOverviewDistribution({ data, onOpen }: { data: SeoOverview; onOpen: (view: SeoView, extra?: SeoOpenExtra) => void }) {
+type RankSegment = { key: string; label: string; value: number; onClick?: () => void }
+
+function RankDistribution({ title, help, source, label, segments, comparison }: {
+  title: string
+  help: string
+  source?: string
+  label: string
+  segments: readonly RankSegment[]
+  comparison?: { label: string; value: number; onClick: () => void }
+}) {
   const headingId = useId()
+  return (
+    <section aria-labelledby={headingId} className="@container space-y-4">
+      <div className="space-y-1">
+        <div className="flex items-center gap-1.5">
+          <h3 id={headingId} className="text-heading-16 text-heading">{title}</h3>
+          <InfoTooltip placement="bottom" text={help} />
+        </div>
+        {source && <p className="text-copy-13 tabular-nums text-secondary">{source}</p>}
+      </div>
+      <RankDistributionBar segments={segments} ariaLabel={label} />
+      <div className="divide-y divide-subtle @min-[44rem]:grid @min-[44rem]:grid-cols-[repeat(auto-fit,minmax(7rem,1fr))] @min-[44rem]:gap-4 @min-[44rem]:divide-y-0">
+        {segments.map(({ key, label: band, value, onClick }, index) => {
+          const row = <>
+            <span className="flex items-center gap-2 text-label-14 text-secondary">
+              <span aria-hidden="true" className={`size-2 shrink-0 rounded-xs ${RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]}`} />
+              {band}
+            </span>
+            <span className="flex items-center gap-1 text-label-14-strong text-primary tabular-nums @min-[44rem]:text-heading-20">
+              {NUMBER.format(value)}
+              {onClick && <ChevronRight aria-hidden="true" className="size-4 text-secondary" />}
+            </span>
+          </>
+          const layout = 'flex min-h-11 w-full items-center justify-between gap-1.5 py-2 @min-[44rem]:flex-col @min-[44rem]:items-start'
+          return onClick ? (
+            <button type="button" key={key} onClick={onClick}
+              className={`${layout} cursor-pointer text-left hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400`}>{row}</button>
+          ) : <div key={key} className={layout}>{row}</div>
+        })}
+      </div>
+      {comparison && <button type="button" onClick={comparison.onClick}
+        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 border-t border-default text-label-14 text-secondary hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-mono-400">
+        {comparison.label}
+        <span className={`flex items-center gap-1 text-label-14-strong tabular-nums ${comparison.value > 0 ? 'text-caution' : 'text-primary'}`}>
+          {NUMBER.format(comparison.value)}
+          <ChevronRight className="size-4 text-secondary" aria-hidden="true" />
+        </span>
+      </button>}
+    </section>
+  )
+}
+
+/** Use an absent slot when the refresh has no bands so the trend gets the full frame. */
+function overviewDistribution(data: SeoOverview, onOpen: SeoOverviewPanelProps['onOpen']) {
   if (data.marketRankingSummary && data.marketRankingSummary.totals.queries > 0) {
     const { totals, depth } = data.marketRankingSummary
-    const bands = marketRankingBands(depth, totals)
-    const segments = bands.map(band => ({
-      key: band.filter,
-      label: band.label,
-      value: totals[band.count],
-      onClick: () => onOpen(SeoCapabilities['market-rankings'], { seoShow: band.filter }),
-    }))
-    return (
-      <section aria-labelledby={headingId} className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <h3 id={headingId} className="text-heading-16 text-heading">Where your tracked queries rank</h3>
-            <InfoTooltip placement="bottom" text="Current Google organic positions for your tracked AI Visibility non-brand queries across all markets in this profile. Click any band to inspect those queries." />
-          </div>
-          <p className="text-copy-13 tabular-nums text-secondary">{marketRankingCoverage(totals)}</p>
-        </div>
-        <RankDistributionBar segments={segments} ariaLabel="Market rankings distribution" />
-        <div className="seo-bands">
-          {bands.map((band, index) => (
-            <button
-              key={band.count}
-              type="button"
-              onClick={() => onOpen(SeoCapabilities['market-rankings'], { seoShow: band.filter })}
-              className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-            >
-              <span className="flex items-center gap-1.5 text-label-13 text-secondary group-hover:text-primary">
-                <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]}`} />
-                {band.label}
-              </span>
-              <span className="mt-1 block text-heading-20 tabular-nums text-heading group-hover:underline">{NUMBER.format(totals[band.count])}</span>
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => onOpen(SeoCapabilities['market-rankings'], { seoShow: SeoMarketRankingFilters['rival-ahead'] })}
-            className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 sm:border-l sm:border-subtle sm:pl-6"
-          >
-            <span className="flex items-center gap-1.5 text-label-13 text-secondary group-hover:text-primary">Rival ahead</span>
-            <span className={`mt-1 block text-heading-20 tabular-nums group-hover:underline ${totals.rivalAhead > 0 ? 'text-caution' : 'text-heading'}`}>
-              {NUMBER.format(totals.rivalAhead)}
-            </span>
-          </button>
-        </div>
-      </section>
-    )
+    return <RankDistribution
+      title="Where your tracked queries rank"
+      help="Current Google organic positions for your tracked AI Visibility non-brand queries across all markets in this profile. Select a band to inspect those queries."
+      source={marketRankingCoverage(totals)} label="Market rankings distribution"
+      segments={marketRankingBands(depth, totals).map(band => ({
+        key: band.filter, label: band.label, value: totals[band.count],
+        onClick: () => onOpen(SeoCapabilities['market-rankings'], { seoShow: band.filter }),
+      }))}
+      comparison={{
+        label: 'Rival ahead', value: totals.rivalAhead,
+        onClick: () => onOpen(SeoCapabilities['market-rankings'], { seoShow: SeoMarketRankingFilters['rival-ahead'] }),
+      }}
+    />
   }
 
   const summary = data.summary
-  const hasDomainBands = hasSummaryRankBands(summary)
-  if (hasDomainBands && summary) {
-    const domainSegments: ReadonlyArray<{ key: string; label: string; value: number }> = [
-      ...(summary.top1 != null ? [{ key: 'top1', label: 'Position 1', value: summary.top1 }] : []),
-      ...(summary.top2To3 != null ? [{ key: 'top2To3', label: 'Positions 2–3', value: summary.top2To3 }] : []),
-      ...(summary.top4To10 != null ? [{ key: 'top4To10', label: 'Positions 4–10', value: summary.top4To10 }] : []),
-      ...(summary.top11To20 != null ? [{ key: 'top11To20', label: 'Positions 11–20', value: summary.top11To20 }] : []),
-      ...(summary.beyond20 != null ? [{ key: 'beyond20', label: 'Positions 21+', value: summary.beyond20 }] : []),
-    ]
-    if (domainSegments.some(segment => segment.value > 0)) {
-      return (
-        <section aria-labelledby={headingId} className="space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <h3 id={headingId} className="text-heading-16 text-heading">Current Google rank distribution</h3>
-              <InfoTooltip placement="bottom" text="Whole-domain Google rank totals reported by the SEO provider across all ranked searches in its database, independent of your AI Visibility tracked queries. The Searches you rank for list below holds the saved sample from this refresh." />
-            </div>
-            {summary.organicKeywords !== null && (
-              <p className="text-copy-13 tabular-nums text-secondary">{NUMBER.format(summary.organicKeywords)} ranked searches in SEO database</p>
-            )}
-          </div>
-          <RankDistributionBar segments={domainSegments} ariaLabel="Domain Google rank distribution" />
-          <div className="seo-bands">
-            {domainSegments.map((segment, index) => (
-              <div key={segment.key}>
-                <span className="flex items-center gap-1.5 text-label-13 text-secondary">
-                  <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]}`} />
-                  {segment.label}
-                </span>
-                <span className="mt-1 block text-heading-20 tabular-nums text-heading">{NUMBER.format(segment.value)}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )
-    }
+  if (summary && hasSummaryRankBands(summary)) {
+    return <RankDistribution
+      title="Current Google rank distribution"
+      help="Whole-domain Google rank totals reported by the SEO provider across all ranked searches in its database, independent of your AI Visibility tracked queries. The Searches you rank for list below holds the saved sample from this refresh."
+      source={summary.organicKeywords !== null ? `${NUMBER.format(summary.organicKeywords)} ranked searches in SEO database` : undefined}
+      label="Domain Google rank distribution"
+      segments={[
+        ...(summary.top1 != null ? [{ key: 'top1', label: 'Position 1', value: summary.top1 }] : []),
+        ...(summary.top2To3 != null ? [{ key: 'top2To3', label: 'Positions 2–3', value: summary.top2To3 }] : []),
+        ...(summary.top4To10 != null ? [{ key: 'top4To10', label: 'Positions 4–10', value: summary.top4To10 }] : []),
+        ...(summary.top11To20 != null ? [{ key: 'top11To20', label: 'Positions 11–20', value: summary.top11To20 }] : []),
+        ...(summary.beyond20 != null ? [{ key: 'beyond20', label: 'Positions 21+', value: summary.beyond20 }] : []),
+      ]}
+    />
   }
 
   const bands = data.rankedKeywordBands
-  if (bands && data.rankedKeywordCount > 0) {
-    const rankedSegments: ReadonlyArray<{ key: SeoRankedKeywordBand; label: string; value: number }> = [
-      { key: SeoRankedKeywordBands['top-3'], label: 'Top 3', value: bands.top3 },
-      { key: SeoRankedKeywordBands['4-10'], label: 'Positions 4–10', value: bands.pos4To10 },
-      { key: SeoRankedKeywordBands['11-20'], label: 'Positions 11–20', value: bands.pos11To20 },
-      { key: SeoRankedKeywordBands['21-plus'], label: 'Positions 21+', value: bands.pos21Plus },
-    ]
-    return (
-      <section aria-labelledby={headingId} className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <h3 id={headingId} className="text-heading-16 text-heading">Saved search position bands</h3>
-            <InfoTooltip placement="bottom" text="Position bands across the saved Google searches returned for this refresh, independent of your AI Visibility tracked queries." />
-          </div>
-          <p className="text-copy-13 tabular-nums text-secondary">{NUMBER.format(data.rankedKeywordCount)} saved searches</p>
-        </div>
-        <RankDistributionBar
-          segments={rankedSegments.map(segment => ({
-            ...segment,
-            onClick: () => onOpen(SeoCapabilities['ranked-keywords'], { seoBand: segment.key }),
-          }))}
-          ariaLabel="Saved searches rank distribution"
-        />
-        <div className="seo-bands">
-          {rankedSegments.map((segment, index) => (
-            <button
-              key={segment.key}
-              type="button"
-              onClick={() => onOpen(SeoCapabilities['ranked-keywords'], { seoBand: segment.key })}
-              className="group cursor-pointer rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-            >
-              <span className="flex items-center gap-1.5 text-label-13 text-secondary group-hover:text-primary">
-                <span aria-hidden="true" className={`inline-block size-2 rounded-xs ${RANK_BAND_TONES[Math.min(index, RANK_BAND_TONES.length - 1)]}`} />
-                {segment.label}
-              </span>
-              <span className="mt-1 block text-heading-20 tabular-nums text-heading group-hover:underline">{NUMBER.format(segment.value)}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-    )
-  }
-
-  return null
+  if (!bands || !data.rankedKeywordCount) return null
+  const segment = (key: SeoRankedKeywordBand, label: string, value: number): RankSegment => ({
+    key, label, value, onClick: () => onOpen(SeoCapabilities['ranked-keywords'], { seoBand: key }),
+  })
+  return <RankDistribution
+    title="Saved search position bands"
+    help="Position bands across the saved Google searches returned for this refresh, independent of your AI Visibility tracked queries."
+    source={`${NUMBER.format(data.rankedKeywordCount)} saved searches`} label="Saved searches rank distribution"
+    segments={[
+      segment(SeoRankedKeywordBands['top-3'], 'Top 3', bands.top3),
+      segment(SeoRankedKeywordBands['4-10'], 'Positions 4–10', bands.pos4To10),
+      segment(SeoRankedKeywordBands['11-20'], 'Positions 11–20', bands.pos11To20),
+      segment(SeoRankedKeywordBands['21-plus'], 'Positions 21+', bands.pos21Plus),
+    ]}
+  />
 }
 
 /** Whether whole-domain summary position counts are present and non-zero. */
 function hasSummaryRankBands(summary: SeoOverview['summary']): boolean {
   if (!summary) return false
   return [summary.top1, summary.top2To3, summary.top4To10, summary.top11To20, summary.beyond20].some(value => value != null && value > 0)
+}
+
+function RankedSearchCells({ row }: { row: SeoRankedKeywordPreview | SeoRankedKeywordRow }) {
+  return <>
+    <th scope="row" className={ROW_HEADER}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-primary">{row.keyword}</span>
+        {row.trackedInAiVisibility && <ToneBadge tone="neutral">AI Visibility</ToneBadge>}
+      </div>
+      {!row.url && 'target' in row && <span className="block text-copy-13 text-secondary">Target: {row.target.value}</span>}
+    </th>
+    <td data-label="Ranking page" className="py-3 text-copy-13 text-secondary">
+      {row.url ? <MiddleTruncatedText value={row.url} headLength={14} tailLength={11} /> : 'Not supplied'}
+    </td>
+    <td data-label="Position" className={CELL}><Value value={row.rankOrganic} /></td>
+    <td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td>
+    <td data-label="Est. traffic" className={CELL}><Value value={row.estimatedTraffic} /></td>
+  </>
 }
 
 /** Overview preview of top ranked Google searches vs close-to-page-1 searches (positions 11–20), read directly from /seo/overview. */
@@ -959,15 +974,10 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
 
   return (
     <section aria-labelledby={headingId} className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex items-center gap-1.5">
-            <h3 id={headingId} className="text-heading-16 text-heading">Searches you rank for</h3>
-            <InfoTooltip placement="bottom" text="Saved Google searches your domain ranks for in the SEO database from this refresh, independent of your AI Visibility tracked queries. Searches that also appear in your AI Visibility query basket are marked." />
-          </div>
-          <p className="text-copy-13 text-secondary">
-            {NUMBER.format(data.rankedKeywordCount)} saved {data.rankedKeywordCount === 1 ? 'search' : 'searches'} · AI Visibility marks tracked queries
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5">
+          <h3 id={headingId} className="text-heading-16 text-heading">Searches you rank for</h3>
+          <InfoTooltip placement="bottom" text="Google searches your domain ranked for in this refresh. The AI Visibility label marks searches you also track as queries." />
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {topRows.length > 0 && closeRows.length > 0 && (
@@ -1007,33 +1017,21 @@ function SeoOverviewRankedPreview({ data, onOpen }: { data: SeoOverview; onOpen:
         </div>
       )}
 
-      <div className="seo-table overflow-x-auto material-base">
+      <div className="seo-table report-table-wrap">
         <table className="w-full text-label-14" aria-label="Searches you rank for preview">
-          <thead className="bg-surface text-label-13 text-secondary">
+          <thead className="text-label-13 text-secondary">
             <tr>
-              <th scope="col" className="px-4 py-2.5 text-left text-label-13-strong">Search</th>
-              <th scope="col" className={`${CELL} py-2.5 text-label-13-strong`}>Position</th>
-              <th scope="col" className={`${CELL} py-2.5 text-label-13-strong`}>Monthly searches</th>
-              <th scope="col" className={`${CELL} py-2.5 text-label-13-strong`}>Est. traffic</th>
+              <th scope="col" className="py-2.5 text-left text-label-13">Search</th>
+              <th scope="col" className="py-2.5 text-left text-label-13">Ranking page</th>
+              <th scope="col" className={`${CELL} text-label-13`}>Position</th>
+              <th scope="col" className={`${CELL} text-label-13`}>Monthly searches</th>
+              <th scope="col" className={`${CELL} text-label-13`}>Est. traffic</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-subtle">
             {rows.map((row, index) => (
               <tr key={`${row.keyword}:${row.url ?? ''}:${index}`}>
-                <th scope="row" className={ROW_HEADER}>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-primary">{row.keyword}</span>
-                    {row.trackedInAiVisibility && <ToneBadge tone="neutral">AI Visibility</ToneBadge>}
-                  </div>
-                  {row.url && (
-                    <p className="mt-0.5 text-copy-13 text-secondary">
-                      <MiddleTruncatedText value={row.url} />
-                    </p>
-                  )}
-                </th>
-                <td data-label="Position" className={`${CELL} py-2.5`}><Value value={row.rankOrganic} /></td>
-                <td data-label="Monthly searches" className={`${CELL} py-2.5`}><Value value={row.searchVolume} /></td>
-                <td data-label="Est. traffic" className={`${CELL} py-2.5`}><Value value={row.estimatedTraffic} /></td>
+                <RankedSearchCells row={row} />
               </tr>
             ))}
           </tbody>
@@ -1147,16 +1145,20 @@ function SeoOverviewPanel({ snapshot = false, historical = false, ...props }: Se
   const setTrendSearch = (selection: { seoTrendDays?: SeoTrendDays; seoTrendMetric?: SeoTrendMetric; seoTrendKeyword?: string }) => {
     void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: previous => ({ ...previous, ...selection }), replace: true, resetScroll: false })
   }
+  const distribution = overviewDistribution(data, onOpen)
+  const hasTrend = !showSnapshot && trend !== undefined && kind != null
   return <div className="space-y-6 pt-4">
     {showSnapshot ? !researchOnly && <SeoSnapshotPanel key={data.evidenceRunId ?? 'empty'} {...props} />
-      : trend && kind ? <SeoTrendPanel projectName={projectName} data={{ ...trend, kind }} days={days} metric={metric} keyword={keyword}
-      selectionPending={trends.isPlaceholderData || !trends.data} selectionFailed={trends.isError}
-      refreshing={trends.isFetching} onLatest={() => onOpen('latest-rankings')}
-      onMetricChange={value => { setTrendSearch({ seoTrendMetric: value }); trackUiFilterChange('other') }}
-      onKeywordChange={value => { setTrendSearch({ seoTrendKeyword: value || undefined }); trackUiFilterChange('other') }} />
+      : hasTrend ? <ReportFrame comparison={distribution}>
+        <SeoTrendPanel projectName={projectName} data={{ ...trend, kind }} days={days} metric={metric} keyword={keyword}
+          selectionPending={trends.isPlaceholderData || !trends.data} selectionFailed={trends.isError}
+          refreshing={trends.isFetching} onLatest={() => onOpen('latest-rankings')}
+          onMetricChange={value => { setTrendSearch({ seoTrendMetric: value }); trackUiFilterChange('other') }}
+          onKeywordChange={value => { setTrendSearch({ seoTrendKeyword: value || undefined }); trackUiFilterChange('other') }} />
+      </ReportFrame>
       : !trends.error && <p role="status" className="py-10 text-copy-14 text-secondary">Loading SEO trends…</p>}
     {trends.error && <ReadError error={trends.error} retry={() => { void trends.refetch() }} />}
-    <SeoOverviewDistribution data={data} onOpen={onOpen} />
+    {!hasTrend && distribution}
     <SeoOverviewRankedPreview data={data} onOpen={onOpen} />
     <SeoOverviewGapSummary data={data} onOpen={onOpen} />
   </div>
@@ -1192,13 +1194,13 @@ function SeoChart({ title, caption, category, unit, points, view, onOpen, contro
     <div className="min-w-0 pt-1" aria-hidden="true">
       <ResponsiveContainer width="100%" height={monthAxis ? 220 : points.length * 38 + 34}>
         {monthAxis ? <BarChart data={chartRows} accessibilityLayer={false} margin={{ top: 12, right: 12, bottom: 2, left: 0 }}>
-          <CartesianGrid stroke={CHART_GRID_STROKE} vertical={false} />
+          <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
           <XAxis dataKey="label" tick={CHART_AXIS_TICK} tickFormatter={categoryTick} tickLine={false} axisLine={false} minTickGap={16} />
           <YAxis tick={CHART_AXIS_TICK} tickFormatter={numericTick} tickLine={false} axisLine={false} allowDecimals={false} width={46} />
           {tooltip}
           <Bar dataKey="plotted" fill={color} maxBarSize={46} minPointSize={1} radius={[3, 3, 0, 0]} isAnimationActive={false} />
         </BarChart> : <ComposedChart data={chartRows} layout="vertical" accessibilityLayer={false} margin={{ top: 3, right: 58, bottom: 2, left: 0 }}>
-          <CartesianGrid stroke={CHART_GRID_STROKE} horizontal={false} />
+          <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" horizontal={false} />
           <YAxis type="category" dataKey="label" tick={CHART_AXIS_TICK} tickFormatter={categoryTick} tickLine={false} axisLine={false} width={view === SeoCapabilities['domain-intelligence'] ? 48 : 112} interval={0} />
           <XAxis type="number" tick={CHART_AXIS_TICK} tickFormatter={(value: number) => rankAxis && value < 1 ? '' : numericTick(value)} tickLine={false} axisLine={false} allowDecimals={false} domain={rankAxis ? [1, 'auto'] : [0, 'auto']} />
           {tooltip}
@@ -1434,7 +1436,6 @@ function SeoEvidenceTable({ projectName, profileId, runId, view, active, gapCoun
         <SegmentedRadioGroup label="Ranked searches view" value={byPage ? 'pages' : 'searches'} onChange={mode => change({ seoGroup: mode === 'pages' ? 'pages' : undefined })}
           options={[{ value: 'searches', label: 'By search' }, { value: 'pages', label: 'By page' }]} />
         <label className="flex min-w-0 items-center gap-2 text-label-13 text-secondary">
-          Position
           <select aria-label="Position band" className={reportSelect} value={rankedBand ?? ''} onChange={event => change({ seoBand: event.target.value || undefined })}>
             <option value="">All positions</option>
             {([
@@ -1447,7 +1448,7 @@ function SeoEvidenceTable({ projectName, profileId, runId, view, active, gapCoun
         </label>
       </>}
       {isGap && <label className="flex min-w-0 items-center gap-2 text-label-13 text-secondary">
-        Comparison
+        <span className="sr-only">Comparison</span>
         <select className={reportSelect} value={gapKind ?? ''} onChange={event => change({ seoGapKind: event.target.value || undefined })}>
           <option value="">All comparisons</option>
           <option value={SeoKeywordGapKinds.missing}>Missing{gapCounts && !query ? ` (${NUMBER.format(gapCounts.missing)})` : ''}</option>
@@ -1475,7 +1476,7 @@ function SeoEvidenceTable({ projectName, profileId, runId, view, active, gapCoun
           {isRanked && rankedBand && !query ? 'This refresh saved no searches in this band. The source may report more rankings for the domain.' : filtered ? 'Adjust or clear the filters to see more saved results.' : active ? 'This profile is collecting data.' : 'The source did not return records for this scope. Review the refresh in Refresh history.'}
         </EmptyEvidence>
           : <>
-            <div className="seo-table relative overflow-x-auto material-base" data-pending={selected.isPlaceholderData} role="region" aria-label={byPage ? 'Ranked searches by page' : `${CAPABILITY_LABELS[view]} table`} aria-busy={selected.isFetching} tabIndex={0}>
+            <div className="seo-table report-table-wrap relative" data-pending={selected.isPlaceholderData} role="region" aria-label={byPage ? 'Ranked searches by page' : `${CAPABILITY_LABELS[view]} table`} aria-busy={selected.isFetching} tabIndex={0}>
               {byPage ? <RankedPagesTable pages={pageRows} onSelectPage={selectUrl} /> : <>
                 {isRanked && ranked.data && <RankedTable rows={ranked.data.items} sort={rankedSort} onSort={setSort} />}
                 {view === SeoCapabilities['keyword-metrics'] && keywords.data && <KeywordTable rows={keywords.data.items} />}
@@ -1509,7 +1510,7 @@ function SeoSort({ options, value, onChange }: {
 }
 
 function EvidenceSortHeader<T extends SeoCompetitorSort | SeoKeywordGapSort | SeoRankedKeywordSort>({ label, sort, ascending, descending, align = 'right', onSort, help }: { label: string; sort: T | undefined; ascending: T; descending: T; align?: 'left' | 'right'; onSort: (sort: T) => void; help?: string }) {
-  return <SortHeader label={label} align={align} sorted={sort === ascending ? 'ascending' : sort === descending ? 'descending' : null} onSort={() => onSort(sort === ascending ? descending : ascending)} help={help} showUnsorted />
+  return <SortHeader label={label} align={align} sorted={sort === ascending ? 'ascending' : sort === descending ? 'descending' : null} onSort={() => onSort(sort === ascending ? descending : ascending)} help={help} />
 }
 
 const COMPETITOR_COLUMNS = [
@@ -1520,14 +1521,18 @@ const COMPETITOR_COLUMNS = [
 ] as const
 
 function CompetitorTable({ rows, sort, onSort }: { rows: SeoCompetitor[]; sort: SeoCompetitorSort | undefined; onSort: (sort: SeoCompetitorSort) => void }) {
-  return <table className="w-full text-label-14"><caption className="sr-only">Organic competitors, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
+  return <table className="w-full text-label-14"><caption className="sr-only">Organic competitors, from the selected refresh</caption><thead className="text-label-13 text-secondary"><tr>
     {COMPETITOR_COLUMNS.map(column => <EvidenceSortHeader key={column.ascending} {...column} sort={sort} onSort={onSort} />)}
     <th className="px-4"><span className="sr-only">Evidence</span></th>
-  </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.domain}:${index}`}>
+  </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <EvidenceRow key={`${row.target.value}:${row.domain}:${index}`} columns={5} label={row.domain} source={row.provenance}
+    details={<>
+      <p>Average position covers shared searches. Traffic covers the competitor’s whole domain.</p>
+      <p>Competitor’s ranked searches: <Value value={row.organicKeywords} /></p>
+      <p>Target: {row.target.value} · includes subdomains</p>
+    </>}>
     <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.domain}</p><p className="mt-1 text-label-13 text-secondary">Compared with {row.target.value}</p></th>
     <td data-label="Shared searches" className={CELL}><Value value={row.sharedKeywords} /></td><td data-label="Avg. position" className={CELL}><Value value={row.averagePosition} /></td><td data-label="Est. organic traffic" className={CELL}><Value value={row.estimatedOrganicTraffic} /></td>
-    <td className="px-4 align-top"><EvidenceDetails label={row.domain} source={row.provenance}><p>Average position covers shared searches. Traffic covers the competitor’s whole domain.</p><p>Competitor’s ranked searches: <Value value={row.organicKeywords} /></p><p>Target: {row.target.value} · includes subdomains</p></EvidenceDetails></td>
-  </tr>)}</tbody></table>
+  </EvidenceRow>)}</tbody></table>
 }
 
 const GAP_COLUMNS = [
@@ -1540,15 +1545,20 @@ const GAP_COLUMNS = [
 ] as const
 
 function KeywordGapTable({ rows, sort, onSort }: { rows: SeoKeywordGap[]; sort: SeoKeywordGapSort | undefined; onSort: (sort: SeoKeywordGapSort) => void }) {
-  return <table className="w-full text-label-14"><caption className="sr-only">Search gaps, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
+  return <table className="w-full text-label-14"><caption className="sr-only">Search gaps, from the selected refresh</caption><thead className="text-label-13 text-secondary"><tr>
     {GAP_COLUMNS.map(column => <EvidenceSortHeader key={column.ascending} {...column} sort={sort} onSort={onSort} />)}
     <th className="px-4"><span className="sr-only">Evidence</span></th>
-  </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.competitor.value}:${row.keyword}:${index}`}>
+  </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <EvidenceRow key={`${row.target.value}:${row.competitor.value}:${row.keyword}:${index}`} columns={7} label={`${row.keyword} against ${row.competitor.value}`} source={row.provenance}
+    details={<>
+      <p>Your ranking page: {row.targetUrl ? <SourceLink url={row.targetUrl} /> : 'Not supplied'}</p>
+      <p>Competitor’s ranking page: {row.competitorUrl ? <SourceLink url={row.competitorUrl} /> : 'Not supplied'}</p>
+      <p>Difficulty /100: <Value value={row.keywordDifficulty} /></p>
+      <p>CPC: <Value value={row.cpcUsd} currency /></p>
+    </>}>
     <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.keyword}</p><p className="mt-1 text-label-13 text-secondary">{row.target.value} vs {row.competitor.value}</p></th>
-    <td data-label="Comparison" className="px-4 py-3 align-top"><ToneBadge tone={row.kind === SeoKeywordGapKinds.shared ? 'neutral' : 'caution'}>{GAP_LABELS[row.kind]}</ToneBadge></td>
+    <td data-label="Comparison" className="px-4 py-3 align-middle"><ToneBadge tone={row.kind === SeoKeywordGapKinds.shared ? 'neutral' : 'caution'}>{GAP_LABELS[row.kind]}</ToneBadge></td>
     <td data-label="Your rank" className={CELL}>{row.kind === SeoKeywordGapKinds.missing ? <span className="text-secondary">Not found</span> : <Value value={row.targetRankOrganic} />}</td><td data-label="Competitor rank" className={CELL}><Value value={row.competitorRankOrganic} /></td><td data-label="Rank gap" className={CELL}><RankGap value={row.rankGap} /></td><td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td>
-    <td className="px-4 align-top"><EvidenceDetails label={`${row.keyword} against ${row.competitor.value}`} source={row.provenance}><p>Your ranking page: {row.targetUrl ? <SourceLink url={row.targetUrl} /> : 'Not supplied'}</p><p>Competitor’s ranking page: {row.competitorUrl ? <SourceLink url={row.competitorUrl} /> : 'Not supplied'}</p><p>Difficulty /100: <Value value={row.keywordDifficulty} /></p><p>CPC: <Value value={row.cpcUsd} currency /></p></EvidenceDetails></td>
-  </tr>)}</tbody></table>
+  </EvidenceRow>)}</tbody></table>
 }
 
 const RANKED_COLUMNS = [
@@ -1560,30 +1570,32 @@ const RANKED_COLUMNS = [
 ] as const
 
 function RankedTable({ rows, sort, onSort }: { rows: SeoRankedKeywordRow[]; sort: SeoRankedKeywordSort | undefined; onSort: (sort: SeoRankedKeywordSort) => void }) {
-  return <table className="w-full text-label-14"><caption className="sr-only">Searches you rank for, from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
-    {RANKED_COLUMNS.map(column => <EvidenceSortHeader key={column.ascending} {...column} sort={sort} onSort={onSort} />)}
+  return <table className="w-full text-label-14"><caption className="sr-only">Searches you rank for, from the selected refresh</caption><thead className="text-label-13 text-secondary"><tr>
+    <EvidenceSortHeader {...RANKED_COLUMNS[0]} sort={sort} onSort={onSort} />
+    <th scope="col" className="text-left text-label-13">Ranking page</th>
+    {RANKED_COLUMNS.slice(1).map(column => <EvidenceSortHeader key={column.ascending} {...column} sort={sort} onSort={onSort} />)}
     <th className="px-4"><span className="sr-only">Evidence</span></th>
-  </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${row.keyword}:${index}`}>
-    <th scope="row" className={ROW_HEADER}>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-primary">{row.keyword}</span>
-        {row.trackedInAiVisibility && <ToneBadge tone="neutral">AI Visibility</ToneBadge>}
-      </div>
-      <p className="mt-1 text-copy-13 text-secondary"><MiddleTruncatedText value={row.url ?? row.target.value} /></p>
-    </th>
-    <td data-label="Position" className={CELL}><Value value={row.rankOrganic} /></td><td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td><td data-label="Est. traffic" className={CELL}><Value value={row.estimatedTraffic} /></td><td data-label="Difficulty /100" className={CELL}><Value value={row.keywordDifficulty} /></td>
-    <td className="px-4 align-top"><EvidenceDetails label={row.keyword} source={row.provenance}><div>{row.url ? <SourceLink url={row.url} /> : 'Ranking URL not supplied'}</div><p>Target: {row.target.value} · {row.target.includeSubdomains ? 'includes subdomains' : 'exact host'}</p><p>{PAGE_POSITION}: <Value value={row.rankAbsolute} /></p><p>CPC: <Value value={row.cpcUsd} currency /></p><p>Results page features: {row.serpFeatures.length ? row.serpFeatures.map(feature => feature.replaceAll('_', ' ')).join(', ') : 'Not supplied'}</p></EvidenceDetails></td>
-  </tr>)}</tbody></table>
+  </tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <EvidenceRow key={`${row.target.value}:${row.keyword}:${index}`} columns={7} label={row.keyword} source={row.provenance}
+    details={<>
+      <div>{row.url ? <SourceLink url={row.url} /> : 'Ranking URL not supplied'}</div>
+      <p>Target: {row.target.value} · {row.target.includeSubdomains ? 'includes subdomains' : 'exact host'}</p>
+      <p>{PAGE_POSITION}: <Value value={row.rankAbsolute} /></p>
+      <p>CPC: <Value value={row.cpcUsd} currency /></p>
+      <p>Results page features: {row.serpFeatures.length ? row.serpFeatures.map(feature => feature.replaceAll('_', ' ')).join(', ') : 'Not supplied'}</p>
+    </>}>
+    <RankedSearchCells row={row} />
+    <td data-label="Difficulty /100" className={CELL}><Value value={row.keywordDifficulty} /></td>
+  </EvidenceRow>)}</tbody></table>
 }
 
 function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage[]; onSelectPage: (url: string) => void }) {
-  return <table className="w-full text-label-14"><caption className="sr-only">Ranking pages grouped from saved searches</caption><thead className="bg-surface text-label-13 text-secondary"><tr>
-    <th scope="col" className="px-4 py-3 text-left text-label-13-strong">Ranking page</th>
-    <th scope="col" className={`${CELL} text-label-13-strong`}>Searches</th>
-    <th scope="col" className={`${CELL} text-label-13-strong`}>Top 3</th>
-    <th scope="col" className={`${CELL} text-label-13-strong`}>Top 10</th>
-    <th scope="col" className={`${CELL} text-label-13-strong`}>Best position</th>
-    <th scope="col" className={`${CELL} text-label-13-strong`}>Est. traffic</th>
+  return <table className="w-full text-label-14"><caption className="sr-only">Ranking pages grouped from saved searches</caption><thead className="text-label-13 text-secondary"><tr>
+    <th scope="col" className="px-4 py-2.5 text-left text-label-13">Ranking page</th>
+    <th scope="col" className={`${CELL} text-label-13`}>Searches</th>
+    <th scope="col" className={`${CELL} text-label-13`}>Top 3</th>
+    <th scope="col" className={`${CELL} text-label-13`}>Top 10</th>
+    <th scope="col" className={`${CELL} text-label-13`}>Best position</th>
+    <th scope="col" className={`${CELL} text-label-13`}>Est. traffic</th>
   </tr></thead><tbody className="divide-y divide-subtle">{pages.map((page, index) => (
     <tr key={`${page.url ?? 'no-url'}:${index}`} className={page.url ? 'hover:bg-surface-hover' : undefined}>
       <th scope="row" className={ROW_HEADER}>
@@ -1592,7 +1604,7 @@ function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage
             type="button"
             aria-label={`Find searches or URLs containing ${page.url.slice(0, 200)}`}
             onClick={() => { if (page.url) onSelectPage(page.url) }}
-            className="cursor-pointer rounded-sm text-left text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
+            className="cursor-pointer rounded-sm text-left text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
           >
             <MiddleTruncatedText value={page.url} />
           </button>
@@ -1611,17 +1623,23 @@ function RankedPagesTable({ pages, onSelectPage }: { pages: SeoRankedKeywordPage
 }
 
 function KeywordTable({ rows }: { rows: SeoKeywordMetrics[] }) {
-  return <table className="w-full text-label-14"><caption className="sr-only">Search demand from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr><th className="px-4 py-3 text-left text-label-13-strong">Search</th><th className={`${CELL} text-label-13-strong`}>Monthly searches</th><th className={`${CELL} text-label-13-strong`}>CPC</th><th className={`${CELL} text-label-13-strong`}>Difficulty /100</th><th className="px-4 py-3 text-left text-label-13-strong">Intent</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.keyword}:${index}`}>
-    <th scope="row" className={`${ROW_HEADER} text-primary`}>{row.keyword}</th><td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td><td data-label="CPC" className={CELL}><Value value={row.cpcUsd} currency /></td><td data-label="Difficulty /100" className={CELL}><Value value={row.keywordDifficulty} /></td><td data-label="Intent" className="px-4 py-3 align-top">{row.searchIntent ?? 'Not supplied'}</td>
-    <td className="px-4 align-top"><EvidenceDetails label={row.keyword} source={row.provenance}><p>Ad competition: {row.adCompetition === null ? 'Not supplied' : formatPercent(row.adCompetition, RatioUnits.fraction)}</p><p>Core search: {row.coreKeyword ?? 'Not supplied'}</p>{row.monthlySearches.length > 0 && <dl>{row.monthlySearches.map(month => <div key={`${month.year}-${month.month}`} className="flex justify-between gap-5"><dt>{month.year}-{String(month.month).padStart(2, '0')}</dt><dd><Value value={month.searchVolume} /></dd></div>)}</dl>}</EvidenceDetails></td>
-  </tr>)}</tbody></table>
+  return <table className="w-full text-label-14"><caption className="sr-only">Search demand from the selected refresh</caption><thead className="text-label-13 text-secondary"><tr><th className="px-4 py-2.5 text-left text-label-13">Search</th><th className={`${CELL} text-label-13`}>Monthly searches</th><th className={`${CELL} text-label-13`}>CPC</th><th className={`${CELL} text-label-13`}>Difficulty /100</th><th className="px-4 py-2.5 text-left text-label-13">Intent</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <EvidenceRow key={`${row.keyword}:${index}`} columns={6} label={row.keyword} source={row.provenance}
+    details={<>
+      <p>Ad competition: {row.adCompetition === null ? 'Not supplied' : formatPercent(row.adCompetition, RatioUnits.fraction)}</p>
+      <p>Core search: {row.coreKeyword ?? 'Not supplied'}</p>
+      {row.monthlySearches.length > 0 && <dl>{row.monthlySearches.map(month => <div key={`${month.year}-${month.month}`} className="flex justify-between gap-5 tabular-nums"><dt>{month.year}-{String(month.month).padStart(2, '0')}</dt><dd><Value value={month.searchVolume} /></dd></div>)}</dl>}
+    </>}>
+    <th scope="row" className={`${ROW_HEADER} text-primary`}>{row.keyword}</th><td data-label="Monthly searches" className={CELL}><Value value={row.searchVolume} /></td><td data-label="CPC" className={CELL}><Value value={row.cpcUsd} currency /></td><td data-label="Difficulty /100" className={CELL}><Value value={row.keywordDifficulty} /></td><td data-label="Intent" className="px-4 py-3 align-middle">{row.searchIntent ?? 'Not supplied'}</td>
+  </EvidenceRow>)}</tbody></table>
 }
 
 function DomainTable({ rows }: { rows: SeoDomainIntelligence[] }) {
-  return <table className="w-full text-label-14"><caption className="sr-only">Domain comparison from the selected refresh</caption><thead className="bg-surface text-label-13 text-secondary"><tr><th className="px-4 py-3 text-left text-label-13-strong">Domain</th><th className={`${CELL} text-label-13-strong`}>Searches ranked for</th><th className={`${CELL} text-label-13-strong`}>Est. organic traffic</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <tr key={`${row.target.value}:${index}`}>
+  return <table className="w-full text-label-14"><caption className="sr-only">Domain comparison from the selected refresh</caption><thead className="text-label-13 text-secondary"><tr><th className="px-4 py-2.5 text-left text-label-13">Domain</th><th className={`${CELL} text-label-13`}>Searches ranked for</th><th className={`${CELL} text-label-13`}>Est. organic traffic</th><th className="px-4"><span className="sr-only">Evidence</span></th></tr></thead><tbody className="divide-y divide-subtle">{rows.map((row, index) => <EvidenceRow key={`${row.target.value}:${index}`} columns={4} label={row.target.value} source={row.provenance}
+    details={<>
+      <dl className="grid grid-cols-[1fr_auto] gap-2 tabular-nums [&_dd]:text-right [&_dd]:text-primary"><dt>Position 1</dt><dd><Value value={row.top1} /></dd><dt>Positions 2–3</dt><dd><Value value={row.top2To3} /></dd><dt>Positions 4–10</dt><dd><Value value={row.top4To10} /></dd><dt>Positions 11–20</dt><dd><Value value={row.top11To20} /></dd><dt>Est. traffic value</dt><dd><Value value={row.estimatedOrganicTrafficValueUsd} currency /></dd></dl>
+    </>}>
     <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.target.value}</p><p className="mt-1 text-copy-13 text-secondary">{row.target.includeSubdomains ? 'Includes subdomains' : 'Exact host'}</p></th><td data-label="Searches ranked for" className={CELL}><Value value={row.organicKeywords} /></td><td data-label="Est. organic traffic" className={CELL}><Value value={row.estimatedOrganicTraffic} /></td>
-    <td className="px-4 align-top"><EvidenceDetails label={row.target.value} source={row.provenance}><dl className="grid grid-cols-2 gap-2"><dt>Position 1</dt><dd><Value value={row.top1} /></dd><dt>Positions 2–3</dt><dd><Value value={row.top2To3} /></dd><dt>Positions 4–10</dt><dd><Value value={row.top4To10} /></dd><dt>Positions 11–20</dt><dd><Value value={row.top11To20} /></dd><dt>Est. traffic value</dt><dd><Value value={row.estimatedOrganicTrafficValueUsd} currency /></dd></dl></EvidenceDetails></td>
-  </tr>)}</tbody></table>
+  </EvidenceRow>)}</tbody></table>
 }
 
 const GROUP_PAGE_SIZE = 5
@@ -1641,7 +1659,7 @@ interface GroupOrder { column: GroupColumn; descending: boolean }
 /** The order the API returns groups in, led by the most queries ranking 11-20. */
 const API_GROUP_ORDER: GroupOrder = { column: 'ranks11To20', descending: true }
 const TILE_COLUMNS: Record<number, string> = { 3: 'sm:grid-cols-3', 4: 'sm:grid-cols-4', 5: 'sm:grid-cols-5' }
-const SORT_BUTTON = 'inline-flex min-h-11 cursor-pointer select-none items-center rounded-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
+const SORT_BUTTON = 'inline-flex min-h-9 pointer-coarse:min-h-11 cursor-pointer select-none items-center rounded-sm hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
 const CRUMB_LINK = 'inline-flex min-h-11 items-center rounded-sm text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
 
 /** What a rank band counts, in plain words. */
@@ -1694,9 +1712,16 @@ function useSettledText(value: string, delayMs = 250): string {
   return cleared ? '' : settled
 }
 
-function SortHeader({ label, align, sorted, onSort, help, showUnsorted = false }: { label: string; align: 'left' | 'right'; sorted: 'ascending' | 'descending' | null; onSort: () => void; help?: string; showUnsorted?: boolean }) {
-  return <th scope="col" aria-sort={sorted ?? undefined} className={`px-4 text-label-14-strong whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`}>
-    <span className="inline-flex items-center gap-1"><button type="button" onClick={onSort} className={`${SORT_BUTTON} ${sorted ? 'text-primary' : ''}`}>{label}{(sorted || showUnsorted) && <span aria-hidden="true" className="ml-0.5">{sorted === 'ascending' ? '↑' : sorted === 'descending' ? '↓' : '↕'}</span>}</button>{help && <InfoTooltip text={help} />}</span>
+function SortHeader({ label, align, sorted, onSort, help }: { label: string; align: 'left' | 'right'; sorted: 'ascending' | 'descending' | null; onSort: () => void; help?: string }) {
+  const Indicator = sorted === 'ascending' ? ArrowUp : sorted === 'descending' ? ArrowDown : ArrowUpDown
+  return <th scope="col" aria-sort={sorted ?? undefined} className={`px-4 text-label-13 whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`}>
+    <span className="inline-flex items-center gap-1">
+      <button type="button" onClick={onSort} className={`${SORT_BUTTON} group gap-1 ${align === 'right' ? 'flex-row-reverse' : ''} ${sorted ? 'text-primary' : ''}`}>
+        {label}
+        <Indicator aria-hidden="true" className={sorted ? 'size-3.5' : 'size-3.5 opacity-60 group-hover:opacity-100 group-focus-visible:opacity-100'} />
+      </button>
+      {help && <InfoTooltip text={help} />}
+    </span>
   </th>
 }
 
@@ -1831,10 +1856,10 @@ function MarketGroups({ projectName, groups, bands }: { projectName: string; gro
         options={[{ column: 'label', label: noun.label }, ...columns].map(item => ({ label: item.label, ascending: item.column, descending: `-${item.column}` }))}
         onChange={key => { setOrder(key ? { column: key.replace(/^-/, '') as GroupColumn, descending: key.startsWith('-') } : null); setPage(1) }} />
     </div>
-    <div className="seo-table relative overflow-x-auto material-base" role="region" aria-label={label} tabIndex={0}>
+    <div className="seo-table report-table-wrap relative" role="region" aria-label={label} tabIndex={0}>
       <table className="w-full text-label-14">
         <caption className="sr-only">{label}</caption>
-        <thead className="bg-surface text-label-13 text-secondary"><tr>
+        <thead className="text-label-13 text-secondary"><tr>
           <SortHeader label={noun.label} align="left" sorted={sortedState('label')} onSort={() => sortBy('label')} />
           {columns.map(column => <SortHeader key={column.column} label={column.label} align="right" sorted={sortedState(column.column)} onSort={() => sortBy(column.column)} />)}
           <th className="px-4"><span className="sr-only">Open</span></th>
@@ -1847,9 +1872,9 @@ function MarketGroups({ projectName, groups, bands }: { projectName: string; gro
             void navigate({ to: '/projects/$projectName/seo-data', params: { projectName }, search: into(group) })
           }}
         >
-          <th scope="row" className="min-w-36 px-4 py-3 text-left align-top text-label-14"><Link to="/projects/$projectName/seo-data" params={{ projectName }} search={into(group)} className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">{group.label}</Link></th>
+          <th scope="row" className="min-w-36 px-4 py-3 text-left align-middle text-copy-14-strong"><Link to="/projects/$projectName/seo-data" params={{ projectName }} search={into(group)} className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">{group.label}</Link></th>
           {columns.map(column => <td key={column.column} data-label={column.label} className={CELL}>{NUMBER.format(group.counts[column.column])}</td>)}
-          <td className="seo-open px-4 py-3 text-right align-top"><ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" /></td>
+          <td className="seo-open px-4 py-3 text-right align-middle"><ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted" /></td>
         </tr>)}</tbody>
       </table>
     </div>
@@ -1934,23 +1959,23 @@ function MarketQueries({ projectName, profileId, runId, regionKey, marketKey, to
         { label: 'Google rank', ascending: SeoMarketRankingSorts.rank, descending: SeoMarketRankingSorts['-rank'] },
       ]} value={sort} onChange={key => onSort(seoMarketRankingSortSchema.safeParse(key).data ?? SeoMarketRankingSorts.rank)} />
       {(show !== SHOW_ALL || searchText) && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
-      <p role="status" className="ml-auto text-label-13 tabular-nums text-secondary">{rows.isPlaceholderData ? 'Updating results…' : result}</p>
+      <p role="status" className={rows.data?.total === 0 && !rows.isPlaceholderData ? 'sr-only' : 'ml-auto text-label-13 tabular-nums text-secondary'}>{rows.isPlaceholderData ? 'Updating results…' : result}</p>
     </div>
     {rows.error ? <ReadError error={rows.error} retry={() => { void rows.refetch() }} />
       : !rows.data ? <p className="py-8 text-copy-14 text-secondary">Loading queries…</p>
-        : rows.data.total === 0 ? <div className="py-12 text-center">
+        : rows.data.total === 0 ? <div className="report-empty">
           <h4 className="text-heading-14 text-heading">No queries match</h4>
         </div>
           : <>
-            <div className="seo-table relative overflow-x-auto material-base" data-pending={rows.isPlaceholderData} role="region" aria-label="Queries" aria-busy={rows.isPlaceholderData} tabIndex={0}>
+            <div className="seo-table report-table-wrap relative" data-pending={rows.isPlaceholderData} role="region" aria-label="Queries" aria-busy={rows.isPlaceholderData} tabIndex={0}>
               <table className="w-full text-label-14">
                 <caption className="sr-only">Queries: {showLabel}</caption>
-                <thead className="bg-surface text-label-13 text-secondary"><tr>
+                <thead className="text-label-13 text-secondary"><tr>
                   <SortHeader label="Query" align="left" sorted={querySort} onSort={() => onSort(sort === SeoMarketRankingSorts.query ? SeoMarketRankingSorts['-query'] : SeoMarketRankingSorts.query)} />
                   <SortHeader label="Google rank" align="right" sorted={rankSort} onSort={() => onSort(sort === SeoMarketRankingSorts.rank ? SeoMarketRankingSorts['-rank'] : SeoMarketRankingSorts.rank)} />
-                  <th className="px-4 py-3 text-left text-label-13-strong whitespace-nowrap">Top rival</th>
-                  <th className={`${CELL} text-label-13-strong`}>Rival rank</th>
-                  <th className={`${CELL} text-label-13-strong`}><span className="inline-flex items-center gap-1">Rank gap<InfoTooltip text={RANK_GAP_HELP} placement="bottom" /></span></th>
+                  <th className="px-4 py-2.5 text-left text-label-13 whitespace-nowrap">Top rival</th>
+                  <th className={`${CELL} text-label-13`}>Rival rank</th>
+                  <th className={`${CELL} text-label-13`}><span className="inline-flex items-center gap-1">Rank gap<InfoTooltip text={RANK_GAP_HELP} placement="bottom" /></span></th>
                   <th className="px-4"><span className="sr-only">Evidence</span></th>
                 </tr></thead>
                 <tbody className="divide-y divide-subtle">{items.map((row, index) => <MarketRankingRow key={`${row.marketKey}\u0000${row.queryId ?? row.queryText}\u0000${index}`} row={row} requested={depth} />)}</tbody>
@@ -1967,25 +1992,13 @@ function MarketQueries({ projectName, profileId, runId, regionKey, marketKey, to
  * partial search can say how much of it came back.
  */
 function MarketRankingRow({ row, requested }: { row: SeoMarketRankingRow; requested: number | null }) {
-  const [open, setOpen] = useState(false)
-  const detailsId = useId()
-  return <>
-    <tr className={open ? 'border-b-0' : undefined}>
-      <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.queryText}</p><p className="mt-1 text-copy-13 text-secondary">{row.marketLabel}</p></th>
-      <td data-label="Google rank" className={CELL}><MarketRank row={row} requested={requested} /></td>
-      <td data-label="Top rival" className="px-4 py-3 align-top text-label-13"><TopRival row={row} /></td>
-      <td data-label="Rival rank" className={CELL}><Value value={row.topCompetitor?.rankOrganic ?? null} /></td>
-      <td data-label="Rank gap" className={CELL}><RankGap value={row.rankGap} /></td>
-      <td className="px-4 text-right align-top">
-        <button type="button" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)} className="inline-flex min-h-11 items-center whitespace-nowrap rounded-sm text-button-14 text-secondary hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">
-          {open ? 'Hide details' : 'Details'}<span className="sr-only"> for {row.queryText} in {row.marketLabel}</span>
-        </button>
-      </td>
-    </tr>
-    <tr id={detailsId} hidden={!open}>
-      <td colSpan={6} className="bg-surface-subtle px-4 pb-4 pt-3"><MarketRankingDetails row={row} requested={requested} /></td>
-    </tr>
-  </>
+  return <EvidenceRow label={`${row.queryText} in ${row.marketLabel}`} columns={6} details={<MarketRankingDetails row={row} requested={requested} />}>
+    <th scope="row" className={ROW_HEADER}><p className="text-primary">{row.queryText}</p><p className="mt-1 text-copy-13 text-secondary">{row.marketLabel}</p></th>
+    <td data-label="Google rank" className={CELL}><MarketRank row={row} requested={requested} /></td>
+    <td data-label="Top rival" className="px-4 py-3 align-middle text-label-13"><TopRival row={row} /></td>
+    <td data-label="Rival rank" className={CELL}><Value value={row.topCompetitor?.rankOrganic ?? null} /></td>
+    <td data-label="Rank gap" className={CELL}><RankGap value={row.rankGap} /></td>
+  </EvidenceRow>
 }
 
 function noResult(row: SeoMarketRankingRow): boolean {

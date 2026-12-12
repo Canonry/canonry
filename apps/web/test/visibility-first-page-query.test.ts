@@ -59,7 +59,7 @@ describe('visibilityReportFirstPageQuery', () => {
     expect(visibilityReportFirstPageQuery(selection)).toStrictEqual({
       scope: 'property', scopeKey: 'harbor-house', marketKey: 'coastal-maine', queryClass: 'branded',
       provider: 'gemini', model: 'gemini-2.5-flash', location: 'Portland, ME',
-      from: '2026-09-01T00:00:00.000Z', to: '2026-09-08T23:59:59.999Z', revision: 4, runId: 'run-7', limit: 25,
+      from: '2026-09-01T00:00:00.000Z', to: '2026-09-08T23:59:59.999Z', revision: 4, runId: 'run-7', limit: 12,
     })
   })
 
@@ -67,7 +67,7 @@ describe('visibilityReportFirstPageQuery', () => {
     expect(visibilityReportFirstPageQuery(parseVisibilitySelection({}))).toStrictEqual({
       scope: 'project', scopeKey: undefined, marketKey: undefined, queryClass: 'all',
       provider: undefined, model: undefined, location: undefined,
-      from: undefined, to: undefined, revision: undefined, runId: undefined, limit: 25,
+      from: undefined, to: undefined, revision: undefined, runId: undefined, limit: 12,
     })
   })
 })
@@ -88,12 +88,12 @@ describe('useVisibilityReportFirstPage', () => {
     const expectedHash = hashKey(getApiV1ProjectsByNameVisibilityReportQueryKey({ client: heyClient, path: { name: 'demo' }, query: visibilityReportFirstPageQuery(scoped) }))
     const firstPages = queryClient.getQueryCache().findAll().filter(query => {
       const key = query.queryKey[0] as { _id?: string; query?: { limit?: number } }
-      return key._id === 'getApiV1ProjectsByNameVisibilityReport' && key.query?.limit === 25
+      return key._id === 'getApiV1ProjectsByNameVisibilityReport' && key.query?.limit === 12
     })
     expect(firstPages.map(query => query.queryHash)).toEqual([expectedHash])
     expect(reportRequests(requests)).toHaveLength(1)
     expect(Object.fromEntries(new URL(reportRequests(requests)[0]!).searchParams)).toEqual({
-      scope: 'group', scopeKey: 'north', marketKey: 'coastal-maine', queryClass: 'non-brand', provider: 'gemini', limit: '25',
+      scope: 'group', scopeKey: 'north', marketKey: 'coastal-maine', queryClass: 'non-brand', provider: 'gemini', limit: '12',
     })
   })
 
