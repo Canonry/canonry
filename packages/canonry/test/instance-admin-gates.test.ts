@@ -81,7 +81,7 @@ function declaresProjectBoundRefusal(options: ts.Expression): boolean {
   return options.properties.some(property => ts.isPropertyAssignment(property)
     && property.name.getText() === 'config'
     && ts.isObjectLiteralExpression(property.initializer)
-    && property.initializer.properties.some(inner => 'name' in inner && inner.name.getText() === 'projectBoundRefusal'))
+    && property.initializer.properties.some(inner => !ts.isSpreadAssignment(inner) && inner.name.getText() === 'projectBoundRefusal'))
 }
 
 /** Functions a name can reach in one module: declarations, and functions assigned to a variable, at any depth. */

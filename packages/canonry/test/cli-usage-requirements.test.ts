@@ -528,7 +528,7 @@ function specSources(): SpecSource[] {
       node.forEachChild(visit)
       if (!ts.isObjectLiteralExpression(node)) return
       const property = (key: string) => node.properties.find(candidate =>
-        'name' in candidate && ts.isIdentifier(candidate.name) && candidate.name.text === key)
+        !ts.isSpreadAssignment(candidate) && ts.isIdentifier(candidate.name) && candidate.name.text === key)
       const pathProperty = property('path')
       const runProperty = property('run')
       if (!pathProperty || !runProperty || !ts.isPropertyAssignment(pathProperty)) return
