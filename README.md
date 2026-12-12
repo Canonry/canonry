@@ -20,7 +20,7 @@
 <h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a></h3>
 
 <p align="center">
-  <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero.png" alt="Canonry demo tracking non-brand queries across six checks. In the latest check, 14 of 24 answers mention Summit Roofing and 10 cite its site." width="100%" /></picture></a>
+  <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero.png" alt="Across six checks of non-brand queries, Summit Roofing’s mention and citation rates rose. In the latest check, 14 of 24 answers mention the brand and 10 cite its site. Summit Roofing accounts for 41.2% of tracked brand mentions." width="100%" /></picture></a>
 </p>
 
 <a id="explore-the-evidence"></a>
@@ -38,9 +38,9 @@ Use Canonry for AEO/GEO + SEO and even performance marketing. Your agent can com
 
 ### AI Visibility
 
-Track brand mentions and citations by query and answer engine. Compare your share of mentions and citations on non-brand queries, then open the answers behind the numbers. [JSON and CSV exports](docs/guides/ai-visibility-json.md#fields-in-each-record) show when an answer referred to a different company with the same name. [Docs →](docs/query-visibility.md)
+Track brand mentions and citations by query and answer engine. Compare your share of voice with competitors over time on non-brand queries, then open the answers behind the numbers. [JSON and CSV exports](docs/guides/ai-visibility-json.md#fields-in-each-record) show when an answer referred to a different company with the same name. [Docs →](docs/query-visibility.md)
 
-<a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Summit Roofing has 41.2% of tracked mentions on non-brand queries in the demo. The table compares mention and citation rates by engine." width="100%" /></picture></a>
+<a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/ai-visibility.png" alt="Over 30 days, Summit Roofing earned 32.7% of tracked brand mentions for non-brand queries. Of 120 answers, 53 mention Summit Roofing and 37 cite its site." width="100%" /></picture></a>
 
 ### Google AI Performance
 

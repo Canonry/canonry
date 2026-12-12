@@ -6,6 +6,8 @@
 
 ## Report composition
 
+For the v8 layout, start with the [AI Visibility overview](images/readme/hero.png) and the [Competitors report](images/readme/ai-visibility.png) captured from the running dashboard. The overview shows the latest share of voice beside the project trend. Below query evidence, Competitors pairs a trend across checks with totals for the selected period.
+
 Use [Searchable’s visibility report](https://mobbin.com/screens/aa3e3963-b2b1-46cf-96db-ffdff919f4f6?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp) for the reading order from scope to trend to rankings. Use the [share of voice example](https://mobbin.com/screens/16f5f1cc-a0a4-4a6e-bd6d-b52381eb2b44?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp) for the compact comparison. Geist supplies type and control sizes. Carry over the decision and the interaction while keeping Canonry’s own definitions.
 
 1. Put project and page identity above one set of scope controls. Give the operator a single primary action when needed.
